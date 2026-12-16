@@ -125,8 +125,9 @@ export function checkNow(): void {
 /** "Get it": the hub downloads and keeps `version`; the answer comes when it is kept (up to 45 minutes). */
 export async function keepRelease(version: string): Promise<void> {
   const a = access;
-  const g = generation;
   if (!a || !view || view.phase === 'keeping') return;
+  clearTimeout(recheck);
+  const g = ++generation;
   set({ ...view, phase: 'keeping', failure: undefined, none: undefined });
   let failure: string | undefined;
   try { await a.keep(version); } catch (e) { failure = keepFailureKey(e); }

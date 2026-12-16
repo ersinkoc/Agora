@@ -7,7 +7,11 @@ export const PublicNames = createContext<readonly string[]>([]);
 
 const hostOf = (name: string): string => {
   const bracket = /^\[([^\]]+)\]/.exec(name);
-  return (bracket?.[1] ?? name.replace(/:\d+$/, '')).toLowerCase();
+  if (bracket?.[1] !== undefined) return bracket[1].toLowerCase();
+  const colon = name.indexOf(':');
+  // Bare IPv6 (e.g. window.location.hostname) has multiple colons and no :port suffix.
+  if (colon >= 0 && name.indexOf(':', colon + 1) >= 0) return name.toLowerCase();
+  return name.replace(/:\d+$/, '').toLowerCase();
 };
 
 /**

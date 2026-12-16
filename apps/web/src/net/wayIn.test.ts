@@ -13,6 +13,8 @@ describe('viaWayIn', () => {
     expect(viaWayIn('agora.example.com:443', ['agora.example.com'])).toBe(true);
     expect(viaWayIn('agora.example.com', ['agora.example.com:8443'])).toBe(true);
     expect(viaWayIn('[2001:db8::1]:7443', ['[2001:db8::1]'])).toBe(true);
+    expect(viaWayIn('2001:db8::1', ['[2001:db8::1]'])).toBe(true);
+    expect(viaWayIn('2001:db8::1', ['2001:db8::2'])).toBe(false);
   });
   it('treats the hub\'s own address, localhost and a name nobody listed as direct', () => {
     expect(viaWayIn('192.168.1.5:7443', ['agora.example.com'])).toBe(false);

@@ -74,9 +74,9 @@ export function useGrantFlow(deps: GrantDeps) {
         if (live.current !== g.id) return;
         await command(g.node, { localTaskReviewDecide: renewed });
       }
-      busy.current = false;
       // Belt and braces: dismissal is refused while busy, but only the question still being answered sends its command again.
       if (live.current !== g.id) return;
+      busy.current = false;
       live.current = undefined;
       open.current = false;
       setQuestion(undefined);
@@ -87,8 +87,10 @@ export function useGrantFlow(deps: GrantDeps) {
       // resent here (a subscription on the commands stream is refused).
       else if (!('terminalResize' in body) && !('terminalSubscribe' in body) && !('chatSubscribe' in body)) await command(g.node, body).catch(() => {});
     } catch (e) {
-      busy.current = false;
-      if (live.current === g.id) setQuestion({ ...g, busy: false, failed: true, reason: grantFailureKey(e) });
+      if (live.current === g.id) {
+        busy.current = false;
+        setQuestion({ ...g, busy: false, failed: true, reason: grantFailureKey(e) });
+      }
     }
   }, [question]);
 

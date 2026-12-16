@@ -33,9 +33,11 @@ export function useSignInFlow(hub: HubConnection | undefined, onSignedIn: () => 
   const [approval, setApproval] = useState<SignInApprovalModel | undefined>();
   const asked = useRef<Approval | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const stop = useCallback(() => { clearTimeout(timer.current); const a = asked.current; asked.current = undefined; if (a) cancelApproval(a); }, []);
+  const askGen = useRef(0);
+  const stop = useCallback(() => { askGen.current += 1; clearTimeout(timer.current); const a = asked.current; asked.current = undefined; if (a) cancelApproval(a); }, []);
   const askOwner = useCallback(async () => {
     stop();
+    const gen = askGen.current;
     // A5.2: this browser's own key goes with the request, so the owner can trust it in the same press. A browser that cannot make one
     // (no key store, no WebCrypto) still asks, for the sign-in alone.
     let proof: import('../gen/agora.js').agora.v1.IDeviceRegister | undefined;
@@ -51,7 +53,9 @@ export function useSignInFlow(hub: HubConnection | undefined, onSignedIn: () => 
         print = await fingerprint(proof.publicKey ?? new Uint8Array());
       }
     } catch { proof = undefined; print = undefined; }
+    if (askGen.current !== gen) return;
     const r = await askToSignIn(browserName(), fetch, proof);
+    if (askGen.current !== gen) { if (r.ok) cancelApproval(r.approval); return; }
     if (!r.ok) { setApproval(undefined); setNotice(r.reason === 'too-many' ? 'signin-ask-too-many' : 'signin-failed'); return; }
     const a = r.approval;
     asked.current = a; setNotice(undefined); setApproval({ number: a.number, fingerprint: print, state: 'waiting' });

@@ -47,3 +47,29 @@ it('keeps only the agent-scoped grant question and declines receipt requests', a
   expect(flow.question).toBeUndefined();
   expect(command).not.toHaveBeenCalled();
 });
+
+it('does not let stale allow() rejection clear busy guard for a newer question (F516999)', async () => {
+  let rejectFirst!: (err: unknown) => void;
+  let calls = 0;
+  const localSign = vi.fn(() => {
+    calls++;
+    if (calls === 1) return new Promise<never>((_, rej) => { rejectFirst = rej; });
+    return new Promise<never>(() => {});
+  });
+  function Harness({ cmd }: { cmd?: Live['command'] }) { flow = useGrantFlow({ command: cmd, sign: localSign as never }); return null; }
+
+  await act(async () => root.render(<Harness cmd={command} />));
+  act(() => { flow.request('n1', submit); });
+  await act(async () => { void flow.allow(); await Promise.resolve(); });
+  expect(calls).toBe(1);
+
+  await act(async () => root.render(<Harness cmd={undefined} />));
+  await act(async () => root.render(<Harness cmd={command} />));
+  act(() => { flow.request('n2', submit); });
+  await act(async () => { void flow.allow(); await Promise.resolve(); });
+  expect(calls).toBe(2);
+
+  await act(async () => { rejectFirst(new Error('stale')); await Promise.resolve(); });
+  await act(async () => { void flow.allow(); await Promise.resolve(); });
+  expect(calls).toBe(2);
+});

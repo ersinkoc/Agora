@@ -115,4 +115,38 @@ describe('"Get it" and "Check now"', () => {
     expect(hubReleaseView()).toBeUndefined();
     expect(hub.list).not.toHaveBeenCalled();
   });
+
+  it('cancels checkNow recheck timer and ignores stale list responses once keepRelease starts', async () => {
+    vi.useFakeTimers();
+    let resolveList!: (v: agora.v1.IReleaseListResult) => void;
+    let resolveKeep!: () => void;
+    let listCalls = 0;
+    let kept = false;
+    const hub: HubReleaseAccess = {
+      list: vi.fn(() => {
+        listCalls += 1;
+        if (listCalls === 1) return new Promise<agora.v1.IReleaseListResult>((r) => { resolveList = r; });
+        return Promise.resolve({ hubVersion: '0.3.66', releases: kept ? [entry('0.3.67')] : [] });
+      }),
+      keep: vi.fn(() => new Promise<void>((r) => { resolveKeep = () => { kept = true; r(); }; })),
+    };
+
+    setHubRelease(hub, idle({ available: '0.3.67' }));
+    checkNow();
+    const keeping = keepRelease('0.3.67');
+    expect(hubReleaseView()?.phase).toBe('keeping');
+
+    resolveList({ hubVersion: '0.3.66', available: [entry('0.3.67')] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hubReleaseView()?.phase).toBe('keeping');
+
+    await vi.advanceTimersByTimeAsync(CHECK_WAIT_MS);
+    expect(hubReleaseView()?.phase).toBe('keeping');
+    expect(hub.list).toHaveBeenCalledTimes(1);
+
+    resolveKeep();
+    await keeping;
+    expect(hubReleaseView()).toMatchObject({ phase: 'idle', ready: '0.3.67' });
+  });
 });
