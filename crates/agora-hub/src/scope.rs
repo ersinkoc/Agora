@@ -2836,6 +2836,40 @@ mod tests {
     }
 
     #[test]
+    fn a_members_grant_list_keeps_each_record_even_when_the_signer_repeats() {
+        let (scope, _) = member_grants();
+        let signed = |id, target, device: &str, expires_at_ms| v1::GrantInfo {
+            signer_device_id: device.into(),
+            expires_at_ms,
+            ..grant_info(id, target)
+        };
+        let project = "project:github.com/Team/Repo#root";
+        let first = signed("g-3", project, "phone", 90);
+        let second = signed("g-1", "agent:mine", "laptop", 50);
+        let third = signed("g-2", "agent:mine", "phone", 70);
+        for grants in [
+            vec![],
+            vec![first.clone()],
+            vec![first.clone(), third.clone()],
+            vec![first, second, third],
+        ] {
+            let devices: BTreeSet<_> = grants.iter().map(|g| g.signer_device_id.clone()).collect();
+            let expected = v1::CommandResponse {
+                request_id: "list-7".into(),
+                result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+                    result: Some(v1::command_ok::Result::GrantList(v1::GrantListResult {
+                        grants,
+                        ..Default::default()
+                    })),
+                })),
+            };
+            let mut response = expected.clone();
+            assert!(scope.confine_answer("n1", &mut response, Some(&devices)));
+            assert_eq!(response, expected);
+        }
+    }
+
+    #[test]
     fn a_member_sees_and_ends_only_the_grants_of_its_own_projects() {
         let (s, _) = member_grants();
         let mut helper = grant_info("approval-1", "agent:mine");

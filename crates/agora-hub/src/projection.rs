@@ -5575,7 +5575,13 @@ pub(crate) mod tests {
             }),
         ));
         let snap = crate::server::snapshot_of(&v, 2);
+        assert_eq!(snap.approvals.len(), 1);
         let a = &snap.approvals[0];
+        assert_eq!(a.approval_id, "n1/ap-1");
+        assert_eq!(a.action, "run_command");
+        assert_eq!(a.detail, "git status");
+        assert_eq!(a.expires_at_ms, 99);
+        assert_eq!(a.requested_at_ms, 20);
         assert_eq!(a.agent_id, "n1/a");
         assert_eq!(
             a.scopes,
@@ -5587,6 +5593,53 @@ pub(crate) mod tests {
         );
         // ADR-0028 Amendment A: what the node verifies a single decision over reaches the window as it said it.
         assert!(a.signed_detail);
+    }
+
+    #[test]
+    fn approval_cards_keep_each_machines_time_and_identity_after_replay() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let mut live = View::default();
+        // Both machines chose the same local ids. One does not know the request time.
+        for (index, mut event) in [
+            ev("n1", 1, started("a")),
+            ev("n2", 1, started("a")),
+            ev("n2", 2, asked("same")),
+            ev("n1", 2, asked("same")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if event.producer_id == "n2" && event.seq == 2 {
+                event.at_ms = 0;
+            }
+            store
+                .append(
+                    &event.producer_id,
+                    event.seq,
+                    event.at_ms,
+                    &event.encode_to_vec(),
+                )
+                .unwrap();
+            live.apply_at(index as u64 + 1, &event);
+        }
+        let (rebuilt, _) = View::rebuild(&store).unwrap();
+        for view in [&live, &rebuilt] {
+            let mut cards = crate::server::snapshot_of(view, 4).approvals;
+            cards.sort_by(|a, b| a.approval_id.cmp(&b.approval_id));
+            let expected = |node: &str, requested_at_ms| agora_protocol::v1::ApprovalSnapshot {
+                approval_id: format!("{node}/same"),
+                agent_id: format!("{node}/a"),
+                action: "run_command".into(),
+                requested_at_ms,
+                ..Default::default()
+            };
+            assert_eq!(cards, [expected("n1", 20), expected("n2", 0)]);
+        }
+        live.apply(&ev("n1", 3, decided("same")));
+        let remaining = crate::server::snapshot_of(&live, 5).approvals;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].approval_id, "n2/same");
+        assert_eq!(remaining[0].requested_at_ms, 0);
     }
 
     /// ADR-0094: what runs inside a plain terminal, from `AgentRunsInside`: kept for a running agent of the producer, only as a plain
