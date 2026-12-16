@@ -160,6 +160,9 @@ pub fn rp_id(host: &str) -> &str {
     if host.starts_with('[') {
         return host.split(']').next().map_or(host, |h| &h[1..]);
     }
+    if host.matches(':').count() > 1 {
+        return host;
+    }
     host.split(':').next().unwrap_or(host)
 }
 
@@ -190,7 +193,7 @@ fn check_client_data(
     let origin_ok = s("origin").is_some_and(|o| {
         o.strip_prefix("https://")
             .or_else(|| o.strip_prefix("http://"))
-            == Some(host)
+            .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
     });
     s("type") == Some(kind)
         && origin_ok
@@ -296,7 +299,7 @@ pub fn login(
     };
     // authenticatorData: rpIdHash (32) | flags (1) | signCount (4) | ...
     if auth_data.len() < 37
-        || auth_data[..32] != Sha256::digest(rp_id(host).as_bytes())[..]
+        || auth_data[..32] != Sha256::digest(rp_id(host).to_ascii_lowercase().as_bytes())[..]
         || auth_data[32] & 0x01 == 0 // user present
         || auth_data[32] & 0x04 == 0
     // user verified
@@ -660,5 +663,46 @@ mod tests {
             .passkey("login-begin", None, HOST, &away, &serde_json::json!({}))
             .await;
         assert!(!out.contains("cred-member"), "{out}");
+    }
+
+    #[test]
+    fn rp_id_preserves_bare_ipv6_and_login_matches_mixed_case_host() {
+        assert_eq!(rp_id("fd7a::1"), "fd7a::1");
+        assert_eq!(rp_id("[::1]:7443"), "::1");
+        assert_eq!(rp_id("Hub.Example:7443"), "Hub.Example");
+
+        let store = SqliteStore::open_in_memory().unwrap();
+        let ch = Challenges::new();
+        let d = Device::new();
+        let reg_c = ch.issue(Purpose::Register, &Client::default(), 0).unwrap();
+        let reg_cd = Device::client_data("webauthn.create", &reg_c, "https://hub.example:7443");
+        register(
+            &store,
+            &ch,
+            "Hub.Example:7443",
+            "cred-case",
+            &d.spki(),
+            &reg_cd,
+            1,
+            None,
+            true,
+        )
+        .unwrap();
+
+        let log_c = ch.issue(Purpose::Login, &Client::default(), 10).unwrap();
+        let log_cd = Device::client_data("webauthn.get", &log_c, "https://hub.example:7443");
+        let auth = Device::auth_data("hub.example:7443", 0x05, 1);
+        let sig = d.sign(&auth, &log_cd);
+        assert!(login(
+            &store,
+            &ch,
+            "Hub.Example:7443",
+            "cred-case",
+            &auth,
+            &log_cd,
+            &sig,
+            20,
+        )
+        .is_ok());
     }
 }
