@@ -556,6 +556,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- Seven tests failed once each in agent-42's first workspace-test pass on gmktec (`e4ce46439`, load 47 to 72 from runaway `ssh-add`) and
+  passed alone. Checked on WHITE (agent-134, 2026-12-16), tests only, the test and busy threads pinned to one of 32 cores, 5 runs each:
+  - `agora-adapters` `host::tests::a_flood_past_the_start_cap_fails_the_start` (`host.rs:2852`, `took 11 s` against 10 s): reproduced (48
+    busy threads: 0 of 5, took 20 to 25 s; alone 5 of 5) and fixed: the start's time limit is 300 s and the bound 200 s, since a start ended
+    by the limit is not `StartTooLarge` anyway (after: 5 of 5 under the same load);
+  - `agora` `tests/hold.rs` `a_flood_of_connections_cannot_starve_the_node` (`hold.rs:734`, a list took 2.1 s; `hold.rs:732`, the list
+    itself failed): reproduced (16 busy threads: 0 of 5, a list took 10 s; alone 5 of 5) but not a test slip: with one core shared by the
+    flood helpers and 16 busy threads the node cannot answer at once, which is what the test asks. Not loosened; a bound relative to a
+    list before the flood, or a quiet window, needs a design call;
+  - `agora` `tests/restore_drill.rs:299` (`the restored hub's present took 6478 ms, over the 5 s recovery target`): that 5 s is the
+    approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip;
+  - `agora` `supervise.rs:1342` (`a_child_that_asked_to_restart_starts_again_at_once`, `left 2 right 1`, real 100 ms and 300 ms
+    timers), `tests/acp.rs:958`, `tests/hub_dial.rs:346` and `tests/hub_takeover_standby.rs:518`: not reproduced, no fix from reading.
 - Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
   4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
   load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under
