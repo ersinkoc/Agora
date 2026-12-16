@@ -4,9 +4,9 @@ From nothing to the Agora window on one computer, in about five minutes. You nee
 Linux, PowerShell on Windows. Install Agora from your own account. On a minimal Linux system, you may need an administrator to
 install the required tools first.
 
-**The desktop app asks for your Agora's certificate the first time.** On the machine that runs your Agora, run `agora hub ca`: it prints
-the certificate (`agora hub ca path` says where the file is). Copy it to the computer with the app, then check that `agora hub fingerprint`
-shows the same fingerprint on both before you press **Connect**.
+**Using the desktop app?** [Connect the desktop app](#connect-the-desktop-app) with **Get it from this address**
+or paste the certificate printed by `agora hub ca`. Before connecting, compare the fingerprint in the app
+with `agora hub fingerprint` on the machine that runs your Agora.
 
 ## 1. Install the program
 
@@ -142,12 +142,26 @@ for the program: `sha256sum -c agora-desktop-….sha256`, then, with the release
 The installers are not signed with an Apple or Microsoft code-signing identity yet, so macOS asks you to open the app from
 right-click > Open the first time, and Windows SmartScreen asks you to choose More info > Run anyway.
 
-The app's first screen asks for your Agora's address and certificate. On the hub machine, `agora hub ca` prints the certificate and
-`agora hub ca path` says where the file is. By default that is
-`~/.agora/hub/ca.pem` on the hub machine (a machine you added keeps its own copy in `~/.agora/link/ca.pem`). If you set
-`AGORA_HOME`, use that folder in place of `~/.agora`. For a custom hub folder, look for `ca.pem` in the
-folder named by `hub_dir` in `machine.toml`. Compare the certificate fingerprint on screen with `agora hub fingerprint` before you press
-**Connect**. `agora desktop` opens the installed app with this filled in. The app updates separately from `agora`: when a machine
+### Connect the desktop app
+
+1. On **Connect to a hub**, enter the **Hub address** with its port, for example `192.168.2.111:7443`.
+   If `agora desktop` already filled in the correct address and certificate, go to step 3.
+2. Choose **Get it from this address**. If the app cannot get the certificate, run `agora hub ca` on
+   the machine that runs your Agora. Paste the complete output, including the first and last lines,
+   into **CA certificate**.
+3. On the machine that runs your Agora, run `agora hub fingerprint`. Compare the entire SHA-256
+   fingerprint with the one shown in the app. If they differ, stop and check the address and certificate.
+   If a saved certificate has changed, verify the new fingerprint before accepting it.
+4. Only when the fingerprints match, tick **The fingerprints match** if shown and choose **Connect**.
+
+To locate the public certificate, run `agora hub ca path` on the hub machine. The default file is
+`~/.agora/hub/ca.pem` (a joined machine keeps its copy in `~/.agora/link/ca.pem`). With `AGORA_HOME` set,
+use that folder in place of `~/.agora`. For a custom hub folder, pass `--hub-dir DIR` to each hub command
+above, using the folder named by `hub_dir` in `machine.toml`. Keep the private key `ca.key` on the hub machine.
+
+### Update the desktop app
+
+The app updates separately from `agora`: when a machine
 has the app, `agora update` ends with the link to the same release's installer for it, and installs nothing itself. It reads the app's
 version and gives the link only while the app is older than the release: on Windows from the program's version resource, on Linux from an
 AppImage named as it is built (`Agora_0.3.61_amd64.AppImage`) or from the installed `.deb`. The release's

@@ -44,7 +44,7 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `data/` | the node's ledger of agents, chat history, secrets and mesh IDs. Use `agora node secret list` to see the names of stored secrets |
 | `link/` | this machine's certificate for the hub, from `agora join` or `agora node enroll` |
 | `hub/` | default folder for the hub's database and keys on the machine running the hub |
-| `hub/ca.pem` | the certificate of your Agora's own certificate authority (never the key, which is `hub/ca.key`). `agora hub ca` prints it, to copy to the computer that runs the desktop app; `agora hub fingerprint` shows its fingerprint |
+| `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |
 | `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven by default. The copy excludes separate key files. Use `agora hub backup FILE` to choose a destination |
 | `logs/hub.log`, `logs/node.log` | logs; one over 5 MiB at a start is renamed to `.1` |
 | `worktrees/` | git worktrees made for agents (`agora agent start KIND --worktree`) |
@@ -57,6 +57,14 @@ the Agora folder. An enrolled node started with `--data` prints the link folder 
 a separate node, set a separate `AGORA_HOME`. If it needs a hub connection, enroll it under a distinct node ID.
 
 Secrets never go in a file you write: `agora node secret set NAME` reads the value from standard input and keeps it on this machine.
+
+## Connect the desktop app
+
+Enter the hub address and port in the app. Choose **Get it from this address** or paste the complete
+output of `agora hub ca` from the machine that runs your Agora into **CA certificate**. On that same
+machine, run `agora hub fingerprint` and compare the entire SHA-256 fingerprint with the one in the app.
+If they differ, stop and check the address and certificate. When they match, select
+**The fingerprints match** if shown and choose **Connect**. Repeat the check if the certificate changes.
 
 ## Kept by the web window, not in the folder
 

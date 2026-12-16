@@ -7,9 +7,9 @@ described (the third, a tunnel, is section C). **Use Tailscale if you can**: onl
 the hub. A plain public address works too, but then anyone on the internet can reach it and only the screen password and the
 certificate protect it.
 
-**The desktop app asks for your Agora's certificate the first time.** On the machine that runs your Agora, run `agora hub ca` (it prints
-the certificate; `agora hub ca path` says where the file is), copy it to the computer with the app, and check that `agora hub fingerprint`
-shows the same fingerprint on both before you press **Connect**.
+**Using the desktop app?** [Connect the desktop app](install.md#connect-the-desktop-app) with **Get it from this address**
+or paste the certificate printed by `agora hub ca`. Before connecting, compare the fingerprint in the app
+with `agora hub fingerprint` on the machine that runs your Agora.
 
 Set a screen password with `agora password set` before you allow access from outside. When you sign in from
 another machine with a code, enter both the code and the screen password.
