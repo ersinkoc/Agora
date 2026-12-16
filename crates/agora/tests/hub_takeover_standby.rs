@@ -479,12 +479,16 @@ fn a_standby_copy_takes_over_only_when_it_should() {
             .filter_map(|w| w.parse().ok())
             .collect()
     };
-    // The lag can be told: the run keeping the copy is alive and learned the hub's head after it started (ruling (a)).
+    // The lag can be told: the run keeping the copy is alive and learned the hub's head after it started (ruling (a)), and the copy has
+    // committed up to that head: a copy still one position behind is refused as it should be, and on a starved core it was, for a
+    // moment, after each restart the test makes (`as_it_was`).
     let known = || {
-        let (s, h) = (words("session"), words("head"));
+        let (s, h, a) = (words("session"), words("head"), words("acked"));
         s.len() == 3
             && h.len() == 2
             && s[2] <= h[1]
+            && !a.is_empty()
+            && h[0] <= a[0]
             && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
     };
     let wait_known = || wait("the lag known", Duration::from_secs(30), known);
@@ -541,8 +545,21 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         )
         .unwrap();
     };
-    lacking();
-    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    // The run keeping the copy is alive and rewrites `head` and `acked` with every frame it gets, so on a starved core it can put the
+    // true files back between the two writes above and the takeover reading them: then the copy lacks nothing and the answer is the
+    // old hub's, not the lag. That is the test's race, not a refusal missing, so it tries again (a few times) until the lag it wrote is
+    // the one read.
+    let mut tries = 0;
+    let (ok, out) = loop {
+        lacking();
+        let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+        if out.contains("lacked 50 positions") || tries == 5 {
+            break (ok, out);
+        }
+        tries += 1;
+        m.as_it_was(&out);
+        wait_known();
+    };
     assert!(
         !ok && out.contains("lacked 50 positions, more than the 0 allowed"),
         "{out}"
