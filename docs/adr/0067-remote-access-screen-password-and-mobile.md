@@ -90,7 +90,7 @@ the one list (A1). The rung-4 banner then shows on every screen, as today.
    same).
 2. **Allow and trust in the same press.** The new browser sends its device key with the request (it is registered at sign-in
    anyway, ADR-0061 decision 1), and the card shows its fingerprint. When the approving window has a device key that the machines
-   trust, the card offers "Also trust it on my machines" (proposed: ticked): that device signs the ADR-0061 endorsement of the new
+   trust, the card offers "Also trust it on my machines" (decided: unticked, the owner ticks it after comparing the fingerprints; see `docs/specs/pairing.md`): that device signs the ADR-0061 endorsement of the new
    key in the same press. Without a trusted key on the approving device, the card signs in only, and the new device asks to be
    trusted later as today.
 3. **A notice on the owner's other devices**: the card in the window ("Needs you"), and the existing push with a count and the
@@ -119,7 +119,7 @@ warning. New rows, written when each part is built:
 
 **Open questions (proposed answers).**
 1. May a trusted device turn a way in on from the window by default (proposed: yes, `remote.from_window = false` forbids it)?
-2. "Also trust it on my machines" ticked by default after the numbers were compared (proposed: yes)?
+2. "Also trust it on my machines" ticked by default after the numbers were compared? Decided: no, it starts unticked (shipped so since 0.3.77, a56408e4c).
 3. The desktop app and other machines through serve or a tunnel (proposed: not now; they connect directly).
 4. Previews through serve or a tunnel (proposed: not now; the window says why).
 
