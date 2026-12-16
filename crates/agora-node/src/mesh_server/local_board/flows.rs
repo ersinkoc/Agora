@@ -165,11 +165,26 @@ pub(super) fn restore(
 /// ADR-0169 decision 7: the writer's audit of a flow's change, told to the hub with the team's changes. The statement goes with
 /// `ENABLED` only (the hub scopes its signature to the owner's windows).
 fn flow_changed(project: &str, kept: &KeptFlow, state: FlowState) -> Body {
-    let statement =
-        <agora_protocol::v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-            .unwrap_or_default();
+    // ADR-0185: a pinned flow's record (a zero byte first) gives the statement inside its enable, and its pins go with `ENABLED`.
+    let pinned = (kept.statement.first() == Some(&0))
+        .then(|| agora_protocol::flow::decode_record(&kept.statement))
+        .flatten()
+        .and_then(|r| match r {
+            agora_protocol::flow::StoredFlow::Specialist(e) => Some(e),
+            agora_protocol::flow::StoredFlow::Ordinary(_) => None,
+        });
+    let statement = match &pinned {
+        Some(e) => e.statement.clone().unwrap_or_default(),
+        None => {
+            <agora_protocol::v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+                .unwrap_or_default()
+        }
+    };
     Body::FlowChanged(agora_protocol::v1::FlowChanged {
-        specialist_pins: Vec::new(),
+        specialist_pins: pinned
+            .filter(|_| state == FlowState::Enabled)
+            .map(|e| e.pins)
+            .unwrap_or_default(),
         project_id: project.to_string(),
         name: statement.name.clone(),
         flow_sha256: kept.sha256.to_vec(),

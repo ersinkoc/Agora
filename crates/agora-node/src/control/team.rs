@@ -355,7 +355,7 @@ fn named(
 
 /// Whether the agent runs here under that identity now (its ledger entry has that first run), so a notice reaches no other agent that
 /// took up its id.
-fn attested(ctx: &ControlContext, identity: &AgentIdentity) -> bool {
+pub(super) fn attested(ctx: &ControlContext, identity: &AgentIdentity) -> bool {
     ctx.ledger
         .as_ref()
         .and_then(|ledger| ledger.get(identity.agent.as_str()))

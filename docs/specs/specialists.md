@@ -96,6 +96,12 @@ state and the stored events change together or not at all. The team keeps the co
 (`still_vouched`, the runner's decoders) still read ordinary statements only; they are adapted with the step checks, before the
 capability is advertised, so a pinned flow does not step on the hub until then.
 
+A node does the same for the board it writes (`control::flow::flow_specialist_enable`, behind its own `SPECIALISTS_ENABLED`, false):
+the specialist-domain signature (`Grants::flow_specialist_action`), the pins held by the team before the install, and each pinned run
+running on this node now (the supervisor's live run, and the ledger's first run). The team keeps the complete enable record and the
+local board store reads exactly that record back (a leading zero byte) after a restart. The node's step, claim, check and give readers
+still read ordinary statements and are adapted with the step checks, so a pinned flow does not run on a node until then.
+
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
 pin requires confirmation. Never substitute another member by base role.

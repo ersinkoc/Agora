@@ -25,6 +25,11 @@ pub(super) fn flow_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::Comman
     let info = match cmd {
         Cmd::FlowEnable(enable) => flow_enable(ctx, mesh, enable, crate::grants::now_ms())?,
         Cmd::FlowStop(stop) => flow_stop(ctx, mesh, stop)?,
+        Cmd::SpecialistFlowEnable(enable) if SPECIALISTS_ENABLED => {
+            flow_specialist_enable(ctx, mesh, enable, crate::grants::now_ms(), &|agent| {
+                ctx.sup().live_run_id(agent)
+            })?
+        }
         _ => return Err(invalid("command")),
     };
     Ok(v1::CommandOk {
@@ -32,21 +37,64 @@ pub(super) fn flow_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::Comman
     })
 }
 
+/// ADR-0185 step 14 turns this on, with the capability both writers advertise. Until then a pinned enable is refused outright.
+pub(super) const SPECIALISTS_ENABLED: bool = false;
+
 fn flow_enable(
     ctx: &ControlContext,
     mesh: &crate::mesh_server::MeshServer,
     enable: &v1::FlowEnable,
     now: u64,
 ) -> Result<v1::FlowInfo, Error> {
-    let s = enable
-        .statement
-        .as_ref()
-        .ok_or_else(|| invalid("statement"))?;
+    install_flow(
+        ctx,
+        mesh,
+        enable.statement.as_ref(),
+        enable.expected_team_version,
+        None,
+        now,
+    )
+}
+
+/// ADR-0185 step 04 (t-8420): the owner's pinned flow for a project this node's board writes. Not reachable until
+/// [`SPECIALISTS_ENABLED`]. The checks of an ordinary enable, the signature over the specialist message only, and the pins held by the
+/// team as it is before the install with each pinned run live here now (`live`: the run the supervisor runs for an agent).
+pub(super) fn flow_specialist_enable(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    enable: &v1::SpecialistFlowEnable,
+    now: u64,
+    live: &dyn Fn(&AgentId) -> Option<[u8; 16]>,
+) -> Result<v1::FlowInfo, Error> {
+    install_flow(
+        ctx,
+        mesh,
+        enable.statement.as_ref(),
+        enable.expected_team_version,
+        Some((enable, live)),
+        now,
+    )
+}
+
+type Pinned<'a> = (
+    &'a v1::SpecialistFlowEnable,
+    &'a dyn Fn(&AgentId) -> Option<[u8; 16]>,
+);
+
+fn install_flow(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    statement: Option<&v1::FlowStatement>,
+    expected_team_version: u64,
+    pinned: Option<Pinned<'_>>,
+    now: u64,
+) -> Result<v1::FlowInfo, Error> {
+    let s = statement.ok_or_else(|| invalid("statement"))?;
     let project = s.project_id.as_str();
     if !ctx.has_project(project) || agora_core::fold_project_id(project) != project {
         return Err(invalid("project_id"));
     }
-    if enable.expected_team_version.checked_add(1) != Some(s.team_version) {
+    if expected_team_version.checked_add(1) != Some(s.team_version) {
         return Err(invalid("statement"));
     }
     // A shared project's flow is the hub's; a project this board does not write has no team to bind slots to.
@@ -78,13 +126,28 @@ fn flow_enable(
         .local_review_grants
         .as_ref()
         .ok_or_else(|| capability_missing(agora_protocol::handshake::FLOW_V1))?;
-    grants.flow_statement_action(s, now)?;
-    let kept = flow_of(s).ok_or_else(|| invalid("flow"))?;
+    match pinned {
+        None => grants.flow_statement_action(s, now)?,
+        Some((enable, _)) => grants.flow_specialist_action(enable, now)?,
+    }
+    let mut kept = flow_of(s).ok_or_else(|| invalid("flow"))?;
+    if let Some((enable, live)) = pinned {
+        // The team as it is before the install holds each pin's exact specialist revision for that run, and this node runs that run now.
+        agora_mesh::specialists::pin_assignments(&team, s, &enable.pins, |id, run| {
+            super::team::attested(ctx, id) && live(&id.agent) == Some(*run.as_bytes())
+        })
+        .map_err(|_| invalid("pins"))?;
+        // The complete verified enable is what the team keeps: a stripped statement can never run as an ordinary flow.
+        kept.statement = agora_protocol::flow::specialist_record(enable);
+        if kept.statement.len() > agora_protocol::flow::MAX_FLOW_BYTES + 16 * 1024 {
+            return Err(invalid("flow"));
+        }
+    }
     let replaced = mesh
         .flow_info(project)
         .map(|f| f.flow_sha256)
         .filter(|sha| sha.as_slice() != kept.sha256.as_slice());
-    mesh.enable_flow(project, enable.expected_team_version, kept.clone())?;
+    mesh.enable_flow(project, expected_team_version, kept.clone())?;
     // ADR-0169 decision 7: the flow in its place gives no more; what it gave and is not typed yet is taken back.
     if let Some(old) = replaced {
         take_back_flow_work(ctx, project, &old);
@@ -408,6 +471,252 @@ next = "take"
         n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
             .unwrap();
         n
+    }
+
+    const PINNED: &str = "format = 1\nname = \"lead-dev\"\nslots = [\"developer\"]\n\n\
+        [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give-developer\"\n\n\
+        [[steps]]\nid = \"give-developer\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-developer\"\n\n\
+        [[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tell-leader\"\n\n\
+        [[steps]]\nid = \"tell-leader\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Done.\"\nnext = \"take\"\n";
+
+    /// A pinned enable of the one-slot flow for agent `agent`, made against team version `expected`, signed by `key` as `device` in the
+    /// specialist domain (`domain`) or the ordinary one.
+    fn pinned_enable(
+        n: &Node,
+        agent: v1::TeamAgentIdentity,
+        pins: Vec<v1::SpecialistFlowBinding>,
+        expected: u64,
+        device: &str,
+        domain: bool,
+    ) -> v1::SpecialistFlowEnable {
+        let now = crate::grants::now_ms();
+        let flow = PINNED.as_bytes().to_vec();
+        let mut s = v1::FlowStatement {
+            project_id: P.into(),
+            name: "lead-dev".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            bindings: vec![v1::FlowRoleBinding {
+                slot: "developer".into(),
+                to: Some(To::Agent(agent)),
+            }],
+            team_version: expected + 1,
+            issued_at_ms: now,
+            expires_at_ms: now + 60 * 60 * 1000,
+            nonce: NONCE.into(),
+            signer_device_id: device.into(),
+            signature: vec![0; 64],
+            ..Default::default()
+        };
+        let mut e = v1::SpecialistFlowEnable {
+            statement: Some(s.clone()),
+            pins,
+            expected_team_version: expected,
+        };
+        let rng = ring::rand::SystemRandom::new();
+        let message = if domain {
+            agora_protocol::flow::specialist_message(&e, now).unwrap()
+        } else {
+            agora_protocol::flow::message_of(&s)
+        };
+        s.signature = n.owner.sign(&rng, &message).unwrap().as_ref().to_vec();
+        e.statement = Some(s);
+        e
+    }
+
+    fn pin(run: [u8; 16], id: u64, revision: u64) -> v1::SpecialistFlowBinding {
+        v1::SpecialistFlowBinding {
+            slot: "developer".into(),
+            role: Some(v1::SpecialistRevision { id, revision }),
+            run_id: run.to_vec(),
+        }
+    }
+
+    /// ADR-0185 step 04 (t-8420): the node takes a pinned flow for its own board as an ordinary one, with the signature in the specialist
+    /// domain, the pins held by the team before the install and each pinned run live here. A refusal changes neither the team, the flow nor
+    /// the store; the accepted record is the complete enable, passes the common rule, and a restart reads it back. The wire still says the
+    /// capability is missing.
+    #[test]
+    fn the_node_takes_a_pinned_flow_only_whole_signed_in_its_domain_with_held_pins_and_live_runs() {
+        use agora_mesh::specialists::check_pins;
+        let n = node_with("flow-pinned", &BTreeSet::from([P.to_string()]));
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+            .unwrap();
+        let ask = |action| {
+            n.mesh
+                .specialist_request(
+                    &v1::SpecialistRequest {
+                        project_id: P.into(),
+                        expected_team_version: match &action {
+                            v1::specialist_request::Action::Create(_) => 1,
+                            _ => 2,
+                        },
+                        action: Some(action),
+                    },
+                    |_| true,
+                )
+                .unwrap()
+        };
+        ask(v1::specialist_request::Action::Create(
+            v1::SpecialistDefinition {
+                name: "Design".into(),
+                icon: "palette".into(),
+                base: v1::TeamRole::Developer as i32,
+                instructions: "Check focus".into(),
+                role: None,
+            },
+        ));
+        ask(v1::specialist_request::Action::Assign(
+            v1::SpecialistAssignment {
+                agent: Some(who("a", 1)),
+                run_id: RUN_A.to_vec(),
+                role: Some(v1::SpecialistRevision { id: 2, revision: 2 }),
+            },
+        ));
+        assert_eq!(n.mesh.local_team(P).version(), 3);
+        let live = |agent: &AgentId| (agent.as_str() == "a").then_some(RUN_A);
+        let take = |e: &v1::SpecialistFlowEnable, live: &dyn Fn(&AgentId) -> Option<[u8; 16]>| {
+            flow_specialist_enable(
+                &n.ctx,
+                n.ctx.mesh.as_ref().unwrap(),
+                e,
+                crate::grants::now_ms(),
+                live,
+            )
+        };
+        let good = pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-1", true);
+        let before = n.store();
+        let refused = |what: &str, r: Result<v1::FlowInfo, Error>, want: ErrorCode, field: &str| {
+            let e = r.expect_err(what);
+            assert_eq!(e.code, want, "{what}");
+            let got = match e.params.get("field") {
+                Some(agora_protocol::ParamValue::Str(f)) => f.as_str(),
+                _ => "",
+            };
+            assert_eq!(got, field, "{what}");
+            assert_eq!(n.mesh.local_team(P).version(), 3, "{what}: the team");
+            assert!(n.mesh.flow_info(P).is_none(), "{what}: no flow");
+            assert_eq!(n.store(), before, "{what}: the store");
+        };
+        let bad_sig = || ErrorCode::ApprovalSignatureInvalid;
+        let invalid = || ErrorCode::ProtocolInvalidMessage;
+        refused(
+            "ordinary-domain signature",
+            take(
+                &pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-1", false),
+                &live,
+            ),
+            bad_sig(),
+            "",
+        );
+        refused(
+            "unknown device",
+            take(
+                &pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 3, "dev-9", true),
+                &live,
+            ),
+            bad_sig(),
+            "",
+        );
+        refused(
+            "wrong run",
+            take(
+                &pinned_enable(
+                    &n,
+                    who("a", 1),
+                    vec![pin([0xcc; 16], 2, 2)],
+                    3,
+                    "dev-1",
+                    true,
+                ),
+                &live,
+            ),
+            invalid(),
+            "pins",
+        );
+        refused(
+            "wrong revision",
+            take(
+                &pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 3, 3)], 3, "dev-1", true),
+                &live,
+            ),
+            invalid(),
+            "pins",
+        );
+        refused(
+            "pinned run not live here",
+            take(&good, &|_| Some([0xdd; 16])),
+            invalid(),
+            "pins",
+        );
+        refused(
+            "no process at all",
+            take(&good, &|_| None),
+            invalid(),
+            "pins",
+        );
+        refused(
+            "an agent the team does not have",
+            take(
+                &pinned_enable(
+                    &n,
+                    who("b", 2),
+                    vec![pin([0xb1; 16], 2, 2)],
+                    3,
+                    "dev-1",
+                    true,
+                ),
+                &live,
+            ),
+            invalid(),
+            "flow",
+        );
+        refused(
+            "stale team",
+            take(
+                &pinned_enable(&n, who("a", 1), vec![pin(RUN_A, 2, 2)], 2, "dev-1", true),
+                &live,
+            ),
+            ErrorCode::FlowStaleVersion,
+            "",
+        );
+        let mut no_pins = good.clone();
+        no_pins.pins.clear();
+        assert!(take(&no_pins, &live).is_err());
+        assert_eq!(n.store(), before);
+        // The wire: refused outright while the capability is not advertised.
+        let wire = super::super::execute::execute(&n.ctx, &Cmd::SpecialistFlowEnable(good.clone()));
+        assert_eq!(wire.unwrap_err().code, ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(n.store(), before);
+        // Accepted: the team keeps the complete enable, and it passes the rule both writers share.
+        let info = take(&good, &live).unwrap();
+        assert_eq!(
+            (info.team_version, info.state, info.name.as_str()),
+            (4, FlowState::Enabled as i32, "lead-dev")
+        );
+        let team = n.mesh.local_team(P);
+        assert_eq!(
+            team.flow().map(|f| f.statement.clone()),
+            Some(agora_protocol::flow::specialist_record(&good))
+        );
+        assert_eq!(check_pins(&team, &good, |_, _| true), Ok(()));
+        // A restart reads the pinned record back exactly, and an ordinary flow still restores (the other test).
+        let again = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &n.dir.join("m2"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        again.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+        again.set_team_writer(true);
+        assert_eq!(again.flow_info(P), Some(info));
+        assert_eq!(
+            again.local_team(P).flow().map(|f| f.statement.clone()),
+            Some(agora_protocol::flow::specialist_record(&good))
+        );
     }
 
     /// ADR-0169 decision 5 (t-6003 S3b-2): the owner's flow is taken at the next team version, kept on disk with the team (the store then

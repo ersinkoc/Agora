@@ -433,6 +433,20 @@ pub(crate) fn flow_of(s: &v1::FlowStatement) -> Option<agora_core::team::KeptFlo
     })
 }
 
+/// ADR-0185: what a stored pinned-flow record says, for the team: the digest, version and expiry of the statement inside the complete
+/// verified enable, the record itself kept as it is. `None` for anything that is not exactly such a record (it starts with a zero byte,
+/// which no ordinary statement does); an ordinary statement is read by [`flow_of`] as before.
+pub(crate) fn flow_of_record(record: &[u8]) -> Option<agora_core::team::KeptFlow> {
+    let agora_protocol::flow::StoredFlow::Specialist(enable) =
+        agora_protocol::flow::decode_record(record)?
+    else {
+        return None;
+    };
+    let mut kept = flow_of(enable.statement.as_ref()?)?;
+    kept.statement = record.to_vec();
+    Some(kept)
+}
+
 /// ADR-0155 slice 2: what a signed `TeamGrant` says, for the team (`None` for a grant this node does not take: an unknown action, a run
 /// or first run not of 16 bytes, no leader). The statement is kept as received.
 pub(crate) fn grant_of(g: &v1::TeamGrant) -> Option<agora_core::team::LeaderGrant> {

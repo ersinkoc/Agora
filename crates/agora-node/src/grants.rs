@@ -1680,7 +1680,29 @@ impl Grants {
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
     ) -> Result<(), Error> {
-        use agora_protocol::flow::{message_of, shape, FlowShape};
+        self.flow_statement_signed(s, now, || Ok(agora_protocol::flow::message_of(s)))
+    }
+
+    /// ADR-0185: [`Self::flow_statement_action`] for a pinned enable: the same shape, hash and device checks, with the signature taken
+    /// over the specialist message (its own domain), never over the ordinary one.
+    pub fn flow_specialist_action(
+        &self,
+        enable: &agora_protocol::v1::SpecialistFlowEnable,
+        now: u64,
+    ) -> Result<(), Error> {
+        let s = enable.statement.as_ref().ok_or_else(flow_invalid)?;
+        self.flow_statement_signed(s, now, || {
+            agora_protocol::flow::specialist_message(enable, now)
+        })
+    }
+
+    fn flow_statement_signed(
+        &self,
+        s: &agora_protocol::v1::FlowStatement,
+        now: u64,
+        signed: impl FnOnce() -> Result<Vec<u8>, agora_protocol::flow::FlowShape>,
+    ) -> Result<(), Error> {
+        use agora_protocol::flow::{shape, FlowShape};
         match shape(s, now) {
             Ok(()) => {}
             Err(FlowShape::Invalid) => return Err(flow_invalid()),
@@ -1691,7 +1713,12 @@ impl Grants {
             return Err(flow_invalid());
         }
         // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
-        self.owner_signed(&s.signer_device_id, &message_of(s), &s.signature, now)
+        let message = signed().map_err(|e| match e {
+            FlowShape::Invalid => flow_invalid(),
+            FlowShape::Expired => Error::new(ErrorCode::FlowNotEnabled),
+            FlowShape::Signature => flow_signature_invalid(),
+        })?;
+        self.owner_signed(&s.signer_device_id, &message, &s.signature, now)
             .map_err(|code| {
                 if code == ErrorCode::AuthForbidden {
                     Error::new(ErrorCode::AuthForbidden).with("action", "flow")

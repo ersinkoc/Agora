@@ -151,6 +151,10 @@ fn unhex(text: &str, max: usize) -> Option<Vec<u8>> {
 /// when it was taken). A flow of 64 KiB and its statement's other fields fit in 80 KiB.
 fn stored_flow(text: &str) -> Option<agora_core::team::KeptFlow> {
     let bytes = unhex(text, 80 * 1024)?;
+    // ADR-0185: a pinned flow's complete enable record (a zero byte first, never an ordinary statement); everything else as before.
+    if bytes.first() == Some(&0) {
+        return crate::mesh_server::team_writer::flow_of_record(&bytes);
+    }
     let wire =
         <agora_protocol::v1::FlowStatement as prost::Message>::decode(bytes.as_slice()).ok()?;
     let flow = crate::mesh_server::team_writer::flow_of(&wire)?;

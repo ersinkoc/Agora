@@ -163,9 +163,19 @@ impl MeshServer {
 
 /// The answer to `FlowEnable` and `FlowStop`.
 pub(crate) fn flow_info(project: &str, kept: &KeptFlow, state: FlowState) -> v1::FlowInfo {
-    let name = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-        .map(|s| s.name)
-        .unwrap_or_default();
+    // ADR-0185: a pinned flow's record starts with a zero byte; its name is the statement inside the enable. Others are read as before.
+    let name = if kept.statement.first() == Some(&0) {
+        match agora_protocol::flow::decode_record(&kept.statement) {
+            Some(agora_protocol::flow::StoredFlow::Specialist(e)) => {
+                e.statement.map(|s| s.name).unwrap_or_default()
+            }
+            _ => String::new(),
+        }
+    } else {
+        <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+            .map(|s| s.name)
+            .unwrap_or_default()
+    };
     v1::FlowInfo {
         project_id: project.to_string(),
         name,
