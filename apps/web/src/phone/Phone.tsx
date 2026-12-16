@@ -12,7 +12,7 @@ import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
 import { t } from '../i18n';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
-import { diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
+import { boardKey, diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { DiskAlertsLine } from '../components/MachineGauges';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import type { ChatSource } from '../net/chat';
@@ -77,6 +77,7 @@ import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
 import { FlowPage } from '../flows/FlowPage';
 import { flowKey, useProjectFlow } from '../flows/flowSource';
+import { ProjectTeam, useTeamTab } from '../components/ProjectTeam';
 import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
@@ -747,7 +748,7 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'messages' && onChat ? <PhoneChat item={item} {...(message !== undefined ? { message } : {})} fleet={agents} messages={chatMessages} onFolder={onChat} onBack={onBack} onOpen={onOpen} />
-        : tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} />
+        : tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} machines={machines ?? []} />
         : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={tab === 'changes' ? changedFolders(agents) : []} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>
     </PhoneShell>
@@ -757,34 +758,59 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
 // t-4361: the phone's Board is a project's tasks as the window's Board draws them (on a phone-narrow screen its columns are tabs with
 // their counts, and Add task where the board can be written), on the project chosen last on this device, else the first.
 const PHONE_BOARD_KEY = 'agora.shell.board.last';
-function PhoneBoard({ boards }: { boards: readonly BoardModel[] }) {
+// The window remembers the project. During this visit also distinguish its machine boards.
+function phoneBoardId(board: BoardModel) {
+  return board.writer ? boardKey(board) : board.projectId;
+}
+function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machines: readonly MachineModel[] }) {
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
-  const [flowOpen, setFlowOpen] = useState(false);
-  const board = boards.find((b) => b.projectId === chosen) ?? boards[0];
-  const fKey = board ? flowKey(board) : undefined;
+  const board = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? boards[0];
+  const choose = (next: BoardModel | undefined) => {
+    if (!next) return;
+    setChosen(phoneBoardId(next));
+    try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
+  };
+  const [detail, setDetail] = useState<{ project: string; page: 'team' | 'flow' }>();
+  const team = useTeamTab(board ?? {});
+  const fKey = board && flowKey(board);
   const { source: flowSource } = useProjectFlow(fKey);
+  const page = detail && board && detail.project === phoneBoardId(board) && (detail.page !== 'team' || team) ? detail.page : undefined;
+  const header = useRef<HTMLDivElement>(null);
+  const previous = useRef(page);
+  useEffect(() => {
+    if (detail && !page) setDetail(undefined);
+    if (!page && previous.current) header.current?.querySelector<HTMLButtonElement>(`[data-phone-${previous.current}-open]`)?.focus();
+    previous.current = page;
+  }, [detail, page]);
   if (!board) return null;
-  const choose = (id: string) => { setChosen(id); setFlowOpen(false); try { localStorage.setItem(PHONE_BOARD_KEY, id); } catch { /* holds for this visit */ } };
-  // t-6005: the board's flow line (or Flow button when no flow runs yet) opens the project's Flow page in place, with a way back to the columns.
-  if (flowOpen) return <div className="phone-board phone-board--flow" data-phone-flow>
-    <Button variant="ghost" size="sm" className="self-start" onClick={() => setFlowOpen(false)}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" />{visible(board.project)}</Button>
-    <FlowPage board={board} phone />
+  const open = (page: 'team' | 'flow') => setDetail({ project: phoneBoardId(board), page });
+  if (page) return <div className="phone-board phone-board--page"
+    data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}>
+    <Button autoFocus variant="ghost" size="sm" className="self-start max-w-full" onClick={() => setDetail(undefined)}>
+      <Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /><span className="truncate">{visible(board.project)}</span>
+    </Button>
+    {page === 'team' ? <ProjectTeam board={board} machines={machines} /> : <FlowPage board={board} phone />}
   </div>;
   return <div className="phone-board" data-phone-board>
-    <div className="phone-board__head">
+    <div ref={header} className="phone-board__head">
       {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
-        <select value={board.projectId} onChange={(e) => choose(e.target.value)} data-phone-board-project>
-          {boards.map((b) => <option key={b.projectId} value={b.projectId}>{visible(b.project)}</option>)}
+        <select value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
+          {boards.map((b) => <option key={phoneBoardId(b)} value={phoneBoardId(b)}>
+            {visible(b.project)}{b.writer && ` · ${visible(b.writer.name)}`}
+          </option>)}
         </select>
       </label>}
-      {boards.length === 1 && <h2 className="phone-section__title">{visible(board.project)}</h2>}
+      {boards.length === 1 && <h2 className="phone-section__title"><span className="truncate">{visible(board.project)}</span></h2>}
+      {team && <Button variant="ghost" size="sm" data-phone-team-open="" onClick={() => open('team')}>
+        <Icon name="agents" className="size-4" />{t('projects-tab-team')}
+      </Button>}
       {flowSource && fKey !== undefined && (
-        <Button variant="ghost" size="sm" data-phone-flow-open="" onClick={() => setFlowOpen(true)}>
+        <Button variant="ghost" size="sm" data-phone-flow-open="" onClick={() => open('flow')}>
           <Icon name="flow" className="size-4" />{t('flow-row')}
         </Button>
       )}
     </div>
-    <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => setFlowOpen(true)} />
+    <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => open('flow')} />
   </div>;
 }
 

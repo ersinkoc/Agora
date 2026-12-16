@@ -82,7 +82,9 @@ pinch zoom stays on.
    - **Board** (`#/board`, which keeps the bar and the other tabs' top bar: its title, Search and the theme, t-4501; screens
      `screens/phone-frame-board-{dark,light}.png`): a project's tasks as the window's Board draws them (t-4361). The project is a choice
      (the last one chosen on this device, else the first), the columns are tabs with their counts, and Add task is there where the
-     board can be written;
+     board can be written. When a project has multiple boards, the machine name identifies each local board.
+     When the selected project offers **Team** in the window, **Team** in the board header opens
+     that same page with the same permissions. The button with the project name takes you back to its tasks (t-9589).
    - **More** (`#/more`, t-4421, the frame `phoneMore`): a page, not a sheet over the bar. It lists the places that do not fit the
      bar in the icon bar's order, each with its live fact while there is one: **Team chat** (`#/messages`, how many unread, as the
      badge counts them), **Changes** (`#/changes`, the files changed in every folder, a shared folder once), **Usage** (`#/usage`, the

@@ -12,6 +12,7 @@ import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { DOCK_DWELL_MS, PhoneDetails, PhoneHome } from './Phone';
 import { demoBoards } from '../fixtures';
+import { TeamContext } from '../components/ProjectTeam';
 import { FlowContext } from '../flows/flowSource';
 import { fixedFlowSource } from '../flows/flowDemo';
 import { phoneScreen } from './nav';
@@ -165,6 +166,54 @@ describe("the phone's Board", () => {
     expect(board.textContent).toContain('Run the API suite against the new schema');
     // A place of the bottom bar: no Back.
     expect(host.querySelector('button[aria-label="Back to the list"]')).toBeNull();
+  });
+
+  it('opens the selected Team, restores focus on Back and drops it when the team is no longer available', () => {
+    const drawBoard = (speaks: boolean, boards = demoBoards) => act(() => root.render(
+      <TeamContext.Provider value={{ speaks: () => speaks, agents: fleet, online: new Set<string>() }}>
+        <PhoneDetails tab="board" agents={fleet} machines={machines} boards={boards} messages={[]} onOpen={() => undefined} onBack={() => undefined} />
+      </TeamContext.Provider>,
+    ));
+    const open = () => host.querySelector<HTMLButtonElement>('[data-phone-team-open]');
+    const page = () => host.querySelector('[data-project-team]');
+    drawBoard(false);
+    expect(open()).toBeNull();
+    drawBoard(true, demoBoards.map(b => ({ ...b, teamWriter: null })));
+    expect(open()).toBeNull();
+    drawBoard(true);
+    const pick = host.querySelector<HTMLSelectElement>('[data-phone-board-project]')!;
+    act(() => { pick.value = 'demo-api-tests'; pick.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(open()?.textContent).toContain('Team');
+    act(() => open()!.click());
+    expect(page()?.getAttribute('data-project-team')).toBe('demo-api-tests');
+    expect(host.textContent).not.toContain('Project specialists');
+    const back = host.querySelector<HTMLButtonElement>('[data-phone-team] > button')!;
+    expect(document.activeElement).toBe(back);
+    act(() => back.click());
+    expect(document.activeElement).toBe(open());
+    expect(host.textContent).toContain('Run the API suite against the new schema');
+    act(() => open()!.click());
+    drawBoard(false);
+    expect(page()).toBeNull();
+    drawBoard(true);
+    expect(page()).toBeNull();
+    act(() => open()!.click());
+    drawBoard(true, demoBoards.slice(0, 1));
+    expect(page()).toBeNull();
+    expect(host.textContent).toContain('Keep the session cookie across a restart');
+
+    // The hub copy can have no Team while the same project's machine board has one.
+    const copy = { ...demoBoards[0]!, teamWriter: null };
+    const local = { ...demoBoards[0]!, writer: { id: 'm1', name: 'desk' } };
+    drawBoard(true, [copy, local]);
+    expect(open()).toBeNull();
+    const select = host.querySelector<HTMLSelectElement>('[data-phone-board-project]')!;
+    expect(select.options[1]?.textContent).toContain('desk');
+    act(() => { select.selectedIndex = 1; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    act(() => open()!.click());
+    expect(page()).not.toBeNull();
+    drawBoard(true, [demoBoards[0]!]);
+    expect(page()).toBeNull();
   });
 
   it('offers a Flow button on PhoneBoard even when no flow is running yet (t-6971)', () => {

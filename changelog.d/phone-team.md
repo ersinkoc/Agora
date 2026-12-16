@@ -1,0 +1,1 @@
+- On a phone, open Team from the project board and tap the project name to return to its tasks (ADR-0155).

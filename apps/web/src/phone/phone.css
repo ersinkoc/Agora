@@ -114,7 +114,7 @@ html:has(.phone) body { overscroll-behavior: none; }
 .phone-board__head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .phone-board__head > .phone-section__title, .phone-board__head > .phone-board__pick { flex: 1; min-width: 0; }
 .phone-board__pick select { width: 100%; }
-.phone-board--flow { overflow-y: auto; }
+.phone-board--page { overflow-y: auto; }
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */
 .phone-office { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }

@@ -125,6 +125,7 @@ try {
             buttons: [...document.querySelectorAll('.phone__top button')].map((b) => b.getAttribute('aria-label')) }));
           const agentsTop = await topOf(agents);
           const board = await go('board');
+          check(await board.locator('[data-phone-team-open]').count() === 0, `${tag}: the demo without a team source offers no Team button`);
           const b = await topOf(board);
           check(agentsTop.buttons[0] === 'Start an agent' && b.buttons.join(',') === agentsTop.buttons.slice(1).join(',') && b.buttons.includes('Search') && b.h === agentsTop.h,
             `${tag}: Board's top bar is the other tabs' bar (${b.buttons.join(' | ')}, ${b.h} px; Agents ${agentsTop.buttons.join(' | ')}, ${agentsTop.h} px)`);
