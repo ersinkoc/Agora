@@ -95,6 +95,32 @@ The node keeps the record privately on that machine. If the files or their refer
 
 This protection relies on confinement. An unconfined agent runs as your account and can change that account's files, including the registry.
 
+## Machine policy for restoring permissions
+
+By default, when the node starts a new process to resume an interrupted agent, it tries to restore the
+permission mode the owner explicitly chose at launch. A mode reported later by the running agent does
+not count as a launch choice. The current agent definition, machine policy and confinement still apply.
+If the agent supplied no session ID, the owner can use **Start again** to start a new conversation with
+the same permission checks. Starting fresh when a saved session ID exists follows the normal rules for
+a new launch.
+
+To disable restoration on this machine, the owner can set this line in `data/policy`.
+
+```text
+resume.restore_permissions = false
+```
+
+The node reads the file again before restoring a launch choice. Remove the line or set `resume.restore_permissions = true` to restore the default. The setting does not
+change an agent that is still running.
+
+If the saved choice was to run without asking and the agent starts in asking mode, the lock in the window
+explains why. Look for one of these messages.
+
+- “This machine requires the agent to ask before acting” means the current machine rules require approval.
+- “This machine has permission mode restoration turned off” means the local setting disables restoration.
+- “The saved permission mode could no longer be applied” means the saved choice is no longer usable,
+  for example because the agent no longer offers it.
+
 ## Flow permission
 
 Run `agora node flow status` as the user that runs the node on that machine. Set the permission with `agora node flow off`,

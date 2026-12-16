@@ -75,6 +75,21 @@ project; **Machine** above that list groups the agents by machine instead. On **
 - From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
   stop AGENT_ID` (`agora agent kinds` lists the kinds this machine can start).
 
+## Resume or start again after an interruption
+
+Choose **Resume** to continue a saved conversation. If the agent did not provide a session ID, choose
+**Start again** to open a new conversation in the same folder. In both cases Agora tries to keep the
+permission mode you explicitly chose when you started that agent. If you have a saved conversation and
+choose to start a new one instead, the usual permissions for a new start apply.
+
+Check the agent in the window. **Runs without asking** means it can act without waiting for your approval.
+If it now asks, point to the lock to see why. The machine may require approval, its owner may have
+turned off restoration, or the agent may no longer offer the saved option.
+
+The machine owner can turn off restoration with `resume.restore_permissions = false` in
+`~/.agora/data/policy` on the machine that runs the agent. See `agora manual files` for the policy and
+how to restore the default.
+
 ## Read a running terminal agent's conversation
 
 Open the agent and choose **Conversation** beside **Terminal**. The agent keeps running while you
