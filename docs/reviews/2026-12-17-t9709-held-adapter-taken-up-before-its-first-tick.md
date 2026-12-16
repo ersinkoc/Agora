@@ -122,3 +122,34 @@ v1's spawn-record fallback for pipes is dropped. In its place:
 This is the holder take-up (ADR-0079), so agent-246 gets the attacker read. It only narrows what is trusted: a held adapter is
 adopted when the ledger names this holder, which is unchanged, and, from now on, when its session is bound to the very process the
 holder reports.
+
+## As built
+- **Ledger** (`ledger.rs`): `Entry::adapter_run` (`AdapterRun::Absent | Bound(run) | Malformed`), written as the `adapter_run` key only
+  when not absent; a key that does not read stays one that does not read. `record_held_adapter` takes a `HeldAdapterRecord` and writes
+  it in one write while its run is the entry's. `set_adapter_state` takes the run and binds it. `set_holder_in`,
+  `set_confinement_in` and `set_held_confinement_in` gate on a run (`None`: any run; the old names call them with `None`). A new
+  run's `AgentStarted` clears the session, capabilities and `adapter_run`. `VERSION` stays 1.
+- **Snapshot** (`Supervisor::held_adapter_snapshot`): run, process identity (read under the same lock, and `None` unless its run is
+  the snapshot's), holder, session, capabilities, level and the held mark. `held_adapter_states()` returns the run as well.
+- **Record** (`workers::record_held_adapter`): from `say_session_after_start` on every start path, and from the tick right after
+  `supervisor_events` for each `SupervisorEvent::Started` (an automatic restart). A failed write is logged.
+- **Tick** (`node.rs`): holder and confinement writes for an adapter, and its `set_adapter_state`, carry the snapshot's run.
+- **Take-up** (`workers::session_of_this_run`): a non-empty session, then the run match (or no key).
+- **Deviation from the plan, for the test only:** a node that is stopping refuses a launch (`node.offline`), so `begin_stop` before
+  the start cannot hold off the tick. A hidden test hook, `Node::hold_supervision(on)`, makes the supervision loop skip its turns
+  while set. It is read under the supervisor's lock, which its setter takes, and it returns how many turns it held off (the test
+  checks more than 0). It is never set outside a test.
+- **Red proofs (all red):**
+  - R1: no record → the regression's record check fails.
+  - R1b: no record and no check → "the agent was not taken up again", so the node's clean stop does not cover it.
+  - R2: no run check at the take-up → `a_kept_adapter_session_is_taken_up_only_for_its_own_run` fails.
+  - R3: no clear at a new run → `a_new_run_drops_…` and `a_legacy_session_is_not_taken_up_…` fail.
+- **agent-246's code read (v2):**
+  - After a restart, the tick takes the holder's agents in the same pass as its refreshed list, so an agent started while the lock
+    was let go is never written as the node's own. An adapter whose run cannot be told gets none of the run-gated writes.
+  - A start keeps the adapter session only for the same process or a start that names the entry's own run. A start with no run, or
+    one that does not read, clears it (red proof R5: without it, `a_new_run_drops_…` fails).
+  - While held adapters run, the tick writes the ledger file again when a write is waiting. A start's record whose write failed is
+    then not left in memory only. The regression reads the binding from the file before the node goes.
+  - `since_ms` is 0 in the record, as the tick writes it for an adapter: #925's spawn times are only for terminal agents, and a
+    pipe take-up compares no such time.

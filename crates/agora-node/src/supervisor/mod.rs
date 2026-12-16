@@ -50,6 +50,7 @@ mod start;
 pub(crate) use start::{start_checkout, DirectoryStep};
 
 pub(crate) use bound_input::{BoundAdapter, BoundAdapterError, BoundTerminalState};
+pub(crate) use helpers::held_run_of;
 pub(crate) use helpers::inherited_session_markers;
 pub(crate) use helpers::log_call_failure;
 use helpers::*;
@@ -176,6 +177,19 @@ type RunHook = Box<dyn Fn(&AgentId, &str, Option<[u8; 16]>) + Send>;
 /// the spawn returns, so a node killed before its supervision tick writes the process to the ledger still left a record of it
 /// ([`crate::spawn_record`]). Called without the supervisor's lock.
 pub type ProcessHook = Arc<dyn Fn(&AgentId, u32, u64) + Send + Sync>;
+
+/// t-9709: [`Supervisor::held_adapter_snapshot`].
+#[derive(Debug, Clone)]
+pub struct HeldAdapterSnapshot {
+    pub run: [u8; 16],
+    pub process: agora_platform::ProcessIdentity,
+    pub holder: (u32, u64),
+    pub session: String,
+    pub capabilities: Vec<String>,
+    pub launched_level: Option<&'static str>,
+    pub next_level: &'static str,
+    pub held: Option<(bool, Option<PathBuf>)>,
+}
 
 pub(crate) type RestartPromptHook =
     Box<dyn Fn(&AgentId, &str, &str) -> Result<Option<String>, SupervisorError> + Send>;

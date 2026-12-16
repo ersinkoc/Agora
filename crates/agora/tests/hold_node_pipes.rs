@@ -2391,3 +2391,97 @@ fn a_stop_in_the_middle_of_a_secret_value_leaves_no_piece_of_it_on_disk() {
         leaked(&body)
     );
 }
+
+/// t-9709 (agent-246's regression): a held adapter whose node went right after its start answered, before any supervision tick, is
+/// taken up by the next node, the same process, and answers a prompt: its start recorded what the next node needs (holder, process,
+/// session bound to its run) in one write before it answered. The supervision loop is stopped before the start (`begin_stop`), so no
+/// tick wrote any of it; the start's own events, which only that loop would take, are still waiting when the node goes.
+#[test]
+fn a_held_adapter_started_just_before_its_node_went_is_taken_up_not_ended() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("before-tick");
+    let node = rig.node();
+    // No supervision tick from here: a turn of the loop that had begun took its list before the agent existed.
+    node.hold_supervision(true);
+    let id = rig.launch(&node);
+    assert!(held(&node, &id), "not started through the holder");
+    let pid = pid_of(&node, &id);
+    let entry = node.ledger.get(&id).expect("the agent in the ledger");
+    let run = entry.run.expect("its run");
+    assert!(
+        entry.holder_pid != 0
+            && entry.pid == pid
+            && !entry.adapter_session.is_empty()
+            && entry.adapter_run == agora_node::ledger::AdapterRun::Bound(run),
+        "the start did not record the agent: {entry:?}"
+    );
+    // In the file before the node goes, not only in memory (agent-246: a clean stop writes what is in memory).
+    let on_disk = recorded_on_disk(&rig, &id);
+    assert!(
+        on_disk.0 != 0 && on_disk.1 == on_disk.2 && !on_disk.1.is_empty() && on_disk.3,
+        "the start's record is not in the file: {on_disk:?}"
+    );
+    // The loop ran and was held off meanwhile; still held, it lets the node go with no tick between.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        node.hold_supervision(true) > 0,
+        "the supervision loop did not run"
+    );
+    drop(node);
+    assert!(alive(pid), "the adapter ended with its node");
+
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    assert_eq!(pid_of(&node, &id), pid, "a new process stands for it");
+    assert!(!node.ledger.get(&id).unwrap().interrupted());
+    prompt(&node, &id, "after");
+    wait_for("the answer after the take-up", || said(&node, &id, "after"));
+}
+
+/// t-9709: the same start with nothing recorded for it (the node went before the start answered): the next node does not take it up
+/// on what it cannot tell, and ends it.
+#[test]
+fn a_held_adapter_whose_start_recorded_nothing_is_ended_by_the_next_node() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("unrecorded");
+    let node = rig.node();
+    node.hold_supervision(true);
+    let id = rig.launch(&node);
+    assert!(held(&node, &id), "not started through the holder");
+    let pid = pid_of(&node, &id);
+    let run = node.ledger.get(&id).and_then(|e| e.run).expect("its run");
+    // As if the start's record had not been written: no session for this run.
+    assert!(node.ledger.set_adapter_state(&id, run, "", &[], 1));
+    drop(node);
+    assert!(alive(pid), "the adapter ended with its node");
+
+    let node = rig.node();
+    assert!(!held(&node, &id), "an agent with no session was taken up");
+    wait_for("the adapter to be ended", || !alive(pid));
+}
+
+/// t-9709: what the ledger file says of `id`: its holder's pid, its run, the run its adapter session is bound to, and whether it has
+/// a session.
+fn recorded_on_disk(rig: &Rig, id: &str) -> (u64, String, String, bool) {
+    let text =
+        std::fs::read_to_string(rig.root.join("data/sessions/ledger.json")).expect("ledger file");
+    let v: serde_json::Value = serde_json::from_str(&text).expect("ledger json");
+    let e = v["entries"]
+        .as_array()
+        .and_then(|a| a.iter().find(|e| e["agent_id"] == id))
+        .cloned()
+        .unwrap_or_default();
+    let text_of = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+    (
+        e["holder_pid"].as_u64().unwrap_or(0),
+        text_of("run"),
+        text_of("adapter_run"),
+        !text_of("adapter_session").is_empty(),
+    )
+}

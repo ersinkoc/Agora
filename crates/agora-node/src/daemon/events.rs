@@ -1181,8 +1181,10 @@ impl EventSink {
         id: &AgentId,
         launched: Option<&String>,
     ) {
-        let (session, events, views) = {
+        let (session, events, views, held) = {
             let sup = supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            // t-9709: a held adapter's state for the ledger, in the same pass as the rest.
+            let held = sup.held_adapter_snapshot(id);
             let events = sup.session_events(id);
             let views = if events.is_empty() {
                 Vec::new()
@@ -1193,8 +1195,13 @@ impl EventSink {
                 .session_of(id)
                 .or_else(|| sup.reported_session_of(id))
                 .or_else(|| launched.cloned());
-            (session, events, views)
+            (session, events, views, held)
         };
+        // t-9709: recorded right after its `AgentStarted` (the caller recorded it), before the start answers: what the supervision tick
+        // would write, so a node that goes before that tick leaves a held adapter the next node takes up rather than ends.
+        if let (Some(ledger), Some(held)) = (self.ledger.get(), held) {
+            super::workers::record_held_adapter(ledger, id, held);
+        }
         if let Some(session) = &session {
             self.session_reported(id, session);
         }

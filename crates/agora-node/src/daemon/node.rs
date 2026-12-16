@@ -610,6 +610,8 @@ impl Node {
         // The node's stop flag: its threads end on it, and its control commands and helper starts are refused once it is set (ADR-0104
         // O2).
         let stop = Arc::new(AtomicBool::new(false));
+        let supervision_held =
+            Arc::new((AtomicBool::new(false), std::sync::atomic::AtomicU64::new(0)));
         // ADR-0170 (t-5861): this machine's start grants, read back and checked again (fail-closed: a file that does not read drops
         // them all), and the plan readings a granted start is held to.
         let start_grants = {
@@ -1218,6 +1220,7 @@ impl Node {
             let shared_tick = Arc::clone(&shared);
             let ledger_tick = Arc::clone(&ledger);
             let spawned_tick = Arc::clone(&spawn_record);
+            let held_tick = Arc::clone(&supervision_held);
             // ADR-0136: what the machine's figures need: the node's data folder and worktree folder (to mark their disks), and the
             // workspaces' size.
             let workspaces_tick = Arc::clone(&workspaces);
@@ -1272,7 +1275,7 @@ impl Node {
                             ended,
                             session_targets,
                             pids,
-                            held,
+                            mut held,
                             adapter_states,
                             status_quota,
                             restarts,
@@ -1284,6 +1287,12 @@ impl Node {
                             // of it and in one place, never half by a last tick.
                             if stop.load(Ordering::Acquire) {
                                 None
+                            } else if held_tick.0.load(Ordering::Acquire) {
+                                // t-9709, tests only (`Node::hold_supervision`): read under the lock its setter takes.
+                                held_tick.1.fetch_add(1, Ordering::AcqRel);
+                                drop(s);
+                                std::thread::sleep(TICK);
+                                continue;
                             } else {
                                 let events = s.tick(Instant::now());
                                 Some((
@@ -1318,7 +1327,10 @@ impl Node {
                                     Instant::now(),
                                     &mut events,
                                 ));
+                                // t-9709 (agent-246): which agents the holder runs, from the same pass as the list, so another
+                                // agent started while the lock was let go is never written as the node's own.
                                 views = s.list();
+                                held = s.held_agents();
                             }
                             for process in left {
                                 process.end();
@@ -1327,8 +1339,14 @@ impl Node {
                         // ADR-0079 decision 9: which holder each running agent is in, so the next node attaches instead of calling
                         // it interrupted. An agent the node runs itself records none (also after a fallback).
                         for v in views.iter().filter(|v| v.running) {
+                            // t-9709: an adapter's are written for the run of this snapshot only, never over a newer launch's; one
+                            // whose run cannot be told (its process not readable) gets none of them.
+                            let run = v.run_id.filter(|_| !v.terminal);
+                            let run_known = v.terminal || run.is_some();
                             let holder = held.1.filter(|_| held.0.contains(&v.id));
-                            ledger_tick.set_holder(v.id.as_str(), holder, now_ms());
+                            if run_known {
+                                ledger_tick.set_holder_in(v.id.as_str(), run, holder, now_ms());
+                            }
                             // t-574: the account this run started with, when this node launched it (one taken up keeps what was written).
                             if let Some(account) = &v.account {
                                 ledger_tick.set_account(v.id.as_str(), account, now_ms());
@@ -1336,21 +1354,27 @@ impl Node {
                             // ADR-0154: whether it runs a picked conversation, so a later resume never replaces that with a new one.
                             ledger_tick.set_picked(v.id.as_str(), v.picked, now_ms());
                             // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
-                            ledger_tick.set_confinement(
-                                v.id.as_str(),
-                                v.confinement,
-                                v.confinement_next,
-                                now_ms(),
-                            );
+                            if run_known {
+                                ledger_tick.set_confinement_in(
+                                    v.id.as_str(),
+                                    run,
+                                    v.confinement,
+                                    v.confinement_next,
+                                    now_ms(),
+                                );
+                            }
                             // t-6584 step 5: how the holder confined it, as this node checked (none: not through the holder), so the
                             // next node checks the run it takes up against it.
-                            ledger_tick.set_held_confinement(
-                                v.id.as_str(),
-                                v.held_confined
-                                    .as_ref()
-                                    .map(|(ns, git)| (*ns, git.as_deref())),
-                                now_ms(),
-                            );
+                            if run_known {
+                                ledger_tick.set_held_confinement_in(
+                                    v.id.as_str(),
+                                    run,
+                                    v.held_confined
+                                        .as_ref()
+                                        .map(|(ns, git)| (*ns, git.as_deref())),
+                                    now_ms(),
+                                );
+                            }
                         }
                         // ADR-0170 (t-6180 F1): the project of the start grant each agent was started under, so the stop of what a
                         // project's grant started still finds it after a restart when its asker is no longer in the ledger.
@@ -1358,13 +1382,20 @@ impl Node {
                             ledger_tick.set_start_grant_project(agent.as_str(), project, now_ms());
                         }
                         // ADR-0093: what a later node needs to take up an adapter agent the holder runs (it cannot ask the adapter again).
-                        for (agent, session, capabilities) in &adapter_states {
+                        // t-9709: each for the run it was read for (taken in the same pass as the session).
+                        for (agent, run, session, capabilities) in &adapter_states {
                             ledger_tick.set_adapter_state(
                                 agent.as_str(),
+                                *run,
                                 session,
                                 capabilities,
                                 now_ms(),
                             );
+                        }
+                        // t-9709 (agent-246): a start's record whose write failed is still in memory, and the writes above change
+                        // nothing when it holds the same: the file is written again here (nothing is done when nothing waits).
+                        if !adapter_states.is_empty() {
+                            let _ = ledger_tick.flush();
                         }
                         // ADR-0060: a new process (a start, a restart, a resume) is written to the ledger with its start time, so one
                         // that outlives a crashed node is recognised at the next start. Read only when the pid changed.
@@ -1522,6 +1553,23 @@ impl Node {
                         }
                         if !events.is_empty() {
                             ev.supervisor_events(&events, &views);
+                            // t-9709: a held adapter this tick restarted is recorded right after its `AgentStarted`, as a start is
+                            // (`say_session_after_start`), so a node that goes before the next tick leaves it to be taken up.
+                            for e in &events {
+                                if let SupervisorEvent::Started { agent } = e {
+                                    let snap = sup
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .held_adapter_snapshot(agent);
+                                    if let Some(snap) = snap {
+                                        super::workers::record_held_adapter(
+                                            &ledger_tick,
+                                            agent,
+                                            snap,
+                                        );
+                                    }
+                                }
+                            }
                         }
                         // Agents that ended on their own leave the mesh; the others keep their state current.
                         // An agent that will be restarted keeps its endpoint (the config it was launched with still
@@ -2177,6 +2225,7 @@ impl Node {
         Ok(Self {
             server: Some(server),
             stop,
+            supervision_held,
             ticker: Some(ticker),
             resume_wait,
             mail_resume,
@@ -2233,6 +2282,16 @@ impl Node {
     /// while it stops the node, so the loop cannot take what is waiting before the stop does.
     pub fn begin_stop(&self) {
         self.stop.store(true, Ordering::Release);
+    }
+
+    /// t-9709, for a test only: while `on`, the supervision loop takes nothing from the agents and writes nothing for them (no tick),
+    /// from the moment this returns (it is set under the supervisor's lock, which the loop reads it under). Returns how many of the
+    /// loop's turns it held off so far.
+    #[doc(hidden)]
+    pub fn hold_supervision(&self, on: bool) -> u64 {
+        let _s = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+        self.supervision_held.0.store(on, Ordering::Release);
+        self.supervision_held.1.load(Ordering::Acquire)
     }
 
     pub fn socket(&self) -> Option<&Path> {

@@ -1395,6 +1395,51 @@ fn counted_unconfined(ledger: &crate::ledger::Ledger, entry: &crate::ledger::Ent
     }
 }
 
+/// t-9709: whether the adapter session `entry` keeps may be taken up for the process the holder reports now, whose run is `held_run`:
+/// only when it was written for the entry's run and that run is that process (a held run's id is its process's, ADR-0109), never one
+/// an earlier run left. An entry without the key is one only a node from before wrote (a new run clears the key with the session),
+/// taken up as then; one whose key does not read is not. None at all (a new run's, not written yet) is never taken up.
+fn session_of_this_run(entry: &crate::ledger::Entry, held_run: Option<[u8; 16]>) -> bool {
+    !entry.adapter_session.is_empty()
+        && match entry.adapter_run {
+            crate::ledger::AdapterRun::Absent => true,
+            crate::ledger::AdapterRun::Malformed => false,
+            crate::ledger::AdapterRun::Bound(r) => entry.run == Some(r) && held_run == Some(r),
+        }
+}
+
+/// t-9709: writes a held adapter's [`crate::supervisor::HeldAdapterSnapshot`] to the ledger in one write
+/// ([`crate::ledger::Ledger::record_held_adapter`]). A write that fails is logged; the supervision tick writes the same again. `true`
+/// when it was written.
+pub(crate) fn record_held_adapter(
+    ledger: &crate::ledger::Ledger,
+    id: &AgentId,
+    snap: crate::supervisor::HeldAdapterSnapshot,
+) -> bool {
+    let record = crate::ledger::HeldAdapterRecord {
+        run: snap.run,
+        holder: snap.holder,
+        process: snap.process,
+        // What the tick writes for an adapter too (#925's spawn times are only for terminal agents that find their session in a
+        // file, `session_file_targets`); a pipe take-up compares no such time.
+        since_ms: 0,
+        session: &snap.session,
+        capabilities: &snap.capabilities,
+        launched_level: snap.launched_level,
+        next_level: snap.next_level,
+        held: snap.held.as_ref().map(|(ns, git)| (*ns, git.as_deref())),
+    };
+    let written = ledger.record_held_adapter(id.as_str(), &record, now_ms());
+    if !written {
+        // Operational log, not UI text.
+        crate::log_line!(
+            "holder: {} could not be recorded at its start; the next supervision tick writes it",
+            id.as_str()
+        );
+    }
+    written
+}
+
 /// A test seam, compiled into a debug build only (a release build has neither the variable's name nor the code that reads it): with
 /// `AGORA_TEST_TAKE_UP_UNCONFINED` set, no taken-up agent's confinement checks out (`crates/agora/tests/node_start_step.rs`).
 #[cfg(debug_assertions)]
@@ -1562,7 +1607,12 @@ pub(super) fn take_up_held(
         let theirs = entry
             .as_ref()
             .is_some_and(|e| (e.holder_pid, e.holder_started) == (session.pid, session.start));
-        let adoptable = entry.filter(|e| running && theirs && e.interrupted());
+        // t-9709: the run of the process the holder reports now, which a kept adapter session must be bound to.
+        let held_run = agora_platform::process_identity(p.info.pid)
+            .ok()
+            .and_then(|now| crate::supervisor::held_run_of(&now));
+        let adoptable = entry
+            .filter(|e| running && theirs && e.interrupted() && session_of_this_run(e, held_run));
         // A pipe agent this node does not take up is ended through the holder, like a terminal: an agent nobody reads is one nobody
         // answers.
         let gone = |id: &str| crate::holder_link::HeldPipe {
@@ -1801,6 +1851,78 @@ pub(super) fn record_new_processes(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// t-9709: a kept adapter session is taken up only for the run it was written for, when that run is the process the holder
+    /// reports; one with no binding (a node from before wrote it) is taken up as then, one whose binding does not read is not.
+    #[test]
+    fn a_kept_adapter_session_is_taken_up_only_for_its_own_run() {
+        use crate::ledger::{AdapterRun, Entry};
+        let entry = |run: u8, bound: AdapterRun| Entry {
+            run: Some([run; 16]),
+            adapter_session: "s-1".into(),
+            adapter_run: bound,
+            ..Entry::default()
+        };
+        assert!(session_of_this_run(
+            &entry(1, AdapterRun::Bound([1; 16])),
+            Some([1; 16])
+        ));
+        // Written for an earlier run, or the holder's process is another run (its pid reused).
+        assert!(!session_of_this_run(
+            &entry(2, AdapterRun::Bound([1; 16])),
+            Some([2; 16])
+        ));
+        assert!(!session_of_this_run(
+            &entry(1, AdapterRun::Bound([1; 16])),
+            Some([2; 16])
+        ));
+        assert!(!session_of_this_run(
+            &entry(1, AdapterRun::Bound([1; 16])),
+            None
+        ));
+        assert!(!session_of_this_run(
+            &entry(1, AdapterRun::Malformed),
+            Some([1; 16])
+        ));
+        assert!(session_of_this_run(
+            &entry(1, AdapterRun::Absent),
+            Some([9; 16])
+        ));
+        let none = Entry {
+            adapter_session: String::new(),
+            ..entry(1, AdapterRun::Bound([1; 16]))
+        };
+        assert!(!session_of_this_run(&none, Some([1; 16])));
+    }
+
+    /// t-9709: a session a node from before left (no binding) is not taken up for a later run that started before any tick wrote its
+    /// own: that run's start dropped it.
+    #[test]
+    fn a_legacy_session_is_not_taken_up_for_a_run_that_started_after_it() {
+        use agora_protocol::v1;
+        let l = crate::ledger::Ledger::in_memory();
+        let start = |run: u8, now: u64| {
+            l.observe(
+                &v1::event::Body::AgentStarted(v1::AgentStarted {
+                    run_id: vec![run; 16],
+                    agent_id: "a1".into(),
+                    project_id: "p".into(),
+                    node_id: "n".into(),
+                    worktree_id: "w".into(),
+                    kind: "fake".into(),
+                    level: 1,
+                    ..Default::default()
+                }),
+                now,
+            );
+        };
+        start(1, 1_000);
+        assert!(l.set_adapter_state("a1", [1; 16], "s-1", &[], 1_100));
+        l.forget_adapter_run_for_test("a1");
+        assert!(session_of_this_run(&l.get("a1").unwrap(), Some([9; 16])));
+        start(2, 1_200);
+        assert!(!session_of_this_run(&l.get("a1").unwrap(), Some([2; 16])));
+    }
 
     /// A repository with one commit of `a.txt`, removed on drop.
     struct Repo(PathBuf);

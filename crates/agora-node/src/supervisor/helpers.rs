@@ -25,17 +25,22 @@ pub(crate) fn inherited_session_markers(
 /// take-up. A held process whose birth cannot be checked gets no durable handoff identity.
 pub(super) fn process_run_id(pid: u32, held: bool) -> Option<[u8; 16]> {
     if held {
-        let process = agora_platform::process_identity(pid).ok()?;
-        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
-        digest.update(b"agora-task-handoff-run-v1\0");
-        digest.update(&process.pid.to_le_bytes());
-        digest.update(&process.started.to_le_bytes());
-        digest.update(process.boot.as_bytes());
-        return digest.finish().as_ref()[..16].try_into().ok();
+        return held_run_of(&agora_platform::process_identity(pid).ok()?);
     }
     let mut id = [0; 16];
     getrandom::getrandom(&mut id).ok()?;
     Some(id)
+}
+
+/// ADR-0109: the run of a held process, derived from its birth identity (pid, start time, boot). t-9709: what a held adapter's
+/// session is bound to, checked against the process the holder reports at a take-up.
+pub(crate) fn held_run_of(process: &agora_platform::ProcessIdentity) -> Option<[u8; 16]> {
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    digest.update(b"agora-task-handoff-run-v1\0");
+    digest.update(&process.pid.to_le_bytes());
+    digest.update(&process.started.to_le_bytes());
+    digest.update(process.boot.as_bytes());
+    digest.finish().as_ref()[..16].try_into().ok()
 }
 
 /// A random version 4 UUID, lower-case.

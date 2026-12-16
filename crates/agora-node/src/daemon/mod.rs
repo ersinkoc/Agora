@@ -1164,6 +1164,8 @@ pub struct Node {
     // Field order matters for drop: stop serving before the supervisor goes away.
     server: Option<ControlServer>,
     stop: Arc<AtomicBool>,
+    /// t-9709, tests: the supervision loop takes nothing while this is set ([`Node::hold_supervision`]); with the iterations it held.
+    supervision_held: Arc<(AtomicBool, std::sync::atomic::AtomicU64)>,
     ticker: Option<JoinHandle<()>>,
     /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
     resume_wait: Option<JoinHandle<()>>,

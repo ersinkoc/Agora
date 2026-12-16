@@ -290,12 +290,47 @@ impl Supervisor {
 
     /// ADR-0093: for each adapter agent that runs in the holder, what a later node needs to take it up and cannot ask: the adapter's
     /// own session id and the capabilities it declared. The node writes them to the ledger.
-    pub fn held_adapter_states(&self) -> Vec<(AgentId, String, Vec<String>)> {
+    /// t-9709: with the run each was read for, so the ledger binds it to that run and never writes it over a newer launch's (one
+    /// whose run cannot be told is left out: nothing binds it).
+    pub fn held_adapter_states(&self) -> Vec<(AgentId, [u8; 16], String, Vec<String>)> {
         self.adapters
             .iter()
             .filter(|(_, e)| e.running && e.adapter.as_ref().is_some_and(Adapter::is_held))
-            .map(|(id, e)| (id.clone(), e.session_id.clone(), e.capabilities.clone()))
+            .filter_map(|(id, e)| {
+                Some((
+                    id.clone(),
+                    e.run_id?,
+                    e.session_id.clone(),
+                    e.capabilities.clone(),
+                ))
+            })
             .collect()
+    }
+
+    /// t-9709: what the ledger needs to take a held adapter up before any supervision tick wrote it, read in one pass under the
+    /// supervisor's lock: its run, process, holder, session and capabilities, its level and how the holder confined it. `None` for an
+    /// agent that is not a running adapter the holder runs, one whose run or holder cannot be told, or one whose process is not its
+    /// run's any more (a held run's id is its process's, ADR-0109): a session is never bound to another process that got the pid.
+    pub fn held_adapter_snapshot(&self, id: &AgentId) -> Option<HeldAdapterSnapshot> {
+        let e = self.adapters.get(id).filter(|e| e.running)?;
+        let adapter = e.adapter.as_ref().filter(|a| a.is_held())?;
+        let holder = self.holder.as_ref().and_then(|h| h.identity())?;
+        let run = e.run_id?;
+        let process = agora_platform::process_identity(adapter.pid()).ok()?;
+        if super::held_run_of(&process) != Some(run) {
+            return None;
+        }
+        let view = self.list().into_iter().find(|v| &v.id == id)?;
+        Some(HeldAdapterSnapshot {
+            run,
+            process,
+            holder,
+            session: e.session_id.clone(),
+            capabilities: e.capabilities.clone(),
+            launched_level: view.confinement,
+            next_level: view.confinement_next,
+            held: view.held_confined,
+        })
     }
 
     /// ADR-0093 decisions 1 and 3: takes an adapter agent the holder kept running while the node was away. Nothing is started and the

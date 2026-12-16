@@ -57,6 +57,18 @@ const ADAPTER_SESSION_MAX: usize = 256;
 const ADAPTER_CAPS_MAX: usize = 64;
 const ADAPTER_CAP_MAX: usize = 64;
 
+/// t-9709: which run an adapter's kept session belongs to ([`Entry::adapter_run`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AdapterRun {
+    /// No key: a session written by a node from before, or none (a new run clears it).
+    #[default]
+    Absent,
+    /// The run it was written for.
+    Bound([u8; 16]),
+    /// A key that does not read as a run: never taken up on it.
+    Malformed,
+}
+
 /// One agent in the ledger.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
@@ -147,6 +159,10 @@ pub struct Entry {
     /// (the adapter's own session id, and the capabilities it declared in `initialize`). Empty otherwise.
     pub adapter_session: String,
     pub adapter_capabilities: Vec<String>,
+    /// t-9709: the run [`Self::adapter_session`] belongs to, written with it ([`Ledger::set_adapter_state`],
+    /// [`Ledger::record_held_adapter`]) and cleared with it when a new run starts. A node that takes a held adapter up adopts it only when
+    /// this names the entry's run and the run of the process the holder reports.
+    pub adapter_run: AdapterRun,
     /// t-574 (ADR-0134 decision 5): the account its current run started with (`Some("")`: none, the agent's ordinary configuration),
     /// written by the node that launched it ([`Ledger::set_account`]); `None` when not known (an entry from before, or not written yet),
     /// which `agora node account remove` treats as possibly any account of the kind. Never leaves the machine.
@@ -519,6 +535,55 @@ fn level_word(v: &Value, k: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// t-6584 step 5: how [`Ledger::set_held_confinement`] writes `held`: `confined_by`, `namespaced` and a Git file named as the node
+/// names them (anything else is not kept).
+fn held_record(held: Option<(bool, Option<&Path>)>) -> (String, bool, String) {
+    match held {
+        Some((ns, git)) => (
+            CONFINED_BY_STEP.to_string(),
+            ns,
+            git.and_then(Path::to_str)
+                .filter(|p| git_config_named(p))
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        None => (String::new(), false, String::new()),
+    }
+}
+
+/// ADR-0093: an adapter's session and capabilities as the file is read back: a value that would read back empty or cut is not written
+/// at all (an empty session makes the next node end the agent instead of taking it up with something it was never told).
+fn adapter_bounded<'a>(session: &'a str, capabilities: &'a [String]) -> (&'a str, &'a [String]) {
+    if session.len() <= ADAPTER_SESSION_MAX
+        && capabilities.len() <= ADAPTER_CAPS_MAX
+        && capabilities.iter().all(|c| c.len() <= ADAPTER_CAP_MAX)
+    {
+        (session, capabilities)
+    } else {
+        ("", &[])
+    }
+}
+
+/// t-9709: what [`Ledger::record_held_adapter`] writes, from one supervisor snapshot.
+#[derive(Debug, Clone)]
+pub struct HeldAdapterRecord<'a> {
+    /// The run of the snapshot, derived from `process` (a held run's id is its process's, ADR-0109).
+    pub run: [u8; 16],
+    pub holder: (u32, u64),
+    pub process: agora_platform::ProcessIdentity,
+    pub since_ms: u64,
+    pub session: &'a str,
+    pub capabilities: &'a [String],
+    pub launched_level: Option<&'a str>,
+    pub next_level: &'a str,
+    pub held: Option<(bool, Option<&'a Path>)>,
+}
+
+/// t-9709: whether a write for `run` (`None`: any run) is still the entry's to take.
+fn in_run(e: &Entry, run: Option<[u8; 16]>) -> bool {
+    run.is_none_or(|r| e.run == Some(r))
+}
+
 fn number(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -635,6 +700,18 @@ impl Entry {
             o.insert("namespaced".into(), json!(self.namespaced));
             if !self.git_config.is_empty() {
                 o.insert("git_config".into(), json!(self.git_config));
+            }
+        }
+        // t-9709: only for a kept adapter session, for the same reason. One that did not read stays one that does not read.
+        if let Some(o) = v.as_object_mut() {
+            match self.adapter_run {
+                AdapterRun::Absent => {}
+                AdapterRun::Bound(r) => {
+                    o.insert("adapter_run".into(), json!(run_hex(&r)));
+                }
+                AdapterRun::Malformed => {
+                    o.insert("adapter_run".into(), json!(""));
+                }
             }
         }
         // t-6413: only while it was resumed for mail within the hour, for the same reason.
@@ -824,6 +901,13 @@ impl Entry {
                         .collect()
                 })
                 .unwrap_or_default(),
+            adapter_run: match v.get("adapter_run") {
+                None => AdapterRun::Absent,
+                Some(r) => r
+                    .as_str()
+                    .and_then(hex_run)
+                    .map_or(AdapterRun::Malformed, AdapterRun::Bound),
+            },
             // An account id as the node makes them (`acct-` and 16 hex digits) or empty; anything else is not known.
             account: v
                 .get("account")
@@ -1199,10 +1283,25 @@ impl Ledger {
     /// ADR-0079 decision 9: the terminal holder the agent runs in now (`None`: the node's own). Written when it changed. `false` when the
     /// ledger does not hold the agent yet (try again later), as [`Self::set_process`].
     pub fn set_holder(&self, agent_id: &str, holder: Option<(u32, u64)>, now_ms: u64) -> bool {
+        self.set_holder_in(agent_id, None, holder, now_ms)
+    }
+
+    /// t-9709: [`Self::set_holder`] for the run `run` only: nothing is written once the entry's run is another (a later launch), so a
+    /// write from an earlier snapshot never overwrites a newer launch's. `None`: any run.
+    pub fn set_holder_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        holder: Option<(u32, u64)>,
+        now_ms: u64,
+    ) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if !in_run(e, run) {
+            return true;
+        }
         let (pid, started) = holder.unwrap_or((0, 0));
         if (e.holder_pid, e.holder_started) == (pid, started) {
             return true;
@@ -1355,10 +1454,25 @@ impl Ledger {
         next: &str,
         now_ms: u64,
     ) -> bool {
+        self.set_confinement_in(agent_id, None, launched, next, now_ms)
+    }
+
+    /// t-9709: [`Self::set_confinement`] for the run `run` only, as [`Self::set_holder_in`].
+    pub fn set_confinement_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        launched: Option<&str>,
+        next: &str,
+        now_ms: u64,
+    ) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
+        if !in_run(e, run) {
+            return true;
+        }
         let launched = launched
             .map(str::to_string)
             .or_else(|| e.confinement.clone());
@@ -1383,21 +1497,25 @@ impl Ledger {
         held: Option<(bool, Option<&Path>)>,
         now_ms: u64,
     ) -> bool {
+        self.set_held_confinement_in(agent_id, None, held, now_ms)
+    }
+
+    /// t-9709: [`Self::set_held_confinement`] for the run `run` only, as [`Self::set_holder_in`].
+    pub fn set_held_confinement_in(
+        &self,
+        agent_id: &str,
+        run: Option<[u8; 16]>,
+        held: Option<(bool, Option<&Path>)>,
+        now_ms: u64,
+    ) -> bool {
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        let (by, namespaced, git) = match held {
-            Some((ns, git)) => (
-                CONFINED_BY_STEP.to_string(),
-                ns,
-                git.and_then(Path::to_str)
-                    .filter(|p| git_config_named(p))
-                    .unwrap_or_default()
-                    .to_string(),
-            ),
-            None => (String::new(), false, String::new()),
-        };
+        if !in_run(e, run) {
+            return true;
+        }
+        let (by, namespaced, git) = held_record(held);
         if (e.confined_by.as_str(), e.namespaced, e.git_config.as_str())
             == (by.as_str(), namespaced, git.as_str())
         {
@@ -1430,37 +1548,98 @@ impl Ledger {
 
     /// ADR-0093: what a later node needs to take up an adapter agent that runs in the holder. Written when it changed. `false` when the
     /// ledger does not hold the agent yet (try again later), as [`Self::set_process`].
+    ///
+    /// t-9709: written for the run `run` only (the run of the same supervisor snapshot the session was read in), and bound to it
+    /// ([`Entry::adapter_run`]): nothing is written once the entry's run is another, so an earlier snapshot never overwrites a newer
+    /// launch's session.
     pub fn set_adapter_state(
         &self,
         agent_id: &str,
+        run: [u8; 16],
         session: &str,
         capabilities: &[String],
         now_ms: u64,
     ) -> bool {
-        // The same bounds the file is read with: a value that would read back empty or cut is not written at all (an empty session
-        // makes the next node end the agent instead of taking it up with something it was never told).
-        let (session, capabilities) = if session.len() <= ADAPTER_SESSION_MAX
-            && capabilities.len() <= ADAPTER_CAPS_MAX
-            && capabilities.iter().all(|c| c.len() <= ADAPTER_CAP_MAX)
-        {
-            (session, capabilities)
-        } else {
-            ("", &[][..])
-        };
+        let (session, capabilities) = adapter_bounded(session, capabilities);
         let mut st = self.st();
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        if e.adapter_session == session && e.adapter_capabilities == capabilities {
+        if e.run != Some(run) {
+            return true;
+        }
+        let bound = AdapterRun::Bound(run);
+        if e.adapter_session == session
+            && e.adapter_capabilities == capabilities
+            && e.adapter_run == bound
+        {
             return true;
         }
         e.adapter_session = session.to_string();
         e.adapter_capabilities = capabilities.to_vec();
+        e.adapter_run = bound;
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
         let _ = self.flush();
         true
+    }
+
+    /// t-9709, tests: the entry as a node from before left it, with no binding of its adapter session.
+    #[cfg(test)]
+    pub(crate) fn forget_adapter_run_for_test(&self, agent_id: &str) {
+        if let Some(e) = self.st().entries.get_mut(agent_id) {
+            e.adapter_run = AdapterRun::Absent;
+        }
+    }
+
+    /// t-9709: right after a held adapter's `AgentStarted` (and an automatic restart's), what the supervision tick would write for it,
+    /// in one write, so a node that goes before that tick leaves an agent the next node takes up rather than ends: its holder, its
+    /// process, its session and capabilities bound to the run, and its level and how the holder confined it. Written only while
+    /// `r.run` is the entry's run. `false` when nothing was written (the entry is not there, or is another run's now).
+    pub fn record_held_adapter(
+        &self,
+        agent_id: &str,
+        r: &HeldAdapterRecord<'_>,
+        now_ms: u64,
+    ) -> bool {
+        let (session, capabilities) = adapter_bounded(r.session, r.capabilities);
+        let (by, namespaced, git) = held_record(r.held);
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if e.run != Some(r.run) {
+            return false;
+        }
+        (e.holder_pid, e.holder_started) = r.holder;
+        let p = &r.process;
+        (
+            e.pid,
+            e.process_group,
+            e.process_started,
+            e.process_boot,
+            e.process_name,
+        ) = (
+            p.pid,
+            p.group,
+            p.started,
+            bounded(&p.boot),
+            bounded(&p.name),
+        );
+        e.process_since_ms = r.since_ms;
+        e.adapter_session = session.to_string();
+        e.adapter_capabilities = capabilities.to_vec();
+        e.adapter_run = AdapterRun::Bound(r.run);
+        if let Some(level) = r.launched_level {
+            e.confinement = Some(level.to_string());
+        }
+        e.confinement_next = Some(r.next_level.to_string());
+        (e.confined_by, e.namespaced, e.git_config) = (by, namespaced, git);
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        self.flush().is_ok()
     }
 
     /// ADR-0079 decision 9: an agent whose holder is alive was found running in it: it is not interrupted. `true` when `agent_id` was
@@ -1889,6 +2068,18 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                     || <[u8; 16]>::try_from(a.run_id.as_slice()).is_ok_and(|r| e.run != Some(r)))
             {
                 e.session_mismatch = false;
+            }
+            // t-9709: a new run never keeps the earlier run's adapter session, also in an entry from before (no `adapter_run`): until
+            // this run's own is written, a node that takes it up finds none and ends it rather than giving it another run's. Kept only
+            // for the same process, or a start that names the entry's own run (agent-246: one with no run, or one that does not read,
+            // is another run as far as this can tell).
+            if !a.same_process
+                && (st.restarting.contains_key(&a.agent_id)
+                    || !<[u8; 16]>::try_from(a.run_id.as_slice()).is_ok_and(|r| e.run == Some(r)))
+            {
+                e.adapter_session.clear();
+                e.adapter_capabilities.clear();
+                e.adapter_run = AdapterRun::Absent;
             }
             if let Some(new_session) = st.restarting.remove(&a.agent_id) {
                 e.run = None;
@@ -4084,6 +4275,11 @@ mod carry_on_tests {
     }
 
     fn agent(l: &Ledger, id: &str, now: u64) {
+        agent_run(l, id, Vec::new(), false, now);
+    }
+
+    /// t-9709: a start of `id` in the run `run` (`same_process`: a take-up's or a re-statement's).
+    fn agent_run(l: &Ledger, id: &str, run: Vec<u8>, same_process: bool, now: u64) {
         l.observe(
             &Body::AgentStarted(v1::AgentStarted {
                 first_run_id: Vec::new(),
@@ -4095,7 +4291,7 @@ mod carry_on_tests {
                 resume_permission_reason: None,
                 shared_items: Vec::new(),
                 launch_settings: Vec::new(),
-                run_id: Vec::new(),
+                run_id: run,
                 agent_id: id.into(),
                 project_id: "p".into(),
                 node_id: "n".into(),
@@ -4103,7 +4299,7 @@ mod carry_on_tests {
                 kind: "claude-code".into(),
                 level: 1,
                 parent_agent_id: String::new(),
-                same_process: false,
+                same_process,
                 launch_options: Vec::new(),
                 skips_permissions: false,
                 grant_id: String::new(),
@@ -4118,24 +4314,143 @@ mod carry_on_tests {
     #[test]
     fn an_adapter_state_beyond_the_bounds_is_not_written_and_one_within_them_is() {
         let l = Ledger::in_memory();
-        agent(&l, "a1", 1_000);
+        agent_run(&l, "a1", vec![7; 16], false, 1_000);
         let caps = vec!["chat".to_string(), "approvals".to_string()];
-        assert!(l.set_adapter_state("a1", "s-1", &caps, 1_100));
+        assert!(l.set_adapter_state("a1", [7; 16], "s-1", &caps, 1_100));
         let e = l.get("a1").unwrap();
         assert_eq!(
             (e.adapter_session.as_str(), e.adapter_capabilities.clone()),
             ("s-1", caps.clone())
         );
         let long = "s".repeat(ADAPTER_SESSION_MAX + 1);
-        assert!(l.set_adapter_state("a1", &long, &caps, 1_200));
+        assert!(l.set_adapter_state("a1", [7; 16], &long, &caps, 1_200));
         let e = l.get("a1").unwrap();
         assert!(e.adapter_session.is_empty() && e.adapter_capabilities.is_empty());
         let many: Vec<String> = (0..=ADAPTER_CAPS_MAX).map(|i| i.to_string()).collect();
-        assert!(l.set_adapter_state("a1", "s-1", &many, 1_300));
+        assert!(l.set_adapter_state("a1", [7; 16], "s-1", &many, 1_300));
         assert!(l.get("a1").unwrap().adapter_session.is_empty());
         // And what is written survives the file.
         let e = Entry::from_json(&e.to_json()).unwrap();
         assert_eq!(e.adapter_session, "");
+    }
+
+    fn held_record<'a>(run: u8, session: &'a str, caps: &'a [String]) -> HeldAdapterRecord<'a> {
+        HeldAdapterRecord {
+            run: [run; 16],
+            holder: (4242, 99),
+            process: agora_platform::ProcessIdentity {
+                pid: 777,
+                group: 777,
+                started: 12_345,
+                boot: "boot-1".into(),
+                name: "fake".into(),
+            },
+            since_ms: 0,
+            session,
+            capabilities: caps,
+            launched_level: Some("worktree"),
+            next_level: "worktree",
+            held: Some((false, None)),
+        }
+    }
+
+    /// t-9709: a held adapter's start is recorded in one write, holder, process, session bound to its run and how the holder confined
+    /// it, and only for the entry's own run; it survives the file, and an older reader still reads the entry.
+    #[test]
+    fn a_held_adapter_is_recorded_whole_for_its_own_run_only() {
+        let l = Ledger::in_memory();
+        agent_run(&l, "a1", vec![1; 16], false, 1_000);
+        let caps = vec!["chat".to_string()];
+        assert!(!l.record_held_adapter("a1", &held_record(2, "s-2", &caps), 1_050));
+        assert_eq!(
+            l.get("a1").unwrap().holder_pid,
+            0,
+            "another run's record was written"
+        );
+        assert!(l.record_held_adapter("a1", &held_record(1, "s-1", &caps), 1_100));
+        let e = l.get("a1").unwrap();
+        assert_eq!((e.holder_pid, e.holder_started), (4242, 99));
+        assert_eq!(
+            (e.pid, e.process_started, e.process_boot.as_str()),
+            (777, 12_345, "boot-1")
+        );
+        assert_eq!(
+            (e.adapter_session.as_str(), e.adapter_capabilities.clone()),
+            ("s-1", caps.clone())
+        );
+        assert_eq!(e.adapter_run, AdapterRun::Bound([1; 16]));
+        assert_eq!(e.confinement.as_deref(), Some("worktree"));
+        assert_eq!(e.confined_by, CONFINED_BY_STEP);
+        let back = Entry::from_json(&e.to_json()).unwrap();
+        assert_eq!(back.adapter_run, AdapterRun::Bound([1; 16]));
+        let mut old = e.to_json();
+        old.as_object_mut().unwrap().remove("adapter_run");
+        let old = Entry::from_json(&old).unwrap();
+        assert_eq!(
+            (old.adapter_run, old.adapter_session.as_str()),
+            (AdapterRun::Absent, "s-1")
+        );
+        // A key that does not read stays one that does not read.
+        let mut bad = e.to_json();
+        bad.as_object_mut()
+            .unwrap()
+            .insert("adapter_run".into(), json!("not-a-run"));
+        let bad = Entry::from_json(&bad).unwrap();
+        assert_eq!(bad.adapter_run, AdapterRun::Malformed);
+        assert_eq!(
+            Entry::from_json(&bad.to_json()).unwrap().adapter_run,
+            AdapterRun::Malformed
+        );
+    }
+
+    /// t-9709: a new run drops the earlier run's adapter state (also one an older node wrote with no binding), and a write read for the
+    /// earlier run that comes late changes nothing; a re-statement of the same process keeps it.
+    #[test]
+    fn a_new_run_drops_the_earlier_runs_adapter_state_and_a_late_write_for_it_changes_nothing() {
+        let l = Ledger::in_memory();
+        agent_run(&l, "a1", vec![1; 16], false, 1_000);
+        let caps = vec!["chat".to_string()];
+        assert!(l.set_adapter_state("a1", [1; 16], "s-1", &caps, 1_100));
+        // As a node from before left it: no binding.
+        l.st().entries.get_mut("a1").unwrap().adapter_run = AdapterRun::Absent;
+        agent_run(&l, "a1", vec![2; 16], false, 1_200);
+        let e = l.get("a1").unwrap();
+        assert!(
+            e.adapter_session.is_empty() && e.adapter_capabilities.is_empty(),
+            "{e:?}"
+        );
+        assert_eq!(e.adapter_run, AdapterRun::Absent);
+        // A tick or a record of the earlier run, late.
+        assert!(l.set_adapter_state("a1", [1; 16], "s-1", &caps, 1_300));
+        assert!(l.set_holder_in("a1", Some([1; 16]), Some((5, 5)), 1_300));
+        assert!(l.set_held_confinement_in("a1", Some([1; 16]), Some((false, None)), 1_300));
+        assert!(!l.record_held_adapter("a1", &held_record(1, "s-1", &caps), 1_300));
+        let e = l.get("a1").unwrap();
+        assert!(e.adapter_session.is_empty());
+        assert_eq!((e.holder_pid, e.confined_by.as_str()), (0, ""));
+        // The new run's own, then a re-statement of the same process (a take-up), which keeps it.
+        assert!(l.set_adapter_state("a1", [2; 16], "s-2", &caps, 1_400));
+        agent_run(&l, "a1", vec![2; 16], true, 1_500);
+        let e = l.get("a1").unwrap();
+        assert_eq!(
+            (e.adapter_session.as_str(), e.adapter_run),
+            ("s-2", AdapterRun::Bound([2; 16]))
+        );
+        // A start that names the entry's own run keeps it too; one with no run, or one that does not read, is another run (agent-246).
+        agent_run(&l, "a1", vec![2; 16], false, 1_600);
+        assert_eq!(l.get("a1").unwrap().adapter_session, "s-2");
+        for (n, run) in [Vec::new(), vec![2; 15]].into_iter().enumerate() {
+            agent_run(&l, "a1", vec![2; 16], false, 1_700);
+            assert!(l.set_adapter_state("a1", [2; 16], "s-2", &caps, 1_700));
+            assert_eq!(l.get("a1").unwrap().adapter_session, "s-2");
+            agent_run(&l, "a1", run, false, 1_800 + n as u64);
+            let e = l.get("a1").unwrap();
+            assert!(
+                e.adapter_session.is_empty(),
+                "kept for a start with run {n}: {e:?}"
+            );
+            assert_eq!(e.adapter_run, AdapterRun::Absent);
+        }
     }
 
     /// ADR-0060 Amendment A: the "carry on" message is for an agent that was working, once for each interruption.

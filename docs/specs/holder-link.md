@@ -310,7 +310,9 @@ wants to write that cannot fit one frame fails that write on the node's side, be
   any other adapter ends, as before. **When it is killed** the link closes and the holder keeps buffering.
 - **When the next node starts:** `take_up_held` attaches, then attaches the pipe agents. For each running pipe agent whose ledger entry names this holder
   (pid and start time) and is interrupted, it restores the agent (`restore`), reads the adapter's session id and capabilities the old node wrote to the ledger
-  (`Entry::adapter_session`, `adapter_capabilities`; the node cannot ask the adapter again), starts a new adapter host over the holder's pipes (**no
+  (`Entry::adapter_session`, `adapter_capabilities`; the node cannot ask the adapter again; t-9709: only when `adapter_run` names the entry's run and
+  the run of the process the holder reports, a held run's id being its process's; an entry with no `adapter_run` only a node from before wrote, and
+  is taken up as then), starts a new adapter host over the holder's pipes (**no
   `initialize` and no `session/start`: the adapter still has its session**), makes the mesh endpoint again at the same path, and clears the interruption.
   It is said up again to the hub after `NodeOnline` as a terminal agent is (above), with its launch options, without `TerminalOpened`, and then with what
   it last reported of its session: `AgentSessionOptions`, `AgentSessionConfig`, `AgentCommands` (#932). The adapter does not report them again by itself,
@@ -780,9 +782,14 @@ The one switch, `sandbox.hold = on`, covers adapters too: a confined adapter ask
    (`confined_take_up`) *before* it adopts it, and adopts it with that result, so the skip policy judges it once, as what it is.
    Its Git file is taken over only after the adoption succeeded, the recorded process checked once more then. One that does not
    check out is adopted as unconfined and its level becomes `off`.
-6. **The limit (agent-246):** a pipe agent is taken up only when the ledger names this holder, which the node's tick writes. An
-   adapter whose node is lost before that tick is ended by the next node rather than taken up (the spawn-record fallback of
-   t-6472 is for terminal agents only). It survives every planned stop, which comes after the tick that wrote it.
+6. **Taken up before its first tick (t-9709):** a pipe agent is taken up only when the ledger names this holder and a session
+   bound to its run. Right after a held adapter's `AgentStarted`, before its start answers (and after an automatic restart's), the
+   node writes in one write what the tick would: the holder, the process, the session and capabilities with `adapter_run`, the
+   level and how the holder confined it, all from one supervisor snapshot and only while that run is the entry's. The tick's
+   own writes for a held adapter take the run of the snapshot they were read in and are dropped once the entry's run is another; a
+   new run's `AgentStarted` clears the earlier run's session. **The limit:** an adapter whose node is lost between the holder's start
+   and that write (its start had not answered) is ended by the next node; a failed write is logged and the tick writes it again.
+   Node-run adapters are not in the spawn record (t-6472's fallback is for terminal agents only).
 
 `sandbox.hold` stays off by default until the plan's real-run proofs are in; turning it on is a commit of its own.
 
