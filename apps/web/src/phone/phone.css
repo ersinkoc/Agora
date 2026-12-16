@@ -258,6 +258,7 @@ html:has(.phone) body { overscroll-behavior: none; }
 .phone-tools { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0; }
 /* ADR-0168: with the Terminal | Conversation switch first, the row is one row; the other tools are icon buttons a finger wide. */
 .phone-tools--compact { flex-wrap: nowrap; align-items: stretch; }
+.phone-tools .pane-views > .pane-head__btn { min-inline-size: var(--tap); min-block-size: var(--tap); }
 .phone-tools__icon { min-width: var(--tap); justify-content: center; }
 .phone-fold { border-radius: var(--radius-m); outline: none; }
 /* A request folded to one line on an agent's screen: the needs tint and hairline, its kind's icon chip, the ask's title and a chevron. The
@@ -316,6 +317,7 @@ html:has(.phone) body { overscroll-behavior: none; }
 }
 /* t-6579: Paste is a word, longer in some languages ("Yapıştır"): its key starts from the word's width, so the word is never cut. */
 .key-bar__key--word { flex-basis: auto; padding-inline: var(--space-1); }
+.phone .key-bar__key--word { padding-inline: calc(var(--space-1) / 2); }
 .key-bar__key + .key-bar__key { margin-inline-start: -1px; }
 .key-bar__key:first-child { border-start-start-radius: var(--radius-s); border-end-start-radius: var(--radius-s); }
 .key-bar__key:last-child { border-start-end-radius: var(--radius-s); border-end-end-radius: var(--radius-s); }
