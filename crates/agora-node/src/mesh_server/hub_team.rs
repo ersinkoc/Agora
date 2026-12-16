@@ -121,9 +121,41 @@ pub(crate) struct SharedSpecialistFlow {
 /// The most gives of one kept flow remembered.
 pub(crate) const MAX_FLOW_GIVEN: usize = 256;
 
-#[derive(Default, Serialize, Deserialize)]
-struct Saved {
-    projects: BTreeMap<String, Kept>,
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved<T> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projects: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    specialist_projects: Option<T>,
+}
+
+fn decode_projects(bytes: &[u8]) -> serde_json::Result<(BTreeMap<String, Kept>, bool)> {
+    let saved: Saved<_> = serde_json::from_slice(bytes)?;
+    match (saved.projects, saved.specialist_projects) {
+        (Some(projects), None) => Ok((projects, true)),
+        (None, Some(projects)) => Ok((projects, false)),
+        _ => Err(serde::de::Error::custom(
+            "expected one kept team collection",
+        )),
+    }
+}
+
+fn has_pinned_flow(projects: &BTreeMap<String, Kept>) -> bool {
+    projects.values().any(|kept| {
+        kept.flow
+            .as_deref()
+            .is_some_and(|flow| flow.starts_with("00"))
+    })
+}
+
+fn encode_projects(projects: &BTreeMap<String, Kept>) -> serde_json::Result<Vec<u8>> {
+    // Older readers require `projects`. An unfamiliar flow alone does not stop them rewriting it on a later restatement.
+    let protected = has_pinned_flow(projects);
+    serde_json::to_vec(&Saved {
+        projects: (!protected).then_some(projects),
+        specialist_projects: protected.then_some(projects),
+    })
 }
 
 /// The hub's team statements this node kept (`None` in `projects`: the file could not be read; nothing is taken).
@@ -213,14 +245,32 @@ impl HubTeams {
     ) -> Self {
         let file = data_dir.join(FILE);
         let projects = match std::fs::read(&file) {
-            Ok(bytes) => match serde_json::from_slice::<Saved>(&bytes) {
-                Ok(s) if s.projects.len() <= MAX_PROJECTS => Some(s.projects),
-                Ok(_) => {
-                    crate::log_line!(
-                        "{}: too many projects; no team statement is taken until it is removed",
-                        file.display()
-                    );
-                    None
+            Ok(bytes) => match decode_projects(&bytes) {
+                Ok((projects, legacy)) => {
+                    if projects.len() > MAX_PROJECTS {
+                        crate::log_line!(
+                            "{}: too many projects; no team statement is taken until it is removed",
+                            file.display()
+                        );
+                        None
+                    } else if legacy && has_pinned_flow(&projects) {
+                        // Protect a pinned record already kept in the old envelope before making it available to the node.
+                        match encode_projects(&projects)
+                            .map_err(std::io::Error::other)
+                            .and_then(|bytes| agora_platform::write_private_durable(&file, &bytes))
+                        {
+                            Ok(()) => Some(projects),
+                            Err(e) => {
+                                crate::log_line!(
+                                    "{}: pinned flow store not protected ({e}); no team statement is taken",
+                                    file.display()
+                                );
+                                None
+                            }
+                        }
+                    } else {
+                        Some(projects)
+                    }
                 }
                 Err(e) => {
                     crate::log_line!(
@@ -491,10 +541,8 @@ impl HubTeams {
 
     /// Writes `projects` durably and private, as every change of the file is written.
     fn write(&self, projects: &BTreeMap<String, Kept>) -> Result<(), Error> {
-        let bytes = serde_json::to_vec(&Saved {
-            projects: projects.clone(),
-        })
-        .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.encode"))?;
+        let bytes = encode_projects(projects)
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.encode"))?;
         agora_platform::write_private_durable(&self.file, &bytes).map_err(|e| {
             crate::log_line!("{}: not written ({e})", self.file.display());
             Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.write")
@@ -725,18 +773,15 @@ pub fn reset_kept(data_dir: &Path, project: &str) -> Result<Option<KeptNumbers>,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ResetKeptRefused::Io(e)),
     };
-    let mut saved = match serde_json::from_slice::<Saved>(&bytes) {
-        Ok(s) if s.projects.len() <= MAX_PROJECTS => s,
-        _ => return Err(ResetKeptRefused::Unreadable),
-    };
-    let Some(kept) = saved
-        .projects
-        .remove(agora_core::fold_project_id(project).as_ref())
-    else {
+    let (mut projects, _) = decode_projects(&bytes).map_err(|_| ResetKeptRefused::Unreadable)?;
+    if projects.len() > MAX_PROJECTS {
+        return Err(ResetKeptRefused::Unreadable);
+    }
+    let Some(kept) = projects.remove(agora_core::fold_project_id(project).as_ref()) else {
         return Ok(None);
     };
     let bytes =
-        serde_json::to_vec(&saved).map_err(|e| ResetKeptRefused::Io(std::io::Error::other(e)))?;
+        encode_projects(&projects).map_err(|e| ResetKeptRefused::Io(std::io::Error::other(e)))?;
     agora_platform::write_private_durable(&file, &bytes).map_err(ResetKeptRefused::Io)?;
     drop(lock);
     Ok(Some(KeptNumbers {
@@ -1655,6 +1700,16 @@ mod tests {
         mesh.take_shared_flow(&request(&first)).unwrap();
         let record = agora_protocol::flow::specialist_record(&first);
         assert_eq!(kept.kept("p").unwrap().flow, Some(hex(&record)));
+        #[derive(Deserialize)]
+        struct LegacySaved {
+            #[serde(rename = "projects")]
+            _projects: BTreeMap<String, Kept>,
+        }
+        let bytes = std::fs::read(d.0.join(FILE)).unwrap();
+        assert!(
+            serde_json::from_slice::<LegacySaved>(&bytes).is_err(),
+            "a released node must refuse the file before a legacy flow restatement can replace its pinned record"
+        );
         assert_eq!(teams(&d.0).kept("p").unwrap().flow, Some(hex(&record)));
         assert!(
             kept.shared_flow("p").is_none(),
@@ -1722,6 +1777,60 @@ mod tests {
                 .unwrap(),
             Some(newer.statement.as_ref().unwrap().flow_sha256.clone())
         );
+    }
+
+    #[test]
+    fn opening_and_resetting_a_kept_store_protects_any_pinned_record_it_keeps() {
+        let d = dir("kept-pins-downgrade");
+        let owner = key();
+        let now = crate::grants::now_ms();
+        let pinned = pinned_enable(&owner, "d1", 2, b"one", now + 60_000, 7, false);
+        let projects = BTreeMap::from([
+            (
+                "p".to_string(),
+                Kept {
+                    team_version: 3,
+                    flow: Some(hex(&agora_protocol::flow::specialist_record(&pinned))),
+                    ..Kept::default()
+                },
+            ),
+            (
+                "q".to_string(),
+                Kept {
+                    team_version: 4,
+                    ..Kept::default()
+                },
+            ),
+        ]);
+        let file = d.0.join(FILE);
+        let legacy = serde_json::to_vec(&Saved {
+            projects: Some(&projects),
+            specialist_projects: None,
+        })
+        .unwrap();
+        let both = serde_json::to_vec(&Saved {
+            projects: Some(&projects),
+            specialist_projects: Some(&projects),
+        })
+        .unwrap();
+        assert!(decode_projects(&both).is_err());
+        assert!(decode_projects(b"{}").is_err());
+        std::fs::write(&file, legacy).unwrap();
+        let reopened = teams(&d.0);
+        assert_eq!(reopened.kept("p"), projects.get("p").cloned());
+        assert_eq!(reopened.kept("q"), projects.get("q").cloned());
+        drop(reopened);
+        let protected = std::fs::read(&file).unwrap();
+        let is_protected = |bytes: &[u8]| !decode_projects(bytes).unwrap().1;
+        assert!(is_protected(&protected));
+        assert_eq!(teams(&d.0).kept("p"), projects.get("p").cloned());
+        assert_eq!(std::fs::read(&file).unwrap(), protected);
+
+        assert_eq!(reset_kept(&d.0, "q").unwrap().unwrap().team_version, 4);
+        assert!(is_protected(&std::fs::read(&file).unwrap()));
+        assert_eq!(teams(&d.0).kept("p"), projects.get("p").cloned());
+        assert_eq!(reset_kept(&d.0, "p").unwrap().unwrap().team_version, 3);
+        assert!(!is_protected(&std::fs::read(file).unwrap()));
     }
 
     /// ADR-0170 (t-5861): a start grant's `who = leader` holds for the agent the newest statement binds, on this node, as the run it is

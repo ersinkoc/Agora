@@ -110,6 +110,12 @@ signature is vouched in the specialist domain only, the version rules are the or
 replaces even when the flow text is the same and only the pins differ, and a stop names it by its flow digest. The readers of carried
 gives (`shared_flow`, `flow_given_to`) return nothing for a pinned record until steps 06 to 09.
 
+While `hub-teams.json` holds a pinned flow, the node saves its projects under `specialist_projects`. Older nodes require
+`projects`. They refuse hub team statements for every project on that node and leave the file untouched when the key is absent.
+Otherwise an ordinary flow restatement could overwrite a pinned record that an older node cannot decode. A current node also
+protects a pinned record found under the old key before it takes any hub statement. The ordinary key is used again when no pinned
+records remain. A current reader requires exactly one of these keys and refuses other top-level fields.
+
 The hub's own runner reads a pinned flow (step 06) through one decoder (`stored_statement`) at every site that names the flow, keeps the
 owner vouching for it in the specialist domain (`still_vouched`), and steps it through take, message, move and wait steps as an ordinary
 flow. At a give (or a check, which follows one) the run pauses, refused, for the owner: nothing is given to an agent until the pins are
