@@ -784,7 +784,11 @@ impl Supervisor {
                     .sandbox
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
-                held_confined: None,
+                // t-6584 step 6: an adapter the holder runs confined, as checked at its start or its take-up (the holder runs one
+                // unconfined only without a sandbox, which is never `Confined`); it gets no namespaces of its own.
+                held_confined: (e.confinement == Confinement::Confined
+                    && e.adapter.as_ref().is_some_and(Adapter::is_held))
+                .then(|| (false, e.git_config.as_ref().map(|g| g.path().to_path_buf()))),
                 picked: false,
                 mesh_tools: true,
             }

@@ -597,6 +597,14 @@ impl EventQueue {
     }
 }
 
+/// ADR-0160 Amendment A (t-6584 step 6): what [`Adapter::spawn_through_holder`] started.
+pub enum ConfinedSpawn {
+    /// The holder runs it: its process id, to be checked, kept and attached held.
+    Held(u32),
+    /// The node started it itself, as [`Adapter::spawn`].
+    Here(Adapter),
+}
+
 pub struct Adapter {
     proc: Proc,
     /// Lines for the adapter's stdin with the id of the call each one belongs to. A thread of its own writes them, so a
@@ -1530,6 +1538,32 @@ impl Adapter {
     }
 
     pub fn spawn(cfg: &AdapterConfig) -> io::Result<Self> {
+        let child = agora_platform::start_piped_tree(&Self::piped_start(cfg))?;
+        Self::attach_owned(child)
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 6): [`Self::spawn`] of a confined adapter, asking `ask` (the node's holder link) to run its
+    /// start step first, with the same start. `Held(pid)`: the holder runs it, and the node checks it, keeps it and attaches it held
+    /// ([`Self::attach_held`]); `Here`: the holder could not (`NotHere`), so it was started here, exactly as [`Self::spawn`] starts it.
+    /// `Unsupported` with `ask` never called where there is no such start (not Linux, the node does not start through the step, or
+    /// `cfg` is not confined): the caller starts it with [`Self::spawn`].
+    pub fn spawn_through_holder(
+        cfg: &AdapterConfig,
+        ask: &mut dyn FnMut(
+            &[&agora_platform::TerminalHandle],
+        ) -> io::Result<agora_platform::HeldSpawn>,
+    ) -> io::Result<ConfinedSpawn> {
+        match agora_platform::start_piped_through_holder(&Self::piped_start(cfg), ask)? {
+            agora_platform::PipedConfinedStart::Held { pid } => Ok(ConfinedSpawn::Held(pid)),
+            // Already started, by the node: the same owned attach and the same cleanup of its tree as `spawn`, never a second start.
+            agora_platform::PipedConfinedStart::Here(child, tree) => {
+                Self::attach_owned((child, tree)).map(ConfinedSpawn::Here)
+            }
+        }
+    }
+
+    /// The one place an adapter's start is made, for [`Self::spawn`] and [`Self::spawn_through_holder`].
+    fn piped_start(cfg: &AdapterConfig) -> agora_platform::PipedStart {
         // A Windows `.cmd` shim (`npx`) is started by its full path; any other name, and every name elsewhere, is unchanged.
         let child_path = cfg
             .env
@@ -1553,14 +1587,18 @@ impl Adapter {
         // Confined (ADR-0047) or not, with its own pipes, the node's stderr (its diagnostics for whoever runs the node, not parsed),
         // only its standard streams (#1011) and no console window; on Linux through the node's start step once the node uses it
         // (ADR-0160 step 4), so the node forks nothing for it.
-        let child = agora_platform::start_piped_tree(&agora_platform::PipedStart {
+        agora_platform::PipedStart {
             program,
             args: cfg.args.iter().map(Into::into).collect(),
             env,
             cwd: cfg.cwd.clone(),
             sandbox: cfg.sandbox.clone(),
             pass: None,
-        })?;
+        }
+    }
+
+    /// An adapter process the node started itself, with its tree, attached with its own reader.
+    fn attach_owned(child: (Child, agora_platform::ChildTree)) -> io::Result<Self> {
         Self::attach_child(child, |stdout, pending, ignored, read, tx| {
             std::thread::Builder::new()
                 .name("agora-adapter-read".into())

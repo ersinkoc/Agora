@@ -739,3 +739,303 @@ fn a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up() {
     assert_eq!(ask_mesh(&repo), "reached", "after the take-up");
     assert!(running(pid), "not the same agent");
 }
+
+/// A node's folder for a held confined adapter (ADR-0160 Amendment A, t-6584 step 6): a project, the fake agent's L3 adapter (`fake`,
+/// with `args` after `--adapter` and `--pid-file` naming `adapter.pid` in the project, which it writes first), and a policy that
+/// confines it, says `sandbox.hold = on` and allows an agent that acts without asking only when it is confined
+/// (`skip_permissions = confined_only`). Returns the test's folder, the node's and the project's.
+fn held_adapter_home(tag: &str, args: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("agora-nsha-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, repo) = (dir.join("node"), dir.join("demo"));
+    for d in [&home.join("manifests"), &home.join("data"), &repo] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let repo = std::fs::canonicalize(&repo).unwrap();
+    let fake = std::fs::canonicalize(fake_agent_bin::path()).unwrap();
+    let pid_file = format!("--pid-file={}", repo.join("adapter.pid").display());
+    let mut command = vec![fake.display().to_string(), "--adapter".into(), pid_file];
+    command.extend(args.iter().map(|a| a.to_string()));
+    std::fs::write(
+        home.join("manifests/fake.toml"),
+        format!(
+            "kind = \"fake\"\ndisplay_name = \"Fake\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+            serde_json::to_string(&command).unwrap()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"node\"]\nui = \"none\"\nnode_projects = [{}]\n",
+            serde_json::to_string(&repo.to_string_lossy()).unwrap()
+        ),
+    )
+    .unwrap();
+    // The fake agent lives under the build's folder, which a confined process may not otherwise read.
+    std::fs::write(
+        home.join("data/policy"),
+        format!(
+            "sandbox.kind.fake = worktree\nsandbox.read = {}\nsandbox.hold = on\nskip_permissions = confined_only\n",
+            fake.display()
+        ),
+    )
+    .unwrap();
+    (dir, home, repo)
+}
+
+/// The adapter's pid, from the file it writes first (20 s at most).
+fn adapter_pid(repo: &Path) -> u32 {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(repo.join("adapter.pid"))
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(Instant::now() < end, "the adapter did not write its pid");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `pid`'s parent, `NoNewPrivs` and Git file (`GIT_CONFIG_GLOBAL`), as `/proc` says.
+fn held_facts(pid: u32) -> (u32, bool, PathBuf) {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .map(|v| v.trim().to_string())
+            .unwrap()
+    };
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    let git = environ
+        .split(|b| *b == 0)
+        .find_map(|v| v.strip_prefix(b"GIT_CONFIG_GLOBAL="))
+        .map(|v| PathBuf::from(String::from_utf8_lossy(v).into_owned()))
+        .unwrap();
+    (
+        field("PPid:").parse().unwrap(),
+        field("NoNewPrivs:") == "1",
+        git,
+    )
+}
+
+/// Starts the held confined adapter as `agent-1` under a first node and checks it: idle (its session open), the holder's child,
+/// `NoNewPrivs` set, the ledger's record of how the holder confined it. Stops that node (the adapter runs on) and starts the next
+/// one with `env`, which takes it up; with `listed`, until it lists the adapter running (a refused one is stopped at once). Returns
+/// the next service, the adapter's pid and its Git file.
+fn held_adapter_taken_up(
+    dir: &Path,
+    home: &Path,
+    repo: &Path,
+    env: &[(&str, &str)],
+    listed: bool,
+) -> (Service, u32, PathBuf) {
+    let service = Service::start(home, dir);
+    let (code, said) = cli(home, &["agent", "start", "fake", "--project", "demo"]);
+    assert_eq!(code, 0, "start: {said}");
+    let (code, said) = cli(
+        home,
+        &[
+            "agent",
+            "wait",
+            "agent-1",
+            "--until",
+            "idle",
+            "--timeout",
+            "60",
+        ],
+    );
+    assert_eq!(code, 0, "wait: {said}");
+    let pid = adapter_pid(repo);
+    let holder: u32 = std::fs::read_to_string(home.join("run/hold.pid"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (parent, no_new_privs, git) = held_facts(pid);
+    assert_eq!(parent, holder, "the adapter is not the holder's child");
+    assert!(no_new_privs, "the held adapter is not confined");
+    assert!(git.is_file(), "its Git file {}", git.display());
+    let entry = ledger_entry(home, "agent-1", |e| {
+        e["confined_by"] == "step" && e["pid"] == pid && e["process_started"].as_u64() != Some(0)
+    });
+    assert_eq!(entry["confinement"], "worktree", "{entry}");
+    assert_eq!(
+        entry["git_config"],
+        git.to_string_lossy().as_ref(),
+        "{entry}"
+    );
+    service.down_keeping_agents();
+    assert!(
+        running(pid),
+        "the held confined adapter ended with its node"
+    );
+    let next = Service::start_with(home, dir, env);
+    let end = Instant::now() + Duration::from_secs(20);
+    if listed {
+        loop {
+            let (_, said) = cli(home, &["agent", "list"]);
+            if said
+                .lines()
+                .any(|l| l.contains("agent-1") && l.contains("running"))
+            {
+                break;
+            }
+            assert!(Instant::now() < end, "agent-1 was not taken up: {said}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    (next, pid, git)
+}
+
+/// ADR-0160 Amendment A (t-6584 step 6): with `sandbox.hold = on` a confined adapter is started through the machine's holder (its
+/// child, `NoNewPrivs`, its session open) and outlives its node. The next node takes it up still confined: it acts without asking
+/// (it runs in `bypassPermissions`) under `skip_permissions = confined_only` and is not refused (agent-246: classified confined
+/// before the take-up judges it), the ledger keeps its record, a prompt reaches it and its states come back through the holder's
+/// pipes, and its stop ends it and removes its Git file.
+#[test]
+fn the_next_node_takes_up_a_held_confined_adapter_still_confined_and_removes_its_git_file_at_its_end(
+) {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+    {
+        eprintln!("skipped: no start step, confinement or holder on this machine");
+        return;
+    }
+    let (dir, home, repo) =
+        held_adapter_home("take-up", &["--modes", "--start-mode=bypassPermissions"]);
+    let (_service, pid, git) = held_adapter_taken_up(&dir, &home, &repo, &[], true);
+    // The next node's ticks judge it and keep what it checked.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(running(pid), "the taken-up confined adapter was refused");
+    let entry = ledger_entry(&home, "agent-1", |_| true);
+    assert_eq!(entry["confinement"], "worktree", "{entry}");
+    assert_eq!(entry["confined_by"], "step", "{entry}");
+    assert_eq!(
+        entry["git_config"],
+        git.to_string_lossy().as_ref(),
+        "{entry}"
+    );
+    // Both ways through the holder's pipes: the prompt in, its states out.
+    let (code, said) = cli(&home, &["agent", "prompt", "agent-1", "hold:x"]);
+    assert_eq!(code, 0, "prompt: {said}");
+    let (code, said) = cli(
+        &home,
+        &[
+            "agent",
+            "wait",
+            "agent-1",
+            "--until",
+            "working",
+            "--timeout",
+            "30",
+        ],
+    );
+    assert_eq!(code, 0, "working: {said}");
+    std::fs::write(repo.join("go.txt"), "").unwrap();
+    let (code, said) = cli(
+        &home,
+        &[
+            "agent",
+            "wait",
+            "agent-1",
+            "--until",
+            "idle",
+            "--timeout",
+            "30",
+        ],
+    );
+    assert_eq!(code, 0, "idle: {said}");
+    assert!(repo.join("later.txt").exists(), "the prompt did not finish");
+    let (code, said) = cli(&home, &["agent", "stop", "agent-1"]);
+    assert_eq!(code, 0, "stop: {said}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while running(pid) || git.exists() {
+        assert!(
+            Instant::now() < end,
+            "after the stop: runs {}, its Git file left {}",
+            running(pid),
+            git.exists()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// t-6584 step 6: a taken-up adapter whose confinement does not check out (forced by the debug build's seam,
+/// `AGORA_TEST_TAKE_UP_UNCONFINED`) counts as unconfined from the take-up on: its level is `off`, the record goes, and an adapter
+/// that acts without asking is refused under `skip_permissions = confined_only`, as an unconfined one is.
+#[test]
+fn a_taken_up_adapter_whose_confinement_does_not_check_out_counts_as_unconfined() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+        || !cfg!(debug_assertions)
+    {
+        eprintln!(
+            "skipped: no start step, confinement or holder, or a release build without the seam"
+        );
+        return;
+    }
+    let (dir, home, repo) = held_adapter_home(
+        "take-up-off",
+        &["--modes", "--start-mode=bypassPermissions"],
+    );
+    let (_service, pid, _) = held_adapter_taken_up(
+        &dir,
+        &home,
+        &repo,
+        &[("AGORA_TEST_TAKE_UP_UNCONFINED", "1")],
+        false,
+    );
+    // Written only by a take-up that adopted it (`counted_unconfined`), never for an agent ended as not taken up.
+    let entry = ledger_entry(&home, "agent-1", |e| e["confinement"] == "off");
+    assert!(entry.get("confined_by").is_none(), "{entry}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while running(pid) {
+        assert!(
+            Instant::now() < end,
+            "an unconfined adapter that acts without asking was not refused"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// agent-246's read of t-6584 step 4, for an adapter: a `Keep` the holder made whose answer the node never got. The start fails and
+/// what the holder kept is ended: no adapter is left running that the node does not know.
+#[test]
+fn a_held_confined_adapter_whose_keep_answer_was_lost_is_ended_not_left_untracked() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+        || !cfg!(debug_assertions)
+    {
+        eprintln!(
+            "skipped: no start step, confinement or holder, or a release build without the seam"
+        );
+        return;
+    }
+    let (dir, home, repo) = held_adapter_home("lost-keep", &[]);
+    let _service = Service::start_with(&home, &dir, &[("AGORA_TEST_LOSE_KEEP_REPLY", "1")]);
+    let (code, said) = cli(&home, &["agent", "start", "fake", "--project", "demo"]);
+    let pid = adapter_pid(&repo);
+    // Its start may be refused at once or end as failed: either way it does not stay.
+    let end = Instant::now() + Duration::from_secs(20);
+    while running(pid) {
+        assert!(
+            Instant::now() < end,
+            "the adapter the node does not track still runs (start said {code}: {said})"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (_, listed) = cli(&home, &["agent", "list"]);
+    assert!(!listed.contains("running"), "{listed}");
+}

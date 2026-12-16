@@ -76,8 +76,12 @@ pub(super) type Launched = (
 /// must lead to the held folder right before the adapter is started and again once its session is open; otherwise nothing is started,
 /// or the adapter is ended ([`discard_adapter`]), and the start is refused ([`SupervisorError::FolderMoved`]).
 ///
-/// ADR-0101: also returns how the process was launched: [`Confinement::Confined`] only for one the node started itself under `sandbox`
-/// while the node's policy is `enforceable` (as every other confinement check reads it); one the holder runs never is.
+/// ADR-0101: also returns how the process was launched: [`Confinement::Confined`] only for one started under `sandbox` while the
+/// node's policy is `enforceable` (as every other confinement check reads it): by the node itself, or (ADR-0160 Amendment A, t-6584
+/// step 6) by the holder through the start step once the node checked it. One the holder runs unconfined (ADR-0093) never is.
+///
+/// `hold`: the owner's `sandbox.hold`. A confined adapter then asks the holder to run its start step first
+/// ([`launch_held_confined_adapter`]), and is started by the node when the holder cannot.
 #[allow(clippy::too_many_arguments)] // each is one part of the start the caller made
 pub(super) fn launch_adapter(
     agent: &AgentId,
@@ -93,6 +97,7 @@ pub(super) fn launch_adapter(
     git_config: Option<crate::gitconfig::LaunchFile>,
     runner: Option<&Path>,
     enforceable: bool,
+    hold: bool,
 ) -> Result<Launched, SupervisorError> {
     let config = adapter_config(spec, worktree, sandbox, mesh, credentials, runner)?;
     let moved = || folder.is_some_and(|f| !f.in_place());
@@ -107,8 +112,17 @@ pub(super) fn launch_adapter(
         Some(started) => (started?, Confinement::Unconfined),
         None => {
             let confined = config.sandbox.is_some() && enforceable;
-            let adapter =
-                Adapter::spawn(&config).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            let spawn_err = |e: std::io::Error| SupervisorError::Spawn(e.to_string());
+            let through = holder
+                .filter(|_| hold && config.sandbox.is_some())
+                .map(|hub| launch_held_confined_adapter(agent, &config, hub));
+            let adapter = match through {
+                Some(HeldConfinedAdapter::Kept(adapter)) => adapter,
+                Some(HeldConfinedAdapter::Here(started)) => started.map_err(spawn_err)?,
+                Some(HeldConfinedAdapter::NotTried) | None => {
+                    Adapter::spawn(&config).map_err(spawn_err)?
+                }
+            };
             let confinement = if confined {
                 Confinement::Confined
             } else {
@@ -188,6 +202,127 @@ pub(super) fn log_old_holder_once(holder_pid: u32) {
         crate::log_line!(
             "holder.link_v1: structured agent runs in the node, holder_pid={holder_pid} holder_link_version=1"
         );
+    }
+}
+
+/// ADR-0160 Amendment A (t-6584 step 6): what [`launch_held_confined_adapter`] did.
+pub(super) enum HeldConfinedAdapter {
+    /// The holder runs it, checked and kept, attached through the holder.
+    Kept(Adapter),
+    /// The holder could not (`NotHere`), and the node started it in the same start; or the start failed (never a second one).
+    Here(std::io::Result<Adapter>),
+    /// Not asked: a holder below link version 7, an id the link cannot carry, a node that does not start through the step.
+    NotTried,
+}
+
+/// ADR-0160 Amendment A (t-6584 step 6): a confined adapter's start that asks `hub`'s holder to run its start step on pipes, as
+/// [`super::Supervisor::launch_held_confined`] does for a terminal. The holder keeps it once the node checked it
+/// ([`HeldConfinedAdapter::Kept`]); a holder that cannot (`NotHere`) has the node start it in the same start, with the same
+/// [`agora_platform::PipedStart`] ([`Adapter::spawn_through_holder`]). A start the holder ran that the node does not keep (its step
+/// refused, the check failed, the link failed, it could not be read) is ended there (`Stop` and `Release`), and its start fails.
+pub(super) fn launch_held_confined_adapter(
+    agent: &AgentId,
+    cfg: &AdapterConfig,
+    hub: &Arc<HolderHub>,
+) -> HeldConfinedAdapter {
+    if !crate::holder_link::agent_id_fits(agent.as_str()) {
+        return HeldConfinedAdapter::NotTried;
+    }
+    let Some(session) = hub.session() else {
+        return HeldConfinedAdapter::NotTried;
+    };
+    if !session.confined() {
+        return HeldConfinedAdapter::NotTried;
+    }
+    let id = agent.as_str();
+    let mut asked = false;
+    let mut spawned = None;
+    let mut link_failed = false;
+    let started = {
+        let mut retried = false;
+        let mut ask = |beside: &[&agora_platform::TerminalHandle]| -> std::io::Result<agora_platform::HeldSpawn> {
+            asked = true;
+            loop {
+                match session.start_step_pipes(id, beside) {
+                    Ok(pid) => {
+                        spawned = Some(pid);
+                        return Ok(agora_platform::HeldSpawn::Spawned(pid));
+                    }
+                    Err(LinkError::Refused(HolderRefusal::NotHere, _)) => {
+                        return Ok(agora_platform::HeldSpawn::NotHere)
+                    }
+                    // An earlier run of this id is still in the holder: ended, and asked once more only after its `Stop` and `Release`
+                    // were answered, so two copies never run.
+                    Err(LinkError::Refused(HolderRefusal::AgentExists, _)) if !retried => {
+                        retried = true;
+                        // agent-246 (t-6584 step 6): an end that failed leaves the earlier run unresolved: no second start, and the same
+                        // reconciliation below as for an answer that was lost (a broken session is left to the new one).
+                        if let Err(e) = session.end_starting(id) {
+                            link_failed = true;
+                            return Err(std::io::Error::other(e.to_string()));
+                        }
+                    }
+                    // `Failed` (its spawn failed: never a second start), `BadRequest` and the rest: the start fails.
+                    Err(LinkError::Refused(code, _)) => {
+                        return Err(std::io::Error::other(format!(
+                            "the holder refused the confined start: {code:?}"
+                        )))
+                    }
+                    // The frame may have reached it: whatever it started is ended below.
+                    Err(e) => {
+                        link_failed = true;
+                        return Err(std::io::Error::other(e.to_string()));
+                    }
+                }
+            }
+        };
+        Adapter::spawn_through_holder(cfg, &mut ask)
+    };
+    // As for a terminal (`launch_held_confined`): a live session is asked to end it first; one that broke leaves it to the new session,
+    // which ends what it kept that this node no longer tracks.
+    let end = || {
+        if !session.gone() && session.end_starting(id).is_ok() {
+            return;
+        }
+        if session.gone() {
+            let _ = hub.session();
+        }
+    };
+    let failed = |why: &str| HeldConfinedAdapter::Here(Err(std::io::Error::other(why.to_string())));
+    match started {
+        Err(e) if !asked && e.kind() == std::io::ErrorKind::Unsupported => {
+            HeldConfinedAdapter::NotTried
+        }
+        Err(e) => {
+            if spawned.is_some() || link_failed {
+                end();
+            }
+            HeldConfinedAdapter::Here(Err(e))
+        }
+        Ok(agora_adapters::host::ConfinedSpawn::Here(adapter)) => {
+            HeldConfinedAdapter::Here(Ok(adapter))
+        }
+        Ok(agora_adapters::host::ConfinedSpawn::Held(pid)) => {
+            // The process the holder answered for, checked before anything trusts it: its parent is this holder, `NoNewPrivs` is set,
+            // and it is the same process throughout (its start time). An adapter gets no namespaces of its own.
+            if spawned != Some(pid) || !agora_platform::confined_as_planned(pid, session.pid, false)
+            {
+                end();
+                return failed("the adapter the holder started is not confined as planned");
+            }
+            if session.keep_pipes(id).is_err() {
+                end();
+                return failed("the holder did not keep the confined adapter");
+            }
+            let io = session.pipe_io(id, Vec::new(), 0, pid);
+            match Adapter::attach_held(io, Vec::new()) {
+                Ok(adapter) => HeldConfinedAdapter::Kept(adapter),
+                Err(_) => {
+                    end();
+                    failed("the confined adapter's pipes could not be read")
+                }
+            }
+        }
     }
 }
 

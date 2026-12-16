@@ -470,6 +470,7 @@ impl Supervisor {
             .transpose()
             .map(Option::flatten);
         let holder = self.holder.clone();
+        let hold = self.sandbox.hold();
         let kept_launch = self.kept_launch.contains(id);
         // ADR-0047 decision 1: an unreadable policy file restarts nothing, as if it could not be confined.
         let Some(enforceable) = self.adapters.get(id).map(|e| {
@@ -513,6 +514,7 @@ impl Supervisor {
                 git_config,
                 runner: runner?,
                 enforceable,
+                hold,
                 program,
             })
         });

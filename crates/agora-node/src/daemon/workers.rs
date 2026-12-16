@@ -1336,41 +1336,62 @@ fn take_up_confinement(
     holder: u32,
 ) {
     let id = AgentId::new(entry.agent_id.clone());
-    let recorded = entry.confined_by == crate::ledger::CONFINED_BY_STEP;
-    let confined_level = entry.confinement.as_deref().is_some_and(|l| l != "off");
-    let same_process = || {
-        entry.process().is_some_and(|p| {
-            p.pid == pid
-                && agora_platform::process_identity(pid)
-                    .is_ok_and(|now| (now.started, &now.boot) == (p.started, &p.boot))
-        })
-    };
-    // agent-246: the Git file is taken only for the very process its launch started (another run's entry naming it takes nothing).
-    let same = same_process();
-    let file = (recorded && same && !entry.git_config.is_empty())
-        .then(|| {
-            crate::gitconfig::LaunchFile::take_over(&cfg.data_dir, Path::new(&entry.git_config))
-        })
-        .flatten();
-    // The process is compared with the ledger before and after the confinement check (which reads its own start time before and
-    // after too), so both checks are of the same process.
-    let checks_out = recorded
-        && confined_level
-        && !test_take_up_unconfined()
-        && same
-        && agora_platform::confined_as_planned(pid, holder, entry.namespaced)
-        && same_process();
-    if checks_out {
+    let file = taken_launch_file(cfg, entry, pid);
+    if confined_take_up(entry, pid, holder) {
         sup.take_up_confinement(&id, Some(entry.namespaced), file);
         return;
     }
     sup.take_up_confinement(&id, None, file);
+    counted_unconfined(ledger, entry);
+}
+
+/// t-6584 step 5: whether the run the holder reports as `pid` is the very process the ledger recorded for `entry` (pid, start time,
+/// boot), read now.
+fn recorded_process(entry: &crate::ledger::Entry, pid: u32) -> bool {
+    entry.process().is_some_and(|p| {
+        p.pid == pid
+            && agora_platform::process_identity(pid)
+                .is_ok_and(|now| (now.started, &now.boot) == (p.started, &p.boot))
+    })
+}
+
+/// t-6584 steps 5 and 6: whether a taken-up run keeps a confined level (see [`take_up_confinement`]): recorded as started confined
+/// through the start step, at a level other than `off`, and the process the ledger recorded both before and after the confinement
+/// check (which reads its own start time before and after too), so both checks are of the same process.
+fn confined_take_up(entry: &crate::ledger::Entry, pid: u32, holder: u32) -> bool {
+    entry.confined_by == crate::ledger::CONFINED_BY_STEP
+        && entry.confinement.as_deref().is_some_and(|l| l != "off")
+        && !test_take_up_unconfined()
+        && recorded_process(entry, pid)
+        && agora_platform::confined_as_planned(pid, holder, entry.namespaced)
+        && recorded_process(entry, pid)
+}
+
+/// t-6584 step 5: the Git file of `entry`'s launch, taken over only for the very process its launch started (agent-246: another run's
+/// entry naming it takes nothing) and only when it is the node's own ([`crate::gitconfig::LaunchFile::take_over`]).
+fn taken_launch_file(
+    cfg: &NodeConfig,
+    entry: &crate::ledger::Entry,
+    pid: u32,
+) -> Option<crate::gitconfig::LaunchFile> {
+    (entry.confined_by == crate::ledger::CONFINED_BY_STEP
+        && !entry.git_config.is_empty()
+        && recorded_process(entry, pid))
+    .then(|| crate::gitconfig::LaunchFile::take_over(&cfg.data_dir, Path::new(&entry.git_config)))
+    .flatten()
+}
+
+/// t-6584 step 5: a taken-up run whose confinement does not check out counts as unconfined from now on, when its record said
+/// otherwise.
+fn counted_unconfined(ledger: &crate::ledger::Ledger, entry: &crate::ledger::Entry) {
+    let recorded = entry.confined_by == crate::ledger::CONFINED_BY_STEP;
+    let confined_level = entry.confinement.as_deref().is_some_and(|l| l != "off");
     if recorded || confined_level {
         crate::log_line!(
             "holder: {} is taken up as unconfined: its confinement does not check out",
-            id.as_str()
+            entry.agent_id
         );
-        ledger.set_unconfined(id.as_str(), now_ms());
+        ledger.set_unconfined(&entry.agent_id, now_ms());
     }
 }
 
@@ -1599,12 +1620,22 @@ pub(super) fn take_up_held(
             config,
             commands,
         };
+        // t-6584 step 6 (agent-246): an adapter the holder started confined is classified before its adoption judges anything by it,
+        // as step 5 checks a terminal; its Git file is taken only once the adoption succeeded, the process checked once more then.
+        let held_pid = p.info.pid;
+        let confined = confined_take_up(&entry, held_pid, session.pid);
         if sup
-            .adopt_held_pipe(restore, reattach, p, &session, Instant::now())
+            .adopt_held_pipe(restore, reattach, p, &session, confined, Instant::now())
             .is_err()
         {
             ended_pipes.push(gone(&id));
             continue;
+        }
+        if let Some(file) = taken_launch_file(cfg, &entry, held_pid) {
+            sup.take_up_adapter_file(&AgentId::new(id.clone()), file);
+        }
+        if !confined {
+            counted_unconfined(ledger, &entry);
         }
         sup.set_kept_launch(
             &AgentId::new(id.clone()),

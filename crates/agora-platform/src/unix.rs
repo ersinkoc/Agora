@@ -915,7 +915,11 @@ pub(crate) fn start_piped(
     let passed = s.pass.as_ref().map(|p| p.take()).transpose()?;
     #[cfg(target_os = "linux")]
     if let Some(step) = step {
-        return start_piped_through(s, step, passed);
+        return match start_piped_through(s, step, passed, None)? {
+            Started::Child(child) => Ok(child),
+            // Only a start with a holder to ask is held.
+            Started::Held(_) => Err(io::Error::other("held start without a holder")),
+        };
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
@@ -980,14 +984,34 @@ fn confined_ruleset(sb: &crate::Sandbox) -> io::Result<crate::linux::Ruleset> {
     crate::linux::ruleset(sb, None, None)
 }
 
+/// ADR-0160 Amendment A (t-6584 step 6): [`start_piped`] of a confined program through the start step `step`, asking `ask` (the node's
+/// holder link) to run the step first: see [`start_piped_through`].
+#[cfg(target_os = "linux")]
+pub(crate) fn start_piped_held(
+    s: &crate::PipedStart,
+    step: &std::path::Path,
+    ask: HolderAsk<'_>,
+) -> io::Result<Started> {
+    // ADR-0162 (b): taken once, here, so the fallback below can never be a second start of its own.
+    let passed = s.pass.as_ref().map(|p| p.take()).transpose()?;
+    start_piped_through(s, step, passed, Some(ask))
+}
+
 /// [`start_piped`] through the start step: the node makes the two pipes and hands the step their far ends with its own standard
 /// error; the returned child (the step, become the program) carries the near ends as its `stdin` and `stdout`.
+///
+/// ADR-0160 Amendment A (t-6584 step 6): when `holder` is given it first asks the holder to run the step, with the node's own image,
+/// the step's end of its socket and the holder's ends of three new pipes (the agent's standard input to write, its output and its
+/// error to read) beside the request, in that order. On `Spawned` this process converses with the step on its own end, handing it the
+/// agent's ends, and returns the agent's process id: the holder reads and writes it from then on. On `NotHere` nothing ran and those
+/// pipes are dropped unused; the step is started here with the same plan, as without a holder.
 #[cfg(target_os = "linux")]
 fn start_piped_through(
     s: &crate::PipedStart,
     step: &std::path::Path,
     passed: Option<OwnedFd>,
-) -> io::Result<Child> {
+    holder: Option<HolderAsk<'_>>,
+) -> io::Result<Started> {
     let mut ruleset = s.sandbox.as_ref().map(confined_ruleset).transpose()?;
     let git_config = ruleset.as_mut().and_then(|r| r.git_config.take());
     let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
@@ -1010,6 +1034,43 @@ fn start_piped_through(
         pipes: true,
         pass: s.pass.as_ref().map(|p| p.env().into()),
     };
+    if let Some(ask) = holder {
+        let (ours, theirs) = crate::linuxstep::socket_pair()?;
+        let image: OwnedFd = File::open(OWN_IMAGE)?.into();
+        // Each made close-on-exec: the holder's ends go beside the request, the agent's to the step.
+        let (input, to_input) = std::io::pipe()?;
+        let (from_output, output) = std::io::pipe()?;
+        let (from_error, error) = std::io::pipe()?;
+        let beside = [
+            crate::TerminalHandle { fd: image },
+            crate::TerminalHandle { fd: theirs },
+            crate::TerminalHandle {
+                fd: to_input.into(),
+            },
+            crate::TerminalHandle {
+                fd: from_output.into(),
+            },
+            crate::TerminalHandle {
+                fd: from_error.into(),
+            },
+        ];
+        let asked = ask(&beside.iter().collect::<Vec<_>>())?;
+        // What went beside the request is the holder's now: this side's copies would keep the step's socket and the agent's pipes
+        // open, so neither the step's answer nor the agent's end would ever be seen.
+        drop(beside);
+        if let crate::HeldSpawn::Spawned(pid) = asked {
+            crate::linuxstep::converse(
+                &ours,
+                &plan,
+                crate::linuxstep::Streams::Pipes([input.into(), output.into(), error.into()]),
+                None,
+                ruleset.as_ref(),
+                passed.as_ref().map(AsRawFd::as_raw_fd),
+            )?;
+            return Ok(Started::Held(pid));
+        }
+        // `NotHere`: nothing ran; the node's own start below, with the same plan.
+    }
     let (input, to_input) = std::io::pipe()?;
     let (from_output, output) = std::io::pipe()?;
     let error = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?;
@@ -1028,7 +1089,7 @@ fn start_piped_through(
     child.stdout = Some(std::process::ChildStdout::from(std::os::fd::OwnedFd::from(
         from_output,
     )));
-    Ok(child)
+    Ok(Started::Child(child))
 }
 
 /// The start step this process's terminal and piped starts go through, once [`use_start_step`] was called: its own image.

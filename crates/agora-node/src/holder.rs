@@ -160,9 +160,26 @@ impl HolderSession {
         self.call(|c| c.start_step(agent, cols, rows, beside))
     }
 
+    /// ADR-0160 Amendment A (t-6584 step 6): see [`Client::start_step_pipes`].
+    pub(crate) fn start_step_pipes(
+        &self,
+        agent: &str,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
+        self.call(|c| c.start_step_pipes(agent, beside))
+    }
+
     /// ADR-0160 Amendment A: see [`Client::keep`].
     pub(crate) fn keep(&self, agent: &str, master: &TerminalHandle) -> Result<(), LinkError> {
-        let kept = self.call(|c| c.keep(agent, master));
+        self.lose_keep_reply(self.call(|c| c.keep(agent, master)))
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 6): see [`Client::keep_pipes`].
+    pub(crate) fn keep_pipes(&self, agent: &str) -> Result<(), LinkError> {
+        self.lose_keep_reply(self.call(|c| c.keep_pipes(agent)))
+    }
+
+    fn lose_keep_reply(&self, kept: Result<(), LinkError>) -> Result<(), LinkError> {
         if kept.is_ok() && test_lose_keep_reply() {
             // What a link that fails after the holder kept the agent looks like: the session breaks and its link is closed.
             self.broken.store(true, Ordering::Release);

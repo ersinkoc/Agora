@@ -84,6 +84,12 @@ impl TerminalHandle {
         Self { fd }
     }
 
+    /// The descriptor's number, for tests that look at what goes beside a frame (its kind and its direction, in `/proc`).
+    #[doc(hidden)]
+    pub fn raw_fd(&self) -> RawFd {
+        self.fd.as_raw_fd()
+    }
+
     /// The master as a file: blocking reads and writes, as the node uses it.
     pub fn into_file(self) -> io::Result<File> {
         Ok(File::from(self.fd))

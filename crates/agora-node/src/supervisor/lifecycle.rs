@@ -359,9 +359,13 @@ impl Supervisor {
                         // `Release` were answered, so two copies never run.
                         Err(LinkError::Refused(HolderRefusal::AgentExists, _)) if !retried => {
                             retried = true;
-                            session
-                                .end_starting(id.as_str())
-                                .map_err(|e| std::io::Error::other(e.to_string()))?;
+                            // agent-246 (t-6584 step 6): an end that failed leaves the earlier run unresolved: no second
+                            // start, and the same reconciliation below as for an answer that was lost (a broken session is
+                            // left to the new one).
+                            if let Err(e) = session.end_starting(id.as_str()) {
+                                link_failed = true;
+                                return Err(std::io::Error::other(e.to_string()));
+                            }
                         }
                         // `Failed` (its spawn failed: never a second start), `BadRequest` and the rest: the start fails.
                         Err(LinkError::Refused(code, _)) => {

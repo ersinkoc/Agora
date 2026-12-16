@@ -327,6 +327,7 @@ impl Supervisor {
                         git_config,
                         runner,
                         enforceable,
+                        hold: self.sandbox.hold(),
                         program: self.program_of(&kind),
                     })
                 })
@@ -881,6 +882,7 @@ impl Supervisor {
                         git_config,
                         runner,
                         enforceable,
+                        hold: self.sandbox.hold(),
                         program: self.program_of(&req.kind),
                     })
                 })

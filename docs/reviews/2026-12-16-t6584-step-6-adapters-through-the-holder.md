@@ -125,3 +125,36 @@ In `agora-platform`, the twin of step 4's `spawn_confined_through_holder` for pi
 This is the same trust step as steps 4 and 5 (T47): a process the holder started is accepted as confined after the node's
 `/proc` check, and an adapter's taken-up level drives `confined_only`. It goes as an uncommitted diff on leased paths to agent-224,
 with an attacker read by agent-246. It is dormant behind `sandbox.hold`.
+
+## As built
+Built as above, with these differences:
+- **The mark is derived, not stored.** The holder runs an adapter unconfined only without a sandbox, which is never `Confined`. So a
+  held adapter that is `Confined` is exactly one the holder started through the step and the node checked. `AgentView.held_confined`
+  is filled from that, with its Git file, and the ledger tick writes the record from it unchanged. No new field on `AdapterEntry`
+  can be left set by another launch.
+- **The link:** `Client::start_step` stays as it was for terminals. `Client::start_step_pipes` and `keep_pipes` are new, and both modes
+  check the descriptor count (3 or 5) before anything is sent.
+- **The take-up helpers:** step 5's `take_up_confinement` is split into `recorded_process`, `confined_take_up`, `taken_launch_file`
+  and `counted_unconfined`. Terminals use them in step 5's order. Adapters use `confined_take_up` before `adopt_held_pipe`, which
+  takes its result, and the other two after it.
+- **Tests:**
+  - (a) and (d) are one test: the adapter runs in `bypassPermissions` under `confined_only` throughout.
+  - (c), the line off, is the existing `a_node_starts_its_confined_adapters_through_the_step`, which has no `sandbox.hold` line and
+    finds the adapter as the node's child.
+  - The platform test is a binary of its own (`start_step_piped_held.rs`), because it reads the process's descriptors. It reads the
+    kind and direction of each descriptor through a test-only `TerminalHandle::raw_fd`.
+- **Red proofs:**
+  - The `NoNewPrivs` check could not be shown red: a real holder's child started through the step is always confined, so no test
+    can make it fail without a seam.
+  - Two other proofs stand in its place: the take-up classified as unconfined at the adoption (the order before agent-246's read),
+    and the end after a lost `Keep` answer.
+  - All four planned proofs were seen failing: the holder never asked, that classification order, the `off` write, and that end.
+
+## agent-246's code read
+- **Finding:** in the `AgentExists` arm, an `end_starting` that failed at the transport returned without marking the link failed, so
+  the end-and-reconnect block was skipped while the session could be broken. **Fixed:** the failure is now marked as a failed link
+  and the start fails with no second ask. The fix is in both the adapter start and step 4's terminal start, which had the same code.
+- **The pipe take-up limit:** a pipe take-up needs the holder record that a tick writes. This limit is inherited, and it is now
+  stated in holder-link.md (step 6, item 6).
+- **The hash:** agent-246's hash was ded5d71f and mine 76944936. Mine was sorted in the machine's locale; under `LC_ALL=C` it is
+  also ded5d71f.

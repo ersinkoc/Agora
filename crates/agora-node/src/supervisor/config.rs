@@ -309,6 +309,7 @@ impl Supervisor {
         mut reattach: Reattach,
         pipe: HeldPipe,
         session: &Arc<HolderSession>,
+        confined: bool,
         now: Instant,
     ) -> Result<(), SupervisorError> {
         let _ = now;
@@ -343,16 +344,23 @@ impl Supervisor {
         };
         e.run_id = run_id;
         e.adapter = Some(adapter);
-        // ADR-0101 (Codex review of PR #1007): the holder runs only adapters without a sandbox (`launch_held_adapter`), whatever this
-        // node's confinement policy says now.
-        e.confinement = Confinement::Unconfined;
+        // ADR-0101 (Codex review of PR #1007): the holder runs an adapter unconfined only without a sandbox (`launch_held_adapter`),
+        // whatever this node's confinement policy says now. t-6584 step 6: one it started confined through the start step is
+        // `Confined` only when the caller checked that very process before this take-up (agent-246: classified before anything judges
+        // it, so the verdict below is never made on an unconfined reading first).
+        let confinement = if confined {
+            Confinement::Confined
+        } else {
+            Confinement::Unconfined
+        };
+        e.confinement = confinement;
         e.session_id = reattach.session_id;
         e.capabilities = reattach.capabilities;
         // P2-16: what it was recorded using is judged as a report is, on the record as kept (the bounded copy may have dropped an id
         // in use, F2); a refusal stops it at the next tick, and no prompt reaches it meanwhile (`prompt_gate`).
         e.verdict = skip_in_use_refused(
             skip_policy,
-            Confinement::Unconfined,
+            confinement,
             &reattach.options,
             &reattach.config,
         );
@@ -513,6 +521,14 @@ impl Supervisor {
                 None => t,
             }
         });
+    }
+
+    /// t-6584 step 6: a taken-up adapter's launch file, taken over by the caller for the very process its launch started, once its
+    /// adoption succeeded (agent-246: never before, so a failed adoption neither takes nor drops it). Removed at its end.
+    pub fn take_up_adapter_file(&mut self, id: &AgentId, file: crate::gitconfig::LaunchFile) {
+        if let Some(e) = self.adapters.get_mut(id) {
+            e.git_config = Some(file);
+        }
     }
 
     pub fn seed_reattached_state(&mut self, id: &AgentId, last: Option<AgentState>) {

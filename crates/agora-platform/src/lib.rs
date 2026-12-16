@@ -5985,6 +5985,60 @@ pub fn start_piped_tree(s: &PipedStart) -> io::Result<(std::process::Child, Chil
     }
 }
 
+/// ADR-0160 Amendment A (t-6584 step 6): a confined piped start that asked the holder first.
+pub enum PipedConfinedStart {
+    /// The holder runs the program: its process id. The holder keeps the program's ends of its pipes; the node checks it
+    /// ([`confined_as_planned`]), keeps it and reads it through the holder.
+    Held { pid: u32 },
+    /// The holder could not (`NotHere`): the node started it itself, as [`start_piped_tree`] does.
+    Here(std::process::Child, ChildTree),
+}
+
+/// ADR-0160 Amendment A (t-6584 step 6): [`start_piped_tree`] of a confined program through the start step, asking `ask` (the node's
+/// holder link) to run the step first; see [`PipedConfinedStart`]. `Unsupported`, with nothing started and `ask` never called, where
+/// the node does not start through the step (not Linux, or the node never chose it) or `s` is not confined: the caller starts it as
+/// before.
+pub fn start_piped_through_holder(
+    s: &PipedStart,
+    ask: &mut dyn FnMut(&[&TerminalHandle]) -> io::Result<HeldSpawn>,
+) -> io::Result<PipedConfinedStart> {
+    #[cfg(target_os = "linux")]
+    {
+        let step = unix::own_step().ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+        start_piped_through_holder_with_step(s, step, ask)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (s, ask);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// [`start_piped_through_holder`] with the step's program given (the tests of the agora crate run as another program than agora).
+/// `Unsupported` where [`START_STEP_SUPPORTED`] is false or `s` is not confined.
+#[doc(hidden)]
+pub fn start_piped_through_holder_with_step(
+    s: &PipedStart,
+    step: &std::path::Path,
+    ask: &mut dyn FnMut(&[&TerminalHandle]) -> io::Result<HeldSpawn>,
+) -> io::Result<PipedConfinedStart> {
+    #[cfg(target_os = "linux")]
+    {
+        if s.sandbox.is_none() {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        Ok(match unix::start_piped_held(s, step, ask)? {
+            unix::Started::Held(pid) => PipedConfinedStart::Held { pid },
+            unix::Started::Child(child) => PipedConfinedStart::Here(child, ChildTree {}),
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (s, step, ask);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
 /// [`try_wait_group`] for a child of [`start_piped_tree`]: once it has ended, what is left of its tree is ended too (Windows: the
 /// job; Unix: its process group, before it is collected).
 pub fn try_wait_tree(

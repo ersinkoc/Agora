@@ -215,6 +215,7 @@ impl Supervisor {
             git_config,
             runner,
             enforceable: sb.enforceable(),
+            hold: self.sandbox.hold(),
             program: self.program_of(&entry.agent.kind),
         };
         Ok(ResumeWhat::Adapter {

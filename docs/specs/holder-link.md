@@ -703,9 +703,9 @@ A terminal's master that came with `StartStep` is closed at once; the agent's fi
 are kept for `Keep`, and what it writes on stderr goes to the holder's own stderr, as for a pipe agent the holder starts itself.
 
 ### How the node uses it (Linux, step 4)
-The node sends `StartStep` only for a confined terminal agent, only when the owner's policy says `sandbox.hold = on` (exactly `on`;
-anything else, and no line, is off), and only to a holder of link version 7. Everything else starts as before: an older holder, an
-id the link cannot carry, a Shell, an adapter (step 6), and every other system. The start is the node's own confined start with the
+The node sends `StartStep` only for a confined agent (a terminal agent here; an adapter from step 6, below), only when the owner's
+policy says `sandbox.hold = on` (exactly `on`; anything else, and no line, is off), and only to a holder of link version 7. Everything
+else starts as before: an older holder, an id the link cannot carry, a Shell, and every other system. The start is the node's own confined start with the
 step's spawn handed to the holder (`agora_platform::spawn_confined_through_holder`):
 1. **The plan as for its own start.** The node builds its plan: the ruleset, the held folder, the namespace plan, the terminal pair
    and the login's pipe. It sends `StartStep` with its own image (`/proc/self/exe`), the step's end of the socket and a copy of the
@@ -715,7 +715,8 @@ step's spawn handed to the holder (`agora_platform::spawn_confined_through_holde
    - **`NotHere`:** the same start runs the step itself with the same plan. The login's pipe is taken once, so this is never a
      second start.
    - **`AgentExists`:** an earlier run of the id is ended with `Stop` and `Release`, and only once both answered is `StartStep`
-     sent once more.
+     sent once more. When that end fails, the start fails with no second ask, and what the holder may hold is reconciled as for a
+     lost answer (below).
    - **`Failed`, any other refusal, or a link that fails:** the start fails, and what the holder may have started is ended.
 3. **The check.** Before it trusts the agent, the node reads `/proc/<pid>/status` once, for the pid `Spawned` named. Its parent must
    be the holder and `NoNewPrivs` must be 1. When namespaces were planned, its user and mount namespaces must not be the node's. Its
@@ -759,7 +760,50 @@ things (`daemon/workers.rs`, `take_up_confinement`):
      own file. The holder is the same user's process. So the race grants nothing that this writer does not already have.
    - A process that is not the recorded one takes no file: it stays where it is.
 
+### Adapters (Linux, step 6)
+The one switch, `sandbox.hold = on`, covers adapters too: a confined adapter asks the holder to run its start step in pipes mode
+([design note](../reviews/2026-12-16-t6584-step-6-adapters-through-the-holder.md); `supervisor/launch.rs`,
+`launch_held_confined_adapter`). An unconfined adapter is held as before (`StartPipe`, ADR-0093).
+1. **One start.** `Adapter::spawn` and `Adapter::spawn_through_holder` build the adapter's start in one place (its environment, its
+   program, its sandbox). `agora_platform::start_piped_through_holder` makes the plan as the node's own start through the step does,
+   then sends `StartStep` with `mode = 1` and five descriptors: the image, the step's end of the socket, and the holder's ends of three
+   new pipes (it writes the adapter's input, and reads its output and its error).
+2. **The answer**, as for a terminal: on `Spawned` the node converses with the step and hands it the adapter's ends; on `NotHere`
+   nothing ran, those pipes are dropped, and the node starts it here with the same plan, as its own child with its own process
+   group (`Here(Child, ChildTree)`, the same cleanup as `Adapter::spawn`); `AgentExists`, `Failed` and a link that fails as above.
+3. **The check, then `Keep`.** Its parent is the holder, `NoNewPrivs` is 1, the same process throughout (an adapter has no
+   namespaces of its own). Then `Keep` with no descriptor, and the node reads it through the holder as every held adapter
+   (`pipe_io`). A failed check, a refused `Keep`, a lost answer or pipes it cannot read end it there and fail the start.
+4. **How it was launched:** `Confined`, so the sign-in plan and `skip_permissions = confined_only` count it as confined. Its error
+   output goes to the holder's, as every held adapter's does, no longer to the node's.
+5. **The record and the take-up** are step 5's, with one change of order (agent-246): the next node checks the run
+   (`confined_take_up`) *before* it adopts it, and adopts it with that result, so the skip policy judges it once, as what it is.
+   Its Git file is taken over only after the adoption succeeded, the recorded process checked once more then. One that does not
+   check out is adopted as unconfined and its level becomes `off`.
+6. **The limit (agent-246):** a pipe agent is taken up only when the ledger names this holder, which the node's tick writes. An
+   adapter whose node is lost before that tick is ended by the next node rather than taken up (the spawn-record fallback of
+   t-6472 is for terminal agents only). It survives every planned stop, which comes after the tick that wrote it.
+
 `sandbox.hold` stays off by default until the plan's real-run proofs are in; turning it on is a commit of its own.
+
+### Tested (step 6)
+- **The platform** (`start_step_piped_held.rs`, the real start step):
+  - the five descriptors are the image, a socket, and pipes the right way round;
+  - on `NotHere` the program runs here confined, seeing what the node's own start through the step gives it, and ending its tree
+    ends what it started below it;
+  - an ask that fails runs nothing;
+  - every copy of what went beside the ask is closed once the call returns;
+  - an unconfined start is never asked.
+- **The real node** (`node_start_step.rs`, the fake agent's adapter):
+  - a held confined adapter is the holder's child with `NoNewPrivs`, its session open, and the ledger's record;
+  - it outlives its node, and the next node takes it up still confined: in `bypassPermissions` under
+    `skip_permissions = confined_only` it is not refused;
+  - a prompt reaches it and its states come back after the take-up;
+  - its stop ends it and removes its Git file;
+  - with the check failed by the seam, its level becomes `off`, the record goes, and it is refused as an unconfined adapter is;
+  - a lost `Keep` answer fails the start and leaves nothing running.
+- **Red proofs:** each test is seen failing with its piece removed: the holder never asked, the take-up classified as unconfined at
+  the adoption (the order before agent-246's read), the `off` write for adapters, and the end after a lost `Keep` answer.
 
 ### Tested (step 5)
 - **The real node** (`node_start_step.rs`):

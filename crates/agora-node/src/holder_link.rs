@@ -1770,12 +1770,41 @@ impl Client {
         rows: u16,
         beside: &[&TerminalHandle],
     ) -> Result<u32, LinkError> {
+        self.start_step_as(agent, StepMode::Terminal, cols, rows, beside)
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 6): [`Self::start_step`] of a confined pipe agent, with the node's image, the step's end of its
+    /// socket and the holder's ends of the agent's standard input, output and error beside the request.
+    pub fn start_step_pipes(
+        &mut self,
+        agent: &str,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
+        self.start_step_as(agent, StepMode::Pipes, 0, 0, beside)
+    }
+
+    fn start_step_as(
+        &mut self,
+        agent: &str,
+        mode: StepMode,
+        cols: u16,
+        rows: u16,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
         if self.version < LINK_VERSION_CONFINED {
             return Err(LinkError::Refused(Refusal::NotHere, self.version));
         }
+        // What the mode needs beside it, checked before anything is sent: a start the holder would refuse never leaves the node.
+        let needed = match mode {
+            StepMode::Terminal => 3,
+            StepMode::Pipes => 5,
+        };
+        if beside.len() != needed {
+            return Err(LinkError::Io(io::Error::from(io::ErrorKind::InvalidInput)));
+        }
         let request = Request::StartStep {
             agent: agent.to_string(),
-            mode: StepMode::Terminal,
+            mode,
             cols,
             rows,
         };
@@ -1797,10 +1826,19 @@ impl Client {
 
     /// ADR-0160 Amendment A (t-6584 step 4): the node checked the starting agent; the holder keeps it, with its final `master`.
     pub fn keep(&mut self, agent: &str, master: &TerminalHandle) -> Result<(), LinkError> {
+        self.keep_with(agent, &[master])
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 6): [`Self::keep`] of a starting pipe agent, which carries no descriptor.
+    pub fn keep_pipes(&mut self, agent: &str) -> Result<(), LinkError> {
+        self.keep_with(agent, &[])
+    }
+
+    fn keep_with(&mut self, agent: &str, beside: &[&TerminalHandle]) -> Result<(), LinkError> {
         let request = Request::Keep {
             agent: agent.to_string(),
         };
-        write_frame_beside(&mut self.stream, &request.encode(), &[master])?;
+        write_frame_beside(&mut self.stream, &request.encode(), beside)?;
         match Self::read_reply(&mut self.stream)?.0 {
             Reply::Ok => Ok(()),
             Reply::Refused {

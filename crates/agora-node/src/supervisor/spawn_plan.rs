@@ -366,6 +366,8 @@ pub(super) struct AdapterPlanned {
     pub(super) git_config: Option<crate::gitconfig::LaunchFile>,
     pub(super) runner: Option<PathBuf>,
     pub(super) enforceable: bool,
+    /// ADR-0160 Amendment A (t-6584 step 6): the owner's `sandbox.hold`: a confined adapter asks the holder to run its start step.
+    pub(super) hold: bool,
     /// The kind's program and where it may be installed, for a start that failed (`agent.program_missing`).
     pub(super) program: Option<(String, Vec<PathBuf>)>,
 }
@@ -412,6 +414,7 @@ impl AdapterPlan {
             git_config,
             runner,
             enforceable,
+            hold,
             program,
         } = *p;
         let started = super::launch::launch_adapter(
@@ -428,6 +431,7 @@ impl AdapterPlan {
             git_config,
             runner.as_deref(),
             enforceable,
+            hold,
         )
         .map_err(|e| program_missing_from(&kind, program.as_ref(), e));
         if started.is_err() {
