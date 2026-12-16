@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { WIRE_ROLE } from '../net/team';
+import { setLanguage } from '../i18n';
 import type { CommandBody } from '../net/live';
 import { RoleBrief } from './RoleBrief';
 import Specialists from './Specialists';
@@ -116,4 +117,28 @@ it('keeps a new unsent draft on a team refresh, saves against the refreshed vers
   await render('other');
   expect(host.querySelector('form')).toBeNull();
   act(() => root.unmount());
+});
+
+it.each(['en', 'tr'] as const)('names the twelve badge choices and keeps one pressed in %s', async lang => {
+  setLanguage(lang);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Specialists project="p" node="n" version="3" rows={[]}
+      send={async () => ({ specialistCatalogue: data })} />));
+    act(() => host.querySelector<HTMLButtonElement>('section button')!.click());
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('[role="group"] button')];
+    const names = buttons.map(button => button.getAttribute('aria-label'));
+    expect(buttons).toHaveLength(12);
+    expect(new Set(names).size).toBe(12);
+    expect(names[0]).toBe(lang === 'en' ? 'Code file' : 'Kod dosyası');
+    for (const button of buttons) {
+      expect(button.getAttribute('aria-label')).toMatch(/^\p{L}[\p{L} ]+$/u);
+      act(() => button.click());
+      expect(buttons.filter(b => b.getAttribute('aria-pressed') === 'true')).toEqual([button]);
+    }
+  } finally {
+    act(() => root.unmount());
+    setLanguage('en');
+  }
 });

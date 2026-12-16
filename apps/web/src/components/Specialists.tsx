@@ -107,8 +107,8 @@ export default function Specialists({ project, node, version, rows, send }: Prop
         </select>
       </div>
       <div role="group" aria-label={t('specialists-icon')} className="flex flex-wrap gap-1">
-        {icons.map((icon, i) => <button key={icon} type="button" aria-label={t('specialists-icon') + ' ' + (i + 1)}
-          className={field + (draft.icon === icon ? ' ring-2 ring-accent' : '')} aria-pressed={draft.icon === icon}
+        {icons.map(icon => <button key={icon} type="button" aria-label={t(`specialists-icon-${icon}`)}
+          className={field + ' grid place-items-center pointer-coarse:size-[var(--tap)] max-md:size-[var(--tap)]' + (draft.icon === icon ? ' ring-2 ring-accent' : '')} aria-pressed={draft.icon === icon}
           onClick={() => setDraft({ ...draft, icon })}><Icon name={icon} /></button>)}
       </div>
       <textarea required rows={6} className={field} aria-label={t('specialists-instructions')} placeholder={t('specialists-instructions')}
