@@ -21,4 +21,10 @@ describe('fuzzy', () => {
   it('is case-insensitive', () => {
     expect(rank(['Codex Teal'], 'CT', (s) => s)).toEqual(['Codex Teal']);
   });
+  it('never matches half of a surrogate pair', () => {
+    // The query is iterated by code point: a lone surrogate must not match one half of a valid pair.
+    expect(fuzzyScore('\ud800', '\u{10000}')).toBeNull();
+    expect(fuzzyScore('\udc00', '\u{10000}')).toBeNull();
+    expect(fuzzyScore('😀', 'a😀b')).not.toBeNull(); // control: a whole astral character still matches
+  });
 });

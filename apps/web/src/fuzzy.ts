@@ -4,7 +4,9 @@
 export function fuzzyScore(query: string, text: string): number | null {
   const q = query.trim().toLowerCase();
   if (q === '') return 0;
-  const t = text.toLowerCase();
+  // Index by code point, as the query is iterated above: a string indexOf counts UTF-16 code units and would let a
+  // lone-surrogate query character match half of a valid surrogate pair in the text (breaking the subsequence contract).
+  const t = Array.from(text.toLowerCase());
   let score = 0;
   let from = 0;
   let prev = -2;
