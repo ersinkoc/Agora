@@ -379,14 +379,18 @@ impl Hub {
     pub(super) fn flow_relay(&self, project: &str) -> Option<CommandRequest> {
         let (kept, flow) = self.boards.flow(project)?;
         let command = match flow.run.state {
-            FlowState::Enabled => {
-                let statement: v1::FlowStatement =
-                    prost::Message::decode(kept.statement.as_slice()).ok()?;
-                C::FlowEnable(v1::FlowEnable {
-                    expected_team_version: kept.version.saturating_sub(1),
-                    statement: Some(statement),
-                })
-            }
+            FlowState::Enabled => match agora_protocol::flow::decode_record(&kept.statement)? {
+                // ADR-0185 step 05: a pinned flow goes as the complete enable the owner signed, never as an ordinary one.
+                agora_protocol::flow::StoredFlow::Specialist(enable) => {
+                    C::SpecialistFlowEnable(enable)
+                }
+                agora_protocol::flow::StoredFlow::Ordinary(statement) => {
+                    C::FlowEnable(v1::FlowEnable {
+                        expected_team_version: kept.version.saturating_sub(1),
+                        statement: Some(statement),
+                    })
+                }
+            },
             _ => C::FlowStop(v1::FlowStop {
                 project_id: project.to_string(),
                 flow_sha256: kept.sha256.to_vec(),

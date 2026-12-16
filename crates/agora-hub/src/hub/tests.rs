@@ -1960,6 +1960,13 @@ mod hub_tests {
                 "the retry replaced the first flow once"
             );
             final_record = agora_protocol::flow::specialist_record(&second);
+            // ADR-0185 step 05: what the hub relays of it is the complete enable as signed, never an ordinary enable.
+            match hub.flow_relay("p").and_then(|r| r.command) {
+                Some(v::command_request::Command::SpecialistFlowEnable(relayed)) => {
+                    assert_eq!(relayed, second, "the whole signed enable, unchanged")
+                }
+                other => panic!("a pinned flow is relayed as a specialist enable: {other:?}"),
+            }
         }
         // Opened again: the board comes back with the pinned flow's record, not dropped as an unreadable statement.
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();

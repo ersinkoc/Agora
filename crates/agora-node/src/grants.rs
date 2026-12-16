@@ -1738,6 +1738,28 @@ impl Grants {
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
     ) -> Result<(), Error> {
+        self.flow_vouched(s, now, &agora_protocol::flow::message_of(s))
+    }
+
+    /// ADR-0185: [`Self::flow_statement_vouched`] for a pinned enable: the same checks, with the signature over the specialist message
+    /// (its own domain, judged at the time it was signed), never over the ordinary one.
+    pub fn flow_specialist_vouched(
+        &self,
+        enable: &agora_protocol::v1::SpecialistFlowEnable,
+        now: u64,
+    ) -> Result<(), Error> {
+        let s = enable.statement.as_ref().ok_or_else(flow_invalid)?;
+        let message = agora_protocol::flow::specialist_message(enable, s.issued_at_ms)
+            .map_err(|_| flow_signature_invalid())?;
+        self.flow_vouched(s, now, &message)
+    }
+
+    fn flow_vouched(
+        &self,
+        s: &agora_protocol::v1::FlowStatement,
+        now: u64,
+        message: &[u8],
+    ) -> Result<(), Error> {
         if s.expires_at_ms <= now {
             return Err(Error::new(ErrorCode::FlowNotEnabled));
         }
@@ -1750,13 +1772,8 @@ impl Grants {
         {
             return Err(flow_signature_invalid());
         }
-        self.owner_signed(
-            device,
-            &agora_protocol::flow::message_of(s),
-            &s.signature,
-            now,
-        )
-        .map_err(|_| flow_signature_invalid())
+        self.owner_signed(device, message, &s.signature, now)
+            .map_err(|_| flow_signature_invalid())
     }
 
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,

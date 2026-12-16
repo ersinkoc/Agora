@@ -613,10 +613,13 @@ impl Hub {
                 command: Some(C::TeamStatement(statement.clone())),
                 ..Default::default()
             };
-            let then = flow.clone().filter(|_| {
+            let then = flow_for_machine(
+                flow.clone(),
                 self.router()
-                    .has_capability(node, agora_protocol::handshake::FLOW_SHARED_V1)
-            });
+                    .has_capability(node, agora_protocol::handshake::FLOW_SHARED_V1),
+                self.router()
+                    .has_capability(node, agora_protocol::handshake::FLOW_SPECIALISTS_V1),
+            );
             if let Ok(answer) = self.router().send(node, request) {
                 self.await_statement_answer(node, project, statement.team_version, answer, then);
             }
@@ -953,5 +956,57 @@ impl Hub {
             self.tell_team_changed(g, &applied.changed);
             self.carry_team_statement(g, &project, None);
         }
+    }
+}
+
+/// ADR-0185 step 05: the flow relayed to a machine after the team statement. An ordinary flow or a stop needs `flow.shared.v1`; a pinned
+/// one needs `flow.specialists.v1` as well, and a machine without it gets no flow at all (never a stripped, ordinary one).
+fn flow_for_machine(
+    flow: Option<CommandRequest>,
+    shared: bool,
+    specialists: bool,
+) -> Option<CommandRequest> {
+    flow.filter(|f| {
+        shared && (specialists || !matches!(f.command, Some(C::SpecialistFlowEnable(_))))
+    })
+}
+
+#[cfg(test)]
+mod flow_for_machine_tests {
+    use super::*;
+
+    #[test]
+    fn a_pinned_flow_goes_only_to_a_machine_that_agreed_both_words() {
+        let request = |c| {
+            Some(CommandRequest {
+                command: Some(c),
+                ..Default::default()
+            })
+        };
+        let pinned = || request(C::SpecialistFlowEnable(v1::SpecialistFlowEnable::default()));
+        let ordinary = || request(C::FlowEnable(v1::FlowEnable::default()));
+        let stop = || request(C::FlowStop(v1::FlowStop::default()));
+        for (shared, specialists, pinned_goes) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (false, false, false),
+        ] {
+            assert_eq!(
+                flow_for_machine(pinned(), shared, specialists).is_some(),
+                pinned_goes,
+                "pinned: shared {shared}, specialists {specialists}"
+            );
+            // The ordinary flow and a stop keep their one condition, whatever the other word says.
+            assert_eq!(
+                flow_for_machine(ordinary(), shared, specialists).is_some(),
+                shared
+            );
+            assert_eq!(
+                flow_for_machine(stop(), shared, specialists).is_some(),
+                shared
+            );
+        }
+        assert!(flow_for_machine(None, true, true).is_none());
     }
 }

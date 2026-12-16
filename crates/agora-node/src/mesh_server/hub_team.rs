@@ -283,6 +283,34 @@ impl HubTeams {
         s: &v1::FlowStatement,
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, Error> {
+        let record = prost::Message::encode_to_vec(s);
+        self.take_record(s, record, |grants| grants.flow_statement_vouched(s, now_ms))
+    }
+
+    /// ADR-0185 step 05: [`Self::take_flow`] for the owner's pinned enable, as the hub relays it whole. The complete signed enable is
+    /// kept as the flow record (`specialist_record`), vouched in the specialist domain only; the version rules are the ordinary ones.
+    /// A replaced flow ends its checks whenever the record changed, even at the same flow digest (the pins are part of what runs).
+    pub(crate) fn take_specialist_flow(
+        &self,
+        enable: &v1::SpecialistFlowEnable,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let s = enable
+            .statement
+            .as_ref()
+            .ok_or_else(|| invalid("statement"))?;
+        let record = agora_protocol::flow::specialist_record(enable);
+        self.take_record(s, record, |grants| {
+            grants.flow_specialist_vouched(enable, now_ms)
+        })
+    }
+
+    fn take_record(
+        &self,
+        s: &v1::FlowStatement,
+        record: Vec<u8>,
+        vouch: impl FnOnce(&crate::grants::Grants) -> Result<(), Error>,
+    ) -> Result<Option<Vec<u8>>, Error> {
         use agora_protocol::flow::{shape, FlowShape};
         let project = agora_core::fold_project_id(&s.project_id).into_owned();
         if project != s.project_id || !self.ours.contains(&project) {
@@ -299,11 +327,11 @@ impl HubTeams {
                 )
             }
         }
-        let bytes = prost::Message::encode_to_vec(s);
-        if bytes.len() > MAX_FLOW_STATEMENT {
+        if record.len() > MAX_FLOW_STATEMENT {
             return Err(invalid("flow"));
         }
-        self.grants.flow_statement_vouched(s, now_ms)?;
+        vouch(&self.grants)?;
+        let pinned = record.first() == Some(&0);
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
         let Some(projects) = guard.as_mut() else {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
@@ -313,13 +341,16 @@ impl HubTeams {
         if s.team_version > before.team_version {
             return Err(stale());
         }
-        let old = flow_statement_of(&before);
-        if let Some(old) = &old {
-            if old.team_version > s.team_version {
+        let old = kept_record(&before);
+        let old_statement = old
+            .as_ref()
+            .and_then(|r| agora_protocol::flow::decode_record(r).map(|f| f.statement().clone()));
+        if let (Some(old), Some(old_statement)) = (&old, &old_statement) {
+            if old_statement.team_version > s.team_version {
                 return Err(stale());
             }
-            if old.team_version == s.team_version {
-                return if prost::Message::encode_to_vec(old) == bytes {
+            if old_statement.team_version == s.team_version {
+                return if *old == record {
                     Ok(None)
                 } else {
                     Err(invalid("flow"))
@@ -327,7 +358,7 @@ impl HubTeams {
             }
         }
         let after = Kept {
-            flow: Some(hex(&bytes)),
+            flow: Some(hex(&record)),
             flow_given: Vec::new(),
             ..before
         };
@@ -335,9 +366,11 @@ impl HubTeams {
         next.insert(project, after);
         self.write(&next)?;
         *projects = next;
-        Ok(old
-            .map(|o| o.flow_sha256)
-            .filter(|sha| sha.as_slice() != s.flow_sha256.as_slice()))
+        let old_pinned = old.as_ref().is_some_and(|r| r.first() == Some(&0));
+        Ok(old_statement.map(|o| o.flow_sha256).filter(|sha| {
+            sha.as_slice() != s.flow_sha256.as_slice()
+                || ((pinned || old_pinned) && old.as_deref() != Some(record.as_slice()))
+        }))
     }
 
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the relayed `FlowStop` of the flow `sha256` for `project`: the flow kept is
@@ -351,7 +384,10 @@ impl HubTeams {
         let Some(before) = projects.get(&project).cloned() else {
             return Ok(false);
         };
-        if flow_statement_of(&before).is_none_or(|f| f.flow_sha256.as_slice() != sha256) {
+        if kept_record(&before)
+            .and_then(|r| agora_protocol::flow::decode_record(&r))
+            .is_none_or(|f| f.statement().flow_sha256.as_slice() != sha256)
+        {
             return Ok(false);
         }
         let mut next = projects.clone();
@@ -602,9 +638,18 @@ impl HubTeams {
     }
 }
 
-/// The owner's flow statement a kept project holds (`None`: none, or one that no longer decodes).
+/// The flow record a kept project holds, as it was stored (`None`: none, or one that is not hex or too long).
+fn kept_record(kept: &Kept) -> Option<Vec<u8>> {
+    unhex_up_to(kept.flow.as_deref()?, MAX_FLOW_STATEMENT)
+}
+
+/// The owner's ordinary flow statement a kept project holds (`None`: none, one that no longer decodes, or a pinned flow, which the
+/// readers of carried gives do not take until ADR-0185 steps 06 to 09: they fail closed).
 fn flow_statement_of(kept: &Kept) -> Option<v1::FlowStatement> {
-    let bytes = unhex_up_to(kept.flow.as_deref()?, MAX_FLOW_STATEMENT)?;
+    let bytes = kept_record(kept)?;
+    if bytes.first() == Some(&0) {
+        return None;
+    }
     prost::Message::decode(bytes.as_slice()).ok()
 }
 
@@ -694,6 +739,7 @@ impl super::MeshServer {
         use v1::command_request::Command as C;
         let spelled = match req.command.as_ref()? {
             C::FlowEnable(e) => e.statement.as_ref()?.project_id.as_str(),
+            C::SpecialistFlowEnable(e) => e.statement.as_ref()?.project_id.as_str(),
             C::FlowStop(s) => s.project_id.as_str(),
             C::FlowCheckRun(c) => c.project_id.as_str(),
             _ => return None,
@@ -755,6 +801,9 @@ impl super::MeshServer {
             Some(C::FlowEnable(e)) => {
                 let s = e.statement.as_ref().ok_or_else(|| invalid("statement"))?;
                 teams.take_flow(s, crate::grants::now_ms())?
+            }
+            Some(C::SpecialistFlowEnable(e)) => {
+                teams.take_specialist_flow(e, crate::grants::now_ms())?
             }
             Some(C::FlowStop(stop)) => {
                 if stop.flow_sha256.len() != 32 {
@@ -1480,6 +1529,173 @@ mod tests {
         );
         mesh.take_shared_flow(&stop(&s.flow_sha256)).unwrap();
         assert_eq!(kept.kept("p").unwrap().flow, None);
+    }
+
+    /// The owner's pinned enable for `p` at team version `version` (the flow text `flow`), signed by `key` as `device` in the
+    /// specialist domain (`ordinary`: in the ordinary one, as a stripped-pins forgery would be), the developer slot pinned to run `run`.
+    fn pinned_enable(
+        key: &EcdsaKeyPair,
+        device: &str,
+        version: u64,
+        flow: &[u8],
+        expires: u64,
+        run: u8,
+        ordinary: bool,
+    ) -> v1::SpecialistFlowEnable {
+        let mut s = flow_statement(key, device, version, flow, expires);
+        s.bindings = vec![v1::FlowRoleBinding {
+            slot: "developer".into(),
+            to: Some(v1::flow_role_binding::To::Agent(v1::TeamAgentIdentity {
+                node_id: "n2".into(),
+                agent_id: "dev".into(),
+                first_run_id: vec![1; 16],
+            })),
+        }];
+        let mut e = v1::SpecialistFlowEnable {
+            statement: Some(s.clone()),
+            pins: vec![v1::SpecialistFlowBinding {
+                slot: "developer".into(),
+                role: Some(v1::SpecialistRevision { id: 1, revision: 1 }),
+                run_id: vec![run; 16],
+            }],
+            expected_team_version: version - 1,
+        };
+        let message = if ordinary {
+            agora_protocol::flow::message_of(&s)
+        } else {
+            agora_protocol::flow::specialist_message(&e, s.issued_at_ms).unwrap()
+        };
+        s.signature = key
+            .sign(&ring::rand::SystemRandom::new(), &message)
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        e.statement = Some(s);
+        e
+    }
+
+    /// ADR-0185 step 05: a relayed pinned enable is kept whole, as the record the hub's board keeps, behind the same version rules as an
+    /// ordinary flow; a signature of the ordinary domain, an expired one or another project's is refused with nothing written; a stop
+    /// names it by its flow digest; the readers of carried gives see no flow for it; a replacement ends the checks of the flow it
+    /// replaces, even a pinned one of the same flow text.
+    #[test]
+    fn the_mesh_keeps_a_relayed_pinned_flow_whole_and_replaces_it_by_the_ordinary_rules() {
+        use v1::command_request::Command as C;
+        let d = dir("mesh-pinned-flow");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        mesh.take_team_statement(&statement(3, None)).unwrap();
+        let kept = mesh.hub_statements().unwrap();
+        let live = crate::grants::now_ms() + 60_000;
+        let request = |e: &v1::SpecialistFlowEnable| v1::CommandRequest {
+            command: Some(C::SpecialistFlowEnable(e.clone())),
+            ..Default::default()
+        };
+        let first = pinned_enable(&owner, "d1", 2, b"one", live, 7, false);
+        assert_eq!(
+            mesh.shared_flow_project(&request(&first)).as_deref(),
+            Some("p")
+        );
+        // Refused, each leaving the file as it was.
+        let before = std::fs::read(d.0.join(FILE)).unwrap();
+        let mut elsewhere = first.clone();
+        elsewhere.statement.as_mut().unwrap().project_id = "elsewhere".into();
+        let expired = pinned_enable(
+            &owner,
+            "d1",
+            2,
+            b"one",
+            crate::grants::now_ms() - 1000,
+            7,
+            false,
+        );
+        let ordinary_domain = pinned_enable(&owner, "d1", 2, b"one", live, 7, true);
+        let unknown_device = pinned_enable(&owner, "d9", 2, b"one", live, 7, false);
+        for (bad, code) in [
+            (&elsewhere, ErrorCode::ProtocolInvalidMessage),
+            (&expired, ErrorCode::FlowNotEnabled),
+            (&ordinary_domain, ErrorCode::ApprovalSignatureInvalid),
+            (&unknown_device, ErrorCode::ApprovalSignatureInvalid),
+        ] {
+            assert_eq!(mesh.take_shared_flow(&request(bad)).unwrap_err().code, code);
+        }
+        assert_eq!(std::fs::read(d.0.join(FILE)).unwrap(), before);
+        assert_eq!(kept.kept("p").unwrap().flow, None);
+        // Taken: the complete enable is the kept record, on disk, and no carried-give reader takes it for an ordinary flow.
+        mesh.take_shared_flow(&request(&first)).unwrap();
+        let record = agora_protocol::flow::specialist_record(&first);
+        assert_eq!(kept.kept("p").unwrap().flow, Some(hex(&record)));
+        assert_eq!(teams(&d.0).kept("p").unwrap().flow, Some(hex(&record)));
+        assert!(
+            kept.shared_flow("p").is_none(),
+            "fails closed until steps 06 to 09"
+        );
+        assert_eq!(kept.flow_given_to("p", "t-1"), None);
+        // The same enable again keeps the same; another at its version is refused.
+        assert_eq!(
+            kept.take_specialist_flow(&first, crate::grants::now_ms())
+                .unwrap(),
+            None
+        );
+        let other_pin = pinned_enable(&owner, "d1", 2, b"one", live, 8, false);
+        assert_eq!(
+            mesh.take_shared_flow(&request(&other_pin))
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        // A newer version replaces it, and the same flow text with other pins still ends what ran under the old record.
+        let newer = pinned_enable(&owner, "d1", 3, b"one", live, 8, false);
+        assert_eq!(
+            kept.take_specialist_flow(&newer, crate::grants::now_ms())
+                .unwrap(),
+            Some(newer.statement.as_ref().unwrap().flow_sha256.clone())
+        );
+        assert_eq!(
+            kept.kept("p").unwrap().flow,
+            Some(hex(&agora_protocol::flow::specialist_record(&newer)))
+        );
+        // An older version than the one kept is stale.
+        assert_eq!(
+            mesh.take_shared_flow(&request(&first)).unwrap_err().code,
+            ErrorCode::FlowStaleVersion
+        );
+        // A stop names the pinned flow by its digest, and drops it.
+        let stop = |sha: &[u8]| v1::CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.to_vec(),
+                task_id: String::new(),
+            })),
+            ..Default::default()
+        };
+        mesh.take_shared_flow(&stop(&[1; 32])).unwrap();
+        assert!(
+            kept.kept("p").unwrap().flow.is_some(),
+            "another flow's stop"
+        );
+        mesh.take_shared_flow(&stop(&newer.statement.as_ref().unwrap().flow_sha256))
+            .unwrap();
+        assert_eq!(kept.kept("p").unwrap().flow, None);
+        // An ordinary flow replaced by a pinned one of the same text ends its checks too.
+        let ordinary = flow_statement(&owner, "d1", 2, b"one", live);
+        mesh.take_shared_flow(&v1::CommandRequest {
+            command: Some(C::FlowEnable(v1::FlowEnable {
+                expected_team_version: 1,
+                statement: Some(ordinary),
+            })),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            kept.take_specialist_flow(&newer, crate::grants::now_ms())
+                .unwrap(),
+            Some(newer.statement.as_ref().unwrap().flow_sha256.clone())
+        );
     }
 
     /// ADR-0170 (t-5861): a start grant's `who = leader` holds for the agent the newest statement binds, on this node, as the run it is

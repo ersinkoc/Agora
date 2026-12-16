@@ -102,6 +102,14 @@ running on this node now (the supervisor's live run, and the ledger's first run)
 local board store reads exactly that record back (a leading zero byte) after a restart. The node's step, claim, check and give readers
 still read ordinary statements and are adapted with the step checks, so a pinned flow does not run on a node until then.
 
+The relay to the machines of a shared project (step 05): the hub relays a pinned flow as the complete enable the owner signed
+(`SpecialistFlowEnable`, never a `FlowEnable`), after the team statement, only to a machine that agreed both `flow.shared.v1` and
+`flow.specialists.v1`; any other machine gets the statement and no flow, and no stop is relayed for the ordinary flow it keeps (that flow
+ends by its expiry or the owner's own stop). A node keeps the relayed enable as the flow record (`HubTeams::take_specialist_flow`): the
+signature is vouched in the specialist domain only, the version rules are the ordinary ones, a replacement ends the checks of the flow it
+replaces even when the flow text is the same and only the pins differ, and a stop names it by its flow digest. The readers of carried
+gives (`shared_flow`, `flow_given_to`) return nothing for a pinned record until steps 06 to 09.
+
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
 pin requires confirmation. Never substitute another member by base role.
