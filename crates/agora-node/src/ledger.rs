@@ -1585,8 +1585,9 @@ impl Ledger {
         true
     }
 
-    /// t-9709, tests: the entry as a node from before left it, with no binding of its adapter session.
-    #[cfg(test)]
+    /// t-9709, tests: the entry as a node from before left it, with no binding of its adapter session (for the take-up's tests,
+    /// which are Unix's).
+    #[cfg(all(test, unix))]
     pub(crate) fn forget_adapter_run_for_test(&self, agent_id: &str) {
         if let Some(e) = self.st().entries.get_mut(agent_id) {
             e.adapter_run = AdapterRun::Absent;

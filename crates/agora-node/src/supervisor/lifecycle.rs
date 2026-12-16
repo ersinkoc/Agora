@@ -4,8 +4,9 @@ use super::*;
 
 /// ADR-0160 Amendment A (t-6584 step 4): what [`Supervisor::launch_held_confined`] did.
 pub(super) enum HeldConfined {
-    /// The holder runs it and keeps it: the node checked it.
-    Kept(TerminalHandle),
+    /// The holder runs it and keeps it: the node checked it. Boxed: the handle is far larger than the other variants (clippy's
+    /// `large_enum_variant` on Windows).
+    Kept(Box<TerminalHandle>),
     /// The node started it in the same start (the holder could not), or the start failed: the node's own start's result.
     Here(std::io::Result<Box<dyn agora_platform::Pty>>),
     /// Not asked: the caller starts it as before.
@@ -437,7 +438,7 @@ impl Supervisor {
                         )
                     });
                 match made {
-                    Ok(t) => HeldConfined::Kept(t),
+                    Ok(t) => HeldConfined::Kept(Box::new(t)),
                     Err(_) => {
                         end();
                         failed("the confined agent's terminal could not be read")

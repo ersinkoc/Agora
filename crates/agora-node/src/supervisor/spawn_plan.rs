@@ -290,7 +290,7 @@ fn spawn_planned(
         match Supervisor::launch_held_confined(hub, terminal, &id, &cfg, folder) {
             super::lifecycle::HeldConfined::Kept(t) => {
                 // t-6584 step 5: recorded as checked (`launch_held_confined` checked these namespaces), for the next node's take-up.
-                return Ok(t
+                return Ok((*t)
                     .confined_in_holder(agora_platform::namespaces_planned(&cfg))
                     .with_launch_file(launch_file)
                     .scoped(scoped)

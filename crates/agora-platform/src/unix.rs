@@ -1282,6 +1282,8 @@ pub(crate) type HolderAsk<'a> =
 /// What [`start_child_with`] started: the node's own child, or (ADR-0160 Amendment A) an agent the holder runs, by its process id.
 pub(crate) enum Started {
     Child(Child),
+    /// Only Linux starts through the holder (ADR-0160 Amendment A); elsewhere this is never made.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Held(u32),
 }
 

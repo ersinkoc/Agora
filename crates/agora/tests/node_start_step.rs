@@ -330,6 +330,71 @@ impl Drop for Service {
 }
 
 /// Whether `pid` runs (not gone, not a zombie).
+/// The running children of `pid` (its parent pid read from `/proc/<child>/stat`, past the program name).
+fn children_of(pid: u32) -> Vec<u32> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|child| {
+            std::fs::read_to_string(format!("/proc/{child}/stat"))
+                .ok()
+                .and_then(|s| {
+                    let (_, rest) = s.rsplit_once(')')?;
+                    let mut f = rest.split_whitespace();
+                    let state = f.next()?;
+                    let parent = f.next()?.parse::<u32>().ok()?;
+                    Some(parent == pid && !matches!(state, "Z" | "X"))
+                })
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// The pid of `home`'s holder while it runs (`run/hold.pid`, and a process that is `agora hold`).
+fn holder_running(home: &Path) -> Option<u32> {
+    let pid: u32 = std::fs::read_to_string(home.join("run/hold.pid"))
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    args.split(|b| *b == 0).any(|a| a == b"hold").then_some(pid)
+}
+
+/// The last lines of every log under `home` (the node's, its supervisor's, the holder's), for a failure's message.
+fn logs_tail(home: &Path) -> String {
+    fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() && depth > 0 {
+                walk(&path, depth - 1, out);
+            } else if path.extension().is_some_and(|x| x == "log") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(home, 3, &mut files);
+    files.sort();
+    let mut said = String::new();
+    for f in files {
+        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap_or_default()).into_owned();
+        let lines: Vec<&str> = text.lines().collect();
+        said.push_str(&format!("--- {}\n", f.display()));
+        for l in &lines[lines.len().saturating_sub(30)..] {
+            said.push_str(l);
+            said.push('\n');
+        }
+    }
+    said
+}
+
 fn running(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
@@ -493,16 +558,32 @@ fn a_held_confined_agent_whose_keep_answer_was_lost_is_ended_not_left_untracked(
         code, 0,
         "a start whose Keep answer was lost succeeded: {said}"
     );
-    // The agent ran (the holder kept it) before its answer was lost.
-    let line = lines(&repo.join("probe.log"), 1).pop().unwrap();
-    let pid: u32 = line.split('|').nth(2).unwrap().parse().unwrap();
+    // The holder kept the agent before its answer was lost; the node then ends it. It may be ended before its shell wrote its first
+    // line (a slower start, as in its own namespaces on CI): what counts is that nothing the holder started for it is left.
     let end = Instant::now() + Duration::from_secs(20);
-    while running(pid) {
+    loop {
+        let left = holder_running(&home).map(children_of).unwrap_or_default();
+        if left.is_empty() {
+            break;
+        }
         assert!(
             Instant::now() < end,
-            "the agent the node does not track still runs"
+            "the holder still runs {left:?}, which the node does not track\n{}",
+            logs_tail(&home)
         );
         std::thread::sleep(Duration::from_millis(50));
+    }
+    // When it did write, that very process is gone too.
+    let text = std::fs::read_to_string(repo.join("probe.log")).unwrap_or_default();
+    if let Some(pid) = text
+        .lines()
+        .next()
+        .and_then(|l| l.split('|').nth(2)?.parse::<u32>().ok())
+    {
+        assert!(
+            !running(pid),
+            "the agent the node does not track still runs"
+        );
     }
     let (_, listed) = cli(&home, &["agent", "list"]);
     assert!(!listed.contains("running"), "{listed}");
@@ -700,6 +781,12 @@ fn ask_mesh(repo: &Path) -> String {
     lines(&log, before + 1).pop().unwrap()
 }
 
+/// What the mesh probe of `repo` wrote so far (a Python traceback is written line by line: read after it had time to end).
+fn mesh_said(repo: &Path) -> String {
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::read_to_string(repo.join("mesh.log")).unwrap_or_default()
+}
+
 /// t-6584 step 5's follow-up (agent-224): a held confined agent given the mesh (`[mcp]`) reaches its mesh through its own bridge, and
 /// still does after the next node took it up: the endpoint made again at the same path admits it, from inside its confinement (and
 /// its own namespaces, where the machine gives them: CI's namespace job).
@@ -722,7 +809,14 @@ fn a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up() {
     let line = lines(&repo.join("probe.log"), 1).pop().unwrap();
     assert!(line.starts_with("NoNewPrivs:\t1|"), "not confined: {line}");
     let pid: u32 = line.split('|').nth(2).unwrap().parse().unwrap();
-    assert_eq!(ask_mesh(&repo), "reached", "before the take-up");
+    let said = ask_mesh(&repo);
+    assert_eq!(
+        said,
+        "reached",
+        "before the take-up; the probe's log:\n{}\n{}",
+        mesh_said(&repo),
+        logs_tail(&home)
+    );
     ledger_entry(&home, "agent-1", |e| {
         e["confined_by"] == "step" && e["pid"] == pid
     });
@@ -736,7 +830,14 @@ fn a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up() {
         e["holder_pid"].as_u64() != Some(0) && e["interrupted_at_ms"] == 0
     });
     assert_eq!(entry["confinement"], "worktree", "{entry}");
-    assert_eq!(ask_mesh(&repo), "reached", "after the take-up");
+    let said = ask_mesh(&repo);
+    assert_eq!(
+        said,
+        "reached",
+        "after the take-up; the probe's log:\n{}\n{}",
+        mesh_said(&repo),
+        logs_tail(&home)
+    );
     assert!(running(pid), "not the same agent");
 }
 
