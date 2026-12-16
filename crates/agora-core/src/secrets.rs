@@ -25,7 +25,11 @@ const SECRET_SUFFIXES: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".kdbx"];
 /// The name Windows opens for a component: it drops trailing dots and spaces (`a.pem ` opens `a.pem`, `a.rs.` opens `a.rs`), so
 /// those spellings name the same file and must get the same secret answer (t-581, measured on NTFS; the same rule
 /// [`crate::filename::windows_plain`] refuses for leases). Applied on every system, as with case, so one project has one rule.
+/// Windows opens `name:stream` as `name` (a `:` names an alternate data stream, e.g. `a.rs::$DATA`
+/// is `a.rs`), so the spelling before `:` names the file whose secret answer applies. As with case
+/// and the trailing dot/space, applied on every system so one project has one rule.
 fn plain_name(part: &str) -> String {
+    let part = part.split_once(':').map_or(part, |(name, _)| name);
     part.to_lowercase().trim_end_matches(['.', ' ']).to_string()
 }
 
@@ -166,5 +170,25 @@ mod tests {
         assert!(is_secret_path(".aws /credentials"));
         assert!(is_secret_path(".docker/config.json "));
         assert!(!is_secret_path(".env.example"));
+    }
+
+    /// Windows `:`-stream spellings open the same file (`a.rs::$DATA` is `a.rs`, filename.rs), so they
+    /// must get the same secret answer as the plain name (ADR-0080; t-581's one-rule approach).
+    #[test]
+    fn windows_stream_aliases_of_secret_names_are_secret() {
+        for p in [
+            "id_rsa::$DATA",
+            ".env::$DATA",
+            "server.pem::$DATA",
+            "certs/tls.key::$DATA",
+            ".ssh/config::$DATA",
+            "id_rsa:stream",
+        ] {
+            assert!(is_secret_path(p), "{p}");
+        }
+        // Names meant to be shared stay shared through a stream suffix; plain names keep their answer.
+        for p in [".env.example::$DATA", ".env.sample:stream", "a.txt::$DATA"] {
+            assert!(!is_secret_path(p), "{p}");
+        }
     }
 }
