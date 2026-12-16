@@ -75,7 +75,7 @@ plugins installed on the hub once you review their link patterns.
 
 1. In **Plugins**, choose **Load from a file…** for a development plugin, or choose **Look at it**
    for a plugin installed on the hub. Review the labels and patterns.
-   For example, the [Terminal ticket sample](../../apps/web/plugins/terminal-link) labels
+   For example, the Terminal ticket sample (`apps/web/plugins/terminal-link`) labels
    `ENG-[0-9]{1,6}` as **Ticket number**. It matches `ENG-` followed by one to six digits.
 2. Select **Turn matching terminal text into links to the plugin’s panel** and save.
 3. In a desktop terminal, hover over `ENG-123`. Look for a dotted underline, the plugin name and **Ticket number**.

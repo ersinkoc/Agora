@@ -99,7 +99,7 @@ Run `agora node flow status` as the user that runs the node on that machine. Set
 `agora node flow give`, or `agora node flow give_and_check`. The latter two let agents receive flow tasks, and
 `give_and_check` also allows checks. If the node was started with `--data DIR`, use the same argument on these commands.
 The setting appears in the window when the node advertises it to the hub. The policy entries for other permissions are preserved.
-The guide [Let a machine take part in a flow](../guides/flow-permission.md) walks through the window's **Flow permission** section.
+The guide `docs/guides/flow-permission.md` (Let a machine take part in a flow) walks through the window's **Flow permission** section.
 
 ## Confined agents on Windows
 

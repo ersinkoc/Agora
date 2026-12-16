@@ -114,7 +114,7 @@ The machine's log also records skipped notices.
 ## Remind a terminal agent to record progress
 
 On the machine running the agent, run `agora agent list` and note the local IDs you want to include.
-Add a line to [the machine's policy file](files.md) (`data/policy` in the Agora folder), using your IDs.
+Add a line to the machine's policy file (`agora manual files`) (`data/policy` in the Agora folder), using your IDs.
 
 ```text
 mesh.stop_progress = agent-1, agent-3
