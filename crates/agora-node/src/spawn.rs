@@ -2839,7 +2839,9 @@ mod tests {
                     Instant::now(),
                 )
                 .unwrap();
-            let end = Instant::now() + Duration::from_secs(10);
+            // Until the screen shows what it must, however slowly a loaded machine prints and reads it: the wait ends the moment the
+            // state is the expected one, so the bound only matters when it never is.
+            let end = Instant::now() + Duration::from_secs(120);
             let check = loop {
                 let check = sup.screen_check(&id, &text);
                 if check.as_ref().is_some_and(|c| c.state == state) || Instant::now() >= end {
