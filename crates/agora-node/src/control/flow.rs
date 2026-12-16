@@ -257,12 +257,7 @@ pub(crate) fn flow_task_dispatch(
                 local_board_node_id: ctx.node_id.clone(),
                 ..Default::default()
             },
-            Some(crate::task_dispatch::LeaderTag {
-                project: g.project.to_string(),
-                grant_version: g.team_version,
-                expires_at_ms: g.expires_at_ms,
-                flow: Some(g.sha256),
-            }),
+            Some(flow_tag(g, &ctx.node_id, &agent)),
             Some(&mut *g.claim),
         );
         if g.claimed.get() {
@@ -279,6 +274,25 @@ pub(crate) fn flow_task_dispatch(
         }
     }
     Err(Wait("busy"))
+}
+
+/// The tag of a flow's give of `g` to `agent` of node `node`: the flow it was made under and, for a pinned slot, the run the owner pinned
+/// for that agent (ADR-0185 step 09c-2), which the give is typed into and no other.
+fn flow_tag(
+    g: &crate::mesh_server::flow_driver::FlowGive<'_>,
+    node: &str,
+    agent: &AgentId,
+) -> crate::task_dispatch::LeaderTag {
+    crate::task_dispatch::LeaderTag {
+        project: g.project.to_string(),
+        grant_version: g.team_version,
+        expires_at_ms: g.expires_at_ms,
+        flow: Some(g.sha256),
+        run: g
+            .pins
+            .and_then(|e| crate::mesh_server::hub_team::pinned_run_of(e, node, agent.as_str()))
+            .and_then(|r| <[u8; 16]>::try_from(r).ok()),
+    }
 }
 
 /// ADR-0185 step 09c: whether the owner's pins of the pinned flow of `project`, on this node's own board, hold now. This node writes the
@@ -1882,6 +1896,7 @@ next = "take"
                             grant_version: 3,
                             expires_at_ms: u64::MAX,
                             flow,
+                            run: None,
                         }),
                     },
                 }
@@ -2698,6 +2713,36 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(give(None), Err(FlowGiveRefusal::Refused("signature")));
         // In its own domain it is vouched for; its pins (no such revision in this team, no such run) do not hold now.
         assert_eq!(give(Some(&enable)), Err(FlowGiveRefusal::Refused("pins")));
+        // The tag of the give names the pinned run for the pinned agent only (the give is typed into that run and no other).
+        let tag = |pins: Option<&v1::SpecialistFlowEnable>, agent: &str| {
+            let claimed = std::cell::Cell::new(false);
+            let mut claim =
+                |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    panic!("nothing to claim for")
+                };
+            flow_tag(
+                &FlowGive {
+                    project: P,
+                    task: "t-1",
+                    flow: "give",
+                    sha256: [3; 32],
+                    team_version: 3,
+                    expires_at_ms: u64::MAX,
+                    statement: &statement,
+                    pins,
+                    candidates: &candidates,
+                    now_ms: 1,
+                    claim: &mut claim,
+                    claimed: &claimed,
+                },
+                "n",
+                &AgentId::new(agent),
+            )
+        };
+        assert_eq!(tag(Some(&enable), "b").run, Some([0xb1; 16]));
+        assert_eq!(tag(Some(&enable), "c").run, None);
+        assert_eq!(tag(None, "b").run, None);
+        assert_eq!(tag(Some(&enable), "b").flow, Some([3; 32]));
         // A forged one (signed in the ordinary domain) is not vouched for even with the pins attached.
         let forged = pinned_enable(
             &n,
@@ -2760,7 +2805,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         }
         n.ctx.sup().register(
             agora_adapters::Manifest::parse(
-                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n",
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\", \"-c\", \"printf '\\\\033[?2004h'; exec sh\"]\n",
             )
             .unwrap(),
         );
@@ -2788,6 +2833,17 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             }),
             crate::grants::now_ms(),
         );
+        // The program turns bracketed paste on (a dispatch is pasted, never typed).
+        for _ in 0..100 {
+            if n.ctx
+                .sup()
+                .terminal(&target)
+                .is_some_and(|t| t.bracketed_paste())
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let me = v1::TeamAgentIdentity {
             node_id: "n".into(),
             agent_id: target.as_str().into(),
@@ -2893,6 +2949,85 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             )
         );
         assert!(pinned_hold(&n.ctx, P, &enable, &live));
+        // ADR-0185 step 09c-2, the start of the give itself, on the real agent: a give tagged with another run than the one the process
+        // runs is not started (nothing claimed); tagged with its run, it is claimed and typed into the agent.
+        let project = n
+            .ctx
+            .sup()
+            .list()
+            .into_iter()
+            .find(|v| v.id == target)
+            .unwrap()
+            .project
+            .to_string();
+        let start = |pinned: [u8; 16]| {
+            let claimed = std::cell::Cell::new(0);
+            let mut claim =
+                |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                    claimed.set(claimed.get() + 1);
+                    Ok(crate::mesh_server::DispatchClaim {
+                        prompt: "work".into(),
+                        shared: false,
+                        anchor: None,
+                    })
+                };
+            let r = super::actions::task_dispatch_claiming(
+                &n.ctx,
+                &v1::TaskDispatch {
+                    project_id: project.clone(),
+                    task_id: "t-1".into(),
+                    agent_id: target.as_str().into(),
+                    by_user: "flow:lead-dev".into(),
+                    ..Default::default()
+                },
+                Some(crate::task_dispatch::LeaderTag {
+                    project: project.clone(),
+                    grant_version: 4,
+                    expires_at_ms: u64::MAX,
+                    flow: Some([9; 32]),
+                    run: Some(pinned),
+                }),
+                Some(&mut claim),
+            );
+            (r.map(|_| ()).map_err(|e| e.code), claimed.get())
+        };
+        assert_eq!(
+            start([0xee; 16]),
+            (Err(ErrorCode::MeshRecipientUnknown), 0),
+            "another run than the pinned one is never started"
+        );
+        assert_eq!(
+            start(run),
+            (Ok(()), 1),
+            "the pinned run is claimed and given"
+        );
+        // The paste of a held give (`deliver_held`) reads the run in the guard that yields the terminal: another run is not pasted into
+        // (the task is given back), the pinned run is.
+        let held = |pinned: [u8; 16]| crate::task_dispatch::Held {
+            prompt: "held".into(),
+            given: crate::task_dispatch::Given {
+                agent: target.clone(),
+                task_id: "t-2".into(),
+                shared: false,
+                anchor: None,
+                leader: Some(crate::task_dispatch::LeaderTag {
+                    project: project.clone(),
+                    grant_version: 4,
+                    expires_at_ms: u64::MAX,
+                    flow: Some([9; 32]),
+                    run: Some(pinned),
+                }),
+            },
+        };
+        assert!(
+            !crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, &held([0xee; 16])),
+            "a held give pinned to another run is never pasted"
+        );
+        assert!(crate::daemon::deliver_held(
+            &n.ctx.supervisor,
+            &n.mesh,
+            &held(run)
+        ));
     }
 
     /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run

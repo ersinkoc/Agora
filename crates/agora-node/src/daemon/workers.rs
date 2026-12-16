@@ -829,13 +829,27 @@ pub(super) fn chat_event(
 /// ADR-0095: pastes a held dispatch prompt into its terminal agent on a thread of its own (the paste pauses); false when it cannot start
 /// (no terminal, or the program turned bracketed paste off since the prompt was held, which is logged). A paste that fails on its
 /// thread gives the task back there.
-pub(super) fn deliver_held(
+pub(crate) fn deliver_held(
     sup: &Mutex<Supervisor>,
     mesh: &Arc<crate::mesh_server::MeshServer>,
     h: &crate::task_dispatch::Held,
 ) -> bool {
     let control = {
         let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+        // ADR-0185 step 09c-2: a give pinned to a run is pasted only into that run, read in the guard that yields the terminal's input.
+        if crate::control::run_moved(
+            &s,
+            &h.given.agent,
+            h.given.leader.as_ref().and_then(|tag| tag.run),
+        ) {
+            // Operational log, not UI text.
+            crate::log_line!(
+                "task dispatch: {} no longer runs the run task {} was pinned to; the held prompt is dropped and the task given back",
+                h.given.agent.as_str(),
+                h.given.task_id
+            );
+            return false;
+        }
         s.terminal(&h.given.agent)
             .map(|t| (t.bracketed_paste(), t.input_handle().ok()))
     };

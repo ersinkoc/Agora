@@ -53,6 +53,10 @@ pub(crate) struct LeaderTag {
     /// ADR-0169 (t-6003 S3b-3b): a flow's give, by the hash of the flow it was made under (`grant_version` is then the flow's team
     /// version): dropped when that flow is stopped, replaced or expires, never by a leader's grant ending.
     pub(crate) flow: Option<[u8; 32]>,
+    /// ADR-0185 step 09c-2: a pinned flow's give names the run the owner pinned for its agent. It is typed only into that run: a give
+    /// held for it is dropped and its task given back when the agent runs another one (a restart under the same id), and a give is not
+    /// started for another run at all. `None` for every other give.
+    pub(crate) run: Option<[u8; 16]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +89,8 @@ pub struct Seen {
     pub id: AgentId,
     pub running: bool,
     pub terminal: bool,
+    /// The run the agent's process runs (ADR-0185 step 09c-2), if it runs: a held give pinned to another run is dropped.
+    pub run_id: Option<[u8; 16]>,
 }
 
 /// Whether a terminal agent in `state` is between turns, so a prompt may be pasted: idle, or finished and not yet seen. `Unknown`
@@ -398,11 +404,24 @@ impl Dispatches {
             let mut st = self.st();
             st.pasted
                 .retain(|_, t| now.saturating_duration_since(*t) < SETTLE);
+            // ADR-0185 step 09c-2: a give pinned to a run is dropped, as one for a stopped agent is, once the list taken after it was held
+            // shows the agent running another run (a restart under the same id): it is never pasted into a run it was not given for.
+            let other_run = |a: &AgentId, s: &Slotted| {
+                s.held
+                    .as_ref()
+                    .and_then(|h| h.given.leader.as_ref()?.run)
+                    .is_some_and(|pinned| {
+                        agents
+                            .iter()
+                            .find(|seen| &seen.id == a)
+                            .is_none_or(|seen| seen.run_id != Some(pinned))
+                    })
+            };
             let gone: Vec<AgentId> = st
                 .held
                 .iter()
                 .filter(|(a, s)| {
-                    (!running.contains(a) && s.since < seen_at)
+                    ((!running.contains(a) || other_run(a, s)) && s.since < seen_at)
                         || now.saturating_duration_since(s.since) >= HOLD_FOR
                 })
                 .map(|(a, _)| a.clone())
@@ -511,6 +530,7 @@ mod tests {
             id: AgentId::new(id),
             running,
             terminal: true,
+            run_id: None,
         }
     }
 
@@ -737,6 +757,93 @@ mod tests {
         assert!(d.is_empty());
     }
 
+    /// ADR-0185 step 09c-2: a give pinned to a run is held for that run only. The agent restarting under the same id (running again, in
+    /// another run) drops it as a stopped agent's is, and its task comes back; the same run, or a give with no pin, is pasted as ever.
+    #[test]
+    fn a_held_give_pinned_to_a_run_is_dropped_when_the_agent_runs_another_run() {
+        let pinned = |agent: &str, task: &str, run: Option<[u8; 16]>| Held {
+            prompt: format!("prompt {task}"),
+            given: Given {
+                leader: Some(LeaderTag {
+                    project: "p".into(),
+                    grant_version: 1,
+                    expires_at_ms: u64::MAX,
+                    flow: Some([7; 32]),
+                    run,
+                }),
+                ..given(agent, task)
+            },
+        };
+        let running = |id: &str, run: u8| Seen {
+            run_id: Some([run; 16]),
+            ..seen(id, true)
+        };
+        let t0 = Instant::now();
+        let fill = |d: &Dispatches, h: Held| {
+            let a = h.given.agent.clone();
+            let t = d.reserve(&a, t0).unwrap();
+            assert_eq!(
+                d.decide(&a, t, AgentState::Working, true, t0),
+                Some(Slot::Hold)
+            );
+            assert!(d.fill(t, h));
+        };
+        let seen_at = t0 + Duration::from_millis(5);
+        // Pinned to run 1, the agent now runs run 2: dropped, task back, nothing pasted.
+        let d = Dispatches::default();
+        fill(&d, pinned("a", "t1", Some([1; 16])));
+        let back = d.tick(
+            &[running("a", 2)],
+            seen_at,
+            seen_at,
+            live(AgentState::Idle),
+            |_| panic!("pasted into another run"),
+        );
+        assert_eq!(back, vec![pinned("a", "t1", Some([1; 16])).given]);
+        assert!(d.is_empty());
+        // The agent missing from the list, or with no run known, is no longer the pinned run either.
+        for list in [vec![], vec![seen("a", true)]] {
+            let d = Dispatches::default();
+            fill(&d, pinned("a", "t1", Some([1; 16])));
+            let back = d.tick(&list, seen_at, seen_at, live(AgentState::Idle), |_| {
+                panic!("pasted without the pinned run")
+            });
+            assert_eq!(back.len(), 1);
+        }
+        // The same run: pasted. A give with no pin is pasted whatever run the agent runs.
+        for (held, run) in [
+            (pinned("a", "t1", Some([1; 16])), 1),
+            (pinned("a", "t2", None), 2),
+        ] {
+            let d = Dispatches::default();
+            fill(&d, held.clone());
+            let mut pasted = Vec::new();
+            let back = d.tick(
+                &[running("a", run)],
+                seen_at,
+                seen_at,
+                live(AgentState::Idle),
+                |h| {
+                    pasted.push(h.clone());
+                    true
+                },
+            );
+            assert!(back.is_empty());
+            assert_eq!(pasted, vec![held]);
+        }
+        // A list older than the hold never drops it (the list may predate a just-started agent).
+        let d = Dispatches::default();
+        fill(&d, pinned("a", "t1", Some([1; 16])));
+        let back = d.tick(
+            &[running("a", 2)],
+            t0 - Duration::from_millis(1),
+            seen_at,
+            live(AgentState::Working),
+            |_| true,
+        );
+        assert!(back.is_empty() && !d.is_empty());
+    }
+
     #[test]
     fn a_stopped_agents_held_dispatches_are_dropped_and_their_tasks_come_back() {
         let d = Dispatches::default();
@@ -868,6 +975,7 @@ mod tests {
             grant_version: version,
             expires_at_ms: 1_000,
             flow: None,
+            run: None,
         };
         let led = |agent: &str, task: &str, version: u64| Given {
             leader: Some(tag(version)),

@@ -118,6 +118,7 @@ pub(crate) fn hub_leader_transfer_dispatch(
             grant_version: grant.version,
             expires_at_ms: grant.expires_at_ms,
             flow: None,
+            run: None,
         }),
     )?;
     if dropped_if_grant_gone(ctx, &project, grant.version) {

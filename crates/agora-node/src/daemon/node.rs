@@ -1565,6 +1565,7 @@ impl Node {
                                     id: v.id.clone(),
                                     running: v.running,
                                     terminal: v.terminal,
+                                    run_id: v.run_id,
                                 })
                                 .collect();
                             let back = mesh.dispatches().tick(

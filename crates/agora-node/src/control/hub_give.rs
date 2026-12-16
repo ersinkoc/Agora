@@ -198,6 +198,7 @@ pub(crate) fn hub_leader_dispatch(
             grant_version: grant.version,
             expires_at_ms: grant.expires_at_ms,
             flow: None,
+            run: None,
         }),
     )?;
     // The statement may have ended the grant while the task was claimed: a give held or queued under it is dropped now. One already

@@ -54,8 +54,8 @@ mod sign_in;
 mod team;
 mod transfer;
 
-pub(crate) use actions::preview_changed;
 use actions::*;
+pub(crate) use actions::{preview_changed, run_moved};
 pub(crate) use flow::{flow_task_dispatch, pinned_hold, supervisor_run};
 pub(crate) use hub_flow_give::hub_flow_dispatch;
 pub(crate) use hub_give::hub_leader_dispatch;

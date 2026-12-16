@@ -148,6 +148,7 @@ pub(crate) fn hub_flow_dispatch(
             grant_version: team_version,
             expires_at_ms: s.expires_at_ms,
             flow: Some(sha256),
+            run: pin.and_then(|p| <[u8; 16]>::try_from(p.run_id.as_slice()).ok()),
         }),
     )?;
     test_pause("record");

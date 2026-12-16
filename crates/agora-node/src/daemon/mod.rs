@@ -29,6 +29,8 @@ mod leader_give;
 mod node;
 mod policy;
 mod workers;
+#[cfg(test)]
+pub(crate) use workers::deliver_held;
 
 use policy::*;
 pub use policy::{

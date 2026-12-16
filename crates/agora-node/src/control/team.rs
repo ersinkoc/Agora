@@ -242,6 +242,7 @@ pub(crate) fn leader_task_dispatch(
             grant_version: give.grant.version,
             expires_at_ms: give.grant.expires_at_ms,
             flow: None,
+            run: None,
         }),
     )?;
     // The grant may have ended while the task was claimed (agora-ac's F2): a give held or queued under it is dropped now. One already
@@ -1508,6 +1509,7 @@ pub(super) mod tests {
                             grant_version: version,
                             expires_at_ms: u64::MAX,
                             flow: None,
+                            run: None,
                         }),
                     },
                 }
@@ -1564,6 +1566,7 @@ pub(super) mod tests {
                             grant_version: version,
                             expires_at_ms: u64::MAX,
                             flow: None,
+                            run: None,
                         }),
                     },
                 }

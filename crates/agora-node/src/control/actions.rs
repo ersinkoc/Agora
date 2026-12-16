@@ -104,6 +104,12 @@ pub(super) fn task_dispatch_as(
     task_dispatch_claiming(ctx, d, leader, None)
 }
 
+/// ADR-0185 step 09c-2: whether `id` no longer runs the run a give was pinned to (`pinned`; `None`: not pinned, never moved), read from
+/// `sup`, the supervisor the caller then takes the agent's terminal or adapter from under the same guard.
+pub(crate) fn run_moved(sup: &Supervisor, id: &AgentId, pinned: Option<[u8; 16]>) -> bool {
+    pinned.is_some_and(|run| sup.live_run_id(id) != Some(run))
+}
+
 /// A claim made by its caller, for the agent (`&AgentId`) in its project (`&str`), instead of the board's: ADR-0156 slice 3's
 /// transfer moves the card and builds the prompt itself, and is then delivered as any dispatch is.
 pub(super) type ClaimWith<'a> =
@@ -156,6 +162,16 @@ pub(super) fn task_dispatch_claiming(
             view.run_id,
         )
     };
+    // ADR-0185 step 09c-2: a give pinned to a run is started only for an agent that runs exactly that run now (read here, with the
+    // list the dispatch goes on with).
+    if leader
+        .as_ref()
+        .and_then(|tag| tag.run)
+        .is_some_and(|pinned| run != Some(pinned))
+    {
+        return Err(unknown());
+    }
+    let pinned_run = leader.as_ref().and_then(|tag| tag.run);
     let dispatches = mesh.dispatches();
     // A terminal agent: its program must take a paste (its lines then arrive together, never as several submits), and its one slot is
     // reserved before anything is claimed.
@@ -236,10 +252,17 @@ pub(super) fn task_dispatch_claiming(
                 None => Err(gone()),
                 Some(Slot::PasteNow) => {
                     // The program may have turned bracketed paste off since it was checked: then it is refused as before the claim.
-                    let control = ctx
-                        .sup()
-                        .terminal(&id)
-                        .map(|h| (h.bracketed_paste(), h.input_handle().ok()));
+                    // A give pinned to a run: the claim may have waited, so the run is read again in the same guard that yields the
+                    // terminal's input (a restart meanwhile would hand over the new run's).
+                    let control = {
+                        let sup = ctx.sup();
+                        if run_moved(&sup, &id, pinned_run) {
+                            None
+                        } else {
+                            sup.terminal(&id)
+                                .map(|h| (h.bracketed_paste(), h.input_handle().ok()))
+                        }
+                    };
                     match control {
                         // Pasted on the terminal's input line, as a held prompt is (`deliver_held`): the write blocks until the
                         // program reads its input, and a terminal's input queue is small (about 1 KiB on macOS, 4 KiB on Linux), so
@@ -278,9 +301,14 @@ pub(super) fn task_dispatch_claiming(
             },
         )
     } else {
-        submit_to_adapter_inner(ctx, ctx.sup(), &id, &claim.prompt, |tag| {
-            dispatches.queued(tag, given.clone());
-        })
+        let sup = ctx.sup();
+        if run_moved(&sup, &id, pinned_run) {
+            (false, Err(unknown()))
+        } else {
+            submit_to_adapter_inner(ctx, sup, &id, &claim.prompt, |tag| {
+                dispatches.queued(tag, given.clone());
+            })
+        }
     };
     let prompt_sha256 = crate::task_dispatch::prompt_sha256(&claim.prompt);
     let record = |queued: bool| {

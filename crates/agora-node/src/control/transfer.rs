@@ -211,6 +211,7 @@ pub(super) fn leader_task_transfer_with(
         grant_version: t.grant.version,
         expires_at_ms: t.grant.expires_at_ms,
         flow: None,
+        run: None,
     };
     let moved = move_task(
         ctx,
