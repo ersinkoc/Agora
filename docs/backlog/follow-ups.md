@@ -62,7 +62,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   survive needs the holder to carry a confinement, as ADR-0079 decision 6 planned.
 - **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
   174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
-- **macOS may cut a program name too** (evidence audit T70, 2026-12-13). On Linux the system's short name is cut at 15 bytes and `same_program_name` now matches a longer listed name by its cut form. macOS's `proc_name` (`macos.rs`) has its own limit (MAXCOMLEN); a 16 or more byte program name (the registry kind `corust-agent-acp`) may not match there either. Needs a Mac: run a program with a long name and read `agora_platform::process_name`.
 - **The Clipboard tab's Remove takes a shared item off this device's list only** (t-6188 step 4, Q4): the hub keeps it until it
   expires (15 minutes) or the person clears the shared clipboard, because ADR-0164's protocol has no per-item delete. Removing it for
   every device will use the approved per-item command. The device label will come from the sealed preview and survive reload
@@ -240,10 +239,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **The way out, if ever needed:** repack the `.deb` after `cargo tauri build` in desktop.yml and release.yml: `dpkg-deb -R`, then
     `Package: agora-desktop` with `Replaces:` and `Breaks: agora (<< the version)`, then `dpkg-deb -b`.
   - **Today:** left as is (agent-191), since the condition has not happened.
-- **`agora update` does not read the version of an AppImage under the release's own name** (t-4247, t-4396, 2026-12-08). macOS reads the
-  bundle's `CFBundleShortVersionString`, Windows the program's product version (agent-113), Linux a Tauri-named AppImage's name or the
-  `.deb`'s dpkg record (agent-28). An AppImage under the release's own name (`agora-desktop-linux-x86_64.AppImage`) still gives nothing:
-  its version is only inside the image (its packed `.desktop` entry), so the link there is worded "if it is older than X".
 - **A removed card's done children keep a parent id that no longer resolves** (t-6162, t-6718). Retention removes a done card whose
   done children stay; both are done, so nothing waits on it, and no reader fails on the dangling id. Clear it only if a reader needs it.
 - **Co-owners and the hub record** (ADR-0086 step 3; kept as it is by K21, 2026-12-03). Only the hub owner's own devices (the person `owner`) sign a hub
