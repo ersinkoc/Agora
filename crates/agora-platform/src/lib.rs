@@ -3626,22 +3626,27 @@ pub fn process_name(pid: u32) -> io::Result<String> {
     }
 }
 
-/// The most bytes of a file name Linux's `/proc/<pid>/comm` holds (`TASK_COMM_LEN` 16, with its NUL): a longer name is only ever seen cut.
-const LINUX_COMM_BYTES: usize = 15;
+/// The most bytes of a file name the system's short process name holds, so a longer name is only ever seen cut: Linux's
+/// `/proc/<pid>/comm` (`TASK_COMM_LEN` 16, with its NUL) and macOS's `proc_name` (`2 * MAXCOMLEN` 32, with its NUL).
+#[cfg(target_os = "macos")]
+const COMM_BYTES: usize = 31;
+#[cfg(not(target_os = "macos"))]
+const COMM_BYTES: usize = 15;
 
 /// ADR-0094: whether a process's short name (from [`process_name`]) is the program name a manifest lists. Windows file names keep
 /// their case but do not tell it apart (`CLAUDE.EXE` is `claude.exe`), so there the names are compared ignoring ASCII case; elsewhere
 /// they are compared exactly, as the system does. Linux's short name is the kernel's `comm`, which cuts a file name at 15 bytes (a
-/// registry kind's `corust-agent-acp` is seen as `corust-agent-ac`), so there a listed name longer than that is also matched by its cut
-/// form: a process whose name is exactly that cut. A name of 15 bytes or less is compared exactly, as before.
+/// registry kind's `corust-agent-acp` is seen as `corust-agent-ac`), and macOS's `proc_name` cuts at 31, so on those a listed name
+/// longer than that is also matched by its cut form: a process whose name is exactly that cut. A name that fits is compared exactly,
+/// as before.
 pub fn same_program_name(process: &str, listed: &str) -> bool {
     if cfg!(windows) {
         process.eq_ignore_ascii_case(listed)
     } else {
         process == listed
-            || (cfg!(target_os = "linux")
-                && listed.len() > LINUX_COMM_BYTES
-                && process.len() == LINUX_COMM_BYTES
+            || (cfg!(any(target_os = "linux", target_os = "macos"))
+                && listed.len() > COMM_BYTES
+                && process.len() == COMM_BYTES
                 && listed.as_bytes().starts_with(process.as_bytes()))
     }
 }
