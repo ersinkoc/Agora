@@ -466,7 +466,7 @@ impl Supervisor {
                     match (what, spawned.0) {
                         (LaunchWhat::Terminal { extras, .. }, SpawnedWhat::Terminal(t)) => {
                             self.put_terminal(
-                                &id, agent, t, *extras, choice, worktree, branch, now,
+                                &id, agent, *t, *extras, choice, worktree, branch, now,
                             );
                         }
                         (LaunchWhat::Adapter { spec, mesh, .. }, SpawnedWhat::Adapter(l)) => {
@@ -1473,7 +1473,7 @@ impl LaunchStep {
                 .take()
                 .ok_or_else(|| SupervisorError::Spawn("spawned twice".into()))
                 .and_then(|p| p.spawn(None))
-                .map(|t| Spawned(SpawnedWhat::Terminal(t))),
+                .map(|t| Spawned(SpawnedWhat::Terminal(Box::new(t)))),
             // t-6088 B2: the adapter's process, its `initialize` and its session's start.
             LaunchWhat::Adapter { plan, .. } => plan
                 .take()
@@ -1505,7 +1505,7 @@ enum LaunchWhat {
 pub(crate) struct Spawned(pub(super) SpawnedWhat);
 
 pub(super) enum SpawnedWhat {
-    Terminal(TerminalHandle),
+    Terminal(Box<TerminalHandle>),
     Adapter(Box<Launched>),
 }
 

@@ -55,7 +55,7 @@ impl ResumeStep {
                 .take()
                 .ok_or_else(twice)
                 .and_then(|p| p.spawn(folder.as_ref()))
-                .map(|t| Spawned(SpawnedWhat::Terminal(t))),
+                .map(|t| Spawned(SpawnedWhat::Terminal(Box::new(t)))),
             ResumeWhat::Adapter { plan, .. } => plan
                 .take()
                 .ok_or_else(twice)
@@ -376,7 +376,7 @@ impl Supervisor {
                     ..
                 },
                 SpawnedWhat::Terminal(t),
-            ) => self.put_terminal_back(&id, t, *extras, native, fresh, carried, now),
+            ) => self.put_terminal_back(&id, *t, *extras, native, fresh, carried, now),
             // A step spawns what it planned: a terminal for a terminal agent, an adapter for an adapter agent.
             (_, other) => {
                 if let Some(hook) = &self.abort_hook {

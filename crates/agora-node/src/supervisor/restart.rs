@@ -55,7 +55,7 @@ impl RestartStep {
                 .take()
                 .ok_or_else(twice)
                 .and_then(|p| p.spawn(folder.as_ref()))
-                .map(|t| Spawned(SpawnedWhat::Terminal(t))),
+                .map(|t| Spawned(SpawnedWhat::Terminal(Box::new(t)))),
             RestartWhat::Adapter { plan, .. } => plan
                 .take()
                 .ok_or_else(twice)
@@ -137,7 +137,7 @@ impl Supervisor {
         }
         match (what, spawned) {
             (RestartWhat::Terminal { after, .. }, Ok(Spawned(SpawnedWhat::Terminal(t)))) => {
-                self.restarted_terminal(&id, Ok(t), after, now, events)
+                self.restarted_terminal(&id, Ok(*t), after, now, events)
             }
             (RestartWhat::Terminal { after, .. }, Err(e)) => {
                 self.restarted_terminal(&id, Err(e), after, now, events)
