@@ -62,7 +62,7 @@ id that a later agent reuses never takes over an earlier agent's role. An agent 
 unbind, is refused before anything is sent.
 
 Every change carries the team version it read. If the team changed in between (in the window, or by another of these commands), the
-change is refused with its error code and nothing is changed. Run `agora team show` and try again. A change is never retried by
+change is refused with its error code and nothing is changed. Run `agora team show PROJECT_ID` with the same project ID and try again. A change is never retried by
 itself.
 
 ## Let the leader give tasks

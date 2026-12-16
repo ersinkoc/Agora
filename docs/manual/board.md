@@ -84,8 +84,14 @@ board (the owner's or the leader's), only when its policy file says `task.checkp
 then keeps the branch as `refs/agora/checkpoint/<task ID in hex>/branch`, never moving your own branches; the agent's
 prompt then names that ref, so it can start from it. A card that
 moved on while the confirmation was open is not handed on. A retry after a lost answer repeats the same request, so the task moves at
-most once. A hub older than the shared board's hand-on shows it as not available yet. On the command line,
-`agora task checkpoint` and `agora task transfer` do the same (ADR-0156). `agora task take-back TASK_ID --project PROJECT_ID --board MACHINE` takes a held task on a machine's
+most once. A hub older than the shared board's hand-on shows it as not available yet.
+
+On the command line, read the checkpoint with `agora task checkpoint TASK_ID --project PROJECT_ID`.
+To hand the task on, use `agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID`.
+Use the receiving agent's machine and ID after `--to`. For a board kept on one machine, add
+`--board MACHINE` to either command with the machine that keeps the board.
+
+`agora task take-back TASK_ID --project PROJECT_ID --board MACHINE` takes a held task on a machine's
 own board back from its holder at its current claim (from the checkpoint or the last hand-on, else `--claim N`): the
 task is open again with no checkpoint, the holder is told it no longer holds it, and a task message not yet typed
 into it is dropped. If the task changed since the command read it, nothing moves.
