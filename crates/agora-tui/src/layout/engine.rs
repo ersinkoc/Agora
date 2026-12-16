@@ -1402,7 +1402,14 @@ mod tests {
             } else {
                 Direction::Column
             };
-            deep = reduce(&deep, &split(&deep, d));
+            let next = reduce(&deep, &split(&deep, d));
+            if i + 2 <= MAX_DEPTH {
+                assert_eq!(depth_of(&next.layout.root), i + 2);
+            } else if i + 2 == MAX_DEPTH + 1 {
+                // Refusing a seventh level must leave the entire workspace untouched.
+                assert_eq!(next, deep);
+            }
+            deep = next;
             assert!(is_valid(&deep.layout));
         }
     }
@@ -1569,6 +1576,107 @@ mod tests {
                 );
                 ws = next;
             }
+        }
+    }
+
+    #[test]
+    fn closing_an_earlier_tab_keeps_the_front_tab_and_focus_by_id() {
+        let ws = grid(Preset::One, &["a", "b", "c", "d"]);
+        let ws = reduce(
+            &ws,
+            &Action::Activate {
+                pane: id_of(&ws, "c"),
+            },
+        );
+        let next = reduce(
+            &ws,
+            &Action::Close {
+                pane: id_of(&ws, "a"),
+            },
+        );
+        assert_eq!(shape(&next.layout.root), "[b,c,d]@1");
+        assert_eq!(next.focus, ws.focus);
+        assert_eq!(visible_panes(&next, false)[0].bound_agent(), Some("c"));
+    }
+
+    #[test]
+    fn removing_the_front_tab_at_the_end_leaves_a_valid_group_before_normalisation() {
+        let ws = grid(Preset::One, &["a", "b", "c"]);
+        let last = id_of(&ws, "c");
+        let ws = reduce(&ws, &Action::Activate { pane: last.clone() });
+        let Some(root) = remove(&ws.layout.root, &last) else {
+            panic!("lost the other tabs")
+        };
+        assert_eq!(shape(&root), "[a,b]@1");
+        let next = reduce(&ws, &Action::Close { pane: last });
+        assert_eq!(next.layout.root, root);
+        assert_eq!(next.focus, Some(id_of(&ws, "b")));
+    }
+
+    #[test]
+    fn one_pane_needs_neither_zoom_nor_a_narrow_tab_strip() {
+        let ws = ws0();
+        assert_eq!(display_root(&ws, true), ws.layout.root);
+        assert_eq!(reduce(&ws, &Action::Maximize { pane: nth(&ws, 0) }), ws);
+    }
+
+    #[test]
+    fn activating_a_different_tab_ends_zoom_but_reselecting_does_not() {
+        let ws = grid(Preset::One, &["a", "b"]);
+        let b = id_of(&ws, "b");
+        let zoomed = reduce(&ws, &Action::Maximize { pane: b.clone() });
+        assert_eq!(reduce(&zoomed, &Action::Activate { pane: b }), zoomed);
+        let back = reduce(
+            &zoomed,
+            &Action::Activate {
+                pane: id_of(&ws, "a"),
+            },
+        );
+        assert_eq!(back, ws);
+    }
+
+    #[test]
+    fn opening_in_the_background_preserves_a_hidden_tab_but_populates_an_empty_cell() {
+        let open = |agent: &str| Action::Open {
+            agent: agent.into(),
+            background: true,
+        };
+        let ws = grid(Preset::One, &["a", "b"]);
+        assert_eq!(reduce(&ws, &open("b")), ws);
+        let grid = grid(Preset::TwoByOne, &["a"]);
+        let focused = reduce(
+            &grid,
+            &Action::Focus {
+                pane: nth(&grid, 1),
+            },
+        );
+        let next = reduce(&focused, &open("b"));
+        assert_eq!(shape(&next.layout.root), "row(a,[empty,b]@1)");
+        assert_eq!(next.focus, focused.focus);
+    }
+
+    #[test]
+    fn resizing_a_pair_too_small_for_two_minimum_shares_splits_only_the_pair() {
+        let ws = Workspace::of(Layout {
+            root: Node::Split {
+                direction: Direction::Row,
+                children: ["a", "b", "c"]
+                    .map(|id| Node::Pane(Pane::empty(id)))
+                    .to_vec(),
+                ratios: vec![0.03125, 0.09375, 0.875],
+            },
+        });
+        for delta in [-1.0, 1.0] {
+            let next = reduce(
+                &ws,
+                &Action::Resize {
+                    path: vec![],
+                    index: 0,
+                    delta,
+                },
+            );
+            assert_eq!(ratios(&next.layout.root), [0.0625, 0.0625, 0.875]);
+            assert_eq!(ids(&next), ids(&ws));
         }
     }
 }

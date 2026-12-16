@@ -828,4 +828,150 @@ mod tests {
         assert_eq!(fresh_id(&root, []), "p13");
         assert_eq!(fresh_id(&root, ["p40"]), "p41");
     }
+
+    #[test]
+    fn pane_ids_and_agent_bindings_have_independent_utf16_limits() {
+        let id = "😀".repeat(32);
+        let agent = "😀".repeat(128);
+        let layout = ok(json!({"version":1,"root":{"type":"tabs","children":[
+            {"type":"pane","panel":"agent","id":id,"bind":{"agent":agent}},
+            {"type":"pane","panel":"agent","id":format!("{id}x"),"bind":{"agent":""}},
+            {"type":"pane","panel":"agent","id":"p2","bind":{"agent":format!("{agent}x")}}
+        ]}}));
+        let panes = panes_of(&layout.root);
+        assert_eq!(panes[0], &Pane::agent(&id, &agent));
+        assert_eq!(panes[1].id, "p3");
+        assert_eq!(panes[1].bind, None);
+        assert_eq!(panes[2].id, "p2");
+        assert_eq!(panes[2].bind, None);
+    }
+
+    #[test]
+    fn bad_shares_reset_the_whole_split_but_rounding_does_not_change_saved_shares() {
+        for shares in [
+            &[1.0][..],
+            &[0.0, 1.0],
+            &[-1.0, 2.0],
+            &[f64::NAN, 1.0],
+            &[1.0, f64::INFINITY],
+        ] {
+            assert_eq!(normalise_ratios(shares, 2), [0.5, 0.5], "{shares:?}");
+        }
+        let rounded = [0.25, 0.75 + 1e-10];
+        assert_eq!(normalise_ratios(&rounded, 2), rounded);
+        assert_eq!(normalise_ratios(&[1.0, 3.0], 2), [0.25, 0.75]);
+    }
+
+    fn tabs(active: usize, ids: &[&str]) -> Layout {
+        Layout {
+            root: Node::Tabs {
+                active,
+                children: ids.iter().map(|id| Pane::empty(id)).collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn tab_validation_rejects_an_index_past_the_end_and_repeated_ids() {
+        assert!(is_valid(&tabs(1, &["a", "b"])));
+        assert!(!is_valid(&tabs(2, &["a", "b"])));
+        assert!(!is_valid(&tabs(0, &["a", "a"])));
+    }
+
+    #[test]
+    fn exactly_32_panes_are_valid_and_read_back_without_loss() {
+        let group = |count: usize| Layout {
+            root: Node::Tabs {
+                active: 0,
+                children: (0..count).map(|i| Pane::empty(&format!("p{i}"))).collect(),
+            },
+        };
+        let full = group(32);
+        assert!(is_valid(&full));
+        assert_eq!(parse_layout(&layout_value(&full)), Ok(full));
+        let over = group(33);
+        assert!(!is_valid(&over));
+        assert_eq!(
+            parse_layout(&layout_value(&over)),
+            Err(LayoutError::TooMany)
+        );
+    }
+
+    fn split(direction: Direction, ratios: &[f64], children: Vec<Node>) -> Layout {
+        Layout {
+            root: Node::Split {
+                direction,
+                ratios: ratios.to_vec(),
+                children,
+            },
+        }
+    }
+
+    #[test]
+    fn a_valid_split_needs_two_children_and_one_positive_share_per_child() {
+        let a = p("a", "empty");
+        let b = p("b", "empty");
+        let row = |shares: &[f64]| split(Direction::Row, shares, vec![a.clone(), b.clone()]);
+        assert!(is_valid(&row(&[0.25, 0.75])));
+        for shares in [&[1.0][..], &[0.0, 1.0], &[0.5, 0.6]] {
+            assert!(!is_valid(&row(shares)), "{shares:?}");
+        }
+        assert!(!is_valid(&split(Direction::Row, &[1.0], vec![a.clone()])));
+        let nested = row(&[0.5, 0.5]).root;
+        for direction in [Direction::Column, Direction::Row] {
+            let outer = split(
+                direction,
+                &[0.5, 0.5],
+                vec![nested.clone(), p("c", "empty")],
+            );
+            assert_eq!(is_valid(&outer), direction == Direction::Column);
+        }
+    }
+
+    #[test]
+    fn comparison_checks_the_active_tab_and_the_order_of_its_siblings() {
+        let base = tabs(0, &["a", "b", "c"]);
+        assert!(!same_layout(&base, &tabs(1, &["a", "b", "c"])));
+        assert!(!same_layout(&base, &tabs(0, &["a", "c", "b"])));
+    }
+
+    #[test]
+    fn comparison_tolerates_rounding_but_not_resizing_rotation_or_a_changed_panel() {
+        let layout = |direction, share: f64, panel| {
+            split(
+                direction,
+                &[share, 1.0 - share],
+                vec![p("a", "empty"), p("b", panel)],
+            )
+        };
+        let base = layout(Direction::Row, 0.25, "empty");
+        assert!(same_layout(
+            &base,
+            &layout(Direction::Row, 0.25 + 1e-14, "empty")
+        ));
+        assert!(!same_layout(&base, &layout(Direction::Row, 0.3, "empty")));
+        assert!(!same_layout(
+            &base,
+            &layout(Direction::Column, 0.25, "empty")
+        ));
+        assert!(!same_layout(&base, &layout(Direction::Row, 0.25, "agent")));
+    }
+
+    #[test]
+    fn alternating_splits_are_valid_through_six_levels_only() {
+        let mut layout = Layout::default_layout();
+        for level in 2..=7 {
+            let direction = if level % 2 == 0 {
+                Direction::Row
+            } else {
+                Direction::Column
+            };
+            layout = split(
+                direction,
+                &[0.5, 0.5],
+                vec![layout.root, p(&format!("p{level}"), "empty")],
+            );
+            assert_eq!(is_valid(&layout), level <= 6);
+        }
+    }
 }
