@@ -21,6 +21,10 @@ pub use prepfolder::{
     prepare_refused_place, restore_confined_folder, FolderState, KeptPlaces, PrepareRefusal,
 };
 mod held;
+#[cfg(any(windows, test))]
+mod hook_acl;
+#[cfg(any(windows, test))]
+mod hook_grant_record;
 #[cfg(not(unix))]
 mod nohold;
 #[cfg(any(windows, test))]

@@ -201,6 +201,12 @@ impl Sid {
         }
         Ok(Self(sid))
     }
+
+    fn bytes(&self) -> &[u8] {
+        use windows_sys::Win32::Security::GetLengthSid;
+        // SAFETY: the conversion allocated a valid SID that lives for this borrow.
+        unsafe { std::slice::from_raw_parts(self.0.cast(), GetLengthSid(self.0) as usize) }
+    }
 }
 
 impl Drop for Sid {
@@ -896,6 +902,432 @@ fn socket_has_explicit_label(file: &std::fs::File) -> Option<bool> {
         unsafe { LocalFree(descriptor) };
     }
     Some(explicit)
+}
+
+/// Update one validated object by its held handle. The caller must durably
+/// record the object IDs before applying any grants.
+#[allow(dead_code)] // The grant is dormant until the confined launch path is wired.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HookAclOp {
+    CheckGrant,
+    Grant,
+    Cleanup,
+}
+
+/// Open the one journal shared by launches of confined Windows agents on this
+/// node. Its parent is in the protected node home and it is separate from the
+/// settings tree and from every allowed workspace.
+#[allow(dead_code)]
+struct HookGrantJournal {
+    path: PathBuf,
+    _directory: std::fs::File,
+    _lock: std::fs::File,
+}
+
+#[allow(dead_code)]
+impl HookGrantJournal {
+    fn lock(directory: &Path) -> io::Result<Self> {
+        let held = crate::windows::hold_hook_journal(directory)?;
+        let lock = crate::open_lock_private(&directory.join("hook-settings.lock"))?;
+        lock.lock()?;
+        Ok(Self {
+            path: directory.to_owned(),
+            _directory: held,
+            _lock: lock,
+        })
+    }
+
+    fn record_path(&self, sid: &str) -> PathBuf {
+        self.path.join(format!("{sid}.hook-grant"))
+    }
+
+    fn read(&self, sid: &str) -> io::Result<Option<crate::hook_grant_record::Record>> {
+        use crate::hook_grant_record::{Record, MAX_BYTES};
+        let path = self.record_path(sid);
+        let bytes = match crate::read_private_file(&path, MAX_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        let record = Record::decode(text)?;
+        if record.sid != sid {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Some(record))
+    }
+
+    fn write(&self, record: &crate::hook_grant_record::Record) -> io::Result<()> {
+        crate::write_private_durable(&self.record_path(&record.sid), record.encode()?.as_bytes())
+    }
+
+    fn clear(&self, sid: &str) -> io::Result<()> {
+        std::fs::remove_file(self.record_path(sid))
+    }
+}
+
+#[allow(dead_code)]
+struct HookSettingsGrant {
+    journal_dir: PathBuf,
+    record: crate::hook_grant_record::Record,
+    objects: crate::windows::HookSettingsHandles,
+    job: std::sync::Arc<std::os::windows::io::OwnedHandle>,
+}
+
+#[allow(dead_code)]
+impl HookSettingsGrant {
+    /// The caller has assigned the still-suspended child to this launch's
+    /// dedicated job. Resume the child only after success. On error, end that
+    /// job before any fallback and use a fresh SID for the fallback. The node
+    /// alone can assign a process to the job and dedicates it to this launch.
+    fn install(
+        root: &crate::windows::HookSettingsRoot,
+        journal_dir: &Path,
+        names: Vec<String>,
+        sid_text: &str,
+        process: std::os::windows::io::BorrowedHandle<'_>,
+        job: std::sync::Arc<std::os::windows::io::OwnedHandle>,
+    ) -> io::Result<Self> {
+        use crate::hook_grant_record::{valid_sid, Record};
+        use std::os::windows::io::AsRawHandle;
+        if !valid_sid(sid_text) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        check_hook_job(job.as_raw_handle(), process.as_raw_handle())?;
+        let sid = Sid::from_string(sid_text)?;
+        let journal = HookGrantJournal::lock(journal_dir)?;
+        if let Some(previous) = journal.read(sid_text)? {
+            // A missing process or closed job handle is not proof of job end.
+            if !previous.job_ended {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let objects = hold_recorded_hook_settings(root, &previous.names)?;
+            cleanup_hook_settings(&previous, &sid, &objects)?;
+        }
+
+        let objects = hold_recorded_hook_settings(root, &names)?;
+        let launch = random_numbers()?
+            .into_iter()
+            .fold(0u128, |value, part| (value << 32) | u128::from(part));
+        let record = Record {
+            sid: sid_text.to_owned(),
+            launch,
+            job_ended: false,
+            names,
+            objects: hook_object_ids(&objects),
+        };
+        for (object, directory) in hook_objects(&objects) {
+            change_hook_acl(object, &sid, directory, HookAclOp::CheckGrant)?;
+        }
+        // Keep the journal locked across preflight, durable intent and DACL
+        // writes. Another node process updating an ancestor uses this lock too.
+        journal.write(&record)?;
+        let applied =
+            crate::hook_acl::apply(hook_objects(&objects), |(object, directory), grant| {
+                let operation = if grant {
+                    HookAclOp::Grant
+                } else {
+                    HookAclOp::Cleanup
+                };
+                change_hook_acl(object, &sid, directory, operation)
+            });
+        if let Err(failure) = applied {
+            if failure.rollback_complete {
+                for (object, directory) in hook_objects(&objects) {
+                    change_hook_acl(object, &sid, directory, HookAclOp::CheckGrant)?;
+                }
+                journal.clear(sid_text)?;
+            }
+            return Err(failure.error);
+        }
+        Ok(Self {
+            journal_dir: journal_dir.to_owned(),
+            record,
+            objects,
+            job,
+        })
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        let journal = HookGrantJournal::lock(&self.journal_dir)?;
+        let mut current = journal
+            .read(&self.record.sid)?
+            .ok_or(io::ErrorKind::NotFound)?;
+        if current.launch != self.record.launch || current.objects != self.record.objects {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if hook_job_active_processes(self.job.as_raw_handle())? != 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        current.job_ended = true;
+        // An interruption after this point can safely retry cleanup, provided
+        // all of the recorded object identities still match.
+        journal.write(&current)?;
+        let sid = Sid::from_string(&current.sid)?;
+        cleanup_hook_settings(&current, &sid, &self.objects)?;
+        journal.clear(&current.sid)
+    }
+}
+
+#[allow(dead_code)]
+fn hold_recorded_hook_settings(
+    root: &crate::windows::HookSettingsRoot,
+    names: &[String],
+) -> io::Result<crate::windows::HookSettingsHandles> {
+    use std::ffi::OsStr;
+    if names.len() > crate::MAX_TREE_DEPTH || !names.iter().all(|n| crate::portable_component(n)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let (leaf, folders) = names.split_last().ok_or(io::ErrorKind::InvalidInput)?;
+    let folders: Vec<_> = folders.iter().map(OsStr::new).collect();
+    crate::windows::hold_hook_settings(root, &folders, OsStr::new(leaf))
+}
+
+#[allow(dead_code)]
+fn hook_objects(
+    objects: &crate::windows::HookSettingsHandles,
+) -> impl DoubleEndedIterator<Item = (&crate::windows::HookSettingsObject, bool)> {
+    objects
+        .ancestors
+        .iter()
+        .map(|object| (object, true))
+        .chain(std::iter::once((&objects.leaf, false)))
+}
+
+#[allow(dead_code)]
+fn hook_object_ids(
+    objects: &crate::windows::HookSettingsHandles,
+) -> Vec<crate::hook_grant_record::ObjectId> {
+    hook_objects(objects)
+        .map(|(object, _)| (object.volume, object.file_id))
+        .collect()
+}
+
+#[allow(dead_code)]
+fn cleanup_hook_settings(
+    record: &crate::hook_grant_record::Record,
+    sid: &Sid,
+    objects: &crate::windows::HookSettingsHandles,
+) -> io::Result<()> {
+    if !record.permits_cleanup(&hook_object_ids(objects)) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    for (object, directory) in hook_objects(objects).rev() {
+        change_hook_acl(object, sid, directory, HookAclOp::Cleanup)?;
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn check_hook_job(job: HANDLE, process: HANDLE) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::JobObjects::{
+        IsProcessInJob, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+    };
+    let mut in_job = 0;
+    let mut handle_flags = 0;
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // SAFETY: live handles and valid out parameters.
+    if unsafe {
+        GetHandleInformation(job, &mut handle_flags) == 0
+            || IsProcessInJob(process, job, &mut in_job) == 0
+            || QueryInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of_val(&info) as u32,
+                null_mut(),
+            ) == 0
+    } {
+        return Err(last_error());
+    }
+    let relevant = JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+        | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if in_job == 0
+        || handle_flags & HANDLE_FLAG_INHERIT != 0
+        || info.BasicLimitInformation.LimitFlags & relevant != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        || hook_job_active_processes(job)? != 1
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+fn hook_job_active_processes(job: HANDLE) -> io::Result<u32> {
+    use windows_sys::Win32::System::JobObjects::{
+        JobObjectBasicAccountingInformation, QueryInformationJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    };
+    let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+    // SAFETY: a live job handle and the out-structure matching the information class.
+    if unsafe {
+        QueryInformationJobObject(
+            job,
+            JobObjectBasicAccountingInformation,
+            (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of_val(&info) as u32,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    Ok(info.ActiveProcesses)
+}
+
+#[allow(dead_code)]
+fn change_hook_acl(
+    object: &crate::windows::HookSettingsObject,
+    sid: &Sid,
+    directory: bool,
+    operation: HookAclOp,
+) -> io::Result<()> {
+    use crate::hook_acl::{self, Edit};
+    use crate::hook_grant_record::{ANCESTOR_MASK as HOOK_ANCESTOR_MASK, LEAF_MASK};
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::Mutex;
+    use windows_sys::Wdk::Storage::FileSystem::NtSetSecurityObject;
+    use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, STATUS_SUCCESS};
+    use windows_sys::Win32::Security::{
+        AddAccessAllowedAceEx, AddAce, GetSecurityDescriptorDacl, InitializeAcl, IsValidAcl,
+        PSECURITY_DESCRIPTOR, SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PROTECTED,
+    };
+
+    struct Descriptor(PSECURITY_DESCRIPTOR);
+    impl Drop for Descriptor {
+        fn drop(&mut self) {
+            // SAFETY: GetSecurityInfo allocated the descriptor and this guard owns it.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+    // Install and recovery also hold the shared journal lock across every
+    // mutation. The protected settings tree has one writer, the node.
+    static ACL_UPDATE: Mutex<()> = Mutex::new(());
+    let _guard = ACL_UPDATE.lock().map_err(|_| io::ErrorKind::Other)?;
+    let handle = object.handle.as_raw_handle();
+    let (mut dacl, mut descriptor) = (null_mut(), null_mut());
+    // SAFETY: a live handle with READ_CONTROL and valid out parameters.
+    let error = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if error != 0 {
+        return Err(io::Error::from_raw_os_error(error as i32));
+    }
+    let descriptor = Descriptor(descriptor);
+    let (mut present, mut defaulted, mut control, mut revision) = (0, 0, 0, 0);
+    // SAFETY: a valid descriptor from the successful query and valid out parameters.
+    let described = unsafe {
+        GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted) != 0
+            && GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) != 0
+    };
+    if !described {
+        return Err(last_error());
+    }
+    // SAFETY: the non-null pointer, if present, refers to the ACL in the live descriptor.
+    if present == 0 || dacl.is_null() || unsafe { IsValidAcl(dacl) } == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+
+    // SAFETY: a validated DACL kept alive by descriptor.
+    let original = unsafe { &*dacl };
+    let acl_revision = u32::from(original.AclRevision);
+    let mut entries = Vec::with_capacity(usize::from(original.AceCount));
+    for index in 0..u32::from(original.AceCount) {
+        let mut ace = null_mut();
+        // SAFETY: index is within the validated ACL.
+        if unsafe { GetAce(dacl, index, &mut ace) } == 0 {
+            return Err(last_error());
+        }
+        // SAFETY: the validated ACL bounds the ACE and its header's reported size.
+        let size = usize::from(unsafe { (*ace.cast::<ACE_HEADER>()).AceSize });
+        entries.push(unsafe { std::slice::from_raw_parts(ace.cast::<u8>(), size) });
+    }
+    let mask = if directory {
+        HOOK_ANCESTOR_MASK
+    } else {
+        LEAF_MASK
+    };
+    let shared = refused_writers()?;
+    let shared_sid_bytes: Vec<_> = shared.iter().map(Sid::bytes).collect();
+    let grant = operation != HookAclOp::Cleanup;
+    let edit = hook_acl::edit(&entries, sid.bytes(), &shared_sid_bytes, mask, grant)?;
+    if grant && !directory && crate::windows::link_facts(&object.handle)? != (1, false) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if edit == Edit::Unchanged || operation == HookAclOp::CheckGrant {
+        return Ok(());
+    }
+    let extra = if grant { 8 + sid.bytes().len() } else { 0 };
+    let len = usize::from(original.AclSize) + extra;
+    let len = u16::try_from(len).map_err(|_| io::ErrorKind::InvalidData)?;
+    // ACL and ACE headers require DWORD alignment.
+    let mut storage = vec![0u32; usize::from(len).div_ceil(4)];
+    let replacement = storage.as_mut_ptr().cast::<ACL>();
+    // SAFETY: an aligned buffer of at least len bytes.
+    if unsafe { InitializeAcl(replacement, u32::from(len), acl_revision) } == 0 {
+        return Err(last_error());
+    }
+    for index in 0..=entries.len() {
+        if edit == Edit::Insert(index) {
+            // SAFETY: initialized ACL with capacity and a valid SID. Zero flags makes the ACE exact-object only.
+            if unsafe { AddAccessAllowedAceEx(replacement, acl_revision, 0, mask, sid.0) } == 0 {
+                return Err(last_error());
+            }
+        }
+        if let Some(entry) = entries.get(index).filter(|_| edit != Edit::Remove(index)) {
+            // SAFETY: the source is a complete validated ACE. Append it byte for byte.
+            if unsafe {
+                AddAce(
+                    replacement,
+                    acl_revision,
+                    u32::MAX,
+                    entry.as_ptr().cast(),
+                    entry.len() as u32,
+                )
+            } == 0
+            {
+                return Err(last_error());
+            }
+        }
+    }
+    let mut sd = SECURITY_DESCRIPTOR::default();
+    let sd = (&mut sd as *mut SECURITY_DESCRIPTOR).cast();
+    let keep = SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ | SE_DACL_PROTECTED;
+    // SAFETY: the descriptor and replacement ACL are live through the set below.
+    if unsafe {
+        InitializeSecurityDescriptor(sd, 1) == 0
+            || SetSecurityDescriptorDacl(sd, 1, replacement, defaulted) == 0
+            || SetSecurityDescriptorControl(sd, keep, control & keep) == 0
+    } {
+        return Err(last_error());
+    }
+    if grant && !directory && crate::windows::link_facts(&object.handle)? != (1, false) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // SAFETY: the held file handle has WRITE_DAC and the descriptor contains the DACL.
+    // Use the object-level call so the file system sees a change to this object alone.
+    // The DACL-only update leaves the integrity label and the owner untouched.
+    let status = unsafe { NtSetSecurityObject(handle, DACL_SECURITY_INFORMATION, sd) };
+    if status != STATUS_SUCCESS {
+        // SAFETY: this conversion takes an NTSTATUS value and touches no memory.
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    Ok(())
 }
 
 /// Adds (`grant`) or removes `sid`'s entry on the socket through its handle, inheriting nothing (a file has no children).
@@ -2943,6 +3375,182 @@ mod tests {
         root
     }
 
+    #[test]
+    fn hook_settings_acl_opens_the_exact_file_to_its_restricted_sid() {
+        use super::stop_event_tests::wearing;
+        use crate::windows::{
+            create_dir_owner_only, hold_hook_settings, open_dir_held, open_hook_settings_root,
+        };
+        use std::ffi::OsStr;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
+
+        assert_eq!(crate::hook_grant_record::ANCESTOR_MASK, ANCESTOR_MASK);
+        assert_eq!(crate::hook_grant_record::LEAF_MASK, FILE_GENERIC_READ);
+        let root = scratch("hook-settings");
+        let settings = root.join("hooks");
+        create_dir_owner_only(&settings).unwrap();
+        let path = settings.join("settings.json");
+        let sibling = settings.join("credentials");
+        crate::write_private(&path, b"{}").unwrap();
+        std::fs::write(&sibling, b"synthetic").unwrap();
+        let before = folder_dacl(&sibling).unwrap();
+        let parent = open_dir_held(&root).unwrap();
+        let root_handle = open_hook_settings_root(&parent, OsStr::new("hooks")).unwrap();
+        let objects = hold_hook_settings(&root_handle, &[], OsStr::new("settings.json")).unwrap();
+        let identity = random_sid_string().unwrap();
+        let sid = Sid::from_string(&identity).unwrap();
+        let other_identity = random_sid_string().unwrap();
+        let other_sid = Sid::from_string(&other_identity).unwrap();
+        let token = restricted_token(&sid).unwrap();
+        let probe = || {
+            let (path, settings, sibling) = (path.clone(), settings.clone(), sibling.clone());
+            wearing(&token, move || {
+                let file = std::fs::read(&path);
+                assert!(std::fs::OpenOptions::new()
+                    .access_mode(WRITE_DAC)
+                    .open(&path)
+                    .is_err());
+                assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+                assert!(std::fs::rename(&path, path.with_extension("moved")).is_err());
+                assert!(std::fs::remove_file(&path).is_err());
+                assert!(std::fs::read_dir(settings).is_err());
+                assert!(std::fs::read(sibling).is_err());
+                file
+            })
+        };
+        assert!(probe().is_err());
+        for (object, directory) in hook_objects(&objects) {
+            change_hook_acl(object, &sid, directory, HookAclOp::Grant).unwrap();
+        }
+        change_hook_acl(&objects.ancestors[0], &other_sid, true, HookAclOp::Grant).unwrap();
+        assert_eq!(probe().unwrap(), b"{}");
+        assert_eq!(folder_dacl(&sibling).unwrap(), before);
+        for (object, directory) in hook_objects(&objects).rev() {
+            change_hook_acl(object, &sid, directory, HookAclOp::Cleanup).unwrap();
+            change_hook_acl(object, &sid, directory, HookAclOp::Cleanup).unwrap();
+        }
+        assert!(probe().is_err());
+        assert!(folder_dacl(&settings).unwrap().contains(&other_identity));
+        assert_eq!(folder_dacl(&sibling).unwrap(), before);
+        drop((objects, root_handle, parent));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn hook_settings_grant_waits_for_its_job_and_recovers_only_the_same_file() {
+        use crate::windows::{create_dir_owner_only, open_dir_held, open_hook_settings_root};
+        use std::ffi::OsStr;
+        use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::os::windows::process::CommandExt;
+        use std::sync::Arc;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+
+        let root = scratch("hook-journal");
+        let settings = root.join("hooks");
+        let ledgers = root.join("hook-journal");
+        create_dir_owner_only(&settings).unwrap();
+        create_dir_owner_only(&ledgers).unwrap();
+        let path = settings.join("settings.json");
+        crate::write_private(&path, b"{}").unwrap();
+        let parent = open_dir_held(&root).unwrap();
+        let root_handle = open_hook_settings_root(&parent, OsStr::new("hooks")).unwrap();
+        let names = vec!["settings.json".into()];
+        let identity = random_sid_string().unwrap();
+
+        // SAFETY: null attributes and name create a private, non-inheritable unnamed job handle.
+        let job = unsafe { CreateJobObjectW(null(), null()) };
+        assert!(!job.is_null());
+        // SAFETY: the successful call returned a new owned handle.
+        let job = Arc::new(unsafe { OwnedHandle::from_raw_handle(job) });
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the live job handle and the correct input structure for this information class.
+        assert_ne!(
+            unsafe {
+                SetInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                )
+            },
+            0
+        );
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit"])
+            .creation_flags(CREATE_SUSPENDED)
+            .spawn()
+            .unwrap();
+        // SAFETY: the new job and the suspended process both have live handles.
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        if assigned == 0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert_ne!(assigned, 0);
+        let mut grant = HookSettingsGrant::install(
+            &root_handle,
+            &ledgers,
+            names.clone(),
+            &identity,
+            child.as_handle(),
+            Arc::clone(&job),
+        )
+        .unwrap();
+        assert_eq!(
+            grant.finish().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let repeat = HookSettingsGrant::install(
+            &root_handle,
+            &ledgers,
+            names,
+            &identity,
+            child.as_handle(),
+            Arc::clone(&job),
+        );
+        assert_eq!(repeat.err().unwrap().kind(), io::ErrorKind::WouldBlock);
+        // SAFETY: the live job belongs to this test and contains only this child.
+        assert_ne!(unsafe { TerminateJobObject(job.as_raw_handle(), 0) }, 0);
+        child.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while hook_job_active_processes(job.as_raw_handle()).unwrap() != 0 {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        // Interrupt after proving job end and before cleanup.
+        let sid = Sid::from_string(&identity).unwrap();
+        let journal = HookGrantJournal::lock(&ledgers).unwrap();
+        let mut record = journal.read(&identity).unwrap().unwrap();
+        record.job_ended = true;
+        journal.write(&record).unwrap();
+        let original = settings.join("original.json");
+        drop(grant);
+        std::fs::rename(&path, &original).unwrap();
+        crate::write_private(&path, b"replacement").unwrap();
+        let before = folder_dacl(&path).unwrap();
+        let replacement = hold_recorded_hook_settings(&root_handle, &record.names).unwrap();
+        assert!(cleanup_hook_settings(&record, &sid, &replacement).is_err());
+        assert_eq!(folder_dacl(&path).unwrap(), before);
+        drop(replacement);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&original, &path).unwrap();
+        let original = hold_recorded_hook_settings(&root_handle, &record.names).unwrap();
+        cleanup_hook_settings(&record, &sid, &original).unwrap();
+        cleanup_hook_settings(&record, &sid, &original).unwrap();
+        journal.clear(&identity).unwrap();
+        drop((original, journal, root_handle, parent));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     fn files_in(dir: &Path) -> Vec<PathBuf> {
         std::fs::read_dir(dir)
             .unwrap()
@@ -4390,7 +4998,10 @@ mod stop_event_tests {
     use windows_sys::Win32::System::Threading::SetThreadToken;
 
     /// Runs `f` on a new thread that wears `token`.
-    fn wearing<T: Send + 'static>(token: &Token, f: impl FnOnce() -> T + Send + 'static) -> T {
+    pub(super) fn wearing<T: Send + 'static>(
+        token: &Token,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
         let mut imp: HANDLE = null_mut();
         // SAFETY: a token handle with full access (made by CreateRestrictedToken) and an out pointer.
         assert!(

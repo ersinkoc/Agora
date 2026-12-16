@@ -479,6 +479,14 @@ fn owned_by_this_user(file: &std::fs::File) -> io::Result<bool> {
 /// Require exactly the DACL used by write_private. Compare the system's normalised SDDL for
 /// both descriptors so a null ACL, inherited access or an extra grant cannot pass.
 pub(crate) fn private_file(file: &std::fs::File) -> io::Result<bool> {
+    if link_facts(file)? != (1, false) || !file.metadata()?.is_file() || !owned_by_this_user(file)?
+    {
+        return Ok(false);
+    }
+    owner_only_acl(file, false)
+}
+
+fn owner_only_acl(file: &std::fs::File, inherit: bool) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::Authorization::{
         ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SE_FILE_OBJECT,
@@ -507,10 +515,6 @@ pub(crate) fn private_file(file: &std::fs::File) -> io::Result<bool> {
         Ok(result)
     }
 
-    if link_facts(file)? != (1, false) || !file.metadata()?.is_file() || !owned_by_this_user(file)?
-    {
-        return Ok(false);
-    }
     let mut sd = null_mut();
     let mut acl = null_mut();
     // SAFETY: the open handle stays live. Descriptor owns the returned allocation.
@@ -530,7 +534,7 @@ pub(crate) fn private_file(file: &std::fs::File) -> io::Result<bool> {
         return Err(os_error(err));
     }
     let actual = Descriptor(sd);
-    Ok(!acl.is_null() && dacl(&actual)? == dacl(&owner_only_descriptor(false)?)?)
+    Ok(!acl.is_null() && dacl(&actual)? == dacl(&owner_only_descriptor(inherit)?)?)
 }
 
 /// [`set_owner_only`] through an open handle (opened with `WRITE_DAC`), so it applies to exactly the file that was checked.
@@ -597,9 +601,9 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIden
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileIdInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetFileInformationByHandleEx, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
     let dir = std::fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
@@ -632,25 +636,36 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIden
             return Err(io::ErrorKind::NotADirectory.into());
         }
     }
-    // SAFETY: the live directory handle and the out-buffer both remain valid for the call.
-    let mut id = FILE_ID_INFO::default();
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            dir.as_raw_handle() as HANDLE,
-            FileIdInfo,
-            (&mut id as *mut FILE_ID_INFO).cast(),
-            std::mem::size_of::<FILE_ID_INFO>() as u32,
-        )
-    };
-    if ok == 0 {
+    let Ok((volume, file_id)) = volume_file_id(&dir) else {
         // FAT, exFAT and some network shares do not answer FileIdInfo: the volume serial and 64-bit file index of the handle's basic
         // information then stand for it (unique on such a volume while the folder exists).
         return Ok(crate::DirectoryIdentity(
             u64::from(info.dwVolumeSerialNumber),
             (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow),
         ));
+    };
+    Ok(crate::DirectoryIdentity(volume, file_id))
+}
+
+fn volume_file_id(file: &std::fs::File) -> io::Result<(u64, u128)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
+    let mut id = FILE_ID_INFO::default();
+    // SAFETY: a live file handle with a correctly sized out-buffer.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&mut id as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
     }
-    Ok(crate::DirectoryIdentity(
+    Ok((
         id.VolumeSerialNumber,
         u128::from_le_bytes(id.FileId.Identifier),
     ))
@@ -1740,6 +1755,27 @@ pub(crate) fn open_dir_held(path: &Path) -> io::Result<std::fs::File> {
     Ok(dir)
 }
 
+#[allow(dead_code)]
+pub(crate) fn hold_hook_journal(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let dir = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if link_facts(&dir)?.1
+        || !dir.metadata()?.is_dir()
+        || !owned_by_this_user(&dir)?
+        || !owner_only_acl(&dir, true)?
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(dir)
+}
+
 /// See [`crate::visit_dir`]: a fresh synchronous handle to the same object, then one directory entry per query.
 /// No path is reopened, no reparse target is traversed for entry metadata, and no later entry is requested after Break.
 pub(crate) fn visit_dir(
@@ -2029,6 +2065,27 @@ fn open_beneath(
     name: &std::ffi::OsStr,
     folder: bool,
 ) -> io::Result<std::fs::File> {
+    use windows_sys::Win32::Foundation::GENERIC_READ;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+        SYNCHRONIZE,
+    };
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    let (access, share) = if folder {
+        (FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, share)
+    } else {
+        (GENERIC_READ | SYNCHRONIZE, share | FILE_SHARE_DELETE)
+    };
+    open_beneath_with(at, name, folder, access, share)
+}
+
+fn open_beneath_with(
+    at: &std::fs::File,
+    name: &std::ffi::OsStr,
+    folder: bool,
+    access: u32,
+    share: u32,
+) -> io::Result<std::fs::File> {
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -2038,11 +2095,7 @@ fn open_beneath(
         FILE_SYNCHRONOUS_IO_NONALERT,
     };
     use windows_sys::Win32::Foundation::{
-        RtlNtStatusToDosError, GENERIC_READ, OBJ_CASE_INSENSITIVE, STATUS_SUCCESS, UNICODE_STRING,
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
-        SYNCHRONIZE,
+        RtlNtStatusToDosError, OBJ_CASE_INSENSITIVE, STATUS_SUCCESS, UNICODE_STRING,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     let refuse = || io::Error::new(io::ErrorKind::InvalidInput, "not a plain name");
@@ -2072,18 +2125,10 @@ fn open_beneath(
         Attributes: OBJ_CASE_INSENSITIVE,
         ..Default::default()
     };
-    let (access, share, kind) = if folder {
-        (
-            FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_DIRECTORY_FILE,
-        )
+    let kind = if folder {
+        FILE_DIRECTORY_FILE
     } else {
-        (
-            GENERIC_READ | SYNCHRONIZE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            FILE_NON_DIRECTORY_FILE,
-        )
+        FILE_NON_DIRECTORY_FILE
     };
     let mut handle = null_mut();
     let mut status_block = IO_STATUS_BLOCK::default();
@@ -2109,6 +2154,116 @@ fn open_beneath(
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link"));
     }
     Ok(opened)
+}
+
+/// Open objects kept alive together while a settings grant exists. The node supplies the
+/// root from its own protected directory, and each name below it is resolved by handle.
+#[allow(dead_code)] // The grant is dormant until the confined launch path is wired.
+pub(crate) struct HookSettingsHandles {
+    pub(crate) ancestors: Vec<HookSettingsObject>,
+    pub(crate) leaf: HookSettingsObject,
+}
+
+#[allow(dead_code)]
+pub(crate) struct HookSettingsObject {
+    pub(crate) handle: std::fs::File,
+    pub(crate) volume: u64,
+    pub(crate) file_id: u128,
+}
+
+#[allow(dead_code)]
+pub(crate) struct HookSettingsRoot(HookSettingsObject);
+
+const HOOK_ACL_ACCESS: u32 = {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, READ_CONTROL, SYNCHRONIZE, WRITE_DAC,
+    };
+    FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC | SYNCHRONIZE
+};
+
+/// Open the node's protected hooks folder relative to its trusted parent.
+#[allow(dead_code)]
+pub(crate) fn open_hook_settings_root(
+    parent: &std::fs::File,
+    name: &std::ffi::OsStr,
+) -> io::Result<HookSettingsRoot> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+    };
+    let directory = open_beneath_with(
+        parent,
+        name,
+        true,
+        HOOK_ACL_ACCESS | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )?;
+    Ok(HookSettingsRoot(hook_settings_object(directory, true)?))
+}
+
+#[allow(dead_code)]
+pub(crate) fn hold_hook_settings(
+    trusted_root: &HookSettingsRoot,
+    folders: &[&std::ffi::OsStr],
+    leaf: &std::ffi::OsStr,
+) -> io::Result<HookSettingsHandles> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_LIST_DIRECTORY, FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+    };
+
+    const DIRECTORY_ACCESS: u32 = HOOK_ACL_ACCESS | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
+    const DIRECTORY_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    let root = hook_settings_object(trusted_root.0.handle.try_clone()?, true)?;
+
+    let mut ancestors = Vec::with_capacity(folders.len() + 1);
+    let mut parent = root;
+    for folder in folders {
+        let next = open_beneath_with(
+            &parent.handle,
+            folder,
+            true,
+            DIRECTORY_ACCESS,
+            DIRECTORY_SHARE,
+        )?;
+        ancestors.push(parent);
+        parent = hook_settings_object(next, true)?;
+    }
+    // Data access makes the leaf open participate in Windows share-mode checks.
+    let file = open_beneath_with(
+        &parent.handle,
+        leaf,
+        false,
+        HOOK_ACL_ACCESS | FILE_READ_DATA,
+        FILE_SHARE_READ,
+    )?;
+    ancestors.push(parent);
+    let leaf = hook_settings_object(file, false)?;
+    Ok(HookSettingsHandles { ancestors, leaf })
+}
+
+fn hook_settings_object(handle: std::fs::File, directory: bool) -> io::Result<HookSettingsObject> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileType, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_TYPE_DISK,
+    };
+    let info = file_info(&handle)?;
+    let attributes = info.dwFileAttributes;
+    // SAFETY: GetFileType only borrows the live object handle.
+    let disk = unsafe { GetFileType(handle.as_raw_handle()) } == FILE_TYPE_DISK;
+    if !disk
+        || attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || (attributes & FILE_ATTRIBUTE_DIRECTORY != 0) != directory
+        || (!directory && info.nNumberOfLinks != 1)
+        || !owned_by_this_user(&handle)?
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // Recovery requires the full file ID. Volumes that cannot provide it refuse the grant.
+    let (volume, file_id) = volume_file_id(&handle)?;
+    Ok(HookSettingsObject {
+        handle,
+        volume,
+        file_id,
+    })
 }
 
 /// The folders a bare program name is looked up in, in the order the standard library looks (and `CreateProcess` would not):
@@ -2858,7 +3013,70 @@ pub(crate) fn disks(marks: &[&Path]) -> io::Result<Vec<crate::DiskSpace>> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
     use std::io::{Read, Write};
+
+    #[test]
+    fn hook_settings_handles_pin_the_leaf_and_ancestors() {
+        let dir = std::env::temp_dir().join(format!("agora-hook-grant-pin-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let run = dir.join("run");
+        std::fs::create_dir(&run).unwrap();
+        let leaf = run.join("settings.json");
+        std::fs::write(&leaf, b"{}").unwrap();
+
+        let parent = open_dir_held(dir.parent().unwrap()).unwrap();
+        let root = open_hook_settings_root(&parent, dir.file_name().unwrap()).unwrap();
+        let hold =
+            hold_hook_settings(&root, &[OsStr::new("run")], OsStr::new("settings.json")).unwrap();
+        assert_eq!(hold.ancestors.len(), 2);
+        assert_eq!(
+            (hold.leaf.volume, hold.leaf.file_id),
+            volume_file_id(&std::fs::File::open(&leaf).unwrap()).unwrap()
+        );
+        drop(root);
+        assert!(std::fs::rename(&leaf, run.join("moved.json")).is_err());
+        assert!(std::fs::rename(&run, dir.join("moved")).is_err());
+        let old_id = hold.leaf.file_id;
+        drop(hold);
+        std::fs::rename(&leaf, run.join("moved.json")).unwrap();
+        std::fs::write(&leaf, b"{}").unwrap();
+        let root = open_hook_settings_root(&parent, dir.file_name().unwrap()).unwrap();
+        let hold =
+            hold_hook_settings(&root, &[OsStr::new("run")], OsStr::new("settings.json")).unwrap();
+        assert_ne!(hold.leaf.file_id, old_id);
+        drop((hold, root, parent));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hook_settings_handles_refuse_a_junction_and_a_hard_link() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-hook-grant-link-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("settings.json"), b"{}").unwrap();
+        junction(&target, &dir.join("junction")).unwrap();
+        std::fs::hard_link(target.join("settings.json"), dir.join("linked.json")).unwrap();
+        std::fs::write(dir.join("plain.json"), b"{}").unwrap();
+        std::fs::write(dir.join("plain.json:stream"), b"stream").unwrap();
+        let parent = open_dir_held(dir.parent().unwrap()).unwrap();
+        let root = open_hook_settings_root(&parent, dir.file_name().unwrap()).unwrap();
+
+        assert!(hold_hook_settings(
+            &root,
+            &[OsStr::new("junction")],
+            OsStr::new("settings.json")
+        )
+        .is_err());
+        assert!(hold_hook_settings(&root, &[], OsStr::new("linked.json")).is_err());
+        assert!(hold_hook_settings(&root, &[], OsStr::new("plain.json:stream")).is_err());
+        assert!(hold_hook_settings(&root, &[], OsStr::new("target")).is_err());
+        assert!(open_hook_settings_root(&root.0.handle, OsStr::new("junction")).is_err());
+        drop((root, parent));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn common_program_lookup_finds_windows_executables_and_shims() {
