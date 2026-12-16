@@ -160,7 +160,8 @@ The copy speeds up restarts and cannot replace a backup.
 - `agora status` shows which services are running, their versions and addresses, and how many agents are running.
 - `agora down` stops Agora on this machine. Agents whose terminals Agora keeps open continue running and return to the window the
   next time you run `agora`, including on Windows. Use `agora down --agents` to stop the agents too.
-- **To restart Agora** (after `agora --listen`, or an update): `agora down`, then `agora`. On Linux with the login service, restart
+- **To restart Agora** after changing the address with `agora --listen ADDRESS:PORT` or updating, run
+  `agora down`, then `agora`. On Linux with the login service, restart
   the service with `systemctl --user restart agora-hub agora-node`. Specify only `agora-node` on a machine you added. Include
   `agora-standby` on a machine that keeps a standby copy. The agents keep running and the restarted local service reconnects to them.
   If you use `agora down` and `agora` with the login service installed, Agora runs outside that service until the next login.

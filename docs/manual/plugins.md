@@ -112,10 +112,11 @@ into it. Messages over 20 a second are dropped, and many of them stop the frame;
 
 ## Starting, checking and packing
 
-`agora plugin new` makes a folder that already passes: a manifest, `panel.js`, `panel.css`, a README, and `agora-plugin.d.ts`, the
-types of `agora` and of each capability's answer (`// @ts-check` in `panel.js` lets an editor check every call). `agora plugin pack`
-writes each file's hash into the manifest (`--write-hashes`), packs the folder, and refuses what the window would, saying why; with
-`--watch` it packs again on every save. `agora plugin check` runs the window's checks on a folder or a package. A refusal names a
+`agora plugin new ID` creates a folder named after the plugin ID. It contains a manifest, `panel.js`, `panel.css`,
+a README and `agora-plugin.d.ts`, the types of `agora` and of each capability's answer
+(`// @ts-check` in `panel.js` lets an editor check every call). `agora plugin pack FOLDER` packs the folder.
+Add `--write-hashes` to update the hashes in the manifest and `--watch` to pack again on each save.
+`agora plugin check PATH` runs the window's checks on a folder or a package. A refusal names a
 code (`hash`, `unlisted`, `manifest`, `not-a-file`, …) and the file or field. `README.md` and `agora-plugin.d.ts` are never packed, and
 the package is never written into the folder itself. For example: `agora plugin new agents-list`, then
 `agora plugin pack agents-list --out agents-list.json --write-hashes --watch`, then load `agents-list.json` in the window;
