@@ -234,13 +234,37 @@ pub(crate) fn flow_step_bodies(
 }
 
 /// Whether `by`, who enabled the flow, still has the device that signed `s` on this hub, and its signature holds.
-fn still_vouched(store: &crate::store::SqliteStore, by: &str, s: &v1::FlowStatement) -> bool {
+/// A pinned flow (`pinned`, ADR-0185) is vouched for by its signature in the specialist domain, never the ordinary one.
+fn still_vouched(
+    store: &crate::store::SqliteStore,
+    by: &str,
+    s: &v1::FlowStatement,
+    pinned: Option<&v1::SpecialistFlowEnable>,
+) -> bool {
+    let message = match pinned {
+        None => agora_protocol::flow::message_of(s),
+        Some(e) => match agora_protocol::flow::specialist_message(e, s.issued_at_ms) {
+            Ok(message) => message,
+            Err(_) => return false,
+        },
+    };
     !by.is_empty()
         && crate::devices::Devices::new(store)
             .trusted_key_of(by, &s.signer_device_id)
-            .is_ok_and(|key| {
-                crate::devices::verifies(&key, &agora_protocol::flow::message_of(s), &s.signature)
-            })
+            .is_ok_and(|key| crate::devices::verifies(&key, &message, &s.signature))
+}
+
+/// The complete enable a pinned kept flow record holds (`None`: an ordinary record, or one that does not decode).
+fn pinned_of(record: &[u8]) -> Option<v1::SpecialistFlowEnable> {
+    match agora_protocol::flow::decode_record(record)? {
+        agora_protocol::flow::StoredFlow::Specialist(e) => Some(e),
+        agora_protocol::flow::StoredFlow::Ordinary(_) => None,
+    }
+}
+
+/// The pins a kept flow record holds (none for an ordinary one): what a re-enabled flow is compared by, beside its digest.
+fn pins_of(record: &[u8]) -> Vec<v1::SpecialistFlowBinding> {
+    pinned_of(record).map(|e| e.pins).unwrap_or_default()
 }
 
 /// The statement a kept flow record carries, for display: an ordinary record is read exactly as it always was; a pinned one (ADR-0185,
@@ -599,7 +623,9 @@ impl Hub {
         // The same flow enabled again goes on with what it did (its paused run resumes); another one starts afresh.
         let same = old
             .as_ref()
-            .filter(|(o, _)| o.sha256 == kept.sha256)
+            .filter(|(o, _)| {
+                o.sha256 == kept.sha256 && pins_of(&o.statement) == pins_of(&kept.statement)
+            })
             .map(|(_, f)| &f.run);
         self.boards.set_flow(
             project,
@@ -671,12 +697,11 @@ impl Hub {
             let Some(ended) = flow.run.stop_task(&stop.task_id) else {
                 return Err(not_enabled());
             };
-            let step_id = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-                .ok()
+            let step_id = stored_statement(&kept.statement)
                 .and_then(|s| agora_core::flow::parse(&s.flow).ok())
                 .and_then(|f| f.steps.get(ended.step).map(|s| s.id.clone()))
                 .unwrap_or_default();
-            let name = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+            let name = stored_statement(&kept.statement)
                 .map(|s| s.name)
                 .unwrap_or_default();
             let taken: Vec<agora_mesh::flow_drive::Taken> = std::iter::once(ended.task.clone())
@@ -826,11 +851,10 @@ impl Hub {
                 None => {}
             }
         }
-        let Ok(statement) =
-            <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-        else {
+        let Some(statement) = stored_statement(&kept.statement) else {
             return false;
         };
+        let pinned = pinned_of(&kept.statement);
         let Ok(flow) = agora_core::flow::parse(&statement.flow) else {
             return false;
         };
@@ -845,44 +869,45 @@ impl Hub {
         let mut log = Vec::new();
         // Before each step (as a node's driver): the device that signed the owner's statement still theirs here. Past its end the
         // runner itself expires the flow. A halt pauses the run in hand (refused); with none in hand the flow takes nothing.
-        let stepped =
-            if now_ms < kept.expires_at_ms && !still_vouched(&self.store, &before.by, &statement) {
-                let mut paused = before.clone();
-                match paused.run.run.as_mut().filter(|r| r.paused.is_none()) {
-                    Some(run) => {
-                        run.paused = Some(agora_core::flow_run::Pause::Refused);
-                        log.push(format!("flow: {project} {name}: halted here (signature)"));
-                        self.boards.set_flow(project, Some(paused.clone()));
-                        Some(crate::board::teams::Stepped::Wrote(Box::new(
-                            crate::board::teams::FlowStepped {
-                                events: Vec::new(),
-                                run: paused.run,
-                                notices: Vec::new(),
-                                taken: Vec::new(),
-                                to_person: Vec::new(),
-                            },
-                        )))
-                    }
-                    None => None,
+        let stepped = if now_ms < kept.expires_at_ms
+            && !still_vouched(&self.store, &before.by, &statement, pinned.as_ref())
+        {
+            let mut paused = before.clone();
+            match paused.run.run.as_mut().filter(|r| r.paused.is_none()) {
+                Some(run) => {
+                    run.paused = Some(agora_core::flow_run::Pause::Refused);
+                    log.push(format!("flow: {project} {name}: halted here (signature)"));
+                    self.boards.set_flow(project, Some(paused.clone()));
+                    Some(crate::board::teams::Stepped::Wrote(Box::new(
+                        crate::board::teams::FlowStepped {
+                            events: Vec::new(),
+                            run: paused.run,
+                            notices: Vec::new(),
+                            taken: Vec::new(),
+                            to_person: Vec::new(),
+                        },
+                    )))
                 }
-            } else {
-                let team = self.boards.team(project);
-                let step = StepIn {
-                    project,
-                    flow: &flow,
-                    statement: &statement,
-                    sha256: kept.sha256,
-                    expires_at_ms: kept.expires_at_ms,
-                    team: &team,
-                    review_on: g.view.review_projects.contains(project),
-                    reopen_reported: before.run.task.as_deref().is_some_and(|task| {
-                        self.flow_report_is_current(&g.view, project, task, &before.run)
-                    }),
-                    reach: Reach::Anywhere,
-                    now_ms,
-                };
-                self.boards.flow_step(project, &step, &before, &mut log)
+                None => None,
+            }
+        } else {
+            let team = self.boards.team(project);
+            let step = StepIn {
+                project,
+                flow: &flow,
+                statement: &statement,
+                sha256: kept.sha256,
+                expires_at_ms: kept.expires_at_ms,
+                team: &team,
+                review_on: g.view.review_projects.contains(project),
+                reopen_reported: before.run.task.as_deref().is_some_and(|task| {
+                    self.flow_report_is_current(&g.view, project, task, &before.run)
+                }),
+                reach: Reach::Anywhere,
+                now_ms,
             };
+            self.boards.flow_step(project, &step, &before, &mut log)
+        };
         for line in &log {
             crate::log_line!("{line}");
         }
@@ -891,6 +916,22 @@ impl Hub {
         };
         let mut out = None;
         let done = match done {
+            // ADR-0185 step 06: a pinned flow steps here up to a give (or a check, which follows one) and no further: the exact-revision
+            // and live-run check before dispatch is steps 08 and 09, so nothing is given to an agent yet. The run waits for the owner,
+            // as any refused step does (it resumes when enabled again with the same pins, and stops by the owner's stop).
+            crate::board::teams::Stepped::Give(_) | crate::board::teams::Stepped::Check(_)
+                if pinned.is_some() =>
+            {
+                let mut paused = before.run.clone();
+                let Some(run) = paused.run.as_mut().filter(|r| r.paused.is_none()) else {
+                    return false;
+                };
+                run.paused = Some(agora_core::flow_run::Pause::Refused);
+                crate::log_line!(
+                    "flow: {project} {name}: a pinned flow waits at a give for the owner"
+                );
+                self.flow_set(project, &before, paused, Vec::new())
+            }
             crate::board::teams::Stepped::Wrote(done) => *done,
             crate::board::teams::Stepped::Give(give) => {
                 self.flow_give(&g, project, &statement, &kept, &before, *give, now_ms);
@@ -1133,9 +1174,7 @@ impl Hub {
         let Some((kept, before)) = self.boards.flow(project) else {
             return;
         };
-        let Ok(statement) =
-            <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-        else {
+        let Some(statement) = stored_statement(&kept.statement) else {
             return;
         };
         let Ok(flow) = agora_core::flow::parse(&statement.flow) else {
@@ -1564,8 +1603,7 @@ impl Hub {
         {
             return false;
         }
-        <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
-            .ok()
+        stored_statement(&kept.statement)
             .and_then(|s| agora_core::flow::parse(&s.flow).ok())
             .is_some_and(|f| {
                 matches!(
@@ -1622,7 +1660,7 @@ impl Hub {
         let Some((kept, flow)) = self.boards.flow(project) else {
             return Vec::new();
         };
-        let name = <v1::FlowStatement as prost::Message>::decode(kept.statement.as_slice())
+        let name = stored_statement(&kept.statement)
             .map(|s| s.name)
             .unwrap_or_default();
         let mut run = bound.after.clone();

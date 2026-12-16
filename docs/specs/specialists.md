@@ -110,6 +110,13 @@ signature is vouched in the specialist domain only, the version rules are the or
 replaces even when the flow text is the same and only the pins differ, and a stop names it by its flow digest. The readers of carried
 gives (`shared_flow`, `flow_given_to`) return nothing for a pinned record until steps 06 to 09.
 
+The hub's own runner reads a pinned flow (step 06) through one decoder (`stored_statement`) at every site that names the flow, keeps the
+owner vouching for it in the specialist domain (`still_vouched`), and steps it through take, message, move and wait steps as an ordinary
+flow. At a give (or a check, which follows one) the run pauses, refused, for the owner: nothing is given to an agent until the pins are
+rechecked at dispatch (steps 08 and 09). A flow enabled again resumes its paused run only when its digest and its pins are the same; the
+same text with other pins, or as an ordinary flow, starts afresh, and an ordinary flow's pins are none. The owner's stop of a task works
+as for an ordinary flow.
+
 Recheck the exact assignment and live run before dispatch, alongside all
 existing permissions, budgets and reviewer independence checks. A stale
 pin requires confirmation. Never substitute another member by base role.

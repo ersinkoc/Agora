@@ -1959,7 +1959,6 @@ mod hub_tests {
                 ],
                 "the retry replaced the first flow once"
             );
-            final_record = agora_protocol::flow::specialist_record(&second);
             // ADR-0185 step 05: what the hub relays of it is the complete enable as signed, never an ordinary enable.
             match hub.flow_relay("p").and_then(|r| r.command) {
                 Some(v::command_request::Command::SpecialistFlowEnable(relayed)) => {
@@ -1967,6 +1966,203 @@ mod hub_tests {
                 }
                 other => panic!("a pinned flow is relayed as a specialist enable: {other:?}"),
             }
+            // ADR-0185 step 06: the hub's runner reads a pinned flow. It takes a card and names its history from the flow, and waits at
+            // the give for the owner (no give reaches a machine) until the pins are checked at dispatch (steps 08 and 09).
+            let (_link, mut rx) = hub.router().register_with_capabilities(
+                "n2",
+                vec![agora_protocol::handshake::FLOW_SHARED_V1.to_string()],
+            );
+            let card = |title: &str| {
+                let _ = hub.board_call(
+                    "n2",
+                    &v::BoardCall {
+                        tool: "task_create".into(),
+                        arguments_json: format!(r#"{{"title":"{title}"}}"#),
+                        ..list.clone()
+                    },
+                    now,
+                );
+            };
+            let run_of = |hub: &Hub| hub.boards.flow("p").unwrap().1.run;
+            let paused = |hub: &Hub| {
+                let rt = run_of(hub);
+                (
+                    rt.state,
+                    rt.task.clone(),
+                    rt.run.as_ref().and_then(|r| r.paused),
+                )
+            };
+            let gives = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+                let mut n = 0;
+                while let Ok(sent) = rx.try_recv() {
+                    if let crate::router::ToNode::Command { request, .. } = sent {
+                        n += usize::from(format!("{request:?}").contains("flow_give: Some"));
+                    }
+                }
+                n
+            };
+            let flow_history = |hub: &Hub| -> Vec<(String, String)> {
+                hub.store()
+                    .events_after(0, 10_000)
+                    .unwrap()
+                    .iter()
+                    .filter_map(
+                        |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                            Some(Body::TaskHistoryRecorded(h)) => h.entry,
+                            _ => None,
+                        },
+                    )
+                    .filter(|e| e.kind() == v::TaskHistoryKind::FlowStep)
+                    .map(|e| (e.text, e.actor_agent_id))
+                    .collect()
+            };
+            card("First");
+            assert_eq!(
+                hub.drive_shared_flows(now),
+                2,
+                "the take, then the pause at the give"
+            );
+            assert_eq!(
+                paused(&hub),
+                (
+                    v::FlowState::Enabled,
+                    Some("t-1".to_string()),
+                    Some(agora_core::flow_run::Pause::Refused)
+                )
+            );
+            assert_eq!(
+                flow_history(&hub),
+                [(
+                    "take · taken · went back 0".to_string(),
+                    "flow:lead-dev-b".to_string()
+                )],
+                "named from the pinned flow"
+            );
+            assert_eq!(
+                hub.drive_shared_flows(now + 1000),
+                0,
+                "it waits for the owner"
+            );
+            assert_eq!(gives(&mut rx), 0, "no give reached a machine");
+            // The same flow with the same pins enabled again goes on with that run.
+            let again = pinned_with(
+                "lead-dev-b",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                lead.clone(),
+                vec![pin(2, ux)],
+                5,
+                "d1",
+                true,
+            );
+            {
+                let mut g = hub.lock();
+                hub.shared_specialist_enable(&mut g, "p", &again, "owner", now)
+                    .unwrap();
+            }
+            assert_eq!(
+                paused(&hub).1.as_deref(),
+                Some("t-1"),
+                "the paused run resumes"
+            );
+            assert_eq!(paused(&hub).2, None, "an enable again clears the pause");
+            assert_eq!(
+                hub.drive_shared_flows(now + 1500),
+                1,
+                "and it waits at the give again"
+            );
+            assert!(paused(&hub).2.is_some());
+            assert_eq!(gives(&mut rx), 0);
+            // The owner stops the task paused at the give: its run ends and the flow goes on to the next card.
+            let stop = v::CommandRequest {
+                command: Some(v::command_request::Command::FlowStop(v::FlowStop {
+                    project_id: "p".into(),
+                    flow_sha256: ring::digest::digest(
+                        &ring::digest::SHA256,
+                        &flow_named("lead-dev-b"),
+                    )
+                    .as_ref()
+                    .to_vec(),
+                    task_id: "t-1".into(),
+                })),
+                ..Default::default()
+            };
+            hub.shared_flow_command(&stop, "owner", now)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                paused(&hub),
+                (v::FlowState::Enabled, None, None),
+                "the run ended"
+            );
+            assert!(
+                flow_history(&hub)
+                    .iter()
+                    .any(|(_, who)| who == "flow:lead-dev-b"),
+                "the stop is named from the pinned flow"
+            );
+            // The same text enabled as an ordinary flow, or with another pin set, never resumes a pinned run: it starts afresh.
+            card("Second");
+            assert_eq!(hub.drive_shared_flows(now + 2000), 2);
+            assert_eq!(paused(&hub).1.as_deref(), Some("t-2"));
+            let flow = flow_named("lead-dev-b");
+            let mut ordinary = v::FlowStatement {
+                project_id: "p".into(),
+                name: "lead-dev-b".into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow,
+                bindings: vec![v::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(v::flow_role_binding::To::Agent(lead.clone())),
+                }],
+                team_version: 7,
+                issued_at_ms: real,
+                expires_at_ms: real + 60 * 60 * 1000,
+                nonce: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                signer_device_id: "d1".into(),
+                ..Default::default()
+            };
+            ordinary.signature = key.sign(&agora_protocol::flow::message_of(&ordinary));
+            hub.shared_flow_command(
+                &v::CommandRequest {
+                    command: Some(v::command_request::Command::FlowEnable(v::FlowEnable {
+                        expected_team_version: 6,
+                        statement: Some(ordinary),
+                    })),
+                    ..Default::default()
+                },
+                "owner",
+                now,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                paused(&hub),
+                (v::FlowState::Enabled, None, None),
+                "an ordinary enable of the same text starts afresh"
+            );
+            // A pinned flow again, the one the restart below reads back.
+            let third = pinned_with(
+                "lead-dev-b",
+                "cccccccccccccccccccccccccccccccc",
+                lead.clone(),
+                vec![pin(2, ux)],
+                7,
+                "d1",
+                true,
+            );
+            {
+                let mut g = hub.lock();
+                hub.shared_specialist_enable(&mut g, "p", &third, "owner", now)
+                    .unwrap();
+            }
+            assert_eq!(
+                paused(&hub),
+                (v::FlowState::Enabled, None, None),
+                "a pinned enable over an ordinary run starts afresh too"
+            );
+            final_record = agora_protocol::flow::specialist_record(&third);
         }
         // Opened again: the board comes back with the pinned flow's record, not dropped as an unreadable statement.
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
@@ -1975,7 +2171,7 @@ mod hub_tests {
         let kept = team
             .flow()
             .expect("the pinned flow is restored with the board");
-        assert_eq!(kept.version, 5);
+        assert_eq!(kept.version, 8);
         assert_eq!(
             kept.statement, final_record,
             "the persisted record is byte for byte the one that was enabled"
