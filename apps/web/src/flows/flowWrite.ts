@@ -27,6 +27,8 @@ export function tomlString(s: string): string {
 
 /** A metric's bound: an integer when it is a whole number TOML can hold as one, else a float that reads back as the same number. */
 function tomlNumber(n: number): string {
+  // TOML's integer 0 (what String(-0) writes) reads back as +0; keep the sign with a float literal.
+  if (Object.is(n, -0)) return '-0.0';
   if (Number.isSafeInteger(n)) return String(n);
   const s = String(n);
   return /[.eE]/.test(s) ? s : n.toExponential();

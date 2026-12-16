@@ -146,7 +146,7 @@ next = "take"
     expect(tomlString('a"b\\c\n\r\t\u0001\u007f\u0080é')).toBe('"a\\"b\\\\c\\n\\r\\t\\u0001\\u007F\u0080é"');
     expect(tomlString('x\ud800y')).toBe('"x�y"');
     const base = again('format = 1\nname = "m"\n\n[[steps]]\nid = "c"\nkind = "check"\nargv = ["x"]\nmetric = { after = "a", at_most = 1 }\nnext = "b"\n\n[[steps]]\nid = "b"\nkind = "branch"\nif_true = "c"\nif_false = "c"\n');
-    for (const n of [0, -3, 0.5, 1e21, 1e20, -2.5e-7, 2 ** 53]) {
+    for (const n of [0, -3, 0.5, 1e21, 1e20, -2.5e-7, 2 ** 53, -0]) {
       const flow: Flow = { ...base, steps: base.steps.map((s) => (s.kind === 'check' ? { ...s, metric: { after: 'a', atMost: n } } : s)) };
       const read = again(writeFlow(flow));
       const check = read.steps[0];
