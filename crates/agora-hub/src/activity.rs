@@ -409,4 +409,201 @@ mod tests {
         // Once their turns passed, the idle ones are let go and a new agent fits.
         assert!(l.take(line("late", "p"), 5_000).is_some());
     }
+
+    #[test]
+    fn exact_limits_preserve_the_line_and_an_existing_cut_mark() {
+        let full = AgentActivity {
+            agent_id: "é".repeat(64),
+            node_id: "n".into(),
+            path: "é".repeat(128),
+            tool: "ü".repeat(32),
+            step: "界".repeat(120),
+            since_ms: 10,
+            ..Default::default()
+        };
+        for cut in [false, true] {
+            let input = AgentActivity {
+                cut,
+                ..full.clone()
+            };
+            assert_eq!(bounded(input.clone(), "n", 10), Some(input));
+        }
+    }
+
+    #[test]
+    fn a_single_overlong_field_marks_the_cut_and_keeps_whole_characters() {
+        // The byte limit falls inside the first or last two-byte character.
+        let tail = "a".repeat(255);
+        let head = "b".repeat(63);
+        let step = "界".repeat(120);
+        for (input, expected) in [
+            (
+                AgentActivity {
+                    path: format!("é{tail}"),
+                    ..clear("a")
+                },
+                AgentActivity {
+                    path: tail,
+                    ..clear("a")
+                },
+            ),
+            (
+                AgentActivity {
+                    tool: format!("{head}é"),
+                    ..clear("a")
+                },
+                AgentActivity {
+                    tool: head,
+                    ..clear("a")
+                },
+            ),
+            (
+                AgentActivity {
+                    step: format!("{step}!"),
+                    ..clear("a")
+                },
+                AgentActivity { step, ..clear("a") },
+            ),
+        ] {
+            assert_eq!(
+                bounded(input, "n", 0),
+                Some(AgentActivity {
+                    node_id: "n".into(),
+                    cut: true,
+                    ..expected
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn activity_and_clear_frames_round_trip_without_an_event_sequence() {
+        for input in [line("a", ""), clear("a")] {
+            let expected = AgentActivity {
+                node_id: "n".into(),
+                ..input.clone()
+            };
+            let activity = bounded(input, "n", 100).unwrap();
+            assert_eq!(activity, expected);
+            let frame = frame_of(&activity);
+            assert_eq!(frame.stream_id, STREAM_EVENTS);
+            assert_eq!(frame.kind, kinds::AGENT_ACTIVITY);
+            assert_eq!(frame.seq, None);
+            assert_eq!(
+                AgentActivity::decode(frame.payload.as_slice()).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn staggered_turns_keep_the_earliest_deadline_and_the_newest_line() {
+        let mut link = LinkLines::default();
+        for (agent, at) in [("a", 0), ("b", 100), ("c", 200)] {
+            assert!(link.take(line(agent, "first"), at).is_some());
+        }
+        // Neither the first nor the last arrival has the earliest turn.
+        for agent in ["b", "a", "c"] {
+            assert_eq!(link.take(line(agent, "next"), 300), None);
+        }
+        assert!(link.due(1_999).is_empty());
+        assert_eq!(link.take(clear("a"), 2_000), None);
+        assert_eq!(link.due(2_000), [clear("a")]);
+        assert!(link.due(2_099).is_empty());
+        assert_eq!(link.due(2_100), [line("b", "next")]);
+        assert_eq!(link.due(2_200), [line("c", "next")]);
+        assert!(!link.waits());
+    }
+
+    #[test]
+    fn equal_timestamps_and_the_last_millisecond_still_wait() {
+        for at in [0, 1_999] {
+            let mut link = LinkLines::default();
+            assert!(link.take(line("a", "first"), 0).is_some());
+            assert_eq!(link.take(clear("a"), at), None);
+            assert_eq!(link.due(2_000), [clear("a")]);
+        }
+    }
+
+    #[test]
+    fn retrying_an_older_line_does_not_replace_a_waiting_clear_or_delay_another_agent() {
+        let mut link = LinkLines::default();
+        let a = link.take(line("a", "old"), 0).unwrap();
+        link.retry(vec![a.clone()], 0);
+        let b = link.take(line("b", "late"), 100).unwrap();
+        link.retry(vec![b.clone()], 100);
+        assert_eq!(link.take(clear("a"), 200), None);
+        link.retry(vec![a], 200);
+        assert_eq!(link.due(2_000), [clear("a")]);
+        assert_eq!(link.due(2_100), [b]);
+        assert!(!link.waits());
+    }
+
+    #[test]
+    fn replacing_a_pending_retry_gives_the_new_line_its_full_retry_count() {
+        let mut link = LinkLines::default();
+        let old = link.take(line("a", "old"), 0).unwrap();
+        link.retry(vec![old], 0);
+        let new = line("a", "new");
+        assert_eq!(link.take(new.clone(), 1), None);
+        assert_eq!(link.due(RATE_MS), std::slice::from_ref(&new));
+        for turn in 1..=u64::from(MAX_RETRIES) {
+            link.retry(vec![new.clone()], turn * RATE_MS);
+            assert_eq!(link.due((turn + 1) * RATE_MS), std::slice::from_ref(&new));
+        }
+        link.retry(vec![new], (u64::from(MAX_RETRIES) + 1) * RATE_MS);
+        assert!(!link.waits());
+    }
+
+    #[test]
+    fn deadlines_saturate_without_releasing_a_later_agent_early() {
+        for retry in [false, true] {
+            let mut link = LinkLines::default();
+            let start = u64::MAX - 1_999;
+            let sent = link.take(line("a", "first"), start).unwrap();
+            if retry {
+                link.retry(vec![sent], start);
+            } else {
+                assert!(link.take(line("a", "next"), start + 1).is_none());
+            }
+            assert!(link.waits());
+            assert!(link.due(u64::MAX - 1).is_empty());
+            assert_eq!(
+                link.due(u64::MAX),
+                [line("a", if retry { "first" } else { "next" })]
+            );
+        }
+        let mut link = LinkLines::default();
+        for (agent, at) in [("a", u64::MAX - 2_001), ("b", u64::MAX - 1_999)] {
+            assert!(link.take(line(agent, "first"), at).is_some());
+            assert!(link.take(clear(agent), at + 1).is_none());
+        }
+        assert_eq!(link.due(u64::MAX - 1), [clear("a")]);
+        assert_eq!(link.due(u64::MAX), [clear("b")]);
+    }
+
+    #[test]
+    fn idle_cleanup_keeps_pending_and_still_paced_agents() {
+        let mut link = LinkLines::default();
+        for (agent, at) in [("idle", 0), ("pending", 0), ("recent", 1)] {
+            assert!(link.take(line(agent, "first"), at).is_some());
+        }
+        assert!(link.take(clear("pending"), 2).is_none());
+        link.forget_idle(2_000);
+        assert!(!link.sent_at.contains_key("idle"));
+        assert_eq!(link.sent_at.get("pending"), Some(&0));
+        assert_eq!(link.sent_at.get("recent"), Some(&1));
+        assert_eq!(link.due(2_000), [clear("pending")]);
+    }
+
+    #[test]
+    fn a_later_retry_keeps_the_first_agents_turn() {
+        let mut link = LinkLines::default();
+        for (agent, at) in [("a", 0), ("b", 100)] {
+            let sent = link.take(line(agent, "retry"), at).unwrap();
+            link.retry(vec![sent], at);
+        }
+        assert_eq!(link.due(2_000), [line("a", "retry")]);
+        assert_eq!(link.due(2_100), [line("b", "retry")]);
+    }
 }
