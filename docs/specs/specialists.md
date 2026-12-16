@@ -108,7 +108,7 @@ The relay to the machines of a shared project (step 05): the hub relays a pinned
 ends by its expiry or the owner's own stop). A node keeps the relayed enable as the flow record (`HubTeams::take_specialist_flow`): the
 signature is vouched in the specialist domain only, the version rules are the ordinary ones, a replacement ends the checks of the flow it
 replaces even when the flow text is the same and only the pins differ, and a stop names it by its flow digest. The readers of carried
-gives (`shared_flow`, `flow_given_to`) return nothing for a pinned record until steps 06 to 09.
+gives (`shared_flow`) return nothing for a pinned record; `shared_specialist_flow` reads it (steps 09a, 09b).
 
 While `hub-teams.json` holds a pinned flow, the node saves its projects under `specialist_projects`. Older nodes require
 `projects`. They refuse hub team statements for every project on that node and leave the file untouched when the key is absent.
@@ -152,3 +152,11 @@ revision. The risk is bounded: definitions and assignments are owner-signed thro
 worst have the same owner-signed pinned agent and run work under another owner-signed revision of its role; it cannot widen what the
 agent may do (identity and run, permissions and node limits stay node-checked). Having the node attest the revision once instructions are
 delivered needs a team statement field (see `docs/backlog/follow-ups.md`).
+
+The check of a pinned flow on a hub-written project (step 09b) has the same two halves as its give. The hub's runner makes the check only
+while the owner's pins hold now (`pins_hold`, the same recheck as the give: expiry, `check_pins`, each pinned run running in the hub's
+view) and the machine that runs it agreed `flow.specialists.v1`; otherwise the run waits for the owner. The node keeps the give it
+recorded under a pinned flow (`flow_given_to` reads either kind of record) and starts the check only for that holder, judging the
+statement in the domain of the flow it KEEPS (`vouch_flow`: the specialist domain for a pinned enable of this very statement, the ordinary
+one otherwise, never the wire's), and only while a holder the owner pinned still runs the pinned run (`holds_pinned_run`: a restarted
+agent holds no check). The node's own board is not part of this step: its pinned gives and checks stay paused (step 09c).

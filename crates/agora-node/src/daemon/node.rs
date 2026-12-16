@@ -694,6 +694,8 @@ impl Node {
         {
             let policy_file = cfg.data_dir.join(POLICY_FILE);
             let holder_mesh = Arc::downgrade(&mesh);
+            let vouch_mesh = Arc::downgrade(&mesh);
+            let node_id = cfg.node_id.clone();
             let (vouching, spending) = (Arc::clone(&grants), Arc::clone(&grants));
             let sup = Arc::clone(&supervisor);
             let board = Arc::clone(&chat);
@@ -705,7 +707,10 @@ impl Node {
                         super::policy::FlowPolicy::GiveAndCheck => "give_and_check",
                     }),
                     in_force: mesh.flows_in_force(),
-                    vouched: Box::new(move |s, now| vouching.flow_statement_vouched(s, now)),
+                    vouched: Box::new(move |s, now| match vouch_mesh.upgrade() {
+                        Some(m) => m.vouch_flow(&vouching, s, now),
+                        None => vouching.flow_statement_vouched(s, now),
+                    }),
                     holder: Box::new(move |agent, project, task| {
                         // The board's holder first, with the mesh's lock let go before the supervisor's is taken.
                         let held = holder_mesh
@@ -725,6 +730,12 @@ impl Node {
                                     && agora_core::same_project(&v.project, project)
                             })
                             .ok_or("checkout")?;
+                        // A holder the owner pinned runs exactly the pinned run (ADR-0185 step 09b).
+                        if !holder_mesh.upgrade().is_none_or(|m| {
+                            m.holds_pinned_run(project, &node_id, held.as_str(), v.run_id)
+                        }) {
+                            return Err("checkout");
+                        }
                         let (sandbox, git_file) =
                             match s.flow_check_confinement(&v.id, &v.project, &v.kind, &v.worktree)
                             {

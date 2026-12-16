@@ -118,6 +118,24 @@ pub(crate) struct SharedSpecialistFlow {
     pub members: Vec<KeptMember>,
 }
 
+/// ADR-0185 step 09b: the run the owner pinned for `agent` of `node` in `enable` (the slot its statement names that agent in), if any.
+pub(crate) fn pinned_run_of<'a>(
+    enable: &'a v1::SpecialistFlowEnable,
+    node: &str,
+    agent: &str,
+) -> Option<&'a [u8]> {
+    let s = enable.statement.as_ref()?;
+    enable.pins.iter().find_map(|pin| {
+        let named = s.bindings.iter().find(|b| b.slot == pin.slot)?;
+        match named.to.as_ref()? {
+            v1::flow_role_binding::To::Agent(a) if a.node_id == node && a.agent_id == agent => {
+                Some(pin.run_id.as_slice())
+            }
+            _ => None,
+        }
+    })
+}
+
 /// The most gives of one kept flow remembered.
 pub(crate) const MAX_FLOW_GIVEN: usize = 256;
 
@@ -491,7 +509,9 @@ impl HubTeams {
     /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word.
     pub(crate) fn flow_given_to(&self, project: &str, task: &str) -> Option<String> {
         let kept = self.kept(project)?;
-        let flow = hex(&flow_statement_of(&kept)?.flow_sha256);
+        // The flow kept, ordinary or pinned (ADR-0185 step 09b): the holder a check runs for is the agent this node gave the card to.
+        let (statement, _) = agora_protocol::flow::record_parts(&kept_record(&kept)?)?;
+        let flow = hex(&statement.flow_sha256);
         kept.flow_given
             .into_iter()
             .find(|g| g.task == task && g.flow == flow)
@@ -817,6 +837,51 @@ impl super::MeshServer {
         };
         let project = agora_core::fold_project_id(spelled).into_owned();
         self.hub_writes_team(&project).then_some(project)
+    }
+
+    /// ADR-0185 step 09b: `s` vouched for now by one of the owner's trusted devices, in the domain of the flow this node KEEPS for its
+    /// project, never the wire's: the specialist domain when the kept flow is a pinned enable of this very statement, the ordinary
+    /// one otherwise (so a pinned statement shown where the kept flow is ordinary fails, as it always did).
+    pub(crate) fn vouch_flow(
+        &self,
+        grants: &crate::grants::Grants,
+        s: &v1::FlowStatement,
+        now_ms: u64,
+    ) -> Result<(), Error> {
+        match self
+            .hub_pinned_enable(&s.project_id)
+            .filter(|e| e.statement.as_ref() == Some(s))
+        {
+            Some(enable) => grants.flow_specialist_vouched(&enable, now_ms),
+            None => grants.flow_statement_vouched(s, now_ms),
+        }
+    }
+
+    /// ADR-0185 step 09b: whether `agent` of `node` may hold a check of `project` while running `run`: always, unless the kept flow is a
+    /// pinned enable that pins this agent, which then must run exactly the pinned run (a restarted agent is no holder).
+    pub(crate) fn holds_pinned_run(
+        &self,
+        project: &str,
+        node: &str,
+        agent: &str,
+        run: Option<[u8; 16]>,
+    ) -> bool {
+        self.hub_pinned_enable(project)
+            .and_then(|e| pinned_run_of(&e, node, agent).map(<[u8]>::to_vec))
+            .is_none_or(|pinned| run.is_some_and(|r| r.as_slice() == pinned.as_slice()))
+    }
+
+    /// ADR-0185 step 09b: the owner's pinned enable a project whose team the hub writes keeps (`None`: an ordinary flow, none, or a
+    /// project this node's own board writes). A flow check judges its statement against it, in the specialist domain.
+    pub(crate) fn hub_pinned_enable(&self, project: &str) -> Option<v1::SpecialistFlowEnable> {
+        if !self.hub_writes_team(project) {
+            return None;
+        }
+        Some(
+            self.hub_statements()?
+                .shared_specialist_flow(project)?
+                .enable,
+        )
     }
 
     /// Whether `project` is one of this node's projects whose team the hub's shared board writes, its statements kept here (not this
@@ -1643,6 +1708,76 @@ mod tests {
             .to_vec();
         e.statement = Some(s);
         e
+    }
+
+    /// ADR-0185 step 09b: a pinned flow of a hub-written project is in force for checks: the give this node recorded names the holder
+    /// under it, its statement is vouched in the specialist domain (the domain of what this node keeps, never the wire's), and a holder
+    /// the owner pinned holds a check only while it runs the pinned run.
+    #[test]
+    fn a_pinned_flow_names_its_holder_vouches_in_its_domain_and_holds_the_pinned_run() {
+        use v1::command_request::Command as C;
+        let d = dir("mesh-pinned-check");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh = Arc::new(
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap(),
+        );
+        mesh.set_hub_statements(Arc::new(teams(&d.0)));
+        mesh.take_team_statement(&statement(3, None)).unwrap();
+        let kept = mesh.hub_statements().unwrap();
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        let grants =
+            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+                .with_owner_file(d.0.join(crate::approvals::TRUSTED_DEVICES_FILE));
+        let live = crate::grants::now_ms() + 60_000;
+        let pinned = pinned_enable(&owner, "d1", 2, b"one", live, 7, false);
+        let s = pinned.statement.clone().unwrap();
+        mesh.take_shared_flow(&v1::CommandRequest {
+            command: Some(C::SpecialistFlowEnable(pinned.clone())),
+            ..Default::default()
+        })
+        .unwrap();
+        // In force for the checks, with the statement the owner signed.
+        let in_force = mesh.flows_in_force();
+        let (version, statement) = in_force("p").expect("a pinned flow is in force");
+        assert_eq!((version, &statement), (s.team_version, &s));
+        // The give this node recorded names the holder, for the flow kept now only.
+        assert_eq!(kept.flow_given_to("p", "t-1"), None);
+        assert!(kept
+            .record_flow_give("p", &s.flow_sha256, "t-1", "dev")
+            .unwrap());
+        assert_eq!(kept.flow_given_to("p", "t-1").as_deref(), Some("dev"));
+        assert_eq!(kept.flow_given_to("p", "t-2"), None);
+        // Vouched in the specialist domain, the kept one's; a statement that is not the kept one's goes by the ordinary domain, which
+        // its specialist signature does not satisfy.
+        let now = crate::grants::now_ms();
+        mesh.vouch_flow(&grants, &s, now).unwrap();
+        let mut other = s.clone();
+        other.nonce = "ffffffffffffffffffffffffffffffff".into();
+        assert!(mesh.vouch_flow(&grants, &other, now).is_err());
+        assert!(
+            grants.flow_statement_vouched(&s, now).is_err(),
+            "the ordinary domain does not vouch for it"
+        );
+        // The pinned agent holds a check only while it runs the pinned run; others and other machines are as for any flow.
+        let run = |r: u8| Some([r; 16]);
+        assert!(mesh.holds_pinned_run("p", "n2", "dev", run(7)));
+        assert!(
+            !mesh.holds_pinned_run("p", "n2", "dev", run(8)),
+            "restarted"
+        );
+        assert!(
+            !mesh.holds_pinned_run("p", "n2", "dev", None),
+            "not running"
+        );
+        assert!(mesh.holds_pinned_run("p", "n2", "other", run(8)));
+        assert!(mesh.holds_pinned_run("p", "n3", "dev", run(8)));
+        // Stopped: no holder, nothing in force, no pinned run to hold.
+        assert!(kept.drop_flow("p", &s.flow_sha256).unwrap());
+        assert_eq!(kept.flow_given_to("p", "t-1"), None);
+        assert!(in_force("p").is_none());
+        assert!(mesh.holds_pinned_run("p", "n2", "dev", run(8)));
     }
 
     /// ADR-0185 step 05: a relayed pinned enable is kept whole, as the record the hub's board keeps, behind the same version rules as an

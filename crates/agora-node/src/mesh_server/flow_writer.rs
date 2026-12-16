@@ -143,8 +143,13 @@ impl MeshServer {
         Box::new(move |project: &str| {
             let me = me.upgrade()?;
             if me.hub_writes_team(project) {
-                let kept = me.hub_statements()?.shared_flow(project)?;
-                return Some((kept.statement.team_version, kept.statement));
+                let teams = me.hub_statements()?;
+                // ADR-0185 step 09b: a pinned flow of a hub-written project is in force too (its check vouches in the specialist domain).
+                let statement = match teams.shared_flow(project) {
+                    Some(kept) => kept.statement,
+                    None => teams.shared_specialist_flow(project)?.statement,
+                };
+                return Some((statement.team_version, statement));
             }
             if me.is_shared(project) {
                 return None;

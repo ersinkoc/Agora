@@ -752,6 +752,157 @@ mod tests {
         );
     }
 
+    /// ADR-0185 step 09b: the check of a pinned flow's task runs for the agent this node gave it to, the statement vouched in the
+    /// specialist domain (the one of what this node keeps), and only while that agent runs the pinned run; a restarted agent holds no
+    /// check, and a statement other than the one kept is refused as for any flow.
+    #[test]
+    fn a_pinned_flows_check_runs_only_for_the_pinned_agent_still_running_the_pinned_run() {
+        let n = node("pinned-check");
+        let argv = if cfg!(windows) {
+            r#"["cmd", "/C", "exit 0"]"#
+        } else {
+            r#"["sh", "-c", "exit 0"]"#
+        };
+        let bytes = format!(
+            "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"tests\"\n\n\
+             [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = {argv}\ntimeout_s = 60\nnext = \"passed\"\n\n\
+             [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
+        )
+        .into_bytes();
+        assert!(agora_core::flow::parse(&bytes).is_ok());
+        // The owner's pinned enable: the developer slot is the agent `b` (first run 7), pinned to run 4, signed in the specialist domain.
+        let mut s = with_flow(&n.owner, flow(&n.owner, P, "b", NOW + HOUR, false), bytes);
+        s.bindings = vec![v1::FlowRoleBinding {
+            slot: "developer".into(),
+            to: Some(To::Agent(identity("n", "b", 7))),
+        }];
+        let mut enable = v1::SpecialistFlowEnable {
+            statement: Some(s.clone()),
+            pins: vec![v1::SpecialistFlowBinding {
+                slot: "developer".into(),
+                role: Some(v1::SpecialistRevision { id: 1, revision: 1 }),
+                run_id: vec![4; 16],
+            }],
+            expected_team_version: 2,
+        };
+        s.signature = n
+            .owner
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::flow::specialist_message(&enable, s.issued_at_ms).unwrap(),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        enable.statement = Some(s.clone());
+        let checkout = n.dir.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        // The run `b` runs now, as the supervisor would say it.
+        let running = Arc::new(std::sync::atomic::AtomicU8::new(4));
+        let (mesh, grants, vouch_mesh, vouch_grants, now_running) = (
+            Arc::downgrade(&n.mesh),
+            Arc::clone(&n.grants),
+            Arc::downgrade(&n.mesh),
+            Arc::clone(&n.grants),
+            Arc::clone(&running),
+        );
+        n.mesh
+            .set_flow_checks(Arc::new(crate::flow_checks::FlowChecks::new(
+                crate::flow_checks::Sources {
+                    policy: Box::new(|| "give_and_check"),
+                    in_force: n.mesh.flows_in_force(),
+                    vouched: Box::new(move |s, now| match vouch_mesh.upgrade() {
+                        Some(m) => m.vouch_flow(&vouch_grants, s, now),
+                        None => grants.flow_statement_vouched(s, now),
+                    }),
+                    holder: Box::new(move |agent, project, task| {
+                        let m = mesh.upgrade().ok_or("checkout")?;
+                        let held = m.flow_task_holder(project, task).ok_or("checkout")?;
+                        let run = [now_running.load(std::sync::atomic::Ordering::SeqCst); 16];
+                        if held.as_str() != agent
+                            || !m.holds_pinned_run(project, "n", agent, Some(run))
+                        {
+                            return Err("checkout");
+                        }
+                        Ok(crate::flow_checks::Holder {
+                            checkout: checkout.clone(),
+                            sandbox: None,
+                            git_file: None,
+                        })
+                    }),
+                    spend: Box::new(|_, _| Ok(())),
+                    redact: Box::new(|t| t.to_string()),
+                    path: std::env::var_os("PATH"),
+                    home: std::env::var_os("HOME"),
+                },
+                crate::grants::now_ms,
+            )));
+        let run = |statement: &v1::FlowStatement, id: u8| {
+            let req = v1::CommandRequest {
+                command: Some(Cmd::FlowCheckRun(v1::FlowCheckRun {
+                    project_id: P.into(),
+                    flow_sha256: statement.flow_sha256.clone(),
+                    step_id: "tests".into(),
+                    task_id: "t-1".into(),
+                    agent_id: "b".into(),
+                    run_id: vec![id; 16],
+                    statement: Some(statement.clone()),
+                })),
+                ..Default::default()
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            n.mesh
+                .take_shared_flow_check(&req, Box::new(move |r| tx.send(r).unwrap()))
+                .map(|()| rx)
+        };
+        let refused = |r: Result<std::sync::mpsc::Receiver<_>, Error>| {
+            let e = r.expect_err("refused");
+            let reason = match e.params.get("reason").or_else(|| e.params.get("field")) {
+                Some(agora_protocol::ParamValue::Str(s)) => s.clone(),
+                _ => String::new(),
+            };
+            (e.code.as_str().to_string(), reason)
+        };
+        n.mesh.take_team_statement(&team(P, "b")).unwrap();
+        let teams = n.mesh.hub_statements().unwrap();
+        teams.take_specialist_flow(&enable, NOW).unwrap();
+        assert!(teams
+            .record_flow_give(P, &s.flow_sha256, "t-1", "b")
+            .unwrap());
+        // The agent was restarted since the pin: no holder.
+        running.store(9, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            refused(run(&s, 1)),
+            pair("flow.check_refused", "checkout"),
+            "a restarted agent"
+        );
+        running.store(4, std::sync::atomic::Ordering::SeqCst);
+        let other = with_flow(
+            &n.owner,
+            s.clone(),
+            b"format = 1\nname = \"other\"\n".to_vec(),
+        );
+        assert_eq!(
+            refused(run(&other, 1)),
+            pair("flow.stale_version", ""),
+            "only with the statement this node keeps"
+        );
+        let answer = run(&s, 2)
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (answer.run_id, answer.outcome, answer.exit_status),
+            (vec![2; 16], true, 0),
+            "the pinned run, vouched in the specialist domain"
+        );
+        teams.drop_flow(P, &s.flow_sha256).unwrap();
+        assert_eq!(refused(run(&s, 3)), pair("flow.not_enabled", ""), "stopped");
+    }
+
     /// ADR-0169 Amendment A decision 2: on a machine whose `signed_commands` gates typing, a flow's give also needs a live person grant
     /// covering its target, as any routed dispatch does; the owner's flow does not stand in for it.
     #[test]

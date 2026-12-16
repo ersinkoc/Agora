@@ -909,13 +909,6 @@ impl Hub {
         };
         let mut out = None;
         let done = match done {
-            // ADR-0185 step 06: a pinned flow's check waits for the owner (the node-side check is step 09).
-            crate::board::teams::Stepped::Check(_) if pinned.is_some() => {
-                match self.pause_pinned(project, name, &before, "a check") {
-                    Some(done) => done,
-                    None => return false,
-                }
-            }
             // ADR-0185 step 08: a pinned give is made only to the agent the owner pinned, holding the pinned specialist revision and
             // running the pinned run now; any other state of the pins pauses the run for the owner, who confirms by enabling the flow
             // again with fresh pins. A slot the owner did not pin is given as for an ordinary flow.
@@ -937,13 +930,26 @@ impl Hub {
                 self.flow_give(&g, project, &statement, &kept, &before, *give, now_ms);
                 return false;
             }
+            // ADR-0185 step 09b: a pinned flow's check is made under the same pins as its give: they must hold now, and the machine
+            // that runs it must have agreed `flow.specialists.v1`; otherwise the run waits for the owner.
             crate::board::teams::Stepped::Check(check) => {
-                match self.flow_check(project, name, &flow, &before, *check) {
-                    Some((done, routed)) => {
-                        out = routed;
-                        done
+                let refused = pinned.as_ref().and_then(|enable| {
+                    self.pinned_check(&g, project, &statement, enable, &check, now_ms)
+                        .err()
+                });
+                if let Some(why) = refused {
+                    match self.pause_pinned(project, name, &before, why) {
+                        Some(done) => done,
+                        None => return false,
                     }
-                    None => return false,
+                } else {
+                    match self.flow_check(project, name, &flow, &before, *check) {
+                        Some((done, routed)) => {
+                            out = routed;
+                            done
+                        }
+                        None => return false,
+                    }
                 }
             }
         };
@@ -1362,22 +1368,19 @@ impl Hub {
         Some(self.flow_set(project, before, paused, Vec::new()))
     }
 
-    /// ADR-0185 step 08, in this order, under the hub's lock, the first failure winning: the pins of the signed enable against the team
-    /// as it is now (the record in force is exactly this enable, each pinned member holds exactly that specialist revision for that
-    /// run: `check_pins`), each pinned run running now in the hub's view (its run id, not only its first run), and the pinned agent's
-    /// machine agreed on `flow.specialists.v1`; then the give's candidates for a pinned slot are that agent alone (never another member
-    /// by role). `Err` names what stopped it, for the log.
-    fn pinned_give(
+    /// ADR-0185 steps 08 and 09b: whether the owner's pins still hold, for a give and a check alike: the statement has not expired, the
+    /// record in force is exactly this enable and every pinned member holds exactly that specialist revision for that run now
+    /// (`check_pins`), and each pinned run runs in the hub's view (first run and run id).
+    fn pins_hold(
         &self,
         g: &Inner,
         project: &str,
         statement: &v1::FlowStatement,
         enable: &v1::SpecialistFlowEnable,
-        give: &mut agora_mesh::flow_drive::Give,
         now_ms: u64,
     ) -> Result<(), &'static str> {
         if statement.expires_at_ms <= now_ms {
-            return Err("an expired give");
+            return Err("an expired step");
         }
         let team = self.boards.team(project);
         let live = |id: &AgentIdentity, run: RunId| {
@@ -1397,7 +1400,49 @@ impl Hub {
                 })
         };
         agora_mesh::specialists::check_pins(&team, enable, live)
-            .map_err(|_| "a give with stale pins")?;
+            .map_err(|_| "a step with stale pins")
+    }
+
+    /// ADR-0185 step 09b: the check of a pinned flow: the pins hold ([`Self::pins_hold`]) and the machine that runs it agreed
+    /// `flow.specialists.v1`. `Err` names what stopped it, for the log.
+    fn pinned_check(
+        &self,
+        g: &Inner,
+        project: &str,
+        statement: &v1::FlowStatement,
+        enable: &v1::SpecialistFlowEnable,
+        check: &agora_mesh::flow_drive::Check,
+        now_ms: u64,
+    ) -> Result<(), &'static str> {
+        self.pins_hold(g, project, statement, enable, now_ms)?;
+        let node = crate::projection::split_key(&check.request.agent_id)
+            .map(|(node, _)| node.to_string())
+            .filter(|n| !n.is_empty())
+            .ok_or("a check with no machine")?;
+        if !self
+            .router
+            .has_capability(&node, agora_protocol::handshake::FLOW_SPECIALISTS_V1)
+        {
+            return Err("a check on a machine without flow.specialists.v1");
+        }
+        Ok(())
+    }
+
+    /// ADR-0185 step 08, in this order, under the hub's lock, the first failure winning: the pins of the signed enable against the team
+    /// as it is now (the record in force is exactly this enable, each pinned member holds exactly that specialist revision for that
+    /// run: `check_pins`), each pinned run running now in the hub's view (its run id, not only its first run), and the pinned agent's
+    /// machine agreed on `flow.specialists.v1`; then the give's candidates for a pinned slot are that agent alone (never another member
+    /// by role). `Err` names what stopped it, for the log.
+    fn pinned_give(
+        &self,
+        g: &Inner,
+        project: &str,
+        statement: &v1::FlowStatement,
+        enable: &v1::SpecialistFlowEnable,
+        give: &mut agora_mesh::flow_drive::Give,
+        now_ms: u64,
+    ) -> Result<(), &'static str> {
+        self.pins_hold(g, project, statement, enable, now_ms)?;
         let Some(pin) = enable.pins.iter().find(|p| p.slot == give.slot) else {
             return Ok(());
         };

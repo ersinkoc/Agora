@@ -2180,6 +2180,13 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A step of the pinned-give test that changes the world; it may replace the machine's link (and so its receiver).
+    type Later<'a> =
+        &'a dyn Fn(
+            &Hub,
+            &mut NodeSession<&SqliteStore>,
+        ) -> Option<tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>>;
+
     /// ADR-0185 step 08: a pinned flow's give is made only to the agent the owner pinned, while it holds the pinned specialist revision
     /// and runs the pinned run, on a machine that agreed `flow.specialists.v1`. Any other state of the pins pauses the run, sends
     /// nothing, and never gives the card to another member of the same role.
@@ -2202,8 +2209,11 @@ mod hub_tests {
         let flow = b"format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
-            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n\n\
+            [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 30\nnext = \"passed\"\n\n\
+            [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
             .to_vec();
+        assert!(agora_core::flow::parse(&flow).is_ok());
         let dev = v::TeamAgentIdentity {
             node_id: "n2".into(),
             agent_id: "dev".into(),
@@ -2248,13 +2258,14 @@ mod hub_tests {
         // machine was sent and the run's pause.
         let case = |tag: &str,
                     caps: Vec<String>,
-                    after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>)| {
+                    after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>),
+                    later: Later| {
             let dir =
                 std::env::temp_dir().join(format!("hub-pin-give-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
-            let (_link, mut rx) = hub.router().register_with_capabilities("n2", caps);
+            let (link, mut rx) = hub.router().register_with_capabilities("n2", caps);
             let mut n2 = None;
             for node in ["n1", "n2"] {
                 let mut session = open_session(&hub, &support, node);
@@ -2385,9 +2396,51 @@ mod hub_tests {
                 .boards
                 .flow("p")
                 .and_then(|(_, f)| f.run.run.and_then(|r| r.paused));
+            // The card was given: the agent claims it by the give's reference, the machine says so, the agent reports it, the world
+            // changes (`later`), and the flow's check then goes out or the run waits for the owner.
+            let mut checks = 0;
+            let mut paused_at_check = None;
+            if let (1, None) = (given.len(), paused) {
+                let d = &given[0];
+                let before = hub.boards.flow("p").unwrap().1.run;
+                let mut c = call("dev", "task_claim", r#"{"task_id":"t-1"}"#);
+                c.dispatch_ref.clone_from(&d.dispatch_ref);
+                c.from_run_id = vec![4; 16];
+                let _ = hub.board_call("n2", &c, now);
+                hub.flow_give_answered(
+                    "p",
+                    &d.dispatch_ref,
+                    &before,
+                    crate::hub::flows::GiveAnswer::Done,
+                    now,
+                );
+                let _ = hub.drive_shared_flows(now + 1_000);
+                let mut report = call(
+                    "dev",
+                    "task_complete",
+                    r#"{"task_id":"t-1","summary":"done"}"#,
+                );
+                report.from_run_id = vec![4; 16];
+                let _ = hub.board_call("n2", &report, now + 1_500);
+                let replaced = later(&hub, &mut n2);
+                let _ = hub.drive_shared_flows(now + 2_000);
+                let mut rx = replaced.unwrap_or(rx);
+                while let Ok(sent) = rx.try_recv() {
+                    if let crate::router::ToNode::Command { request, .. } = sent {
+                        if matches!(request.command, Some(Cmd::FlowCheckRun(_))) {
+                            checks += 1;
+                        }
+                    }
+                }
+                paused_at_check = hub
+                    .boards
+                    .flow("p")
+                    .and_then(|(_, f)| f.run.run.and_then(|r| r.paused));
+            }
+            drop(link);
             drop(hub);
             let _ = std::fs::remove_dir_all(dir);
-            (given, paused)
+            (given, paused, checks, paused_at_check)
         };
         let restart =
             |hub: &Hub, session: &mut NodeSession<&SqliteStore>, seq, first: u8, run: u8| {
@@ -2399,7 +2452,13 @@ mod hub_tests {
                 hub.ingest(session, &again.encode_to_vec()).unwrap();
             };
         // The pins hold: the card goes to `dev` alone, once, as the flow's give.
-        let (given, paused) = case("good", both(), &|_, _| {});
+        let (given, paused, checks, paused_at_check) =
+            case("good", both(), &|_, _| {}, &|_, _| None);
+        assert_eq!(
+            (checks, paused_at_check),
+            (1, None),
+            "the pinned flow's check goes out once, as an ordinary one"
+        );
         assert_eq!(
             given
                 .iter()
@@ -2413,7 +2472,7 @@ mod hub_tests {
         let refused = |what: &str,
                        caps: Vec<String>,
                        after: &dyn Fn(&Hub, &mut NodeSession<&SqliteStore>)| {
-            let (given, paused) = case(what, caps, after);
+            let (given, paused, ..) = case(what, caps, after, &|_, _| None);
             assert!(given.is_empty(), "{what}: given to {given:?}");
             assert_eq!(paused, Some(agora_core::flow_run::Pause::Refused), "{what}");
         };
@@ -2457,6 +2516,54 @@ mod hub_tests {
                 agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
             ],
             &|_, _| {},
+        );
+        // The check: the pins must hold again when it goes out, and its machine must still agree on the word. Each waits for the owner
+        // with nothing sent; the card stays with the agent who reported it.
+        let held_up = |what: &str, later: Later| {
+            let (given, paused, checks, paused_at_check) = case(what, both(), &|_, _| {}, later);
+            assert_eq!((given.len(), paused), (1, None), "{what}: the give");
+            assert_eq!(checks, 0, "{what}: a check was sent");
+            assert_eq!(
+                paused_at_check,
+                Some(agora_core::flow_run::Pause::Refused),
+                "{what}"
+            );
+        };
+        held_up("agent restarted before the check", &|hub, session| {
+            restart(hub, session, 6, 3, 9);
+            None
+        });
+        held_up("assignment cleared before the check", &|hub, _| {
+            let version = hub.boards.team("p").version();
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply_specialist(
+                        version,
+                        Change::Clear(
+                            identity("dev", 3),
+                            Assignment {
+                                role: Revision { id: 4, revision: 4 },
+                                run: agora_core::RunId::new([4; 16]),
+                            },
+                        ),
+                    )
+                })
+                .unwrap();
+            None
+        });
+        held_up(
+            "machine lost the specialist word before the check",
+            &|hub, _| {
+                let (_link, rx) = hub.router().register_with_capabilities(
+                    "n2",
+                    vec![
+                        "task.dispatch".to_string(),
+                        agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                    ],
+                );
+                std::mem::forget(_link);
+                Some(rx)
+            },
         );
     }
 
