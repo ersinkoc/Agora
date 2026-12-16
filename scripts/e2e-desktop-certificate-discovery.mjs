@@ -50,6 +50,43 @@ async function openForm(theme, locale, saved) {
   return { context, page };
 }
 
+async function assertFingerprintLayout(page, width) {
+  const layout = await page.locator('#print-value').evaluate((print) => {
+    const text = document.createTreeWalker(print, NodeFilter.SHOW_TEXT);
+    const first = text.nextNode();
+    let last = first;
+    const positions = [];
+    for (let node = first; node; node = text.nextNode()) {
+      last = node;
+      for (let offset = 0; offset < node.length; offset++) {
+        const char = document.createRange();
+        char.setStart(node, offset);
+        char.setEnd(node, offset + 1);
+        const rect = char.getBoundingClientRect();
+        positions.push({ top: rect.top, right: rect.right });
+      }
+    }
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(last, last.length);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const selected = selection.toString();
+    selection.removeAllRanges();
+    return { selected, positions };
+  });
+  assert.equal(layout.selected, certificate.fingerprint);
+  const rows = new Map();
+  for (let offset = 0; offset < layout.positions.length; offset += 3) {
+    const byte = layout.positions.slice(offset, offset + 3);
+    assert.ok(byte.every((char) => char.top === byte[0].top && char.right <= width),
+      `fingerprint byte ${offset / 3 + 1} must stay together at ${width}px`);
+    rows.set(byte[0].top, (rows.get(byte[0].top) ?? 0) + 1);
+  }
+  assert.deepEqual([...rows.values()], [8, 8, 8, 8], `fingerprint rows at ${width}px`);
+}
+
 try {
   for (const [theme, locale] of [['light', 'en'], ['dark', 'tr']]) {
     const { context, page } = await openForm(theme, locale);
@@ -71,7 +108,14 @@ try {
     assert.equal(await page.locator('#go').isEnabled(), false);
     await page.locator('#form').dispatchEvent('submit');
     assert.equal(await page.evaluate(() => window.calls.filter((call) => call.method === 'connect').length), 0);
-    if (shots) await page.screenshot({ path: join(shots, `desktop-fetch-certificate-${theme}.png`) });
+    for (const width of [640, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await assertFingerprintLayout(page, width);
+      if (shots) {
+        const suffix = width === 640 ? '' : `-${width}`;
+        await page.screenshot({ path: join(shots, `desktop-fetch-certificate-${theme}${suffix}.png`) });
+      }
+    }
 
     await page.locator('#fingerprint-confirmed').check();
     await page.locator('#ca').fill(`${certificate.ca_pem}\n`);

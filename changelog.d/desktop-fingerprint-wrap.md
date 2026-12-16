@@ -1,0 +1,1 @@
+- The desktop connection form keeps every fingerprint byte together when it wraps, including in narrow windows.

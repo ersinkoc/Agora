@@ -83,7 +83,12 @@ function updateControls() {
 
 function displayFingerprint(fingerprint, pem) {
   shownPem = fingerprint ? pem : undefined;
-  $('print').textContent = fingerprint || '';
+  const bytes = fingerprint?.match(/[^:]+:?/g) ?? [];
+  $('print-value').replaceChildren(...bytes.map((byte) => {
+    const span = document.createElement('span');
+    span.textContent = byte;
+    return span;
+  }));
   $('print').hidden = !fingerprint;
   $('confirm').textContent = fetched ? t.compareFetched : t.confirm;
   $('confirm').hidden = !fingerprint;
