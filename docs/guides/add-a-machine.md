@@ -116,6 +116,22 @@ in **My machines**, or select it as the **Machine** in **Start an agent**.
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach your Agora: `agora status` then says the local service is not connected, and why.
 
+## Check the connection from a terminal
+
+On the hub machine, run `agora pair close` when you have finished adding machines. Check with `agora pair status`.
+Then run `agora hub machines` to find the new machine's ID and last contact. Use that ID in
+`agora hub folders --machine ID` to see which folders the hub knows about there. To see the devices
+used to access the hub, run `agora hub devices`.
+
+On the joined machine, `agora panel` opens the hub window through the local service. Leave that terminal open
+while you use the window and press Ctrl+C when finished.
+
+### If you already use SSH
+
+On the hub machine, use `agora hub ssh add NAME DESTINATION` with a name for the machine and the destination
+you use with SSH. Follow the setup commands it prints. Keep `agora node stdio` for programs that speak the
+local control protocol over standard input and output. It gives the caller local control, so keep it private.
+
 ## Check an agent's installed version
 
 As the owner, open **Machines**, choose an **Online** machine and scroll to **Agent updates**.
@@ -161,6 +177,9 @@ The machine checks your device's signature before deleting its copy after you wi
 or refuses it for another reason, the machine keeps the copy and `agora status` and `agora doctor` explain why. Use
 `agora hub standby disable` to stop keeping a copy and see where the last copy lives. `agora hub standby disable --delete-copy`
 asks you before deleting it.
+
+If you manage the standby process yourself, `agora hub standby run` runs it in the foreground.
+Skip this command when the standby service is already running.
 
 ### If you lose the machine running your Agora
 

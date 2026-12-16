@@ -275,6 +275,10 @@ transaction once the installed release is newer than the pending version.
   `agora-standby` on a machine that keeps a standby copy. The agents keep running and the restarted local service reconnects to them.
   If you use `agora down` and `agora` with the login service installed, Agora runs outside that service until the next login.
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
+- Run `agora service status` to check whether Agora starts at login and whether the service is running.
+  To switch to starting it yourself, run `agora service remove`. This stops the service and removes its login entry.
+  Run `agora` to open the window again.
+- On the hub machine, `agora password status` tells you whether a screen password is set.
 - **New releases.** Every 6 hours your Agora reads the newest stable release's signed list of files from GitHub and checks its signature
   (it downloads no program on its own). GitHub sees your Agora's address when it does. To turn this off, put the line
   `hub.releases.check = off` in `hub-policy.toml` in the hub folder. The default path is
