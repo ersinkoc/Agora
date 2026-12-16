@@ -66,7 +66,10 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
 On a board with project specialists, the owner can pick a running agent by its specialty badge and inspect the brief under
 the selected agent. Where the writer offers specialist flows (ADR-0185), the badge selects the exact role and the agent's
 current run. The confirmation shows the role and its instructions. A changed assignment or restarted agent calls for a new
-choice and confirmation, with **Set up again…** on the board. The ordinary agent list selects just the agent.
+choice and confirmation, with **Set up again…** on the board. The board names the affected part and, when the same agent is still on the team, shows
+whether the agent is unavailable, the session changed, the role was revised or the assignment no longer matches.
+This describes the current team. A task's pause event does not record its cause.
+The ordinary agent list selects just the agent.
 Without specialist flow support the badge only labels a named agent. Its binding uses the agent's identity and first run.
 A replacement under the same name requires a new selection. If the team version changes while confirmation is open,
 the owner must review the new team before signing. The window loads the editor when the owner opens setup.

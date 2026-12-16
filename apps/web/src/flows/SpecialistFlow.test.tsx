@@ -58,6 +58,8 @@ it('blocks a stale revision until selected again, including after reopening the 
   await mount(<><SpecialistNotice source={source} flow={stale} />
     <SetupFlowDialog source={source} flowKey="p" current={stale} onClose={() => {}} /></>);
   expect(button('[role=status]').textContent).toContain('Choose again');
+  expect(button('[role=status]').textContent).toContain('Design');
+  expect(button('[role=status]').textContent).toContain('Taylor');
   expect(button('[data-flow-start]').disabled).toBe(true);
   act(() => button('[data-flow-part="developer"] [aria-pressed]').click());
   expect(button('[data-flow-start]').disabled).toBe(false);
@@ -85,4 +87,41 @@ it('rejects a changed run between review and confirmation', async () => {
   await act(async () => button('[data-flow-sign-go]').click());
   expect(enable).not.toHaveBeenCalled();
   expect(button('[data-flow-sign-go]')).toBeNull();
+});
+
+it.each([
+  [{ ...agent, run: '07'.repeat(16) }, 'different session'],
+  [{ ...agent, running: false }, 'unavailable'],
+  [{ ...agent, firstRun: '08'.repeat(16) }, 'assignment is unavailable'],
+] as const)('explains the affected part without borrowing a replacement’s name (%s)', async (member, reason) => {
+  const local = { ...team, agents: [{ ...member, name: 'Sam' }] };
+  await mount(<SpecialistNotice source={{ ...source, team: () => local }} flow={current} />);
+  const notice = button('[role=status]').textContent!;
+  expect(notice).toContain('Developer');
+  expect(notice).toContain(reason);
+  expect(notice.includes('Sam')).toBe(member.firstRun === agent.firstRun);
+  expect(notice).not.toContain('Check spacing.');
+});
+
+it('does not warn about a matching specialist', async () => {
+  await mount(<SpecialistNotice source={source} flow={current} />);
+  expect(button('[role=status]')).toBeNull();
+});
+
+it('does not present a different specialty as a revision of the one the owner chose', async () => {
+  const other = { ...current, specialists: { ...current.specialists, pins: [{ ...pin, id: '1' }] } };
+  await mount(<SpecialistNotice source={source} flow={other} />);
+  const notice = button('[role=status]').textContent!;
+  expect(notice).toContain('Taylor');
+  expect(notice).toContain('confirmed assignment');
+  expect(notice).not.toContain('Design');
+});
+
+it('keeps internal identifiers out of the notice when the agent tile is missing', async () => {
+  const local = { ...team, agents: [{ ...agent, running: false, name: agent.agent, machine: agent.node }] };
+  await mount(<SpecialistNotice source={{ ...source, team: () => local }} flow={current} />);
+  const notice = button('[role=status]').textContent!;
+  expect(notice).toContain('Developer');
+  expect(notice).not.toContain(agent.agent);
+  expect(notice).not.toContain(agent.node);
 });
