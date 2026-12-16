@@ -45,6 +45,23 @@ keeps its own settings: one that asks before acting still asks you.
 
 An agent can also take a task by itself (`task_claim`): the card moves to **Doing** the same way.
 
+### Check plan limits before assigning a card
+
+As the owner on the hub machine, replace PROJECT_ID and TASK_ID with the project's ID and the card's ID.
+
+1. Run `agora quota project PROJECT_ID` to see whether agents in this project can see plan limits and
+   which routes they may use.
+2. Run `agora quota show --project PROJECT_ID` to compare the available readings. A missing reading
+   leaves the remaining allowance unknown.
+3. Run `agora task advice TASK_ID --project PROJECT_ID` to see ranked choices and reasons for exclusions.
+   For a machine's own board, add `--board MACHINE`. The command leaves the card where it is.
+
+If two machines use the same plan, check their groups with `agora quota show`. To group their default
+sign-ins, run `agora quota group set MACHINE KIND GROUP` once for each machine with the same group name.
+For example, use `agora quota group set laptop claude-code team-max` for the laptop. For a separate account,
+add `--account ID`. To undo one assignment, use `agora quota group clear MACHINE KIND` with the same
+account option if used. Group changes require the owner's signature.
+
 ## 4. Follow and finish
 
 When the agent is done, it reports (`task_complete`). On a board with **Review**, the report waits there for you; otherwise the card
@@ -67,6 +84,12 @@ rather than with the hub's command.
 
 More (dependencies and subtasks, idle agents taking marked tasks, handoffs between agents, held files, the terminal client's keys) is
 in [the board manual](../manual/board.md).
+
+### Tell the parent agent when a helper's work is accepted
+
+On a shared board with Review enabled, the hub operator can run
+`agora hub task-review notify-parent PROJECT_ID`. When a reviewer accepts a helper's report, the hub can
+notify the agent that started the helper on another machine. This requires a verified link between the two runs.
 
 ## If something goes wrong
 
