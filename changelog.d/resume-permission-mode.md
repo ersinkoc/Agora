@@ -1,1 +1,0 @@
-- Agents that ran without asking come back that way after a restart when this machine allows it. The window explains when a saved mode cannot be restored.

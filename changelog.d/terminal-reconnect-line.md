@@ -1,1 +1,0 @@
-- After a terminal reconnects, a line in its history marks where output may be missing. Full-screen tools show a brief notice instead.

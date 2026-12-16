@@ -6,6 +6,25 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.80
+
+- Your Agora's store is still at version 29, as in 0.3.79 and 0.3.78: going back to 0.3.79 or 0.3.78 needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- Linux machines with the root updater: the one-time setup can be done now (`agora update` on the machine, then the steps in the install guide).
+- The install scripts now add the desktop app; `agora update` still leaves it as it was: update it from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The install scripts now install the desktop app by default where the release has one (Linux x86_64 AppImage, Apple-silicon macOS,
+  Windows). It is checked as before and never installed as root, and a Linux machine with no graphical session leaves it out with one
+  line. `--no-desktop` / `-NoDesktop` installs the program alone (ADR-0048 Amendment H).
+- The desktop app can fetch your Agora's certificate from its address, a name or an IP address, and shows its fingerprint for you to
+  compare before it connects.
+- **Board** columns now stay at least 280 px wide and scroll sideways when the window is too narrow; a narrow board still shows one
+  column at a time.
+- Agents that ran without asking come back that way after a restart when this machine allows it. The window explains when a saved mode cannot be restored.
+- The desktop connection form keeps every fingerprint byte together when it wraps, including in narrow windows.
+- After a terminal reconnects, a line in its history marks where output may be missing. Full-screen tools show a brief notice instead.
+- The Changes panel keeps the folder name in view when several agents share a folder.
+- Terminals no longer show a second scrollbar along their right edge; scrolling back through earlier output works as before.
+- `agora hub ca` prints your Agora's certificate so you can copy it to the computer that runs the desktop app (`agora hub ca path` says where the file is), and the guides now say this up front.
+
 ## 0.3.79
 
 - The hub's store is still at version 29, as in 0.3.78: going back to 0.3.78 needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).

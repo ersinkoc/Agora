@@ -1,1 +1,0 @@
-- Terminals no longer show a second scrollbar along their right edge; scrolling back through earlier output works as before.
