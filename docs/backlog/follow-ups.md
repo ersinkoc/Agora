@@ -114,11 +114,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Event` arm, e.g. `TeamGiveRefused { project_id, task_id, node_id, agent_id, code }` after `AgentStartRefused` (events.proto field
   65), written by the hub when a carried give's answer is an error and sent only to the project owner's windows, so the window offers
   the typing grant for that machine and agent. Record the approved design and schema in ADR-0155 before the build (t-6705).
-- **Measure antigravity-acp's MCP chain once a signed-in agy is available** (ADR-0158 step 2, t-2797). Adapter and ACP agents are
-  rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux, macOS: t-5277) and
-  opencode-acp (macOS) were measured; `agy acp` answers `session/new` with "Authentication required" without a login, so its chain is
-  not. Left: antigravity-acp from `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and on Windows any ACP
-  kind (none measured there), opencode-acp on Linux.
+- **Measure remaining ACP MCP chains** (ADR-0158 step 2, t-2797). Adapter and ACP agents are
+  rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux, macOS: t-5277),
+  opencode-acp (macOS), and antigravity-acp on Linux (2026-12-16, signed-in `agy 1.5.24`: `agy acp` spawns `mcpServers` as direct
+  children at `session/new`, depth 2 under `agora acp-bridge`, and exits them cleanly on terminate) were measured. Left:
+  antigravity-acp on macOS and Windows, any ACP kind on Windows (none measured there), and opencode-acp on Linux.
 
 - **`AGORA-VOTE1` and `AGORA-VOTE1A` overlap** (ADR-0086 Amendment E, t-3558 S6a; agent-224, 2026-12-11). A request is the prefix
   `AGORA-VOTE1` and then a random nonce, so one whose nonce began with `A` read as an answer (`AGORA-VOTE1A`) and every voter left it

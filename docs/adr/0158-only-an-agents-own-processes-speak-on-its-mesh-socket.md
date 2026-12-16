@@ -120,10 +120,10 @@ as any agent of the same user.
   too long. The failed turn returned to `idle`. The compact folder name in ADR-0083 put the helper's socket at 96 bytes and the
   turn completed under the Mac's default temp root ([the controlled run](../reviews/2026-12-09-wrongstack-kanban-socket-macos.md),
   t-5285).
-  antigravity-acp is not measured: `agy acp`
-  answers `session/new` with "Authentication required" without a login, and no machine has a test sign-in. Until it is measured
-  (a follow-up), a refusal would stop its bridge if agy started its MCP server outside its own tree; the ACP client-provided servers
-  are spawned by the agent, so none is expected (agent-191 decided to ship with this one open risk).
+  Linux (2026-12-16, signed-in `agy 1.5.24`): `agy acp` starts client-provided `mcpServers` as direct children at `session/new`
+  (before any prompt), placing the MCP server two levels below the adapter process (`agora acp-bridge` → `agy acp` →
+  `agora mesh stdio`, the same depth and timing as `opencode-acp`), and ends the MCP child when `agy acp` exits. macOS and
+  Windows are not yet measured for `antigravity-acp` (still in follow-ups).
 - **Tests:** the fake adapter's and the fake ACP agent's `--relay-session` carry a test's connections to the socket their session's
   `mcpServers` names, from inside the adapter's tree (`crates/agora-fake-agent/src/relay.rs`).
 
