@@ -32,7 +32,7 @@ Do not change these unless the person asks, and show them the change first.
 | --- | --- |
 | `machine.toml` | what this machine runs (its roles, which interface opens, the hub's address and folder); written by `agora` the first time; never a secret |
 | `data/policy` | what the owner allows on this machine: `key = value` lines, `#` for comments. The hub can never widen it. Most settings are read at start. The node follows changes to `signed_commands` and `flow` while it runs. A line it does not understand makes it refuse launch options that skip permissions. A file it cannot read, or a `signed_commands` line without `=` or with a value that is not command names separated by commas, makes every command that changes something need a grant. `agora doctor` shows how it was read |
-| `data/trusted-devices` | the devices whose signatures this machine accepts; change it with `agora node trust` and `agora node untrust` only. The owner's own devices among them are listed in `data/trusted-devices.owners` (trusted from the hub's list of the owner's devices with a yes, or added by hand); only they may confirm the hub's address record (ADR-0086). A device trusted before that, or approved from another device, is offered by `agora node trust --from-hub` to be marked |
+| `data/trusted-devices` | the devices whose signatures this machine accepts; change it with `agora node trust --from-hub` and `agora node untrust DEVICE_ID` only. The owner's own devices among them are listed in `data/trusted-devices.owners` (trusted from the hub's list of the owner's devices with a yes, or added by hand); only they may confirm the hub's address record (ADR-0086). A device trusted before that, or approved from another device, is offered by `agora node trust --from-hub` to be marked |
 
 ## Files only Agora writes
 
@@ -43,11 +43,12 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `node.sock` | the node's control socket (`agora manual scripting`) |
 | `data/` | the node's data: its ledger of agents, chat history, secrets (`agora node secret`), the mesh's ids |
 | `link/` | this machine's certificate for the hub, from `agora join` or `agora node enroll` |
-| `hub/` | the hub's database and keys, on the machine that runs the hub; copy it with `agora hub backup` |
+| `hub/` | default folder for the hub's database and keys on the machine running the hub |
+| `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven by default. The copy excludes separate key files. Use `agora hub backup FILE` to choose a destination |
 | `logs/hub.log`, `logs/node.log` | logs; one over 5 MiB at a start is renamed to `.1` |
 | `worktrees/` | git worktrees made for agents (`agora agent start KIND --worktree`) |
-| `agents/` | programs installed by `agora agent install` |
-| `adapters/` | adapters installed by `agora adapter install` |
+| `agents/` | programs installed by `agora agent install NAME --list FILE --root-key KEY` |
+| `adapters/` | adapters installed by `agora adapter install NAME` |
 | `m/` | each agent's own mesh socket (`agora manual mesh`) |
 
 `agora node run --data DIR` selects the node's data folder. The hub link still comes from `link/` in

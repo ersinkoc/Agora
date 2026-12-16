@@ -2,7 +2,8 @@
 
 Agora runs a **node** on each machine. The node starts **agents** (coding tools) in folders and keeps them running. The commands
 here talk to the node on this machine through its control socket: `node.sock` in the Agora folder (`$AGORA_HOME`, else `~/.agora`).
-`--socket PATH` picks another socket.
+Use `--socket PATH` on commands that list it, such as `agora agent list --socket PATH`.
+`agora status` checks the machine's configured services.
 
 Only the person's own user can use the control socket, from their own shell. A confined agent cannot open it. An agent that runs
 inside Agora talks to other agents through the mesh tools instead: see `agora manual mesh`.
@@ -93,7 +94,8 @@ agora manual files
   certificates.
 - `agora agent explain KIND --file SCREEN` replays a captured terminal screen and says which rule of the kind's manifest decides its
   state, and why each other rule did not. It needs no node.
-- `agora --help` lists the commands.
+- Run `agora --help` for the command list. Put `--help` directly after `agora`.
+  Appending it to a subcommand gives a usage error (exit code 2).
 
 ## Example
 
