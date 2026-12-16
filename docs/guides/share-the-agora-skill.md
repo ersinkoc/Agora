@@ -53,6 +53,22 @@ Which Agora skill do you have, and what do you call first when you start?
 
 It should name `agora-mesh` and say `workspace_status`. You can also ask it to list its Agora tools.
 
+## 5. Try the mesh by hand, without an AI agent
+
+To see messages and tasks work before you rely on a real agent, start two **Shell** agents in the same folder (**Start an agent**, or
+`agora agent start shell --cwd FOLDER` twice) and read their ids with `agora agent list`, for example `agent-1` and `agent-2`.
+
+The mesh speaks only to the agent's own processes, so run the call **inside the first agent's terminal**, not in another window. In
+`agent-1`'s terminal, send a message to `agent-2`:
+
+```
+( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"try","version":"0"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_message","arguments":{"to":"agent-2","body":"hello"}}}'; sleep 3 ) | agora mesh stdio --socket ~/.agora/m/agent-1.sock
+```
+
+You see `{"message_id":"m-..."}` in the answer. Run the same line in `agent-2`'s terminal with its own socket
+(`~/.agora/m/agent-2.sock`) and the tool `inbox` (`"name":"inbox","arguments":{}`) to read the message. The same way, `task_create` with
+`{"title":"Try the board"}` adds a card to the project's board. With `AGORA_HOME` set, the sockets are in `$AGORA_HOME/m`.
+
 ## When something goes wrong
 
 | What you see | What to do |
@@ -63,6 +79,7 @@ It should name `agora-mesh` and say `workspace_status`. You can also ask it to l
 | "Say in one line, up to 512 bytes, when an agent should use it." | Paste the description on one line, without the quotes |
 | "It holds a character that does not show on screen or turns the text around." | Type that part again instead of pasting it |
 | A machine refused it: "this machine does not trust the device that published it" | On that machine, trust your browser (`agora node trust --from-hub`), then start the agent again |
+| `mesh.outside_agent` when you try the mesh from a terminal | That terminal is not one of the agent's own processes. Run the call inside the agent's terminal (step 5) |
 | The agent does not know the skill | It started before you shared it, or its kind does not load skills (step 3): start it again, or use the project's instruction file |
 
 The full reference for the tools the skill names is `agora manual mesh` and `agora manual board`.
