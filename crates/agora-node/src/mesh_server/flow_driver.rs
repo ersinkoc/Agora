@@ -96,6 +96,52 @@ pub(crate) trait FlowGives: Send + Sync {
     /// each pinned member's exact specialist revision for that run, and each pinned run runs here. A give or a check of a pinned flow is
     /// made only while they do.
     fn pins_hold(&self, project: &str, enable: &v1::SpecialistFlowEnable) -> bool;
+
+    /// ADR-0185 step 10: [`Self::pins_hold`] with the reason told apart: a definite mismatch, or a pinned run just not seen running now.
+    fn pins_state(&self, project: &str, enable: &v1::SpecialistFlowEnable) -> PinState {
+        if self.pins_hold(project, enable) {
+            PinState::Holds
+        } else {
+            PinState::Moved
+        }
+    }
+}
+
+/// What [`MeshServer::guard_pins`] made of a project this pass, for the answers taken after it (ADR-0185 step 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Guarded {
+    /// Nothing pinned is in hand: no pin to look at.
+    Free,
+    /// The pins were looked at (they held, a pause was written, or a missing run is not yet seen so twice) on the board with this seal.
+    At(Option<PinSeal>),
+    /// The pins were found stale but the pause was not written (the board moved, or could not be written): not decided this pass.
+    Defer,
+}
+
+/// Whether the pins of a pinned flow were assessed for an answer about to be taken (ADR-0185 step 10): at the board's seal as it stands
+/// now; nothing pinned in hand when they were looked at stands for an assessment only while no run is in hand now (a flow enabled again
+/// since is unassessed: its answer waits; a paused or ended run's answer is for its own check to drop); a stale pin whose pause was not
+/// written, or no look at all, is not an assessment.
+fn answer_assessed(
+    guarded: Option<&Guarded>,
+    in_hand_now: bool,
+    seal_now: Option<PinSeal>,
+) -> bool {
+    match guarded {
+        Some(Guarded::Free) => !in_hand_now,
+        Some(Guarded::At(seal)) => *seal == seal_now,
+        Some(Guarded::Defer) | None => false,
+    }
+}
+
+/// How a pinned flow's pins stand (ADR-0185 step 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinState {
+    Holds,
+    /// Definitely stale: another run, an assignment changed, the record replaced.
+    Moved,
+    /// A pinned run is not seen running now and nothing else is stale: it may be starting; stale only once seen so again a pass later.
+    Missing,
 }
 
 /// ADR-0185 step 09c: what a pin check was made against: the team's version (a specialist's edit or assignment moves it) and the flow
@@ -129,6 +175,8 @@ pub(crate) struct FlowCache {
     flows: HashMap<[u8; 32], Option<Arc<Flow>>>,
     halted: HashMap<String, FlowHalt>,
     waiting: HashMap<String, &'static str>,
+    /// ADR-0185 step 10: when a pinned run was first not seen running, by project.
+    missing: HashMap<String, (Option<PinSeal>, u64)>,
 }
 
 impl FlowCache {
@@ -248,10 +296,22 @@ impl MeshServer {
                 None => return 0,
             }
         };
-        let mut written = self.take_check_answers(cache);
+        // ADR-0185 step 10: the pins of every pinned run in hand are looked at first, so an answer already queued for a run whose pins went
+        // stale meanwhile finds it paused and is dropped, never branching it.
+        let mut guarded: HashMap<String, Guarded> = HashMap::new();
+        for project in &projects {
+            if !self.is_shared(project) {
+                guarded.insert(project.clone(), self.guard_pins(project, now_ms, cache));
+            }
+        }
+        let mut written = self.take_check_answers(cache, &guarded);
         for project in projects {
             // A shared project's flow is the hub's (S3d).
             if self.is_shared(&project) {
+                continue;
+            }
+            // Pins found stale whose pause was not written: nothing steps this run until the next pass decides (ADR-0185 step 10).
+            if guarded.get(&project) == Some(&Guarded::Defer) {
                 continue;
             }
             for _ in 0..STEPS_PER_PASS {
@@ -297,6 +357,87 @@ impl MeshServer {
             board.tell_uses(now_ms, |project| shared.contains(project));
         }
         written
+    }
+
+    /// ADR-0185 step 10: before any step of a pinned flow with a run in hand, the pins are looked at (they ask the supervisor, so with no
+    /// board lock held): a run whose pins went stale, at any step (take, give, wait, check, ask, message), is paused (refused) for the
+    /// owner, who confirms by enabling the flow again with fresh signed pins, and a check it had running is ended. A definite mismatch
+    /// pauses at once; a pinned run merely not seen running pauses only when seen so again a [`TICK`] later (a process starting again
+    /// must not stop a healthy run). The pause is written only for the board the pins were looked at ([`PinSeal`]).
+    fn guard_pins(&self, project: &str, now_ms: u64, cache: &mut FlowCache) -> Guarded {
+        let Some(gives) = self.flow_gives.get() else {
+            return Guarded::Free;
+        };
+        let (enable, seal) = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((kept, rt)) = boards
+                .as_ref()
+                .filter(|b| b.has_project(project))
+                .and_then(|b| b.flow(project))
+            else {
+                cache.missing.remove(project);
+                return Guarded::Free;
+            };
+            let board = boards.as_ref().filter(|b| b.has_project(project));
+            let in_hand = rt.state == FlowState::Enabled
+                && rt.run.as_ref().is_some_and(|r| r.paused.is_none());
+            let Some(enable) = in_hand
+                .then(|| agora_protocol::flow::record_parts(&kept.statement))
+                .flatten()
+                .and_then(|(_, pinned)| pinned)
+            else {
+                cache.missing.remove(project);
+                return Guarded::Free;
+            };
+            (enable, board.and_then(|b| pin_seal(b, project)))
+        };
+        match gives.pins_state(project, &enable) {
+            PinState::Holds => {
+                cache.missing.remove(project);
+                return Guarded::At(seal);
+            }
+            PinState::Missing => {
+                // The sighting belongs to the board it was made on: another team version or flow record starts the count again.
+                let first = match cache.missing.get(project) {
+                    Some((on, first)) if *on == seal => *first,
+                    _ => {
+                        cache.missing.insert(project.to_string(), (seal, now_ms));
+                        now_ms
+                    }
+                };
+                if now_ms.saturating_sub(first) < u64::try_from(TICK.as_millis()).unwrap_or(0) {
+                    return Guarded::At(seal);
+                }
+            }
+            PinState::Moved => {}
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
+            return Guarded::Defer;
+        };
+        if seal_stale(board, project, true, seal) {
+            return Guarded::Defer;
+        }
+        let Some((_, before)) = board.flow(project) else {
+            return Guarded::Defer;
+        };
+        let mut paused = before.clone();
+        let Some(run) = paused.run.as_mut().filter(|r| r.paused.is_none()) else {
+            return Guarded::Defer;
+        };
+        run.paused = Some(Pause::Refused);
+        if board
+            .write_flow(&self.mesh, project, paused.clone(), None)
+            .is_ok()
+        {
+            cache.missing.remove(project);
+            crate::log_line!(
+                "flow: {project}: a pinned flow's pins went stale; the run waits for the owner"
+            );
+            self.end_left_check(project, &before, &paused);
+            return Guarded::At(pin_seal(board, project));
+        }
+        Guarded::Defer
     }
 
     /// One step of `project`'s flow: `Some` when it wrote one or has a give to make, `None` when the flow waits.
@@ -588,10 +729,16 @@ impl MeshServer {
     /// The checks' answers since the last pass, each taken by its run under the board's lock and written alone: only for the check the
     /// run waits on, once. An outcome moves the run along its branch; a refusal or a timeout pauses it (refused). Returns how many it
     /// wrote.
-    fn take_check_answers(&self, cache: &mut FlowCache) -> usize {
+    fn take_check_answers(
+        &self,
+        cache: &mut FlowCache,
+        guarded: &HashMap<String, Guarded>,
+    ) -> usize {
         let answers =
             std::mem::take(&mut *self.flow_answers.lock().unwrap_or_else(|e| e.into_inner()));
         let mut written = 0;
+        // Answers of a pinned run whose pins were not assessed on the board as it stands now wait for the next pass (ADR-0185 step 10).
+        let mut later = Vec::new();
         for a in answers {
             let project = a.project.as_str();
             let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
@@ -601,6 +748,18 @@ impl MeshServer {
             let Some((kept, mut rt)) = board.flow(project) else {
                 continue;
             };
+            let pinned = agora_protocol::flow::record_parts(&kept.statement)
+                .is_some_and(|(_, pins)| pins.is_some());
+            if pinned {
+                let in_hand = rt.state == FlowState::Enabled
+                    && rt.run.as_ref().is_some_and(|r| r.paused.is_none());
+                let assessed =
+                    answer_assessed(guarded.get(project), in_hand, pin_seal(board, project));
+                if !assessed {
+                    later.push(a);
+                    continue;
+                }
+            }
             let answered = agora_protocol::flow::record_parts(&kept.statement)
                 .map(|(statement, _)| statement)
                 .and_then(|statement| {
@@ -649,6 +808,12 @@ impl MeshServer {
             {
                 written += 1;
             }
+        }
+        if !later.is_empty() {
+            self.flow_answers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(later);
         }
         written
     }
@@ -968,5 +1133,24 @@ impl MeshServer {
                 _ => None,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_taken_only_for_pins_assessed_on_the_board_as_it_stands() {
+        let seal = |v| Some((v, [0; 32]));
+        // Looked at and held, on the same board: taken; the board moved since: waits.
+        assert!(answer_assessed(Some(&Guarded::At(seal(1))), true, seal(1)));
+        assert!(!answer_assessed(Some(&Guarded::At(seal(1))), true, seal(2)));
+        // Stale without the pause written, or not looked at: waits.
+        assert!(!answer_assessed(Some(&Guarded::Defer), false, seal(1)));
+        assert!(!answer_assessed(None, false, seal(1)));
+        // Nothing pinned in hand then: a run in hand now (enabled again since) waits; none in hand is for the check to drop.
+        assert!(!answer_assessed(Some(&Guarded::Free), true, seal(1)));
+        assert!(answer_assessed(Some(&Guarded::Free), false, seal(1)));
     }
 }

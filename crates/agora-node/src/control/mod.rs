@@ -56,7 +56,7 @@ mod transfer;
 
 use actions::*;
 pub(crate) use actions::{preview_changed, run_moved};
-pub(crate) use flow::{flow_task_dispatch, pinned_hold, supervisor_run};
+pub(crate) use flow::{flow_task_dispatch, pinned_hold, pinned_state, supervisor_run};
 pub(crate) use hub_flow_give::hub_flow_dispatch;
 pub(crate) use hub_give::hub_leader_dispatch;
 pub(crate) use hub_transfer::{hub_leader_transfer_dispatch, hub_leader_transfer_probe};

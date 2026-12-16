@@ -98,6 +98,19 @@ impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
         })
     }
 
+    fn pins_state(
+        &self,
+        project: &str,
+        enable: &agora_protocol::v1::SpecialistFlowEnable,
+    ) -> crate::mesh_server::flow_driver::PinState {
+        use crate::mesh_server::flow_driver::PinState;
+        self.ctx.upgrade().map_or(PinState::Moved, |ctx| {
+            crate::control::pinned_state(&ctx, project, enable, &|agent| {
+                crate::control::supervisor_run(&ctx, agent)
+            })
+        })
+    }
+
     fn pins_hold(&self, project: &str, enable: &agora_protocol::v1::SpecialistFlowEnable) -> bool {
         self.ctx.upgrade().is_some_and(|ctx| {
             crate::control::pinned_hold(&ctx, project, enable, &|agent| {

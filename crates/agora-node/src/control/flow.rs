@@ -314,6 +314,55 @@ pub(crate) fn pinned_hold(
     .is_ok()
 }
 
+/// ADR-0185 step 10: how the pins of `project`'s pinned flow stand: they hold, a pinned run was left (the member runs another run, or
+/// the team no longer holds the assignment: a definite mismatch), or a pinned run is merely not seen running now (the process may be
+/// starting again: not definite until it is seen so twice).
+pub(crate) fn pinned_state(
+    ctx: &ControlContext,
+    project: &str,
+    enable: &v1::SpecialistFlowEnable,
+    live: &dyn Fn(&AgentId) -> Option<[u8; 16]>,
+) -> crate::mesh_server::flow_driver::PinState {
+    use crate::mesh_server::flow_driver::PinState;
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return PinState::Moved;
+    };
+    let team = mesh.flow_team(project);
+    // Everything but liveness first: the record in force, the slots and every member's exact assignment. The closure says "live" for
+    // every pin (so no pin hides another) and notes what each pin's member runs.
+    let seen = std::cell::RefCell::new(Vec::new());
+    let r = agora_mesh::specialists::check_pins(&team, enable, |id, run| {
+        seen.borrow_mut().push((
+            super::team::attested(ctx, id),
+            live(&id.agent),
+            *run.as_bytes(),
+        ));
+        true
+    });
+    if r.is_err() {
+        return PinState::Moved;
+    }
+    classify_liveness(seen.into_inner())
+}
+
+/// ADR-0185 step 10: of every pin's (identity attested, run now, pinned run): a definite mismatch in ANY pin (an identity that is not
+/// the ledger's, another run) is `Moved` whatever the others do; else a pinned run not seen running is `Missing`; else `Holds`.
+fn classify_liveness(
+    pins: impl IntoIterator<Item = (bool, Option<[u8; 16]>, [u8; 16])>,
+) -> crate::mesh_server::flow_driver::PinState {
+    use crate::mesh_server::flow_driver::PinState;
+    let mut state = PinState::Holds;
+    for (attested, now, pinned) in pins {
+        if !attested || now.is_some_and(|run| run != pinned) {
+            return PinState::Moved;
+        }
+        if now.is_none() {
+            state = PinState::Missing;
+        }
+    }
+    state
+}
+
 /// The run `agent` of this node runs now, by the supervisor.
 pub(crate) fn supervisor_run(ctx: &ControlContext, agent: &AgentId) -> Option<[u8; 16]> {
     ctx.sup()
@@ -1708,6 +1757,10 @@ next = "take"
     struct ClaimFirst {
         /// ADR-0185 step 09c: whether the owner's pins hold, as the daemon would say (a pinned flow gives and checks only while they do).
         pins: std::sync::atomic::AtomicBool,
+        /// ADR-0185 step 10: the pre-step guard sees no stale pin (so a test can reach the give's and the check's own pin checks), and, with
+        /// `pins` false, whether a pinned run is only not seen running (`missing`) or definitely left.
+        blind: std::sync::atomic::AtomicBool,
+        missing: std::sync::atomic::AtomicBool,
         /// Run once, the next time the driver asks whether the pins hold (after it, a change of the team between the check and the commit).
         pins_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
         refusal: std::sync::Mutex<Option<crate::mesh_server::flow_driver::FlowGiveRefusal>>,
@@ -1736,6 +1789,27 @@ next = "take"
             }
             self.prompts.lock().unwrap().push(claim.prompt);
             Ok(agent)
+        }
+
+        fn pins_state(
+            &self,
+            _: &str,
+            _: &v1::SpecialistFlowEnable,
+        ) -> crate::mesh_server::flow_driver::PinState {
+            use crate::mesh_server::flow_driver::PinState;
+            use std::sync::atomic::Ordering::SeqCst;
+            if !self.blind.load(SeqCst) {
+                if let Some(hook) = self.pins_hook.lock().unwrap().take() {
+                    hook();
+                }
+            }
+            if self.blind.load(SeqCst) || self.pins.load(SeqCst) {
+                PinState::Holds
+            } else if self.missing.load(SeqCst) {
+                PinState::Missing
+            } else {
+                PinState::Moved
+            }
         }
 
         fn pins_hold(&self, _: &str, _: &v1::SpecialistFlowEnable) -> bool {
@@ -2387,13 +2461,18 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         }));
     }
 
-    /// ADR-0185 step 09c: on a node's own board the node is the team's writer, so the whole pin is its to check, at a give and at a
-    /// check: the record in force is the enable, the member holds exactly the pinned revision for the pinned run, runs here under that
-    /// identity, and its process runs that run. The card goes to the pinned agent and is claimed in the board's own commit; its check
-    /// runs once the card is reported, vouched in the specialist domain; and stale pins stop either with the run waiting for the owner.
-    #[test]
-    fn a_pinned_flow_gives_and_checks_on_the_nodes_own_board_only_while_its_pins_hold() {
-        let n = led("flow-pinned-own");
+    /// A node's own board with the pinned `checked(line)` flow enabled for the developer `b` (specialist 3, revision 3, run 0xb1), a fake
+    /// daemon for its gives (`blind`: the pre-step guard sees no stale pin) and this machine's checks.
+    fn own_pinned(
+        tag: &str,
+        line: &str,
+    ) -> (
+        Node,
+        Arc<ClaimFirst>,
+        Arc<crate::flow_checks::FlowChecks>,
+        v1::SpecialistFlowEnable,
+    ) {
+        let n = led(tag);
         guarded(&n);
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
             .unwrap();
@@ -2438,20 +2517,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 &live,
             )
         };
-        let line = "exit 0";
         let enable = pinned_enable_of(&n, checked(line), who("b", 2), pin_b(), 4, "dev-1", true);
         take(&enable).unwrap();
-        // The pins as the control layer reads them: exact revision, attested identity, the pinned run live.
-        assert!(pinned_hold(&n.ctx, P, &enable, &live));
-        assert!(
-            !pinned_hold(&n.ctx, P, &enable, &|_| Some([0xb2; 16])),
-            "the agent was restarted"
-        );
-        assert!(
-            !pinned_hold(&n.ctx, P, &enable, &|_| None),
-            "the agent does not run"
-        );
         let gives = Arc::new(ClaimFirst::default());
+        gives.blind.store(true, std::sync::atomic::Ordering::SeqCst);
         n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
         let checkout = n.dir.join("checkout");
         std::fs::create_dir_all(&checkout).unwrap();
@@ -2491,6 +2560,417 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             crate::grants::now_ms,
         ));
         n.mesh.set_flow_checks(Arc::clone(&checks));
+        (n, gives, checks, enable)
+    }
+
+    /// `again`: the owner enables the pinned flow again, with the same pins, at the team's version now.
+    fn enable_again(n: &Node, line: &str) -> v1::SpecialistFlowEnable {
+        let expected = n.mesh.flow_team(P).version();
+        let e = pinned_enable_of(
+            n,
+            checked(line),
+            who("b", 2),
+            vec![pin([0xb1; 16], 3, 3)],
+            expected,
+            "dev-1",
+            true,
+        );
+        let live = |agent: &AgentId| (agent.as_str() == "b").then_some([0xb1; 16]);
+        flow_specialist_enable(
+            &n.ctx,
+            n.ctx.mesh.as_ref().unwrap(),
+            &e,
+            crate::grants::now_ms(),
+            &live,
+        )
+        .unwrap();
+        e
+    }
+
+    fn stored_flow(n: &Node) -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        v["flows"][0].clone()
+    }
+
+    /// ADR-0185 step 10: a pinned run whose pins go stale is paused (refused) at ANY step, here while it waits for the report, not only
+    /// at a give or a check; while they hold nothing is written; the owner's enabling the flow again with the same pins goes on with
+    /// the same run.
+    #[test]
+    fn a_pinned_run_pauses_when_its_pins_go_stale_while_it_waits_and_goes_on_when_enabled_again() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, _checks, _) = own_pinned("flow-pinned-step10-wait", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let task = agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        let waiting = stored_flow(&n);
+        assert_eq!(waiting["run"]["phase"]["kind"], "waiting", "{waiting}");
+        // The pins hold: passes write nothing.
+        for _ in 0..3 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        }
+        assert_eq!(stored_flow(&n), waiting, "no write while the pins hold");
+        // The agent left its pinned run (a definite mismatch): paused at once, at the wait.
+        gives.pins.store(false, SeqCst);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let paused = stored_flow(&n);
+        assert_eq!(paused["run"]["paused"], "refused", "{paused}");
+        assert_eq!(paused["run"]["phase"]["kind"], "waiting");
+        assert_eq!(paused["task"], task.as_str());
+        // Enabled again with the same pins (and they hold): the same run goes on, its pause cleared.
+        gives.pins.store(true, SeqCst);
+        enable_again(&n, "exit 0");
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let again = stored_flow(&n);
+        assert_eq!(again["task"], task.as_str());
+        assert!(again["run"].get("paused").is_none(), "{again}");
+    }
+
+    /// ADR-0185 step 10: a pinned run merely not seen running (a process starting again) is paused only when seen so again a pass later;
+    /// seen running in between, the clock starts over.
+    #[test]
+    fn a_pinned_run_not_seen_running_is_paused_only_when_seen_so_twice() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, _checks, _) = own_pinned("flow-pinned-step10-missing", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        let t0 = crate::grants::now_ms();
+        let tick = u64::try_from(crate::mesh_server::flow_driver::TICK.as_millis()).unwrap();
+        let paused = |n: &Node| stored_flow(n)["run"].get("paused").is_some();
+        gives.pins.store(false, SeqCst);
+        gives.missing.store(true, SeqCst);
+        n.mesh.drive_flows(t0, &mut cache);
+        n.mesh.drive_flows(t0 + tick / 2, &mut cache);
+        assert!(!paused(&n), "seen missing once, or twice within a pass");
+        // Seen running again: the clock starts over.
+        gives.pins.store(true, SeqCst);
+        n.mesh.drive_flows(t0 + tick, &mut cache);
+        gives.pins.store(false, SeqCst);
+        n.mesh.drive_flows(t0 + 2 * tick, &mut cache);
+        assert!(!paused(&n), "a flicker is not two sightings");
+        n.mesh.drive_flows(t0 + 3 * tick, &mut cache);
+        assert!(paused(&n), "missing again a pass later: paused");
+    }
+
+    /// ADR-0185 step 10: a definite mismatch in any pin is `Moved` whatever order the pins come in: a not-running pin before it does not
+    /// hide it.
+    #[test]
+    fn a_definite_pin_mismatch_is_moved_whatever_the_other_pins_do() {
+        use crate::mesh_server::flow_driver::PinState::{Holds, Missing, Moved};
+        let (a, b) = ([1; 16], [2; 16]);
+        assert_eq!(classify_liveness([(true, Some(a), a)]), Holds);
+        assert_eq!(classify_liveness([(true, None, a)]), Missing);
+        assert_eq!(
+            classify_liveness([(true, None, a), (true, Some(a), b)]),
+            Moved
+        );
+        assert_eq!(
+            classify_liveness([(true, Some(a), b), (true, None, a)]),
+            Moved
+        );
+        assert_eq!(
+            classify_liveness([(true, None, a), (false, Some(b), b)]),
+            Moved
+        );
+        assert_eq!(
+            classify_liveness([(true, Some(a), a), (true, None, b)]),
+            Missing
+        );
+    }
+
+    /// ADR-0185 step 10: a missing sighting counts only on the board it was made on: after the team or the flow record changed, the
+    /// count starts over (a fresh enable never inherits an old sighting).
+    #[test]
+    fn a_missing_sighting_does_not_count_on_another_board() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, _checks, _) = own_pinned("flow-pinned-step10-seal-count", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        let t0 = crate::grants::now_ms();
+        let tick = u64::try_from(crate::mesh_server::flow_driver::TICK.as_millis()).unwrap();
+        gives.pins.store(false, SeqCst);
+        gives.missing.store(true, SeqCst);
+        n.mesh.drive_flows(t0, &mut cache);
+        // The team changes (the owner enables the flow again, or edits a specialist): a new board.
+        n.mesh
+            .specialist_request(
+                &v1::SpecialistRequest {
+                    project_id: P.into(),
+                    expected_team_version: n.mesh.flow_team(P).version(),
+                    action: Some(v1::specialist_request::Action::Create(
+                        v1::SpecialistDefinition {
+                            name: "Other".into(),
+                            icon: "palette".into(),
+                            base: v1::TeamRole::Developer as i32,
+                            instructions: "Another".into(),
+                            role: None,
+                        },
+                    )),
+                },
+                |_| true,
+            )
+            .unwrap();
+        let paused = |n: &Node| stored_flow(n)["run"].get("paused").is_some();
+        n.mesh.drive_flows(t0 + 2 * tick, &mut cache);
+        assert!(!paused(&n), "the old board's sighting is not this board's");
+        n.mesh.drive_flows(t0 + 3 * tick, &mut cache);
+        assert!(paused(&n), "seen again a pass later on this board");
+    }
+
+    /// ADR-0185 step 10: an answer already queued for a pinned run whose pins went definitely stale meanwhile is dropped by the pause the
+    /// same pass finds, never branching the run.
+    #[test]
+    fn a_queued_check_answer_of_a_run_with_stale_pins_is_dropped() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, checks, _) = own_pinned("flow-pinned-step10-answer", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let task = agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        // One pass sends the check; it answers on its own thread, and nobody takes the answer yet.
+        for _ in 0..40 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            if stored_flow(&n)["run"]["phase"]["kind"] == "check_sent" {
+                break;
+            }
+        }
+        for _ in 0..200 {
+            if checks.running() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(checks.running(), 0, "the check has answered");
+        gives.pins.store(false, SeqCst);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let flow = stored_flow(&n);
+        assert_eq!(flow["run"]["paused"], "refused", "{flow}");
+        assert_eq!(flow["task"], task.as_str(), "the run did not branch on");
+        assert_eq!(
+            flow["run"]["phase"]["kind"], "check_sent",
+            "the queued answer was not taken for a run whose pins went stale: {flow}"
+        );
+        assert!(
+            flow_notices(&n, "a").is_empty(),
+            "no 'Passed.' told for a run whose pins went stale"
+        );
+    }
+
+    /// ADR-0185 step 10: an answer is never taken for a pinned run whose stale pins could not be dealt with this pass (the board moved
+    /// between the look and the pause): it waits, and the next pass pauses the run and drops it.
+    #[test]
+    fn a_queued_check_answer_waits_when_the_stale_pin_pause_was_not_written() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, checks, _) = own_pinned("flow-pinned-step10-defer", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let task = agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        for _ in 0..40 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            if stored_flow(&n)["run"]["phase"]["kind"] == "check_sent" {
+                break;
+            }
+        }
+        for _ in 0..200 {
+            if checks.running() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(checks.running(), 0, "the check has answered");
+        gives.pins.store(false, SeqCst);
+        let mesh = Arc::clone(&n.mesh);
+        *gives.pins_hook.lock().unwrap() = Some(Box::new(move || {
+            mesh.specialist_request(
+                &v1::SpecialistRequest {
+                    project_id: P.into(),
+                    expected_team_version: mesh.flow_team(P).version(),
+                    action: Some(v1::specialist_request::Action::Create(
+                        v1::SpecialistDefinition {
+                            name: "Churn".into(),
+                            icon: "palette".into(),
+                            base: v1::TeamRole::Developer as i32,
+                            instructions: "Another".into(),
+                            role: None,
+                        },
+                    )),
+                },
+                |_| true,
+            )
+            .unwrap();
+        }));
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let flow = stored_flow(&n);
+        assert!(flow["run"].get("paused").is_none(), "{flow}");
+        assert_eq!(
+            flow["run"]["phase"]["kind"], "check_sent",
+            "the answer was not taken on a board whose pins were not assessed: {flow}"
+        );
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let flow = stored_flow(&n);
+        assert_eq!(flow["run"]["paused"], "refused", "{flow}");
+        assert_eq!(flow["run"]["phase"]["kind"], "check_sent", "{flow}");
+    }
+
+    /// ADR-0185 step 10: a run whose stale pins could not be paused this pass (the board moved) is not stepped that pass: a reported card
+    /// does not get its check sent, and the next pass pauses it.
+    #[test]
+    fn a_run_whose_stale_pause_was_not_written_is_not_stepped_that_pass() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, checks, _) = own_pinned("flow-pinned-step10-noskip", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let task = agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        gives.pins.store(false, SeqCst);
+        let mesh = Arc::clone(&n.mesh);
+        *gives.pins_hook.lock().unwrap() = Some(Box::new(move || {
+            mesh.specialist_request(
+                &v1::SpecialistRequest {
+                    project_id: P.into(),
+                    expected_team_version: mesh.flow_team(P).version(),
+                    action: Some(v1::specialist_request::Action::Create(
+                        v1::SpecialistDefinition {
+                            name: "Churn".into(),
+                            icon: "palette".into(),
+                            base: v1::TeamRole::Developer as i32,
+                            instructions: "Another".into(),
+                            role: None,
+                        },
+                    )),
+                },
+                |_| true,
+            )
+            .unwrap();
+        }));
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        let flow = stored_flow(&n);
+        assert!(flow["run"].get("paused").is_none(), "{flow}");
+        assert_eq!(
+            flow["run"]["phase"]["kind"], "waiting",
+            "not stepped: {flow}"
+        );
+        assert_eq!(checks.running(), 0);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(stored_flow(&n)["run"]["paused"], "refused");
+    }
+
+    /// ADR-0185 step 10: stale pins while the check runs end it and pause the run, its late answer dropped.
+    #[test]
+    fn a_pinned_runs_running_check_is_ended_when_its_pins_go_stale() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let long = if cfg!(windows) {
+            "ping -n 30 127.0.0.1 >nul"
+        } else {
+            "sleep 30"
+        };
+        let (n, gives, checks, _) = own_pinned("flow-pinned-step10-check", long);
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let task = agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        drive_until(&n, &mut cache, |f| {
+            f["run"]["phase"]["kind"] == "check_sent"
+        });
+        assert_eq!(checks.running(), 1);
+        gives.pins.store(false, SeqCst);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(stored_flow(&n)["run"]["paused"], "refused");
+        for _ in 0..200 {
+            if checks.running() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(checks.running(), 0, "the check was ended");
+    }
+
+    /// ADR-0185 step 10: the pause is written only for the board the pins were looked at: a team change between the look and the
+    /// write writes nothing that pass; the next pass looks again and pauses.
+    #[test]
+    fn a_stale_pin_pause_is_written_only_for_the_board_that_was_looked_at() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (n, gives, _checks, _) = own_pinned("flow-pinned-step10-seal", "exit 0");
+        gives.blind.store(false, SeqCst);
+        gives.pins.store(true, SeqCst);
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        agent_task(&n, "work");
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        gives.pins.store(false, SeqCst);
+        let mesh = Arc::clone(&n.mesh);
+        *gives.pins_hook.lock().unwrap() = Some(Box::new(move || {
+            mesh.specialist_request(
+                &v1::SpecialistRequest {
+                    project_id: P.into(),
+                    expected_team_version: mesh.flow_team(P).version(),
+                    action: Some(v1::specialist_request::Action::Create(
+                        v1::SpecialistDefinition {
+                            name: "Churn".into(),
+                            icon: "palette".into(),
+                            base: v1::TeamRole::Developer as i32,
+                            instructions: "Another".into(),
+                            role: None,
+                        },
+                    )),
+                },
+                |_| true,
+            )
+            .unwrap();
+        }));
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert!(
+            stored_flow(&n)["run"].get("paused").is_none(),
+            "no pause for a board that moved"
+        );
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(stored_flow(&n)["run"]["paused"], "refused");
+    }
+
+    /// ADR-0185 step 09c: on a node's own board the node is the team's writer, so the whole pin is its to check, at a give and at a
+    /// check: the record in force is the enable, the member holds exactly the pinned revision for the pinned run, runs here under that
+    /// identity, and its process runs that run. The card goes to the pinned agent and is claimed in the board's own commit; its check
+    /// runs once the card is reported, vouched in the specialist domain; and stale pins stop either with the run waiting for the owner.
+    #[test]
+    fn a_pinned_flow_gives_and_checks_on_the_nodes_own_board_only_while_its_pins_hold() {
+        let (n, gives, checks, enable) = own_pinned("flow-pinned-own", "exit 0");
+        let line = "exit 0";
+        let live = |agent: &AgentId| (agent.as_str() == "b").then_some([0xb1; 16]);
+        let pin_b = || vec![pin([0xb1; 16], 3, 3)];
+        let take = |e: &v1::SpecialistFlowEnable| {
+            flow_specialist_enable(
+                &n.ctx,
+                n.ctx.mesh.as_ref().unwrap(),
+                e,
+                crate::grants::now_ms(),
+                &live,
+            )
+        };
+        // The pins as the control layer reads them: exact revision, attested identity, the pinned run live.
+        assert!(pinned_hold(&n.ctx, P, &enable, &live));
+        assert!(
+            !pinned_hold(&n.ctx, P, &enable, &|_| Some([0xb2; 16])),
+            "the agent was restarted"
+        );
+        assert!(
+            !pinned_hold(&n.ctx, P, &enable, &|_| None),
+            "the agent does not run"
+        );
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
         let churn = |name: &'static str| -> Box<dyn FnOnce() + Send> {
             let mesh = Arc::clone(&n.mesh);
