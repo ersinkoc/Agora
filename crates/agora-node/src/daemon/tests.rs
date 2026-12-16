@@ -396,6 +396,7 @@ mod announce_tests {
             account: None,
             confinement: None,
             confinement_next: "off",
+            held_confined: None,
             picked: false,
             mesh_tools: true,
         }
@@ -2101,6 +2102,7 @@ mod process_record_tests {
             account: None,
             confinement: None,
             confinement_next: "off",
+            held_confined: None,
             picked: false,
             mesh_tools: true,
         };

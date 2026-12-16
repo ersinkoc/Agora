@@ -745,6 +745,11 @@ impl Supervisor {
                     .sandbox
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
+                held_confined: e
+                    .terminal
+                    .as_ref()
+                    .and_then(|t| t.held_confinement())
+                    .map(|(ns, git)| (ns, git.map(Path::to_path_buf))),
                 picked: e.picked,
                 mesh_tools: self
                     .kinds
@@ -779,6 +784,7 @@ impl Supervisor {
                     .sandbox
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
+                held_confined: None,
                 picked: false,
                 mesh_tools: true,
             }

@@ -1342,6 +1342,15 @@ impl Node {
                                 v.confinement_next,
                                 now_ms(),
                             );
+                            // t-6584 step 5: how the holder confined it, as this node checked (none: not through the holder), so the
+                            // next node checks the run it takes up against it.
+                            ledger_tick.set_held_confinement(
+                                v.id.as_str(),
+                                v.held_confined
+                                    .as_ref()
+                                    .map(|(ns, git)| (*ns, git.as_deref())),
+                                now_ms(),
+                            );
                         }
                         // ADR-0170 (t-6180 F1): the project of the start grant each agent was started under, so the stop of what a
                         // project's grant started still finds it after a restart when its asker is no longer in the ledger.

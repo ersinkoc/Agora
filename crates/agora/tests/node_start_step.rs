@@ -354,10 +354,10 @@ fn held_probe_home(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     }
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
-    // The agent says whether it runs confined, who its parent is, its own pid, and whether a write outside its folder went through;
-    // then it stays (`exec sleep`, the same process).
+    // The agent says whether it runs confined, who its parent is, its own pid, whether a write outside its folder went through, and
+    // its Git file; then it stays (`exec sleep`, the same process).
     let script = format!(
-        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)\" >> probe.log; exec sleep 600",
+        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL\" >> probe.log; exec sleep 600",
         outside.join("x").display()
     );
     let launch = serde_json::to_string(&["/bin/sh", "-c", script.as_str()]).unwrap();
@@ -403,7 +403,7 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
         assert_eq!(code, 0, "start {n}: {said}");
         let line = lines(&log, n).pop().unwrap();
         let parts: Vec<&str> = line.split('|').collect();
-        assert_eq!(parts.len(), 4, "{line}");
+        assert_eq!(parts.len(), 5, "{line}");
         (
             parts[0].split_whitespace().collect::<Vec<_>>().join(" "),
             parts[1].parse().unwrap(),
@@ -484,4 +484,157 @@ fn a_held_confined_agent_whose_keep_answer_was_lost_is_ended_not_left_untracked(
     }
     let (_, listed) = cli(&home, &["agent", "list"]);
     assert!(!listed.contains("running"), "{listed}");
+}
+
+/// The session ledger's entry of `agent`, once `ready` says it is written as expected (20 s at most).
+fn ledger_entry(
+    home: &Path,
+    agent: &str,
+    ready: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let file = home.join("data/sessions/ledger.json");
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let entry = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| {
+                v["entries"]
+                    .as_array()?
+                    .iter()
+                    .find(|e| e["agent_id"] == agent)
+                    .cloned()
+            });
+        match entry {
+            Some(e) if ready(&e) => return e,
+            other => assert!(Instant::now() < end, "{agent} in the ledger: {other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Starts the held confined probe as `agent-1` under a first node, waits until the ledger says how the holder confined it, stops
+/// that node (the agent runs on) and starts the next one with `env`, which takes it up. Returns the next service, the agent's pid
+/// and its Git file.
+fn held_probe_taken_up(
+    dir: &Path,
+    home: &Path,
+    repo: &Path,
+    env: &[(&str, &str)],
+) -> (Service, u32, PathBuf) {
+    let service = Service::start(home, dir);
+    let (code, said) = cli(home, &["agent", "start", "probe", "--project", "demo"]);
+    assert_eq!(code, 0, "start: {said}");
+    let line = lines(&repo.join("probe.log"), 1).pop().unwrap();
+    let parts: Vec<&str> = line.split('|').collect();
+    let pid: u32 = parts[2].parse().unwrap();
+    let git = PathBuf::from(parts[4]);
+    assert!(git.is_file(), "its Git file {}", git.display());
+    let entry = ledger_entry(home, "agent-1", |e| {
+        e["confined_by"] == "step" && e["pid"] == pid && e["process_started"].as_u64() != Some(0)
+    });
+    assert_eq!(entry["confinement"], "worktree", "{entry}");
+    assert_eq!(
+        entry["git_config"],
+        git.to_string_lossy().as_ref(),
+        "{entry}"
+    );
+    service.down_keeping_agents();
+    assert!(running(pid), "the confined agent ended with its node");
+    assert!(git.is_file(), "its Git file went while it runs");
+    let next = Service::start_with(home, dir, env);
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, listed) = cli(home, &["agent", "list"]);
+        if listed
+            .lines()
+            .any(|l| l.contains("agent-1") && l.contains("running"))
+        {
+            break;
+        }
+        assert!(Instant::now() < end, "agent-1 was not taken up: {listed}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    (next, pid, git)
+}
+
+/// ADR-0160 Amendment A (t-6584 step 5): the next node takes up the confined agent the holder kept, checks that it is still the
+/// confined process the ledger recorded (the holder's child, `NoNewPrivs`, the same process), keeps its level, takes over its Git
+/// file, and removes that file when the agent is stopped. Without the check's pass (`AGORA_TEST_TAKE_UP_UNCONFINED`, a debug build's
+/// seam) see the next test.
+#[test]
+fn the_next_node_takes_up_a_held_confined_agent_still_confined_and_removes_its_git_file_at_its_end()
+{
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+    {
+        eprintln!("skipped: no start step, confinement or holder on this machine");
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("take-up");
+    let (_service, pid, git) = held_probe_taken_up(&dir, &home, &repo, &[]);
+    assert!(running(pid));
+    // The next node's ticks keep what it checked: the level and how the holder confined it.
+    std::thread::sleep(Duration::from_secs(3));
+    let entry = ledger_entry(&home, "agent-1", |_| true);
+    assert_eq!(entry["confinement"], "worktree", "{entry}");
+    assert_eq!(entry["confined_by"], "step", "{entry}");
+    assert_eq!(
+        entry["git_config"],
+        git.to_string_lossy().as_ref(),
+        "{entry}"
+    );
+    assert!(git.is_file(), "its Git file went while it runs");
+    let (code, said) = cli(&home, &["agent", "stop", "agent-1"]);
+    assert_eq!(code, 0, "stop: {said}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while running(pid) || git.exists() {
+        assert!(
+            Instant::now() < end,
+            "after the stop: runs {}, its Git file left {}",
+            running(pid),
+            git.exists()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// t-6584 step 5: a taken-up agent whose confinement does not check out (here forced by a debug build's seam,
+/// `AGORA_TEST_TAKE_UP_UNCONFINED`) counts as unconfined from then on: its level is `off` and the record goes; it runs on, and its
+/// Git file still goes with it.
+#[test]
+fn a_taken_up_agent_whose_confinement_does_not_check_out_counts_as_unconfined() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+        || !cfg!(debug_assertions)
+    {
+        eprintln!(
+            "skipped: no start step, confinement or holder, or a release build without the seam"
+        );
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home("take-up-off");
+    let (_service, pid, git) = held_probe_taken_up(
+        &dir,
+        &home,
+        &repo,
+        &[("AGORA_TEST_TAKE_UP_UNCONFINED", "1")],
+    );
+    let entry = ledger_entry(&home, "agent-1", |e| e["confinement"] == "off");
+    assert!(entry.get("confined_by").is_none(), "{entry}");
+    assert!(running(pid), "the agent was ended, not taken up");
+    let (code, said) = cli(&home, &["agent", "stop", "agent-1"]);
+    assert_eq!(code, 0, "stop: {said}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while running(pid) || git.exists() {
+        assert!(
+            Instant::now() < end,
+            "after the stop: runs {}, its Git file left {}",
+            running(pid),
+            git.exists()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

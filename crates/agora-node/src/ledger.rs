@@ -157,6 +157,16 @@ pub struct Entry {
     /// t-577: the level a launch of this agent would get now, under the policy of the node that runs it (read when that node started).
     /// Stricter than [`Self::confinement`] means a restart applies more confinement than the run has.
     pub confinement_next: Option<String>,
+    /// t-6584 step 5 (ADR-0160 Amendment A): how the holder confined its current run, when the node started it confined through the
+    /// holder (`step`, the Linux confinement step); empty otherwise, and in an entry from before. A node that takes the agent up from
+    /// the holder keeps [`Self::confinement`] only when the process still checks out as this says; a run the holder kept with no such
+    /// record, or one that no longer checks out, counts as unconfined (`off`).
+    pub confined_by: String,
+    /// t-6584 step 5: whether that run's own user and mount namespaces were planned (checked at the take-up too).
+    pub namespaced: bool,
+    /// t-6584 step 5: that run's generated Git file (ADR-0078), which the node that takes it up removes when it ends there; empty: none.
+    /// Only a path in a node's `git-config` folder named as the node names them is kept on read.
+    pub git_config: String,
     /// ADR-0154: it was started on an earlier conversation the person picked, so a resume that fails at once is never replaced by a new
     /// conversation (`[resume] fresh_argv`), after a restart of the node too. Absent in an older entry: false.
     pub picked: bool,
@@ -485,6 +495,22 @@ fn field(v: &Value, k: &str) -> String {
         .to_string()
 }
 
+/// t-6584 step 5: [`Entry::confined_by`] for a run the Linux confinement step started through the holder.
+pub const CONFINED_BY_STEP: &str = "step";
+
+/// A Git file path as a node writes them: absolute, in a folder named `git-config`, named `agent-` and more. Where exactly is checked
+/// when the file is taken over ([`crate::gitconfig::LaunchFile::take_over`]); anything else is not kept.
+fn git_config_named(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_absolute()
+        && p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("agent-"))
+        && p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "git-config")
+}
+
 /// A confinement level as the node writes it (`off`, `worktree`, `worktree-offline`); anything else is not known.
 fn level_word(v: &Value, k: &str) -> Option<String> {
     v.get(k)
@@ -601,6 +627,15 @@ impl Entry {
         // t-5916: only for an agent another agent started, for the same reason.
         if let (Some(r), Some(o)) = (self.parent_run, v.as_object_mut()) {
             o.insert("parent_run".into(), json!(run_hex(&r)));
+        }
+        // t-6584 step 5: only for a run the holder confined, for the same reason. A reader from before ignores these keys, and one
+        // that writes the entry again drops them: the run then counts as unconfined at the next take-up, the strict side.
+        if let (false, Some(o)) = (self.confined_by.is_empty(), v.as_object_mut()) {
+            o.insert("confined_by".into(), json!(self.confined_by));
+            o.insert("namespaced".into(), json!(self.namespaced));
+            if !self.git_config.is_empty() {
+                o.insert("git_config".into(), json!(self.git_config));
+            }
         }
         // t-6413: only while it was resumed for mail within the hour, for the same reason.
         if let (false, Some(o)) = (self.mail_resumes_ms.is_empty(), v.as_object_mut()) {
@@ -797,6 +832,16 @@ impl Entry {
                 .map(str::to_string),
             confinement: level_word(v, "confinement"),
             confinement_next: level_word(v, "confinement_next"),
+            confined_by: v
+                .get("confined_by")
+                .and_then(Value::as_str)
+                .filter(|w| *w == CONFINED_BY_STEP)
+                .map(str::to_string)
+                .unwrap_or_default(),
+            namespaced: flag(v, "namespaced"),
+            git_config: Some(field(v, "git_config"))
+                .filter(|p| git_config_named(p))
+                .unwrap_or_default(),
             picked: flag(v, "picked"),
             session_mismatch: flag(v, "session_mismatch"),
             prompt_revision: field(v, "prompt_revision"),
@@ -1322,6 +1367,60 @@ impl Ledger {
         }
         e.confinement = launched;
         e.confinement_next = Some(next.to_string());
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-6584 step 5 (ADR-0160 Amendment A): how the holder confined the agent's current run (`Some((namespaced, git file))`) or that
+    /// it did not (`None`), for a run this node checked: one it started, or one it took up and found confined as recorded. Written
+    /// when it changed. `false` when the ledger does not hold the agent yet, as [`Self::set_confinement`].
+    pub fn set_held_confinement(
+        &self,
+        agent_id: &str,
+        held: Option<(bool, Option<&Path>)>,
+        now_ms: u64,
+    ) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        let (by, namespaced, git) = match held {
+            Some((ns, git)) => (
+                CONFINED_BY_STEP.to_string(),
+                ns,
+                git.and_then(Path::to_str)
+                    .filter(|p| git_config_named(p))
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            None => (String::new(), false, String::new()),
+        };
+        if (e.confined_by.as_str(), e.namespaced, e.git_config.as_str())
+            == (by.as_str(), namespaced, git.as_str())
+        {
+            return true;
+        }
+        (e.confined_by, e.namespaced, e.git_config) = (by, namespaced, git);
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-6584 step 5 (ADR-0160 decision 5): the run a node took up from the holder does not check out as confined (no record of how
+    /// the holder confined it, or a process that no longer matches it), so it counts as unconfined from now on: its level is `off`
+    /// and the record goes. Its next launch writes a level again.
+    pub fn set_unconfined(&self, agent_id: &str, now_ms: u64) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        e.confinement = Some("off".to_string());
+        (e.confined_by, e.namespaced, e.git_config) = (String::new(), false, String::new());
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -2314,6 +2413,115 @@ mod tests {
             (e.confinement.as_deref(), e.confinement_next),
             (Some("off"), None)
         );
+    }
+
+    /// t-6584 step 5: how the holder confined a run is kept through a restart; an entry from before (none of the keys) reads as
+    /// before; a word, a Git file name or a folder the node does not write is not kept; `set_unconfined` makes the level `off`.
+    /// Agent-224's condition: what this writes stays readable by a reader that knows none of the keys (they are ignored, the version
+    /// is the same, and the rest of the entry is what it was), so a rollback to 0.3.80 or 0.3.81 reads the ledger.
+    #[test]
+    fn how_the_holder_confined_a_run_is_kept_and_an_older_reader_still_reads_the_entry() {
+        let dir = temp("held-confined");
+        let git = "/data/node/git-config/agent-0123456789abcdef0123456789abcdef";
+        let l = Ledger::open(&dir, 1).unwrap();
+        assert!(
+            !l.set_held_confinement("agent-1", Some((true, None)), 1),
+            "not in the ledger yet"
+        );
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&started("agent-2", "/wt/b", ""), 1);
+        assert!(l.set_confinement("agent-1", Some("worktree"), "worktree", 2));
+        assert!(l.set_confinement("agent-2", Some("worktree"), "worktree", 2));
+        let before = read_entries(&dir).unwrap();
+        assert!(l.set_held_confinement("agent-1", Some((true, Some(Path::new(git)))), 3));
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.confined_by.as_str(), e.namespaced, e.git_config.as_str()),
+            (CONFINED_BY_STEP, true, git)
+        );
+        // An entry without the keys: as before.
+        let e2 = l.get("agent-2").unwrap();
+        assert_eq!(
+            (
+                e2.confined_by.as_str(),
+                e2.namespaced,
+                e2.git_config.as_str()
+            ),
+            ("", false, "")
+        );
+        drop(l);
+        // A reader that knows none of the keys: the file's version is the one it reads, and each entry without them is the entry it
+        // was before they were written (this reader drops unknown keys exactly as one from before does: it reads by name).
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(number(&v, "version"), VERSION);
+        let mut older = v.clone();
+        for e in older["entries"].as_array_mut().unwrap() {
+            let o = e.as_object_mut().unwrap();
+            assert_eq!(o.contains_key("confined_by"), o["agent_id"] == "agent-1");
+            for k in ["confined_by", "namespaced", "git_config"] {
+                o.remove(k);
+            }
+        }
+        let stripped: Vec<Entry> = older["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Entry::from_json)
+            .collect();
+        let mut was: Vec<Entry> = before.clone();
+        // (The open marked them interrupted, and the write after `before` touched agent-1: both as read now.)
+        for e in &mut was {
+            let now = stripped.iter().find(|s| s.agent_id == e.agent_id).unwrap();
+            e.interrupted_at_ms = now.interrupted_at_ms;
+            e.updated_at_ms = stripped
+                .iter()
+                .find(|s| s.agent_id == e.agent_id)
+                .unwrap()
+                .updated_at_ms;
+        }
+        assert_eq!(stripped, was);
+        // Keys a reader does not know are ignored, not a refusal of the entry.
+        let mut unknown = v["entries"][0].clone();
+        unknown["a_key_from_later"] = json!({"x": [1, 2]});
+        assert!(Entry::from_json(&unknown).is_some());
+        // Words, names and folders the node does not write.
+        for (k, bad) in [
+            ("confined_by", json!("seatbelt-later")),
+            ("git_config", json!("relative/git-config/agent-1")),
+            ("git_config", json!("/data/node/other/agent-1")),
+            ("git_config", json!("/data/node/git-config/notes")),
+        ] {
+            let mut e = v["entries"][0].clone();
+            e[k] = bad;
+            let read = Entry::from_json(&e).unwrap();
+            assert!(
+                if k == "confined_by" {
+                    read.confined_by.is_empty()
+                } else {
+                    read.git_config.is_empty()
+                },
+                "{k}"
+            );
+        }
+        // A run that no longer checks out: `off`, and the record goes.
+        let l = Ledger::open(&dir, 30).unwrap();
+        assert!(l.set_unconfined("agent-1", 31));
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (
+                e.confinement.as_deref(),
+                e.confined_by.as_str(),
+                e.git_config.as_str()
+            ),
+            (Some("off"), "", "")
+        );
+        // A launch that was not confined through the holder clears it.
+        assert!(l.set_held_confinement("agent-2", Some((false, None)), 32));
+        assert!(l.set_held_confinement("agent-2", None, 33));
+        assert_eq!(l.get("agent-2").unwrap().confined_by, "");
     }
 
     /// ADR-0154: an agent started on a picked conversation stays marked through a restart of the node; an entry without the mark (one

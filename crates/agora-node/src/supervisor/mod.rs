@@ -932,6 +932,9 @@ pub struct AgentView {
     pub confinement: Option<&'static str>,
     /// t-577: the level a launch of this agent would get now, under this node's policy.
     pub confinement_next: &'static str,
+    /// t-6584 step 5 (ADR-0160 Amendment A): the holder runs it confined, as this node checked when it started it or took it up:
+    /// whether its own namespaces were planned, and its Git file. `None`: not confined through the holder (or not running).
+    pub held_confined: Option<(bool, Option<PathBuf>)>,
     /// ADR-0154: it runs a conversation the person picked (kept in the session ledger for a later resume).
     pub picked: bool,
     /// t-6321: its kind is given the mesh tools (a terminal kind with `[mcp]`; an adapter agent always is).

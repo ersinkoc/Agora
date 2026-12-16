@@ -315,25 +315,89 @@ pub fn write_for_result(data_dir: &Path) -> std::io::Result<PathBuf> {
 /// terminal's handle, the adapter's entry), and drops it once that process is ended and collected, is replaced by a restart (which
 /// writes a fresh file of its own), or never started (a start that fails after the file was written).
 #[derive(Debug)]
-pub struct LaunchFile(PathBuf);
+pub struct LaunchFile {
+    path: PathBuf,
+    /// t-6584 step 5: a file taken over from an earlier node ([`LaunchFile::take_over`]) is removed through what was checked then: the
+    /// folder held open and each file held open, so only those very files go, never anything put under their names since.
+    taken: Option<Box<Taken>>,
+}
+
+#[derive(Debug)]
+struct Taken {
+    dir: agora_platform::ConfinedDir,
+    /// The file and each of its companions found then, by name, held open.
+    files: Vec<(std::ffi::OsString, std::fs::File)>,
+}
 
 impl LaunchFile {
     /// Takes ownership of the file at `path`, which [`write_for`] made for one launch.
     pub fn new(path: PathBuf) -> Self {
-        Self(path)
+        Self { path, taken: None }
     }
 
     /// Where the file is.
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    /// t-6584 step 5 (ADR-0160 Amendment A): takes over the file an earlier node wrote for the launch of an agent this node takes up
+    /// from the holder, so it is removed when that agent ends here. The caller takes it only for the very process that launch
+    /// started (`take_up_confinement`). Only a name [`write_for`] makes (`agent-` and 32 hex digits) directly in this node's own
+    /// folder ([`directory`] of `data_dir`'s real path, as a launch names it) is taken, and only while it is a regular file there.
+    /// The folder is opened without following a link (refused when it is one), and the file and its companions are opened in it
+    /// without following one; all are held open. The removal ([`Drop`]) removes a name only while it is still the file held open
+    /// (device and inode, `ConfinedDir::remove_owned`) in the folder held open: a link or another file put there since stays, and
+    /// nothing is looked up by path again. The check and the removal are two calls: a name renamed between them can go, which only
+    /// a writer in this node's private folder can do, and such a writer could remove it anyway (`docs/specs/holder-link.md`). Anything else is `None` and nothing is removed. Unix only (`None` elsewhere: no node
+    /// records such a file there).
+    pub fn take_over(data_dir: &Path, path: &Path) -> Option<Self> {
+        if !cfg!(unix) {
+            return None;
+        }
+        let name = path.file_name()?;
+        let plain = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("agent-"))
+            .is_some_and(|hex| {
+                hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            });
+        // The folder as a launch names it: the data folder's real path (`Sandboxes::git_config`).
+        let data_dir = std::fs::canonicalize(data_dir).ok()?;
+        if !plain || directory(&data_dir).join(name) != path {
+            return None;
+        }
+        let dir = agora_platform::ConfinedDir::open_root(&data_dir)
+            .and_then(|root| root.subdir(std::ffi::OsStr::new("git-config"), false))
+            .ok()?;
+        let mut files = vec![(name.to_os_string(), dir.open_read(name).ok()?)];
+        // G015's copies: each one there now, held the same way; one missing or not a regular file is left alone.
+        for copy in companions(path) {
+            if let Some(n) = copy.file_name() {
+                if let Ok(f) = dir.open_read(n) {
+                    files.push((n.to_os_string(), f));
+                }
+            }
+        }
+        Some(Self {
+            path: path.to_path_buf(),
+            taken: Some(Box::new(Taken { dir, files })),
+        })
     }
 }
 
 impl Drop for LaunchFile {
     fn drop(&mut self) {
+        // t-6584 step 5: a file taken over goes only as the very file found then.
+        if let Some(taken) = &self.taken {
+            let Taken { dir, files } = taken.as_ref();
+            for (name, file) in files {
+                let _ = dir.remove_owned(file, name);
+            }
+            return;
+        }
         // Through the folder held open, so a link where the folder was is not followed. Already gone (removed by hand, or the
         // folder with it) is fine: there is nothing left to remove.
-        let (Some(folder), Some(name)) = (self.0.parent(), self.0.file_name()) else {
+        let (Some(folder), Some(name)) = (self.path.parent(), self.path.file_name()) else {
             return;
         };
         let (Some(root), Some(sub)) = (folder.parent(), folder.file_name()) else {
@@ -344,7 +408,7 @@ impl Drop for LaunchFile {
         {
             let _ = dir.remove_file(name);
             // G015: its copies of the person's excludes and attributes files.
-            for copy in companions(&self.0) {
+            for copy in companions(&self.path) {
                 if let Some(n) = copy.file_name() {
                     let _ = dir.remove_file(n);
                 }
@@ -584,6 +648,100 @@ mod tests {
         // One removed already is not an error.
         drop(LaunchFile::new(p));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-6584 step 5: an earlier node's file is taken over only by the name and folder this node writes, and its removal never
+    /// follows a link, also one put in its place (or in place of its folder) after the check.
+    #[cfg(unix)]
+    #[test]
+    fn a_taken_over_launch_file_is_only_ever_the_nodes_own() {
+        use std::os::unix::fs::symlink;
+        // The real path, as a launch names its file (`/tmp` is a link on macOS).
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("agora-gc-take-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(directory(&data)).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let name = format!("agent-{}", "0123456789abcdef".repeat(2));
+        let own = directory(&data).join(&name);
+        let precious = outside.join(&name);
+        std::fs::write(&precious, "keep").unwrap();
+        // The node's own file: taken, and removed with its companions when dropped.
+        std::fs::write(&own, "x").unwrap();
+        for c in companions(&own) {
+            std::fs::write(c, "x").unwrap();
+        }
+        let file = LaunchFile::take_over(&data, &own).expect("its own file");
+        drop(file);
+        assert!(!own.exists());
+        assert!(companions(&own).iter().all(|c| !c.exists()));
+        // Not taken: a missing file, another name, another folder, a path that goes up and back, a link in its place.
+        assert!(LaunchFile::take_over(&data, &own).is_none());
+        for bad in [
+            directory(&data).join("agent-x"),
+            directory(&data).join(format!("agent-{}", "0123456789ABCDEF".repeat(2))),
+            directory(&data).join(format!("other-{}", "0123456789abcdef".repeat(2))),
+            precious.clone(),
+            directory(&data).join("..").join("git-config").join(&name),
+        ] {
+            if let Some(parent) = bad.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&bad, "x");
+            assert!(LaunchFile::take_over(&data, &bad).is_none(), "{bad:?}");
+        }
+        std::fs::remove_file(directory(&data).join("agent-x")).unwrap();
+        // (The path that goes up and back wrote the node's own name, and the loop wrote the outside file too.)
+        std::fs::remove_file(&own).unwrap();
+        std::fs::write(&precious, "keep").unwrap();
+        symlink(&precious, &own).unwrap();
+        assert!(LaunchFile::take_over(&data, &own).is_none());
+        std::fs::remove_file(&own).unwrap();
+        // Swapped for a link after the check: the link is not the file taken, so it stays, and what it points at too.
+        std::fs::write(&own, "x").unwrap();
+        let file = LaunchFile::take_over(&data, &own).expect("its own file");
+        std::fs::remove_file(&own).unwrap();
+        symlink(&precious, &own).unwrap();
+        drop(file);
+        assert!(std::fs::symlink_metadata(&own)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep");
+        std::fs::remove_file(&own).unwrap();
+        // agent-246: replaced by another regular file (and a companion by another) after the check: neither is removed.
+        std::fs::write(&own, "x").unwrap();
+        let ignore = companions(&own)[0].clone();
+        std::fs::write(&ignore, "x").unwrap();
+        let file = LaunchFile::take_over(&data, &own).expect("its own file");
+        for p in [&own, &ignore] {
+            std::fs::remove_file(p).unwrap();
+            std::fs::write(p, "someone else's").unwrap();
+        }
+        drop(file);
+        for p in [&own, &ignore] {
+            assert_eq!(
+                std::fs::read_to_string(p).unwrap(),
+                "someone else's",
+                "{p:?}"
+            );
+            std::fs::remove_file(p).unwrap();
+        }
+        // Its folder swapped for a link to another folder after the check: nothing is removed there (the file taken goes from the
+        // folder held, where it now is).
+        std::fs::write(&own, "x").unwrap();
+        let file = LaunchFile::take_over(&data, &own).expect("its own file");
+        std::fs::rename(directory(&data), base.join("moved")).unwrap();
+        symlink(&outside, directory(&data)).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read_to_string(&precious).unwrap(), "keep");
+        assert!(!base.join("moved").join(&name).exists());
+        // And a folder that is a link is refused at the check too.
+        assert!(LaunchFile::take_over(&data, &own).is_none());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// t-2847: the TLS line is the node's own fixed value, written only where the platform names a library.

@@ -731,6 +731,58 @@ step's spawn handed to the holder (`agora_platform::spawn_confined_through_holde
 
 `agora doctor` says which way confined agents start (`confined-held`, `confined-not-held`, Linux).
 
+### How the next node takes it up (Linux, step 5)
+A node that attaches to the holder takes up the agents it kept as before. For one the holder started confined it does three more
+things (`daemon/workers.rs`, `take_up_confinement`):
+1. **The record.** The node that started the agent wrote in the session ledger how the holder confined it, next to the level
+   (`confined_by = "step"`, `namespaced`, `git_config`; the node's private file, not protocol). An entry from before has none of
+   them. A reader from before ignores them, and drops them when it writes the entry again.
+2. **The check.** The level is kept only when the record says `step` and the process still checks out:
+   - it is the process the ledger recorded (pid, start time, boot);
+   - its parent is the holder and `NoNewPrivs` is 1, read as at the start (step 4's check);
+   - when namespaces were planned, its user and mount namespaces are not the node's.
+
+   Anything else with a level other than `off` counts as unconfined from then on: the level becomes `off` and the record goes (ADR-0160
+   decision 5, the strict side). The agent runs on either way. A debug build can fail every check on purpose
+   (`AGORA_TEST_TAKE_UP_UNCONFINED`) for the test that proves the `off` side.
+3. **The Git file.** For the very process the ledger recorded, the file of its launch is taken over (`LaunchFile::take_over`), so
+   it goes when the agent ends here, is stopped, or is replaced by a restart's own. Only a name the node writes (`agent-` and 32 hex
+   digits) directly in the node's own `git-config` folder is taken, and only while it is a regular file there.
+   - The folder is opened without following a link, and the file and its companions are opened in it the same way. All of them stay
+     held open.
+   - The removal takes a name only while it is still the file held open (device and inode) in the folder held open. A link or
+     another file put there since stays, and no path is looked up again.
+   - **The limit:** the check and the removal are two calls (`fstatat`, then `unlinkat`), so a name renamed between them could be
+     removed. Only someone who can write in the node's `git-config` folder can rename there, and that someone can remove the name
+     anyway. The folder is the node's own, kept to its user (`ensure_private_dir`, `0700`). A confined agent is never given it: a
+     launch writes no Git file into a folder its agent may write or read (`Sandboxes::git_config`), and the agent may only read its
+     own file. The holder is the same user's process. So the race grants nothing that this writer does not already have.
+   - A process that is not the recorded one takes no file: it stays where it is.
+
+`sandbox.hold` stays off by default until the plan's real-run proofs are in; turning it on is a commit of its own.
+
+### Tested (step 5)
+- **The real node** (`node_start_step.rs`):
+  - a node takes up the held confined agent the node before it started;
+  - the level stays `worktree` with the record;
+  - the Git file is kept while the agent runs and removed when it is stopped;
+  - with the check failed by the seam, the level becomes `off` and the record goes, while the agent runs on and its Git file
+    still goes with it.
+- **The ledger:**
+  - the record is kept through a restart, and an entry from before reads as before;
+  - a word, name or folder the node does not write is dropped;
+  - a reader that knows none of the keys reads the rest of the entry as before (same version, unknown keys ignored).
+
+  By hand, a 0.3.80 node read a ledger this version wrote: it listed the agent, then wrote the entry again without the keys.
+- **`take_over`:**
+  - other names, another folder, a path that goes up and back, and a link in the file's place are all refused;
+  - after the check, a link, or another regular file put in the file's or a companion's place, is not removed;
+  - the folder swapped for a link after the check removes nothing outside.
+- **Red proofs:** each test is seen failing with its piece removed: the link check in `take_over`, the removal through the files
+  held open, and the `off` write at a take-up
+  that does not check out. A data folder named by another spelling than its real path also left the Git file behind; this was
+  found and fixed while building.
+
 ### Tested (step 2, `crates/agora/tests/hold_step.rs`, Linux, a real holder)
 - **The step and its descriptors:** the step runs from the image as the holder's child with an empty environment, and it holds
   nothing of the holder's beyond its socket and `/dev/null`.

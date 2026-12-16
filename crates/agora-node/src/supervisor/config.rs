@@ -421,8 +421,9 @@ impl Supervisor {
         self.notify_run(&id, &project, run_id);
         // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working. A
         // restart of its process launches with what a launch gets for that endpoint (`extras_for`), not bare: without them the
-        // restarted agent would leave the mesh. The process the holder kept is never confined (a confined agent is always the
-        // node's own, `launch.rs`), and the endpoint admits it as the user's. A restart of it is confined where this node confines
+        // restarted agent would leave the mesh. The process the holder kept is the user's, or (t-6584, Linux) one the holder started
+        // confined: its confinement is checked by the caller (`take_up_held`), and the endpoint, at the same path, is one it was
+        // given at its launch. A restart of it is confined where this node confines
         // its kind, so the identity that restart will run under is made now, as `inject` makes one for a launch, and the endpoint
         // admits that identity too (ADR-0050 Amendment B on Windows). Without it a confined restart could not reach its endpoint.
         let identity = if self.sandbox.level_for(&project, &kind) == crate::sandbox::Level::Off {
@@ -493,6 +494,27 @@ impl Supervisor {
     /// to read afresh (a terminal agent that waits for its next prompt may stay silent for hours). Until a screen rule speaks, it shows the
     /// state the ledger last knew. The source stays `Screen`, so a real detection (and any reported state) replaces it on the next check,
     /// and nothing is made up: `Unknown` stays when the ledger knew no state.
+    /// t-6584 step 5 (ADR-0160 Amendment A): what the node found of an agent it took up from the holder that an earlier node had
+    /// started confined there: `namespaced` when it still checks out as recorded (`None`: it does not), and the Git file of its launch
+    /// ([`crate::gitconfig::LaunchFile::take_over`]), which is removed when it ends here or is replaced by a restart's own.
+    pub fn take_up_confinement(
+        &mut self,
+        id: &AgentId,
+        namespaced: Option<bool>,
+        file: Option<crate::gitconfig::LaunchFile>,
+    ) {
+        let Some(e) = self.agents.get_mut(id) else {
+            return;
+        };
+        e.terminal = e.terminal.take().map(|t| {
+            let t = t.with_launch_file(file);
+            match namespaced {
+                Some(ns) => t.confined_in_holder(ns),
+                None => t,
+            }
+        });
+    }
+
     pub fn seed_reattached_state(&mut self, id: &AgentId, last: Option<AgentState>) {
         let Some(state) = last.filter(|s| *s != AgentState::Unknown) else {
             return;

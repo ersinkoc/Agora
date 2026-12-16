@@ -1320,6 +1320,73 @@ pub(super) fn ledger_state(word: &str) -> Option<agora_core::AgentState> {
     }
 }
 
+/// t-6584 step 5 (ADR-0160 Amendment A, decision 5): an agent taken up from the holder keeps a confined level only when an earlier node
+/// recorded that the holder started it confined (`confined_by`) and its process still checks out as that record says: the process
+/// the ledger recorded (pid, start time, boot), the holder's child, `NoNewPrivs` set, and its own namespaces when they were planned
+/// ([`agora_platform::confined_as_planned`]). Anything else with a level other than `off` counts as unconfined from now on (the
+/// strict side: a policy that wants confined agents treats it as one that is not). The agent runs on either way. The Git file of
+/// its launch is taken over when it is the node's own and the process is the one the ledger recorded
+/// ([`crate::gitconfig::LaunchFile::take_over`]), so it goes when the agent ends; otherwise it is left where it is.
+fn take_up_confinement(
+    sup: &mut Supervisor,
+    ledger: &crate::ledger::Ledger,
+    cfg: &NodeConfig,
+    entry: &crate::ledger::Entry,
+    pid: u32,
+    holder: u32,
+) {
+    let id = AgentId::new(entry.agent_id.clone());
+    let recorded = entry.confined_by == crate::ledger::CONFINED_BY_STEP;
+    let confined_level = entry.confinement.as_deref().is_some_and(|l| l != "off");
+    let same_process = || {
+        entry.process().is_some_and(|p| {
+            p.pid == pid
+                && agora_platform::process_identity(pid)
+                    .is_ok_and(|now| (now.started, &now.boot) == (p.started, &p.boot))
+        })
+    };
+    // agent-246: the Git file is taken only for the very process its launch started (another run's entry naming it takes nothing).
+    let same = same_process();
+    let file = (recorded && same && !entry.git_config.is_empty())
+        .then(|| {
+            crate::gitconfig::LaunchFile::take_over(&cfg.data_dir, Path::new(&entry.git_config))
+        })
+        .flatten();
+    // The process is compared with the ledger before and after the confinement check (which reads its own start time before and
+    // after too), so both checks are of the same process.
+    let checks_out = recorded
+        && confined_level
+        && !test_take_up_unconfined()
+        && same
+        && agora_platform::confined_as_planned(pid, holder, entry.namespaced)
+        && same_process();
+    if checks_out {
+        sup.take_up_confinement(&id, Some(entry.namespaced), file);
+        return;
+    }
+    sup.take_up_confinement(&id, None, file);
+    if recorded || confined_level {
+        crate::log_line!(
+            "holder: {} is taken up as unconfined: its confinement does not check out",
+            id.as_str()
+        );
+        ledger.set_unconfined(id.as_str(), now_ms());
+    }
+}
+
+/// A test seam, compiled into a debug build only (a release build has neither the variable's name nor the code that reads it): with
+/// `AGORA_TEST_TAKE_UP_UNCONFINED` set, no taken-up agent's confinement checks out (`crates/agora/tests/node_start_step.rs`).
+#[cfg(debug_assertions)]
+fn test_take_up_unconfined() -> bool {
+    std::env::var_os("AGORA_TEST_TAKE_UP_UNCONFINED").is_some()
+}
+
+/// The seam described above: never in a release build.
+#[cfg(not(debug_assertions))]
+fn test_take_up_unconfined() -> bool {
+    false
+}
+
 /// ADR-0079 decisions 4 and 9: attaches to the node's holder if one runs, and puts back every agent it kept running that the ledger
 /// says it holds (the same holder, by pid and start time). Whatever is not put back is **ended through the holder**, never left
 /// attached and unread: the attach made the holder stop reading each terminal and forget its buffer, and the node drops what it does
@@ -1409,6 +1476,7 @@ pub(super) fn take_up_held(
                     .join(format!("resume-{id}"))
             }),
         };
+        let held_pid = h.info.info.pid;
         // A failed take-up consumes the terminal: the agent is ended by name below, like the others.
         if sup
             .adopt_held(restore, h, &session, held_since(since_ms), Instant::now())
@@ -1429,6 +1497,7 @@ pub(super) fn take_up_held(
             });
             continue;
         }
+        take_up_confinement(sup, ledger, cfg, &entry, held_pid, session.pid);
         sup.seed_reattached_state(&AgentId::new(id.clone()), ledger_state(&entry.last_state));
         sup.set_kept_launch(
             &AgentId::new(id.clone()),

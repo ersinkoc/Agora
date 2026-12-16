@@ -614,8 +614,11 @@ pub struct TerminalHandle {
     /// ADR-0079: the process belongs to the node's terminal holder (it outlives the node).
     held: bool,
     /// #933: the generated Git configuration of this launch (ADR-0098), removed once the process is ended (fields drop after
-    /// [`Drop::drop`] killed it). Only a confined launch has one, and a confined agent is never the holder's.
+    /// [`Drop::drop`] killed it). Only a confined launch has one: the node's own process, or (t-6584) one the holder started confined.
     launch_file: Option<crate::gitconfig::LaunchFile>,
+    /// t-6584 step 5 (ADR-0160 Amendment A): the holder started this process confined (Linux), checked by the node that started it or
+    /// took it up: whether its own namespaces were planned. `None`: not confined through the holder.
+    held_confined: Option<bool>,
     /// When the process was started through `systemd-run` in a scope of its own (`agora_platform::in_own_scope`); `None` otherwise.
     scoped_at: Option<Instant>,
     /// ADR-0117: how many writes of input reached the process (a person's keys, a paste, a typed prompt), so detection can tell that
@@ -1008,6 +1011,7 @@ impl TerminalHandle {
             thread: Some(thread),
             held: false,
             launch_file: None,
+            held_confined: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
@@ -1022,6 +1026,26 @@ impl TerminalHandle {
     pub(crate) fn with_launch_file(mut self, file: Option<crate::gitconfig::LaunchFile>) -> Self {
         self.launch_file = file;
         self
+    }
+
+    /// t-6584 step 5: marks this held process as one the holder started confined, as checked (`namespaced`: its own namespaces were
+    /// planned and found), so the session ledger records it for the node that takes it up next.
+    #[must_use]
+    pub(crate) fn confined_in_holder(mut self, namespaced: bool) -> Self {
+        self.held_confined = Some(namespaced);
+        self
+    }
+
+    /// t-6584 step 5: how the holder confined this process (`Some((namespaced, its Git file))`), or `None` when it did not.
+    pub(crate) fn held_confinement(&self) -> Option<(bool, Option<&std::path::Path>)> {
+        self.held_confined.map(|ns| {
+            (
+                ns,
+                self.launch_file
+                    .as_ref()
+                    .map(crate::gitconfig::LaunchFile::path),
+            )
+        })
     }
 
     /// ADR-0118: the report token this process was started with (a replacement process gets a new handle and a new token).
@@ -2257,6 +2281,7 @@ mod tests {
             thread: None,
             held: false,
             launch_file: None,
+            held_confined: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
@@ -2301,6 +2326,7 @@ mod tests {
             thread: None,
             held: false,
             launch_file: None,
+            held_confined: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
