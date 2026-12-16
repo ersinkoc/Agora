@@ -44,7 +44,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   an accent underline that never cut a word; then the list in flat 40 px rows (each on its own tile inside its group's card; the one in front and its group's band in the accent, no framed cards), which scrolls
   only up and down; a hovered row's Rename and Close cover its end on the row's colour (t-3977, `docs/ux/shell-chrome.md`). Board: its head holds
   **Add task**, the one primary action, for a shared board you can edit (it opens the new-task dialog over the project's columns,
-  t-4357); a Projects group lists the shared boards, then All projects last, each with a second line of its tasks and how many are
+  t-4357). If the saved copy of a shared board cannot be read, the owner sees recovery actions above the columns.
+  Other people who can see that board see a notice that the owner can recover it (ADR-0039 Amendments E and F).
+  A Projects group lists the shared boards, then All projects last, each with a second line of its tasks and how many are
   being done ("12 tasks · 4 doing"); a project is named as Home names it (its first open agent's name for it), also in its title, the
   crumb and All projects, though its folder may be named differently on each machine (t-3963); under them, **Show** (folded at first):
   the shown board's order and grouping, then its agent, machine, role, label and priority filters, which its columns read (t-4304,

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { BoardModel } from '../net/view';
 import { t } from '../i18n';
 import { downloadName, recoverErrorKey, type BoardNoticeApi, type BoardRecoverApi, type ResetDone, type SavedCopy } from '../net/boardRecover';
@@ -15,6 +15,15 @@ export const BoardRecoverContext = createContext<BoardRecoverApi | undefined>(un
  * and cheap; for a board that reads it answers `board.recover_not_needed` and nothing shows.
  */
 export const asksRecovery = (board: Pick<BoardModel, 'writer'>): boolean => !board.writer;
+
+// The project can change without closing the Board. Drop the previous notice and any saved download immediately.
+export function BoardRecovery({ board }: { board: BoardModel }) {
+  if (!asksRecovery(board)) return null;
+  return <Fragment key={board.projectId}>
+    <BoardRecoverNotice projectId={board.projectId} project={board.project} />
+    <BoardUnreadableNotice projectId={board.projectId} />
+  </Fragment>;
+}
 
 type Said = { key: string; tone: 'danger' | 'success'; count?: number };
 

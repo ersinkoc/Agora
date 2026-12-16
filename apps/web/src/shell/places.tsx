@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { AskTimes } from '../components/AskTimes';
+import { BoardRecovery } from '../components/BoardRecover';
 import { BoardColumns } from '../components/BoardView';
 import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
@@ -391,6 +392,7 @@ function BoardMain(p: PlaceProps) {
       <span>{t('shell-board-not-listed')}</span>
       <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
     </p>}
+    {page === 'columns' && <BoardRecovery board={board} />}
     {page === 'columns' ? <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openBoardPage(board.projectId, 'flow')} />
       : <BoardProjectPage board={board} page={page} machines={p.state.machines} />}
   </div>;

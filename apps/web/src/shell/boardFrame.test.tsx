@@ -11,6 +11,7 @@ import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { BoardModel, MachineModel } from '../net/view';
 import type { BoardEditApi } from '../net/boardEdit';
+import { BoardNoticeContext, BoardRecoverContext } from '../components/BoardRecover';
 import { BoardEditContext } from '../components/BoardTaskDetails';
 import { TITLE_MAX, plain } from '../components/boardColumns';
 import { PLACES } from './places';
@@ -64,6 +65,46 @@ const select = (label: string) => host.querySelector<HTMLSelectElement>(`aside [
 const login = () => boards().find((b) => b.projectId === 'demo-login');
 
 describe('the Board\'s second area is its frame (R4-1)', () => {
+  it('shows the shared board notice once, clears it on a project change and skips machine boards', async () => {
+    const unreadable = vi.fn(async (id: string) => id === 'demo-login');
+    const api = { unreadable };
+    const show = async (id: string, writer?: BoardModel['writer']) => {
+      const p = props();
+      const board = { ...login()!, projectId: id, writer, tasks: [], shared: false };
+      await act(async () => root.render(<BoardNoticeContext.Provider value={api}>
+        <Main {...p} state={{ ...p.state, boards: [board] }} nav={{ ...p.nav, item: id }} />
+      </BoardNoticeContext.Provider>));
+    };
+    // A refused board can look unshared when only one of its machines is online.
+    await show('demo-login');
+    await show('demo-login');
+    expect(host.querySelector('[data-board-unreadable]')?.textContent).toContain('The owner can recover it.');
+    expect(host.querySelector('[data-board-recover]')).toBeNull();
+    await show('another');
+    expect(host.querySelector('[data-board-unreadable]')).toBeNull();
+    await show('local', { id: 'desk', name: 'Desk' });
+    expect(unreadable.mock.calls).toEqual([['demo-login'], ['another']]);
+  });
+
+  it('shows the owner recovery actions above the selected project’s tasks', async () => {
+    const status = vi.fn(async (id: string) => id === 'demo-login' ? { totalBytes: 3, sha256: 'a'.repeat(64) } : undefined);
+    const api = { status, download: vi.fn(), reset: vi.fn() };
+    await act(async () => root.render(<BoardRecoverContext.Provider value={api}>
+      <Main {...props()} />
+    </BoardRecoverContext.Provider>));
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledWith('demo-login');
+    expect(host.querySelector('[data-board-recover] button')).not.toBeNull();
+    expect(host.querySelector('[data-board-unreadable]')).toBeNull();
+    const p = props();
+    const other = { ...login()!, projectId: 'other', tasks: [] };
+    await act(async () => root.render(<BoardRecoverContext.Provider value={api}>
+      <Main {...p} state={{ ...p.state, boards: [other] }} nav={{ ...p.nav, item: 'other' }} />
+    </BoardRecoverContext.Provider>));
+    expect(status).toHaveBeenLastCalledWith('other');
+    expect(host.querySelector('[data-board-recover]')).toBeNull();
+  });
+
   it('puts Add task in the side head, the one primary action, and none in the main bar', () => {
     draw();
     const add = host.querySelector<HTMLButtonElement>('aside [data-board-add-task]');
