@@ -388,6 +388,7 @@ mod tests {
 
     #[test]
     fn hidden_characters_are_named_and_shown() {
+        assert_eq!(visible("a\tb\r\nc"), "a\tb\\u{d}\nc");
         for c in [
             '\u{ad}',
             '\u{61c}',
@@ -414,5 +415,23 @@ mod tests {
             assert!(!is_hidden(c), "{:x}", u32::from(c));
         }
         assert_eq!(visible("a\u{200b}b\u{1b}c\nd"), "a\\u{200b}b\\u{1b}c\nd");
+    }
+
+    #[test]
+    fn keycaps_need_a_supported_base_and_the_enclosing_mark() {
+        for base in ['0', '9', '#', '*'] {
+            assert!(in_emoji_sequence(&[base, '\u{fe0f}', '\u{20e3}'], 1));
+            assert!(!in_emoji_sequence(&[base, '\u{fe0f}'], 1));
+            assert!(!in_emoji_sequence(&[base, '\u{fe0f}', 'x'], 1));
+        }
+        assert!(!in_emoji_sequence(&['a', '\u{fe0f}', '\u{20e3}'], 1));
+    }
+
+    #[test]
+    fn a_joiner_can_follow_an_emoji_with_a_variation_selector() {
+        let joined = |middle| in_emoji_sequence(&['❤', middle, '\u{200d}', '🔥'], 2);
+        assert!(joined('\u{fe0f}'));
+        assert!(!joined('x'));
+        assert!(!in_emoji_sequence(&['❤', '\u{fe0f}', '\u{200d}'], 2));
     }
 }

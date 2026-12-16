@@ -75,6 +75,7 @@ mod tests {
             "a~b.txt",
             "pages/[id].tsx",
             "résumé.md",
+            "release notes.txt",
         ] {
             assert!(windows_plain(ok), "{ok} should be allowed");
         }

@@ -354,6 +354,9 @@ mod tests {
             "İletişim",
             "Pano sorumlusu",
             "deSIGNer",
+            "De-signer",
+            " Planner",
+            "Planner ",
             "Board keeper",
             "Ｌｅａｄｅｒ",
             "a\u{202e}b",
@@ -389,5 +392,188 @@ mod tests {
             .apply_specialist(3, Change::Clear(holder(1), a))
             .is_err());
         assert_eq!(team, before);
+    }
+
+    fn refuse(team: &mut TeamState, change: Change, error: TeamError) {
+        let before = team.clone();
+        assert_eq!(team.apply_specialist(team.version(), change), Err(error));
+        assert_eq!(*team, before);
+    }
+
+    #[test]
+    fn names_count_scalars_but_instructions_count_utf8_bytes() {
+        let mut team = TeamState::new();
+        let limit = Definition {
+            name: "ü".repeat(48),
+            instructions: "ş".repeat(4096),
+            ..design()
+        };
+        team.apply_specialist(0, Change::Create(limit.clone()))
+            .unwrap();
+        let role = Revision { id: 1, revision: 1 };
+        assert_eq!(team.definition(role), Some(&limit));
+        for d in [
+            Definition {
+                name: "ü".repeat(49),
+                ..design()
+            },
+            Definition {
+                instructions: limit.instructions + "a",
+                ..design()
+            },
+        ] {
+            refuse(&mut team, Change::Create(d), TeamError::InvalidChange);
+        }
+    }
+
+    #[test]
+    fn a_full_catalogue_accepts_edits_and_reuses_space_but_never_ids() {
+        let mut team = TeamState::new();
+        for i in 0..32 {
+            let d = Definition {
+                name: format!("Design {i}"),
+                ..design()
+            };
+            team.apply_specialist(i, Change::Create(d)).unwrap();
+        }
+        refuse(
+            &mut team,
+            Change::Create(design()),
+            TeamError::InvalidChange,
+        );
+        let role = Revision { id: 1, revision: 1 };
+        team.apply_specialist(32, Change::Edit(role, design()))
+            .unwrap();
+        let edited = Revision {
+            id: 1,
+            revision: 33,
+        };
+        assert_eq!(team.definition(edited), Some(&design()));
+        team.apply_specialist(33, Change::Delete(edited)).unwrap();
+        team.apply_specialist(34, Change::Create(design())).unwrap();
+        assert_eq!(team.definitions().count(), 32);
+        assert_eq!(team.definition(edited), None);
+        assert_eq!(
+            team.definition(Revision {
+                id: 35,
+                revision: 35
+            }),
+            Some(&design())
+        );
+    }
+
+    #[test]
+    fn duplicate_edits_and_assignments_keep_the_version_and_binding() {
+        let (mut team, a) = ready();
+        refuse(
+            &mut team,
+            Change::Edit(a.role, design()),
+            TeamError::Unchanged,
+        );
+        refuse(
+            &mut team,
+            Change::Assign(holder(1), a.clone()),
+            TeamError::Unchanged,
+        );
+        // Same name, new brief: editing one's own definition is allowed.
+        let d = Definition {
+            instructions: "Check contrast.".into(),
+            ..design()
+        };
+        let result = team
+            .apply_specialist(4, Change::Edit(a.role, d.clone()))
+            .unwrap();
+        assert_eq!(result.changed, [holder(1)]);
+        assert_eq!(team.definition(Revision { id: 3, revision: 5 }), Some(&d));
+        assert!(!team.holds_specialist(&holder(1), &a));
+    }
+
+    #[test]
+    fn an_assignment_needs_both_the_base_role_and_the_members_own_run() {
+        let (mut team, a) = ready();
+        refuse(
+            &mut team,
+            Change::Assign(holder(2), a),
+            TeamError::InvalidChange,
+        );
+        let d = Definition {
+            name: "Proofreader".into(),
+            base: Role::Reviewer,
+            ..design()
+        };
+        team.apply_specialist(4, Change::Create(d)).unwrap();
+        let assignment = Assignment {
+            role: Revision { id: 5, revision: 5 },
+            run: holder(2).first_run,
+        };
+        refuse(
+            &mut team,
+            Change::Assign(holder(2), assignment),
+            TeamError::InvalidChange,
+        );
+    }
+
+    #[test]
+    fn editing_or_deleting_one_definition_preserves_other_assignments() {
+        let (mut team, a) = ready();
+        let d = Definition {
+            name: "Planner".into(),
+            ..design()
+        };
+        team.apply_specialist(4, Change::Create(d)).unwrap();
+        let b = Assignment {
+            role: Revision { id: 5, revision: 5 },
+            run: holder(2).first_run,
+        };
+        team.apply_specialist(5, Change::Assign(holder(2), b.clone()))
+            .unwrap();
+        let edited = Definition {
+            name: "Layout".into(),
+            ..design()
+        };
+        for change in [Change::Edit(a.role, edited), Change::Delete(a.role)] {
+            let mut copy = team.clone();
+            let result = copy.apply_specialist(6, change).unwrap();
+            assert_eq!(result.changed, [holder(1)]);
+            assert_eq!(copy.assignments().count(), 1);
+            assert!(copy.holds_specialist(&holder(2), &b));
+        }
+    }
+
+    #[test]
+    fn restored_revisions_are_ordered_and_cannot_share_a_team_version() {
+        let (team, a) = ready();
+        let snapshot = |version| {
+            TeamState::restore(version, team.members().map(|(i, m)| (i.clone(), m.clone())))
+                .unwrap()
+        };
+        for (id, revision) in [(0, 3), (4, 3), (3, 5)] {
+            let role = Revision { id, revision };
+            assert_eq!(
+                snapshot(4).with_specialists([(role, design())], []),
+                Err(TeamError::Inconsistent)
+            );
+        }
+        let edited = Revision { id: 3, revision: 4 };
+        let other = Definition {
+            name: "Planner".into(),
+            ..design()
+        };
+        assert_eq!(
+            snapshot(4).with_specialists(
+                [(edited, design()), (Revision { id: 4, revision: 4 }, other)],
+                []
+            ),
+            Err(TeamError::Inconsistent)
+        );
+        // A definition can be the latest change, but assigning it takes another version.
+        let latest = snapshot(3)
+            .with_specialists([(a.role, design())], [])
+            .unwrap();
+        assert_eq!(latest.definition(a.role), Some(&design()));
+        assert_eq!(
+            snapshot(3).with_specialists([(a.role, design())], [(holder(1), a)]),
+            Err(TeamError::Inconsistent)
+        );
     }
 }

@@ -437,6 +437,8 @@ mod tests {
         );
         assert_eq!(t.acquire("", &ag("a"), 0, 1), Err(LeaseError::InvalidPath));
         assert_eq!(t.acquire("x", &ag("a"), 0, 0), Err(LeaseError::ZeroTtl));
+        // An invalid duration is reported before the path is inspected.
+        assert_eq!(t.acquire("", &ag("a"), 0, 0), Err(LeaseError::ZeroTtl));
     }
 
     #[test]
@@ -499,5 +501,20 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn releasing_one_path_preserves_the_holders_other_lease() {
+        let mut table = LeaseTable::new();
+        let owner = ag("owner");
+        let other = ag("other");
+        assert!(table.acquire("src/a", &owner, 0, 10).is_ok());
+        assert!(table.acquire("src/b", &owner, 0, 20).is_ok());
+        assert_eq!(table.blocking_lease("src", &owner, 1), None);
+        assert!(table.release("src/a", &owner));
+        assert!(!table.release("src/a", &owner));
+        assert_eq!(table.blocked_for("src/a", &other, 1), None);
+        assert_eq!(table.blocked_for("src/b", &other, 1), Some(&owner));
+        assert_eq!(table.blocked_for("src/b", &other, 20), None);
     }
 }
