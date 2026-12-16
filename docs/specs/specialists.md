@@ -134,3 +134,15 @@ record in force is exactly the signed enable and every pinned member holds exact
 `flow.shared.v1`, the plan limit, the rates). A slot with no pin is given as for an ordinary flow. A pinned check still waits for the owner
 (step 09), and a machine of step 07 refuses a pinned give (it keeps no pinned flow to check it against). A pin that goes stale after the give
 is dispatched does not undo a claim; the next give checks again.
+
+A node takes a pinned give the hub carries (step 09a) by its own checks, in the specialist domain, against the pins the owner signed and
+this node keeps whole: the same version, digest, expiry and trusted-device rules as an ordinary flow, the signature over the specialist
+message only; then a pinned slot goes to the agent the statement names (node, agent, first run) and to no other member of its role, only
+while that agent runs the pinned run now (`flow.stale_version` otherwise, `protocol.invalid_message` `agent_id` for another agent); a slot
+without a pin is bound as for an ordinary flow; the machine's skip-permissions and rate rules follow, then the claim. **The revision is
+the hub's check, not the node's.** The node keeps no specialist table, and nothing delivers specialist text to an agent yet; an edit of a
+definition drops its assignments, but the owner may assign the new revision to the same running run, so the run id does not imply the
+revision. The risk is bounded: definitions and assignments are owner-signed through the team writer, so a hub that errs or races can at
+worst have the same owner-signed pinned agent and run work under another owner-signed revision of its role; it cannot widen what the
+agent may do (identity and run, permissions and node limits stay node-checked). Having the node attest the revision once instructions are
+delivered needs a team statement field (see `docs/backlog/follow-ups.md`).

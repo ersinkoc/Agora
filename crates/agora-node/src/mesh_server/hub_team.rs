@@ -109,6 +109,15 @@ pub(crate) struct SharedFlow {
     pub members: Vec<KeptMember>,
 }
 
+/// ADR-0185 step 09a: the pinned flow a project keeps, as a carried give is checked against it.
+#[derive(Debug, Clone)]
+pub(crate) struct SharedSpecialistFlow {
+    pub statement: v1::FlowStatement,
+    pub enable: v1::SpecialistFlowEnable,
+    pub team_version: u64,
+    pub members: Vec<KeptMember>,
+}
+
 /// The most gives of one kept flow remembered.
 pub(crate) const MAX_FLOW_GIVEN: usize = 256;
 
@@ -414,6 +423,20 @@ impl HubTeams {
         })
     }
 
+    /// ADR-0185 step 09a: the pinned flow `project` keeps (the owner's whole enable, as the hub relayed it), with the team version and
+    /// the team it keeps; `None` for an ordinary flow or none. A carried give under it is checked by the node itself, in the
+    /// specialist domain, against the pins the owner signed.
+    pub(crate) fn shared_specialist_flow(&self, project: &str) -> Option<SharedSpecialistFlow> {
+        let kept = self.kept(project)?;
+        let (statement, enable) = agora_protocol::flow::record_parts(&kept_record(&kept)?)?;
+        Some(SharedSpecialistFlow {
+            statement,
+            enable: enable?,
+            team_version: kept.team_version,
+            members: kept.members,
+        })
+    }
+
     /// ADR-0169 Amendment A decision 4 (t-6269 S3d-4a): the agent this node recorded giving card `task` of `project` to under the flow
     /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word.
     pub(crate) fn flow_given_to(&self, project: &str, task: &str) -> Option<String> {
@@ -442,7 +465,10 @@ impl HubTeams {
         let Some(before) = projects.get(&project).cloned() else {
             return Ok(false);
         };
-        if flow_statement_of(&before).is_none_or(|f| f.flow_sha256.as_slice() != sha256) {
+        if kept_record(&before)
+            .and_then(|r| agora_protocol::flow::record_parts(&r))
+            .is_none_or(|(f, _)| f.flow_sha256.as_slice() != sha256)
+        {
             return Ok(false);
         }
         let given = FlowGiven {

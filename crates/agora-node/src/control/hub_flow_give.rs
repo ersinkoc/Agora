@@ -49,18 +49,29 @@ pub(crate) fn hub_flow_dispatch(
     let missing = || capability_missing(agora_protocol::handshake::FLOW_SHARED_V1);
     let mesh = ctx.mesh.as_ref().ok_or_else(missing)?;
     let teams = mesh.hub_statements().ok_or_else(missing)?;
-    let kept = teams
-        .shared_flow(&project)
-        .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?;
-    let s = &kept.statement;
-    if s.flow_sha256.as_slice() != sha256.as_slice() || give.team_version != kept.team_version {
+    // ADR-0185 step 09a: an ordinary flow is checked as ever; a pinned one in the specialist domain, with the pins the owner signed.
+    let (s, team_version, members, pinned) = match teams.shared_flow(&project) {
+        Some(k) => (k.statement, k.team_version, k.members, None),
+        None => {
+            let k = teams
+                .shared_specialist_flow(&project)
+                .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?;
+            (k.statement, k.team_version, k.members, Some(k.enable))
+        }
+    };
+    let s = &s;
+    if s.flow_sha256.as_slice() != sha256.as_slice() || give.team_version != team_version {
         return Err(Error::new(ErrorCode::FlowStaleVersion));
     }
     // Checked again now (a device's trust can end after the statement was kept), with the expiry by this node's clock.
-    ctx.local_review_grants
+    let grants = ctx
+        .local_review_grants
         .as_ref()
-        .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?
-        .flow_statement_vouched(s, now_ms)?;
+        .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?;
+    match &pinned {
+        Some(enable) => grants.flow_specialist_vouched(enable, now_ms)?,
+        None => grants.flow_statement_vouched(s, now_ms)?,
+    }
     let target = AgentId::new(d.agent_id.clone());
     let first_run = ctx
         .ledger
@@ -69,14 +80,42 @@ pub(crate) fn hub_flow_dispatch(
         .and_then(|entry| (!entry.ended).then_some(entry.first_run).flatten())
         .ok_or_else(|| agent_not_found(&target))?;
     let first_run = hex(&first_run);
-    if !bound_to_slot(
-        s,
-        &kept.members,
-        &give.slot,
-        &ctx.node_id,
-        &target,
-        &first_run,
-    ) {
+    // A slot the owner pinned is given to the agent it names and to no other (never by role), and only while that agent runs the
+    // pinned run: the node's half of ADR-0185's exact-run rule (the revision is the hub's, docs/specs/specialists.md). A slot without
+    // a pin is bound as for an ordinary flow.
+    let pin = pinned
+        .as_ref()
+        .and_then(|e| e.pins.iter().find(|p| p.slot == give.slot));
+    if let Some(pin) = pin {
+        use v1::flow_role_binding::To;
+        let named = s
+            .bindings
+            .iter()
+            .find(|b| b.slot == pin.slot)
+            .and_then(|b| match b.to.as_ref() {
+                Some(To::Agent(a)) => Some(a),
+                _ => None,
+            })
+            .ok_or_else(|| invalid("slot"))?;
+        if named.node_id != ctx.node_id
+            || named.agent_id != target.as_str()
+            || hex(&named.first_run_id) != first_run
+            || !members.iter().any(|m| {
+                m.node == ctx.node_id && m.agent == target.as_str() && m.first_run == first_run
+            })
+        {
+            return Err(invalid("agent_id"));
+        }
+        let live = ctx.sup().list().iter().any(|v| {
+            v.id == target
+                && v.running
+                && agora_core::same_project(&v.project, &project)
+                && v.run_id.as_ref().map(|r| r.as_slice()) == Some(pin.run_id.as_slice())
+        });
+        if !live {
+            return Err(Error::new(ErrorCode::FlowStaleVersion));
+        }
+    } else if !bound_to_slot(s, &members, &give.slot, &ctx.node_id, &target, &first_run) {
         return Err(invalid("agent_id"));
     }
     let skips =
@@ -106,7 +145,7 @@ pub(crate) fn hub_flow_dispatch(
         },
         Some(crate::task_dispatch::LeaderTag {
             project: project.clone(),
-            grant_version: kept.team_version,
+            grant_version: team_version,
             expires_at_ms: s.expires_at_ms,
             flow: Some(sha256),
         }),
@@ -833,5 +872,212 @@ mod tests {
                 }),
             );
         }
+    }
+
+    /// ADR-0185 step 09a: a pinned flow's give the hub carries is checked by this node in the specialist domain, with the pins the owner
+    /// signed: a pinned slot is given to the agent the statement names and to no one else of its role, and only while that agent runs
+    /// the pinned run; a slot without a pin is bound as for an ordinary flow. Every refusal comes before the rates, and an agent that
+    /// passes every check reaches them (here spent), as in the ordinary case.
+    #[test]
+    fn a_carried_pinned_give_goes_only_to_the_pinned_agent_running_the_pinned_run() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        if !std::process::Command::new("sh")
+            .args(["-c", "true"])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            crate::log_line!("skipped: no `sh` on PATH");
+            return;
+        }
+        let dir = dir_of("pinned");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "maintenance.auto=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ][..],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let mut sup = supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n",
+            )
+            .unwrap(),
+        );
+        let n = node_with(dir, sup, repo);
+        let begun = super::super::execute::execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                project_id: P.into(),
+                kind: "shell".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(begun)) = begun.result else {
+            panic!("not a start");
+        };
+        let target = begun.agent_id;
+        let view = n
+            .ctx
+            .sup()
+            .list()
+            .into_iter()
+            .find(|v| v.id.as_str() == target)
+            .unwrap();
+        let (project, run) = (view.project, view.run_id.unwrap());
+        statements(&n, &project);
+        started(&n, &project, &target, 7);
+        started(&n, &project, "c", 8);
+        // Two developers of this node in the team: the pinned agent and `c`, who is not pinned.
+        let mut team = team(&project, &target);
+        team.upserted.push(v1::TeamMember {
+            agent: Some(identity("n", "c", 8)),
+            role: v1::TeamRole::Developer as i32,
+            bound_run_id: Vec::new(),
+        });
+        n.mesh.take_team_statement(&team).unwrap();
+        let ordinary = flow(&n.owner, &project, &target, NOW + HOUR, false);
+        let mut pinned = ordinary.clone();
+        pinned.bindings = vec![
+            v1::FlowRoleBinding {
+                slot: "developer".into(),
+                to: Some(To::Role(v1::TeamRole::Developer as i32)),
+            },
+            v1::FlowRoleBinding {
+                slot: "pinned".into(),
+                to: Some(To::Agent(identity("n", &target, 7))),
+            },
+            v1::FlowRoleBinding {
+                slot: "reviewer".into(),
+                to: Some(To::Role(v1::TeamRole::Reviewer as i32)),
+            },
+        ];
+        let sign = |run: [u8; 16], domain_ordinary: bool| {
+            let mut s = pinned.clone();
+            let mut e = v1::SpecialistFlowEnable {
+                statement: Some(s.clone()),
+                pins: vec![v1::SpecialistFlowBinding {
+                    slot: "pinned".into(),
+                    role: Some(v1::SpecialistRevision { id: 1, revision: 1 }),
+                    run_id: run.to_vec(),
+                }],
+                expected_team_version: 2,
+            };
+            let message = if domain_ordinary {
+                agora_protocol::flow::message_of(&s)
+            } else {
+                agora_protocol::flow::specialist_message(&e, s.issued_at_ms).unwrap()
+            };
+            s.signature = n
+                .owner
+                .sign(&ring::rand::SystemRandom::new(), &message)
+                .unwrap()
+                .as_ref()
+                .to_vec();
+            e.statement = Some(s);
+            e
+        };
+        let teams = n.mesh.hub_statements().unwrap();
+        let spent = std::cell::Cell::new(0);
+        let r = |d: &v1::TaskDispatch| {
+            hub_flow_dispatch(&n.ctx, d, NOW, true, &mut |_, _| {
+                spent.set(spent.get() + 1);
+                false
+            })
+        };
+        let at = |slot: &str, agent: &str, e: &v1::SpecialistFlowEnable| {
+            give(e.statement.as_ref().unwrap(), slot, agent)
+        };
+        // Another run than the one the agent runs: refused for the run, with nothing spent.
+        let moved = sign([9; 16], false);
+        teams.take_specialist_flow(&moved, NOW).unwrap();
+        assert_eq!(
+            code(r(&at("pinned", &target, &moved))),
+            pair("flow.stale_version", ""),
+            "the pinned run is not the one running"
+        );
+        // The run it runs: every check passes and the rates are asked.
+        let good = sign(run, false);
+        assert!(teams
+            .drop_flow(&project, &moved.statement.as_ref().unwrap().flow_sha256)
+            .unwrap());
+        teams.take_specialist_flow(&good, NOW + 1).unwrap();
+        let mut same = good.clone();
+        assert_eq!(
+            code(r(&at("pinned", &target, &good))),
+            pair("mesh.rate_limited", ""),
+            "pinned agent, pinned run"
+        );
+        assert_eq!(spent.get(), 1);
+        // Another developer of the same role is never given a pinned slot: the identity is the statement's, not the role's.
+        assert_eq!(
+            code(r(&at("pinned", "c", &good))),
+            pair("protocol.invalid_message", "agent_id"),
+            "no role fallback for a pinned slot"
+        );
+        // A slot the owner did not pin is bound as for an ordinary flow, by role: the other developer passes the slot (it does not
+        // run here, so it stops at that), the reviewer slot binds no one.
+        assert_eq!(
+            code(r(&at("developer", "c", &good))),
+            pair("agent.not_found", "c"),
+            "an unpinned slot goes by its role"
+        );
+        assert_eq!(
+            code(r(&at("developer", &target, &good))),
+            pair("mesh.rate_limited", "")
+        );
+        assert_eq!(
+            code(r(&at("reviewer", &target, &good))),
+            pair("protocol.invalid_message", "agent_id")
+        );
+        assert_eq!(spent.get(), 2, "only the two that passed every check");
+        // The statement signed in the ordinary domain is not a pinned flow's: this node does not keep it, and the give stays as it was.
+        same.statement = sign(run, true).statement;
+        assert!(teams.take_specialist_flow(&same, NOW + 2).is_err());
+        assert_eq!(
+            code(r(&at("pinned", &target, &good))),
+            pair("mesh.rate_limited", ""),
+            "the flow kept is unchanged"
+        );
+        // Ended by this node's clock.
+        assert_eq!(
+            code(hub_flow_dispatch(
+                &n.ctx,
+                &at("pinned", &target, &good),
+                NOW + HOUR,
+                true,
+                &mut |_, _| true
+            )),
+            pair("flow.not_enabled", "")
+        );
+        assert!(teams.kept(&project).unwrap().flow_given.is_empty());
+        let _ = super::super::execute::execute(
+            &n.ctx,
+            &Cmd::AgentStop(v1::AgentStop {
+                agent_id: target,
+                ..Default::default()
+            }),
+        );
     }
 }
