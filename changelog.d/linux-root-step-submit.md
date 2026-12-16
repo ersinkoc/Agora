@@ -1,1 +1,0 @@
-- Queue signed Linux updates for the configured root updater and report its progress in `agora doctor`.

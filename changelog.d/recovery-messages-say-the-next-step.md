@@ -1,1 +1,0 @@
-- A refused sign-in code and the messages about an offline machine now say what to do next.

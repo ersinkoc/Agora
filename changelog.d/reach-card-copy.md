@@ -1,1 +1,0 @@
-- **Reach from anywhere** now describes the Tailscale controls when available and aligns the HTTPS note and error message with the other settings.

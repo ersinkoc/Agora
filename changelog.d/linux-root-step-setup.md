@@ -1,1 +1,0 @@
-- Added one-time setup and a read-only release check for the signed Linux root updater.

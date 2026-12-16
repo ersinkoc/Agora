@@ -1,1 +1,0 @@
-- `agora update` no longer tells you to reinstall the desktop app when your Linux AppImage, kept under the release's own name `agora-desktop-linux-x86_64.AppImage`, is already that release: it checks the file against the release's signed installers' manifest and only reads it (ADR-0019 Amendment B).

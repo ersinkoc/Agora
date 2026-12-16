@@ -1,1 +1,0 @@
-- `agora --help` now lists every command and option, including `agora --listen`, `agora remote proxy` and `agora node github post-commit`, and a test keeps the page from falling behind again.

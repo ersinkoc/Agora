@@ -1,1 +1,0 @@
-- `agora status` now says when the local service still runs a different version than the installed program, so you can tell whether an update took effect.

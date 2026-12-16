@@ -1,1 +1,0 @@
-- **Board** now tells you when a shared board’s saved copy could not be read. The owner can start recovery above the task columns.

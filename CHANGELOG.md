@@ -6,6 +6,25 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.79
+
+- The hub's store is still at version 29, as in 0.3.78: going back to 0.3.78 needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- Linux machines with the root updater: the one-time setup needs this release (`agora update` on the machine, then the steps in the install guide).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with
+  `install.sh --desktop` / `install.ps1 -Desktop`.
+- Added one-time setup and a read-only release check for the signed Linux root updater.
+- `agora status` now says when the local service still runs a different version than the installed program, so you can tell whether an update took effect.
+- The Terminal and Conversation buttons on phones now meet the 44 px touch target.
+  The terminal key bar also fits on a 360 px phone in the Large text theme.
+- **Board** now tells you when a shared board’s saved copy could not be read. The owner can start recovery above the task columns.
+- A refused sign-in code and the messages about an offline machine now say what to do next.
+- `agora update` no longer tells you to reinstall the desktop app when your Linux AppImage, kept under the release's own name `agora-desktop-linux-x86_64.AppImage`, is already that release: it checks the file against the release's signed installers' manifest and only reads it (ADR-0019 Amendment B).
+- A coding agent whose program file name is longer than 31 bytes is now recognized on macOS, so its state shows in a plain terminal and its screen rules apply (macOS cuts the name it reports at 31 bytes; Linux was fixed the same way at 15).
+- **Reach from anywhere** now describes the Tailscale controls when available and aligns the HTTPS note and error message with the other settings.
+- Queue signed Linux updates for the configured root updater and report its progress in `agora doctor`.
+- `agora --help` now lists every command and option, including `agora --listen`, `agora remote proxy` and `agora node github post-commit`, and a test keeps the page from falling behind again.
+- The Start dialog keeps the machine picker open when the working folder field scrolls as it loses focus.
+
 ## 0.3.78
 
 - Update the hub first, then the machines: the hub serves the window, and Tailscale from the window, the terminal link panels and the board notice need both sides on 0.3.78.

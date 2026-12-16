@@ -1,1 +1,0 @@
-- A coding agent whose program file name is longer than 31 bytes is now recognized on macOS, so its state shows in a plain terminal and its screen rules apply (macOS cuts the name it reports at 31 bytes; Linux was fixed the same way at 15).
