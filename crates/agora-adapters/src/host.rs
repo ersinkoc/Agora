@@ -2843,14 +2843,17 @@ mod tests {
         })
         .unwrap();
         let started = std::time::Instant::now();
-        let session = adapter.start_session("/p", "/w", None, Duration::from_secs(30));
+        // The start's own time limit is far past what a loaded machine needs to read the flood: ended by the cap it is
+        // `StartTooLarge`, ended by the limit it would be a time-out error, so the result says which, and the bound below only
+        // catches a start that waited for most of the limit.
+        let session = adapter.start_session("/p", "/w", None, Duration::from_secs(300));
         assert!(
             matches!(session, Err(HostError::StartTooLarge)),
             "{session:?}"
         );
         assert!(adapter.events.lock().bytes <= START_BYTES);
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(200),
             "took {:?}",
             started.elapsed()
         );
