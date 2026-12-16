@@ -768,6 +768,9 @@ things (`daemon/workers.rs`, `take_up_confinement`):
   - the Git file is kept while the agent runs and removed when it is stopped;
   - with the check failed by the seam, the level becomes `off` and the record goes, while the agent runs on and its Git file
     still goes with it.
+  - a held confined agent given the mesh (`[mcp]`) reaches it through its own `agora mesh stdio` bridge, started from inside its
+    confinement: before its node stops, not with no node there, and again after the next node took it up. In CI's namespace job
+    this also runs inside the agent's own namespaces.
 - **The ledger:**
   - the record is kept through a restart, and an entry from before reads as before;
   - a word, name or folder the node does not write is dropped;

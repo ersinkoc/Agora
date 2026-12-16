@@ -118,7 +118,9 @@ attacker read by agent-246.
   the endpoint is made again at the same path by the existing take-up code, and `hold_node.rs` proves that path for held agents
   (`a_kept_agent_is_on_the_mesh_again…`). A confined held agent reaching it is not tested yet. Linux Landlock does not govern a
   connect to a socket path. Inside its own mount namespace the agent sees the folder as it was at its launch; namespaces are blocked
-  on gmktec, so that part waits for CI's namespace job. A follow-up item records it.
+  on gmktec, so that part waits for CI's namespace job. Proven since, as a follow-up: `node_start_step.rs`
+  `a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up` gives the probe `[mcp]`, and it asks its mesh through its own
+  bridge before the stop, with no node (no answer), and after the take-up.
 - **The data folder's real path.** A launch names its Git file under the data folder's real path (`Sandboxes::git_config`
   canonicalizes it), so `take_over` compares with the real path too. The first real-node run failed on this: the test's folder
   reaches the disk through a link, and the Git file was left behind.

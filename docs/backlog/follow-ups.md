@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A confined agent taken up from the holder: its mesh socket is untested** (t-6584 step 5, ADR-0160 Amendment A, 2026-12-16).
-  The real-node test's `probe` has no `[mcp]`, so no test shows a held confined agent reaching its endpoint after its node
-  restarted. The endpoint is made again at the same path, as `hold_node.rs` proves for held agents that are not confined. Prove it
-  with a `[mcp]` kind under `sandbox.hold = on`, also in CI's namespace job, where the agent has its own mount namespace.
 - **Linux root updater: stale progress and interrupted submissions** (t-8317, ADR-0151 Amendment B, 2026-12-16).
   A stopped updater can leave its last phase in the protected status record. Have doctor distinguish an expired applying phase
   from an active one, with a timed fixture on both sides of the systemd timeout. A publisher interrupted before cleanup can leave

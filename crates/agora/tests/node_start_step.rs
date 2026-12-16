@@ -344,6 +344,14 @@ fn running(pid: u32) -> bool {
 /// whether it runs confined, its parent, its pid and whether a write outside its folder went through, then stays), and a policy that
 /// confines it and says `sandbox.hold = on`. Returns the test's folder, the node's, the project's and the outside one.
 fn held_probe_home(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    held_probe_home_with(tag, false)
+}
+
+/// [`held_probe_home`]; with `mesh`, the kind is given the mesh (`[mcp]`, its configuration file named after `--mcp-config`), and in
+/// place of `exec sleep` the agent stays as the same shell, which, each time the test leaves a file `ask` in its folder, asks its mesh
+/// for `workspace_status` through the server its configuration names (the real `agora mesh stdio` bridge, started by the agent as an
+/// agent's MCP client starts it) and appends `reached`, or what failed, to `mesh.log` (`mesh_probe.py`, beside it).
+fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     // Outside the system temp folder (T16), the node's folder beside the project's.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("agora-nsh-{tag}-{}", std::process::id()));
@@ -356,16 +364,30 @@ fn held_probe_home(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     // The agent says whether it runs confined, who its parent is, its own pid, whether a write outside its folder went through, and
     // its Git file; then it stays (`exec sleep`, the same process).
+    // With the mesh, `sh -c` is given `--mcp-config FILE` after its script: `$0` and `$1`.
+    let stay = if mesh {
+        "while :; do if [ -f ask ]; then rm -f ask; /usr/bin/python3 -I mesh_probe.py \"$1\" >> mesh.log 2>&1; fi; sleep 0.2; done"
+    } else {
+        "exec sleep 600"
+    };
     let script = format!(
-        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL\" >> probe.log; exec sleep 600",
+        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL\" >> probe.log; {stay}",
         outside.join("x").display()
     );
     let launch = serde_json::to_string(&["/bin/sh", "-c", script.as_str()]).unwrap();
+    let mcp = if mesh {
+        "[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\n"
+    } else {
+        ""
+    };
     std::fs::write(
         home.join("manifests/probe.toml"),
-        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"),
+        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n{mcp}"),
     )
     .unwrap();
+    if mesh {
+        std::fs::write(repo.join("mesh_probe.py"), MESH_PROBE).unwrap();
+    }
     std::fs::write(
         home.join("machine.toml"),
         format!(
@@ -637,4 +659,83 @@ fn a_taken_up_agent_whose_confinement_does_not_check_out_counts_as_unconfined() 
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The agent's MCP client, as far as this test needs one: starts the `agora-mesh` server its configuration (the file in `argv[1]`)
+/// names, initializes, calls `workspace_status` and prints `reached` when that has a result, else what came back. 15 s at most.
+const MESH_PROBE: &str = r#"import json, os, signal, subprocess, sys
+def late(*_):
+    print("failed: no answer in 15 s", flush=True)
+    os._exit(1)
+signal.signal(signal.SIGALRM, late)
+signal.alarm(15)
+server = json.load(open(sys.argv[1]))["mcpServers"]["agora-mesh"]
+p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def send(m):
+    p.stdin.write(json.dumps(m) + "\n")
+    p.stdin.flush()
+def answer(i):
+    for line in p.stdout:
+        m = json.loads(line)
+        if m.get("id") == i:
+            return m
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}}})
+answer(1)
+send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "workspace_status", "arguments": {}}})
+r = answer(2)
+p.stdin.close()
+ok = bool(r) and isinstance(r.get("result"), dict) and not r["result"].get("isError")
+print("reached" if ok else "failed " + json.dumps(r))
+"#;
+
+/// Asks the mesh probe agent of `repo` to reach its mesh once (a file `ask`) and returns what it said (at most 15 s for the probe).
+fn ask_mesh(repo: &Path) -> String {
+    let log = repo.join("mesh.log");
+    let before = std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .count();
+    std::fs::write(repo.join("ask"), "").unwrap();
+    lines(&log, before + 1).pop().unwrap()
+}
+
+/// t-6584 step 5's follow-up (agent-224): a held confined agent given the mesh (`[mcp]`) reaches its mesh through its own bridge, and
+/// still does after the next node took it up: the endpoint made again at the same path admits it, from inside its confinement (and
+/// its own namespaces, where the machine gives them: CI's namespace job).
+#[test]
+fn a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up() {
+    if !agora_platform::START_STEP_SUPPORTED
+        || !agora_platform::sandbox_supported()
+        || !agora_platform::HOLDER_BUILT
+        || !Path::new("/usr/bin/python3").is_file()
+    {
+        eprintln!(
+            "skipped: no start step, confinement, holder or /usr/bin/python3 on this machine"
+        );
+        return;
+    }
+    let (dir, home, repo, _) = held_probe_home_with("mesh", true);
+    let service = Service::start(&home, &dir);
+    let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
+    assert_eq!(code, 0, "start: {said}");
+    let line = lines(&repo.join("probe.log"), 1).pop().unwrap();
+    assert!(line.starts_with("NoNewPrivs:\t1|"), "not confined: {line}");
+    let pid: u32 = line.split('|').nth(2).unwrap().parse().unwrap();
+    assert_eq!(ask_mesh(&repo), "reached", "before the take-up");
+    ledger_entry(&home, "agent-1", |e| {
+        e["confined_by"] == "step" && e["pid"] == pid
+    });
+    service.down_keeping_agents();
+    assert!(running(pid), "the confined agent ended with its node");
+    // With no node its mesh does not answer: what the probe says is the mesh's own answer, not a constant.
+    let alone = ask_mesh(&repo);
+    assert_ne!(alone, "reached", "the mesh answered with no node");
+    let _service = Service::start(&home, &dir);
+    let entry = ledger_entry(&home, "agent-1", |e| {
+        e["holder_pid"].as_u64() != Some(0) && e["interrupted_at_ms"] == 0
+    });
+    assert_eq!(entry["confinement"], "worktree", "{entry}");
+    assert_eq!(ask_mesh(&repo), "reached", "after the take-up");
+    assert!(running(pid), "not the same agent");
 }
