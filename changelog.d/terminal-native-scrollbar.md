@@ -1,1 +1,1 @@
-- Open terminals no longer show an extra scrollbar along the right edge. Scrolling through earlier output still works (t-9039).
+- Terminals no longer show a second scrollbar along their right edge; scrolling back through earlier output works as before.
