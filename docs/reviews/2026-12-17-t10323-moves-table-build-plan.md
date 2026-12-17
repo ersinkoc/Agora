@@ -117,3 +117,12 @@ before and after.
 2. Follow chains (A→B→C) as proposed, or allow one level only?
 3. For a stored key the audit finds unfolded: always a fold on read (proposed, as ADR-0115 does), and a migration only where a read
    cannot fold?
+
+## Answers (the leader, 2026-12-17)
+
+1. The three ADR-0115 tests that use this repository's URL move to a neutral example repository. The move has tests of its own.
+2. Chains A→B→C are followed, with a cycle guard and a test.
+3. Fold on read, with no migration of stored values (as ADR-0189 says). Each store in the audit table gets a test that reads back a
+   value stored under the old id.
+
+The build starts when the maintainer accepts ADR-0189.
