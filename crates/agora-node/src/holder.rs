@@ -64,6 +64,8 @@ pub struct HolderSession {
     pub passing: bool,
     /// The link version agreed with the holder.
     pub link_version: u16,
+    /// ADR-0160 Amendment A (t-6584 step 7): whether a macOS holder runs `StartConfined`, asked once ([`Client::runs_confined_start`]).
+    runs_confined: std::sync::OnceLock<bool>,
 }
 
 /// ADR-0162 (b): how a login reaches an agent the holder starts, chosen from the link version agreed with the holder before any pipe
@@ -144,9 +146,46 @@ impl HolderSession {
 
     /// ADR-0160 Amendment A (t-6584 step 4): the holder runs a confined start's step: it spoke link version 7, on a system whose
     /// holder starts it.
+    ///
+    /// On macOS link version 7 alone proves nothing (agent-246's review of step 7): a holder from before step 7, kept running for its
+    /// agents across a node update, negotiates 7 and answers every `StartConfined` `NotHere`. It is asked once, harmlessly
+    /// ([`Client::runs_confined_start`]), and this is true only when it runs the start, so nothing that says confined agents are kept
+    /// (the window's capability, the doctor) rests on the version.
     pub(crate) fn confined(&self) -> bool {
         self.link_version >= crate::holder_link::LINK_VERSION_CONFINED
             && agora_platform::CONFINED_START_THROUGH_HOLDER
+            && (agora_platform::HOLDER_RUNS_STEP || self.runs_confined_start())
+    }
+
+    /// Whether a macOS holder runs `StartConfined` ([`Client::runs_confined_start`]), asked once. A modern holder answers the probe before
+    /// it looks at its room, so even a full one says yes; only a definite answer is kept, and a link that failed is not cached as no.
+    fn runs_confined_start(&self) -> bool {
+        if let Some(known) = self.runs_confined.get() {
+            return *known;
+        }
+        match self.call(|c| c.runs_confined_start()) {
+            Ok(answer) => {
+                let _ = self.runs_confined.set(answer);
+                answer
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 6): the holder runs a confined adapter's step (Linux's `StartStep` in pipes mode). A
+    /// confined start of a terminal agent may go through a macOS holder ([`Self::confined`]); an adapter never does.
+    pub(crate) fn runs_step(&self) -> bool {
+        self.confined() && agora_platform::HOLDER_RUNS_STEP
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 7): see [`Client::start_confined`].
+    pub(crate) fn start_confined(
+        &self,
+        agent: &str,
+        plan: &agora_platform::HeldStartPlan,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
+        self.call(|c| c.start_confined(agent, plan, beside))
     }
 
     /// ADR-0160 Amendment A: see [`Client::start_step`].
@@ -722,6 +761,7 @@ fn open(
         pipes: pipes_ok,
         passing: client_passing,
         link_version,
+        runs_confined: std::sync::OnceLock::new(),
     });
     Ok(Opened {
         session,

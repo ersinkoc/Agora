@@ -1359,7 +1359,7 @@ fn recorded_process(entry: &crate::ledger::Entry, pid: u32) -> bool {
 /// through the start step, at a level other than `off`, and the process the ledger recorded both before and after the confinement
 /// check (which reads its own start time before and after too), so both checks are of the same process.
 fn confined_take_up(entry: &crate::ledger::Entry, pid: u32, holder: u32) -> bool {
-    entry.confined_by == crate::ledger::CONFINED_BY_STEP
+    entry.confined_by == agora_platform::CONFINED_BY
         && entry.confinement.as_deref().is_some_and(|l| l != "off")
         && !test_take_up_unconfined()
         && recorded_process(entry, pid)
@@ -1374,7 +1374,7 @@ fn taken_launch_file(
     entry: &crate::ledger::Entry,
     pid: u32,
 ) -> Option<crate::gitconfig::LaunchFile> {
-    (entry.confined_by == crate::ledger::CONFINED_BY_STEP
+    (entry.confined_by == agora_platform::CONFINED_BY
         && !entry.git_config.is_empty()
         && recorded_process(entry, pid))
     .then(|| crate::gitconfig::LaunchFile::take_over(&cfg.data_dir, Path::new(&entry.git_config)))
@@ -1384,7 +1384,8 @@ fn taken_launch_file(
 /// t-6584 step 5: a taken-up run whose confinement does not check out counts as unconfined from now on, when its record said
 /// otherwise.
 fn counted_unconfined(ledger: &crate::ledger::Ledger, entry: &crate::ledger::Entry) {
-    let recorded = entry.confined_by == crate::ledger::CONFINED_BY_STEP;
+    // A record of either system's word counts: it said the agent was confined.
+    let recorded = !entry.confined_by.is_empty();
     let confined_level = entry.confinement.as_deref().is_some_and(|l| l != "off");
     if recorded || confined_level {
         crate::log_line!(

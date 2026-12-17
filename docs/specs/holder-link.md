@@ -627,8 +627,8 @@ the held process.
 A confined agent survives its node's restart only if the holder is its parent ([ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
 card t-6584). Version 7 adds the frames for that. Step 1 of [the plan](../reviews/2026-12-12-confined-agents-survive-a-node-restart-plan.md)
 adds the frames, their encoding and the negotiation. Step 2 is the holder's half on Linux: it runs `StartStep` and keeps the agent
-starting until `Keep` (below). The node sends `StartStep` only from step 4. macOS's `StartConfined` is step 7: until then every holder
-answers it `NotHere`, and a holder anywhere but Linux answers `StartStep` `NotHere` too. The design notes are
+starting until `Keep` (below). The node sends `StartStep` only from step 4. macOS's `StartConfined` is step 7 (below): a macOS holder runs it; a holder
+anywhere but Linux answers `StartStep` `NotHere`, and one anywhere but macOS answers `StartConfined` `NotHere`. The design notes are
 [2026-12-16-t6584-step-1-link-version-7.md](../reviews/2026-12-16-t6584-step-1-link-version-7.md) and
 [2026-12-16-t6584-step-2-holder-starts-the-step.md](../reviews/2026-12-16-t6584-step-2-holder-starts-the-step.md).
 
@@ -737,6 +737,39 @@ step's spawn handed to the holder (`agora_platform::spawn_confined_through_holde
    link. A debug build can lose every `Keep` answer on purpose (`AGORA_TEST_LOSE_KEEP_REPLY`) for the test that proves it.
 
 `agora doctor` says which way confined agents start (`confined-held`, `confined-not-held`, Linux).
+
+### macOS: `StartConfined` (step 7, t-9888)
+macOS has no exec of a descriptor, and a program path an update replaced would give the skew `StartStep` avoids, so the holder does
+not run a step there. The Seatbelt profile is already in the argv the node builds (`sandbox-exec -p <profile> -- <program>`), so the
+holder runs that argv itself. Terminal agents only: a confined adapter stays the node's own start on macOS (`HolderSession::runs_step`).
+
+**The frame.** `StartConfined` carries `StartAgent`'s fields (argv, the whole environment the start gives, the terminal's size, the
+limits; no folder path, no `env_remove`: the node sends its complete environment) and `pass_env`. Beside it, in this order: the held
+folder, the master and the slave of the terminal the node made (the profile names the slave's path), then the login's pipe when
+`pass_env` is set. A request larger than a frame is not sent: the node starts the agent itself (as for `NotHere`).
+
+**The holder's checks, before anything runs** (`agora_platform::confined_descriptors_fit`; every descriptor is closed on a refusal):
+1. The checks of every confined start above, then a full holder is `NotHere` (nothing ran).
+2. An empty argv, an id the link cannot carry, or a `cwd` is `BadRequest`.
+3. The folder is a directory; the master answers `TIOCPTYGNAME`; the slave is a terminal that is not a master and is the very
+   terminal the master names; a wrong kind, pair or count is `BadRequest`.
+4. An id the holder keeps or is starting is `AgentExists`.
+
+**The start.** In a process of its own (`start_confined_in_holder`, run under the spawn lock as every start is): no environment but
+the one that came, the slave as standard input, output and error, `fchdir` into the held folder by its descriptor, every descriptor
+from 3 close-on-exec (but the login's, named by `pass_env`), a session of its own with the slave as its controlling terminal, and
+the limits. The holder applies nothing else: the confinement is the argv's, which the node checks. No parent-death signal exists on
+macOS: when the holder ends, the master it holds closes, and the agent gets its hangup as every held terminal agent does. The answer
+is `Spawned` once `exec` happened (a `Failed` when it did not); the master that came is closed, and the agent's final one comes with
+`Keep`, which on macOS also asks that it is a pseudo-terminal master (`TIOCPTYGNAME`).
+
+**The node's check** before it reports `Confined` (`agora_platform::confined_as_planned`): the pid `Spawned` named has the holder as its
+parent, the system says it is sandboxed (`sandbox_check(pid, NULL, SANDBOX_FILTER_NONE)`), and its start time is the same before and
+after, so a reused number is never trusted. `sandbox-exec` applies its profile and then runs the program, so a process not yet
+sandboxed is asked again for up to 5 seconds; one that never is, or ended, fails the start (`Stop` and `Release`). The ledger records
+`confined_by = "seatbelt"` (Linux's is `"step"`); a node takes up as confined only the word of its own system, and a record of another
+word counts as unconfined, as does one that no longer checks out. A node from before the word reads it as no record: unconfined,
+the strict side.
 
 ### How the next node takes it up (Linux, step 5)
 A node that attaches to the holder takes up the agents it kept as before. For one the holder started confined it does three more

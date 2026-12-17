@@ -1819,6 +1819,79 @@ impl Client {
         }
     }
 
+    /// ADR-0160 Amendment A decision 3 (t-6584 step 7, macOS): asks the holder to run a confined terminal agent from the node's own
+    /// argv (the Seatbelt profile is in it) and environment, with the held folder, the master, the slave and the login's pipe (when
+    /// `plan.pass_env` is set) beside the request, in that order. The agent's process id on `Spawned`; a refusal as
+    /// `LinkError::Refused` (`NotHere`: nothing ran). Never sent on a link below version 7, or a request that would not fit a frame
+    /// (`NotHere` as well: the node starts the agent itself).
+    pub fn start_confined(
+        &mut self,
+        agent: &str,
+        plan: &agora_platform::HeldStartPlan,
+        beside: &[&TerminalHandle],
+    ) -> Result<u32, LinkError> {
+        if self.version < LINK_VERSION_CONFINED {
+            return Err(LinkError::Refused(Refusal::NotHere, self.version));
+        }
+        if beside.len() != 3 + usize::from(plan.pass_env.is_some()) {
+            return Err(LinkError::Io(io::Error::from(io::ErrorKind::InvalidInput)));
+        }
+        let request = Request::StartConfined {
+            start: StartRequest {
+                agent: agent.to_string(),
+                argv: plan.argv.clone(),
+                cwd: None,
+                env: plan.env.clone(),
+                env_remove: Vec::new(),
+                cols: plan.cols,
+                rows: plan.rows,
+                cpu_seconds: plan.cpu_seconds,
+                memory_bytes: plan.memory_bytes,
+            },
+            pass_env: plan.pass_env.clone(),
+        };
+        let payload = request.encode();
+        // A request the frame cannot carry is the node's own start, never a broken link.
+        if payload.len() > MAX_FRAME {
+            return Err(LinkError::Refused(Refusal::NotHere, self.version));
+        }
+        write_frame_beside(&mut self.stream, &payload, beside)?;
+        match Self::read_reply(&mut self.stream)?.0 {
+            Reply::Spawned { agent: a, pid } if a == agent && pid != 0 => Ok(pid),
+            Reply::Refused {
+                code,
+                holder_version,
+            } => Err(LinkError::Refused(code, holder_version)),
+            _ => Err(LinkError::Malformed("answer to start-confined")),
+        }
+    }
+
+    /// ADR-0160 Amendment A (t-6584 step 7, review by agent-246): whether the holder runs `StartConfined` at all. A holder from before
+    /// step 7 negotiates link version 7 and answers every `StartConfined` `NotHere`; one that runs it checks the request first and
+    /// answers this one (an empty agent id, three descriptors of no use) `BadRequest`, so nothing ever runs. `false` on any other
+    /// answer, on a link below version 7 and on a system that has no such start (the descriptors cannot be made).
+    pub fn runs_confined_start(&mut self) -> Result<bool, LinkError> {
+        if self.version < LINK_VERSION_CONFINED {
+            return Ok(false);
+        }
+        let Ok(handles) = agora_platform::confined_probe_descriptors() else {
+            return Ok(false);
+        };
+        let request = Request::StartConfined {
+            start: StartRequest::default(),
+            pass_env: None,
+        };
+        write_frame_beside(
+            &mut self.stream,
+            &request.encode(),
+            &handles.iter().collect::<Vec<_>>(),
+        )?;
+        match Self::read_reply(&mut self.stream)?.0 {
+            Reply::Refused { code, .. } => Ok(code == Refusal::BadRequest),
+            _ => Err(LinkError::Malformed("answer to the confined-start probe")),
+        }
+    }
+
     /// Closes the link both ways: the holder sees this node gone at once (a broken session is never used again).
     pub fn shutdown(&self) -> io::Result<()> {
         self.stream.shutdown()

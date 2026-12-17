@@ -231,7 +231,8 @@ pub(super) fn launch_held_confined_adapter(
     let Some(session) = hub.session() else {
         return HeldConfinedAdapter::NotTried;
     };
-    if !session.confined() {
+    // Only a holder that runs the confining step starts a confined adapter (Linux): a macOS holder starts terminal agents only.
+    if !session.runs_step() {
         return HeldConfinedAdapter::NotTried;
     }
     let id = agent.as_str();

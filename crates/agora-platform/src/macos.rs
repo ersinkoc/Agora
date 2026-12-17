@@ -1035,6 +1035,95 @@ pub(crate) fn start_time(pid: u32) -> Option<u64> {
     Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
 }
 
+extern "C" {
+    /// `<sandbox.h>`: with a null operation and the no-filter type (0), non-zero when the process is sandboxed.
+    fn sandbox_check(
+        pid: libc::pid_t,
+        operation: *const libc::c_char,
+        filter: libc::c_int,
+        ...
+    ) -> libc::c_int;
+}
+
+/// ADR-0160 Amendment A (t-6584 step 7): whether the system says process `pid` is sandboxed (Seatbelt applied to it).
+pub(crate) fn sandboxed(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: `sandbox_check` reads the kernel's record of a process number; a null operation with filter type 0 asks only whether
+    // it is sandboxed, and takes no further argument.
+    // Only the status 1 the system gives a sandboxed process counts (measured: 0 for a plain process): an error such as -1 is no proof.
+    // Measured too: it also says 1 for a number no process has (99999, 2147483000), so this alone proves nothing about a process:
+    // [`confined_as_planned`] reads the process's start time and parent first and after.
+    unsafe { sandbox_check(pid, std::ptr::null(), 0) == 1 }
+}
+
+/// ADR-0160 Amendment A (t-6584 step 7), see [`crate::confined_as_planned`]: `pid` is the holder's child, sandboxed, and the same
+/// process throughout (its start time read before and after, so a reused number is never trusted). `sandbox-exec` applies its profile
+/// and then runs the program, so a process the holder answered for may not be sandboxed yet: it is asked again for a few seconds, and a
+/// process that never is (or ended) is not confined as planned.
+pub(crate) fn confined_as_planned(pid: u32, holder: u32) -> bool {
+    let Some(before) = start_time(pid) else {
+        return false;
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if parent(pid) != Some(holder) {
+            return false;
+        }
+        if sandboxed(pid) {
+            return start_time(pid) == Some(before) && parent(pid) == Some(holder);
+        }
+        if std::time::Instant::now() >= until || start_time(pid) != Some(before) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// `<sys/ttycom.h>`: `_IOC(IOC_OUT, 't', 83, 128)`, the name of a pseudo-terminal master's slave (not in the `libc` crate).
+const TIOCPTYGNAME: libc::c_ulong = 0x4080_7453;
+
+/// Whether `fd` is the master of a pseudo-terminal: only a master answers the name of its slave (`TIOCPTYGNAME`).
+pub(crate) fn pty_master(fd: std::os::fd::RawFd) -> bool {
+    let mut name = [0 as libc::c_char; 128];
+    // SAFETY: `TIOCPTYGNAME` writes at most 128 bytes (`sizeof` of its argument is fixed by the system) into a buffer of that size.
+    unsafe { libc::ioctl(fd, TIOCPTYGNAME, name.as_mut_ptr()) == 0 }
+}
+
+/// Whether master `master` and terminal `slave` belong to the same pseudo-terminal: the master's slave name is the terminal's name.
+pub(crate) fn same_terminal(master: std::os::fd::RawFd, slave: std::os::fd::RawFd) -> bool {
+    let mut name = [0 as libc::c_char; 128];
+    // SAFETY: as in [`pty_master`].
+    if unsafe { libc::ioctl(master, TIOCPTYGNAME, name.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: a successful `TIOCPTYGNAME` wrote a NUL-terminated name into the buffer.
+    let of_master = unsafe { CStr::from_ptr(name.as_ptr()) };
+    // SAFETY: `ttyname` reads a descriptor the caller owns; its static result is copied at once (or null).
+    let p = unsafe { libc::ttyname(slave) };
+    !p.is_null() && of_master == unsafe { CStr::from_ptr(p) }
+}
+
+/// Whether `fd` is the read end of a pipe (the login's descriptor: what `pass_bytes` makes), not a file, terminal or socket.
+pub(crate) fn pipe_read_end(fd: std::os::fd::RawFd) -> bool {
+    // SAFETY: an all-zero `stat` is a valid buffer; `fstat` and `fcntl` only read a descriptor number.
+    unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        libc::fstat(fd, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFIFO && {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            flags >= 0 && (flags & libc::O_ACCMODE) == libc::O_RDONLY
+        }
+    }
+}
+
+/// Whether `fd` is the slave side of a pseudo-terminal (a terminal that is not a master).
+pub(crate) fn pty_slave(fd: std::os::fd::RawFd) -> bool {
+    // SAFETY: `isatty` only asks about a descriptor number.
+    let tty = unsafe { libc::isatty(fd) } == 1;
+    tty && !pty_master(fd)
+}
+
 /// See [`crate::end_with_supervisor`]: macOS has no parent-death signal, so a thread waits on a `kqueue` for the supervisor's exit
 /// (`EVFILT_PROC`/`NOTE_EXIT`) and then sends `SIGTERM` to this process. When the supervisor ended before the watch was set (it is
 /// gone, or this process has another parent already), the signal is sent at once.

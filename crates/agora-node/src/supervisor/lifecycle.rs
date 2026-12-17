@@ -345,10 +345,17 @@ impl Supervisor {
         let mut link_failed = false;
         let started = {
             let mut retried = false;
-            let mut ask = |beside: &[&agora_platform::TerminalHandle]| -> std::io::Result<agora_platform::HeldSpawn> {
+            let mut ask = |beside: &[&agora_platform::TerminalHandle],
+                           plan: Option<&agora_platform::HeldStartPlan>|
+             -> std::io::Result<agora_platform::HeldSpawn> {
                 asked = true;
                 loop {
-                    match session.start_step(id.as_str(), cfg.cols, cfg.rows, beside) {
+                    // macOS (step 7): the holder runs the node's own argv; Linux: it runs the confining step.
+                    let answer = match plan {
+                        Some(plan) => session.start_confined(id.as_str(), plan, beside),
+                        None => session.start_step(id.as_str(), cfg.cols, cfg.rows, beside),
+                    };
+                    match answer {
                         Ok(pid) => {
                             spawned = Some(pid);
                             return Ok(agora_platform::HeldSpawn::Spawned(pid));

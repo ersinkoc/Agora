@@ -340,7 +340,51 @@ impl Drop for Service {
 }
 
 /// Whether `pid` runs (not gone, not a zombie).
+/// The running children of `pid` (macOS: `ps`).
+#[cfg(target_os = "macos")]
+fn children_of(pid: u32) -> Vec<u32> {
+    let out = Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,stat="])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let (child, parent, state) = (f.next()?, f.next()?, f.next()?);
+            (parent.parse::<u32>().ok()? == pid && !state.starts_with(['Z', 'X']))
+                .then(|| child.parse().ok())?
+        })
+        .collect()
+}
+
+/// The pid of `home`'s holder while it runs (`run/hold.pid`, and a process that is `agora hold`).
+#[cfg(target_os = "macos")]
+fn holder_running(home: &Path) -> Option<u32> {
+    let pid: u32 = std::fs::read_to_string(home.join("run/hold.pid"))
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let out = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "command="])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .any(|a| a == "hold")
+        .then_some(pid)
+}
+
+/// Whether `pid` runs (not gone, not a zombie: macOS reports a zombie as ended).
+#[cfg(target_os = "macos")]
+fn running(pid: u32) -> bool {
+    agora_platform::process_start_time(pid).is_some()
+}
+
 /// The running children of `pid` (its parent pid read from `/proc/<child>/stat`, past the program name).
+#[cfg(not(target_os = "macos"))]
 fn children_of(pid: u32) -> Vec<u32> {
     let Ok(dir) = std::fs::read_dir("/proc") else {
         return Vec::new();
@@ -363,6 +407,7 @@ fn children_of(pid: u32) -> Vec<u32> {
 }
 
 /// The pid of `home`'s holder while it runs (`run/hold.pid`, and a process that is `agora hold`).
+#[cfg(not(target_os = "macos"))]
 fn holder_running(home: &Path) -> Option<u32> {
     let pid: u32 = std::fs::read_to_string(home.join("run/hold.pid"))
         .ok()?
@@ -405,6 +450,7 @@ fn logs_tail(home: &Path) -> String {
     said
 }
 
+#[cfg(not(target_os = "macos"))]
 fn running(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
@@ -413,6 +459,29 @@ fn running(pid: u32) -> bool {
                 .map(|(_, rest)| rest.trim_start().starts_with(['Z', 'X']))
         })
         .is_some_and(|ended| !ended)
+}
+
+/// Whether this machine runs the held confined terminal tests: Linux through the start step, macOS through `StartConfined` (t-6584
+/// step 7), with a confinement and a holder.
+fn held_supported() -> bool {
+    (agora_platform::START_STEP_SUPPORTED || cfg!(target_os = "macos"))
+        && agora_platform::sandbox_supported()
+        && agora_platform::HOLDER_BUILT
+}
+
+/// The test's own user namespace (Linux); macOS has none, and nothing compares with it there.
+fn own_user_namespace() -> PathBuf {
+    std::fs::read_link("/proc/self/ns/user").unwrap_or_default()
+}
+
+/// What the probe's first field says about a confined agent: Linux's `NoNewPrivs: 1`, which the agent reads about itself. macOS has
+/// no such file: its first field is `Sandboxed:?`, and the system's own answer (`sandbox_check`, through the platform) stands in.
+fn confined_by_system(pid: u32, holder: u32, privs: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        privs == "Sandboxed:?" && agora_platform::confined_as_planned(pid, holder, false)
+    } else {
+        privs == "NoNewPrivs: 1"
+    }
 }
 
 /// A node's folder for the held confined starts (ADR-0160 Amendment A): a project, a folder outside it, the `probe` kind (it writes
@@ -445,8 +514,18 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
     } else {
         "exec sleep 600"
     };
+    // Linux reads `NoNewPrivs` and its user namespace from /proc; macOS has neither (its first field is `Sandboxed:?`, judged by the
+    // system's own check from outside, and the last is `none`).
+    let (first, last) = if cfg!(target_os = "macos") {
+        ("echo Sandboxed:?", "echo none")
+    } else {
+        (
+            "grep NoNewPrivs /proc/$$/status",
+            "readlink /proc/$$/ns/user",
+        )
+    };
     let script = format!(
-        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL|$(readlink /proc/$$/ns/user)\" >> probe.log; {stay}",
+        "echo \"$({first})|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL|$({last})\" >> probe.log; {stay}",
         outside.join("x").display()
     );
     let launch = serde_json::to_string(&["/bin/sh", "-c", script.as_str()]).unwrap();
@@ -485,17 +564,14 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
 /// keeps running when the node stops (`agora down`). With the line taken out, the next node starts the next one itself, as before.
 #[test]
 fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_its_node() {
-    if !agora_platform::START_STEP_SUPPORTED
-        || !agora_platform::sandbox_supported()
-        || !agora_platform::HOLDER_BUILT
-    {
+    if !held_supported() {
         eprintln!("skipped: no start step, confinement or holder on this machine");
         return;
     }
     let (dir, home, repo, _) = held_probe_home("held");
     let policy = home.join("data/policy");
     let log = repo.join("probe.log");
-    let ours = std::fs::read_link("/proc/self/ns/user").unwrap();
+    let ours = own_user_namespace();
     let probe = |n: usize| -> (String, u32, u32, String) {
         let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
         assert_eq!(code, 0, "start {n}: {said}");
@@ -529,7 +605,7 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
 
     let service = Service::start(&home, &dir);
     let (privs, parent, pid, write) = probe(1);
-    assert_eq!(privs, "NoNewPrivs: 1", "confined");
+    assert!(confined_by_system(pid, parent, &privs), "confined: {privs}");
     assert_eq!(write, "refused", "a write outside its folder went through");
     assert_eq!(parent, holder(), "the agent is not the holder's child");
     let kept_holder = parent;
@@ -540,8 +616,11 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
     // Without the line, the next node starts the next confined agent itself, as before.
     std::fs::write(&policy, "sandbox.kind.probe = worktree\n").unwrap();
     let _service = Service::start(&home, &dir);
-    let (privs, parent, _, write) = probe(2);
-    assert_eq!(privs, "NoNewPrivs: 1");
+    let (privs, parent, pid2, write) = probe(2);
+    assert!(
+        confined_by_system(pid2, parent, &privs),
+        "confined: {privs}"
+    );
     assert_eq!(write, "refused");
     assert_ne!(
         parent, kept_holder,
@@ -560,11 +639,7 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
 /// that the node does not know, and the holder ends with it. The loss is a debug build's seam (`AGORA_TEST_LOSE_KEEP_REPLY`).
 #[test]
 fn a_held_confined_agent_whose_keep_answer_was_lost_is_ended_not_left_untracked() {
-    if !agora_platform::START_STEP_SUPPORTED
-        || !agora_platform::sandbox_supported()
-        || !agora_platform::HOLDER_BUILT
-        || !cfg!(debug_assertions)
-    {
+    if !held_supported() || !cfg!(debug_assertions) {
         eprintln!(
             "skipped: no start step, confinement or holder, or a release build without the seam"
         );
@@ -653,7 +728,9 @@ fn held_probe_taken_up(
     let git = PathBuf::from(parts[4]);
     assert!(git.is_file(), "its Git file {}", git.display());
     let entry = ledger_entry(home, "agent-1", |e| {
-        e["confined_by"] == "step" && e["pid"] == pid && e["process_started"].as_u64() != Some(0)
+        e["confined_by"] == agora_platform::CONFINED_BY
+            && e["pid"] == pid
+            && e["process_started"].as_u64() != Some(0)
     });
     assert_eq!(entry["confinement"], "worktree", "{entry}");
     assert_eq!(
@@ -687,10 +764,7 @@ fn held_probe_taken_up(
 #[test]
 fn the_next_node_takes_up_a_held_confined_agent_still_confined_and_removes_its_git_file_at_its_end()
 {
-    if !agora_platform::START_STEP_SUPPORTED
-        || !agora_platform::sandbox_supported()
-        || !agora_platform::HOLDER_BUILT
-    {
+    if !held_supported() {
         eprintln!("skipped: no start step, confinement or holder on this machine");
         return;
     }
@@ -701,13 +775,19 @@ fn the_next_node_takes_up_a_held_confined_agent_still_confined_and_removes_its_g
     std::thread::sleep(Duration::from_secs(3));
     let entry = ledger_entry(&home, "agent-1", |_| true);
     assert_eq!(entry["confinement"], "worktree", "{entry}");
-    assert_eq!(entry["confined_by"], "step", "{entry}");
+    assert_eq!(entry["confined_by"], agora_platform::CONFINED_BY, "{entry}");
     assert_eq!(
         entry["git_config"],
         git.to_string_lossy().as_ref(),
         "{entry}"
     );
     assert!(git.is_file(), "its Git file went while it runs");
+    // Taken up and still confined: the system says so about the very process, now.
+    assert!(
+        agora_platform::confined_as_planned(pid, holder_running(&home).unwrap_or(0), false)
+            || !cfg!(target_os = "macos"),
+        "the taken-up agent is not sandboxed"
+    );
     let (code, said) = cli(&home, &["agent", "stop", "agent-1"]);
     assert_eq!(code, 0, "stop: {said}");
     let end = Instant::now() + Duration::from_secs(20);
@@ -727,11 +807,7 @@ fn the_next_node_takes_up_a_held_confined_agent_still_confined_and_removes_its_g
 /// Git file still goes with it.
 #[test]
 fn a_taken_up_agent_whose_confinement_does_not_check_out_counts_as_unconfined() {
-    if !agora_platform::START_STEP_SUPPORTED
-        || !agora_platform::sandbox_supported()
-        || !agora_platform::HOLDER_BUILT
-        || !cfg!(debug_assertions)
-    {
+    if !held_supported() || !cfg!(debug_assertions) {
         eprintln!(
             "skipped: no start step, confinement or holder, or a release build without the seam"
         );

@@ -514,6 +514,11 @@ fn field(v: &Value, k: &str) -> String {
 /// t-6584 step 5: [`Entry::confined_by`] for a run the Linux confinement step started through the holder.
 pub const CONFINED_BY_STEP: &str = "step";
 
+/// t-6584 step 7: [`Entry::confined_by`] for a run the macOS holder started from the node's Seatbelt argv. A node writes the word of its
+/// own system ([`agora_platform::CONFINED_BY`]) and takes up only that word as confined; the other counts as unconfined. A reader from
+/// before this word reads it as no record (it reads only `step`), so a run it takes up is unconfined to it: the strict side.
+pub const CONFINED_BY_SEATBELT: &str = "seatbelt";
+
 /// A Git file path as a node writes them: absolute, in a folder named `git-config`, named `agent-` and more. Where exactly is checked
 /// when the file is taken over ([`crate::gitconfig::LaunchFile::take_over`]); anything else is not kept.
 fn git_config_named(path: &str) -> bool {
@@ -540,7 +545,7 @@ fn level_word(v: &Value, k: &str) -> Option<String> {
 fn held_record(held: Option<(bool, Option<&Path>)>) -> (String, bool, String) {
     match held {
         Some((ns, git)) => (
-            CONFINED_BY_STEP.to_string(),
+            agora_platform::CONFINED_BY.to_string(),
             ns,
             git.and_then(Path::to_str)
                 .filter(|p| git_config_named(p))
@@ -919,7 +924,7 @@ impl Entry {
             confined_by: v
                 .get("confined_by")
                 .and_then(Value::as_str)
-                .filter(|w| *w == CONFINED_BY_STEP)
+                .filter(|w| matches!(*w, CONFINED_BY_STEP | CONFINED_BY_SEATBELT))
                 .map(str::to_string)
                 .unwrap_or_default(),
             namespaced: flag(v, "namespaced"),
@@ -2636,7 +2641,7 @@ mod tests {
         let e = l.get("agent-1").unwrap();
         assert_eq!(
             (e.confined_by.as_str(), e.namespaced, e.git_config.as_str()),
-            (CONFINED_BY_STEP, true, git)
+            (agora_platform::CONFINED_BY, true, git)
         );
         // An entry without the keys: as before.
         let e2 = l.get("agent-2").unwrap();
@@ -2719,6 +2724,33 @@ mod tests {
         assert!(l.set_held_confinement("agent-2", Some((false, None)), 32));
         assert!(l.set_held_confinement("agent-2", None, 33));
         assert_eq!(l.get("agent-2").unwrap().confined_by, "");
+    }
+
+    /// t-6584 step 7: the macOS word reads back as written, and a word of no system (or of a later one) is not a record. The step's
+    /// word still reads (a home copied across systems is judged by `confined_take_up`, which takes up only this system's word).
+    #[test]
+    fn the_seatbelt_word_is_a_record_and_other_words_are_not() {
+        let dir = temp("seatbelt-word");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(l.set_confinement("agent-1", Some("worktree"), "worktree", 2));
+        assert!(l.set_held_confinement("agent-1", Some((false, None)), 3));
+        drop(l);
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(v["entries"][0]["confined_by"], agora_platform::CONFINED_BY);
+        for (word, kept) in [
+            ("seatbelt", true),
+            ("step", true),
+            ("Seatbelt", false),
+            ("seatbelt ", false),
+            ("", false),
+        ] {
+            let mut e = v["entries"][0].clone();
+            e["confined_by"] = json!(word);
+            let read = Entry::from_json(&e).unwrap();
+            assert_eq!(!read.confined_by.is_empty(), kept, "{word:?}");
+        }
     }
 
     /// ADR-0154: an agent started on a picked conversation stays marked through a restart of the node; an entry without the mark (one
@@ -4386,7 +4418,7 @@ mod carry_on_tests {
         );
         assert_eq!(e.adapter_run, AdapterRun::Bound([1; 16]));
         assert_eq!(e.confinement.as_deref(), Some("worktree"));
-        assert_eq!(e.confined_by, CONFINED_BY_STEP);
+        assert_eq!(e.confined_by, agora_platform::CONFINED_BY);
         let back = Entry::from_json(&e.to_json()).unwrap();
         assert_eq!(back.adapter_run, AdapterRun::Bound([1; 16]));
         let mut old = e.to_json();

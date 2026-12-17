@@ -1071,11 +1071,11 @@ fn namespaces_check(os: &str, namespaces: agora_platform::NamespaceSupport) -> O
     })
 }
 
-/// ADR-0160 Amendment A (t-6584 step 4, Linux): whether confined terminal agents start through the holder and so keep running when
+/// ADR-0160 Amendment A (t-6584 steps 4 and 7, Linux and macOS): whether confined terminal agents start through the holder and so keep running when
 /// the local service restarts or updates (`confined-held`, `sandbox.hold = on`), or start in the service and end with it
 /// (`confined-not-held`). No line on other systems.
 fn hold_check(os: &str, hold: bool) -> Option<Check> {
-    if os != "linux" {
+    if !matches!(os, "linux" | "macos") {
         return None;
     }
     Some(if hold {
@@ -1807,7 +1807,7 @@ mod tests {
         assert_eq!((on.id, on.status), ("confined-held", Status::Ok));
         let off = hold_check("linux", false).unwrap();
         assert_eq!((off.id, off.status), ("confined-not-held", Status::Ok));
-        assert!(hold_check("macos", true).is_none());
+        assert!(hold_check("macos", true).is_some());
         assert!(hold_check("windows", false).is_none());
     }
 

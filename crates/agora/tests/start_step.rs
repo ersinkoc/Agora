@@ -472,7 +472,7 @@ fn a_confined_start_the_holder_cannot_take_runs_here_confined_and_one_whose_ask_
     };
     let mut handed = 0;
     let started =
-        spawn_confined_through_holder_with_step(&confined("a"), None, agora(), &mut |beside| {
+        spawn_confined_through_holder_with_step(&confined("a"), None, agora(), &mut |beside, _| {
             handed = beside.len();
             Ok(HeldSpawn::NotHere)
         })
@@ -489,7 +489,7 @@ fn a_confined_start_the_holder_cannot_take_runs_here_confined_and_one_whose_ask_
     assert!(allowed.join("a").exists() && !denied.join("a").exists());
 
     let failed =
-        spawn_confined_through_holder_with_step(&confined("b"), None, agora(), &mut |_| {
+        spawn_confined_through_holder_with_step(&confined("b"), None, agora(), &mut |_, _| {
             Err(std::io::Error::other("the holder link failed"))
         });
     assert!(failed.is_err());
@@ -501,7 +501,7 @@ fn a_confined_start_the_holder_cannot_take_runs_here_confined_and_one_whose_ask_
 
     // Not confined: never asked, nothing started.
     let mut asked = false;
-    let plain = spawn_confined_through_holder_with_step(&sh("true"), None, agora(), &mut |_| {
+    let plain = spawn_confined_through_holder_with_step(&sh("true"), None, agora(), &mut |_, _| {
         asked = true;
         Ok(HeldSpawn::NotHere)
     });

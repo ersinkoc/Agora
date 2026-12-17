@@ -579,17 +579,22 @@ impl Holder {
             self.refuse(Refusal::BadRequest);
         } else {
             match request {
-                Request::StartStep { agent, mode, .. }
-                    if agora_platform::CONFINED_START_THROUGH_HOLDER =>
-                {
+                Request::StartStep { agent, mode, .. } if agora_platform::HOLDER_RUNS_STEP => {
                     self.start_step(agent, mode == StepMode::Terminal, beside);
+                    return false;
+                }
+                Request::StartConfined { start, pass_env }
+                    if agora_platform::CONFINED_START_THROUGH_HOLDER
+                        && !agora_platform::HOLDER_RUNS_STEP =>
+                {
+                    self.start_confined(start, pass_env, beside);
                     return false;
                 }
                 Request::Keep { agent } => {
                     self.keep(agent, beside);
                     return false;
                 }
-                // macOS's `StartConfined` is step 7; another system's start is never done here.
+                // Another system's start is never done here.
                 _ => self.refuse(Refusal::NotHere),
             }
         }
@@ -641,6 +646,84 @@ impl Holder {
             pipes,
         });
         self.send(&Reply::Spawned { agent, pid }, None);
+    }
+
+    /// ADR-0160 Amendment A decision 3 (t-6584 step 7, macOS): runs the node's argv (the Seatbelt profile is in it) in the held folder
+    /// on the slave the node made, and keeps the agent starting until the node's `Keep`. The descriptors are checked before anything runs;
+    /// nothing is kept on any refusal. A full holder answers `NotHere` (nothing ran: the node starts the agent itself), a failed start
+    /// `Failed`. The holder applies only what it applies to every terminal agent: no environment of its own, a session of its own with
+    /// the slave as its terminal, the limits; the confinement is the argv's, which the node checks before it reports `Confined`.
+    fn start_confined(
+        &mut self,
+        start: StartRequest,
+        pass_env: Option<String>,
+        beside: Vec<TerminalHandle>,
+    ) {
+        // The node's probe of whether this holder runs `StartConfined` at all (an empty agent id and an empty argv, never a start): it is
+        // known before the room is looked at, so a full holder that does run the start is not taken for one that does not (which answers
+        // every such request `NotHere`). A real start keeps its order: room first, then the checks.
+        if start.agent.is_empty() && start.argv.is_empty() {
+            return self.refuse(Refusal::BadRequest);
+        }
+        if !self.has_room() {
+            self.log_full("start-confined", &start.agent);
+            return self.refuse(Refusal::NotHere);
+        }
+        if !agent_id_fits(&start.agent) || start.argv.is_empty() || start.cwd.is_some() {
+            return self.refuse(Refusal::BadRequest);
+        }
+        if !agora_platform::confined_descriptors_fit(&beside, pass_env.is_some()) {
+            eprintln!(
+                "hold: start-confined {:?} refused (BadRequest): its descriptors are not what it needs",
+                start.agent
+            );
+            return self.refuse(Refusal::BadRequest);
+        }
+        if self.taken(&start.agent) {
+            return self.refuse(Refusal::AgentExists);
+        }
+        let limits = agora_platform::ProcessLimits {
+            cpu_seconds: start.cpu_seconds,
+            memory_bytes: start.memory_bytes,
+        };
+        let child = match agora_platform::start_confined_in_holder(
+            &start.argv,
+            &start.env,
+            limits,
+            beside,
+            pass_env.as_deref(),
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "{}",
+                    start_failure(
+                        "start-confined",
+                        &start.agent,
+                        "the program did not start",
+                        &start.argv,
+                        None,
+                        &e
+                    )
+                );
+                return self.refuse(Refusal::Failed);
+            }
+        };
+        let pid = child.id();
+        // A terminal's master is the node's: the agent's final one comes with `Keep`.
+        self.starting.push(Starting {
+            id: start.agent.clone(),
+            child,
+            terminal: true,
+            pipes: Vec::new(),
+        });
+        self.send(
+            &Reply::Spawned {
+                agent: start.agent,
+                pid,
+            },
+            None,
+        );
     }
 
     /// ADR-0160 Amendment A: the node checked a starting agent; the holder keeps it from now on. A terminal agent's final master comes
@@ -1527,7 +1610,8 @@ mod tests {
             rows: 24,
         }
         .encode();
-        // The right count for a start no system's holder does yet (macOS's, step 7): NotHere, nothing kept.
+        // The right count for a `StartConfined` whose descriptors are not of their kind: NotHere where this system's holder does not do
+        // it (Linux's starts steps), BadRequest where it does (macOS's, step 7), and nothing kept.
         let three = handles(3);
         let confined = Request::StartConfined {
             start: StartRequest {
@@ -1539,22 +1623,45 @@ mod tests {
         }
         .encode();
         write_frame_beside(&mut node, &confined, &three.iter().collect::<Vec<_>>()).unwrap();
-        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::NotHere));
+        let expected =
+            if agora_platform::CONFINED_START_THROUGH_HOLDER && !agora_platform::HOLDER_RUNS_STEP {
+                Refusal::BadRequest
+            } else {
+                Refusal::NotHere
+            };
+        assert_eq!(answer(&mut holder, &mut node), refused(expected));
+        list_is_empty(&mut holder, &mut node);
+        // The node's probe of whether the holder runs `StartConfined` at all (an empty id, descriptors of no use): BadRequest from a
+        // holder that does, NotHere from one that does not (one from before step 7 answers every such request so), nothing ever runs.
+        let probe = Request::StartConfined {
+            start: StartRequest::default(),
+            pass_env: None,
+        }
+        .encode();
+        write_frame_beside(&mut node, &probe, &three.iter().collect::<Vec<_>>()).unwrap();
+        let probe_expected = expected;
+        assert_eq!(answer(&mut holder, &mut node), refused(probe_expected));
         list_is_empty(&mut holder, &mut node);
         // A step start whose descriptors are of the right count but not of their kind (pipes, here) starts nothing: BadRequest where
         // the holder starts steps (Linux), NotHere everywhere else.
         write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
-        let expected = if agora_platform::CONFINED_START_THROUGH_HOLDER {
+        let expected = if agora_platform::HOLDER_RUNS_STEP {
             Refusal::BadRequest
         } else {
             Refusal::NotHere
         };
         assert_eq!(answer(&mut holder, &mut node), refused(expected));
         list_is_empty(&mut holder, &mut node);
-        // A full holder: NotHere before anything is looked at, so the node starts the agent itself.
+        // A full holder: NotHere before anything is looked at, so the node starts the agent itself (either start).
         holder.capacity = 0;
         write_frame_beside(&mut node, &step, &three.iter().collect::<Vec<_>>()).unwrap();
         assert_eq!(answer(&mut holder, &mut node), refused(Refusal::NotHere));
+        write_frame_beside(&mut node, &confined, &three.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(Refusal::NotHere));
+        // The probe is still known when the holder is full: BadRequest from a holder that runs the start (not NotHere, which an older
+        // holder answers: a full modern one is not taken for it).
+        write_frame_beside(&mut node, &probe, &three.iter().collect::<Vec<_>>()).unwrap();
+        assert_eq!(answer(&mut holder, &mut node), refused(probe_expected));
         holder.capacity = MAX_HELD_AGENTS;
         list_is_empty(&mut holder, &mut node);
         // Too few.

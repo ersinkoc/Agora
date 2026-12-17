@@ -1054,7 +1054,7 @@ fn start_piped_through(
                 fd: from_error.into(),
             },
         ];
-        let asked = ask(&beside.iter().collect::<Vec<_>>())?;
+        let asked = ask(&beside.iter().collect::<Vec<_>>(), None)?;
         // What went beside the request is the holder's now: this side's copies would keep the step's socket and the agent's pipes
         // open, so neither the step's answer nor the agent's end would ever be seen.
         drop(beside);
@@ -1276,14 +1276,13 @@ pub(crate) fn start_child(
 
 /// ADR-0160 Amendment A (t-6584 step 4): asks the machine's holder to run the confining step, with the node's own image, the step's
 /// end of its socket and a copy of the master beside the request, in that order.
-pub(crate) type HolderAsk<'a> =
-    &'a mut dyn FnMut(&[&crate::TerminalHandle]) -> io::Result<crate::HeldSpawn>;
+pub(crate) type HolderAsk<'a> = crate::HeldAsk<'a>;
 
 /// What [`start_child_with`] started: the node's own child, or (ADR-0160 Amendment A) an agent the holder runs, by its process id.
 pub(crate) enum Started {
     Child(Child),
-    /// Only Linux starts through the holder (ADR-0160 Amendment A); elsewhere this is never made.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Only Linux and macOS start through the holder (ADR-0160 Amendment A); elsewhere this is never made.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     Held(u32),
 }
 
@@ -1299,12 +1298,13 @@ pub(crate) fn start_child_with(
     step: Option<&std::path::Path>,
     holder: Option<HolderAsk<'_>>,
 ) -> io::Result<(Started, File)> {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = holder;
     // ADR-0162 (b): taken first, so this process's copy closes when this returns, on every path.
     let passed = config.pass.as_ref().map(|p| p.take()).transpose()?;
     let mut ws = winsize(config.cols, config.rows);
-    let (master, slave, _guard) = new_pty(&mut ws)?;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let (master, slave, mut _guard) = new_pty(&mut ws)?;
 
     let Some((program, args)) = config.argv.split_first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
@@ -1418,7 +1418,7 @@ pub(crate) fn start_child_with(
                     fd: master.try_clone()?,
                 },
             ];
-            let asked = ask(&beside.iter().collect::<Vec<_>>())?;
+            let asked = ask(&beside.iter().collect::<Vec<_>>(), None)?;
             // What went beside the request is the holder's now: this side's copies would keep the step's socket open, so its
             // answer would never end.
             drop(beside);
@@ -1449,6 +1449,46 @@ pub(crate) fn start_child_with(
     }
     #[cfg(not(target_os = "linux"))]
     let _ = step;
+    // ADR-0160 Amendment A decision 3 (t-6584 step 7): a confined start asks the holder to run the program the node built (the
+    // Seatbelt profile is in its argv), with the held folder, the terminal pair and the login beside the request.
+    #[cfg(target_os = "macos")]
+    if let (Some(ask), Some(f), Some(_)) = (holder, folder, &config.sandbox) {
+        let plan = held_plan(&cmd, clear_env, config, limits);
+        if let Some(plan) = plan {
+            // F1012: as below, checked last, with the profile already made from the paths.
+            if !f.in_place() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    crate::FolderMoved,
+                ));
+            }
+            let mut beside = vec![
+                crate::TerminalHandle {
+                    fd: f.dir.try_clone()?.into(),
+                },
+                crate::TerminalHandle {
+                    fd: master.try_clone()?,
+                },
+                crate::TerminalHandle {
+                    fd: slave.try_clone()?,
+                },
+            ];
+            if let Some(p) = &passed {
+                beside.push(crate::TerminalHandle { fd: p.try_clone()? });
+            }
+            // Not under the spawn lock: receiving the holder's answer takes it (the descriptors that come back are marked
+            // close-on-exec under it here), and a thread that holds it while asking would wait for itself.
+            drop(_guard.take());
+            let asked = ask(&beside.iter().collect::<Vec<_>>(), Some(&plan))?;
+            // What went beside the request is the holder's now: this side's copies would keep the terminal open after the agent ends.
+            drop(beside);
+            if let crate::HeldSpawn::Spawned(pid) = asked {
+                return Ok((Started::Held(pid), File::from(master)));
+            }
+            // `NotHere`: nothing ran; the node's own start below, as without a holder, under the lock again.
+            _guard = Some(SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    }
     let pass_fd = passed.as_ref().map(AsRawFd::as_raw_fd);
     if let (Some(p), Some(fd)) = (&config.pass, pass_fd) {
         cmd.env(p.env(), fd.to_string());
@@ -1512,9 +1552,86 @@ pub(crate) fn start_child_with(
     Ok((Started::Child(child), File::from(master)))
 }
 
+/// ADR-0160 Amendment A decision 3 (t-6584 step 7): what the node asks its holder to run for a confined start `cmd` (argv with the
+/// profile in it, and the whole environment the start gives). `None` when any of it is not UTF-8, which the link cannot carry: the
+/// node starts the agent itself.
+#[cfg(target_os = "macos")]
+fn held_plan(
+    cmd: &Command,
+    cleared: bool,
+    config: &PtyConfig,
+    limits: crate::ProcessLimits,
+) -> Option<crate::HeldStartPlan> {
+    let text = |s: &std::ffi::OsStr| s.to_str().map(str::to_string);
+    let mut argv = vec![text(cmd.get_program())?];
+    for a in cmd.get_args() {
+        argv.push(text(a)?);
+    }
+    let mut env = Vec::new();
+    for (k, v) in final_env(cmd, cleared) {
+        env.push((text(&k)?, text(&v)?));
+    }
+    Some(crate::HeldStartPlan {
+        argv,
+        env,
+        cols: config.cols,
+        rows: config.rows,
+        cpu_seconds: limits.cpu_seconds,
+        memory_bytes: limits.memory_bytes,
+        pass_env: config.pass.as_ref().map(|p| p.env().to_string()),
+    })
+}
+
+/// ADR-0160 Amendment A decision 3 (t-6584 step 7): the holder's start of a confined terminal agent, see
+/// [`crate::start_confined_in_holder`]. The steps are the ones every terminal agent's own process takes ([`TerminalSteps`]): the held
+/// folder by descriptor, every descriptor from 3 close-on-exec (but the login's), a session of its own with `slave` as its
+/// controlling terminal, the limits. Nothing of this process's environment is passed on.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_confined_in_holder(
+    argv: &[String],
+    env: &[(String, String)],
+    limits: crate::ProcessLimits,
+    held: OwnedFd,
+    slave: OwnedFd,
+    login: Option<(&str, OwnedFd)>,
+) -> io::Result<Child> {
+    let Some((program, args)) = argv.split_first() else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
+    };
+    // As every start: no other start of ours is between making a descriptor and marking it close-on-exec while this one forks.
+    let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    cmd.env_clear();
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    let pass = login.as_ref().map(|(_, fd)| fd.as_raw_fd());
+    if let (Some((name, _)), Some(fd)) = (&login, pass) {
+        cmd.env(name, fd.to_string());
+    }
+    cmd.stdin(Stdio::from(slave.try_clone()?));
+    cmd.stdout(Stdio::from(slave.try_clone()?));
+    cmd.stderr(Stdio::from(slave.try_clone()?));
+    let steps = TerminalSteps {
+        held: Some(held.as_raw_fd()),
+        die_with_parent: false,
+        limits,
+        pass,
+    };
+    // SAFETY: runs between fork and exec, and `apply` only calls async-signal-safe functions on values made before the fork. `held` is
+    // a descriptor this function keeps open until `spawn` returns.
+    unsafe {
+        cmd.pre_exec(move || steps.apply());
+    }
+    let child = cmd.spawn();
+    drop(login);
+    drop(held);
+    drop(slave);
+    child
+}
+
 /// The whole environment `cmd` gives its child, as std makes it at the start (a `BTreeMap`, so in the same order): this process's own
 /// unless `cleared`, then the command's changes. The start step gets it in its plan and starts the agent with exactly it.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn final_env(cmd: &Command, cleared: bool) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> = if cleared {
         std::collections::BTreeMap::new()

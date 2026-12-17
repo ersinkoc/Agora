@@ -356,14 +356,27 @@ pushed.
     Their folder goes by path, as the node's own adapter start sends it.
   - **A test hook.** `Node::hold_supervision` (`#[doc(hidden)]`, in-process tests only, one atomic read under the existing lock) holds
     the supervision tick, so t-9709's race can be tested.
+- **macOS (step 7, t-9888, 2026-12-17, mac/agent-1).** `StartConfined` as decision 3 says, with these details:
+  - the holder runs the node's argv itself, applying only what it applies to every terminal agent; it checks the descriptors' kinds
+    and that the master and slave are one terminal;
+  - `agora_platform::confined_as_planned` on macOS is: the holder is the parent, `sandbox_check` says sandboxed (asked again for up to
+    5 s, since `sandbox-exec` applies its profile before it runs the program), the start time is the same before and after;
+  - the ledger word is `seatbelt` (`agora_platform::CONFINED_BY`), and a node takes up only its own system's word as confined;
+  - **adapters stay the node's own start on macOS** (`StartConfined` is terminal-only), so the window's per-machine count of
+    confined agents kept is not exact there: a confined adapter still ends with the node;
+  - the node must not hold the spawn lock while it waits for the holder's answer (receiving the descriptors takes it on macOS): a
+    first version did, and the start never returned. `unix::start_child_with` releases it before it asks and takes it again for the
+    node's own start after a `NotHere`.
 - **What is proved, and where:**
   - The unit and integration tests named in each step's note, each seen failing with its piece removed.
+  - On macOS (step 7), `node_start_step`'s held terminal tests run on a real node: the agent is the holder's child, the system says it
+    is sandboxed, a write outside its folder is refused, it outlives its node, the next node takes it up still sandboxed and removes its
+    Git file, a lost `Keep` answer ends it; and `agora-platform`'s `confined_start_macos` runs the holder's start on real terminals.
   - **"Not proved yet" (the AppArmor attachment).** Measured on gmktec for a node's own start (f65a35be9). With step 8, CI's namespace
     job runs `node_start_step`'s held tests under the root-owned profiled program (`AGORA_STEP_NODE_PROGRAM`). Under
     `AGORA_STEP_EXPECT_NAMESPACES`, a held agent must show a user namespace of its own, so the next CI run proves or refutes it for a
     start through the holder.
 - **What is left:**
-  - step 7, macOS `StartConfined` (t-9888);
   - Windows, not decided;
   - the real-run proofs;
   - the window's capability `node.holder.confined.v1`. The node's offer, the hub's agreement and its published list (whose documented

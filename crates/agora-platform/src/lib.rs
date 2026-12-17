@@ -161,6 +161,27 @@ pub enum HeldSpawn {
     NotHere,
 }
 
+/// ADR-0160 Amendment A decision 3 (t-6584 step 7, macOS): what a confined start asks the holder to run, in the node's own words:
+/// the argv the node built (the Seatbelt profile is inside it), the whole environment, the terminal's size and the limits. The
+/// held folder, the terminal pair and the login's pipe go beside the frame. `None` for Linux's step, whose plan travels by the step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldStartPlan {
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cols: u16,
+    pub rows: u16,
+    pub cpu_seconds: Option<u64>,
+    pub memory_bytes: Option<u64>,
+    /// The variable that names the login's descriptor in the agent, when a login comes beside the frame (the fourth descriptor).
+    pub pass_env: Option<String>,
+}
+
+/// ADR-0160 Amendment A: asks the node's holder to run a confined start, with the descriptors that go beside the request (Linux: the
+/// node's image, the step's socket, the master; macOS: the held folder, the master, the slave, the login) and, on macOS, what to run
+/// ([`HeldStartPlan`]).
+pub type HeldAsk<'a> =
+    &'a mut dyn FnMut(&[&TerminalHandle], Option<&HeldStartPlan>) -> io::Result<HeldSpawn>;
+
 /// ADR-0160 Amendment A (t-6584 step 4): a confined terminal start that asked the holder first.
 pub enum ConfinedStart {
     /// The holder runs the agent: its process id and its final master. The node checks it ([`confined_as_planned`]) and keeps it.
@@ -170,22 +191,50 @@ pub enum ConfinedStart {
 }
 
 /// ADR-0160 Amendment A (t-6584 step 4): [`spawn_in`] of a confined terminal agent through the start step, asking `ask` (the node's
-/// holder link) to run the step first; see [`ConfinedStart`]. `Unsupported`, with nothing started, where the node does not start
-/// terminals through the step (not Linux, or the node never chose it) or `config` is not confined: the caller starts it as before.
+/// holder link) to run the step first; see [`ConfinedStart`]. On macOS (step 7) the holder runs the program itself (see
+/// [`HeldStartPlan`]) when a folder is held. `Unsupported`, with nothing started, where the node does not start terminals through the
+/// holder (not Linux or macOS, or the node never chose it) or `config` is not confined: the caller starts it as before.
 pub fn spawn_confined_through_holder(
     config: &PtyConfig,
     folder: Option<&HeldFolder>,
-    ask: &mut dyn FnMut(&[&TerminalHandle]) -> io::Result<HeldSpawn>,
+    ask: HeldAsk<'_>,
 ) -> io::Result<ConfinedStart> {
     #[cfg(target_os = "linux")]
     {
         let step = unix::own_step().ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
         spawn_confined_through_holder_with_step(config, folder, step, ask)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        if config.sandbox.is_none() {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        check_start(config)?;
+        held_start(config, folder, None, ask)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (config, folder, ask);
         Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// [`spawn_confined_through_holder`]'s start, where the holder is asked (Linux with `step`, macOS with none).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn held_start(
+    config: &PtyConfig,
+    folder: Option<&HeldFolder>,
+    step: Option<&std::path::Path>,
+    ask: HeldAsk<'_>,
+) -> io::Result<ConfinedStart> {
+    match unix::start_child_with(config, folder, false, false, step, Some(ask))? {
+        (unix::Started::Held(pid), master) => Ok(ConfinedStart::Held {
+            pid,
+            master: TerminalHandle { fd: master.into() },
+        }),
+        (unix::Started::Child(child), master) => {
+            Ok(ConfinedStart::Here(unix::start_reader(child, master)?))
+        }
     }
 }
 
@@ -196,7 +245,7 @@ pub fn spawn_confined_through_holder_with_step(
     config: &PtyConfig,
     folder: Option<&HeldFolder>,
     step: &std::path::Path,
-    ask: &mut dyn FnMut(&[&TerminalHandle]) -> io::Result<HeldSpawn>,
+    ask: HeldAsk<'_>,
 ) -> io::Result<ConfinedStart> {
     #[cfg(target_os = "linux")]
     {
@@ -204,15 +253,7 @@ pub fn spawn_confined_through_holder_with_step(
             return Err(io::Error::from(io::ErrorKind::Unsupported));
         }
         check_start(config)?;
-        match unix::start_child_with(config, folder, false, false, Some(step), Some(ask))? {
-            (unix::Started::Held(pid), master) => Ok(ConfinedStart::Held {
-                pid,
-                master: TerminalHandle { fd: master.into() },
-            }),
-            (unix::Started::Child(child), master) => {
-                Ok(ConfinedStart::Here(unix::start_reader(child, master)?))
-            }
-        }
+        held_start(config, folder, Some(step), ask)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -228,13 +269,20 @@ pub fn namespaces_planned(config: &PtyConfig) -> bool {
 
 /// ADR-0160 Amendment A (t-6584 step 4): whether `pid`, which the holder `holder` answered for a confined start, is that agent and
 /// confined as planned: its parent is the holder, `NoNewPrivs` is set, and with `namespaces` its user and mount namespaces are its
-/// own. Its start time is read before and after, so a reused process number is never trusted. `false` on every other system.
+/// own. Its start time is read before and after, so a reused process number is never trusted. On macOS (step 7): its parent is the holder and
+/// the system says it is sandboxed. `false` on every other system.
 pub fn confined_as_planned(pid: u32, holder: u32, namespaces: bool) -> bool {
     #[cfg(target_os = "linux")]
     {
         linux::confined_as_planned(pid, holder, namespaces)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        // Seatbelt has no namespaces (t-6584 step 7): its check is that the system says the process is sandboxed.
+        let _ = namespaces;
+        macos::confined_as_planned(pid, holder)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (pid, holder, namespaces);
         false
@@ -242,8 +290,21 @@ pub fn confined_as_planned(pid: u32, holder: u32, namespaces: bool) -> bool {
 }
 
 /// ADR-0160 Amendment A (t-6584 step 2): whether this system's holder starts the confining step itself (`StartStep`): Linux. Every
-/// other holder answers a confined start `NotHere` (macOS's `StartConfined` is step 7).
-pub const CONFINED_START_THROUGH_HOLDER: bool = cfg!(target_os = "linux");
+/// other holder answers it `NotHere`.
+pub const HOLDER_RUNS_STEP: bool = cfg!(target_os = "linux");
+
+/// ADR-0160 Amendment A (t-6584 steps 2 and 7): whether this system's holder starts a confined terminal agent for the node: Linux
+/// through the step (`StartStep`), macOS itself from the node's argv (`StartConfined`). Confined adapters go only where
+/// [`HOLDER_RUNS_STEP`] is true. Every other system's holder answers `NotHere`.
+pub const CONFINED_START_THROUGH_HOLDER: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
+/// t-6584 step 7: the word a node's ledger records for how a held agent was confined, on this system: the start step (`step`,
+/// Linux) or Seatbelt (`seatbelt`, macOS). A record of the other kind is never taken up as confined.
+pub const CONFINED_BY: &str = if cfg!(target_os = "macos") {
+    "seatbelt"
+} else {
+    "step"
+};
 
 /// ADR-0160 Amendment A: ends a step the holder started that was never kept (the node did not send `Keep`, or the link closed first):
 /// `SIGKILL` to the group it leads (the step makes its own session in both modes), then its leader is reaped, so no zombie is left.
@@ -266,10 +327,96 @@ pub fn is_pty_master(handle: &TerminalHandle) -> bool {
         use std::os::fd::AsRawFd;
         linux::pty_master(handle.fd.as_raw_fd())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        macos::pty_master(handle.fd.as_raw_fd())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = handle;
         false
+    }
+}
+
+/// ADR-0160 Amendment A decision 3 (t-6584 step 7, macOS): whether the descriptors of a `StartConfined` are what they must be before
+/// anything runs: the held folder (a directory), the master of a pseudo-terminal, its slave (the very terminal the master belongs
+/// to), and with `login` the login's pipe. Any other count or kind is `false`. Every other system: `false`.
+pub fn confined_descriptors_fit(beside: &[TerminalHandle], login: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        if beside.len() != 3 + usize::from(login) {
+            return false;
+        }
+        let fd = |i: usize| beside[i].fd.as_raw_fd();
+        // SAFETY: an all-zero `stat` is a valid buffer; `fstat` only reads a descriptor number.
+        let dir = unsafe {
+            let mut st: libc::stat = std::mem::zeroed();
+            libc::fstat(fd(0), &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFDIR
+        };
+        dir && macos::pty_master(fd(1))
+            && macos::pty_slave(fd(2))
+            && macos::same_terminal(fd(1), fd(2))
+            && (!login || macos::pipe_read_end(fd(3)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (beside, login);
+        false
+    }
+}
+
+/// ADR-0160 Amendment A decision 3 (t-6584 step 7): three descriptors that are none of what a `StartConfined` needs, for the node's
+/// probe of whether its holder runs the start at all (a holder from before step 7 answers it `NotHere`, one that does answers
+/// `BadRequest`: nothing ever runs). macOS only; every other system: `Unsupported`.
+pub fn confined_probe_descriptors() -> io::Result<Vec<TerminalHandle>> {
+    #[cfg(target_os = "macos")]
+    {
+        (0..3)
+            .map(|_| {
+                Ok(TerminalHandle {
+                    fd: std::os::fd::OwnedFd::from(std::fs::File::open("/dev/null")?),
+                })
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// ADR-0160 Amendment A decision 3 (t-6584 step 7, macOS): the holder's start of a confined terminal agent: runs `argv` (the node's,
+/// with the Seatbelt profile in it) with exactly `env`, in the held folder (by its descriptor), on the slave as its terminal and its
+/// controlling one, in a session of its own, with the limits; `beside` is what [`confined_descriptors_fit`] checked. The agent's
+/// parent is the caller. Returns once the program was started (a start that fails reports it here: nothing runs). Other systems:
+/// `Unsupported`.
+pub fn start_confined_in_holder(
+    argv: &[String],
+    env: &[(String, String)],
+    limits: ProcessLimits,
+    beside: Vec<TerminalHandle>,
+    pass_env: Option<&str>,
+) -> io::Result<std::process::Child> {
+    #[cfg(target_os = "macos")]
+    {
+        if !confined_descriptors_fit(&beside, pass_env.is_some()) {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        let mut beside = beside.into_iter();
+        let (Some(held), Some(_master), Some(slave)) =
+            (beside.next(), beside.next(), beside.next())
+        else {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        };
+        let pass = beside.next().map(|p| p.fd);
+        unix::start_confined_in_holder(argv, env, limits, held.fd, slave.fd, pass_env.zip(pass))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (argv, env, limits, beside, pass_env);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
 
@@ -6041,7 +6188,9 @@ pub fn start_piped_through_holder_with_step(
         if s.sandbox.is_none() {
             return Err(io::Error::from(io::ErrorKind::Unsupported));
         }
-        Ok(match unix::start_piped_held(s, step, ask)? {
+        // A confined adapter never goes through a macOS holder (ADR-0160 Amendment A): this ask takes no plan.
+        let mut plain = |beside: &[&TerminalHandle], _: Option<&HeldStartPlan>| ask(beside);
+        Ok(match unix::start_piped_held(s, step, &mut plain)? {
             unix::Started::Held(pid) => PipedConfinedStart::Held { pid },
             unix::Started::Child(child) => PipedConfinedStart::Here(child, ChildTree {}),
         })
