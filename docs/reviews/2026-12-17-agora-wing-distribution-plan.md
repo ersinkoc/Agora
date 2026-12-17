@@ -7,6 +7,12 @@ The maintainer's facts: the product is now Agora Wing (agorawing.com bought), no
 `ersinkoc/Agora` to `github.com/agorawing/agora`. The rename of product words is a separate matter (AGENTS.md: one mechanical change);
 this plan covers only how files are found and updated.
 
+**Decided by the maintainer after this plan was first written (2026-12-17, relayed by agent-224):** wing replaces "machine" in the window
+(Turkish: kanat); the hub keeps its name; the program stays `agora` with a second name `wing`, and `agora wing ...` is the main command
+(`agora node ...` stays as an alias for good); `~/.agora`, `AGORA_*`, the service units, the desktop identifier, the release asset
+names, the signing principal and the crate names stay; the install address is `https://agorawing.com/install.sh`; the repository transfer
+waits for the identity fold and the redirect test (section 6); `ersinkoc/Agora` is never reused. Sections 1-6 already assume this; section 8 is new.
+
 ## 0. The short version
 
 1. **Every installed `agora` has the old address compiled in**, three times (`RELEASE_BASE`). There is no setting, file or environment
@@ -200,7 +206,56 @@ manifest (`:492, :558, :705, :926`). Extend that fixture (and, for the shell, `/
 
 T1 and T2 can run today against the current code (R0) as the first evidence; T3-T6 need R1; T7 needs the installer change.
 
-## 7. Questions for the maintainer (short)
+## 8. The website repository (`agorawing/agorawing-site`, a separate repository)
+
+Hosting-agnostic: everything below is files in a repository; where it is served from is the maintainer's choice (8.4).
+
+### 8.1 What the site serves
+
+| path | what | rule |
+|---|---|---|
+| `/install.sh`, `/install.ps1` | the installers | **a mirrored copy, not a redirect**, byte-identical to the repository's files at a release tag (a copy has no second hop to fail). The site's build copies them from the tagged release and refuses to publish when they differ from the release's checksum; the key line inside each script stays the only trust anchor, and the scripts check every download exactly as now (checksum, signature, manifest, version). The site is trusted as `raw.githubusercontent.com` is today, no more |
+| `/install` | the same bytes as `/install.sh` (so `curl ... agorawing.com/install \| sh` works); `/install.ps1` has no short form (PowerShell needs the extension) | one file, two names |
+| `/releases/latest` and `/releases/download/vX.Y.Z/<file>` | only if the maintainer wants a mirror of the release files (3.2) | a redirect rule that must end at a `.../vX.Y.Z` URL; if the host cannot do redirects, do not serve it: the updater's host list simply skips it |
+| `/docs/...` | a rendering of `docs/guides/` built from the main repository at each release tag | static; not on any update path |
+| a "moved" page for the old address | the text in 3.4 | static |
+
+The site must **never** be the only copy of anything: every file it serves exists in the GitHub release or the main repository.
+
+### 8.2 What the installers do when agorawing.com is down
+
+Both scripts are served by the site but fetch everything else from a **list of bases**, in order: the new GitHub release address, then
+(R1 and later) the old one, then the site's mirror if it exists. This is the same list as the updater's (3.3.1), so one definition.
+
+- A run that started from the site and finds the site gone **after** the script is running changes nothing: the script does not need the site.
+- A person who cannot reach the site uses the GitHub one-liner (kept in `README.md` and `docs/guides/install.md` as the second line, with the new repository's raw address). The site's own page shows both lines.
+- `latest` is asked of each base in turn (a connect error or a non-tag answer moves on; an answer that is not a tag is never trusted); the highest version wins; a signature or checksum failure **does not** move on (a wrong file from one host is not fixed by asking another: it stops and says so, as today).
+- Each fallback is said in one line ("agorawing.com did not answer; using github.com/agorawing/agora"); it is never silent, never a prompt.
+- A test per case with a fake host (T7 in section 6 grows: site down, site slow, site serving a changed script: the last must not be installable because the script is copied from a tag and compared, and a user who pipes a tampered script is outside what a signature on the *program* can protect; the page therefore shows the script's SHA-256 of each release so a careful user can compare).
+
+### 8.3 What the site repository holds and how it is built
+
+`public/` (static files only, no server code, no tracking, no third-party scripts), `build.sh` (copies the installers and the docs from a given main-repository tag, writes the SHA-256 page, fails on a mismatch), a CI-free local check (AGENTS.md: CI by hand), `README.md` saying all of this. The release workflow of the main repository does **not** push to the site (it needs a credential for another repository); the maintainer or an agent runs `build.sh` after a tag and publishes. A later automation is a question (below), not a default.
+
+### 8.4 Static hosting options with no new paid account
+
+Pick by what the maintainer already has; none needs a card.
+1. **GitHub Pages** from `agorawing/agorawing-site` (a custom domain `agorawing.com` through a `CNAME` file and the registrar's DNS records). Free, same account as the repositories, HTTPS certificate by the host. No server-side redirects: so `/releases/latest` cannot be served there (the mirror option is off); `install.sh` and the docs are fine.
+2. **A free static host he already has an account with** (any that serves a directory and supports `_redirects`-style rules): adds the `latest` redirect, so the mirror works; needs only his sign-in and DNS change, no payment.
+3. **The registrar's own forwarding/hosting** (often included with the domain): enough for the install page and the moved page; usually no redirect rules by path.
+4. **His own machine or a VPS he already runs** (a static directory behind an existing web server): full control, but then uptime is his, which is why the installers must not depend on it (8.2).
+
+Recommendation: option 1 for R1 (nothing new, nothing paid), install files and docs only; the release mirror and `/releases/latest` wait until a host with redirect rules exists, because GitHub stays the primary release host anyway.
+
+### 8.5 Questions that need his accounts or decisions
+
+1. Which host (8.4)? Does he want to enable GitHub Pages on `agorawing/agorawing-site` and set the DNS records himself (I can write the exact records once the host is chosen)?
+2. Which registrar and DNS does agorawing.com use (for the records and for HTTPS)?
+3. Mirror the release files on the site at all (needs a host with redirect rules), or keep GitHub the only release host?
+4. Should the site's `install.sh` always be the **newest** tagged copy, or the copy of the newest *stable* tag (the installers' own `latest` is stable only)?
+5. May a release be followed by an automatic push to the site repository (needs a token secret in the main repository), or stays a manual `build.sh` step?
+
+## 9. Questions for the maintainer (short; the website's are in 8.5)
 
 1. Move by **transfer** (redirect from the old name, also covers issues and stars) and promise never to create `ersinkoc/Agora` again?
    Or accept keeping a stub repository there?
