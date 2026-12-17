@@ -147,7 +147,9 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
 ### Foundations
 - **Typography:** one sans family for UI, Inter Variable, shipped with the window (Latin and Latin Extended woff2, no network;
   ADR-0024 Amendment B), and one monospace for terminals and code; a short type scale (12/13/14/16/20/28). Weights: a name 500, a
-  title 600, the page title 600 with slightly tight tracking.
+  title 600, the page title 600 with slightly tight tracking. Figures are tabular everywhere, and only the figures: the shipped font's
+  tabular forms are cut to the digits, so a hyphen, a space and a comma keep their own widths ("login-fix", never "login - fix").
+  A language that writes Latin Extended letters (Turkish) fetches that face as it is chosen, before its first letter is drawn.
 - **Spacing:** 4 px base grid.
 - **Type roles:** caption 12 (meta, tags, counts), body 13 (rows, text), strong 14 (card and section titles), title 16 (panel, dialog
   and group titles), page 20 (page titles, stat numbers), display 28 (the pairing number). Section titles are sentence case.

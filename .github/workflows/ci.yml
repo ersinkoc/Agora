@@ -367,6 +367,12 @@ jobs:
           node scripts/e2e-tab-frame.mjs
           E2E_ENGINE=webkit node scripts/e2e-tab-frame.mjs
         timeout-minutes: 10
+      # The shipped UI font (ADR-0024 Amendment B): S7 found Inter's tabular forms widening every hyphen ("login - fix") in both engines.
+      - name: The UI font draws hyphens tight, digits tabular, and fetches Turkish letters early, in Chromium and WebKit
+        run: |
+          node scripts/e2e-ui-font.mjs
+          E2E_ENGINE=webkit node scripts/e2e-ui-font.mjs
+        timeout-minutes: 10
       # t-6626: it went red unseen for two days (t-5849's empty context box) while no CI step ran it.
       - name: The Agents list fits its width, each agent once and line two one fact (t-4238)
         run: node scripts/e2e-agents-list-fit.mjs

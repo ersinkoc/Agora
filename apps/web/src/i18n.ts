@@ -5,6 +5,7 @@
 // first. A language chosen later is drawn once its chunk is in; until then the window keeps its language.
 import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
 import webEn from '../../../locales/en/web.ftl?raw';
+import { warmFontFor } from './design/fontWarm';
 
 const LOADERS: Record<string, () => Promise<string>> = {
   tr: () => import('../../../locales/tr/web.ftl?raw').then((m) => m.default),
@@ -91,6 +92,7 @@ export const languageReady = (): Promise<void> => ready;
 
 export function setLanguage(tag: string | undefined): void {
   const lang = pickLanguage(tag);
+  warmFontFor(lang);
   wanted = lang;
   if (lang in SOURCES) {
     ready = Promise.resolve();
