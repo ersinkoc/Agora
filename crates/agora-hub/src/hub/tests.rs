@@ -2452,6 +2452,19 @@ mod hub_tests {
                     .boards
                     .flow("p")
                     .and_then(|(_, f)| f.run.run.and_then(|r| r.paused));
+                // t-10343: the owner's card shows the pause too, not only the board's copy of the run.
+                if paused_waiting.is_some() {
+                    assert_eq!(
+                        hub.lock()
+                            .view
+                            .tasks
+                            .get("p/t-1")
+                            .and_then(|r| r.flow_run.as_ref())
+                            .map(|r| r.state),
+                        Some(agora_protocol::v1::TaskFlowRunState::Paused as i32),
+                        "{tag}: the card of the paused run says paused"
+                    );
+                }
                 let mut report = call(
                     "dev",
                     "task_complete",

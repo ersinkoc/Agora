@@ -569,9 +569,9 @@ impl super::Boards {
         let (Some(task), true) = (rt.task.as_ref(), rt.sha256 == kept.sha256) else {
             return runs;
         };
-        let Ok(statement) = <agora_protocol::v1::FlowStatement as prost::Message>::decode(
-            kept.statement.as_slice(),
-        ) else {
+        // A pinned flow's record (ADR-0185, a zero byte first) holds the statement inside its enable: read it as every other reader does.
+        let Some((statement, _)) = agora_protocol::flow::record_parts(kept.statement.as_slice())
+        else {
             return runs;
         };
         let view = rt.card(&statement);
