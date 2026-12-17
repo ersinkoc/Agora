@@ -29,7 +29,9 @@ export function ProjectPicker({ projects, project, onProject, onAdd }: { project
   const name = chosen ? visible(chosen.name) || project : t('filter-all-projects');
   return <Menu label={`${t('filter-project')}: ${name}`} items={() => projectItems(projects, project, onProject, onAdd)} align="end"
     className="agent-list-head__project kit-btn kit-btn--sm">
-    <Icon name="folder" className="size-3.5 flex-none" /><span className="min-w-0 truncate" data-project-picked>{name}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
+    {/* S5 (ADR-0024 Amendment B): with every project shown the picker is its icon, so the filter beside it keeps room to type; a chosen
+        project shows its name. The menu's label says the choice either way. */}
+    <Icon name="folder" className="size-3.5 flex-none" /><span className={`min-w-0 truncate${chosen ? '' : ' hidden'}`} data-project-picked>{name}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
   </Menu>;
 }
 

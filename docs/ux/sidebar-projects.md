@@ -39,13 +39,14 @@ Unlock to return to the default order by activity and urgency. Status marks and 
    Each group is one card (t-5122, the maintainer 2026-12-09: the groups ran together), in every grouping (machine, project, kind,
    state) and for Needs you, Other agents and Closed too: a quiet 1 px frame on the list's surface, the group's name and counts in a
    title band of a darker surface (surface-2) above its rows, 6 px between cards. Folded, the card is its band. In the window shell's
-   Agents list the card stands a step above the list (the text colour mixed 7 % into surface-1) and its band a step above the card,
-   the name in semibold, so each group reads as one block on any theme; each agent sits on its own tile of surface-1 in it, and the
-   group holding the agent in front has its band and frame tinted in the accent. Its rows have no guide
+   Agents list (ADR-0024 Amendment B S5, the makeover mockup the maintainer approved 2026-12-17: no card inside a card) a group is a
+   titled block instead, on the list's own surface with no frame: its name in semibold with a hairline under it, its rows, and 12 px
+   before the next group, so the groups still never run together; with more contrast asked for each group has its frame back. Its
+   rows have no guide
    line on their start side; in the machine grouping a project is a small text head inside the machine's card, not a card of its own.
    The project's colour stays on its folder icon, never a coloured side bar. Screens: `docs/ux/screens/sidebar-groups-{machine,project,
    kind,state}-{dark,light}.png` and the old frame's `sidebar-groups-old-project-{dark,light}.png` (`scripts/screenshots-sidebar-groups.mjs`,
-   which also measures the cards at 220, 288 and 390 px, in both frames).
+   which also measures the groups at 220, 288 and 390 px and with more contrast, in both frames, with nine projects and long names).
 2. **A project with no agent stays.** It says "No agents yet" with a button that starts its usual agent.
 3. **Search** finds projects and agents by name, machine or branch, as the filter does today. It opens every group while it has words, so
    a folded one hides no result; the folds are back when it is cleared.

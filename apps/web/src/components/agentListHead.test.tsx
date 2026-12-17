@@ -38,9 +38,13 @@ describe('the shell agent list head', () => {
     const pick = head.querySelector<HTMLButtonElement>('.agent-list-head__project');
     expect(pick?.getAttribute('aria-haspopup')).toBe('menu');
     expect(pick?.textContent).toBe('All projects');
+    // S5: with every project shown the button is its icon (the name hidden), and its label still says the choice.
+    expect(pick?.querySelector('[data-project-picked]')?.classList.contains('hidden')).toBe(true);
+    expect(pick?.getAttribute('aria-label')).toBe('Project: All projects');
     expect(host.querySelector('select')).toBeNull();
     render(true, 'machine', noop, 'p-api');
     expect(host.querySelector('[data-project-picked]')?.textContent).toBe('api');
+    expect(host.querySelector('[data-project-picked]')?.classList.contains('hidden')).toBe(false);
   });
 
   it('offers All projects, then each project with a check and its agent count, then Add a project', () => {

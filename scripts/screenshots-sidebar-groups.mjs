@@ -1,15 +1,17 @@
-// Real-DOM check and shots of the left list's groups as cards (t-5122, the maintainer 2026-12-09: the groups ran together). The list is
-// drawn as the window shell draws it (Explorer, embedded) and as the old frame does (with its Needs you section), grouped by machine,
+// Real-DOM check and shots of the left list's groups (t-5122, the maintainer 2026-12-09: the groups ran together; ADR-0024 Amendment B
+// S5, the makeover mockup the maintainer approved 2026-12-17: no card inside a card, so a group is a titled block, not a box). The list
+// is drawn as the window shell draws it (Explorer, embedded) and as the old frame does (with its Needs you section), grouped by machine,
 // project, kind and state, dark and light, at the side's narrowest (220 px), its default (288 px) and a phone's width (390 px), with a
-// fleet on two machines and three projects (one pinned, one the person removed, so its agent is under Other agents), a third machine
-// with no agent, one agent that needs you, one interrupted and one closed. Checks, for every frame, grouping, scheme and width:
-//   1. Every group (and Other agents, Closed) is a card: a 1 px frame with round corners, raised a step off the list's surface so it
-//      stands out from it on any theme (in the window shell's list, which both frames are drawn in here).
-//   2. Its first child is the title band, on a surface that differs from the card's, and the band holds the group's name.
-//   3. Cards stand apart: 4-10 px between one card and the next.
-//   4. No row has a guide line on its start side; every agent row lies inside its card.
-//   5. The row in front reads on the card: its background differs from the card's.
-//   6. Nothing scrolls sideways.
+// fleet on two machines and nine projects (one pinned, one the person removed, so its agent is under Other agents; long names among
+// them), a third machine with no agent, one agent that needs you, one interrupted and one closed. Checks, for every frame, grouping,
+// scheme and width:
+//   1. Every group (and Other agents, Closed) is a titled block on the list's own surface, with no frame of its own: its first child
+//      holds the group's name, in a heavier weight, and a group with rows has a hairline under its title.
+//   2. Groups stand apart: at least 12 px between one group and the next, so they never run together.
+//   3. No row has a guide line on its start side; every agent row lies inside its group.
+//   4. The row in front reads on the list: its background differs from the list's.
+//   5. Nothing scrolls sideways.
+//   6. With more contrast asked for, every group has its 1 px frame back.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-sidebar-groups.mjs
@@ -57,6 +59,10 @@ const fleet = [
     closed: true, interrupted: { resumable: true }, endedMs: now - 300000 },
   { ...base, id: 'laptop/c1', name: 'gemini · violet', kind: 'gemini', accent: 'var(--agent-violet)', state: 'finished', closed: true, endedMs: now - 600000 },
   { ...base, id: 'laptop/d1', name: 'shell · amber', kind: 'shell', accent: 'var(--agent-amber)', state: 'idle', workspace: '/w/old', project: 'old-site', projectId: 'id:old' },
+  // Six more projects, so the list holds eight groups and more; two with long names.
+  ...['billing', 'a-project-name-long-enough-to-be-cut-at-any-width', 'docs', 'mobile-app', 'infrastructure-and-deployment-scripts', 'search'].map((p, i) => (
+    { ...base, id: 'laptop/p' + i, name: i === 1 ? 'claude-code · a-helper-with-a-very-long-name' : 'codex · sky', kind: i % 2 ? 'claude' : 'codex',
+      accent: 'var(--agent-sky)', state: i % 3 ? 'idle' : 'working', workspace: '/w/' + p, project: p, projectId: 'id:' + p })),
 ];
 const doing = { 'laptop/a1': 'wants to run a command', 'laptop/a2': 'Write the release notes', 'build/a4': 'Run the tests' };
 const machines = [
@@ -100,9 +106,9 @@ let checks = 0;
 try {
   for (const frame of ['shell', 'old']) for (const scheme of ['dark', 'light']) {
     for (const by of ['machine', 'project', 'kind', 'state']) {
-      for (const width of [220, 288, 390]) {
-        const label = `${engine} ${frame} ${scheme} by ${by} ${width} px`;
-        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme });
+      for (const [width, more] of [[220, false], [288, false], [390, false], [288, true]]) {
+        const label = `${engine} ${frame} ${scheme} by ${by} ${width} px${more ? ' more contrast' : ''}`;
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme, contrast: more ? 'more' : 'no-preference' });
         const page = await ctx.newPage();
         await page.addInitScript((s) => {
           localStorage.setItem('agora.theme', s);
@@ -121,8 +127,9 @@ try {
             const r = s.getBoundingClientRect();
             return { label: s.getAttribute('aria-label') ?? s.dataset.group ?? s.dataset.machineId ?? '?', top: r.top, bottom: r.bottom,
               afterCard: s.previousElementSibling?.tagName === 'SECTION', headButton: !!head?.querySelector(':scope > button'),
-              left: r.left, right: r.right, border: cs(s).borderTopWidth, radius: parseFloat(cs(s).borderTopLeftRadius), bg: cs(s).backgroundColor,
-              isCard: s.classList.contains('ide-group'), headBg: head ? cs(head).backgroundColor : '', headText: head?.textContent?.trim() ?? '' };
+              left: r.left, right: r.right, border: cs(s).borderTopWidth, borderColor: cs(s).borderTopColor, radius: parseFloat(cs(s).borderTopLeftRadius), bg: cs(s).backgroundColor,
+              isGroup: s.classList.contains('ide-group'), headText: head?.textContent?.trim() ?? '', headWeight: head ? Number(cs(head).fontWeight) : 0,
+              hasRows: !!s.querySelector('[data-agent-row]'), line: head ? `${cs(head).borderBottomWidth} ${cs(head).borderBottomColor}` : '' };
           });
           const sideBg = cs(document.getElementById('list')).backgroundColor;
           // A guide line is a border on the start side alone (a framed chip or card has it on every side).
@@ -138,25 +145,30 @@ try {
           return { cards, sideBg, guides, outside, curBg: cur ? cs(cur).backgroundColor : '', curCardBg: curCard ? cs(curCard).backgroundColor : '',
             over: nav.scrollWidth - nav.clientWidth, docOver: document.documentElement.scrollWidth - document.documentElement.clientWidth };
         });
-        check(m.cards.length >= 3, `${label}: ${m.cards.length} cards`);
+        check(m.cards.length >= 3, `${label}: ${m.cards.length} groups`);
+        if (by === 'project') check(m.cards.length >= 8, `${label}: ${m.cards.length} groups, eight or more`);
         const labels = m.cards.map((c) => c.label);
-        if (frame === 'old' && by !== 'state') check(labels.includes('Needs you'), `${label}: the old frame's Needs you is a card (${labels.join(', ')})`);
-        if (by === 'project') check(labels.includes('Other agents'), `${label}: Other agents is a card (${labels.join(', ')})`);
-        if (by === 'machine') check(labels.includes('spare'), `${label}: a machine with no agent is a card (${labels.join(', ')})`);
-        checks += 1;
+        if (frame === 'old' && by !== 'state') check(labels.includes('Needs you'), `${label}: the old frame's Needs you is a group (${labels.join(', ')})`);
+        if (by === 'project') check(labels.includes('Other agents'), `${label}: Other agents is a group (${labels.join(', ')})`);
+        if (by === 'machine') check(labels.includes('spare'), `${label}: a machine with no agent is a group (${labels.join(', ')})`);
+        checks += 2;
+        const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent';
         for (const c of m.cards) {
-          check(c.isCard && c.border === '1px' && c.radius >= 4 && c.bg !== m.sideBg, `${label} "${c.label}": a card, 1 px frame, round, off the list's surface (${c.border}, ${c.radius}px, ${c.bg} vs ${m.sideBg})`);
-          check(c.headBg !== c.bg && c.headBg !== 'rgba(0, 0, 0, 0)' && c.headText.length > 0, `${label} "${c.label}": a title band of its own colour (${c.headBg} on ${c.bg}) with the name "${c.headText.slice(0, 30)}"`);
+          const framed = c.border === '1px' && !clear(c.borderColor);
+          if (more) check(c.isGroup && framed, `${label} "${c.label}": with more contrast the group has its 1 px frame (${c.border} ${c.borderColor})`);
+          else check(c.isGroup && !framed && (clear(c.bg) || c.bg === m.sideBg), `${label} "${c.label}": a block on the list's surface with no frame (${c.border} ${c.borderColor}, ${c.bg} vs ${m.sideBg})`);
+          check(c.headText.length > 0 && c.headWeight >= 600, `${label} "${c.label}": its title "${c.headText.slice(0, 30)}" in a heavier weight (${c.headWeight})`);
+          if (c.hasRows) check(c.line.startsWith('1px') && !clear(c.line.slice(4)), `${label} "${c.label}": a hairline under its title (${c.line})`);
         }
-        // Cards that follow one another (a Pinned or Recent heading between two keeps its own room).
+        // Groups that follow one another (a Pinned or Recent heading between two keeps its own room).
         for (let i = 1; i < m.cards.length; i++) {
           if (!m.cards[i].afterCard) continue;
           const gap = m.cards[i].top - m.cards[i - 1].bottom;
-          check(gap >= 4 && gap <= 10, `${label}: ${gap.toFixed(1)} px between "${m.cards[i - 1].label}" and "${m.cards[i].label}"`);
+          check(gap >= 12 && gap <= 24, `${label}: ${gap.toFixed(1)} px between "${m.cards[i - 1].label}" and "${m.cards[i].label}"`);
         }
         check(m.guides.length === 0, `${label}: start-side guide lines ${m.guides.join(', ')}`);
-        check(m.outside.length === 0, `${label}: rows outside their card ${m.outside.join(', ')}`);
-        check(!m.curBg || m.curBg !== m.curCardBg, `${label}: the row in front (${m.curBg}) reads on its card (${m.curCardBg})`);
+        check(m.outside.length === 0, `${label}: rows outside their group ${m.outside.join(', ')}`);
+        check(!m.curBg || m.curBg !== m.sideBg, `${label}: the row in front (${m.curBg}) reads on the list (${m.sideBg})`);
         check(m.over <= 0 && m.docOver <= 0, `${label}: nothing scrolls sideways (${m.over}, ${m.docOver})`);
         checks += 4 + 2 * m.cards.length + Math.max(0, m.cards.length - 1);
         // The band's hover shows on its own surface.
@@ -178,7 +190,10 @@ try {
         await page.mouse.move(1200, 790);
         await page.waitForTimeout(250);
         const name = `sidebar-groups-${engine === 'webkit' ? 'webkit-' : ''}${frame === 'old' ? 'old-' : ''}${by}-${scheme}.png`;
-        if (shots && width === 288 && (frame === 'shell' || by === 'project')) await page.locator('#list').screenshot({ path: join(shots, name) });
+        if (shots && width === 288 && !more && (frame === 'shell' || by === 'project')) {
+          await page.evaluate(() => { document.querySelector('nav').scrollTop = 0; });
+          await page.locator('#list').screenshot({ path: join(shots, name) });
+        }
         await ctx.close();
       }
     }

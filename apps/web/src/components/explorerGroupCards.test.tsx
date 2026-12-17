@@ -100,13 +100,15 @@ describe('the left list (t-5122)', () => {
     expect(css).not.toMatch(/\.ide-group[^{]*\{[^}]*border-(inline-)?(s|start|left)/);
   });
 
-  it('in the window shell a group stands above the list, each row on its own tile, and the one in front and its group in the accent', () => {
+  it('in the window shell a group is a titled block on the list, no box (S5, K3), framed with more contrast; the one in front in the accent', () => {
     const css = readFileSync(join(__dirname, '../shell/shell.css'), 'utf8');
     const rule = (sel: string) => css.match(new RegExp(`\\n${sel.replace(/[.[\]()'=>:-]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
-    expect(rule('.shell-side .ide-group')).toMatch(/background: var\(--group-bg\)/);
+    // ADR-0024 Amendment B S5: no frame and the list's own surface, 12 px (space-3) before the next group so they never run together.
+    expect(rule('.shell-side .ide-group')).toMatch(/background: var\(--group-bg\); border-color: transparent; margin-bottom: var\(--space-3\)/);
+    expect(css).toMatch(/--group-bg: transparent;/);
+    expect(css).toMatch(/@media \(prefers-contrast: more\) \{ \.shell-side \.ide-group \{ border-color: var\(--border\); \} \}/);
     expect(rule('.shell-side .ide-card')).toMatch(/background: var\(--row-bg\)/);
     expect(rule(".shell-side .ide-card[aria-current='true']")).toMatch(/background: var\(--row-current\)/);
-    expect(rule(".shell-side .ide-group:has(.ide-card[aria-current='true'])")).toMatch(/--group-head: color-mix\(in oklab, var\(--accent\)/);
     // The row in front is a tint, never a bar on its edge (visual-language.md, ListRow).
     expect(css).not.toMatch(/\.ide-card\[aria-current='true'\]::before/);
   });
