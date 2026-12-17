@@ -1,7 +1,7 @@
 //! Error model: stable codes with parameters, never human text (ADR-0007).
 //!
-//! The code list mirrors `docs/specs/error-codes.md`; a test keeps them in sync. Each code has an English
-//! message in `locales/en/errors.ftl` under the key `code.replace('.', "-")`.
+//! The code list mirrors `docs/specs/error-codes.md`; a test keeps them in sync. Each code has a message in
+//! both `locales/{en,tr}/errors.ftl` under the key `code.replace('.', "-")`.
 
 use std::collections::BTreeMap;
 
@@ -1223,11 +1223,14 @@ mod tests {
     use super::*;
 
     const SPEC: &str = include_str!("../../../docs/specs/error-codes.md");
-    const EN: &str = include_str!("../../../locales/en/errors.ftl");
+    const CATALOGS: [(&str, &str); 2] = [
+        ("en", include_str!("../../../locales/en/errors.ftl")),
+        ("tr", include_str!("../../../locales/tr/errors.ftl")),
+    ];
 
     /// The whole message of `key`: its first line and the indented lines that continue it (a Fluent select spans several).
-    fn message(key: &str) -> Option<String> {
-        let mut lines = EN.lines();
+    fn message(catalog: &str, key: &str) -> Option<String> {
+        let mut lines = catalog.lines();
         let first = lines.find_map(|l| l.strip_prefix(&format!("{key} = ")))?;
         let mut msg = first.to_string();
         for l in lines.take_while(|l| l.starts_with(' ')) {
@@ -1253,12 +1256,23 @@ mod tests {
     }
 
     #[test]
-    fn every_code_has_an_english_message_using_its_params() {
-        for code in ErrorCode::ALL {
-            let key = code.fluent_key();
-            let msg = message(&key).unwrap_or_else(|| panic!("missing Fluent key {key}"));
-            for p in code.params() {
-                assert!(msg.contains(&format!("${p}")), "{key} does not use ${p}");
+    fn every_code_has_a_message_using_its_params_in_each_language() {
+        for (lang, catalog) in CATALOGS {
+            for code in ErrorCode::ALL {
+                let key = code.fluent_key();
+                let msg = message(catalog, &key)
+                    .unwrap_or_else(|| panic!("{lang}: missing Fluent key {key}"));
+                assert!(!msg.trim().is_empty(), "{lang}: empty message for {key}");
+                for p in code.params() {
+                    let variable = format!("${p}");
+                    assert!(
+                        msg.split(
+                            |c: char| !c.is_ascii_alphanumeric() && !matches!(c, '$' | '_' | '-')
+                        )
+                        .any(|token| token == variable),
+                        "{lang}: {key} does not use ${p}"
+                    );
+                }
             }
         }
     }
@@ -1266,12 +1280,17 @@ mod tests {
     #[test]
     fn errors_ftl_has_no_key_without_a_code() {
         let known: Vec<String> = ErrorCode::ALL.iter().map(ErrorCode::fluent_key).collect();
-        for line in EN
-            .lines()
-            .filter(|l| !l.starts_with('#') && l.contains(" = "))
-        {
-            let id = line.split(" = ").next().unwrap_or("");
-            assert!(known.iter().any(|k| k == id), "key without a code: {id}");
+        for (lang, catalog) in CATALOGS {
+            for line in catalog
+                .lines()
+                .filter(|l| !l.starts_with('#') && l.contains(" = "))
+            {
+                let id = line.split(" = ").next().unwrap_or("");
+                assert!(
+                    known.iter().any(|k| k == id),
+                    "{lang}: key without a code: {id}"
+                );
+            }
         }
     }
 
