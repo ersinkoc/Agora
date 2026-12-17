@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Makes the window's UI font files (ADR-0024 Amendment B): Inter Variable 4.1 from its release, the optical-size axis dropped (the
-# text default, 14), the weight axis kept, in two subsets: Latin with the symbols the locales write (arrows, check, cross, command,
-# delete) and Latin Extended. The ranges here and in the @font-face rules of apps/web/src/design/app.css are the same, and
+# text default, 14), the weight axis kept, tabular forms for the digits only (scripts/vendor-font-tnum.py), in two subsets:
+# Latin with the symbols the locales write (arrows, check, cross, command, delete) and Latin Extended. The ranges here and in the
+# @font-face rules of apps/web/src/design/app.css are the same, and
 # apps/web/src/design/fonts.test.ts checks both against the files and the locales. Needs python3 with fonttools and brotli.
 #
 #   sh scripts/vendor-font.sh      # writes apps/web/src/design/fonts/inter-latin*.woff2 and OFL.txt
@@ -21,7 +22,8 @@ trap 'rm -rf "$work"' EXIT
 curl -fsSLo "$work/inter.zip" "https://github.com/rsms/inter/releases/download/v$VERSION/Inter-$VERSION.zip"
 (cd "$work" && unzip -q inter.zip InterVariable.ttf LICENSE.txt)
 echo "$SHA256  $work/InterVariable.ttf" | sha256sum -c - >/dev/null
-python3 -I -m fontTools.varLib.instancer "$work/InterVariable.ttf" opsz=drop -q -o "$work/InterWght.ttf"
+python3 -I -m fontTools.varLib.instancer "$work/InterVariable.ttf" opsz=drop -q -o "$work/InterOpsz.ttf"
+python3 -I "$root/scripts/vendor-font-tnum.py" "$work/InterOpsz.ttf" "$work/InterWght.ttf"
 python3 -I -m fontTools.subset "$work/InterWght.ttf" --unicodes="$LATIN" --layout-features="$FEATURES" --flavor=woff2 \
   --output-file="$out/inter-latin.woff2"
 python3 -I -m fontTools.subset "$work/InterWght.ttf" --unicodes="$LATIN_EXT" --layout-features="$FEATURES" --flavor=woff2 \

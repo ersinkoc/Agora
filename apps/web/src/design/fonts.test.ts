@@ -23,8 +23,10 @@ const faces = (): Face[] =>
   });
 
 // WOFF2 (W3C, "WOFF File Format 2.0"): a 48-byte header, a table directory, then one Brotli stream holding the tables in directory
-// order. Only `cmap` is read; it is never transformed, so its bytes are the sfnt table as is.
-const cmapOf = (bytes: Buffer): DataView => {
+// order. Only `cmap` (known tag 0) and `GSUB` (28) are read; neither is ever transformed, so their bytes are the sfnt tables as is.
+const CMAP = 0;
+const GSUB = 28;
+const tableOf = (bytes: Buffer, want: number): DataView => {
   expect(bytes.toString('latin1', 0, 4)).toBe('wOF2');
   const numTables = bytes.readUInt16BE(12);
   const compressed = bytes.readUInt32BE(20);
@@ -52,14 +54,15 @@ const cmapOf = (bytes: Buffer): DataView => {
   const data = brotliDecompressSync(bytes.subarray(p, p + compressed));
   let at = 0;
   for (const t of tables) {
-    if (t.tag === 0) return new DataView(data.buffer, data.byteOffset + at, t.length);
+    if (t.tag === want) return new DataView(data.buffer, data.byteOffset + at, t.length);
     at += t.length;
   }
-  throw new Error('no cmap');
+  throw new Error(`no table ${want}`);
 };
+const cmapOf = (bytes: Buffer): DataView => tableOf(bytes, CMAP);
 
-// The Unicode subtable of a cmap (format 4 or 12) as a lookup.
-const hasGlyph = (cmap: DataView): ((cp: number) => boolean) => {
+// The Unicode subtable of a cmap (format 4 or 12) as a lookup: the glyph id of a code point, 0 when the font lacks it.
+const glyphOf = (cmap: DataView): ((cp: number) => number) => {
   const n = cmap.getUint16(2);
   const subs: number[] = [];
   for (let i = 0; i < n; i += 1) {
@@ -75,9 +78,9 @@ const hasGlyph = (cmap: DataView): ((cp: number) => boolean) => {
         for (let g = 0; g < groups; g += 1) {
           const s = cmap.getUint32(off + 16 + g * 12);
           const e = cmap.getUint32(off + 20 + g * 12);
-          if (cp >= s && cp <= e) return cmap.getUint32(off + 24 + g * 12) + (cp - s) !== 0;
+          if (cp >= s && cp <= e) return cmap.getUint32(off + 24 + g * 12) + (cp - s);
         }
-        return false;
+        return 0;
       };
     }
   }
@@ -92,15 +95,51 @@ const hasGlyph = (cmap: DataView): ((cp: number) => boolean) => {
       for (let s = 0; s < segs; s += 1) {
         if (cp > cmap.getUint16(ends + s * 2)) continue;
         const start = cmap.getUint16(starts + s * 2);
-        if (cp < start) return false;
+        if (cp < start) return 0;
         const ro = cmap.getUint16(ranges + s * 2);
-        if (ro === 0) return ((cp + cmap.getInt16(deltas + s * 2)) & 0xffff) !== 0;
-        return cmap.getUint16(ranges + s * 2 + ro + (cp - start) * 2) !== 0;
+        if (ro === 0) return (cp + cmap.getInt16(deltas + s * 2)) & 0xffff;
+        const g = cmap.getUint16(ranges + s * 2 + ro + (cp - start) * 2);
+        return g === 0 ? 0 : (g + cmap.getInt16(deltas + s * 2)) & 0xffff;
       }
-      return false;
+      return 0;
     };
   }
   throw new Error('no Unicode cmap subtable');
+};
+const hasGlyph = (cmap: DataView): ((cp: number) => boolean) => {
+  const of = glyphOf(cmap);
+  return (cp) => of(cp) !== 0;
+};
+
+// The glyphs a GSUB feature substitutes (OpenType "GSUB": FeatureList, LookupList, single substitution type 1, through extension type 7):
+// the union of the coverage tables of its lookups' subtables.
+const substitutedBy = (gsub: DataView, feature: string): Set<number> => {
+  const out = new Set<number>();
+  const features = gsub.getUint16(6);
+  const lookups = gsub.getUint16(8);
+  const coverage = (at: number) => {
+    const format = gsub.getUint16(at);
+    const n = gsub.getUint16(at + 2);
+    for (let i = 0; i < n; i += 1) {
+      if (format === 1) out.add(gsub.getUint16(at + 4 + i * 2));
+      else for (let g = gsub.getUint16(at + 4 + i * 6); g <= gsub.getUint16(at + 6 + i * 6); g += 1) out.add(g);
+    }
+  };
+  const subtable = (type: number, at: number) => {
+    if (type === 7) subtable(gsub.getUint16(at + 2), at + gsub.getUint32(at + 4));
+    else if (type === 1) coverage(at + gsub.getUint16(at + 2));
+    else throw new Error(`${feature}: lookup type ${type} is not read here`);
+  };
+  for (let i = 0; i < gsub.getUint16(features); i += 1) {
+    const rec = features + 2 + i * 6;
+    if (String.fromCharCode(...[0, 1, 2, 3].map((k) => gsub.getUint8(rec + k))) !== feature) continue;
+    const table = features + gsub.getUint16(rec + 4);
+    for (let j = 0; j < gsub.getUint16(table + 2); j += 1) {
+      const lookup = lookups + gsub.getUint16(lookups + 2 + gsub.getUint16(table + 4 + j * 2) * 2);
+      for (let s = 0; s < gsub.getUint16(lookup + 4); s += 1) subtable(gsub.getUint16(lookup), lookup + gsub.getUint16(lookup + 6 + s * 2));
+    }
+  }
+  return out;
 };
 
 describe('the shipped UI font', () => {
@@ -126,6 +165,21 @@ describe('the shipped UI font', () => {
       return !face?.has(cp);
     });
     expect(missing).toEqual([]);
+  });
+
+  // The body sets `tabular-nums` so counts do not jitter. Inter's `tnum` also made the space, the hyphen and the other punctuation
+  // figure-wide ("login - fix", S7); scripts/vendor-font-tnum.py keeps it to the digits.
+  it('makes only the digits tabular: a hyphen, a space and the punctuation keep their own widths', () => {
+    for (const f of list) {
+      const bytes = readFileSync(`src/design/${f.file}`);
+      const glyph = glyphOf(cmapOf(bytes));
+      const tabular = substitutedBy(tableOf(bytes, GSUB), 'tnum');
+      const chars = new Set<number>();
+      for (const [a, b] of f.ranges) for (let cp = a; cp <= Math.min(b, a + 0x3ff); cp += 1) if (tabular.has(glyph(cp))) chars.add(cp);
+      const shown = [...chars].map((cp) => String.fromCodePoint(cp)).join('');
+      expect(shown.replace(/[0-9]/g, ''), f.file).toBe('');
+      if (f.file.endsWith('inter-latin.woff2')) expect(shown, f.file).toBe('0123456789');
+    }
   });
 
   it('can tell a letter the font lacks', () => {
