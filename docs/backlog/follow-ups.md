@@ -170,14 +170,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
   `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
   it.
-- **A confined start between a root update and the node's restart may fail** (agent-188, 2026-12-06, t-3343; unverified). Since
-  ADR-0160 step 3 the start step is the node's own image (`/proc/self/exe`) and gets the AppArmor profile of ADR-0151 decision 4 by
-  its own `exec`. Once root has replaced that program and before the node restarts, the image has no path the profile names, so the
-  namespace's `setgroups`/`uid_map` write may be refused and the confined start fails (never a start without namespaces). Since t-4575
-  `agora doctor` asks for the node's restart then (`confined-namespaces-node-replaced`) and such a failed start answers
-  `agent.node_restart_needed`, both from `agora_platform::program_replaced`. Still owed: the real case, as root on a machine with the
-  profile (replace the program, start a confined agent), to show the start fails and says so; never on a machine's live install. A
-  drill without sudo is ready for gmktec's next signed root update (`docs/reviews/2026-12-17-t6716-root-step-runs.md`).
 - **The macOS session walk can still signal a reused pid, in microseconds** (t-6236 answered by d484284b3, t-6715, 2026-12-15). `macos::kill_session_members`
   reads a process's start time before and after `getsid` and signals only when both match, but macOS has no pidfd: a pid that ends and is reused between
   the second read and `kill()` would be signalled. A job that calls `setsid` leaves the session on either system and would need separate containment.

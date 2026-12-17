@@ -29,7 +29,7 @@ with `sudo`, but none was needed this time: gmktec has had its root copy since t
     `a_node_whose_program_was_replaced_still_starts_confined_agents` at its namespace assertion (9/1). So the variables were read, and
     the pass came from the profile.
 
-## (1) A confined start between a root update and the node's restart: still owed, a drill ready
+## (1) A confined start between a root update and the node's restart: measured, it does not fail
 
 `node_start_step`'s replaced-program test does not cover it: it replaces the program only when no root copy is named
 (`named.is_none()`), because replacing the root copy takes root.
@@ -53,3 +53,19 @@ no `sudo`:
 - **`clean`**: removes everything at any time.
 
 Whoever runs gmktec's next update tells agent-42 first, so that `before` runs just ahead of it.
+
+### The run at the 0.3.83 root update (2026-12-17, 14:05)
+
+The signed root updater replaced `/usr/libexec/agora-step/agora`, 0.3.82 → 0.3.83, after a plain `agora update` queued the release.
+It needed no `sudo`, and the machine's services restarted on 0.3.83 with their 7 agents.
+- **`before`**, against the 0.3.82 copy: the scratch node started a confined probe with `NoNewPrivs:1` in a user namespace of its own.
+  OK.
+- **`after`**: the digest changed, and the scratch node's image read `/usr/libexec/agora-step/agora (deleted)`.
+  - A confined start **did not fail**. It answered rc 0, with no `agent.node_restart_needed`.
+  - Its probe still ran in a user namespace other than the machine's, so no start went unconfined.
+  - `agora doctor` (the 0.3.83 copy) named a restart.
+
+So the failure the follow-up feared does not happen with this profile and kernel (Ubuntu, kernel 7.0). An old node whose program root
+replaced still starts confined agents in their own namespaces. The refusal path (`agent.node_restart_needed`, from
+`agora_platform::program_replaced`) stays as a guard for a system where the write is refused. The follow-up is closed; this page
+holds the measurement.
