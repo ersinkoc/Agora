@@ -912,8 +912,9 @@ sign: everything it says is on screen too.
   within two minutes of each other, percentages within five points; ADR-0156 Amendment A): the card says "Same account on" and names
   them, gives the reason in one line, and shows each machine's own reading under "Usage by machine". **These are one account**
   keeps a card folded whatever the readings say (a note appears when they differ) and **Not the same account** keeps two machines
-  apart; both are kept per person and follow them to their other devices. The fold is display only: warnings, the project's plan
-  chips, routes and the terminal client still count machines one by one, and a machine in an owner-named group is never folded again.
+  apart; both are kept per person and follow them to their other devices. The fold is display only: the terminal client's Usage panel
+  folds machines whose readings agree the same way (the same golden cases as the window; it has no owner words), but warnings, the
+  project's plan chips and routes still count machines one by one, and a machine in an owner-named group is never folded again.
   The gauge button in a running agent's pane opens Plan limits, with compact rings and the time of each observation. The figures
   are shared readings for the tool on that machine. Agents without a reading say so. Token use is shown separately.
 

@@ -1388,7 +1388,24 @@ fn usage(u: &crate::usage::Usage, width: u16, t: Text<'_>, st: &PaneStyles) -> V
     if !u.limits.is_empty() || !u.unknown.is_empty() {
         heading(&mut lines, key!("tui-usage-limits"));
         for tool in &u.limits {
-            for (machine, bars) in &tool.machines {
+            // ADR-0156 Amendment A: machines whose readings agree are one card, the other machines one card each.
+            let mut cards: Vec<(String, Vec<crate::usage::Bar>, bool)> = Vec::new();
+            for (i, (machine, bars)) in tool.machines.iter().enumerate() {
+                match tool.folds.iter().find(|f| f.contains(&i)) {
+                    Some(f) if f[0] == i => {
+                        let names: Vec<&str> =
+                            f.iter().map(|&m| tool.machines[m].0.as_str()).collect();
+                        cards.push((
+                            names.join(", "),
+                            crate::usage::merged_bars(&tool.machines, f),
+                            true,
+                        ));
+                    }
+                    Some(_) => {}
+                    None => cards.push((machine.clone(), bars.clone(), false)),
+                }
+            }
+            for (machine, bars, folded) in &cards {
                 lines.push(Line::raw(cut(
                     &format!(
                         "  {} · {machine}",
@@ -1396,6 +1413,15 @@ fn usage(u: &crate::usage::Usage, width: u16, t: Text<'_>, st: &PaneStyles) -> V
                     ),
                     width,
                 )));
+                if *folded {
+                    lines.push(Line::styled(
+                        cut(
+                            &format!("    {}", t(key!("tui-quota-same-account"), &[])),
+                            width,
+                        ),
+                        st.dim,
+                    ));
+                }
                 for b in bars {
                     let what = window_name(&b.window, t);
                     let (text, style) = match (b.state, b.percent) {
@@ -1978,6 +2004,7 @@ mod tests {
             }],
             limits: vec![ToolLimits {
                 tool: "codex".into(),
+                folds: Vec::new(),
                 machines: vec![(
                     "beta".into(),
                     vec![
@@ -2054,6 +2081,55 @@ mod tests {
             "{all}"
         );
         assert!(!all.contains('$') && !all.contains("USD"), "{all}");
+    }
+
+    /// ADR-0156 Amendment A: machines whose readings agree are one card naming them, with the freshest reading per window; the others
+    /// keep a card each.
+    #[test]
+    fn the_usage_panel_shows_machines_of_one_account_once() {
+        use crate::usage::{Bar, LimitState, ToolLimits, Usage};
+        let bar = |window: &str, percent: u32, age_ms: u64| Bar {
+            window: window.into(),
+            state: LimitState::Fresh,
+            percent: Some(percent),
+            resets_at_ms: 10_000_000,
+            age_ms,
+        };
+        let u = Usage {
+            limits: vec![ToolLimits {
+                tool: "codex".into(),
+                machines: vec![
+                    ("alpha".into(), vec![bar("seven_day", 40, 90_000)]),
+                    ("beta".into(), vec![bar("seven_day", 42, 10_000)]),
+                    ("gamma".into(), vec![bar("seven_day", 10, 10_000)]),
+                ],
+                folds: vec![vec![0, 1]],
+            }],
+            now_ms: 1_000_000,
+            ..Usage::default()
+        };
+        let text = |id: &str, _args: &[(&str, Arg)]| id.to_string();
+        let st = PaneStyles {
+            strong: Style::default(),
+            dim: Style::default(),
+            chosen: Style::default(),
+            attention: Style::default(),
+            line: Style::default(),
+            divider: "│",
+            themed: false,
+        };
+        let lines: Vec<String> = usage(&u, 200, &text, &st)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let all = lines.join("\n");
+        assert_eq!(all.matches("codex · ").count(), 2, "{all}");
+        assert!(all.contains("codex · alpha, beta"), "{all}");
+        assert!(all.contains("tui-quota-same-account"), "{all}");
+        assert!(all.contains("codex · gamma"), "{all}");
+        // The folded card shows the freshest reading (beta's 42 %), once.
+        assert_eq!(all.matches("42%").count(), 1, "{all}");
+        assert_eq!(all.matches("40%").count(), 0, "{all}");
     }
 
     #[test]

@@ -922,6 +922,7 @@ tui-quota-resets = resets in { $time }
 tui-quota-stale = out of date
 tui-quota-reset = Reset
 tui-quota-reset-note = no new reading yet
+tui-quota-same-account = Same account: these machines report the same limits.
 tui-quota-unknown = No limit information from this tool: { $kinds }
 tui-quota-span-days = { $days } d { $hours } h
 tui-quota-span-hours = { $hours } h { $minutes } min

@@ -1,0 +1,540 @@
+{
+ "_": "Golden cases of the twin-readings rule (ADR-0156 Amendment A), read by apps/web/src/net/quotaTwins.test.ts and crates/agora-tui/src/usage.rs: the same readings must give the same sets in both. Readings only: no owner words, no signed groups. Times in ms; machine names are the ids.",
+ "cases": [
+  {
+   "name": "four machines of one login fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 41,
+     "resets_at_ms": 1800259202000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "mac",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "wh",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 42,
+     "resets_at_ms": 1800259203000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "bv",
+      "gm",
+      "mac",
+      "wh"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "two logins days apart never fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "claude-code",
+     "window": "seven_day",
+     "used_percent": 64,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "claude-code",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800086400000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "five hour windows hours apart never fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "claude-code",
+     "window": "five_hour",
+     "used_percent": 64,
+     "resets_at_ms": 1800014400000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "claude-code",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "an idle window rolls with every reading and is no evidence",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "antigravity",
+     "window": "five_hour",
+     "used_percent": 0,
+     "resets_at_ms": 1800017940000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "antigravity",
+     "window": "five_hour",
+     "used_percent": 0,
+     "resets_at_ms": 1800017940000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a used window whose reset instant rolls is no evidence",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "antigravity",
+     "window": "five_hour",
+     "used_percent": 3,
+     "resets_at_ms": 1800017940000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "antigravity",
+     "window": "five_hour",
+     "used_percent": 3,
+     "resets_at_ms": 1800017940000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a window only one machine reports gives none",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a reading older than its window is stale and gives none",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799308800000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a window whose reset time passed gives none",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "bv",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "gm",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1799999999999,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a chain of pairs is not a set",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259204000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259208000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "percentages that disagree while observed together do not fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 52,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "samples far apart prove nothing, equal or not",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799994600000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a reset instant that differs vetoes whatever the sample times",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259209000,
+     "observed_at_ms": 1799994600000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a long window that contradicts outvotes a short one that agrees",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 30,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 30,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259260000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a short and a long window that both agree fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 30,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 30,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "samples older than six hours are no evidence",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799974800000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799974800000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "samples five hours old still are",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799982000000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799982000000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "different tools never fold together",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "claude-code",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "two sets of two logins each",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 41,
+     "resets_at_ms": 1800259201000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 10,
+     "resets_at_ms": 1800432000000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "d",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 11,
+     "resets_at_ms": 1800432002000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    },
+    {
+     "tool": "codex",
+     "machines": [
+      "c",
+      "d"
+     ]
+    }
+   ]
+  }
+ ]
+}

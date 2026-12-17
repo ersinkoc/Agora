@@ -860,6 +860,7 @@ tui-quota-resets = { $time } içinde sıfırlanır
 tui-quota-stale = güncel değil
 tui-quota-reset = Sıfırlandı
 tui-quota-reset-note = henüz yeni okuma yok
+tui-quota-same-account = Aynı hesap: bu makineler aynı sınırları bildiriyor.
 tui-quota-unknown = Bu araçtan limit bilgisi yok: { $kinds }
 tui-quota-span-days = { $days } gün { $hours } sa
 tui-quota-span-hours = { $hours } sa { $minutes } dk

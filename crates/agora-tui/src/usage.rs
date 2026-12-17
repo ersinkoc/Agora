@@ -61,6 +61,8 @@ pub struct ToolLimits {
     pub tool: String,
     /// Each machine's own reading (two machines on one account may disagree for a moment), by machine name; bars shortest first.
     pub machines: Vec<(String, Vec<Bar>)>,
+    /// Sets of two or more machines (indexes into `machines`) whose readings agree now, shown as one account ([`twin_sets`]).
+    pub folds: Vec<Vec<usize>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -207,50 +209,7 @@ impl Usage {
         for g in &mut u.by_project {
             g.agents.sort_by_key(|a| std::cmp::Reverse(a.tokens));
         }
-        // Plan limits: per tool, per machine, one bar per window, shortest first.
-        let mut tools: Vec<ToolLimits> = Vec::new();
-        for q in quotas {
-            let at = tools
-                .iter()
-                .position(|t| t.tool == q.tool)
-                .unwrap_or_else(|| {
-                    tools.push(ToolLimits {
-                        tool: q.tool.clone(),
-                        machines: Vec::new(),
-                    });
-                    tools.len() - 1
-                });
-            let machine = machine_name(&q.node_id);
-            let t = &mut tools[at];
-            let m = t
-                .machines
-                .iter()
-                .position(|(n, _)| *n == machine)
-                .unwrap_or_else(|| {
-                    t.machines.push((machine, Vec::new()));
-                    t.machines.len() - 1
-                });
-            let (state, age_ms) = classify(q, now_ms);
-            t.machines[m].1.push(Bar {
-                window: q.window.clone(),
-                state,
-                percent: (state != LimitState::Reset).then_some(q.used_percent.min(100)),
-                resets_at_ms: q.resets_at_ms,
-                age_ms,
-            });
-        }
-        tools.sort_by(|x, y| x.tool.cmp(&y.tool));
-        for t in &mut tools {
-            t.machines.sort_by(|x, y| x.0.cmp(&y.0));
-            for (_, bars) in &mut t.machines {
-                bars.sort_by(|x, y| {
-                    window_minutes(&x.window)
-                        .unwrap_or(u64::MAX)
-                        .cmp(&window_minutes(&y.window).unwrap_or(u64::MAX))
-                        .then_with(|| x.window.cmp(&y.window))
-                });
-            }
-        }
+        let tools = tool_limits(quotas, &machine_name, now_ms);
         let mut unknown: Vec<String> = s
             .agents
             .iter()
@@ -264,6 +223,157 @@ impl Usage {
         u.unknown = unknown;
         u
     }
+}
+
+/// Plan limits: per tool, per machine, one bar per window, shortest first, and the machines whose readings agree folded (ADR-0156
+/// Amendment A). `machine_name` names the node an observation came from.
+pub fn tool_limits(
+    quotas: &[AgentQuotaObserved],
+    machine_name: &dyn Fn(&str) -> String,
+    now_ms: u64,
+) -> Vec<ToolLimits> {
+    let mut tools: Vec<ToolLimits> = Vec::new();
+    for q in quotas {
+        let at = tools
+            .iter()
+            .position(|t| t.tool == q.tool)
+            .unwrap_or_else(|| {
+                tools.push(ToolLimits {
+                    tool: q.tool.clone(),
+                    machines: Vec::new(),
+                    folds: Vec::new(),
+                });
+                tools.len() - 1
+            });
+        let machine = machine_name(&q.node_id);
+        let t = &mut tools[at];
+        let m = t
+            .machines
+            .iter()
+            .position(|(n, _)| *n == machine)
+            .unwrap_or_else(|| {
+                t.machines.push((machine, Vec::new()));
+                t.machines.len() - 1
+            });
+        let (state, age_ms) = classify(q, now_ms);
+        t.machines[m].1.push(Bar {
+            window: q.window.clone(),
+            state,
+            percent: (state != LimitState::Reset).then_some(q.used_percent.min(100)),
+            resets_at_ms: q.resets_at_ms,
+            age_ms,
+        });
+    }
+    tools.sort_by(|x, y| x.tool.cmp(&y.tool));
+    for t in &mut tools {
+        t.machines.sort_by(|x, y| x.0.cmp(&y.0));
+        for (_, bars) in &mut t.machines {
+            bars.sort_by(|x, y| {
+                window_minutes(&x.window)
+                    .unwrap_or(u64::MAX)
+                    .cmp(&window_minutes(&y.window).unwrap_or(u64::MAX))
+                    .then_with(|| x.window.cmp(&y.window))
+            });
+        }
+        t.folds = twin_sets(&t.machines, now_ms);
+    }
+    tools
+}
+
+/// Reset instants of one window may differ by at most this much between two machines (the web's `TWIN_RESET_MS`).
+const TWIN_RESET_MS: u64 = 5_000;
+/// Two samples compare only when taken within this long of each other, and then their percentages may differ by `TWIN_PERCENT` (the web's).
+const TWIN_OVERLAP_MS: u64 = 120_000;
+const TWIN_PERCENT: u32 = 5;
+/// A sample is evidence only while this recent (the web's `TWIN_MAX_AGE_MS`).
+const TWIN_MAX_AGE_MS: u64 = 6 * 60 * 60_000;
+/// A window is idle when its reset instant is this close to "observed plus its full length": it rolls with every reading.
+const IDLE_SLACK_MS: u64 = 6 * 60_000;
+
+/// Whether a reading can say which account's window it is: fresh, at most six hours old, something used, and a reset instant fixed by the
+/// account rather than rolling (an idle window reports "now plus its length"). The web's `isEvidence`; the golden cases pin both.
+fn is_evidence(b: &Bar, now_ms: u64) -> bool {
+    let (LimitState::Fresh, Some(p), Some(minutes)) =
+        (b.state, b.percent, window_minutes(&b.window))
+    else {
+        return false;
+    };
+    if b.age_ms > TWIN_MAX_AGE_MS || p == 0 {
+        return false;
+    }
+    let observed = i128::from(now_ms) - i128::from(b.age_ms);
+    (i128::from(b.resets_at_ms) - observed - i128::from(minutes) * 60_000).unsigned_abs()
+        > u128::from(IDLE_SLACK_MS)
+}
+
+/// `Some(true)`: the two machines share at least one evidence window and none disagrees. `Some(false)`: a shared evidence window
+/// contradicts. `None`: no shared evidence window agrees (the web's `pairVerdict`).
+fn twins(a: &[Bar], b: &[Bar], now_ms: u64) -> Option<bool> {
+    let mut agreed = 0;
+    for x in a.iter().filter(|x| is_evidence(x, now_ms)) {
+        let Some(y) = b
+            .iter()
+            .find(|o| o.window == x.window && is_evidence(o, now_ms))
+        else {
+            continue;
+        };
+        if x.resets_at_ms.abs_diff(y.resets_at_ms) > TWIN_RESET_MS {
+            return Some(false);
+        }
+        if x.age_ms.abs_diff(y.age_ms) > TWIN_OVERLAP_MS {
+            continue;
+        }
+        if x.percent.unwrap_or(0).abs_diff(y.percent.unwrap_or(0)) > TWIN_PERCENT {
+            return Some(false);
+        }
+        agreed += 1;
+    }
+    (agreed > 0).then_some(true)
+}
+
+/// The machines (by index, two or more per set) whose readings are twins of every other machine of the set, per ADR-0156 Amendment A:
+/// machines in name order, each joining the first set it is a twin of every member of, else starting one. Never a chain of pairs;
+/// nothing is remembered. `machines` must be sorted by name, as [`tool_limits`] leaves them.
+pub fn twin_sets(machines: &[(String, Vec<Bar>)], now_ms: u64) -> Vec<Vec<usize>> {
+    let mut sets: Vec<Vec<usize>> = Vec::new();
+    for (i, (_, bars)) in machines.iter().enumerate() {
+        match sets.iter_mut().find(|set| {
+            set.iter()
+                .all(|&o| twins(&machines[o].1, bars, now_ms) == Some(true))
+        }) {
+            Some(set) => set.push(i),
+            None => sets.push(vec![i]),
+        }
+    }
+    sets.retain(|s| s.len() >= 2);
+    sets
+}
+
+/// One window per bar for a set of machines folded as one account: the freshest reading of each window (fresh before out of date
+/// before reset, then the newest), shortest window first (the web's `plansOf`).
+pub fn merged_bars(machines: &[(String, Vec<Bar>)], set: &[usize]) -> Vec<Bar> {
+    let rank = |b: &Bar| match b.state {
+        LimitState::Fresh => 0,
+        LimitState::Stale => 1,
+        LimitState::Reset => 2,
+    };
+    let mut out: Vec<Bar> = Vec::new();
+    for &i in set {
+        for b in &machines[i].1 {
+            match out.iter_mut().find(|o| o.window == b.window) {
+                Some(o) if (rank(b), b.age_ms) < (rank(o), o.age_ms) => *o = b.clone(),
+                Some(_) => {}
+                None => out.push(b.clone()),
+            }
+        }
+    }
+    out.sort_by(|x, y| {
+        window_minutes(&x.window)
+            .unwrap_or(u64::MAX)
+            .cmp(&window_minutes(&y.window).unwrap_or(u64::MAX))
+            .then_with(|| x.window.cmp(&y.window))
+    });
+    out
 }
 
 /// "1.2k", "3.4M": a count in a few characters.
@@ -412,6 +522,62 @@ mod tests {
         assert_eq!(window_minutes("minutes:12345678"), None);
         assert_eq!(window_minutes("minutes:0"), None);
         assert_eq!(window_minutes("hours:5"), None);
+    }
+
+    /// ADR-0156 Amendment A: the same golden cases as the web's `quotaTwinsGolden.test.ts`: the same readings fold the same machines.
+    #[test]
+    fn twin_readings_fold_as_the_shared_golden_cases_say() {
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/golden/quota-twins.json")).unwrap();
+        let cases = golden["cases"].as_array().unwrap();
+        assert!(cases.len() > 10);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let now = case["now"].as_u64().unwrap();
+            let quotas: Vec<AgentQuotaObserved> = case["readings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    quota(
+                        r["machine"].as_str().unwrap(),
+                        r["tool"].as_str().unwrap(),
+                        r["window"].as_str().unwrap(),
+                        u32::try_from(r["used_percent"].as_u64().unwrap()).unwrap(),
+                        r["observed_at_ms"].as_u64().unwrap(),
+                        r["resets_at_ms"].as_u64().unwrap(),
+                    )
+                })
+                .collect();
+            let mut got: Vec<(String, Vec<String>)> = Vec::new();
+            for t in tool_limits(&quotas, &|n| n.to_string(), now) {
+                for set in &t.folds {
+                    got.push((
+                        t.tool.clone(),
+                        set.iter().map(|&i| t.machines[i].0.clone()).collect(),
+                    ));
+                }
+            }
+            got.sort();
+            let mut want: Vec<(String, Vec<String>)> = case["folds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    (
+                        f["tool"].as_str().unwrap().to_string(),
+                        f["machines"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|m| m.as_str().unwrap().to_string())
+                            .collect(),
+                    )
+                })
+                .collect();
+            want.sort();
+            assert_eq!(got, want, "{name}");
+        }
     }
 
     #[test]
