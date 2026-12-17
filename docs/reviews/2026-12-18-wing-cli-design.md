@@ -55,8 +55,8 @@ Other facts:
 
 ### 1.2 The new tree
 
-- `agora wing <word> …` for exactly the twelve words above, with the same flags and the same handler. Nothing new is added in S3. In
-  particular there is no `agora wing status`: the local service's status stays `agora status` (question Q3).
+- `agora wing <word> …` for exactly the twelve words above, with the same flags and the same handler. One more, per the answer to Q3:
+  `agora wing status` is the same as `agora status`.
 - `agora node <word> …` reaches the same handler, forever (section 3).
 - Under the second name, `wing` (section 2), the same program reads its first word so that the wing commands read naturally:
 
@@ -220,3 +220,15 @@ None of them may learn `wing`. The program's real name is `agora` on every syste
 4. **The installers:** `install.sh` and `install.ps1` create the second name, with their checks.
 
 Step 1 alone is safe to ship. Steps 2–4 ship together, so that a `wing` on disk always comes with a program that understands it.
+
+## Answers (the leader, 2026-12-17)
+
+- **Q1:** option A. Under `wing` the twelve words are top-level (`wing run`), and `agora wing run` works the same.
+- **Q2:** yes. A hard link, a copy as the fallback, renewed by every update.
+- **Q3:** yes. `agora wing status` and `wing status` are the same as `agora status`. More generally the second name is the whole
+  program: `wing doctor` and `wing update` work, as every other command does.
+- **Q4:** the sentence, which agent-256 applies to AGENTS.md after the maintainer's OK: "The binary is `agora`; a second name `wing` is
+  the same program (argv[0]); `agora node …` remains a permanent alias of `agora wing …`."
+- **Shipping.** S1 (the brand layer) ships in 0.3.84, and S2 (the flip) and S3 (these commands) ship together in 0.3.85. Step 1 is
+  built and gated now, and its push waits for that release unless the leader releases it earlier. Step 3, the symlink resolution in
+  `own_program()`, gets its own diff and runs on all three systems (agent-1 on macOS, agent-134 on Windows) before any push.
