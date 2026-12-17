@@ -45,6 +45,10 @@ As the owner, open **Settings** → **Sign-in and lock**. Find **Reach from anyw
 - Under **Open it from another device**, check the address next to the QR code. Scan it with your phone
   and sign in. For a Tailscale address, connect the phone to the same tailnet first.
 
+You can also scan the QR code under **Settings** → **Devices and trust** → **Add a device**.
+On the other device, choose **Ask the owner to approve this browser**. Compare the number shown there
+with the request in your current window before approving it.
+
 The QR code contains the address of the current window, without the page path or sign-in details.
 If you opened the window at `localhost` or `127.0.0.1`, there is no QR code. Open the window at the
 address your phone can reach, then return to the card.

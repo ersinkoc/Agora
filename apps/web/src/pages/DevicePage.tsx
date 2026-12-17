@@ -12,7 +12,7 @@ import { type KindChoice } from '../components/StartAgent';
 import { Icon } from '../components/Icon';
 import { when } from '../net/time';
 import { Mark } from '../components/StateBadge';
-import { Button, ConfirmDialog, Pill, SettingRow } from '../components/kit';
+import { Button, ConfirmDialog, CopyChip, Pill, SettingRow } from '../components/kit';
 import '../shell/places/settings/settings.css';
 import { SettingsBlock, SettingsCard, SystemTile } from '../components/SettingsCard';
 import { AboutSettings } from '../settings/AboutSettings';
@@ -24,10 +24,13 @@ import { AgentsSettings } from '../components/AgentsSettings';
 import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
 import { SharedSettings, type SharedProject } from '../components/SharedSettings';
 import type { SharedSource } from '../net/share';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
+import { openAddress } from '../net/hubReach';
 import { t } from '../i18n';
 import type { SettingsSection } from '../shell/places/settings/sections';
+
+const QrAddress = lazy(() => import('../components/QrAddress'));
 
 // ADR-0061: one of the person's devices as "This device" lists it.
 export interface MyDevice { id: string; name: string; fingerprint: string; lastUsedMs: number; trustedOn: string[]; waiting: boolean; removed: boolean }
@@ -109,6 +112,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   const canVouch = (trustedOn?.length ?? 0) > 0;
   const inApp = useAppNotify(); // the desktop app's own notifications have a card there only
   const on = (s: SettingsSection) => only === s;
+  const addDeviceAddress = hubOwner && on('devices') ? openAddress() : undefined;
   const now = fixedNow ?? Date.now();
   const anchor = (id: string) => ({ id: `settings-${id}`, className: 'set-anchor' });
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -222,6 +226,14 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                     <p className="mono codebox m-0">agora node trust {device.id} {device.publicKeyHex}</p>
                   </SettingsBlock>
                 )}
+              </SettingsCard>
+            )}
+            {addDeviceAddress && (
+              <SettingsCard id="add-device" icon="globe" title={t('device-add-other-title')} description={t('device-add-other-desc')}>
+                <div className="set-item">
+                  <Suspense fallback={null}><QrAddress address={addDeviceAddress} label={t('reach-qr-label', { address: visible(addDeviceAddress) })} /></Suspense>
+                  <div className="set-item__main"><CopyChip text={addDeviceAddress} label={visible(addDeviceAddress)} /></div>
+                </div>
               </SettingsCard>
             )}
             {on('appearance') && <AppearanceSettings onTheme={onTheme} />}

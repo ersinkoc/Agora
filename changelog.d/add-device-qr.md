@@ -1,0 +1,1 @@
+- Open the sign-in page on another device by scanning the QR code in Settings → Devices and trust (ADR-0067).
