@@ -30,6 +30,12 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-18 · A host protocol for terminal agents (ADR-0190, t-10407)
+
+The maintainer answered with “hepsine önerdiklerin ile evet” (relayed by agent-224, 18 December). [ADR-0190](../adr/0190-a-host-protocol-for-terminal-agents.md)
+is Accepted with the recommended answers: no `from` in the notification, host-mode reports and acknowledgements only from the started
+process, `exit_error` as plain `done`, no typed fallback for an unreached host. Build starts after the 0.3.85 tag; no schema change.
+
 ### 2026-12-18 · Repository identity, Linux release size and three live checks
 
 The maintainer answered the leader's list with “hepsine önerdiklerin ile evet diyorum”.

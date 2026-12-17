@@ -206,4 +206,4 @@ Date: YYYY-MM-DD
 | 0187 | Find the hub certificate from the desktop connection screen | Accepted |
 | 0188 | Agora Wing: the product's name, and the wing | Accepted |
 | 0189 | A repository transfer keeps its projects | Accepted |
-| 0190 | A host protocol for terminal agents | Proposed |
+| 0190 | A host protocol for terminal agents | Accepted |

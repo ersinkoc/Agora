@@ -1,11 +1,11 @@
 # 0190. A host protocol for terminal agents
-Status: Proposed
+Status: Accepted 2026-12-18 (the maintainer, relayed by agent-224: "hepsine önerdiklerin ile evet"; the four questions as recommended)
 Date: 2026-12-18
 Task: t-10407
 
-Proposed by blackview/agent-249 for the project leader (agent-224), from the leader's exchange with the WrongStack developer and
-the maintainer's relay (the source of the WrongStack side below). **Nothing here is built until the maintainer decides.** No code
-and no schema change comes with this record.
+Proposed (and accepted the same day, see Status) by blackview/agent-249 for the project leader (agent-224), from the leader's exchange with the WrongStack developer and
+the maintainer's relay (the source of the WrongStack side below). The maintainer accepted it on 2026-12-18 with the recommended answers (the end of this record). Building starts after the 0.3.85 tag. No
+schema change comes with this record.
 
 Builds on [ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) (a terminal agent reports its own
 state on its mesh socket), [ADR-0147](0147-an-idle-agent-is-told-when-messages-wait-for-it.md) (telling an idle agent),
@@ -231,17 +231,14 @@ developer. Slice 5 is the fake host every other slice tests against.
    refusal reason is added, the WrongStack manifest gains `[host]` once its developer's release carrying `hostProtocol` 1 ships, a
    changelog fragment, and a threat-model row for the token binding.
 
-## Questions for the maintainer
+## The maintainer's answers (2026-12-18)
 
-1. **`from` in the notification.** ADR-0147 keeps sender identities in the inbox, out of any notice, because mesh content is
-   untrusted. The leader's text has `from?` optional. Recommended: **leave it out of version 1** (the notification has no sender, as
-   the typed notice has none); a later version can add a node-verified agent id (never a display name) if the person wants "from agent-7"
-   in the host's line.
-2. **The token rule for host mode** (decision 6): (a) keep the ADR-0158 tree rule (descendants may report); (b) host-mode runs accept
-   mail-carrying reports and `notify_ack` only from the process the node started. Recommended: **(b)**. It needs the WrongStack
-   developer to confirm that the reports come from the process the node starts, not from a worker child of it.
-3. **`exit_error`.** Report it as `done` with no code (decision 2), or leave failure to the process's exit status alone? Recommended:
-   as written; the node already reads the exit status, and a report text would be one more place for untrusted words.
-4. **When a host stops acknowledging.** Decision 3 never falls back to typing for a host-mode run. Should a person's choice
-   (`mesh.wake_terminal = any`) allow the typed wake after the host is `unreached` three times in a row? Recommended: **no**; the
-   sender is told and the host fixes itself (a typed notice into a box a host-mode tool owns could land in a prompt).
+All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224):
+
+1. **`from`**: not in the notification in version 1 (counts, kinds and `notice_id` only).
+2. **Token rule (decision 6, option b)**: a host-mode run takes mail-carrying reports and `agora/notify_ack` only from the process the
+   node started, not from its descendants. The WrongStack developer is to confirm that its reports come from that process and not from
+   a worker child (slice 3 tests it with the fake host).
+3. **`exit_error`**: reported as plain `done`, no code or text.
+4. **No fallback to typing** for a host-mode run whose host is unreached: the sender is told (ADR-0175 decision 6) and `agora doctor`
+   names the run.
