@@ -456,3 +456,39 @@ Before accepting the implementation, verify both switch sources on WHITE for the
 supported launch shells. Cover ordinary tool invocations with the same depth,
 nested and one-shot reports, unreadable process metadata, stale and wrong-run
 tokens, and a session held by another agent.
+
+## Amendment D (Proposed): follow the id Claude Code continues under after a node-launched resume
+
+Status: Proposed 2026-12-17 (agent-42, from the doctor audit; for the maintainer's decision). Nothing is built on it.
+
+The capture is in [2026-12-17-claude-resume-forks-the-session-id.md](../reviews/2026-12-17-claude-resume-forks-the-session-id.md).
+On gmktec-ubuntu, with Claude Code 2.1.348, two agents the node started with `claude --resume <held id>` (the manifest's
+`[resume] argv`, with no `--fork-session`) went on under a new session id. Claude Code created the new id's transcript at the
+agent's first turn, 15 minutes after the launch. The file starts with a copy of the old transcript's last compacted segment. The
+launch's `SessionStart` (`source: resume`) came before that file existed. Amendment B's check "a resumed transcript must already
+exist" therefore refused it, and every later report named an id the node does not hold. The node keeps the old id, so its next
+restart resumes the conversation as it was at the previous restart. An automatic compaction keeps the id: it is not the cause.
+
+Proposed decision, in order of preference:
+
+1. **The node chooses the id it resumes under** (no adoption at all). The node already chooses the first id (`[session] id_args`,
+   `--session-id {session_id}`). If Claude Code accepts `claude --resume <held> --fork-session --session-id <new>`, the manifest's
+   resume argv says so: the node writes the new id into the ledger before the launch, as it does for a first start, and the
+   reports then name the id the node holds. This changes only the claude-code manifest and the resume path's placeholders, so
+   agents stay data. Before it is built, capture on a scratch agent (it needs the person's OK) that the flags work together on
+   the supported versions, that the new transcript uses the given id, and what happens on a version that ignores one of them.
+2. **Otherwise, a resume candidate waits for its transcript.** A launch `SessionStart` with `source: resume`, on a run the node
+   itself started with `[resume] argv`, whose new id has no transcript yet, is kept as the run's one pending candidate. It is not
+   refused. Every check of Amendment B and C applies when it arrives (token, primary-hook attribution, launch folder and account,
+   a valid id, no other holder). The node adopts the candidate at the first later report from the same run that names it, once
+   its transcript exists in the run's account and project and begins with entries of the held id's transcript. Ownership is
+   checked and the held id updated together, as in Amendment B, and the audit records `source: launch-resume`. A new run, an end
+   of the run, or a report naming any other id drops the candidate. Nothing about child, subagent or one-shot sessions changes:
+   they may never move the held id.
+
+Either way, the ledger's `session_mismatch` flag is cleared when the held id changes, so `agora doctor` stops naming an agent
+whose conversation was followed. That change is a fix, not part of this amendment: it adopts nothing.
+
+Verification for option 2, with fake agents: the candidate is adopted only after its transcript appears; a report naming a third
+id drops it; another agent's id is never adopted; a stale or wrong-run token is refused; and a transcript that does not continue
+the held one is refused.
