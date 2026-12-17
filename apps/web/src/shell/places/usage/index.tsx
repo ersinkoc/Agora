@@ -143,9 +143,13 @@ function AllPlans({ cards, projects, v, now, chosen }: ReturnType<typeof useUsag
   return <div className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{t('shell-usage-all')}</h2><span className="shell-meta">{t('shell-usage-reported')}</span></header>
     {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
-      <div className="shell-usage__plans">
-        {cards.map((p) => <QuotaPlanCard key={p.key} plan={p} now={now} current={planChosen(p, chosen)} showAgents shortReset />)}
-      </div>
+      // Under a group head as Home's state groups are: the name and how many (ADR-0024 Amendment B S5).
+      <section className="fleet-home-group" aria-label={t('shell-usage-plans')}>
+        <h3 className="fleet-home-group__title">{t('shell-usage-plans')}<span className="fleet-home-group__count">{cards.length}</span></h3>
+        <div className="shell-usage__plans">
+          {cards.map((p) => <QuotaPlanCard key={p.key} plan={p} now={now} current={planChosen(p, chosen)} showAgents shortReset />)}
+        </div>
+      </section>
     )}
     <div className="shell-usage__two">
       <section className="shell-usage__card" aria-label={t('shell-usage-tokens')}>

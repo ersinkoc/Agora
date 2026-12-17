@@ -87,8 +87,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360); Changes is today's panel under a head ("Changes · 2 agents · 5 files", the chosen project by its name; t-4422), and Office is
   today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with how many agents run there or
   "offline"), then lists one machine per row (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
-  the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is a table of each
-  plan's windows as the tools last reported them (ADR-0091; a cell keeps its percentage with its sign and says its reset short, "Resets
+  the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is, under a "Plans" head with
+  their count as Home's groups have (ADR-0024 Amendment B S5), one card per plan on Home's card surface, with its windows as the tools last
+  reported them (ADR-0091; a cell keeps its percentage with its sign and says its reset short, "Resets
   Sun 3:58 PM", with the long form in its tooltip, t-4422), the agents on it and where it is signed in, then tokens by project (since
   each agent started; no money) and the fullest contexts. A project shows its plans' reports, its agents, and **Plans it may use**: one
   chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time: Notifications,

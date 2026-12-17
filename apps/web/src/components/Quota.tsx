@@ -73,7 +73,7 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
   if (b.state === 'reset') {
     return <li className="grid gap-0.5 py-1.5" data-state="reset">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"><span className="min-w-0 flex-[1_1_auto]">{label}</span><span className="kit-tag flex-none">{t('quota-reset')}</span></div>
-      <p className="m-0 text-xs text-muted">{reset ? t('quota-reset-note', { when: reset }) : t('quota-reset-unknown')} · {observed}</p>
+      <p className="m-0 text-xs text-muted">{reset ? t('quota-reset-note', { when: reset }) : t('quota-reset-unknown')}{'\u00a0· '}<span className="inline-block max-w-full">{observed}</span></p>
     </li>;
   }
   const percent = b.percent ?? 0;
@@ -94,8 +94,10 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
     <span role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={text} aria-label={`${where}${toolName(b.tool)}, ${label}`} className="relative block h-1.5 w-full overflow-hidden rounded-full border border-line bg-surface-2">
       <span className={`absolute inset-y-0 start-0 rounded-full ${fill}`} style={{ width: `${percent === 0 ? 0 : Math.max(percent, 2)}%` }} />
     </span>
+    {/* "Observed 2 minutes ago" moves to the next line whole, never "… minutes" / "ago", and wraps inside only where it is wider than
+        the card; the "·" stays at the end of the reset's line (ADR-0024 Amendment B S5). */}
     <p className="m-0 text-xs text-muted">{b.resetsAtMs > now ? <span title={shortReset ? resetsText(b.resetsAtMs, now) : undefined}>{shortReset
-      ? t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) }) : resetsText(b.resetsAtMs, now)}</span> : t('quota-reset-unknown')} · {stale ? t('quota-stale-note') : observed}</p>
+      ? t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) }) : resetsText(b.resetsAtMs, now)}</span> : t('quota-reset-unknown')}{'\u00a0· '}{stale ? t('quota-stale-note') : <span className="inline-block max-w-full">{observed}</span>}</p>
   </li>;
 }
 
@@ -174,7 +176,9 @@ export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { 
   const offline = plan.machines.every((m) => m.online === false);
   const latestSeen = Math.max(0, ...plan.machines.map((m) => m.lastSeenMs));
   const otherWindows = plan.windows.filter((b) => !RING_WINDOWS.some((window) => window === b.window));
-  return <article className={`grid min-w-0 content-start gap-2 rounded-m border bg-surface-1 px-3 py-2 ${current ? 'border-accent' : 'border-line'}`} data-quota-plan aria-current={current || undefined}>
+  // On the card surface, as Home's tiles are (ADR-0024 Amendment B S5): the main area's cards step off its surface, and a theme's card
+  // colours reach the plans too.
+  return <article className={`grid min-w-0 content-start gap-2 rounded-m border bg-card px-4 py-3 text-card-ink ${current ? 'border-accent' : 'border-card-line'}`} data-quota-plan aria-current={current || undefined}>
     <header className="flex min-w-0 flex-wrap items-baseline gap-2">
       <strong className="block truncate font-medium" title={kind}>{kind}</strong>
       {plan.group && <Tag>{t('quota-group-label', { group: name })}</Tag>}
