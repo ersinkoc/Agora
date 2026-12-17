@@ -273,8 +273,8 @@ pub fn manifest(name: &str) -> Vec<u8> {
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#09090b",
-        "theme_color": "#09090b",
+        "background_color": "#0b0b10",
+        "theme_color": "#0b0b10",
         "icons": [
             { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
             { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
