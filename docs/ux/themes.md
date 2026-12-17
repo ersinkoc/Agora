@@ -464,6 +464,20 @@ read writes none, and neither does a stale write (it changed nothing). Removing 
   removes it from every device (what was added from it stays). The pack's themes the person added are already among their themes.
 - **Too large.** Before writing, the window measures the value; over 256 KiB it writes nothing, changes nothing here and says so.
 
+**Frame colours follow the same switch** (ADR-0113, "frame colours are kept the same on a person's devices"). The colour a person chose for
+a machine or a project (`docs/ux/main-window.md`) is a fifth settings value, the key `frame_colours`, and is kept the same on the
+devices under "Keep my themes the same on my devices": on, a colour chosen here shows on the other devices when they come back into view;
+off, or in safe mode, nothing is read or written and the colours stay per device, as before.
+- **The value** (`apps/web/src/net/frameColoursSync.ts`): `{ "agora-frame-colours": 1, "machines": { "<id>": { "colour", "at" } }, "projects": { ... } }`,
+  ids in code point order. A colour is one of `teal`, `violet`, `sky`, `mint`; an empty `colour` is a mark that the person went back
+  to the default colour at `at`. At most 250 entries for each map, the oldest first out.
+- **Merging** is by id: the later `at` wins, the hub's on a tie, a time believed only up to the hub's now plus 5 minutes. The local
+  stores (`agora.machineColours.v1`, `agora.projectColours.v1`) stay what the window draws from; the time of each choice is kept beside
+  them (`agora.frameColours.at.v1`), a choice from before counts as made at time 1, and a time with no colour is a removal mark.
+- **What it cannot read** (an unknown colour, an id over 1024 characters) is not applied: the local choice stays on screen and the entry is
+  written back as it was. A newer format is neither read nor written over; another person's value replaces this browser's; an older hub
+  keeps the colours per device. Unlike a theme, an entry it cannot read is not listed in Settings.
+
 **The value**, format 1 (JSON, written in one order, by lasting id, so the same themes give the same bytes on every device and a value
 read and written back unchanged is not written):
 

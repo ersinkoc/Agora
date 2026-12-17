@@ -134,6 +134,7 @@ import { BOUND_PREVIEW_FEEDBACK } from './net/previewFeedback';
 import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
+import { attachFrameColours, frameColoursSync } from './net/frameColoursSync';
 import { projectsSync } from './net/projectsSync';
 import { accountsSync } from './net/accountsSync';
 import { presetsSync } from './net/presetsSync';
@@ -1054,6 +1055,9 @@ export function App() {
   useEffect(() => { themeSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0140: the names the person gave agents, kept the same on their devices the same way.
   useEffect(() => { agentNamesSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
+  // ADR-0113 (frame colours): the colours chosen for machines and projects, the fifth settings key, on the same terms and under the same
+  // switch as the themes (off: nothing is read or written).
+  useEffect(() => { attachFrameColours(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0157: the person's project list, the third settings key, on the same terms.
   useEffect(() => { projectsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0096: the person's Helper presets, the fourth settings key, on the same terms.
@@ -1061,7 +1065,7 @@ export function App() {
   // ADR-0156 Amendment A: which machines the person called one account in Usage, on the same terms.
   useEffect(() => { accountsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   useEffect(() => {
-    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); } };
+    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); } };
     // (A link that drops and comes back reads again too: below.)
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
@@ -1069,7 +1073,7 @@ export function App() {
   // Only a return: the first time the link is live, the sign-in read above runs.
   const linkWas = useRef<'never' | 'live' | 'down'>('never');
   useEffect(() => {
-    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); }
+    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); }
     if (link === 'live') linkWas.current = 'live';
     else if (linkWas.current === 'live') linkWas.current = 'down';
   }, [link, viewed]);

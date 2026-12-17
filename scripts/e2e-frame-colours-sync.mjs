@@ -1,0 +1,97 @@
+// ADR-0113 ("frame colours are kept the same on a person's devices") in a real browser on a real hub: the same person signed in in two
+// browsers (each with its own storage) sees a colour chosen for a machine in one appear in the other, the later choice win, and a removal
+// mark reach the other. The hub keeps it as the person's own opaque `frame_colours` value; every request stays on the hub's origin.
+// Uses a disposable hub and node, never a real account.
+//   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm run build)
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-frame-colours-sync.mjs
+import assert from 'node:assert/strict';
+import { startStack } from './browser-harness.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
+
+let stack;
+try {
+  stack = await startStack({ binary: process.env.AGORA_TEST_BINARY, ...(process.env.AGORA_TEST_EMBEDDED_WEB ? { web: '' } : {}) });
+  const { page: laptop, run, hubDir, origin, errors } = stack;
+  // A colour is only shown and chosen with two machines or more.
+  await stack.addNode({ id: 'desktop', project: stack.proj });
+  laptop.setDefaultTimeout(15000);
+  const elsewhere = [];
+  const watch = (page) => page.on('request', (r) => { const u = new URL(r.url()); if (u.origin !== new URL(origin).origin && !['data:', 'blob:'].includes(u.protocol)) elsewhere.push(r.url()); });
+  watch(laptop);
+  const chosen = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('agora.machineColours.v1') ?? '{"machines":{}}').machines);
+  const times = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('agora.frameColours.at.v1') ?? '{"machines":{}}').machines);
+  const comeBack = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const openMachines = async (page) => {
+    await page.goto(`${origin}/#/`);
+    if (await shellShown(page)) await goPlace(page, 'Machines'); else await page.goto(`${origin}/#/machines`);
+    await page.getByRole('link', { name: /^Manage/ }).first().click().catch(async (e) => { if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); throw e; });
+    await page.locator('.machine-colour').first().waitFor().catch(async (e) => { if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); throw e; });
+  };
+  const swatch = (page, colour) => page.locator('.machine-colour').first().locator(`[data-colour=${colour}]`);
+
+  // The laptop chooses violet for the machine; the write waits 1.5 s after the change.
+  await openMachines(laptop);
+  await swatch(laptop, 'violet').click();
+  await laptop.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('agora.machineColours.v1') ?? '{"machines":{}}').machines).includes('violet'));
+  const [machine] = Object.keys(await chosen(laptop));
+  assert.ok(machine, 'a machine id');
+  await laptop.waitForTimeout(3000);
+
+  // The phone: another browser, its own storage, the same person. It reads on sign-in and shows the laptop's colour.
+  const ctx = await laptop.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  const phone = await ctx.newPage();
+  watch(phone);
+  phone.on('pageerror', (e) => errors.push(e.message));
+  phone.setDefaultTimeout(15000);
+  await phone.goto(`${origin}/`);
+  await phone.fill('input', run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);
+  await phone.click('button[type=submit]');
+  await phone.waitForFunction((m) => JSON.parse(localStorage.getItem('agora.machineColours.v1') ?? '{"machines":{}}').machines[m] === 'violet', machine, { timeout: 20000 });
+  console.log('phone shows the laptop\'s choice:', JSON.stringify(await chosen(phone)));
+
+  // The phone chooses sky later: the laptop shows it when its window comes back into view.
+  await phone.waitForTimeout(1200);
+  await phone.goto(`${origin}/#/`);
+  await phone.waitForSelector('.ide, .phone', { timeout: 15000 }).catch(() => {});
+  await phone.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  await openMachines(phone).catch(() => {});
+  if (await swatch(phone, 'sky').count()) await swatch(phone, 'sky').click();
+  else {
+    // The phone frame has no machine card here: the same choice through its own storage, as another tab of it would make.
+    await phone.evaluate((m) => {
+      const at = Date.now();
+      localStorage.setItem('agora.frameColours.at.v1', JSON.stringify({ v: 1, machines: { [m]: at }, projects: {} }));
+      localStorage.setItem('agora.machineColours.v1', JSON.stringify({ v: 1, machines: { [m]: 'sky' } }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'agora.machineColours.v1', newValue: localStorage.getItem('agora.machineColours.v1') }));
+    }, machine);
+  }
+  await phone.waitForTimeout(3000);
+  const later = Object.entries(await chosen(phone)).find(([, c]) => c === 'sky')?.[0];
+  assert.ok(later, 'the phone chose sky for a machine');
+  if (process.env.DEBUG_E2E) console.log('phone after choosing:', JSON.stringify(await chosen(phone)), JSON.stringify(await times(phone)), 'swatch', await swatch(phone, 'sky').count());
+  await comeBack(laptop);
+  await laptop.waitForFunction((m) => JSON.parse(localStorage.getItem('agora.machineColours.v1') ?? '{"machines":{}}').machines[m] === 'sky', later, { timeout: 15000 });
+  console.log('laptop shows the phone\'s later choice (another machine):', JSON.stringify(await chosen(laptop)), 'at', JSON.stringify(await times(laptop)));
+
+  // A removal mark: the phone's choice is taken back (a time and no colour, as a sync from another device would leave it).
+  await phone.evaluate((m) => {
+    localStorage.setItem('agora.frameColours.at.v1', JSON.stringify({ v: 1, machines: { [m]: Date.now() + 1000 }, projects: {} }));
+    localStorage.setItem('agora.machineColours.v1', JSON.stringify({ v: 1, machines: {} }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'agora.machineColours.v1', newValue: localStorage.getItem('agora.machineColours.v1') }));
+  }, later);
+  await phone.waitForTimeout(3000);
+  await comeBack(laptop);
+  await laptop.waitForFunction((m) => !(m in JSON.parse(localStorage.getItem('agora.machineColours.v1') ?? '{"machines":{}}').machines), later, { timeout: 15000 });
+  console.log('laptop took the mark:', JSON.stringify(await chosen(laptop)), 'times', JSON.stringify(await times(laptop)));
+
+  // The write is in the owner's Activity, with no part of the value.
+  const audit = run(['hub', 'audit', 'export', '--hub-dir', hubDir]);
+  assert.match(audit, /settings\.set/, audit);
+  assert.doesNotMatch(audit, /violet|sky/, 'the audit trail holds nothing of the value');
+
+  assert.deepEqual(elsewhere, [], 'the windows asked no other origin');
+  assert.deepEqual(errors, []);
+  console.log('ok: a frame colour chosen in one browser, a later choice and a removal mark reached the other through the hub, same origin only');
+} finally {
+  await stack?.close();
+}

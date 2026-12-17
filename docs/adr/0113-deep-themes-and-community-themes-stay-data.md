@@ -292,9 +292,10 @@ person asks" (decisions.md, third round, item 14). The maintainer gave the schem
    for now; the mismatch is a follow-up (`docs/backlog/follow-ups.md`), and the hint under the switch may name colours (step 4, if
    cheap in en and tr).
 6. **A value the window cannot read** (a colour that is not one of the four, an id that is too long, a newer format) is not applied:
-   the local choice stays on screen, the entry is written back as it was, and the same "Your packs and devices"-style note in Settings
-   says why. Safe mode and a hub that does not know the key (`protocol.invalid_message`, `field: key`) keep colours per device, as
-   today, and say nothing.
+   the local choice stays on screen and the entry is written back as it was (a newer format is not written over at all). Unlike a theme,
+   it is **not listed in Settings**: a colour that cannot be read costs a person nothing to see (they choose again), so the note this
+   point first asked for was left out when it was built. Safe mode and a hub that does not know the key (`protocol.invalid_message`,
+   `field: key`) keep colours per device, as today, and say nothing.
 7. **Scope.** Only the person's own windows read the value. The terminal client keeps its default colours: showing a chosen colour
    there would need `agora tui` to read `UserSettingsGet`, which is not part of this decision.
 
@@ -303,3 +304,7 @@ under it, over the cap refused, an unknown key still refused, a stale write, and
 adding a write under the key; (3) window: `apps/web/src/net/frameColoursSync.ts` beside `agentNamesSync.ts`, with Vitests for the
 merge, a removal mark, an unreadable value, the tag rule and sync off; (4) `docs/ux/themes.md` (the sync section), this ADR's build
 line, a changelog fragment, check-docs, and a visual run only if a screen changes (none is planned).
+
+**Built.** Step 2 (hub): 3c27d05e8, with the audit words in abd616e5a. Step 3 and 4 (window): `apps/web/src/net/frameColoursSync.ts`
+and `frameColourAt.ts`, the hint under the switch naming colours in en and tr, `docs/ux/themes.md` ("Frame colours follow the same
+switch"). The follow-up in `follow-ups.md` about the switch's wording is removed: the hint names colours, the label stays.

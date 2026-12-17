@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+// ADR-0113 ("frame colours are kept the same on a person's devices"): the colours chosen for machines and projects kept the same on
+// the person's devices through the hub's opaque `frame_colours` value.
+import { beforeEach, describe, expect, it } from 'vitest';
+import { CommandError } from './live';
+import type { SyncAsk } from '../themes/sync';
+import { CLOCK_SLACK_MS, themeSync } from '../themes/sync';
+import { FRAME_COLOUR_AT_KEY, frameColourTimes, resetFrameColourTimes, stampFrameColour } from './frameColourAt';
+import { chooseMachineColour, machineColourChoices, setMachineColourChoices } from './machineColour';
+import { chooseProjectColour, projectColourChoices, setProjectColourChoices } from './projectColour';
+import {
+  FORMAT_KEY, MAX_PER_KIND, TAG_KEY, attachFrameColours, createFrameColoursSync, entriesOf, frameColoursSync, mergeColours, readColours, splitEntries, valueOf,
+  type FrameEntries, type FrameEntry,
+} from './frameColoursSync';
+import { MAX_BYTES } from './settingsSync';
+
+function memory(init: Record<string, string> = {}) {
+  const m = new Map(Object.entries(init));
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m };
+}
+const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+const entries = (o: Record<string, [FrameEntry['colour'], number]>): Map<string, FrameEntry> => new Map(Object.entries(o).map(([id, [colour, at]]) => [id, { colour, at }]));
+const plain = (n: FrameEntries) => Object.fromEntries([...n].map(([id, e]) => [id, [e.colour, e.at]]));
+type Value = { machines: Record<string, { colour: string; at: number }>; projects: Record<string, { colour: string; at: number }> };
+
+// A hub keeping one person's `frame_colours` value with its version and tag, as `user_settings.rs` does.
+let people = 0;
+function fakeHub(init?: Record<string, unknown>, tag = (++people).toString(16).padStart(32, '0')) {
+  const h: { value: Uint8Array; version: number; calls: string[]; keys: string[] } = { value: init ? new TextEncoder().encode(JSON.stringify(init)) : new Uint8Array(), version: init ? 1 : 0, calls: [], keys: [] };
+  const ask: SyncAsk = async (body) => {
+    if ('userSettingsGet' in body) { h.calls.push('get'); h.keys.push(body.userSettingsGet.key); return { userSettings: { key: 'frame_colours', value: h.value, version: h.version, tag } }; }
+    h.calls.push('set');
+    const s = body.userSettingsSet;
+    h.keys.push(s.key);
+    if (s.value.length > MAX_BYTES) throw new CommandError('settings.too_large', { max: String(MAX_BYTES) });
+    if (s.baseVersion !== h.version) throw new CommandError('settings.stale', { version: String(h.version) });
+    h.value = s.value;
+    h.version += 1;
+    return { userSettings: { key: 'frame_colours', value: s.value, version: h.version, tag } };
+  };
+  return { h, ask, json: () => JSON.parse(decode(h.value)) as Value };
+}
+// A device: its own storage and choices, a sync engine, and timers it runs by hand.
+function device(opts: { kv?: ReturnType<typeof memory>; now?: () => number; held?: Map<string, FrameEntry> } = {}) {
+  const kv = opts.kv ?? memory();
+  let held: Map<string, FrameEntry> = opts.held ?? new Map();
+  const subs = new Set<() => void>();
+  const sync = createFrameColoursSync({
+    store: { snapshot: () => held, apply: (n) => { held = new Map(n); subs.forEach((s) => s()); }, subscribe: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; } },
+    kv,
+    now: opts.now ?? (() => 1_000_000),
+    setTimer: (f) => { timers.push(f); return f; },
+    clearTimer: (t) => { const i = timers.indexOf(t as () => void); if (i >= 0) timers.splice(i, 1); },
+  });
+  const timers: (() => void)[] = [];
+  const choose = (id: string, colour: FrameEntry['colour'], at: number) => { held = new Map(held); held.set(id, { colour, at }); subs.forEach((s) => s()); };
+  const flush = async () => { while (timers.length) timers.shift()?.(); await sync.settled(); };
+  return { kv, sync, held: () => held, choose, flush };
+}
+
+describe('the value', () => {
+  it('reads colours and marks of both maps, and leaves out an unknown colour, a long id and a wrong shape', () => {
+    const r = readColours(JSON.stringify({
+      [FORMAT_KEY]: 1,
+      machines: { a: { colour: 'teal', at: 5 }, b: { colour: '', at: 7 }, c: { colour: 'rose', at: 1 }, d: 3, ['x'.repeat(1025)]: { colour: 'sky', at: 1 } },
+      projects: { p: { colour: 'violet', at: 9 } },
+      later: { x: 1 },
+    }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(plain(r.remote.items)).toEqual({ 'm:a': ['teal', 5], 'm:b': ['', 7], 'p:p': ['violet', 9] });
+    expect(r.remote.extra?.later).toEqual({ x: 1 });
+    expect(readColours('').ok && readColours('nope').ok && readColours('[]').ok).toBe(true);
+    expect(readColours(JSON.stringify({ [FORMAT_KEY]: 2, machines: {} }))).toEqual({ ok: false, newer: true });
+  });
+
+  it('is written in code point order, so the same choices give the same bytes on every device', () => {
+    const a = JSON.stringify(valueOf(entries({ 'm:b': ['sky', 2], 'm:a': ['teal', 1], 'p:z': ['mint', 3] })));
+    const b = JSON.stringify(valueOf(entries({ 'p:z': ['mint', 3], 'm:a': ['teal', 1], 'm:b': ['sky', 2] })));
+    expect(a).toBe(b);
+    expect(a.startsWith(`{"${FORMAT_KEY}":1,"machines":{"a"`)).toBe(true);
+  });
+
+  it('writes back what it could not read, unless this browser has a choice for that id; fields of a later version stay', () => {
+    const r = readColours(JSON.stringify({ [FORMAT_KEY]: 1, machines: { odd: { colour: 'rose', at: 4 }, mine: { colour: 'rose', at: 4 } }, later: 1 }));
+    if (!r.ok) throw new Error('read');
+    const out = valueOf(entries({ 'm:mine': ['teal', 9] }), r.remote.extra) as unknown as Value & { later: number };
+    expect(out.machines.odd).toEqual({ colour: 'rose', at: 4 });
+    expect(out.machines.mine).toEqual({ colour: 'teal', at: 9 });
+    expect(out.later).toBe(1);
+    expect(Object.keys(out).some((k) => k.includes('unread'))).toBe(false);
+  });
+
+  it('keeps the newest entries of each map past the cap, marks included', () => {
+    const many = new Map<string, FrameEntry>();
+    for (let i = 0; i < MAX_PER_KIND + 5; i++) many.set(`m:${i}`, { colour: 'teal', at: i + 1 });
+    many.set('p:one', { colour: 'sky', at: 1 });
+    const m = mergeColours(many, { items: new Map() });
+    expect([...m.keys()].filter((k) => k.startsWith('m:')).length).toBe(MAX_PER_KIND);
+    expect(m.has('m:0')).toBe(false);
+    expect(m.has(`m:${MAX_PER_KIND + 4}`)).toBe(true);
+    expect(m.has('p:one')).toBe(true);
+  });
+});
+
+describe('the merge (pure)', () => {
+  it('is by id: the later time wins, the hub on a tie, and a removal mark beats an older colour', () => {
+    const local = entries({ 'm:a': ['teal', 10], 'm:b': ['sky', 5], 'm:c': ['mint', 7], 'p:x': ['violet', 3] });
+    const remote = { items: entries({ 'm:a': ['violet', 9], 'm:b': ['', 6], 'm:c': ['teal', 7], 'm:d': ['sky', 1], 'p:x': ['', 2] }) };
+    expect(plain(mergeColours(local, remote))).toEqual({ 'm:a': ['teal', 10], 'm:b': ['', 6], 'm:c': ['teal', 7], 'm:d': ['sky', 1], 'p:x': ['violet', 3] });
+  });
+
+  it('a machine and a project with the same id stay two entries', () => {
+    const m = mergeColours(entries({ 'm:same': ['teal', 1] }), { items: entries({ 'p:same': ['sky', 1] }) });
+    expect(plain(m)).toEqual({ 'm:same': ['teal', 1], 'p:same': ['sky', 1] });
+  });
+
+  it('believes a time only up to the limit (a device clock far ahead cannot keep its colour the newer one)', () => {
+    const m = mergeColours(entries({ 'm:a': ['teal', 9_999] }), { items: entries({ 'm:a': ['sky', 100] }) }, 100);
+    expect(plain(m)).toEqual({ 'm:a': ['sky', 100] });
+  });
+});
+
+describe('this browser\'s choices as one list', () => {
+  it('a choice without a time counts as 1; a time without a choice is a mark; and back again', () => {
+    const e = entriesOf({ machines: { a: 'teal', b: 'sky' }, projects: { p: 'mint' } }, { v: 1, machines: { b: 50, gone: 60 }, projects: {} });
+    expect(plain(e)).toEqual({ 'm:a': ['teal', 1], 'm:b': ['sky', 50], 'm:gone': ['', 60], 'p:p': ['mint', 1] });
+    const s = splitEntries(e);
+    expect({ ...s.choices.machines }).toEqual({ a: 'teal', b: 'sky' });
+    expect({ ...s.choices.projects }).toEqual({ p: 'mint' });
+    expect({ ...s.times.machines }).toEqual({ a: 1, b: 50, gone: 60 });
+  });
+});
+
+describe('two devices of one person', () => {
+  it('a colour chosen on one shows on the other at its next read; going back to the default reaches it too', async () => {
+    const hub = fakeHub();
+    const laptop = device();
+    const phone = device();
+    laptop.sync.attach(hub.ask);
+    phone.sync.attach(hub.ask);
+    await laptop.sync.settled();
+    await phone.sync.settled();
+    laptop.choose('m:vps', 'violet', 500);
+    laptop.choose('p:agora', 'mint', 501);
+    await laptop.flush();
+    expect(hub.json().machines.vps).toEqual({ colour: 'violet', at: 500 });
+    expect(hub.json().projects.agora).toEqual({ colour: 'mint', at: 501 });
+    expect(hub.h.keys.every((k) => k === 'frame_colours')).toBe(true);
+    await phone.sync.refresh();
+    expect(plain(phone.held())).toEqual({ 'm:vps': ['violet', 500], 'p:agora': ['mint', 501] });
+
+    phone.choose('m:vps', '', 600);
+    await phone.flush();
+    await laptop.sync.refresh();
+    expect(laptop.held().get('m:vps')).toEqual({ colour: '', at: 600 });
+  });
+
+  it('two devices that both chose from the same version: the second reads again, merges and writes both', async () => {
+    const hub = fakeHub();
+    const a = device();
+    const b = device();
+    a.sync.attach(hub.ask);
+    b.sync.attach(hub.ask);
+    await a.sync.settled();
+    await b.sync.settled();
+    a.choose('m:one', 'teal', 10);
+    b.choose('m:two', 'sky', 11);
+    await a.flush();
+    await b.flush();
+    expect(Object.keys(hub.json().machines).sort()).toEqual(['one', 'two']);
+    expect(b.held().get('m:one')?.colour).toBe('teal');
+  });
+
+  it('another person signed in to this browser gets their own colours, and nothing of the browser\'s goes into theirs', async () => {
+    const kv = memory({ [TAG_KEY]: 'f'.repeat(32) });
+    const theirs = fakeHub({ [FORMAT_KEY]: 1, machines: { x: { colour: 'sky', at: 1 } }, projects: {} });
+    const d = device({ kv, held: entries({ 'm:a': ['teal', 5] }) });
+    d.sync.attach(theirs.ask);
+    await d.sync.settled();
+    expect(plain(d.held())).toEqual({ 'm:x': ['sky', 1] });
+    expect(Object.keys(theirs.json().machines)).toEqual(['x']);
+  });
+
+  it('a value from a newer window is neither read nor written over', async () => {
+    const hub = fakeHub({ [FORMAT_KEY]: 2, machines: { a: { colour: 'sky', at: 1 } } });
+    const d = device({ held: entries({ 'm:b': ['teal', 1] }) });
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('newer');
+    expect(hub.h.calls).toEqual(['get']);
+    expect(plain(d.held())).toEqual({ 'm:b': ['teal', 1] });
+  });
+
+  it('a value this window cannot read leaves the local choice on screen and is written back as it was', async () => {
+    const hub = fakeHub({ [FORMAT_KEY]: 1, machines: { a: { colour: 'rose', at: 5 } }, projects: {} });
+    const d = device({ held: entries({ 'm:b': ['teal', 1] }) });
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(plain(d.held())).toEqual({ 'm:b': ['teal', 1] });
+    expect(hub.json().machines.a).toEqual({ colour: 'rose', at: 5 });
+    expect(hub.json().machines.b).toEqual({ colour: 'teal', at: 1 });
+  });
+
+  it('a time from a device clock far ahead is written back cut to the hub\'s now plus five minutes', async () => {
+    const hub = fakeHub();
+    const d = device({ now: () => 1_000, held: entries({ 'm:a': ['teal', 10_000_000] }) });
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(hub.json().machines.a?.at).toBe(1_000 + CLOCK_SLACK_MS);
+  });
+
+  it('an older hub, which refuses the key, leaves the colours in this browser', async () => {
+    let calls = 0;
+    const ask: SyncAsk = async () => { calls++; throw new CommandError('protocol.invalid_message', { field: 'key' }); };
+    const d = device({ held: entries({ 'm:a': ['teal', 1] }) });
+    d.sync.attach(ask);
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('older');
+    d.choose('m:b', 'sky', 2);
+    await d.flush();
+    expect(calls).toBe(1);
+    expect(plain(d.held())).toEqual({ 'm:a': ['teal', 1], 'm:b': ['sky', 2] });
+  });
+});
+
+describe('in this window', () => {
+  beforeEach(() => { localStorage.clear(); resetFrameColourTimes(); setMachineColourChoices({}); setProjectColourChoices({}); themeSync.setEnabled(true); });
+
+  it('choosing a colour keeps its time beside it, and the stores still hold the colour', () => {
+    chooseMachineColour('vps', 'violet');
+    chooseProjectColour('agora', 'mint');
+    expect(machineColourChoices()).toEqual({ vps: 'violet' });
+    expect(projectColourChoices()).toEqual({ agora: 'mint' });
+    const t = frameColourTimes();
+    expect(t.machines.vps).toBeGreaterThan(1);
+    expect(t.projects.agora).toBeGreaterThan(1);
+    expect(JSON.parse(localStorage.getItem(FRAME_COLOUR_AT_KEY) ?? '{}').v).toBe(1);
+    stampFrameColour('machines', 'vps', 7);
+    expect(frameColourTimes().machines.vps).toBe(7);
+  });
+
+  it('reads the times from storage each time, so another tab\'s choice is not judged by an older time', () => {
+    stampFrameColour('machines', 'vps', 7);
+    localStorage.setItem(FRAME_COLOUR_AT_KEY, JSON.stringify({ v: 1, machines: { vps: 99 }, projects: {} }));
+    expect(frameColourTimes().machines.vps).toBe(99);
+  });
+
+  it('follows the themes switch: off, nothing is read from the hub; on, it is', async () => {
+    const hub = fakeHub();
+    themeSync.setEnabled(false);
+    attachFrameColours(hub.ask, true);
+    await frameColoursSync.settled();
+    expect(frameColoursSync.status()).toBe('local');
+    expect(hub.h.calls).toEqual([]);
+    themeSync.setEnabled(true);
+    await frameColoursSync.settled();
+    expect(hub.h.calls).toContain('get');
+    attachFrameColours(undefined, false);
+  });
+});

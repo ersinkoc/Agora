@@ -2,6 +2,7 @@
 // heard the safe-mode key and drawn the theme and the language; a browser with no session signed in on the entry's own screen first.
 import { initThemeSync } from './themes/sync';
 import { initAgentNamesSync } from './net/agentNamesSync';
+import { initFrameColoursSync } from './net/frameColoursSync';
 import { initProjectsSync } from './net/projectsSync';
 import { initPresetsSync } from './net/presetsSync';
 import { initAccountsSync } from './net/accountsSync';
@@ -16,6 +17,7 @@ export { App } from './App';
 export function startWindow(): void {
   initThemeSync();
   initAgentNamesSync();
+  initFrameColoursSync();
   initProjectsSync();
   initPresetsSync();
   initAccountsSync();

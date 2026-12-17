@@ -1,0 +1,1 @@
+- The frame colour you choose for a machine or a project now follows you to your other devices. It shows there the next time that window comes back into view, and it is part of "Keep my themes the same on my devices": turn that off and colours stay in this window (ADR-0113).

@@ -2,6 +2,7 @@
 // free over the projects a window knows, chosen per device. A project's id is the same on every machine (its Git remote and root
 // commit, or its portable id), so every checkout and worktree of one project share the colour.
 import { useMemo } from 'react';
+import { stampFrameColour } from './frameColourAt';
 import { assignColours, choiceStore, parseChoices, type MachineColour } from './machineColour';
 
 /** The colours chosen on this device: `{ v: 1, projects: { <project id>: <colour> } }`. */
@@ -50,8 +51,14 @@ export function useProjectColourOf(agents: readonly { projectId?: string }[]): (
 
 /** Chooses a project's colour on this device (every choice is kept, like a machine's). */
 export function chooseProjectColour(projectId: string, colour: MachineColour): void {
+  stampFrameColour('projects', projectId);
   store.set({ v: 1, projects: { ...store.get().projects, [projectId]: colour } });
 }
+
+/** The project colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */
+export const projectColourChoices = (): Readonly<Record<string, MachineColour>> => store.get().projects;
+export const setProjectColourChoices = (projects: Record<string, MachineColour>): void => store.set({ v: 1, projects });
+export const subscribeProjectColours = store.subscribe;
 
 /** The project colours chosen on this device, kept current. */
 export function useProjectColours(): ProjectColours {

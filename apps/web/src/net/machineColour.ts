@@ -1,3 +1,4 @@
+import { stampFrameColour } from './frameColourAt';
 import { useSyncExternalStore } from 'react';
 
 // ADR-0113 amendment (2026-11-30): a frame colour per machine, so a person does not type into the wrong machine. The colours are the
@@ -129,6 +130,7 @@ export function choiceStore<T>(key: string, parse: (text: string | null | undefi
       for (const l of listeners) l();
     },
     use: (): T => useSyncExternalStore(subscribe, () => value, () => value),
+    subscribe,
   };
 }
 
@@ -137,8 +139,14 @@ const chosen = (): MachineColours => machineStore.get();
 
 /** Chooses a machine's colour on this device (every choice is kept; see choiceStore). */
 export function chooseMachineColour(machineId: string, colour: MachineColour): void {
+  stampFrameColour('machines', machineId);
   machineStore.set({ v: 1, machines: { ...machineStore.get().machines, [machineId]: colour } });
 }
+
+/** The machine colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */
+export const machineColourChoices = (): Readonly<Record<string, MachineColour>> => machineStore.get().machines;
+export const setMachineColourChoices = (machines: Record<string, MachineColour>): void => machineStore.set({ v: 1, machines });
+export const subscribeMachineColours = machineStore.subscribe;
 
 /** The colours chosen on this device, kept current. */
 export function useMachineColours(): MachineColours {
