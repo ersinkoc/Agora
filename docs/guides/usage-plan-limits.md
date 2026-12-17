@@ -20,7 +20,7 @@ three of your machines, you used to see three identical cards. Now they fold int
 - one line says why (**These machines report the same plan limits, so they are shown as one account.**);
 - **Usage by machine** opens each machine's own reading underneath.
 
-**What "agree" means.** Agora does not look at who you are signed in as. It never reads an email address, a token or a login file
+**What "agree" means.** Agora does not look at who you are signed in as. It does not use an email address, a token or a login file
 for this fold. It compares the readings the machines already report, and only readings that can tell accounts apart count: a
 reading that is fresh (taken in the last six hours) and shows something used. A plan with nothing used yet reports a window that
 rolls forward with every reading, so it proves nothing and is never folded. For a window both machines report, the reset times must
