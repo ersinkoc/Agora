@@ -535,6 +535,534 @@
      ]
     }
    ]
+  },
+  {
+   "name": "exactly six hours old, two minutes apart, five seconds and five points apart",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 45,
+     "resets_at_ms": 1800259205000,
+     "observed_at_ms": 1799978520000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799978400000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 43,
+     "resets_at_ms": 1800259203000,
+     "observed_at_ms": 1799978460000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b",
+      "c"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "one millisecond past six hours is too old even beside a valid reading",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799978400000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799978399999
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "one millisecond past two minutes gives no agreement",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999879999
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1800000000000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a reset gap of 5001 milliseconds rules out a fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259205001,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a six point gap rules out a fold",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 46,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "zero usage gives no evidence even with a fixed reset",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 0,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 1,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "one percent is enough evidence",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 1,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 1,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "six minutes on either side of a full window is still idle",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800604380000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800604380000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800605100000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "d",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800605100000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "one millisecond beyond the idle margin on either side is evidence",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800604379999,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800604379999,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800605100001,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "d",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800605100001,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    },
+    {
+     "tool": "codex",
+     "machines": [
+      "c",
+      "d"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a short window agrees and a percentage gap outside the overlap is neutral",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 60,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1800000000000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999879999
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a reset gap still vetoes another agreement outside the sample overlap",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1800000000000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259205001,
+     "observed_at_ms": 1799999879999
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a percentage conflict vetoes a shorter matching window",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 46,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a machine matching two incompatible sets joins the first one in machine order",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 50,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 45,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "c"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a third machine matching only the first member cannot join the pair",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 45,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "c",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 50,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": [
+    {
+     "tool": "codex",
+     "machines": [
+      "a",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "an unrecognized window has no known duration and cannot identify a pair",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "unknown",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "unknown",
+     "used_percent": 40,
+     "resets_at_ms": 1800259200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
+  },
+  {
+   "name": "a shared reset instant does not join different window lengths",
+   "now": 1800000000000,
+   "readings": [
+    {
+     "machine": "a",
+     "tool": "codex",
+     "window": "five_hour",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    },
+    {
+     "machine": "b",
+     "tool": "codex",
+     "window": "seven_day",
+     "used_percent": 40,
+     "resets_at_ms": 1800007200000,
+     "observed_at_ms": 1799999940000
+    }
+   ],
+   "folds": []
   }
  ]
 }

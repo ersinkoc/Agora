@@ -139,3 +139,46 @@ describe('folds by twin readings (ADR-0156 Amendment A)', () => {
     expect(foldsOf(view([{ ...week('a', 40, 0), observedAtMs: NOW - 5 * 60 * MIN }, { ...week('b', 40, 1000), observedAtMs: NOW - 5 * 60 * MIN }]), [], [], NOW)).toHaveLength(1);
   });
 });
+
+describe('owner decisions and machines joining by readings', () => {
+  it('resolves equal-time overlapping confirmations by key in either input order', () => {
+    const v = view([week('c', 90, 0), week('b', 60, 0), week('a', 30, 0)]);
+    const ab = one('codex', 'a', 'b');
+    const bc = one('codex', 'b', 'c');
+    for (const words of [[ab, bc], [bc, ab]]) {
+      expect(foldsOf(v, [], words, NOW)).toEqual([
+        { tool: 'codex', machines: ['a', 'b'], confirmed: ['a', 'b'], source: 'owner', differs: true },
+      ]);
+    }
+  });
+
+  it('keeps apart on a tie in both orders, but lets a newer confirmation win for this tool only', () => {
+    const yes = one('codex', 'a', 'b');
+    const no = apart('codex', 'a', 'b');
+    for (const words of [[yes, no], [no, yes]]) {
+      expect(pairWord(words, 'codex', 'a', 'b')).toBe('apart');
+      expect(pairWord(words, 'other', 'a', 'b')).toBeUndefined();
+      expect(pairWord([...words, at(yes, NOW + 1)], 'codex', 'a', 'b')).toBe('one');
+    }
+  });
+
+  it('checks a joiner against every confirmed member and every earlier joiner', () => {
+    const words = [one('codex', 'c', 'd')];
+    const v = view([week('d', 45, 0), week('b', 50, 0), week('c', 45, 0), week('a', 40, 0)]);
+    // a and b each agree with c and d, but not with each other. Only a joins.
+    expect(foldsOf(v, [], words, NOW)).toEqual([
+      { tool: 'codex', machines: ['a', 'c', 'd'], confirmed: ['c', 'd'], source: 'owner', differs: false },
+    ]);
+    // An apart decision with just d is enough to exclude a, leaving room for b.
+    expect(foldsOf(v, [], [...words, apart('codex', 'a', 'd')], NOW)).toEqual([
+      { tool: 'codex', machines: ['b', 'c', 'd'], confirmed: ['c', 'd'], source: 'owner', differs: false },
+    ]);
+  });
+
+  it('reports a conflict between the last two confirmed machines even if the first agrees with both', () => {
+    const v = view([week('a', 45, 0), week('b', 40, 0), week('c', 50, 0)]);
+    expect(foldsOf(v, [], [one('codex', 'a', 'b', 'c')], NOW)).toEqual([
+      { tool: 'codex', machines: ['a', 'b', 'c'], confirmed: ['a', 'b', 'c'], source: 'owner', differs: true },
+    ]);
+  });
+});
