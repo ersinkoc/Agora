@@ -179,4 +179,76 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn a_custom_window_frees_a_slot_at_the_exact_boundary() {
+        let rule = RestartRule {
+            wait_ms: 7,
+            refusal_ms: 5,
+            max_restarts: 1,
+            window_ms: 100,
+        };
+        let mut r = Restarts::default();
+        let restart = Next::Restart {
+            wait_ms: 7,
+            count: 1,
+        };
+        assert_eq!(r.after(&rule, Ending::Failed, 4, 99), Next::Refused);
+        assert_eq!(r.after(&rule, Ending::Failed, 5, 100), restart);
+        assert_eq!(r.recent(&rule, 199), 1);
+        assert_eq!(r.after(&rule, Ending::Failed, 80, 199), Next::GiveUp);
+        // Giving up must not move the original restart time forward.
+        assert_eq!(r.recent(&rule, 200), 0);
+        assert_eq!(r.after(&rule, Ending::Failed, 80, 200), restart);
+    }
+
+    #[test]
+    fn a_full_budget_does_not_change_clean_or_early_exits_or_erase_history() {
+        let rule = RestartRule {
+            max_restarts: 1,
+            ..RestartRule::default()
+        };
+        let mut r = Restarts::default();
+        r.after(&rule, Ending::Failed, MIN, MIN);
+        assert_eq!(r.after(&rule, Ending::Clean, 0, 2 * MIN), Next::Stop);
+        assert_eq!(r.recent(&rule, 2 * MIN), 1);
+        assert_eq!(r.after(&rule, Ending::Failed, 1, 3 * MIN), Next::Refused);
+        assert_eq!(r.recent(&rule, 3 * MIN), 1);
+    }
+
+    #[test]
+    fn lowering_the_budget_below_the_recent_count_blocks_another_restart() {
+        let mut rule = RestartRule::default();
+        let mut r = Restarts::default();
+        r.after(&rule, Ending::Failed, MIN, MIN);
+        r.after(&rule, Ending::Failed, MIN, 2 * MIN);
+        rule.max_restarts = 1;
+        assert_eq!(r.after(&rule, Ending::Failed, MIN, 3 * MIN), Next::GiveUp);
+        assert_eq!(r.recent(&rule, 3 * MIN), 2);
+    }
+
+    #[test]
+    fn a_zero_budget_never_records_a_restart() {
+        let rule = RestartRule {
+            max_restarts: 0,
+            ..RestartRule::default()
+        };
+        let mut r = Restarts::default();
+        assert_eq!(r.after(&rule, Ending::Failed, MIN, MIN), Next::GiveUp);
+        assert_eq!(r.recent(&rule, MIN), 0);
+    }
+
+    #[test]
+    fn clock_rollback_and_large_timestamps_do_not_expire_a_recent_restart() {
+        let rule = RestartRule {
+            max_restarts: 1,
+            ..RestartRule::default()
+        };
+        for (start, now) in [(2 * MIN, MIN), (u64::MAX - MIN, u64::MAX)] {
+            let mut r = Restarts::default();
+            r.after(&rule, Ending::Failed, MIN, start);
+            assert_eq!(r.recent(&rule, now), 1);
+            assert_eq!(r.after(&rule, Ending::Failed, MIN, now), Next::GiveUp);
+        }
+    }
 }
