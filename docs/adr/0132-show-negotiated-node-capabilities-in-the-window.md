@@ -74,3 +74,9 @@ A machine whose current link is known to take tasks is offered again even if an 
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.
 
 - The list of published words above stops at 2026-12-02. `PUBLISHED_CAPABILITIES` (`crates/agora-hub/src/projection.rs`) now has 30 entries of the compile-time cap of 32 (`const _: () = assert!(... <= 32)`): two slots are left. Listed for the lead.
+- 2026-12-17 (t-6584 step 8, the maintainer's word): the list was full at 32, and the cap is raised to 48 with its 33rd word,
+  `node.holder.confined.v1` (ADR-0160 Amendment A decision 7), as t-4606 raised it from 16. No message changes shape (the list is a
+  `repeated string` and nothing reads the number). The window keeps the first 48. **A window from before (0.3.82 and older)** keeps the
+  first 32 of the sorted list and its fixed keep-list: on a machine that offers all 33 published words it loses the last in sort order,
+  `workspaces.v1`, so it no longer offers that machine's workspace clean-up until it updates (agent-246's read; in the question to the
+  maintainer).

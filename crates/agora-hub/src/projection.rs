@@ -166,9 +166,10 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // its board for a window.
     agora_protocol::handshake::TASK_READ_LOCAL_V1,
 ];
-// ADR-0132: a node's published list is kept to 32 words (protocol.md). Raised from 16 with its 17th word (t-4606): nothing reads the
-// number, the list is a `repeated string`, and dropping a word would hide a feature an older window still offers by it.
-const _: () = assert!(PUBLISHED_CAPABILITIES.len() <= 32);
+// ADR-0132: a node's published list is kept to 48 words (protocol.md). Raised from 16 with its 17th word (t-4606), and from 32 with its
+// 33rd (t-6584 step 8, the maintainer's word): nothing reads the number, the list is a `repeated string`, and dropping a word would
+// hide a feature an older window still offers by it.
+const _: () = assert!(PUBLISHED_CAPABILITIES.len() <= 48);
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).
 pub const SIGN_INS_PER_NODE: usize = 16;

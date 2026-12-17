@@ -50,11 +50,11 @@ export { HIDDEN_RANGES, visible } from './hidden';
 type Ev = agora.v1.Event.$Properties;
 type Num = number | bigint | { toString(): string } | null | undefined;
 
-// Keep these negotiated opt-ins even on a machine that advertises many features. The hub publishes at most 32 words (protocol.md,
-// ADR-0132), sorted, so the window keeps as many: with 16 a machine offering every published word lost `task.dispatch`, `prompt.startup`
-// and `workspaces.v1` to the cut (t-5518, publishedCapabilities.test.ts).
+// Keep these negotiated opt-ins even on a machine that advertises many features. The hub publishes at most 48 words (protocol.md,
+// ADR-0132; 32 before t-6584 step 8), sorted, so the window keeps as many: with 16 a machine offering every published word lost
+// `task.dispatch`, `prompt.startup` and `workspaces.v1` to the cut (t-5518, publishedCapabilities.test.ts).
 function nodeCapabilities(names: readonly string[]): string[] {
-  const first = names.slice(0, 32);
+  const first = names.slice(0, 48);
   // ADR-0171 (t-5890): whether the machine makes folders and clones from the Start an agent dialog is kept wherever it stands, and
   // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), ADR-0166 (t-5518): whether it
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the

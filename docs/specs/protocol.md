@@ -322,7 +322,9 @@ hub or node offers yet.
 
 Published capabilities (ADR-0132): right after a link's `NodeLink { up }` the hub records `NodeCapabilitiesChanged { node_id, generation,
 capabilities }` (event arm 97, producer `hub` only; a node that sends one is refused, field `node_capabilities_changed`): the
-capabilities that link negotiated, of the hub's published list (agora-hub `PUBLISHED_CAPABILITIES`), sorted, at most 32; a window
+capabilities that link negotiated, of the hub's published list (agora-hub `PUBLISHED_CAPABILITIES`), sorted, at most 48 (32 until
+t-6584 step 8; a window from before keeps the first 32 and the words it keeps wherever they stand, so on a machine offering all 33 it
+loses `workspaces.v1`, the last in sort order); a window
 keeps all of them. Each word a window checks on a machine is on that list, or one it reads only from the hub's Welcome
 (`apps/web/src/net/publishedCapabilities.test.ts` reads both sides). A reader keeps it only
 while that generation is the node's current link and the node is online; a newer `NodeLink { up }` or the current link's end makes it
@@ -4718,7 +4720,7 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
 
 `CommandRequest.remote_access` (230, `RemoteAccess`) and its answer `CommandOk.remote_access` (110, `RemoteAccessResult`), capability
 `remote.access.v1`. The capability is named in
-`agora_protocol::handshake::NAMED` and agreed on by the hub (`HUB_CAPABILITIES`) but not in the hub's published list (that list is full, 32 of 32): it is negotiated on a node's link and
+`agora_protocol::handshake::NAMED` and agreed on by the hub (`HUB_CAPABILITIES`) but not in the hub's published list (the list was full, 32 of 32, when it was added): it is negotiated on a node's link and
 the hub reads it for its own machine's node, never a window; the window asks `GET /api/reach` (`fromWindow`) whether the button is there.
 
 - **Who and where.** Only an unscoped owner's request, and only to the node on the machine the hub runs on; any other node (and a hub with no machine of its own, or a request naming none) is refused
