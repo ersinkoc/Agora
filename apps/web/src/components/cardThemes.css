@@ -41,7 +41,7 @@
 }
 @media (max-width: 42rem) {
   .kit-dialog.card-editor { padding: var(--space-3); }
-  .card-studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 9rem) minmax(0, 1fr); gap: var(--space-2); }
+  .card-studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, min(12rem, 26dvh)) minmax(0, 1fr); gap: var(--space-2); }
   .card-gallery { display: flex; gap: var(--space-2); }
   .card-gallery > button { flex: 0 0 min(82%, 18rem); align-content: center; }
 }
@@ -160,4 +160,18 @@
 .card-preview-area { min-width: 0; background: var(--surface-raised); }
 @media (min-height: 42rem) and (min-width: 42rem) {
   .card-preview-area[data-live] { position: sticky; top: 0; z-index: 1; padding-block: var(--space-1); }
+}
+.kit-dialog.card-editor { overflow-x: clip; }
+.card-editor > *, .card-studio > *, .card-gallery > button { min-width: 0; }
+.card-studio { overflow: hidden; }
+.card-gallery { position: relative; max-width: 100%; overscroll-behavior-inline: contain; }
+.card-gallery > button[aria-pressed=true], .card-fields > button[aria-pressed=true] {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+@media (forced-colors: active) {
+  .card-gallery > button[aria-pressed=true], .card-fields > button[aria-pressed=true] {
+    outline: 3px double Highlight;
+    outline-offset: -5px;
+  }
 }

@@ -53,8 +53,12 @@ const options = { frame: frames, fill: fills, logo: logos, rail: rails };
 type Draft = { name: string; layout: Layout };
 function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { width: number; close: () => void }) {
   const prefs = useCards();
+  const [base] = useState(prefs);
+  const [removed, setRemoved] = useState(new Set<string>());
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
   const [id, setId] = useState(prefs.selected);
-  const [custom, setCustom] = useState(prefs.custom);
+  const custom = base.custom.filter(c => !removed.has(c.id));
   const [edits, setEdits] = useState(new Map<string, Draft>());
   const [slot, setSlot] = useState<{ row: number; col: number }>();
   const lastSlot = useRef<HTMLButtonElement>(null);
@@ -78,22 +82,26 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     remaining.delete(id);
     setEdits(remaining);
   }
-  function apply(copy: boolean) {
-    const next: Preferences = { selected: id, custom };
+  async function apply(copy: boolean) {
+    if (saving) return;
+    const next: Preferences = { selected: id, custom: [] };
     const pending = new Map(edits);
     if (copy && draft) pending.set(id, { name, layout: draft });
-    const stamp = Date.now();
+    const stamp = crypto.getRandomValues(new Uint32Array(3)).join('-');
     let serial = 0;
     for (const [key, change] of pending) {
       const existing = custom.some(c => c.id === key);
       const selected = existing && !(key === id && copy) ? key : `user-${stamp}-${serial++}`;
-      const label = change.name.trim() || t('cards-mine', { count: next.custom.length + 1 });
-      const entry = { id: selected, name: copy && key === id ? t('cards-copy-name', { name: label }) : label, layout: change.layout };
+      const label = change.name.trim() || t('cards-mine', { count: custom.length + next.custom.length + 1 });
+      const entry = { id: selected, name: copy && key === id ? t('cards-copy-name', { name: label.slice(0, 48) }) : label, layout: change.layout };
       if (key === id) next.selected = selected;
-      next.custom = [entry, ...next.custom.filter(c => c.id !== selected)];
+      next.custom.push(entry);
     }
-    saveCards(next);
-    close();
+    setSaving(true);
+    const failure = await saveCards(base, next, removed);
+    setSaving(false);
+    if (failure) setError(failure);
+    else close();
   }
   function update(layout: Layout, nextName = name) {
     setEdits(new Map(edits).set(id, { name: nextName, layout }));
@@ -174,11 +182,12 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {user && <Button variant="danger-ghost" className="me-auto" onClick={() => { reset(); setCustom(custom.filter(c => c.id !== id)); setId('classic'); }}>{t('cards-remove')}</Button>}
+        {error && <p role="alert" className="m-0 w-full text-danger">{t(error)}</p>}
+        {user && <Button variant="danger-ghost" className="me-auto" onClick={() => { reset(); setRemoved(new Set(removed).add(id)); setId('classic'); }}>{t('cards-remove')}</Button>}
         {edit && <Button variant="ghost" onClick={reset}>{t('cards-reset')}</Button>}
         <Dialog.Close asChild><Button>{t('team-cancel')}</Button></Dialog.Close>
-        {user && edits.size <= (edit ? 1 : 0) && <Button onClick={() => apply(true)}>{t('cards-copy')}</Button>}
-        <Button variant="primary" onClick={() => apply(false)}>{edits.size > (edit ? 1 : 0) ? t('cards-save-all', { count: edits.size }) : t(edit ? 'cards-save' : 'cards-apply')}</Button>
+        {user && edits.size <= (edit ? 1 : 0) && <Button disabled={saving} onClick={() => void apply(true)}>{t('cards-copy')}</Button>}
+        <Button variant="primary" disabled={saving} onClick={() => void apply(false)}>{edits.size > (edit ? 1 : 0) ? t('cards-save-all', { count: edits.size }) : t(edit ? 'cards-save' : 'cards-apply')}</Button>
       </div>
     </Dialog.Content>
   </Dialog.Portal>;

@@ -6199,3 +6199,6 @@ cards-search = Search fields and values
 cards-available = Only fields with data
 cards-clear = Clear field
 cards-no-match = No fields match.
+cards-conflict = Another window changed this design. Reopen the editor to see the latest version or save your edits as a copy.
+cards-limit = You can keep up to 100 custom designs. Remove one before adding another.
+cards-save-failed = This browser could not save your designs. Check site storage and try again.

@@ -163,7 +163,10 @@ moves or swaps it. The name stays on the card. Empty facts
 collapse, and a request can add a line so that even a compact card shows what needs attention. State and permission
 marks stay visible. Switching designs keeps drafts while the editor is open. Reset edits restores just the selected design.
 Saving keeps all edits and applies the selected design. Only the layouts and their names are saved in this browser.
-Cancel discards pending edits and removals.
+Cancel discards pending edits and removals. Each save merges only edited and explicitly removed designs with the
+latest browser data. When another window has changed the same design, saving stops with a warning. A failed
+write leaves the editor open. The gallery holds up to 100 custom designs and skips malformed entries on load.
+On a phone only the gallery scrolls sideways. The title and actions stay in view.
 
 The agent's ⋯ menu offers team roles on the same eligible boards as the leader action. Each change needs confirmation.
 Remove leadership first to give that agent a different role. A role grants no permissions.

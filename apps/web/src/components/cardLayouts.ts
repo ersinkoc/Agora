@@ -58,28 +58,77 @@ function valid(layout: Layout) {
     layout.lines.every(line => Array.isArray(line) && line.length <= 3 && line.every(field => fields.includes(field))) &&
     layout.lines.flat().includes('name') && new Set(layout.lines.flat()).size === layout.lines.flat().length;
 }
+const limit = 100;
 export function readCards(raw: string | null): Preferences {
+  const custom: Preferences['custom'] = [];
+  const seen = new Set<string>();
   try {
-    const { selected, custom } = JSON.parse(raw ?? '{}') as Preferences;
-    if (Array.isArray(custom) && custom.every(c => c.id.startsWith('user-') && typeof c.name === 'string' && valid(c.layout))) {
-      return { selected: Object.hasOwn(presets, selected) || custom.some(c => c.id === selected) ? selected : 'classic', custom };
+    const data = JSON.parse(raw ?? '{}') as Preferences;
+    if (Array.isArray(data.custom)) {
+      for (const entry of data.custom) {
+        if (!entry || typeof entry.id !== 'string' || !/^user-[a-zA-Z0-9_-]{1,64}$/.test(entry.id) || seen.has(entry.id) ||
+            typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 128 || !valid(entry.layout)) continue;
+        seen.add(entry.id);
+        custom.push(entry);
+        if (custom.length === limit) break;
+      }
     }
-  } catch { /* Corrupt or unavailable storage. */ }
-  return { selected: 'classic', custom: [] };
+    const selected = data.selected;
+    if (typeof selected === 'string' && (Object.hasOwn(presets, selected) || seen.has(selected))) return { selected, custom };
+  } catch { /* Missing or malformed document. */ }
+  return { selected: 'classic', custom };
 }
+
 let current: Preferences | undefined;
+const listeners = new Set<() => void>();
 function load() {
   if (!current) {
     try { current = readCards(localStorage.getItem(key)); } catch { current = readCards(null); }
   }
   return current;
 }
-const listeners = new Set<() => void>();
-function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
-export function saveCards(next: Preferences) {
-  current = next;
-  try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Keep for this visit. */ }
+function changed(event: StorageEvent) {
+  if (event.key !== key && event.key !== null) return;
+  current = undefined;
   listeners.forEach(fn => fn());
+}
+function subscribe(fn: () => void) {
+  if (!listeners.size) window.addEventListener('storage', changed);
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+    if (!listeners.size) {
+      window.removeEventListener('storage', changed);
+      current = undefined;
+    }
+  };
+}
+
+// Only touch the designs edited or explicitly removed in this dialog. A stale edit of the same
+// design must not overwrite a newer version or undo a deletion in another window.
+export async function saveCards(base: Preferences, changes: Preferences, removed: ReadonlySet<string>) {
+  const commit = () => {
+    const latest = readCards(localStorage.getItem(key));
+    const touched = new Set([...removed, ...changes.custom.map(c => c.id)]);
+    for (const id of touched) {
+      const was = base.custom.find(c => c.id === id);
+      const now = latest.custom.find(c => c.id === id);
+      if (removed.has(id) && !now) continue;
+      if (JSON.stringify(was) !== JSON.stringify(now)) return 'cards-conflict';
+    }
+    const custom = [...changes.custom, ...latest.custom.filter(c => !touched.has(c.id))];
+    if (custom.length > limit) return 'cards-limit';
+    const selected = changes.selected;
+    if (selected !== 'classic' && !Object.hasOwn(presets, selected) && !custom.some(c => c.id === selected)) return 'cards-conflict';
+    const next = { selected, custom };
+    localStorage.setItem(key, JSON.stringify(next));
+    current = next;
+    listeners.forEach(fn => fn());
+    return undefined;
+  };
+  try {
+    return navigator.locks ? await navigator.locks.request(key, commit) : commit();
+  } catch { return 'cards-save-failed'; }
 }
 export function useCards() { return useSyncExternalStore(subscribe, load, load); }
 export function layoutOf(prefs: Preferences) {

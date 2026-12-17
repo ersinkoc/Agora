@@ -5855,3 +5855,6 @@ cards-search = Alan ve değer ara
 cards-available = Yalnızca verisi olan alanlar
 cards-clear = Alanı temizle
 cards-no-match = Eşleşen alan yok.
+cards-conflict = Bu tasarım başka bir pencerede değişti. Güncel sürümü görmek için düzenleyiciyi yeniden açın veya değişikliklerinizi kopya olarak kaydedin.
+cards-limit = En fazla 100 özel tasarım saklayabilirsiniz. Yenisini eklemeden önce bir tasarım kaldırın.
+cards-save-failed = Tarayıcı tasarımları kaydedemedi. Site depolama ayarlarını kontrol edip tekrar deneyin.

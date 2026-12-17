@@ -2,17 +2,19 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
 import { CardFace } from './CardFace';
-import { fields, layoutOf, placeField, presets, readCards, type Layout } from './cardLayouts';
-import { heldTitle } from './CardSession';
+import { fields, layoutOf, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
+import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
 
 import { CloseAgentMenu } from './CloseAgent';
+import { agora } from '../gen/agora.js';
+import { teamKey } from '../net/team';
 import { TeamContext } from './ProjectTeam';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,6 +66,66 @@ describe('agent card designs', () => {
     expect(readCards(JSON.stringify({ selected: 'user-a', custom: [{ id: 'user-a', name: 'A', layout }] })).custom).toEqual([]);
   });
 
+  it('preserves valid designs alongside malformed and duplicate entries', () => {
+    const good = { id: 'user-ok', name: 'Good', layout: presets.minimal };
+    const custom = [null, { ...good, id: 'user-' }, { ...good, id: 'user-' + 'x'.repeat(65) },
+      { ...good, name: 'x'.repeat(129) }, good, { ...good, name: 'Duplicate' }];
+    expect(readCards(JSON.stringify({ custom, selected: good.id }))).toEqual({ custom: [good], selected: good.id });
+  });
+
+  it('merges stale tabs by id, guards conflicts and never commits a failed save', async () => {
+    const key = 'fleet.cardThemes.v1';
+    const before = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    const empty = readCards(null);
+    const first = { id: 'user-a', name: 'First', layout: presets.minimal! };
+    const second = { id: 'user-b', name: 'Second', layout: presets.git! };
+    const save = (entry: typeof first) => saveCards(empty, { custom: [entry], selected: entry.id }, new Set());
+    const read = () => readCards(localStorage.getItem(key));
+    try {
+      expect(await save(first)).toBeUndefined();
+      const stale = read();
+      expect(await save(second)).toBeUndefined();
+      expect(read().custom).toEqual([second, first]);
+      expect(await saveCards(stale, { selected: first.id, custom: [] }, new Set())).toBeUndefined();
+      expect(read().custom).toEqual([second, first]);
+      const changed = { ...first, name: 'Updated' };
+      await saveCards(stale, { selected: first.id, custom: [changed] }, new Set());
+      expect(await saveCards(stale, empty, new Set([first.id]))).toBe('cards-conflict');
+      expect(read().custom).toEqual([changed, second]);
+      await saveCards(read(), empty, new Set([first.id]));
+      expect(read().custom).toEqual([second]);
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+      expect(await save(first)).toBe('cards-save-failed');
+      expect(read().custom).toEqual([second]);
+    } finally {
+      vi.restoreAllMocks();
+      if (before === null) localStorage.removeItem(key); else localStorage.setItem(key, before);
+    }
+  });
+
+  it('keeps the newest session lookup when replies arrive in reverse order', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const pending: ((title: string) => void)[] = [];
+    const load = () => new Promise<ReturnType<typeof sessionsOf>>(resolve => {
+      pending.push(title => resolve(sessionsOf([{ sessionId: 's', openAgentId: 'agent-1', openState: 2, title }])));
+    });
+    function Test() {
+      const session = useCardSessions()({ ...agent, worktree: { path: '/src', branch: 'main' } },
+        { id: 'm', name: 'm', os: 'Linux', online: true, agentsRunning: 1, lastSeenMs: 1 });
+      return <button onClick={session?.action.run}>{session?.title}</button>;
+    }
+    try {
+      await act(async () => root.render(<CardSessionSource.Provider value={load}><Test /></CardSessionSource.Provider>));
+      const button = host.querySelector('button')!;
+      act(() => { button.click(); button.click(); });
+      await act(async () => pending[1]!('Latest'));
+      await act(async () => pending[0]!('Earlier'));
+      expect(button.textContent).toBe('Latest');
+    } finally { act(() => root.unmount()); }
+  });
+
   it('only uses a unique running conversation held by this agent', () => {
     const rows = sessionsOf(['agent-1', 'agent-2', 'agent-1'].map((openAgentId, i) => ({
       sessionId: String(i), title: 'Title ' + i, openState: 2, openAgentId,
@@ -86,12 +148,25 @@ describe('agent card designs', () => {
       await act(async () => button?.click());
     };
     try {
-      await act(async () => root.render(<TeamContext.Provider value={source}>
-        <LeaderMenu boards={[board]}><CloseAgentMenu agent={agent} where="row" /></LeaderMenu>
-      </TeamContext.Provider>));
-      await click('button[aria-haspopup="menu"]');
-      await click(`[data-label="${t('team-give-role')}"]`);
-      await click(`[data-label="${t('team-role-reviewer')}"]`);
+      const show = (version: string) => act(async () => {
+        const teams = new Map([[teamKey('p', 'm'), { projectId: 'p', writer: 'm', members: [], version }]]);
+        root.render(<TeamContext.Provider value={{ ...source, teams }}>
+          <LeaderMenu boards={[board]}><CloseAgentMenu agent={agent} where="row" /></LeaderMenu>
+        </TeamContext.Provider>);
+      });
+      const choose = async () => {
+        await click('button[aria-haspopup="menu"]');
+        await click(`[data-label="${t('team-give-role')}"]`);
+        await click(`[data-label="${t('team-role-reviewer')}"]`);
+      };
+      await show('1');
+      await choose();
+      await click('[role=dialog] [data-variant=secondary]');
+      expect(document.querySelector('[role=dialog]')).toBeNull();
+      await choose();
+      await show('2');
+      expect(document.querySelector('[role=dialog]')).toBeNull();
+      await choose();
       expect(sends).toBe(0);
       expect(document.querySelector('[role=dialog]')?.textContent).toContain(agent.name);
       await click('[role=dialog] [data-variant=primary]');
@@ -105,7 +180,7 @@ describe('agent card designs', () => {
     const choice = leaderChoices(source, [board]).get(agent.id);
     const request = choice?.request('reviewer');
     expect(request?.body.teamRoleSet?.expectedRunId).toEqual(agent.runId);
-    expect(request?.body.teamRoleSet?.role).not.toEqual(choice?.request().body.teamRoleSet?.role);
+    expect(request?.body.teamRoleSet?.role).toBe(agora.v1.TeamRole.TEAM_ROLE_REVIEWER);
     expect(leaderChoices(source, [board, { ...board, writer: undefined, shared: true }]).get(agent.id)).toBeUndefined();
   });
 });
