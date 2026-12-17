@@ -1,1 +1,0 @@
-- Long project names wrap on the board, and long folder paths no longer push the Forget button out of view in Start and Add project.

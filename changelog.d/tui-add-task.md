@@ -1,1 +1,0 @@
-- The terminal client no longer offers "N add task" on a project that only one machine runs, where adding the task could only fail.

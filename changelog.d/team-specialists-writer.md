@@ -1,1 +1,0 @@
-- Opening Team in a new project no longer shows a role update error before the first role is assigned.

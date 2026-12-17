@@ -1,1 +1,0 @@
-- Closing the Start window with Escape returns keyboard focus to the control that opened it (ADR-0024).

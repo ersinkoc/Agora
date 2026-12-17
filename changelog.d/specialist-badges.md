@@ -1,1 +1,0 @@
-- Specialist badges have descriptive names for screen readers and larger buttons on touch screens.

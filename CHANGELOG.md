@@ -6,6 +6,22 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.82
+
+- Your Agora's store is still at version 29, as in 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Live Office is easier to see in Evening and Night, including when Local time selects them. Screens cast a cool glow on desks, and lamps light the workspaces and paths.
+- On a phone, open Team from the project board and tap the project name to return to its tasks (ADR-0155).
+- A button that runs a slow action no longer stays busy for ever, and a late answer no longer lands on the wrong thing, when the connection drops and returns or the project, machine or item it acts on changes meanwhile (ADR-0024).
+- Long project names wrap on the board, and long folder paths no longer push the Forget button out of view in Start and Add project.
+- The terminal client no longer offers "N add task" on a project that only one machine runs, where adding the task could only fail.
+- On phones, long commands, theme colour labels and agent names wrap so you can read them in full.
+- On phones, both theme menus fit on screen and short buttons in Start, Settings and chat are easier to tap.
+- Opening Team in a new project no longer shows a role update error before the first role is assigned.
+- Agent counts are easier to read in the selected group in both light and dark themes (ADR-0102).
+- Closing the Start window with Escape returns keyboard focus to the control that opened it (ADR-0024).
+- The desktop connection button and error messages are easier to read in dark mode (ADR-0102).
+
 ## 0.3.81
 
 - Your Agora's store is still at version 29, as in 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
