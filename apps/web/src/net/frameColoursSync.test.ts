@@ -119,6 +119,44 @@ describe('the merge (pure)', () => {
     const m = mergeColours(entries({ 'm:a': ['teal', 9_999] }), { items: entries({ 'm:a': ['sky', 100] }) }, 100);
     expect(plain(m)).toEqual({ 'm:a': ['sky', 100] });
   });
+
+  it('resolves removals in both directions, including a tie with a saved colour', () => {
+    const local = entries({ 'm:a': ['', 11], 'p:a': ['', 10], 'm:b': ['sky', 10], 'p:b': ['', 9] });
+    const remote = { items: entries({ 'm:a': ['teal', 10], 'p:a': ['teal', 10], 'm:b': ['', 10], 'p:b': ['violet', 10] }) };
+    const merged = mergeColours(local, remote);
+    expect(plain(merged)).toEqual({ 'm:a': ['', 11], 'p:a': ['teal', 10], 'm:b': ['', 10], 'p:b': ['violet', 10] });
+    expect(mergeColours(merged, remote)).toEqual(merged);
+  });
+
+  it('cuts both clocks before comparing, including unpaired entries, without rewriting either input', () => {
+    const local = entries({ 'm:a': ['teal', 500], 'm:b': ['', 101], 'p:c': ['mint', 99] });
+    const remote = { items: entries({ 'm:a': ['', 200], 'p:b': ['sky', 101], 'p:c': ['teal', 100] }) };
+    const left = plain(local);
+    const right = plain(remote.items);
+    expect(plain(mergeColours(local, remote, 100))).toEqual({
+      'm:a': ['', 100], 'm:b': ['', 100], 'p:b': ['sky', 100], 'p:c': ['teal', 100],
+    });
+    expect(plain(local)).toEqual(left);
+    expect(plain(remote.items)).toEqual(right);
+  });
+
+  it('trims after merging, with a separate 250-entry budget per kind and removal marks kept on tied clocks', () => {
+    const local = new Map<string, FrameEntry>();
+    const remote = { items: new Map<string, FrameEntry>() };
+    for (const prefix of ['m:', 'p:']) {
+      // Neither input alone is over budget. After clipping, code point order breaks every tie.
+      local.set(prefix + 'z', { colour: 'sky', at: 900 });
+      for (let i = 0; i < 249; i++) local.set(prefix + 'b' + i, { colour: 'teal', at: 100 });
+      remote.items.set(prefix + 'a', { colour: '', at: 101 });
+    }
+    const result = mergeColours(local, remote, 100);
+    expect(result.size).toBe(500);
+    for (const prefix of ['m:', 'p:']) {
+      expect(result.get(prefix + 'a')).toEqual({ colour: '', at: 100 });
+      expect(result.has(prefix + 'z')).toBe(false);
+      expect(result.get(prefix + 'b0')).toEqual({ colour: 'teal', at: 100 });
+    }
+  });
 });
 
 describe('this browser\'s choices as one list', () => {
