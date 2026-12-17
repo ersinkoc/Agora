@@ -373,6 +373,11 @@ jobs:
           node scripts/e2e-ui-font.mjs
           E2E_ENGINE=webkit node scripts/e2e-ui-font.mjs
         timeout-minutes: 10
+      - name: A plan's limit never covers its window's name, down to 195 CSS px, in Chromium and WebKit (t-10295)
+        run: |
+          node scripts/e2e-quota-narrow.mjs
+          E2E_ENGINE=webkit node scripts/e2e-quota-narrow.mjs
+        timeout-minutes: 10
       # t-6626: it went red unseen for two days (t-5849's empty context box) while no CI step ran it.
       - name: The Agents list fits its width, each agent once and line two one fact (t-4238)
         run: node scripts/e2e-agents-list-fit.mjs
