@@ -42,6 +42,8 @@ const open = async (ctx, hash) => {
   const page = await ctx.newPage();
   await page.goto(`${base}${hash}`);
   await page.waitForSelector('.phone__bottom', { timeout: 60000 });
+  // The shipped UI font (ADR-0024 Amendment B) loads with `swap`: measure only once it is in, not the system font's widths.
+  await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(600);
   return page;
 };

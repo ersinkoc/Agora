@@ -4,6 +4,7 @@
 | --- | --- | --- | --- |
 | Three.js | WebGL renderer and camera controls for the optional 3D Office | MIT, Copyright © 2010–2026 three.js authors | https://github.com/mrdoob/three.js |
 | Lucide | The window's line icons, vendored as element data (no package) in `apps/web/src/components/iconSet.ts` by `scripts/vendor-icons.mjs` (t-3703) | ISC, Copyright (c) 2026 Lucide Icons and Contributors; the icons Lucide took from Feather: MIT, Copyright (c) 2013-present Cole Bemis | https://github.com/lucide-icons/lucide |
+| Inter | The window's UI font: Inter Variable 4.1 (its weight axis, the optical size fixed at the text default), in two subsets, Latin with the locales' symbols and Latin Extended, made from the release by `scripts/vendor-font.sh` and vendored as woff2 files (no package) in `apps/web/src/design/fonts/` with the licence beside them (ADR-0024 Amendment B, t-10263) | SIL Open Font License 1.1, Copyright 2016 The Inter Project Authors | https://github.com/rsms/inter |
 | Tabler Icons | The window's second icon set `rounded` (outline icons), vendored as element data (no package) in `apps/web/src/components/iconSetRounded.ts` by `scripts/vendor-icons.mjs` (ADR-0113, t-6699) | MIT, Copyright (c) 2020-2026 Paweł Kuna | https://github.com/tabler/tabler-icons |
 | models.dev | Model metadata and per-token prices (ADR-0021); a trimmed snapshot is embedded in the hub (`crates/agora-hub/data/prices.json`) | MIT | https://github.com/sst/models.dev |
 | Catppuccin palette | Colour values of Catppuccin Mocha in the starter theme `apps/web/src/themes/starter/catppuccin-mocha.json` | MIT, Copyright (c) 2021 Catppuccin | https://github.com/catppuccin/palette |
@@ -70,5 +71,9 @@ The other palettes listed as project-original in [Starter themes](docs/ux/themes
 The icons Lucide derived from Feather (of those used here: check, chevron-down, chevron-right, arrow-up, arrow-right, clock, download,
 lock, maximize, minimize-2, monitor, moon, plus, search, server, smartphone, square, trash-2, upload, x and others in Lucide's list) are
 also under Feather's MIT licence, Copyright (c) 2013-present Cole Bemis, whose text is the MIT text above.
+
+**Inter** (`apps/web/src/design/fonts/*.woff2`) is a subset of the released font (no glyph changed; Inter's licence names no Reserved Font Name, so the subset keeps the
+name) under the SIL Open Font License 1.1, whose full text is `apps/web/src/design/fonts/OFL.txt` beside the files; the font is not
+sold by itself.
 
 **Tabler icons** (`apps/web/src/components/iconSetRounded.ts`) are copied as path data with this notice kept. Tabler Icons' MIT licence, Copyright (c) 2020-2026 Paweł Kuna: permission is hereby granted, free of charge, to any person obtaining a copy of the icons and associated files, to deal in them without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies, subject to the condition that this copyright notice and permission notice be included in all copies or substantial portions. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

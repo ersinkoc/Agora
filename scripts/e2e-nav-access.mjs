@@ -12,6 +12,8 @@ try {
     const phone = width < 700;
     const places = page.locator(phone ? '[data-phone-tab]' : '.shell-place');
     await places.first().waitFor();
+    // The shipped UI font (ADR-0024 Amendment B) loads with `swap`: measure only once it is in, not the system font's widths.
+    await page.evaluate(() => document.fonts.ready);
     for (const forcedColors of ['active', 'none']) {
       await page.emulateMedia({ forcedColors, contrast: 'more', reducedMotion: 'reduce' });
       // Wait for the media query and the phone's visualViewport resize handler.

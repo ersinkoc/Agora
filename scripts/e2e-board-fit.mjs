@@ -98,6 +98,8 @@ try {
         if ((await toggle.getAttribute('aria-pressed')) !== String(sidebar)) await toggle.click();
         await page.waitForFunction((want) => document.querySelector('[data-sidebar-switch]')?.getAttribute('aria-pressed') === String(want), sidebar);
         await page.waitForTimeout(800);
+        // The shipped UI font (ADR-0024 Amendment B) loads with `swap`: measure only once it is in, not the system font's widths.
+        await page.evaluate(() => document.fonts.ready);
         const m = await page.evaluate(MEASURE);
         const where = `${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`;
         console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
