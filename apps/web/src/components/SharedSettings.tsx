@@ -342,7 +342,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
             </div>
             <div className="set-form__row">
               <label htmlFor={field('env')} className="set-form__label">{t('shared-env')}</label>
-              <textarea id={field('env')} rows={2} value={draft.env} onChange={(e) => set({ env: e.target.value })} placeholder="NAME=value" spellCheck={false} />
+              <textarea id={field('env')} rows={2} value={draft.env} onChange={(e) => set({ env: e.target.value })} placeholder={t('shared-env-hint')} spellCheck={false} />
             </div>
           </> : <>
             <div className="set-form__row">
@@ -351,7 +351,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
             </div>
             <div className="set-form__row">
               <label htmlFor={field('headers')} className="set-form__label">{t('shared-headers')}</label>
-              <textarea id={field('headers')} rows={2} value={draft.headers} onChange={(e) => set({ headers: e.target.value })} placeholder="Name: value" spellCheck={false} />
+              <textarea id={field('headers')} rows={2} value={draft.headers} onChange={(e) => set({ headers: e.target.value })} placeholder={t('shared-headers-hint')} spellCheck={false} />
             </div>
           </>}
           <div className="set-form__row">

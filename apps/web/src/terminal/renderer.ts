@@ -1,5 +1,6 @@
 // The renderer behind an interface (ADR-0017): xterm.js today, swappable for a WebAssembly emulator once the
 // choice is measured against the budgets in ADR-0022. Nothing outside this folder imports xterm.
+import { subscribeLanguage, t } from '../i18n';
 import { isContextMenuKey } from '../keys/strokes';
 import { writeClipboardText } from '../net/clipboard';
 import { copyOrSay } from '../net/copyRefused';
@@ -448,6 +449,10 @@ export class XtermRenderer implements TerminalRenderer {
 
   mount(el: HTMLElement): void {
     this.term.open(el);
+    // xterm sets its input name only on open. Keep a live terminal named when another tab changes the language.
+    const nameInput = () => this.term.textarea?.setAttribute('aria-label', t('terminal-input-label'));
+    nameInput();
+    this.listeners.signal.addEventListener('abort', subscribeLanguage(nameInput), { once: true });
     this.useGpu(this.gpu);
     const signal = this.listeners.signal;
     const screen = this.term.element?.querySelector('.xterm-screen');

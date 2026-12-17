@@ -31,6 +31,7 @@ try {
   const heading = shell ? '.shell-crumb__place' : 'h1';
   const xterm = page.locator('.xterm').first();
   await xterm.waitFor();
+  assert.equal(await xterm.locator('.xterm-helper-textarea').getAttribute('aria-label'), 'Terminal input');
   await xterm.evaluate(el => { el.dataset.languageProbe = 'original-terminal'; });
   let reconnects = 0;
   page.on('websocket', () => { reconnects++; });
@@ -59,6 +60,7 @@ try {
   await other.close();
   assert.equal(await folderError.innerText(), turkishError);
   assert.equal(await xterm.getAttribute('data-language-probe'), 'original-terminal');
+  assert.equal(await xterm.locator('.xterm-helper-textarea').getAttribute('aria-label'), 'Terminal girişi');
   assert.equal(await page.locator('html').getAttribute('lang'), 'tr');
   assert.equal(await page.locator('html').getAttribute('dir'), 'ltr');
   assert.equal(reconnects, 0, 'Language choice must not reconnect a terminal or the hub');
@@ -114,10 +116,12 @@ try {
   await page.locator('header').getByRole('button', { name: /^Ana sayfa/ }).waitFor();
   const focusTerminal = page.locator('.xterm');
   await focusTerminal.waitFor();
+  assert.equal(await focusTerminal.locator('.xterm-helper-textarea').getAttribute('aria-label'), 'Terminal girişi');
   await focusTerminal.evaluate(el => { el.dataset.languageProbe = 'focused-terminal'; });
   await choose('en');
   await page.getByRole('button', { name: 'Back to Home', exact: true }).waitFor();
   assert.equal(await focusTerminal.getAttribute('data-language-probe'), 'focused-terminal');
+  assert.equal(await focusTerminal.locator('.xterm-helper-textarea').getAttribute('aria-label'), 'Terminal input');
   await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
   // Under the window shell the window comes back to the place it showed (Agents); Home is a place of its own. The full-size view may
   // still be on screen for a moment, without the shell's bar, so wait for the bar before going.
