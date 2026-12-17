@@ -546,9 +546,29 @@ fn update_keeps_the_detection_rule_list_only_under_the_node_policy() {
 
 #[test]
 fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
+    let Some((triple, ext)) = triple_and_ext() else {
+        return;
+    };
+    if Command::new("ssh-keygen").arg("-?").output().is_err() {
+        return;
+    }
     let latest = "9.9.9";
+    let dir = std::env::temp_dir().join(format!("agora-update-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = keygen(&dir, "release");
+    let pin = allowed(&dir, &key, "signers");
+    // A release whose signed list names this platform: `--check` asks for that list (under the key it holds) before it says so.
     let present = serve(
-        HashMap::from([(format!("/releases/tag/v{latest}"), b"release page".to_vec())]),
+        host_files(
+            &dir,
+            &key,
+            "",
+            latest,
+            triple,
+            &format!("agora-{triple}{ext}"),
+            b"program",
+        ),
         latest,
     );
     let missing = serve(HashMap::new(), latest);
@@ -556,6 +576,8 @@ fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
         let base = format!("http://127.0.0.1:{port}/releases/download");
         Command::new(AGORA)
             .args(["update", "--check", "--release-url", &base])
+            .arg("--release-key")
+            .arg(&pin)
             .env("AGORA_LANG", "en")
             .env("no_proxy", "127.0.0.1")
             .output()
@@ -576,6 +598,7 @@ fn update_check_follows_the_latest_redirect_and_reports_a_missing_release() {
         !out.status.success() && stderr.contains("Could not check for updates"),
         "{stderr}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// ADR-0019 Amendment A: a release from 0.3.50 on is checked against its signed manifest (signed by `ssh-keygen` itself, so the
@@ -710,13 +733,13 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
 
-    // The newest release is found through the `latest` redirect; --check changes nothing.
+    // The newest release is found through the `latest` redirect; --check changes nothing, and without a key of the owner's it asks
+    // under the program's own (the real release key), which did not sign this test release: not announced.
     let out = run(&["--check"], &home);
-    let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success() && text.contains("9.9.9"),
-        "{text} {}",
-        String::from_utf8_lossy(&out.stderr)
+        !out.status.success() && !String::from_utf8_lossy(&out.stdout).contains("is available"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 
@@ -765,6 +788,15 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
 
     let right = allowed(&dir, &release_key, "release-key");
     std::fs::copy(&right, home.join("release-key")).unwrap();
+    // The same --check under the key that signed it: announced, nothing changed.
+    let out = run(&["--check"], &home);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("9.9.9"),
+        "{text} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), original);
 
     // A release from 0.3.50 on with no manifest: refused, whatever its checksum and signature files say.
     let out = run(&["--version", "9.9.6"], &home);
@@ -1853,4 +1885,464 @@ fn update_on_the_hubs_machine_keeps_the_release_for_its_nodes() {
     assert!(!releases.join(current).exists());
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---- ADR-0019 Amendment (the release host is a list; the key is the trust): the Agora Wing move, t-10320 ----
+
+/// A server whose every path under `from` answers `301` to the same path under `to` (a repository that moved: its old address
+/// forwards), and which serves `files` otherwise, with `/releases/latest` of each prefix ending at the tag page of `latest`.
+fn serve_moved(files: HashMap<String, Vec<u8>>, latest: &str, from: &str, to: &str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (files, latest, from, to) = (
+        Arc::new(files),
+        latest.to_string(),
+        from.to_string(),
+        to.to_string(),
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { break };
+            let mut buf = [0u8; 2048];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let reply: Vec<u8> = if let Some(rest) = path.strip_prefix(&format!("{from}/")) {
+                format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {to}/{rest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+            } else if path == format!("{to}/releases/latest") {
+                format!("HTTP/1.1 302 Found\r\nLocation: {to}/releases/tag/v{latest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+            } else if let Some(body) = files.get(&path) {
+                let mut r = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                r.extend_from_slice(body);
+                r
+            } else {
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+            };
+            let _ = s.write_all(&reply);
+        }
+    });
+    port
+}
+
+/// The files of release `version` (the program, the signed manifest) under `prefix`, the program published as `file`, signed by `key`.
+fn host_files(
+    dir: &Path,
+    key: &Path,
+    prefix: &str,
+    version: &str,
+    triple: &str,
+    file: &str,
+    program: &[u8],
+) -> HashMap<String, Vec<u8>> {
+    let m = manifest(version, triple, file, program);
+    HashMap::from([
+        (
+            format!("{prefix}/releases/tag/v{version}"),
+            b"release page".to_vec(),
+        ),
+        (
+            format!("{prefix}/releases/download/v{version}/{file}"),
+            program.to_vec(),
+        ),
+        (
+            format!("{prefix}/releases/download/v{version}/agora-manifest.json.sig"),
+            sign_manifest(dir, &m, key),
+        ),
+        (
+            format!("{prefix}/releases/download/v{version}/agora-manifest.json"),
+            m,
+        ),
+    ])
+}
+
+/// What a scratch run of `agora update` needs: a signing key and its signers file, a program copy, a data folder, and the program the
+/// release carries.
+struct Scratch {
+    dir: PathBuf,
+    key: PathBuf,
+    signers: PathBuf,
+    program: PathBuf,
+    home: PathBuf,
+    triple: &'static str,
+    name: String,
+    new_program: Vec<u8>,
+}
+
+fn scratch(tag: &str) -> Option<Scratch> {
+    let (triple, ext) = triple_and_ext()?;
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-update-hosts-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = keygen(&dir, "release");
+    let signers = allowed(&dir, &key, "signers");
+    let program = dir.join("agora-under-test");
+    fresh_copy(&program);
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    Some(Scratch {
+        dir,
+        key,
+        signers,
+        program,
+        home,
+        triple,
+        name: format!("agora-{triple}{ext}"),
+        new_program: b"#!/bin/sh\ncase \"$1\" in --version) echo 'Agora 9.9.9';; *) echo updated-program;; esac\n".to_vec(),
+    })
+}
+
+impl Scratch {
+    /// `agora update` with the hosts named by the variable `AGORA_RELEASE_URL` (no flag), the pinned key this test signs with.
+    fn update(&self, hosts: &str, extra: &[&str]) -> std::process::Output {
+        output(
+            Command::new(&self.program)
+                .arg("update")
+                .args(["--release-key", &self.signers.to_string_lossy()])
+                .args(extra)
+                .env("AGORA_RELEASE_URL", hosts)
+                .env("AGORA_HOME", &self.home)
+                .env("AGORA_LANG", "en")
+                .env("no_proxy", "127.0.0.1"),
+        )
+    }
+    fn untouched(&self) -> bool {
+        std::fs::read(&self.program).unwrap() == std::fs::read(AGORA).unwrap()
+    }
+    fn updated(&self) -> bool {
+        std::fs::read(&self.program).unwrap() == self.new_program
+    }
+}
+
+/// T1: a repository that moved. An installed program only knows the old address; the old address forwards (301) to the new one, for
+/// `latest` and for every file, and the update goes through with the same checks.
+#[test]
+fn an_address_that_moved_and_forwards_still_updates() {
+    let Some(s) = scratch("moved") else { return };
+    let files = host_files(
+        &s.dir,
+        &s.key,
+        "/new",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let port = serve_moved(files, "9.9.9", "/old", "/new");
+    let out = s.update(
+        &format!("http://127.0.0.1:{port}/old/releases/download"),
+        &[],
+    );
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(s.updated());
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// T2: a release published only under new file names. The program asks for `agora-<target>` itself, so the update fails, says so, and
+/// leaves the program as it was (the reason the release keeps its file names).
+#[test]
+fn a_release_under_new_file_names_only_changes_nothing_for_an_installed_program() {
+    let Some(s) = scratch("names") else { return };
+    let files = host_files(
+        &s.dir,
+        &s.key,
+        "/new",
+        "9.9.9",
+        s.triple,
+        &format!("wing-{}", s.triple),
+        &s.new_program,
+    );
+    let port = serve_moved(files, "9.9.9", "/old", "/new");
+    let out = s.update(
+        &format!("http://127.0.0.1:{port}/old/releases/download"),
+        &[],
+    );
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(s.untouched());
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// A host list: the first host is down, the second serves; and a host that names an older release loses to the one that names the
+/// newest (never installed as an update).
+#[test]
+fn a_list_of_hosts_uses_the_first_that_answers_and_the_highest_release() {
+    let Some(s) = scratch("list") else { return };
+    // A port nothing listens on.
+    let dead = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let newer = host_files(
+        &s.dir,
+        &s.key,
+        "/b",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let b = serve_moved(newer, "9.9.9", "/none", "/b");
+    let older_program = b"#!/bin/sh\necho 'Agora 9.9.4'\n".to_vec();
+    let older = host_files(
+        &s.dir,
+        &s.key,
+        "/a",
+        "9.9.4",
+        s.triple,
+        &s.name,
+        &older_program,
+    );
+    let a = serve_moved(older, "9.9.4", "/none", "/a");
+    let list = format!(
+        "http://127.0.0.1:{dead}/releases/download http://127.0.0.1:{a}/a/releases/download http://127.0.0.1:{b}/b/releases/download"
+    );
+    let out = s.update(&list, &[]);
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(s.updated(), "the highest release, not the first host's");
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// A host that names the release but does not have its files hands over to the next; a host whose manifest is signed by another key (a
+/// squatter on an address) is passed by, never trusted and never in the way: the release another host serves is installed, and when no
+/// host serves one that checks out, nothing is installed.
+#[test]
+fn a_host_without_the_files_or_with_a_wrong_signature_hands_over_to_the_next() {
+    let Some(s) = scratch("handover") else { return };
+    let url = |p: u16, prefix: &str| format!("http://127.0.0.1:{p}{prefix}/releases/download");
+    // Host A names 9.9.9 but has no files; host B has them.
+    let a = serve_moved(
+        HashMap::from([("/a/releases/tag/v9.9.9".to_string(), b"page".to_vec())]),
+        "9.9.9",
+        "/none",
+        "/a",
+    );
+    let good = host_files(
+        &s.dir,
+        &s.key,
+        "/b",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let b = serve_moved(good, "9.9.9", "/none", "/b");
+    let out = s.update(&format!("{} {}", url(a, "/a"), url(b, "/b")), &[]);
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(s.updated());
+
+    // A names a HIGHER release (9.9.99) under a manifest another key signed: refused, left out, and B's 9.9.9 is installed (said once).
+    fresh_copy(&s.program);
+    let other = keygen(&s.dir, "other");
+    let forged = host_files(
+        &s.dir,
+        &other,
+        "/a",
+        "9.9.99",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let a = serve_moved(forged, "9.9.99", "/none", "/a");
+    let good = host_files(
+        &s.dir,
+        &s.key,
+        "/b",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let b = serve_moved(good, "9.9.9", "/none", "/b");
+    let out = s.update(&format!("{} {}", url(a, "/a"), url(b, "/b")), &[]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains("release 9.9.99: its signature did not check out.")
+            && said.contains("/a/releases/download, release 9.9.99"),
+        "the address that was passed by is named: {said}"
+    );
+    assert!(
+        said.contains("Release 9.9.99 could not be had whole")
+            && said.contains("release 9.9.9 is tried instead"),
+        "{said}"
+    );
+    assert!(s.updated());
+
+    // Every host forged: refused for what it is (a signature), the program as it was.
+    fresh_copy(&s.program);
+    let a = serve_moved(
+        host_files(
+            &s.dir,
+            &other,
+            "/a",
+            "9.9.9",
+            s.triple,
+            &s.name,
+            &s.new_program,
+        ),
+        "9.9.9",
+        "/none",
+        "/a",
+    );
+    let b = serve_moved(
+        host_files(
+            &s.dir,
+            &other,
+            "/b",
+            "9.9.9",
+            s.triple,
+            &s.name,
+            &s.new_program,
+        ),
+        "9.9.9",
+        "/none",
+        "/b",
+    );
+    let out = s.update(&format!("{} {}", url(a, "/a"), url(b, "/b")), &[]);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("signature"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(s.untouched());
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// The doctor line names the host and where it came from; a `release-url` file in the data folder is used when nothing else is set.
+#[test]
+fn doctor_says_which_release_host_is_used_and_why() {
+    let home =
+        std::env::temp_dir().join(format!("agora-update-hosts-doctor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let doctor = |env: Option<&str>| {
+        let mut c = Command::new(AGORA);
+        c.arg("doctor")
+            .env("AGORA_HOME", &home)
+            .env("AGORA_LANG", "en")
+            .env_remove("AGORA_RELEASE_URL");
+        if let Some(e) = env {
+            c.env("AGORA_RELEASE_URL", e);
+        }
+        String::from_utf8_lossy(&c.output().unwrap().stdout).to_string()
+    };
+    assert!(doctor(None).contains("agorawing/agora"), "{}", doctor(None));
+    assert!(doctor(Some("https://mirror.test/r/download"))
+        .contains("https://mirror.test/r/download (set by the AGORA_RELEASE_URL variable)"));
+    std::fs::write(home.join("release-url"), "https://file.test/r/download\n").unwrap();
+    assert!(doctor(None).contains("https://file.test/r/download (set in the release-url file"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_forged_claim_of_a_newer_release_leaves_a_program_that_is_up_to_date_up_to_date() {
+    let Some(s) = scratch("forgedclaim") else {
+        return;
+    };
+    let url = |p: u16, prefix: &str| format!("http://127.0.0.1:{p}{prefix}/releases/download");
+    let other = keygen(&s.dir, "other");
+    let current = env!("CARGO_PKG_VERSION");
+    // A names a higher release under a manifest another key signed; B names exactly this program's release (nothing to take).
+    let forged = host_files(
+        &s.dir,
+        &other,
+        "/a",
+        "9.9.99",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let a = serve_moved(forged, "9.9.99", "/none", "/a");
+    let b = serve_moved(
+        HashMap::from([(format!("/b/releases/tag/v{current}"), b"page".to_vec())]),
+        current,
+        "/none",
+        "/b",
+    );
+    let hosts = format!("{} {}", url(a, "/a"), url(b, "/b"));
+
+    // update: up to date, exit 0, the forged address named, the program as it was.
+    let out = s.update(&hosts, &[]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains("release 9.9.99: its signature did not check out.") && said.contains(current),
+        "{said}"
+    );
+    assert!(s.untouched());
+
+    // --check never announces the unverified claim as available.
+    let out = s.update(&hosts, &["--check"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        !said.to_lowercase().contains("is available"),
+        "a claim no signature backs is not announced: {said}"
+    );
+
+    // --check with a signed higher release on another host announces that one, and a forged-only list is not announced at all.
+    let good = host_files(
+        &s.dir,
+        &s.key,
+        "/c",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let c = serve_moved(good, "9.9.9", "/none", "/c");
+    let out = s.update(&format!("{} {}", url(a, "/a"), url(c, "/c")), &["--check"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("Agora 9.9.9 is available") && !said.contains("Agora 9.9.99 is available"),
+        "{said}"
+    );
+    let out = s.update(&url(a, "/a"), &["--check"]);
+    assert!(
+        !out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&s.dir);
 }

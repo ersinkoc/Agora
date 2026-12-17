@@ -172,6 +172,14 @@ link with "if it is older than" the release, as before.
 
 ## Update and restart
 
+**Where the releases come from.** `agora update`, a hub's own check for new versions and the install scripts look for releases at
+`github.com/agorawing/agora` first and then at `github.com/ersinkoc/Agora`: `agora update` and the hub's check take them from the one that
+names the newest version, the install scripts from the first whose release checks out under the release key. An address that serves what the key does not accept is passed by.
+To use another address (a mirror of your own), set `AGORA_RELEASE_URL` to it, or write it on one line in a file `release-url` in the data
+folder (`~/.agora`); several addresses on that line are tried in order. For one run, `agora update --release-url ADDRESS` does the same, and
+the install scripts take `--base-url ADDRESS` (Windows: `-BaseUrl`). The addresses end in `/releases/download` (the scripts also accept
+`/releases`). Whatever the address, nothing is installed that the release key does not sign. `agora doctor` shows which one is in use.
+
 Run `agora update` on the hub machine first, then on each connected machine. Update the desktop app
 separately using the installer or the script above. For the browser trust option and terminal link panels,
 use 0.3.77 or later on both sides.

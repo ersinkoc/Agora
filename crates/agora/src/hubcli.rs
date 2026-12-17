@@ -691,14 +691,11 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             );
             // ADR-0019 Amendment C, C1 (t-5509): the hub's own check of the release host (manifest and signature only), unless its
             // `hub-policy.toml` turns it off; the known releases it finds are offered to the owner's window.
-            let release_base = o
-                .release_url
-                .clone()
-                .unwrap_or_else(|| crate::update::RELEASE_BASE.to_string());
+            let release_hosts = crate::releasehost::Hosts::in_dir(o.release_url.as_deref(), &dir);
             tokio::spawn(crate::releasecheck::watch(
                 Arc::clone(&state.hub),
                 dir.clone(),
-                release_base.clone(),
+                release_hosts.clone(),
             ));
             // ADR-0019 Amendment C, C3 step 1 (t-5509): the owner's `ReleaseKeep` keeps a known release as `agora hub releases add`
             // would, under the same pin (`<hub dir>/release-key`, else the key this program carries); the answer has codes only.
@@ -707,8 +704,8 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 .hub
                 .keep_known_releases_with(Arc::new(move |version: &str| {
                     crate::releasecheck::keep_allowed(&keep_dir)?;
-                    crate::releasescmd::keep(
-                        &release_base,
+                    crate::releasescmd::keep_any(
+                        &release_hosts,
                         &keep_dir,
                         version,
                         &keep_dir.join("release-key"),
@@ -3068,9 +3065,6 @@ pub fn hub_ssh(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
-/// Where release archives are published, unless `--release-url` or `<hub dir>/release-url` says otherwise.
-const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
-
 fn ssh_release_asset(
     bytes: &[u8],
     version: &str,
@@ -3242,16 +3236,19 @@ fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) 
         say.err(key!("cli-hub-ssh-unknown"), &[("name", name.into())]);
         return ExitCode::from(2);
     };
-    let read = |f: &str| {
-        std::fs::read_to_string(dir.join(f))
-            .ok()
-            .map(|t| t.trim().to_string())
+    // The remote machine takes one host: the one named by the owner, else the first of the default hosts whose signed manifest for this
+    // program's own release checks out under the owner's pin (a host that cannot serve it, or serves what does not check out, is passed by).
+    let hosts = crate::releasehost::Hosts::in_dir(o.release_url.as_deref(), dir);
+    let base = if hosts.bases.len() == 1 {
+        hosts.first().to_string()
+    } else {
+        crate::releasescmd::verified_base(
+            &hosts,
+            env!("CARGO_PKG_VERSION"),
+            &dir.join("release-key"),
+        )
+        .unwrap_or_else(|| hosts.first().to_string())
     };
-    let base = o
-        .release_url
-        .clone()
-        .or_else(|| read("release-url"))
-        .unwrap_or_else(|| RELEASE_BASE.to_string());
     let key_path = dir.join("release-key");
     let release_key = match std::fs::read_to_string(&key_path) {
         Ok(key) => Some(key.trim().to_string()),

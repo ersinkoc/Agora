@@ -48,10 +48,9 @@ ok() { echo "ok    $*"; }
 
 # The program's name and where it is published, as install.sh says them (the one place they are written).
 bin=$(sed -n "s/^BIN=//p" "$root/install.sh")
-repo=$(sed -n "s/^REPO=//p" "$root/install.sh")
-if [ -z "$bin" ] || [ -z "$repo" ]; then fail "install.sh names no BIN or REPO"; fi
+repos=$(sed -n "s/^REPOS=//p" "$root/install.sh" | tr -d "'")
+if [ -z "$bin" ] || [ -z "$repos" ]; then fail "install.sh names no BIN or REPOS"; fi
 key="$root/docs/security/release-key.pub"
-base="https://github.com/$repo/releases"
 
 command -v curl > /dev/null 2>&1 || fail "curl is needed"
 command -v ssh-keygen > /dev/null 2>&1 || fail "ssh-keygen is needed"
@@ -66,9 +65,18 @@ fetch() {
     curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 600 -o "$2" "$1"
 }
 
-# The newest release, apart from the installer: where `releases/latest` redirects.
-where=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 60 \
-    -o /dev/null -w '%{url_effective}' "$base/latest") || fail "could not reach $base/latest"
+# The newest release, apart from the installer: where `releases/latest` redirects, on the first repository that has one (the installer
+# tries them in the same order).
+where=""
+for repo in $repos; do
+    base="https://github.com/$repo/releases"
+    if where=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 60 \
+        -o /dev/null -w '%{url_effective}' "$base/latest" 2> /dev/null); then
+        break
+    fi
+    where=""
+done
+[ -n "$where" ] || fail "could not reach releases/latest of any of: $repos"
 tag=${where%/}
 tag=${tag##*/}
 version=${tag#v}

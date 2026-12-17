@@ -256,6 +256,59 @@ impl Feed for Host {
     }
 }
 
+/// How much an outcome is worth when several hosts were asked: what the check found, then what it already knew, then that there was
+/// nothing newer, and only then why it found nothing.
+/// The release an outcome names, when it names one.
+fn named(o: &Outcome) -> Option<&str> {
+    match o {
+        Outcome::Known(v) | Outcome::AlreadyKnown(v) | Outcome::NotNewer(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// Whether `o` is a better answer than `than`: worth first; between two of the same worth that each name a release, the higher one.
+fn better(o: &Outcome, than: &Outcome) -> bool {
+    match worth(o).cmp(&worth(than)) {
+        std::cmp::Ordering::Equal => match (named(o), named(than)) {
+            (Some(a), Some(b)) => crate::releasehost::newer_version(a, b),
+            _ => false,
+        },
+        other => other == std::cmp::Ordering::Greater,
+    }
+}
+
+fn worth(o: &Outcome) -> u8 {
+    match o {
+        Outcome::Known(_) => 5,
+        Outcome::AlreadyKnown(_) => 4,
+        Outcome::NotNewer(_) => 3,
+        Outcome::Unwritable => 2,
+        Outcome::Refused(_) => 1,
+        Outcome::Unreachable => 0,
+    }
+}
+
+/// [`round`] at each of `hosts` (`feed_of` makes the feed of one), the best outcome kept: a host that serves a manifest the pinned key
+/// does not accept (a refusal) never hides what another host serves, and every manifest that is kept was checked under the pin whatever
+/// host it came from. The first of equal outcomes wins.
+pub(crate) fn round_hosts(
+    hub_dir: &Path,
+    hosts: &crate::releasehost::Hosts,
+    feed_of: &dyn Fn(&str) -> Box<dyn Feed>,
+    hub_version: &str,
+    key_file: &Path,
+    now_ms: u64,
+) -> Outcome {
+    let mut best: Option<Outcome> = None;
+    for base in &hosts.bases {
+        let o = round(hub_dir, &*feed_of(base), hub_version, key_file, now_ms);
+        if best.as_ref().is_none_or(|b| better(&o, b)) {
+            best = Some(o);
+        }
+    }
+    best.unwrap_or(Outcome::Unreachable)
+}
+
 /// One check of `feed` for the hub whose folder is `hub_dir`, which runs `hub_version`, its manifest checked under `key_file`'s pin; a
 /// release it keeps is marked added at `now_ms`.
 pub(crate) fn round(
@@ -395,8 +448,12 @@ fn first_due(last_ms: u64, now_ms: u64, jitter_ms: u64) -> u64 {
     (last_ms + EVERY_MS + jitter_ms).max(soonest)
 }
 
-/// The hub's check, for as long as it runs: `hub_dir` is its folder, `base` the release host (`…/releases/download`).
-pub(crate) async fn watch(hub: Arc<agora_hub::hub::Hub>, hub_dir: PathBuf, base: String) {
+/// The hub's check, for as long as it runs: `hub_dir` is its folder, `hosts` the release hosts.
+pub(crate) async fn watch(
+    hub: Arc<agora_hub::hub::Hub>,
+    hub_dir: PathBuf,
+    hosts: crate::releasehost::Hosts,
+) {
     let check = hub.release_check();
     check.enable();
     let checked_file = known_dir(&releases::dir_in(&hub_dir)).join(CHECKED_FILE);
@@ -426,11 +483,16 @@ pub(crate) async fn watch(hub: Arc<agora_hub::hub::Hub>, hub_dir: PathBuf, base:
         }
         // Read at each check: `off` means no request at all, the owner's included.
         if read_policy(&hub_dir.join(POLICY_FILE)).check {
-            let (dir, base, guard) = (hub_dir.clone(), base.clone(), Arc::clone(&guard));
+            let (dir, hosts, guard) = (hub_dir.clone(), hosts.clone(), Arc::clone(&guard));
             let outcome = tokio::task::spawn_blocking(move || {
-                let o = round(
+                let o = round_hosts(
                     &dir,
-                    &Host { base: base.clone() },
+                    &hosts,
+                    &|base| {
+                        Box::new(Host {
+                            base: base.to_string(),
+                        })
+                    },
                     env!("CARGO_PKG_VERSION"),
                     &dir.join("release-key"),
                     now_ms(),
@@ -443,9 +505,14 @@ pub(crate) async fn watch(hub: Arc<agora_hub::hub::Hub>, hub_dir: PathBuf, base:
                     &mut guard,
                     now_ms(),
                     &|version| {
-                        crate::releasescmd::keep(&base, &dir, version, &dir.join("release-key"))
-                            .map(|_| ())
-                            .map_err(crate::releasescmd::KeepError::protocol)
+                        crate::releasescmd::keep_any(
+                            &hosts,
+                            &dir,
+                            version,
+                            &dir.join("release-key"),
+                        )
+                        .map(|_| ())
+                        .map_err(crate::releasescmd::KeepError::protocol)
                     },
                 );
                 (o, kept)
@@ -609,6 +676,7 @@ mod tests {
     }
 
     /// A feed of fixed files.
+    #[derive(Clone)]
     struct Fake {
         latest: Option<String>,
         files: HashMap<String, Vec<u8>>,
@@ -863,6 +931,95 @@ mod tests {
         assert_eq!(
             round(&hub, &f, "0.3.65", &key_file, 10),
             Outcome::NotNewer("0.3.70".into())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Between two hosts whose outcomes are worth the same, the one that names the higher release wins, whatever the order.
+    #[test]
+    fn equal_outcomes_are_told_apart_by_the_release_they_name() {
+        let (low, high) = (
+            Outcome::NotNewer("0.3.9".into()),
+            Outcome::NotNewer("0.3.10".into()),
+        );
+        assert!(better(&high, &low));
+        assert!(!better(&low, &high));
+        assert!(!better(&low, &Outcome::NotNewer("0.3.9".into())));
+        assert!(better(&Outcome::Known("0.3.1".into()), &high));
+        assert!(!better(&Outcome::Unreachable, &Outcome::Unreachable));
+    }
+
+    /// ADR-0019 Amendment E: a host that names a newer release but serves a manifest the pin refuses (a squatter on the new address)
+    /// never hides the release another host serves, in either order; with only that host, the refusal is the outcome.
+    #[test]
+    fn a_host_the_pin_refuses_never_hides_a_release_another_host_serves() {
+        if Command::new("ssh-keygen").arg("-?").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-test-hub-hosts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = keygen(&dir, "release");
+        let other = keygen(&dir, "other");
+        let key_file = pin(&dir, &key);
+        let hub = dir.join("hub");
+        std::fs::create_dir_all(&hub).unwrap();
+        let (good, forged) = (manifest("0.3.70"), manifest("0.3.99"));
+        let real = feed(
+            "0.3.70",
+            &[("0.3.70", good.clone(), sign(&dir, &good, &key))],
+        );
+        let squatter = feed(
+            "0.3.99",
+            &[("0.3.99", forged.clone(), sign(&dir, &forged, &other))],
+        );
+        let feed_of = |base: &str| -> Box<dyn Feed> {
+            Box::new(if base == "squatter" {
+                squatter.clone()
+            } else {
+                real.clone()
+            })
+        };
+        let hosts = |names: &[&str]| crate::releasehost::Hosts {
+            bases: names.iter().map(|n| (*n).to_string()).collect(),
+            why: crate::releasehost::Why::Default,
+        };
+        assert_eq!(
+            round_hosts(
+                &hub,
+                &hosts(&["squatter"]),
+                &feed_of,
+                "0.3.65",
+                &key_file,
+                9
+            ),
+            Outcome::Refused("update.signature".into())
+        );
+        assert_eq!(
+            round_hosts(
+                &hub,
+                &hosts(&["squatter", "real"]),
+                &feed_of,
+                "0.3.65",
+                &key_file,
+                9
+            ),
+            Outcome::Known("0.3.70".into())
+        );
+        assert_eq!(
+            round_hosts(
+                &hub,
+                &hosts(&["real", "squatter"]),
+                &feed_of,
+                "0.3.65",
+                &key_file,
+                10
+            ),
+            Outcome::AlreadyKnown("0.3.70".into())
+        );
+        assert_eq!(
+            round_hosts(&hub, &hosts(&[]), &feed_of, "0.3.65", &key_file, 10),
+            Outcome::Unreachable
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

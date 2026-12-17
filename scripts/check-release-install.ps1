@@ -33,15 +33,21 @@ $releaseKey = (Get-Content -Raw -LiteralPath (Join-Path $root 'docs/security/rel
 $source = Get-Content -Raw -LiteralPath $installer
 if ($source -notmatch "\`$Bin = '([^']+)'") { Fail 'install.ps1 names no $Bin' }
 $bin = $Matches[1]
-if ($source -notmatch "\`$Repo = '([^']+)'") { Fail 'install.ps1 names no $Repo' }
-$repo = $Matches[1]
-$base = "https://github.com/$repo/releases"
+if ($source -notmatch "\`$Repos = @\(([^)]+)\)") { Fail 'install.ps1 names no $Repos' }
+$repos = @([regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
 
-# The newest release, apart from the installer: where `releases/latest` redirects (Windows' own curl.exe).
-$where = & curl.exe --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 60 -o NUL -w '%{url_effective}' "$base/latest"
-if ($LASTEXITCODE -ne 0) { Fail "could not reach $base/latest" }
-$tag = ([string]$where).TrimEnd('/').Split('/')[-1]
-if ($tag -notmatch '^v[0-9][0-9.]*$') { Fail "$base/latest leads to $where, not a release tag" }
+# The newest release, apart from the installer: where `releases/latest` redirects (Windows' own curl.exe), on the first repository
+# that has one (the installer tries them in the same order).
+$tag = ''
+foreach ($repo in $repos) {
+    $base = "https://github.com/$repo/releases"
+    $where = & curl.exe --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --max-time 60 -o NUL -w '%{url_effective}' "$base/latest"
+    if ($LASTEXITCODE -ne 0) { continue }
+    $tag = ([string]$where).TrimEnd('/').Split('/')[-1]
+    if ($tag -notmatch '^v[0-9][0-9.]*$') { Fail "$base/latest leads to $where, not a release tag" }
+    break
+}
+if (-not $tag) { Fail "could not reach releases/latest of any of: $($repos -join ', ')" }
 $version = $tag.Substring(1)
 Ok "the newest release is $version"
 

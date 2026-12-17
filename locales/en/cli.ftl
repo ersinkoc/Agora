@@ -968,6 +968,13 @@ doctor-root-update-inbox = The root updater inbox is unavailable to this account
 doctor-root-update-status = The Linux root updater status is unavailable ({ $detail }).
 cli-root-update-watcher-inactive = The root updater is paused or its watcher failed (root_update.watcher_inactive).
 doctor-root-update-watcher = The root updater watcher is inactive ({ $detail }). Check agora-root-step.path before retrying.
+doctor-release-host = { $why ->
+    [flag] Releases are looked for at { $detail } (set by --release-url).
+    [env] Releases are looked for at { $detail } (set by the AGORA_RELEASE_URL variable).
+    [file] Releases are looked for at { $detail } (set in the release-url file in the data folder).
+   *[default] Releases are looked for at { $detail }, the first of them that answers.
+}
+doctor-release-host-http = The release address { $detail } is not https: what it serves is still checked under the release key, but anyone on the way can see that this machine asks for releases, or keep it from getting one.
 cli-root-update-busy = The root updater is processing a submission. Wait for it to finish before retrying this release.
 cli-update-root-step = One step left: run this as administrator: `{ $command }`
 cli-update-root-step-restart = Then restart the local service: `{ $command }`
@@ -992,6 +999,13 @@ cli-update-version-mismatch = The download does not say it is the version it was
 cli-update-version-unknown = The download did not say which version it is (it may not be an Agora program), so it was not installed. Nothing was changed.
 cli-update-older = Installing { $version }, which is older than this program ({ $current }), because it was asked for by name.
 cli-update-needs-key = The release has to be signed: save its key as release-key in the Agora folder (or pass --release-key FILE), or accept a checksum only with --unsigned. Nothing was changed.
+cli-update-host-refused = Not taken from { $host }, release { $version }: { $why ->
+    [signature] its signature did not check out.
+    [checksum] a file did not match its checksum.
+    [manifest] its signed list was refused.
+   *[fetch] it could not be fetched whole.
+}
+cli-update-host-skipped = Release { $version } could not be had whole and checked at any address that names it, so release { $next } is tried instead.
 cli-release-key-missing = The release key file { $path } does not exist. Nothing was done.
 cli-adapter-failed = The adapter was not installed: { $reason }
 cli-adapter-no-registry = No registry is set. Pass --registry URL, or put its address in registry-url in the Agora data folder. Nothing was changed.

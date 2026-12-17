@@ -14,9 +14,6 @@ use agora_protocol::release::newer_dotted as newer;
 
 use crate::{home, Opts, Say};
 
-/// Where release files are published, unless `--release-url` says otherwise (the same default `hub ssh install` uses).
-pub(crate) const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
-
 /// The release target of this program, `None` for a platform that ships no binary (one definition, shared with the node).
 pub fn target() -> Option<(&'static str, &'static str)> {
     agora_protocol::release::this_target()
@@ -390,6 +387,28 @@ struct DownloadedProgram {
     signed_manifest: Option<(Vec<u8>, String)>,
 }
 
+/// `--check`: a host's signed list names this release for this platform and the release key accepts it (a release before signed lists
+/// has no list to ask: its claim is all there is). No program is taken.
+fn check_listed(
+    base: &str,
+    version: &str,
+    o: &Opts,
+) -> Result<DownloadedProgram, (&'static str, String)> {
+    let (triple, _) = target().ok_or((
+        key!("cli-update-failed"),
+        "no release for this platform".to_string(),
+    ))?;
+    // A release before signed lists has no list to ask: its claim is all there is. Every other claim is checked as `agora update` checks
+    // it, under the release key this program holds (the pinned file, else the built-in one), unless `--unsigned` was typed.
+    if agora_protocol::release::requires_manifest(version) && !o.unsigned {
+        listed(base, version, triple, o)?;
+    }
+    Ok(DownloadedProgram {
+        program: PathBuf::new(),
+        signed_manifest: None,
+    })
+}
+
 fn fetch(
     base: &str,
     version: &str,
@@ -475,38 +494,43 @@ fn manifest_refusal(field: Option<&str>) -> &'static str {
 
 /// ADR-0019 Amendment A: fetches `version`'s signed manifest, checks it (under the pinned key, unless `--unsigned` and the release has
 /// no signature), then the program at `url` against this target's entry; and, as before, that the program says it is `version`.
-fn fetch_with_manifest(
+/// What a refused release looks like to the person: the message id and its detail.
+fn refused_release(e: agora_protocol::Error) -> (&'static str, String) {
+    let binary =
+        matches!(e.params.get("what"), Some(agora_protocol::ParamValue::Str(w)) if w == "binary");
+    let id = match e.code {
+        // The program is not the one the signed manifest names: its checksum does not match.
+        agora_protocol::ErrorCode::UpdateSignature if binary => key!("cli-update-checksum"),
+        agora_protocol::ErrorCode::UpdateTooLarge => key!("cli-update-checksum"),
+        agora_protocol::ErrorCode::UpdateSignature => key!("cli-update-signature"),
+        _ => manifest_refusal(match e.params.get("field") {
+            Some(agora_protocol::ParamValue::Str(f)) => Some(f.as_str()),
+            _ => None,
+        }),
+    };
+    let detail = e
+        .params
+        .values()
+        .find_map(|v| match v {
+            agora_protocol::ParamValue::Str(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    (id, detail)
+}
+
+/// A release's manifest as one host serves it, checked as far as a program is not needed: signature under the pinned key (unless
+/// `--unsigned`), then the entry for this platform. The manifest's bytes and signature come back for the hub to keep.
+#[allow(clippy::type_complexity)]
+fn listed(
     base: &str,
     version: &str,
     triple: &str,
     o: &Opts,
-    url: &str,
-    file: &Path,
-) -> Result<DownloadedProgram, (&'static str, String)> {
+) -> Result<(Vec<u8>, Option<String>, agora_node::release::Target), (&'static str, String)> {
     use agora_node::release;
     let fail = |e: String| (key!("cli-update-failed"), e);
-    let refused = |e: agora_protocol::Error| {
-        let binary = matches!(e.params.get("what"), Some(agora_protocol::ParamValue::Str(w)) if w == "binary");
-        let id = match e.code {
-            // The program is not the one the signed manifest names: its checksum does not match.
-            agora_protocol::ErrorCode::UpdateSignature if binary => key!("cli-update-checksum"),
-            agora_protocol::ErrorCode::UpdateTooLarge => key!("cli-update-checksum"),
-            agora_protocol::ErrorCode::UpdateSignature => key!("cli-update-signature"),
-            _ => manifest_refusal(match e.params.get("field") {
-                Some(agora_protocol::ParamValue::Str(f)) => Some(f.as_str()),
-                _ => None,
-            }),
-        };
-        let detail = e
-            .params
-            .values()
-            .find_map(|v| match v {
-                agora_protocol::ParamValue::Str(s) => Some(s.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
-        (id, detail)
-    };
+    let refused = refused_release;
     let manifest_url = format!(
         "{}/v{version}/{}",
         base.trim_end_matches('/'),
@@ -537,6 +561,21 @@ fn fetch_with_manifest(
     let entry = release::entry(&manifest, version, release::channel_of(version), triple)
         .map_err(refused)?
         .clone();
+    Ok((bytes, signed, entry))
+}
+
+fn fetch_with_manifest(
+    base: &str,
+    version: &str,
+    triple: &str,
+    o: &Opts,
+    url: &str,
+    file: &Path,
+) -> Result<DownloadedProgram, (&'static str, String)> {
+    use agora_node::release;
+    let fail = |e: String| (key!("cli-update-failed"), e);
+    let refused = refused_release;
+    let (bytes, signed, entry) = listed(base, version, triple, o)?;
     // F2510: no more of the program than its signed entry's size (never more than MAX_PROGRAM_BYTES) reaches the disk.
     match fetch_program(url, file, entry.size.min(release::MAX_PROGRAM_BYTES)) {
         Ok(()) => {}
@@ -700,47 +739,75 @@ fn submit_root_update(base: &str, version: &str, download: &DownloadedProgram) -
     }
 }
 
+/// The version `<base without /download>/latest` ends up at, from the release host at `base`; `None` when it cannot say.
+pub(crate) fn latest_of(base: &str) -> Option<String> {
+    let latest = format!(
+        "{}/latest",
+        base.trim_end_matches('/').trim_end_matches("/download")
+    );
+    // The second `--max-time` is the one curl uses: a host that never answers costs a minute, not the five of a download.
+    curl(&[
+        "--max-time",
+        SMALL_FETCH_SECONDS,
+        "-o",
+        agora_platform::NULL_DEVICE,
+        "-w",
+        "%{url_effective}",
+        &latest,
+    ])
+    .ok()
+    .as_deref()
+    .and_then(version_from_redirect)
+}
+
+/// The word that says why a host's files were not taken, for the line that names the host (`cli-update-host-refused`).
+fn why_not(id: &str) -> &'static str {
+    if id == key!("cli-update-signature") {
+        "signature"
+    } else if id == key!("cli-update-checksum") {
+        "checksum"
+    } else if id.starts_with("cli-update-manifest") {
+        "manifest"
+    } else {
+        "fetch"
+    }
+}
+
 pub fn update(say: &Say, o: &Opts) -> ExitCode {
     if let Some(code) = typed_key_missing(say, o) {
         return code;
     }
-    let base = o
-        .release_url
-        .clone()
-        .unwrap_or_else(|| RELEASE_BASE.to_string());
+    // The hosts (`releasehost`): the one the owner named, else the default list. The newest release is where `<base without
+    // /download>/latest` ends up on the host that names the highest version; `--version` names one and skips the question.
+    let hosts = crate::releasehost::Hosts::current(o.release_url.as_deref());
     let current = env!("CARGO_PKG_VERSION");
-    // The newest release is where `<base without /download>/latest` ends up; `--version` names one and skips the question.
-    let wanted = match &o.version {
-        Some(v) => v.trim_start_matches('v').to_string(),
-        None => {
-            let latest = format!(
-                "{}/latest",
-                base.trim_end_matches('/').trim_end_matches("/download")
-            );
-            match curl(&[
-                "-o",
-                agora_platform::NULL_DEVICE,
-                "-w",
-                "%{url_effective}",
-                &latest,
-            ])
-            .ok()
-            .as_deref()
-            .and_then(version_from_redirect)
-            {
-                Some(v) => v,
-                None => {
-                    let message = if o.check {
-                        key!("cli-update-check-failed")
-                    } else {
-                        key!("cli-update-release-not-found")
-                    };
-                    say.err(message, &[]);
-                    return ExitCode::from(1);
-                }
-            }
-        }
+    // What each host says is its newest release (not asked when `--version` names one), and the hosts that the files are tried at, in
+    // order: those that name `wanted`.
+    let answers = if o.version.is_some() {
+        vec![None; hosts.bases.len()]
+    } else {
+        hosts.answers(latest_of)
     };
+    let mut excluded = vec![false; hosts.bases.len()];
+    let (mut wanted, mut order) = match &o.version {
+        Some(v) => (
+            v.trim_start_matches('v').to_string(),
+            (0..hosts.bases.len()).collect::<Vec<_>>(),
+        ),
+        None => match crate::releasehost::Hosts::named_by(&answers, &excluded) {
+            Some(named) => named,
+            None => {
+                let message = if o.check {
+                    key!("cli-update-check-failed")
+                } else {
+                    key!("cli-update-release-not-found")
+                };
+                say.err(message, &[]);
+                return ExitCode::from(1);
+            }
+        },
+    };
+    let mut base = hosts.bases[order.first().copied().unwrap_or(0)].clone();
     if o.version.is_none() && !newer(&wanted, current) {
         say.out(key!("cli-update-current"), &[("version", current.into())]);
         if !o.check {
@@ -753,15 +820,8 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    if o.check {
-        say.out(
-            key!("cli-update-available"),
-            &[("version", wanted.into()), ("current", current.into())],
-        );
-        return ExitCode::SUCCESS;
-    }
     // An older version than this one is installed only when it was asked for by name (`--version`), and the command says so.
-    if o.version.is_some() && newer(current, &wanted) {
+    if !o.check && o.version.is_some() && newer(current, &wanted) {
         say.out(
             key!("cli-update-older"),
             &[
@@ -770,6 +830,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             ],
         );
     }
+    // `--check` takes nothing: it only asks that a host's signed list names the release (below), so it needs no folder.
     let Ok(exe) = agora_platform::own_program() else {
         say.err(
             key!("cli-update-failed"),
@@ -777,15 +838,104 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(1);
     };
-    let Ok(dir) = create_staging_dir(&std::env::temp_dir()) else {
-        say.err(
-            key!("cli-update-failed"),
-            &[("reason", "could not make a temporary folder".into())],
-        );
-        return ExitCode::from(1);
+    let dir = if o.check {
+        PathBuf::new()
+    } else {
+        let Ok(dir) = create_staging_dir(&std::env::temp_dir()) else {
+            say.err(
+                key!("cli-update-failed"),
+                &[("reason", "could not make a temporary folder".into())],
+            );
+            return ExitCode::from(1);
+        };
+        dir
     };
     // The new program lands beside the old one first, so the final step is one rename on the same disk.
-    let result = fetch(&base, &wanted, o, &dir).and_then(|download| {
+    // The release comes from the first host that has it whole and that the key accepts. A host that does not (it cannot be reached, it
+    // lacks the files, what it serves does not check out) hands over to the next that names the same release; when none does, and the
+    // release was not asked for by name, the hosts that failed are left out and the next highest release is tried (a host that names a
+    // release it does not serve, or one that is not the project's, never keeps the others from updating). Every host's files are
+    // checked under the same pinned key, so no host is trusted by being asked.
+    let mut first_error = None;
+    let fetched = loop {
+        let mut got = None;
+        for &i in &order {
+            // `--check` asks only for the host's signed list (a release below the first with one has none: its claim stands as it is).
+            let attempt = if o.check {
+                check_listed(&hosts.bases[i], &wanted, o)
+            } else {
+                fetch(&hosts.bases[i], &wanted, o, &dir)
+            };
+            match attempt {
+                Ok(download) => {
+                    base = hosts.bases[i].clone();
+                    got = Some(Ok(download));
+                    break;
+                }
+                Err(e) => {
+                    // Said at once (never silent): which address was passed by, and why.
+                    say.out(
+                        key!("cli-update-host-refused"),
+                        &[
+                            ("host", hosts.bases[i].clone().into()),
+                            ("version", wanted.clone().into()),
+                            ("why", why_not(e.0).into()),
+                        ],
+                    );
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(done) = got {
+            break done;
+        }
+        if o.version.is_none() {
+            for &i in &order {
+                excluded[i] = true;
+            }
+            match crate::releasehost::Hosts::named_by(&answers, &excluded) {
+                Some((next, hosts_of)) if newer(&next, current) => {
+                    say.out(
+                        key!("cli-update-host-skipped"),
+                        &[
+                            ("version", wanted.clone().into()),
+                            ("next", next.clone().into()),
+                        ],
+                    );
+                    wanted = next;
+                    order = hosts_of;
+                    continue;
+                }
+                // The hosts that name a newer release serve nothing that checks out, and the others are not ahead of this program: it is
+                // up to date as far as anything checked says (the hub's check ends the same way), and the passed-by hosts were named above.
+                Some((at, hosts_of)) => {
+                    say.out(key!("cli-update-current"), &[("version", current.into())]);
+                    if !o.check {
+                        let kept = hosts.bases[hosts_of[0]].clone();
+                        keep_release_agent_list(say, o, &kept, &at, true);
+                        keep_release_rules_list(say, o, &kept, &at, true);
+                        if at == current {
+                            keep_for_hub(say, o, &at);
+                        }
+                        let _ = std::fs::remove_dir_all(&dir);
+                    }
+                    return ExitCode::SUCCESS;
+                }
+                None => {}
+            }
+        }
+        break Err(first_error
+            .take()
+            .unwrap_or((key!("cli-update-failed"), String::new())));
+    };
+    if o.check && fetched.is_ok() {
+        say.out(
+            key!("cli-update-available"),
+            &[("version", wanted.into()), ("current", current.into())],
+        );
+        return ExitCode::SUCCESS;
+    }
+    let result = fetched.and_then(|download| {
         let mut beside = exe.clone().into_os_string();
         beside.push(".new");
         let beside = PathBuf::from(beside);

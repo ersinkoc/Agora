@@ -198,6 +198,7 @@ mod pricefeed;
 mod quotacmd;
 mod quotashow;
 mod releasecheck;
+mod releasehost;
 mod releasescmd;
 mod remotecmd;
 mod reportcmd;
@@ -1069,6 +1070,8 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("root-update-inbox", _) => key!("doctor-root-update-inbox"),
         ("root-update-status", _) => key!("doctor-root-update-status"),
         ("root-update-watcher", _) => key!("doctor-root-update-watcher"),
+        ("release-host", _) => key!("doctor-release-host"),
+        ("release-host-http", _) => key!("doctor-release-host-http"),
         ("pty", Status::Ok) => key!("doctor-pty"),
         ("pty", _) => key!("doctor-pty-unsupported"),
         ("local-sockets", Status::Ok) => key!("doctor-local-sockets"),
@@ -1266,6 +1269,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
     checks.extend(confinementcmd::doctor());
     checks.extend(rootstepcmd::doctor());
+    checks.extend(releasehost::doctor(o));
     // Certificates last 90 days and renew themselves (ADR-0085): the days left, and what a refused renewal needs.
     checks.extend(certs::checks_now(&hubcli::link_dir(), &hubcli::hub_dir(o)));
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.

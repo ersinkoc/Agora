@@ -16,7 +16,7 @@ use agora_node::release;
 use crate::hubcli::hub_dir;
 use crate::update::{
     create_staging_dir, curl, fetch_small, release_agent_list, release_rules_list,
-    small_fetch_error, RELEASE_BASE,
+    small_fetch_error,
 };
 use crate::{Opts, Say};
 
@@ -84,11 +84,57 @@ pub(crate) fn add(
     version: &str,
     key_file: &Path,
 ) -> Result<release::Manifest, (&'static str, String)> {
-    let base = o
-        .release_url
-        .clone()
-        .unwrap_or_else(|| RELEASE_BASE.to_string());
-    keep(&base, hub, version, key_file).map_err(KeepError::words)
+    let hosts = crate::releasehost::Hosts::in_dir(o.release_url.as_deref(), hub);
+    keep_any(&hosts, hub, version, key_file).map_err(KeepError::words)
+}
+
+/// [`keep`] from the first of `hosts` that has the release and that the key accepts: a host that cannot be reached, lacks a file or
+/// serves what does not check out hands over to the next (every host's files are checked under the same pin, so asking a host trusts
+/// nothing); when none does, the first host's error is the answer.
+pub(crate) fn keep_any(
+    hosts: &crate::releasehost::Hosts,
+    hub: &Path,
+    version: &str,
+    key_file: &Path,
+) -> Result<release::Manifest, KeepError> {
+    let mut first = None;
+    for base in &hosts.bases {
+        match keep(base, hub, version, key_file) {
+            Ok(m) => return Ok(m),
+            // A folder that cannot be written is not the host's doing: the next host would meet the same.
+            Err(e @ KeepError::Unwritable(_)) => return Err(e),
+            Err(e) => {
+                first.get_or_insert(e);
+            }
+        }
+    }
+    Err(first.unwrap_or_else(|| KeepError::Unreachable(String::new())))
+}
+
+/// The first of `hosts` whose signed manifest for `version` checks out under the pin `key_file` and names it (nothing is kept); `None`
+/// when none does.
+pub(crate) fn verified_base(
+    hosts: &crate::releasehost::Hosts,
+    version: &str,
+    key_file: &Path,
+) -> Option<String> {
+    let key = release::pinned_key(key_file).ok()?;
+    hosts.bases.iter().find_map(|base| {
+        let url = format!(
+            "{}/v{version}/{}",
+            base.trim_end_matches('/'),
+            release::MANIFEST_FILE
+        );
+        let bytes = fetch_small(&url, release::MAX_MANIFEST_BYTES).ok()?;
+        let sig = fetch_small(
+            &format!("{url}.sig"),
+            agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+        )
+        .ok()?;
+        let sig = String::from_utf8(sig).ok()?;
+        let m = release::verify_manifest(&bytes, &sig, &key).ok()?;
+        (m.version == version).then(|| base.clone())
+    })
 }
 
 /// [`add`] from the release host at `base` (`…/releases/download`), with a typed error.

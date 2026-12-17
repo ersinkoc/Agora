@@ -925,6 +925,13 @@ doctor-root-update-inbox = Bu hesapla root güncelleyicisinin gelen kutusuna eri
 doctor-root-update-status = Linux root güncelleyicisinin durumu okunamadı ({ $detail }).
 cli-root-update-watcher-inactive = Root güncelleyicisi duraklatılmış ya da izleyicisi çalışmıyor (root_update.watcher_inactive).
 doctor-root-update-watcher = Root güncelleyicisinin izleyicisi çalışmıyor ({ $detail }). Yeniden denemeden önce agora-root-step.path birimini kontrol edin.
+doctor-release-host = { $why ->
+    [flag] Sürümler { $detail } adresinde aranır (--release-url ile belirlendi).
+    [env] Sürümler { $detail } adresinde aranır (AGORA_RELEASE_URL değişkeniyle belirlendi).
+    [file] Sürümler { $detail } adresinde aranır (veri klasöründeki release-url dosyasında belirlendi).
+   *[default] Sürümler { $detail } adreslerinde aranır; yanıt veren ilk adres kullanılır.
+}
+doctor-release-host-http = { $detail } sürüm adresi https değil: sunduğu her şey yine sürüm anahtarıyla denetlenir, ancak yoldaki herkes bu makinenin sürüm sorduğunu görebilir ya da sürüm almasını engelleyebilir.
 cli-root-update-busy = Root güncelleyicisi bir güncelleme isteğini işliyor. Bu sürümü yeniden göndermeden önce işlemin bitmesini bekleyin.
 cli-update-root-step = Bir adım kaldı: bunu yönetici olarak çalıştırın: `{ $command }`
 cli-update-root-step-restart = Sonra yerel hizmeti yeniden başlatın: `{ $command }`
@@ -949,6 +956,13 @@ cli-update-version-mismatch = İndirilen program, indirildiği sürüm olduğunu
 cli-update-version-unknown = İndirilen dosya hangi sürüm olduğunu söylemedi (bir Agora programı olmayabilir); bu yüzden kurulmadı. Hiçbir şey değişmedi.
 cli-update-older = { $version } kuruluyor; bu, bu programdan ({ $current }) eski bir sürüm, ama adıyla istendi.
 cli-update-needs-key = Yayının imzalı olması gerekir: açık anahtarını Agora klasörüne release-key adıyla kaydedin (ya da --release-key DOSYA verin). Yalnızca sağlama toplamıyla yetinmek için --unsigned kullanın. Hiçbir şey değişmedi.
+cli-update-host-refused = { $host } adresinden alınmadı, { $version } sürümü: { $why ->
+    [signature] imzası doğrulanamadı.
+    [checksum] bir dosya sağlama toplamıyla uyuşmadı.
+    [manifest] imzalı listesi reddedildi.
+   *[fetch] eksiksiz alınamadı.
+}
+cli-update-host-skipped = { $version } sürümü, onu bildiren hiçbir adresten eksiksiz ve doğrulanmış olarak alınamadı; bunun yerine { $next } sürümü deneniyor.
 cli-release-key-missing = Yayın anahtarı dosyası { $path } yok. Hiçbir şey yapılmadı.
 cli-adapter-failed = Bağdaştırıcı kurulmadı: { $reason }
 cli-adapter-no-registry = Kayıt defteri belirtilmedi. --registry URL verin ya da adresini Agora klasöründeki registry-url dosyasına yazın. Hiçbir şey değişmedi.

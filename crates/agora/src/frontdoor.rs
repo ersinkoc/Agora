@@ -726,7 +726,8 @@ pub fn desktop(say: &Say) -> ExitCode {
 
 /// Where the desktop app gets its releases from: the page beside the binaries `agora update` fetches.
 fn desktop_app_page() -> String {
-    crate::update::RELEASE_BASE
+    crate::releasehost::Hosts::current(None)
+        .first()
         .trim_end_matches("/download")
         .to_string()
 }

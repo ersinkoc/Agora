@@ -23,13 +23,18 @@
 #   instead of leaving it out, where it cannot be installed.
 #
 # Options: --version X.Y.Z, --dir DIR, --no-modify-path, --service, --no-service, --desktop, --no-desktop, --unsigned (only when
-# ssh-keygen is missing), --help. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1 (or 0).
+# ssh-keygen is missing), --base-url ADDRESS (the one https release address to use; default: the program's repositories in order),
+# --help. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1 (or 0), AGORA_BASE_URL.
 #
 # The whole script is one function called on its last line, so a download cut short runs nothing.
 
 # The product's name and where it is published: the one place they appear in this script.
 BIN=agora
-REPO=ersinkoc/Agora
+# The repositories the releases are published from, in the order to try them: the program's own, then the one it was published from
+# before. Both carry the same release files (GitHub forwards the old address to the new after a transfer).
+# The older repository first until the move to the new one is done (then this list is flipped): an install that cannot check signatures
+# (no ssh-keygen, --unsigned) takes the first address that answers, and the "run again" hint names the repository that has this file.
+REPOS='ersinkoc/Agora agorawing/agora'
 # The desktop app's name (its macOS bundle is $APP_NAME.app).
 APP_NAME=Agora
 # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
@@ -37,7 +42,10 @@ RELEASE_KEY='agora-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAuO/WmQDYmsECh5N
 
 install_main() {
     set -eu
-    base="https://github.com/$REPO/releases"
+    # --base-url (AGORA_BASE_URL): the one release address to use, https only, `.../releases` or `.../releases/download`; else every
+    # repository of $REPOS in order.
+    bases=""
+    base_url="${AGORA_BASE_URL:-}"
     version="${AGORA_VERSION:-}"
     dir="${AGORA_INSTALL_DIR:-}"
     modify_path=1
@@ -62,12 +70,28 @@ install_main() {
             --desktop) desktop=1; asked_on=1; shift ;;
             --no-desktop) desktop=0; asked_off=1; shift ;;
             --unsigned) unsigned=1; shift ;;
+            --base-url) [ $# -ge 2 ] || die "--base-url needs an address"; base_url="$2"; shift 2 ;;
+            --base-url=*) base_url="${1#--base-url=}"; shift ;;
             -h|--help) usage; return 0 ;;
             *) die "unknown option: $1 (see --help)" ;;
         esac
     done
     [ "$asked_on$asked_off" != 11 ] || die "--desktop and --no-desktop together: choose one"
     version="${version#v}"
+    if [ -n "$base_url" ]; then
+        base_url="${base_url%/}"
+        base_url="${base_url%/download}"
+        case "$base_url" in
+            https://*[!/]) ;;
+            *) die "--base-url is an https:// address of the releases (…/releases): $base_url" ;;
+        esac
+        case "$base_url" in *[!A-Za-z0-9._~:/@%+=-]*) die "--base-url holds characters an address of releases does not: $base_url" ;; esac
+        bases="$base_url"
+    else
+        for r in $REPOS; do bases="$bases https://github.com/$r/releases"; done
+    fi
+    base=${bases# }
+    base=${base%% *}
     # A relative --dir (or AGORA_INSTALL_DIR) is the folder under the directory this runs in: written into PATH as it was given, it
     # would name another folder from every other directory (F2461).
     case "$dir" in
@@ -90,20 +114,34 @@ install_main() {
     target=$(detect_target)
     have curl || have wget || die "curl or wget is needed"
 
-    if [ -z "$version" ]; then
-        version=$(latest_version) || die "could not find the newest release at $base/latest"
-    fi
     case "$version" in
-        ''|*[!0-9.]*) die "not a release version: $version" ;;
+        *[!0-9.]*) die "not a release version: $version" ;;
     esac
 
-    name="$BIN-$target"
-    url="$base/download/v$version/$name"
     tmp=$(mktemp -d 2>/dev/null || mktemp -d -t "$BIN-install")
     mounted=""
     trap 'detach_image; rm -rf "$tmp"' EXIT
     trap 'detach_image; rm -rf "$tmp"; exit 130' INT TERM
 
+    # Which address the files come from, and (when none was named) the newest release: see pick_base.
+    pick_base
+    case "$version" in
+        ''|*[!0-9.]*) die "not a release version: $version" ;;
+    esac
+    name="$BIN-$target"
+    url="$base/download/v$version/$name"
+    # A version named on purpose that no address has a signed manifest for (an older release): the first address that has its checksum
+    # file (small) is the one every file comes from; when none has it, the first one is used and the download below says what is missing.
+    if [ "$named" = 1 ] && [ -z "$chosen" ]; then
+        first=""
+        for b in $bases; do
+            [ -n "$first" ] || first="$b"
+            if fetch "$b/download/v$version/$name.sha256" "$tmp/$name.probe" > /dev/null 2>&1; then first="$b"; break; fi
+        done
+        rm -f "$tmp/$name.probe"
+        base="$first"
+        url="$base/download/v$version/$name"
+    fi
     say "Downloading $BIN $version for $target"
     fetch "$url" "$tmp/$name" || die "download failed: $url"
     fetch "$url.sha256" "$tmp/$name.sha256" || die "download failed: $url.sha256"
@@ -332,6 +370,7 @@ Installs the newest $BIN release for this user, after checking its checksum and 
   --no-desktop       leave the desktop app out (AGORA_DESKTOP=0). By default it is installed where the release has one, checked the
                      same way, except as root, on a Linux machine with no graphical session, and for a release older than 0.3.61
   --unsigned         without ssh-keygen, rely on the checksum alone
+  --base-url URL     take the release files from this https address (…/releases) only (AGORA_BASE_URL)
 EOF
 }
 
@@ -373,7 +412,7 @@ install_desktop_app() {
             if app_running "$bundle"; then
                 rm -rf "$staged"
                 say "warning: the desktop app is running from $bundle, so it was left as it is: quit it, then run"
-                say "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --version $version"
+                say "  curl -fsSL https://raw.githubusercontent.com/${REPOS%% *}/main/install.sh | sh -s -- --version $version"
                 return 0
             fi
             if [ -e "$bundle" ]; then
@@ -447,6 +486,57 @@ fetch() {
     else
         wget --quiet --https-only --tries=3 --timeout=300 -O "$2" "$1"
     fi
+}
+
+# Which address the files come from, as `base`, and `version` when none was named (`latest` of that address). With several addresses (the
+# default) the one with the highest release whose signed manifest checks out under the release key (a tie: the earlier address): an address that names a
+# release but serves what does not check out, or nothing, is passed by (a stranger's repository at the new address cannot stop an
+# install). `chosen` is set when one was verified; otherwise the first address that answers is used, and every file is checked below as
+# always, whatever the address.
+pick_base() {
+    chosen=""
+    chosen_v=""
+    first_ok=""
+    first_v=""
+    can_verify=0
+    if have ssh-keygen && keygen_signs; then
+        can_verify=1
+        printf '%s\n' "$RELEASE_KEY" > "$tmp/probe_signers"
+    fi
+    for b in $bases; do
+        v="$version"
+        if [ -z "$v" ]; then
+            base="$b"
+            v=$(latest_version) || continue
+        fi
+        if [ -z "$first_ok" ]; then first_ok="$b"; first_v="$v"; fi
+        [ "$can_verify" = 1 ] || break
+        case "$v" in ''|*[!0-9.]*) continue ;; esac
+        # The highest release that verifies wins (a tie keeps the earlier address).
+        if probe_verifies "$b" "$v" && { [ -z "$chosen" ] || older_than "$chosen_v" "$v"; }; then chosen="$b"; chosen_v="$v"; fi
+    done
+    if [ -n "$chosen" ]; then
+        base="$chosen"
+        version="$chosen_v"
+        return 0
+    fi
+    if [ -n "$first_ok" ]; then
+        base="$first_ok"
+        [ -n "$version" ] || version="$first_v"
+        return 0
+    fi
+    base=${bases# }
+    base=${base%% *}
+    [ -n "$version" ] || die "could not find the newest release at $base/latest"
+}
+
+# Whether the signed manifest of release `$2` at address `$1` checks out under the release key (from 0.3.50 every release has one).
+probe_verifies() {
+    older_than "$2" 0.3.50 && return 1
+    fetch "$1/download/v$2/agora-manifest.json" "$tmp/probe.json" > /dev/null 2>&1 || return 1
+    fetch "$1/download/v$2/agora-manifest.json.sig" "$tmp/probe.json.sig" > /dev/null 2>&1 || return 1
+    ssh-keygen -Y verify -f "$tmp/probe_signers" -I agora-release -n agora-release-manifest -s "$tmp/probe.json.sig" \
+        < "$tmp/probe.json" > /dev/null 2>&1
 }
 
 # The newest release's version, from where `releases/latest` redirects (no API call, no rate limit).

@@ -49,14 +49,14 @@ foreach ($k in 'release', 'other') {
 }
 $pub = ((Get-Content -Raw -LiteralPath "$T\release.pub").Trim() -split ' ')[0..1] -join ' '
 
-# The installer with the test key in place of the release key, and a release host that no network reaches (`latest` then falls back to
-# the API, which the shadow answers).
+# The installer with the test key in place of the release key, and one repository that does not exist (`latest` then falls back to the
+# API, which the shadow answers; the installer's own first try at github.com gets a 404 or no network, and is passed by).
 $underTest = Join-Path $T 'install.ps1'
 $text = [IO.File]::ReadAllText($Installer, $utf8)
 $keyLine = [regex]::Match($text, "(?m)^\s*\`$ReleaseKey = '[^']*'")
-$baseLine = [regex]::Match($text, '(?m)^\s*\$base = "[^"]*"')
-if (-not $keyLine.Success -or -not $baseLine.Success) { throw "install.ps1 no longer sets `$ReleaseKey and `$base where this test expects" }
-$text = $text.Replace($keyLine.Value, "    `$ReleaseKey = 'agora-release $pub'").Replace($baseLine.Value, '    $base = "https://agora-test.invalid/releases"')
+$reposLine = [regex]::Match($text, '(?m)^\s*\$Repos = @\([^)]*\)')
+if (-not $keyLine.Success -or -not $reposLine.Success) { throw "install.ps1 no longer sets `$ReleaseKey and `$Repos where this test expects" }
+$text = $text.Replace($keyLine.Value, "    `$ReleaseKey = 'agora-release $pub'").Replace($reposLine.Value, "    `$Repos = @('agora-test/fake')")
 [IO.File]::WriteAllText($underTest, $text, $utf8)
 
 # The host: a download is the file of that name under host\<tag>\; the API's `latest` answers the tag in $T\latest.
@@ -64,7 +64,7 @@ $hostDir = Join-Path $T 'host'
 $prelude = Join-Path $T 'prelude.ps1'
 [IO.File]::WriteAllText($prelude, @"
 function Invoke-WebRequest {
-    param([string]`$Uri, [string]`$OutFile, [switch]`$UseBasicParsing)
+    param([string]`$Uri, [string]`$OutFile, [string]`$Method, [switch]`$UseBasicParsing)
     `$parts = `$Uri.Split('/')
     `$f = Join-Path '$hostDir' (Join-Path `$parts[-2] `$parts[-1])
     if (Test-Path -LiteralPath "`$f.offline") { throw "connection interrupted" }
@@ -73,6 +73,7 @@ function Invoke-WebRequest {
         `$missing | Add-Member NoteProperty Response ([pscustomobject]@{ StatusCode = 404 })
         throw `$missing
     }
+    if (`$Method -eq 'Head') { return }
     Copy-Item -LiteralPath `$f -Destination `$OutFile -Force
 }
 function Invoke-RestMethod {
@@ -432,7 +433,7 @@ try {
         Expect 'by default with the app running, the program is still installed' ok 'Agora 0.3.62'
         Expect-App 'by default with the app running, it is left as it is' $app 'none'
         Expect-Text 'with the app running, the rerun line names the version' `
-            '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.62'
+            '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/agora-test/fake/main/install.ps1))) -Version 0.3.62'
         Publish-Desktop 0.3.62 0.3.60
         Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
         Expect 'a setup that says another version is refused, before anything changes' refused none

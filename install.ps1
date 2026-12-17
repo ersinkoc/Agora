@@ -20,7 +20,8 @@
 #   installed.
 #
 # Written for Windows PowerShell 5.1 and PowerShell 7. Parameters: -Version, -Dir, -NoModifyPath, -Service, -NoService, -Desktop,
-# -NoDesktop, -Unsigned. The same through the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1 (or 0).
+# -NoDesktop, -Unsigned, -BaseUrl (the one https release address to use; default: the program's repositories, in order). The same through
+# the environment: AGORA_VERSION, AGORA_INSTALL_DIR, AGORA_DESKTOP=1 (or 0), AGORA_BASE_URL.
 
 param(
     [string]$Version = $env:AGORA_VERSION,
@@ -30,24 +31,37 @@ param(
     [switch]$NoService,
     [switch]$Desktop,
     [switch]$NoDesktop,
-    [switch]$Unsigned
+    [switch]$Unsigned,
+    [string]$BaseUrl = $env:AGORA_BASE_URL
 )
 
 # The whole install is one function called on the last line, so a download cut short runs nothing.
 function Install-AgoraRelease {
-    param([string]$Version, [string]$Dir, [bool]$NoModifyPath, [bool]$Service, [bool]$NoService, [string]$DesktopMode, [bool]$Unsigned)
+    param([string]$Version, [string]$Dir, [bool]$NoModifyPath, [bool]$Service, [bool]$NoService, [string]$DesktopMode, [bool]$Unsigned, [string]$BaseUrl)
 
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
     # The product's name and where it is published: the one place they appear in this script.
     $Bin = 'agora'
-    $Repo = 'ersinkoc/Agora'
+    # The repositories the releases are published from, in the order to try them: the one it is published from today, then the program's
+    # own after the move (the list is flipped then). Both carry the same release files (GitHub forwards the old address to the new).
+    $Repos = @('ersinkoc/Agora', 'agorawing/agora')
+    # The address a person is told to run again (the repository that carries the file today: the older one until the move).
+    $Repo = $Repos[0]
     # The desktop app's name: the folder its setup installs into under %LOCALAPPDATA%.
     $AppProduct = 'Agora'
     # docs/security/release-key.pub (scripts/check-docs.sh keeps the two the same).
     $ReleaseKey = 'agora-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAuO/WmQDYmsECh5NeOs8iIwdY56M9/CcV94HGYmfiAK'
 
-    $base = "https://github.com/$Repo/releases"
+    # -BaseUrl (AGORA_BASE_URL): the one release address to use, https only, `.../releases` or `.../releases/download`.
+    if ($BaseUrl) {
+        $b = $BaseUrl.TrimEnd('/')
+        if ($b.EndsWith('/download')) { $b = $b.Substring(0, $b.Length - '/download'.Length) }
+        if ($b -notmatch '^https://[A-Za-z0-9._~:/@%+=-]+$') { throw "error: -BaseUrl is an https:// address of the releases (.../releases): $BaseUrl" }
+        $bases = @($b)
+    }
+    else { $bases = @($Repos | ForEach-Object { "https://github.com/$_/releases" }) }
+    $base = $bases[0]
     $target = 'x86_64-pc-windows-msvc'
     function Fail([string]$why) { throw "error: $why" }
     function Fail-InstallFolder {
@@ -82,11 +96,13 @@ function Install-AgoraRelease {
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
 
     if ($Version) { $Version = $Version.TrimStart('v') }
-    else {
-        # The newest release, from where `releases/latest` redirects (no API call, no rate limit); the API if that fails.
+    if ($Version -and $Version -notmatch '^[0-9][0-9.]*$') { Fail "not a release version: $Version" }
+
+    # The newest release of the address `$b`, from where `releases/latest` redirects (no API call, no rate limit); the API if that fails.
+    function Get-LatestVersion([string]$b) {
         $tag = ''
         try {
-            $req = [Net.HttpWebRequest]::Create("$base/latest")
+            $req = [Net.HttpWebRequest]::Create("$b/latest")
             $req.AllowAutoRedirect = $false
             $req.Method = 'HEAD'
             $req.UserAgent = "$Bin-install"
@@ -103,16 +119,73 @@ function Install-AgoraRelease {
             $tag = $where.TrimEnd('/').Split('/')[-1]
         }
         catch {}
-        if (-not $tag.StartsWith('v')) {
-            try { $tag = [string](Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest").tag_name }
-            catch { Fail "could not find the newest release at $base/latest" }
+        if (-not $tag.StartsWith('v') -and $b -match '^https://github\.com/([^/]+/[^/]+)/releases$') {
+            try { $tag = [string](Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$($Matches[1])/releases/latest").tag_name }
+            catch { $tag = '' }
         }
-        if (-not $tag.StartsWith('v')) { Fail "could not find the newest release at $base/latest" }
-        $Version = $tag.Substring(1)
+        if ($tag.StartsWith('v') -and $tag.Substring(1) -match '^[0-9][0-9.]*$') { return $tag.Substring(1) }
+        return ''
     }
-    if ($Version -notmatch '^[0-9][0-9.]*$') { Fail "not a release version: $Version" }
+
+    # Which address the files come from, as `$base`, and `$Version` when none was named (the newest of that address). With several
+    # addresses (the default) the one with the highest release whose signed manifest checks out under the release key (a tie: the earlier
+    # address): an address
+    # that names a release but serves what does not check out, or nothing, is passed by (a stranger's repository at the new address cannot
+    # stop an install). $chosen says one was verified; otherwise the first address that answers is used, and every file is checked below
+    # as always, whatever the address.
+    $chosen = $false; $chosenBase = $null; $chosenV = $null
+    $firstOk = $null; $firstV = $null
+    $probeDir = Join-Path ([IO.Path]::GetTempPath()) ("$Bin-probe-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $probeDir | Out-Null
+    try {
+        # Whether this OpenSSH can check signatures (before 8.1 it says "unknown option -- Y"): nothing to probe with otherwise.
+        $probeKeygen = Get-Command ssh-keygen.exe -ErrorAction SilentlyContinue
+        if ($probeKeygen) {
+            $empty = Join-Path $probeDir 'empty.txt'
+            [IO.File]::WriteAllText($empty, '')
+            $null = Start-Process -FilePath $probeKeygen.Source -NoNewWindow -Wait -PassThru -ArgumentList @('-Y', 'verify') `
+                -RedirectStandardInput $empty -RedirectStandardOutput (Join-Path $probeDir 'o.txt') -RedirectStandardError (Join-Path $probeDir 'e.txt')
+            if ((Get-Content -Raw -LiteralPath (Join-Path $probeDir 'e.txt') -ErrorAction SilentlyContinue) -match 'option -- Y') { $probeKeygen = $null }
+        }
+        $probeSigners = Join-Path $probeDir 'allowed_signers'
+        [IO.File]::WriteAllText($probeSigners, "$ReleaseKey`n", (New-Object Text.UTF8Encoding($false)))
+        foreach ($b in $bases) {
+            $v = $Version
+            if (-not $v) { $v = Get-LatestVersion $b; if (-not $v) { continue } }
+            if (-not $firstOk) { $firstOk = $b; $firstV = $v }
+            if (-not $probeKeygen) { break }
+            if (-not (Test-Older $v '0.3.50')) {
+                $m = Join-Path $probeDir 'manifest.json'
+                try {
+                    Invoke-WebRequest -UseBasicParsing -Uri "$b/download/v$v/agora-manifest.json" -OutFile $m
+                    Invoke-WebRequest -UseBasicParsing -Uri "$b/download/v$v/agora-manifest.json.sig" -OutFile "$m.sig"
+                    $pv = Start-Process -FilePath $probeKeygen.Source -NoNewWindow -Wait -PassThru `
+                        -ArgumentList @('-Y', 'verify', '-f', "`"$probeSigners`"", '-I', 'agora-release', '-n', 'agora-release-manifest', '-s', "`"$m.sig`"") `
+                        -RedirectStandardInput $m -RedirectStandardOutput (Join-Path $probeDir 'pv-out.txt') -RedirectStandardError (Join-Path $probeDir 'pv-err.txt')
+                    if ($pv.ExitCode -eq 0 -and (-not $chosen -or (Test-Older $chosenV $v))) { $chosenBase = $b; $chosenV = $v; $chosen = $true }
+                }
+                catch {}
+            }
+        }
+    }
+    finally { Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($chosen) { $base = $chosenBase; $Version = $chosenV }
+    else {
+        if (-not $firstOk) { Fail "could not find the newest release at $($bases[0])/latest" }
+        $base = $firstOk
+        if (-not $Version) { $Version = $firstV }
+    }
+
 
     $name = "$Bin-$target.exe"
+    # A version named on purpose: the first address that has its checksum file (small) is the one every file comes from; when none has
+    # it, the first one is used and the download below says what is missing.
+    if ($named -and -not $chosen) {
+        foreach ($b in $bases) {
+            try { Invoke-WebRequest -UseBasicParsing -Method Head -Uri "$b/download/v$Version/$name.sha256" | Out-Null; $base = $b; break }
+            catch {}
+        }
+    }
     $url = "$base/download/v$Version/$name"
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("$Bin-install-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -446,4 +519,4 @@ elseif ($env:AGORA_DESKTOP -in @('0', 'no', 'false')) { $DesktopMode = 'no' }
 if ($Desktop) { $DesktopMode = 'yes' }
 if ($NoDesktop) { $DesktopMode = 'no' }
 
-Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -DesktopMode $DesktopMode -Unsigned:$Unsigned
+Install-AgoraRelease -Version $Version -Dir $Dir -NoModifyPath:$NoModifyPath -Service:$Service -NoService:$NoService -DesktopMode $DesktopMode -Unsigned:$Unsigned -BaseUrl $BaseUrl

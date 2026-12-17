@@ -572,6 +572,39 @@ and back (`RESTART_BACK_WITHIN_MS`), and shows `node.restart_too_soon` (`retry_a
 `protocol.capability_missing` in words.
 
 
+## Amendment E: the release host is a list; the key is the trust (2026-12-17, t-10320)
+
+Built on the maintainer's answers of 2026-12-17 (relayed by the project leader): the repository moves to `github.com/agorawing/agora`
+by a GitHub transfer, `ersinkoc/Agora` is never used again, and the release files, their names and the signing key stay as they are.
+No schema, error code, key, principal or signature namespace changes; the plan is `docs/reviews/2026-12-17-agora-wing-distribution-plan.md`.
+
+- **Which host serves a file never decides trust.** The manifest, every program and every list are checked against the pinned release
+  key wherever they came from (as before), so a list of hosts needs no signature. A wrong host can only fail to answer, name an older
+  release, or serve what the key does not accept (a stranger's repository at the new address): such a host is passed by, never relied on
+  and never in the way (see "The newest wins").
+- **One definition** (`crates/agora/src/releasehost.rs`) for `agora update`, the hub's own check, `hub releases add` and `hub ssh install`.
+  The first of these that is set decides, and is then the only host: `--release-url`, the environment variable `AGORA_RELEASE_URL`, the
+  file `release-url` in the data folder (a hub's own folder for the hub's commands); the last two hold one address or several, separated
+  by spaces, tried in that order. Otherwise the default hosts, in this order: `github.com/agorawing/agora`, then `github.com/ersinkoc/Agora`
+  (every program released before this amendment knows only the second, which GitHub forwards to the first after the transfer).
+- **The newest wins, and a host that fails is passed by.** `latest` is asked of each host; the highest version names the hosts the
+  files come from (a tie keeps both, the earlier first). A host that cannot be reached, lacks a file or serves what the pin refuses hands
+  over to the next that names the same release; when none does (and the release was not asked for by name), the hosts that failed are
+  left out and the next highest release is tried, with one line saying so, so a host that names a release it does not serve never keeps
+  the others from updating. When no host serves anything that checks out, the first refusal is the answer and nothing is changed. The
+  hub's own check does the same per host and keeps the best outcome; `hub ssh install` takes the first host whose signed manifest for
+  the program's own release checks out under the owner's pin.
+- `agora doctor` has one line saying which hosts are used and why (default, flag, variable or file).
+- `install.sh` and `install.ps1` ask every repository and take the one with the highest release whose signed manifest checks out under
+  the release key (a tie: the earlier one), as `agora update` does (`--base-url` / `-BaseUrl`, `AGORA_BASE_URL`: one https address only);
+  every file is checked as before. An install that cannot check signatures (no `ssh-keygen`, `--unsigned`) takes the first repository that
+  answers, so the list names the older repository first until the move is done and is flipped then.
+- `agora update --check` asks the same question: it takes a host's claim only when that host's signed list names the release under the
+  release key it holds (the pinned file, else the built-in one), and a host whose claim fails is named and passed by. A program that is up to date
+  when the only hosts that claim more serve nothing that checks out says so and exits 0, as the hub's check does.
+- The release files keep the names `agora-<target>[.exe]` (programs, `.sha256`, `.sig`, `agora-manifest.json` and its `.sig`, the lists, the
+  desktop installers), because a program already installed builds those names itself.
+
 ## Status of the build (2026-12-13, t-6776)
 
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
