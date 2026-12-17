@@ -106,7 +106,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -127,7 +127,10 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       await new Promise((r) => setTimeout(r, 250));
     }
   }
-  const origin = remote ? remote.origin : `https://localhost:${port}`;
+  // The device QR is hidden on localhost. Use a reserved test name only inside Chromium, keeping the hub on loopback.
+  if (localAlias && (remote || webkit)) throw new Error('localAlias requires a local Chromium stack');
+  const aliasArgs = localAlias ? ['--host-resolver-rules=MAP rc.test 127.0.0.1', '--no-proxy-server'] : [];
+  const origin = remote ? remote.origin : `https://${localAlias ? 'rc.test' : 'localhost'}:${port}`;
   const work = mkdtempSync(join(tmpdir(), 'agt-')); // short: Unix socket paths are limited to about 100 bytes
   const home = join(work, 'h');
   const hubDir = join(work, 'hub');
@@ -210,7 +213,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
       ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed,
+      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...aliasArgs, ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed,
         // AGORA_SCROLLBARS=1: classic scrollbars that take room, as a desktop browser draws them (headless hides them by default).
         ...(process.env.AGORA_SCROLLBARS ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale });
