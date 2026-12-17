@@ -334,7 +334,10 @@ machine-agents =
     }
 palette-go-machines = Show my machines
 palette-language = Language: { $name }
-agent-tokens = { $count } tokens used
+agent-tokens = { $count ->
+    [one] 1 token
+   *[other] { $count } tokens
+} used
 
 start-title = Start an agent
 start-which = Which agent
@@ -1525,7 +1528,10 @@ terminal-find-previous = Previous match
 terminal-find-close = Close find
 terminal-find-none = No match
 terminal-copy-offer = A program in this terminal wants to copy this to your clipboard:
-terminal-copy-offer-length = ({ $count } characters)
+terminal-copy-offer-length = ({ $count ->
+    [one] 1 character
+   *[other] { $count } characters
+})
 terminal-copy-offer-size = ({ $lines } lines, { $count } characters)
 terminal-copy-offer-preview = The text the program offers
 terminal-copy-offer-lines-warning = It has { $lines } lines. Pasted into a shell, each line runs as a command.
@@ -1688,12 +1694,21 @@ provider-moonshot = Moonshot
 map-panel = Map
 map-other = Other
 map-labels-more = +{ $count }
-map-labels-more-title = { $count } more agents
+map-labels-more-title = { $count ->
+    [one] 1 more agent
+   *[other] { $count } more agents
+}
 map-labels-busiest = Busiest
 map-legend = How to read the map
 map-legend-line = Belongs to
 map-legend-message = Message in flight
-map-label = A map of { $machines } machines and { $agents } agents
+map-label = A map of { $machines ->
+    [one] 1 machine
+   *[other] { $machines } machines
+} and { $agents ->
+    [one] 1 agent
+   *[other] { $agents } agents
+}
 map-hub = Your Agora
 map-machine-offline = { $name } (offline)
 map-agent = { $name }, { $state }
@@ -2734,7 +2749,10 @@ machine-restart-cancel = Cancel
 machine-restart-close = Close
 machine-restart-confirm = Restart
 machine-restart-err-too-soon = Agora started on the machine less than 2 minutes ago. Try again in a moment.
-machine-restart-err-too-soon-in = Agora started on the machine less than 2 minutes ago. Try again in { $seconds } seconds.
+machine-restart-err-too-soon-in = Agora started on the machine less than 2 minutes ago. Try again in { $seconds ->
+    [one] 1 second
+   *[other] { $seconds } seconds
+}.
 machine-restart-err-policy = The machine's own settings do not allow a restart from here (`node.restart = off` in its policy file).
 machine-restart-err-busy = The machine is updating, or already restarting.
 machine-restart-err-supervisor = The machine's service cannot restart Agora by itself. Restart its service once (`agora down`, then `agora`), then try again.
@@ -2839,17 +2857,17 @@ quota-view-failed = The plan limits could not be read.
 quota-view-off = This project doesn't share plan limits with its agents.
 quota-view-close = Close
 quota-view-routes = Plan limits
-quota-view-routes-none = No route of this project has a reading yet.
+quota-view-routes-none = No usage data is available for this project’s routes yet.
 quota-view-not-shared = { $count ->
         [one] { $machines } doesn't share its plan limits (its own setting).
        *[other] { $machines } don't share their plan limits (their own setting).
     }
-quota-view-allowed = Routes it may use
-quota-view-allowed-none = No route yet: only those its running agents use.
+quota-view-allowed = Routes this project can use
+quota-view-allowed-none = No routes yet. Only routes used by running agents appear here.
 quota-view-start-on = Could be started on { $machines }
-quota-view-start-nowhere = No machine of this project could start it
+quota-view-start-nowhere = No machine in this project can start this agent
 quota-view-agents = Agents
-quota-view-agents-none = No agent of this project is running.
+quota-view-agents-none = No agents are running in this project.
 quota-view-agent-route = On route { $route }
 quota-view-agent-no-route = Its route is not known
 quota-view-agent-give = You may give it a task
@@ -2869,26 +2887,26 @@ route-advice-title = Where it could go
 route-advice-show = Show
 route-advice-again = Ask again
 route-advice-loading = Checking the task…
-route-advice-failed = Where it could go could not be read.
+route-advice-failed = Could not load suggestions for this task.
 route-advice-missing = This task is missing from the board.
-route-advice-holder = Held by { $agent }
-route-advice-lease = Still holds { $path } for { $time }
+route-advice-holder = { $agent } has this task
+route-advice-lease = { $path } stays locked for another { $time }
 route-advice-none-ready = No place is ready now.
 route-advice-ranked = Best first
 route-advice-listed = Not now
 route-advice-excluded = Left out
 route-advice-read-only = Advice only: nothing is moved, started or given.
 route-advice-start = Start { $kind } on { $machine }
-route-advice-place-checkout = In the holder's checkout
-route-advice-place-machine = On the holder's machine
+route-advice-place-checkout = In the current agent's workspace
+route-advice-place-machine = On the current agent's machine
 route-advice-place-other = On another machine
 route-advice-why-exhausted = Its plan is used up
-route-advice-why-same-group = It shares the holder's used-up plan
+route-advice-why-same-group = It shares the current agent's plan, which has reached its limit
 route-advice-why-reset = Its window reset and nothing was seen since
 route-advice-why-not-shared = Its machine doesn't share plan limits
 route-advice-why-not-allowed = The project may not use its route
 route-advice-why-no-access = You may not give it a task
-route-advice-why-no-machine = No machine of this project could start it
+route-advice-why-no-machine = No machine in this project can start this agent
 route-advice-why-unknown = Its plan is unknown
 quota-group-label = Group { $group }
 project-quota-failed = Could not save your change. Try again.
@@ -4164,7 +4182,10 @@ office-campus-buildings = { $count ->
     [one] One building online
    *[other] { $count } buildings online
 }
-office-campus-buildings-some = { $online } of { $count } buildings online
+office-campus-buildings-some = { $online } of { $count ->
+    [one] 1 building
+   *[other] { $count } buildings
+} online
 office-campus-working = { $count } working
 office-campus-idle = { $count } idle
 office-asked-now = Asked just now
@@ -4391,7 +4412,10 @@ board-filter-placeholder = Filter by title, agent or machine
 board-filter-agent = Agents
 board-filter-machine = Machines
 board-filter-role = Roles
-board-filter-count = { $count } of { $total } tasks
+board-filter-count = { $count } of { $total ->
+    [one] 1 task
+   *[other] { $total } tasks
+}
 board-filter-none-title = No task matches
 board-filter-none-hint = Try other words, or clear the filter.
 board-filter-clear = Clear the filter
@@ -4517,8 +4541,14 @@ install-fact-checks-hash = its checksum from the signed list
 install-fact-from-kept = kept on this machine from an earlier install
 install-fact-checks-kept = its checksum as the machine reads it now, then a start check
 install-fact-files = Files
-install-fact-files-value = { $count } files, run as { $program }
-install-files-show = Show all { $count } files (from { $from })
+install-fact-files-value = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}, run as { $program }
+install-files-show = { $count ->
+    [one] Show the file
+   *[other] Show all { $count } files
+} (from { $from })
 install-files-program = program
 install-explain-kept = The machine keeps this version from an earlier install. Your device signs exactly these details; the machine checks them again and switches back without downloading anything.
 install-running-agents = Agents already running keep the program they started with.
@@ -4789,8 +4819,14 @@ board-archive-done-finished = { $count ->
     [one] 1 task archived.
    *[other] { $count } tasks archived.
     }
-board-archive-done-stopped = Stopped after { $done } of { $total } tasks.
-board-archive-done-failed = Stopped after { $done } of { $total } tasks: { $reason }
+board-archive-done-stopped = Stopped after { $done } of { $total ->
+    [one] 1 task
+   *[other] { $total } tasks
+}.
+board-archive-done-failed = Stopped after { $done } of { $total ->
+    [one] 1 task
+   *[other] { $total } tasks
+}: { $reason }
 board-archive-done-close = Close
 board-task-take-back = Take back
 board-task-take-back-confirm = Take this task back from its agent and return it to Backlog?
@@ -5308,9 +5344,12 @@ shell-usage-not-seen = Not seen since { $when }
 shell-usage-tokens = Tokens by project
 # t-5503: a project's row in Usage's list, with the unit; and the card when no project has used tokens yet.
 shell-usage-project-line = { $count ->
-        [one] { $count } agent · { $tokens } tokens
-       *[other] { $count } agents · { $tokens } tokens
-    }
+    [one] 1 agent
+   *[other] { $count } agents
+} · { $total ->
+    [one] 1 token
+   *[other] { $tokens } tokens
+}
 shell-usage-project-line-none = { $count ->
         [one] { $count } agent · no tokens yet
        *[other] { $count } agents · no tokens yet
@@ -5318,7 +5357,10 @@ shell-usage-project-line-none = { $count ->
 shell-usage-tokens-none = No tokens used yet. They show here once an agent reports them.
 shell-usage-context = Fullest context
 shell-usage-context-none = No agent reports its context yet.
-shell-usage-project-tokens = { $tokens } tokens since its agents started
+shell-usage-project-tokens = { $total ->
+    [one] 1 token
+   *[other] { $tokens } tokens
+} since its agents started
 shell-usage-may-use = Plans it may use
 shell-usage-may-use-line = Its agents start only on these
 shell-usage-may-use-none = None chosen yet: only the plans its running agents use.
@@ -5478,7 +5520,10 @@ flow-edge-run-ends = this task leaves the flow
 flow-edge-with-note = { $then } with “{ $note }”
 flow-edge-with-note-output = { $then } with “{ $note }” and the check’s output
 flow-edge-with-output = { $then } with the check’s output
-flow-edge-loop = at most { $max } times, then { $then }
+flow-edge-loop = { $max ->
+    [one] at most once
+   *[other] at most { $max } times
+}, then { $then }
 flow-edge-exhausted-default = move it to { $column } and tell the leader
 flow-steps-again = Then the next task, from 1
 flow-steps-here = { $count } here
@@ -5493,7 +5538,10 @@ flow-run-waiting-you = Waiting for you
 flow-run-moving = Moving on
 flow-run-paused = The flow is paused
 flow-run-ended = The flow ended for it
-flow-run-ended-back = Went back { $count } times; the flow stopped for it
+flow-run-ended-back = { $count ->
+    [one] Went back once. The flow stopped for this task.
+   *[other] Went back { $count } times; the flow stopped for it
+}
 flow-run-in = In the flow { $flow }
 flow-run-went-back = Went back { $count } { $count ->
     [one] time
@@ -5504,16 +5552,37 @@ flow-state-stopped = Stopped
 flow-state-budget-spent = Paused
 flow-state-expired = Ended
 flow-state-replaced = Replaced
-flow-facts-tasks-used = { $used } of { $limit } tasks taken
-flow-facts-tasks = up to { $limit } tasks
-flow-facts-checks-used = { $used } of { $limit } checks this hour
-flow-facts-checks = up to { $limit } checks an hour
+flow-facts-tasks-used = { $used } of { $limit ->
+    [one] 1 task
+   *[other] { $limit } tasks
+} taken
+flow-facts-tasks = up to { $limit ->
+    [one] 1 task
+   *[other] { $limit } tasks
+}
+flow-facts-checks-used = { $used } of { $limit ->
+    [one] 1 check
+   *[other] { $limit } checks
+} this hour
+flow-facts-checks = up to { $limit ->
+    [one] 1 check
+   *[other] { $limit } checks
+} an hour
 # t-6579: a running flow at a limit: all it may take, or all the checks this hour allows.
-flow-facts-tasks-full = all { $limit } tasks taken
-flow-facts-checks-full = all { $limit } checks of this hour used
+flow-facts-tasks-full = { $limit ->
+    [one] the only task was taken
+   *[other] all { $limit } tasks taken
+}
+flow-facts-checks-full = { $limit ->
+    [one] the only check this hour was used
+   *[other] all { $limit } checks of this hour used
+}
 flow-facts-until = until { $time }
 flow-line-name = Flow { $name }
-flow-line-budget-spent = It took its { $tasks } tasks. Work already given stays with its agents.
+flow-line-budget-spent = { $tasks ->
+    [one] It took its one task.
+   *[other] It took its { $tasks } tasks.
+} Work already given stays with its agents.
 flow-line-expired = Its time ran out at { $time }.
 flow-line-stopped = Stopped at { $time }.
 flow-line-dismiss = Hide this line
@@ -5550,7 +5619,10 @@ flow-section-flow = Flow
 flow-section-step = Step
 flow-section-step-line = { $n } · { $step }
 flow-section-went-back = Went back
-flow-section-went-back-of = { $count } of { $max } times
+flow-section-went-back-of = { $count } of { $max ->
+    [one] 1 time
+   *[other] { $max } times
+}
 flow-section-note = Last note
 flow-section-output = The check’s output, as it printed it
 flow-run-state-running = Running
@@ -5650,7 +5722,13 @@ flow-sign-check-context = Each check runs as that machine’s user in the agent�
 flow-sign-limits-line = { $tasks } { $tasks ->
     [one] task
    *[other] tasks
-} · { $steps } steps a task · { $checks } checks an hour
+} · { $steps ->
+    [one] 1 step
+   *[other] { $steps } steps
+} a task · { $checks ->
+    [one] 1 check
+   *[other] { $checks } checks
+} an hour
 flow-sign-until = until { $time }
 flow-sign-part-role = { $role } ({ $agents })
 flow-sign-holder-running = { $who } — running
@@ -5888,7 +5966,10 @@ chat-prev = Previous message
 chat-next = Next message
 chat-no-match = No matching messages
 prompt-expand = Large editor
-prompt-length = { $count } characters
+prompt-length = { $count ->
+    [one] 1 character
+   *[other] { $count } characters
+}
 brief-title = Specialization
 brief-hint = Edit the first message for this start. The team role still determines which flow steps this agent can take.
 brief-instructions = Additional instructions

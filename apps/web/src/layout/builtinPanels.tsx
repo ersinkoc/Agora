@@ -118,7 +118,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
             { key: 'account', node: <AccountChip agent={a} /> },
             { key: 'started-by', node: a.parentName ? <span className="ide-chip">{t('helper-started-by', { name: visible(a.parentName) })}</span> : null },
             { key: 'elapsed', node: !a.closed && a.startedMs !== undefined && ctx.state.link === 'live' ? <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(Math.max(0, now - a.startedMs))}</span> : null },
-            { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('agent-tokens', { count: shortCount(a.tokens) })}</span> : null },
+            { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('usage-total-tokens', { count: a.tokens, short: shortCount(a.tokens) })}</span> : null },
           ]} />
         </AgentMenuArea>
         <AgentQuotaButton agent={a} className="info-cell info-cell--end flex flex-none cursor-pointer items-center justify-center hover:text-ink" />

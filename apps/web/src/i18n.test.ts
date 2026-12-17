@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { shortCount } from './components/sessionChoice';
 import { actionKey } from './net/audit';
 import { chooseLanguage, directionOf, getLanguage, getLanguagePreference, pickLanguage, setLanguage, subscribeLanguage, t } from './i18n';
 
@@ -12,6 +13,28 @@ function sources(dir: string): string[] {
 describe('i18n', () => {
   // Node exposes the system locale through navigator too; translation assertions must choose their own language.
   beforeEach(() => setLanguage('en'));
+  it('uses the selected language for compact counts and singular or plural labels', () => {
+    for (const language of ['en', 'tr']) {
+      setLanguage(language);
+      expect(shortCount(12500)).toBe(new Intl.NumberFormat(language, { notation: 'compact', maximumFractionDigits: 1 }).format(12500));
+      for (const count of [0, 1, 2]) {
+        const tr = language === 'tr';
+        const characters = tr ? 'karakter' : count === 1 ? 'character' : 'characters';
+        expect(t('prompt-length', { count })).toBe(`${count} ${characters}`);
+        expect(t('terminal-copy-offer-length', { count })).toBe(`(${count} ${characters})`);
+        expect(t('agent-tokens', { count })).toBe(tr ? `${count} token kullanıldı` : `${count} ${count === 1 ? 'token' : 'tokens'} used`);
+      }
+    }
+  });
+
+  it('uses each independent count for English plurals', () => {
+    expect(t('flow-sign-limits-line', { tasks: 2, steps: 1, checks: 1 })).toBe('2 tasks · 1 step a task · 1 check an hour');
+    expect(t('flow-run-ended-back', { count: 1 })).toContain('Went back once');
+    expect(t('map-label', { machines: 1, agents: 2 })).toBe('A map of 1 machine and 2 agents');
+    expect(t('shell-usage-project-line', { count: 2, total: 1, tokens: '1' })).toBe('2 agents · 1 token');
+    expect(t('board-filter-count', { count: 0, total: 1 })).toBe('0 of 1 task');
+  });
+
   it('has every literal key used with t()', () => {
     const keys = new Set<string>();
     for (const f of sources('src')) {

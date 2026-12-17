@@ -21,7 +21,7 @@ describe('role presets', () => {
     expect([dev.id, dev.role, dev.bundled, dev.folder, dev.kinds]).toEqual(['role-board-keeper', 'board_keeper', true, 'project', helper.kinds]);
     expect(dev.instruction).toMatch(/^You were started as this project's Board keeper\. Call team_role/);
     setLanguage('tr');
-    expect(rolePreset('leader')!.instruction).toMatch(/^Bu projenin Lider rolü için başlatıldın\./);
+    expect(rolePreset('leader')!.instruction).toMatch(/^Bu projede Lider rolüyle başlatıldınız\./);
     // No usable bundled preset: no role preset either.
     expect(rolePreset('developer', null)).toBeUndefined();
   });

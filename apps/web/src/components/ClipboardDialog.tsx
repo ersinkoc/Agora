@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora.js';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { toHex } from '../net/approval';
 import { writeClipboardText } from '../net/clipboard';
 import { generateClipboardDeviceKey, openClipboardBody, openClipboardPreview, sealClipboardItem, type ClipboardText } from '../net/clipboardCrypto';
@@ -262,7 +262,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
             {entries.length > 0 && <ul className="grid list-none gap-2 p-0">{entries.map((entry) => (
               <li key={toHex(entry.id)} className="flex min-w-0 items-center gap-2 rounded-s border border-line p-2">
                 <span className="min-w-0 flex-1 truncate" dir="auto">{entry.preview}</span>
-                <time dateTime={new Date(entry.at).toISOString()} className="shrink-0 text-xs text-muted">{new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(entry.at)}</time>
+                <time dateTime={new Date(entry.at).toISOString()} className="shrink-0 text-xs text-muted">{new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(entry.at)}</time>
                 {entry.source && <span className="truncate text-xs text-muted" dir="auto">{entry.source}</span>}
                 <Button disabled={busy} onClick={() => take(entry)}>{t('clipboard-window-open-item')}</Button>
               </li>

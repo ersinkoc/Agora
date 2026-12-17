@@ -173,7 +173,7 @@ describe('the Usage place', () => {
     expect(main).not.toContain('shell-usage__bars');
     for (const lang of ['en', 'tr'] as const) {
       setLanguage(lang);
-      for (const k of ['shell-usage-project-line', 'shell-usage-project-line-none', 'shell-usage-tokens-none']) expect(t(k, { count: 2, tokens: '3M' }), `${lang} ${k}`).not.toBe(k);
+      for (const k of ['shell-usage-project-line', 'shell-usage-project-line-none', 'shell-usage-tokens-none']) expect(t(k, { count: 2, total: 3_000_000, tokens: '3M' }), `${lang} ${k}`).not.toBe(k);
     }
   });
 

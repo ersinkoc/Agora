@@ -126,7 +126,7 @@ function UsageSecond(props: PlaceProps) {
       {shownProjects.length > 0 && <div className="shell-group"><span>{t('shell-usage-projects')}</span></div>}
       {shownProjects.map((p) => <ListRow key={p.key} current={nav.item === projectItem(p)} onClick={() => nav.go('usage', projectItem(p))} leading={<Icon name="folder" className="size-4 text-muted" />}
         label={<span className="shell-two"><b>{visible(p.name)}</b><span>{p.tokens > 0
-          ? t('shell-usage-project-line', { count: p.agents.length, tokens: shortCount(p.tokens) })
+          ? t('shell-usage-project-line', { count: p.agents.length, total: p.tokens, tokens: shortCount(p.tokens) })
           : t('shell-usage-project-line-none', { count: p.agents.length })}</span></span>} />)}
     </div>
   </>;
@@ -185,7 +185,7 @@ function ProjectUsage({ project, projectId, plans }: { project: UsageProject; pr
   const allowed = view?.allowed ?? [];
   return <div className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{visible(project.name)}</h2>
-      <span className="shell-meta">{t('usage-agents', { count: project.agents.length })} · {t('shell-usage-project-tokens', { tokens: shortCount(project.tokens) })}</span></header>
+      <span className="shell-meta">{t('usage-agents', { count: project.agents.length })} · {t('shell-usage-project-tokens', { total: project.tokens, tokens: shortCount(project.tokens) })}</span></header>
     <section className="shell-usage__card" aria-label={t('shell-usage-may-use')}>
       <header className="shell-usage__cardhead"><h3>{t('shell-usage-may-use')}</h3><span className="shell-meta">{t('shell-usage-may-use-line')}</span></header>
       {view === undefined ? <p className="shell-meta">{t('quota-view-loading')}</p>

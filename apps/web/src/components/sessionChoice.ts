@@ -1,3 +1,4 @@
+import { getLanguage } from '../i18n';
 import type { ConfigOptionModel, SessionModel, SessionOptionModel } from '../model';
 
 // ADR-0058: what the session bar of a chat agent shows and asks. Pure, so it is tested without a page.
@@ -21,7 +22,7 @@ export function contextLabel(s: SessionModel | undefined): { key: 'session-conte
 export const contextFill = (pct: number): 'bg-accent' | 'bg-needs-you' => (pct >= 80 ? 'bg-needs-you' : 'bg-accent');
 
 // "12.3k", "1.2M": a token count short enough for a chip.
-export function shortCount(n: number, locale?: string): string {
+export function shortCount(n: number, locale = getLanguage()): string {
   return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 }
 

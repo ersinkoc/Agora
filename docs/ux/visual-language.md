@@ -30,6 +30,15 @@ Users see plain words; internal terms stay in code and docs (`glossary.md` lists
 | Agent state `blocked` | Needs you |
 | Agent state `done` | Finished |
 
+### Turkish voice
+
+Use formal **siz** forms in instructions, explanations, questions, hints, prompts, errors and confirmations across clients.
+Write “Girin”, “Seçin” and “Yapabilirsiniz”. Keep the same form of address throughout a sentence.
+
+Compact control names follow the neutral convention for Turkish interfaces. Keep short action labels such as “Kaydet”,
+“Kapat”, “Göster”, “Aç” and “Vazgeç”, including menu items and key names. A button can say “Seç” while its hint
+says “Bir klasör seçin.”
+
 ### Complexity budget
 - At most **one primary action** per screen.
 - At most **two visible side panels** at once; others are reached through tabs or the command palette.

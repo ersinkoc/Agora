@@ -142,9 +142,9 @@ approval-expired = { $approval_id } isteğinin süresi doldu.
 approval-signature_invalid = { $approval_id } isteğine verilen yanıt doğrulanamadı.
 approval-grant_required = Bu makine önce sizden izin istiyor: { $command }.
 approval-scope_forbidden = Bu makine ajanların sormadan iş yapmasına izin vermiyor; yalnızca bu istek için izin verilebilir.
-approval-scope_unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir şey gönderilmedi; yeniden yanıtla.
+approval-scope_unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir şey gönderilmedi; yeniden yanıtlayın.
 approval-always_only_forbidden = Ajan “{ $action }” için izin istedi ve yalnızca hatırlayacağı bir yanıt sundu. Bu makine yalnızca tek seferlik yanıtlara izin veriyor, bu yüzden reddedildi.
-approval-adapter_outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlat, sonra yanıtla.
+approval-adapter_outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlatın, sonra yanıtlayın.
 # t-944: needs a native read.
 approval-signature_required = Bu makine yanıtın okuduğunuz şeyi adlandırmasını istiyor; bu cihaz ise eski yolla imzaladı. Bu uygulamayı ya da terminal istemcisini güncelleyin, sonra yeniden yanıtlayın ({ $domain }).
 # t-946: needs a native read.

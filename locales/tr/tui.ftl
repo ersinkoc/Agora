@@ -920,8 +920,8 @@ tui-changes-whole = Ajan listesinde r, değişikliklerin tamamını gösterir.
 # M8.9: a shared board's owner settings in the terminal client (ADR-0130, ADR-0131).
 tui-settings-title = Pano ayarları: { $project }
 tui-settings-dispatcher = Görevi bir ajana veren kişiye, görev kabul edilince haber ver
-tui-settings-channel = Kabul edilen görevleri şuraya yaz:
-tui-settings-nowhere = hiçbir yere
+tui-settings-channel = Kabul edilen görevlerin kanalı ·
+tui-settings-nowhere = yok
 tui-settings-pickup = Boştaki ajanlar işaretli görevleri alır, şunlardan:
 tui-settings-machine = { $name } makinesi
 tui-settings-kind = { $kind } ajan türü
