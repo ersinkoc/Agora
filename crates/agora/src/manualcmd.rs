@@ -339,7 +339,9 @@ mod tests {
                 );
                 let args = &args[1..];
                 // `main` answers these before it reads a command.
-                if matches!(args, [h] if h == "--help" || h == "--version") {
+                if matches!(args, [h] if h == "--help" || h == "--version")
+                    || crate::wants_command_help(args)
+                {
                     seen += 1;
                     continue;
                 }
@@ -705,6 +707,9 @@ mod tests {
         list.push(agora_mesh::mcp::take_next_tool());
         // ADR-0130 Amendment C: listed while messages may cross machines, as the topic says.
         list.push(agora_mesh::mcp::project_notices_tool());
+        // ADR-0088 and ADR-0156: listed where the node takes the preview and where the hub agreed the quota view.
+        list.push(agora_mesh::mcp::preview_tool());
+        list.extend(agora_mesh::mcp::quota_tools());
         list
     }
 

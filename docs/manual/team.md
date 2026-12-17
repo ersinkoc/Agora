@@ -57,7 +57,7 @@ agora team unbind github.com/acme/shop#9f1c2d far/agent-3
 - `role` gives a role. `none` takes the agent's role away.
 - `unbind` keeps the role and lets go of the run behind it, for an agent that stopped for good.
 
-The agent is named as `MACHINE/AGENT_ID`, as the window and `agent_status` write it. The hub checks it by the agent's first run, so an
+The agent is named as `MACHINE/AGENT_ID`, as the window writes it. The hub checks it by the agent's first run, so an
 id that a later agent reuses never takes over an earlier agent's role. An agent the hub cannot check, or one with no role to
 unbind, is refused before anything is sent.
 

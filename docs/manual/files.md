@@ -51,6 +51,8 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `agents/` | programs installed by `agora agent install NAME --list FILE --root-key KEY` |
 | `adapters/` | adapters installed by `agora adapter install NAME` |
 | `m/` | each agent's own mesh socket (`agora manual mesh`) |
+| `run/` | the lock, socket, key and process files of the local service and the agent keeper while they run |
+| `tui-device.p8` | this machine's terminal-client device key, which signs what you confirm there. Keep it private |
 
 `agora node run --data DIR` selects the node's data folder. The hub link still comes from `link/` in
 the Agora folder. An enrolled node started with `--data` prints the link folder at startup. To run

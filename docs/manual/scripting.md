@@ -109,8 +109,9 @@ agora manual files
   certificates.
 - `agora agent explain KIND --file SCREEN` replays a captured terminal screen and says which rule of the kind's manifest decides its
   state, and why each other rule did not. It needs no node.
-- Run `agora --help` for the command list. Put `--help` directly after `agora`.
-  Appending it to a subcommand gives a usage error (exit code 2).
+- Run `agora --help` for the command list, and put `--help` after a command's name (for example `agora join --help`) for the
+  usage of that command. A command typed wrongly shows its own usage the same way, with exit code 2. The one exception is `agora agent prompt`,
+  whose last words are the text for the agent: read its line in `agora --help`.
 
 ## Example
 
