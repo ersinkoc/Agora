@@ -1,6 +1,6 @@
 import { writeClipboardText } from '../net/clipboard';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import type { CallStatus, ChatLine } from '../net/chat';
 import { parseHunks } from '../net/diff';
 import { blocks, inlines, type Block, type Inline } from '../net/markdown';
@@ -100,9 +100,9 @@ function BlockView({ block }: { block: Block }) {
 }
 
 function fullStamp(atMs: number): string | undefined {
-  return atMs > 0 ? new Date(atMs).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : undefined;
+  return atMs > 0 ? new Date(atMs).toLocaleString(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : undefined;
 }
-const clock = (atMs: number): string => new Date(atMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clock = (atMs: number): string => new Date(atMs).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' });
 
 // What the agent said, with the Markdown it writes drawn as such. It grows in place while it streams: the parsed blocks of text that did
 // not change keep their elements, so nothing above the end moves or flickers.
@@ -567,7 +567,7 @@ const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line
 
 // Where the day changes: a line with the date, in the reader's own format.
 function DateRule({ atMs }: { atMs: number }) {
-  const label = new Date(atMs).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  const label = new Date(atMs).toLocaleDateString(getLanguage(), { weekday: 'long', month: 'long', day: 'numeric' });
   return <div role="separator" aria-label={label} className="flex items-center gap-3 py-1 text-xs text-muted"><span className="h-px flex-1 bg-line" /><span>{label}</span><span className="h-px flex-1 bg-line" /></div>;
 }
 

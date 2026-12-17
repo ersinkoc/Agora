@@ -1,6 +1,6 @@
 import { writeClipboardText } from '../net/clipboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { baseName, diffCut, namesAll, readDiff, type DiffFile, type DiffSource, type DiffStatus } from '../net/diff';
 import { ancestors, changedFolders, changeMarks, crumbs, findMatches, holderOf, statusByPath, type ChangeMark, type HeldFile, type Match } from '../net/fileview';
 import { decodeText, formatSize, joinPath, readFailure, type FileItem, type WorkspaceFiles } from '../net/files';
@@ -471,7 +471,7 @@ export function TreeLevel({ dir, depth, listings, open, list, toggle, pick, acti
 }
 
 /** The hour and minute a lease runs until, in the person's own format. */
-const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clock = (ms: number): string => new Date(ms).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' });
 
 // Letters typed in this view are this view's: the window's one-letter shortcuts (`n`, the next agent that needs you) must not act
 // behind it. Keys with a modifier, Escape and the like still reach the window (the dialog closes on Escape, the palette opens).

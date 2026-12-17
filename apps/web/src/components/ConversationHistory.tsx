@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import type { TranscriptItem } from '../net/transcript';
 import { visible } from '../net/hidden';
 import { Icon } from './Icon';
@@ -54,7 +54,7 @@ export function ConversationHistory({ items, name }: { items: TranscriptItem[]; 
           {item ? <>
             <div className="mb-3 flex items-center justify-between gap-2 text-xs text-muted">
               <strong className="truncate text-ink">{item.kind === 'user' ? t('chat-you') : visible(name)}</strong>
-              {!!time && <time className="shrink-0">{new Date(time).toLocaleString()}</time>}
+              {!!time && <time className="shrink-0">{new Date(time).toLocaleString(getLanguage())}</time>}
             </div>
             <Item item={item} notice={() => null} />
           </> : <p className="text-sm text-muted">{t('chat-no-match')}</p>}

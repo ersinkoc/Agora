@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { contextMenu } from '../layout/ContextMenu';
 import { AgentMenuContext } from './agentMenu';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { agoWords } from '../net/time';
@@ -146,7 +146,7 @@ function Meta({ m, machineTags = true }: { m: MessageModel; machineTags?: boolea
 /** How long ago, as the rest of the window says it ("6 min ago", t-4500), the exact time in its tooltip. */
 export function When({ atMs, now, className = 'team-msg__time' }: { atMs: number; now: number; className?: string }) {
   if (!atMs) return null;
-  return <time className={className || undefined} dateTime={new Date(atMs).toISOString()} title={new Date(atMs).toLocaleString()}>{agoWords(atMs, now)}</time>;
+  return <time className={className || undefined} dateTime={new Date(atMs).toISOString()} title={new Date(atMs).toLocaleString(getLanguage())}>{agoWords(atMs, now)}</time>;
 }
 
 function MessageRow({ m, agent, now, machineTags, onOpen }: { m: MessageModel; agent?: AgentTileModel; now: number; machineTags: boolean; onOpen: (row: HTMLElement) => void }) {

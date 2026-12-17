@@ -32,12 +32,13 @@ describe('Team chat time words (t-4500)', () => {
     expect(agoWords(NOW - 6 * 60_000, NOW)).toBe('6 dk. önce');
   });
 
-  it('a message row says "6 min ago", its exact time in the tooltip', () => {
+  it.each([['en', '6 min ago'], ['tr', '6 dk. önce']])('a message and its exact time tooltip use the window language (%s)', (lang, relative) => {
+    setLanguage(lang);
     const m: MessageModel = { from: 'codex · teal', fromId: 'n1/a2', to: 'claude · plum', body: 'Short.', atMs: NOW - 6 * 60_000, crossMachine: false };
     act(() => root.render(<TeamChat messages={[m]} fleet={[]} now={NOW} />));
     const time = host.querySelector('.team-msg__time');
-    expect(time?.textContent).toBe('6 min ago');
-    expect(time?.getAttribute('title')).toBe(new Date(m.atMs).toLocaleString());
+    expect(time?.textContent).toBe(relative);
+    expect(time?.getAttribute('title')).toBe(new Date(m.atMs).toLocaleString(lang));
   });
 
   it('the room and conversation rows say it the same way', () => {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { actionKey, outcomeKind, outcomeMark, type AuditResult, type AuditRow } from '../net/audit';
 import { errorText } from '../net/errorText';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { PageFrame } from './PageFrame';
 
 // Who did what on this hub, newest first. The hub shows it to its owner only.
@@ -34,7 +34,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
             const words = outcome === 'problem' ? problem(r) : undefined;
             return (
               <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
-                <span className="muted">{new Date(r.atMs).toLocaleString()}</span>
+                <span className="muted">{new Date(r.atMs).toLocaleString(getLanguage())}</span>
                 {/* K18: a reported decision whose device this hub does not know names the device instead of a person. */}
                 {mark && !r.who && r.device
                   ? <span className="muted mono min-w-0 max-w-24 wrap-anywhere" title={t('audit-reported-device-hint')}>{r.device}</span>

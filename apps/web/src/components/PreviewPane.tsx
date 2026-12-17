@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { openHubInBrowser } from '../net/desktopBrowser';
@@ -19,7 +19,7 @@ const WIDTH: Record<Size, string | undefined> = { full: undefined, tablet: '820p
 const HOURS = [1, 8, 24] as const;
 const DEFAULT_HOURS = 8;
 const keyOf = (f: Pick<Forward, 'node' | 'id'>) => `${f.node}/${f.id}`;
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' });
 
 // ADR-0088 step 4: the Preview pane. The forwards this browser opened are shown in a frame on their own origin (a port of the hub's),
 // entered with a ticket the hub gives only to their opener; a port is opened on a machine with this device's signature; the machines'

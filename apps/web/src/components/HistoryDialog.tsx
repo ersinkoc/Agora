@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { CommitItem } from '../net/history';
 import { visible } from '../net/hidden';
@@ -39,7 +39,7 @@ export function HistoryDialog({ agent, load, onClose, returnFocus, unavailable }
                   {commits.map((c) => (
                     <li key={c.id} className="rounded-m border border-line px-3 py-2">
                       <div className="break-words font-medium">{c.subject ? visible(c.subject) : t('history-no-subject')}</div>
-                      <div className="muted mt-0.5"><span className="font-mono">{c.id.slice(0, 8)}</span> · {visible(c.author)} · {new Date(c.atMs).toLocaleString()}</div>
+                      <div className="muted mt-0.5"><span className="font-mono">{c.id.slice(0, 8)}</span> · {visible(c.author)} · {new Date(c.atMs).toLocaleString(getLanguage())}</div>
                     </li>
                   ))}
                 </ol>
