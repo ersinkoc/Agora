@@ -36,6 +36,12 @@ export function mainNeeds(place: PlaceId, item: string | undefined, approvals: r
 }
 
 /** The sidebar's Needs you lists without what the main area shows. */
+/** ADR-0024 Amendment B (K5): whether the right sidebar's Needs you tab holds anything the main area does not show, so it would say
+ *  more than "Nothing else waits". */
+export function sidebarHasNews(side: { approvals: readonly unknown[]; attention: readonly unknown[]; pairing?: { cards: readonly unknown[] } }): boolean {
+  return side.approvals.length + side.attention.length + (side.pairing?.cards.length ?? 0) > 0;
+}
+
 export function withoutMain<P extends { cards: readonly PairCard[] }>(shown: MainNeeds | undefined, lists: { approvals: readonly ApprovalModel[]; attention: readonly AgentTileModel[]; pairing?: P }):
   { approvals: readonly ApprovalModel[]; attention: readonly AgentTileModel[]; pairing?: P } {
   if (!shown) return lists;

@@ -81,7 +81,7 @@ import { GiveContext } from './GiveTask';
 import { Shell } from '../shell/Shell';
 import { PLACES } from '../shell/places';
 import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
-import { mainNeeds, withoutMain } from '../shell/sidebarShown';
+import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
 import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
@@ -270,7 +270,18 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // t-4267 (UI round 3, R3-6): in the shell whether the right sidebar is open is remembered per place once the person opens or folds it
   // there. Settings and Team chat start folded, and other places with no choice follow the window's sidebar default (t-3974).
   const [placeSidebar, setPlaceSidebar] = useState<SidebarChoices>(() => loadSidebarChoices());
-  const showHere = shellOn ? (placeSidebar[shellAt.place] ?? (shellAt.place !== 'settings' && shellAt.place !== 'chat' && showDetails)) : showDetails;
+  // ADR-0024 Amendment B (K5): on Home, with no choice of the person's there, the sidebar starts as its rail when its Needs you tab would
+  // only say "Nothing else waits" (Home's card shows the one request). It is decided as Home is entered, so it never opens or folds by
+  // itself while the person looks; the rail's counts still say what arrives. Until the hub's lists have come it is the rail, and the
+  // choice is made once they have.
+  const homeStart = useRef<{ entered: boolean; open: boolean }>({ entered: false, open: false });
+  if (shellAt.place !== 'home') homeStart.current = { entered: false, open: false };
+  else if (!homeStart.current.entered && link === 'live') {
+    const side = withoutMain(mainNeeds('home', undefined, approvals, fleet, pairing?.cards ?? []), { approvals, attention: needsAttention(fleet), pairing });
+    homeStart.current = { entered: true, open: sidebarHasNews(side) };
+  }
+  const placeDefault = shellAt.place === 'home' ? homeStart.current.open : shellAt.place !== 'settings' && shellAt.place !== 'chat';
+  const showHere = shellOn ? (placeSidebar[shellAt.place] ?? (placeDefault && showDetails)) : showDetails;
   const detailsShown = showHere && (!shellOn || endRoom || overFloor);
   const foldedForRoom = showHere && !detailsShown;
   const setDetailsOpen = useCallback((open: boolean) => {

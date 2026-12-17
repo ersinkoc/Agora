@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // t-4267 (UI round 3, R3-6; the t-4232 gap audit, item 1): the right sidebar never repeats the request the main area shows (Home's first
 // request, Needs you's chosen one, or with none chosen all of them); it lists the others, or says nothing else waits. Whether it is open
-// is remembered per place once the person opens or folds it there; a place with no choice keeps the default, open.
+// is remembered per place once the person opens or folds it there; a place with no choice keeps the default, open, except a quiet Home
+// (ADR-0024 Amendment B, K5).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,5 +110,27 @@ describe('the window shell', () => {
     draw([]);
     expect(side().getAttribute('data-open')).toBe('false');
     expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toEqual({ board: false });
+  });
+
+  // ADR-0024 Amendment B (K5): Home's sidebar starts as its rail when it would only say "Nothing else waits"; the choice is made as Home
+  // is entered, and the person's own choice there wins.
+  it('starts as its rail on a quiet Home, open on a Home with more than its one request, and keeps the person choice', async () => {
+    const quiet = [agent('n1/a'), agent('n1/b', { state: 'working' }), agent('n1/c', { state: 'working' })];
+    localStorage.setItem('agora.shell.place', 'home');
+    draw(two.slice(0, 1), quiet);
+    expect(side().getAttribute('data-open')).toBe('false');
+    // A second request arrives while the person looks: the sidebar does not open by itself.
+    draw(two);
+    expect(side().getAttribute('data-open')).toBe('false');
+    // Entered again with two requests waiting, it starts open.
+    go('Board');
+    go('Home');
+    expect(side().getAttribute('data-open')).toBe('true');
+    // The person folds it on Home: that wins from now on, also with news.
+    act(() => sidebarSwitch().click());
+    go('Board');
+    go('Home');
+    expect(side().getAttribute('data-open')).toBe('false');
+    expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toMatchObject({ home: false });
   });
 });

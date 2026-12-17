@@ -113,7 +113,9 @@ The old right rail's five places as tabs, beside the main area, never over it (t
   five icon tabs (**Needs you, Changes, Projects, Team chat, Usage**, `Alt Shift 1…5` in the old rail's order, so each key means
   the same in both frames; the counts as pills), then the tab's list.
 - Closed, it keeps a 44 px rail of the same five icons with their counts; a click opens it on that tab. The tab is remembered per window;
-  open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open.
+  open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open, except
+  Home (ADR-0024 Amendment B, K5): there it starts as its rail when its Needs you tab would only say "Nothing else waits", decided as
+  Home is entered (once the hub's lists have come), so it never opens or folds by itself while the person looks.
 - The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card stays in
   the Needs you place. It never repeats a request the main area shows: on Home it leaves out Home's first and lists the others, or
   "Nothing else waits" (t-4267; `screens/sidebar-{home,needs}-{1440,1280}-{dark,light}.png`). On the Needs you place it has no Needs
