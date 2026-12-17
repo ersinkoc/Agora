@@ -117,10 +117,6 @@ export interface FlowSource {
 
 export const FlowContext = createContext<FlowSource | undefined>(undefined);
 
-export function useFlowSource(): FlowSource | undefined {
-  return useContext(FlowContext);
-}
-
 /**
  * The key a board's flow is found by: as its team (a flow is kept with the team, ADR-0169), the project for the hub's board and the
  * project with its machine for a machine's own board. `undefined` where this copy of the project shows no team, so no flow.

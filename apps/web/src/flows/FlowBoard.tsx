@@ -28,11 +28,6 @@ export function tasksTaken(tasks: readonly { flowRun?: TaskFlowRun }[], flow: Pr
   return tasks.filter((task) => task.flowRun?.sha === flow.sha).length;
 }
 
-/** What of the flow's limits is used, and until when: "3 of 10 tasks taken · up to 20 checks an hour · until 6:40 PM". */
-export function flowFacts(flow: ProjectFlow, now: number, taken?: number): string {
-  return flowFactParts(flow, now, taken).join(' · ');
-}
-
 /** The facts one by one, most needed first: the board's line drops them from the end when it is narrow (until, then the checks). */
 export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): string[] {
   // Set up before this window opened: it says so, and nothing of limits or end it does not know (agent-224, S5b).

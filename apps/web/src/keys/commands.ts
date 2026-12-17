@@ -123,7 +123,6 @@ export function setPluginCommands(defs: readonly CommandDef[]): void {
   pluginDefs = defs.filter((d) => isPluginCommandId(d.id) && !!d.plugin);
   pluginListeners.forEach((l) => l());
 }
-export const pluginCommands = (): readonly CommandDef[] => pluginDefs;
 export const subscribePluginCommands = (l: () => void) => { pluginListeners.add(l); return () => { pluginListeners.delete(l); }; };
 /** Every command this window has now: its own, then the loaded plugins'. */
 export const allCommands = (): readonly CommandDef[] => (pluginDefs.length === 0 ? COMMANDS : [...COMMANDS, ...pluginDefs]);

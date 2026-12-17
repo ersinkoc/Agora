@@ -5,7 +5,6 @@ home-title = Ana sayfa
 gallery-title = Bileşen galerisi
 attention-title = Sizi bekleyenler
 attention-empty = Her şey sakin. Sizi bekleyen yok.
-fleet-title = Ajanlarınız
 fleet-empty = Henüz ajan yok. Bir ajan başlatın, burada görünsün.
 fleet-watch-empty = Henüz çalışan ajan yok.
 
@@ -50,7 +49,6 @@ focus-why-agent = Ajan bunu kendisi bildirdi.
 focus-why-screen = Ajanın ekranında görünenden okundu.
 focus-not-found = Bu ajan artık burada değil.
 
-approvals-title = Yanıtınızı bekleyenler
 approval-title = { $name } izin istiyor
 approval-allow = İzin ver
 approval-deny = Reddet
@@ -325,7 +323,6 @@ palette-language = Dil: { $name }
 agent-tokens = { $count } token kullanıldı
 
 start-title = Ajan başlat
-start-where = Nerede
 start-which = Hangi ajan
 start-loading = Makineye soruluyor…
 start-kinds-failed = Makine yanıt vermedi. Yeniden deneyin.
@@ -585,9 +582,6 @@ board-card-parent-task = Üst görev: { $title }
 board-card-subtask-progress = { $total } alt görevin { $accepted } tanesi kabul edildi
 board-card-waits-on-archived = Arşivlenmiş bir kartı bekliyor
 board-card-waits = Bitmemiş bir görevi bekliyor
-board-card-owner = Ajan: { $name }
-board-card-workspace = Çalışma alanı
-board-card-branch = Dal
 board-handoff-pending = { $name } için görev devri bekliyor
 board-handoff-delivered = Görev devri { $name } alıcısına ulaştı
 board-handoff-failed = { $name } için görev devri başarısız oldu
@@ -598,7 +592,6 @@ board-handoff-acknowledge-failed = Devir görüldü olarak işaretlenemedi. Tekr
 board-handoff-history = Devir geçmişi
 board-card-holds = { $count } dosya tutuluyor
 board-card-actions = Görev işlemleri
-board-card-more-paths = ve { $count } tane daha
 board-show-more = Daha fazla göster ({ $count } / { $total })
 # ADR-0095 adım 2: Bekleyen bir görevi bir ajana vermek.
 give-action = Bir ajana ver
@@ -814,7 +807,6 @@ history-no-subject = (mesaj yok)
 chat-empty = Henüz bir şey söylenmedi. Aşağıdan ona ne yapacağını söyleyin.
 chat-empty-watching = Henüz bir şey söylenmedi.
 chat-log = Konuşma
-chat-plan = Plan
 chat-plan-steps =
     { $count ->
         [one] Plan · { $count } adım
@@ -824,11 +816,6 @@ chat-plan-earlier =
     { $count ->
         [one] Önceki plan · { $count } adım
        *[other] Önceki plan · { $count } adım
-    }
-chat-steps-earlier =
-    { $count ->
-        [one] { $count } önceki adım
-       *[other] { $count } önceki adım
     }
 chat-working = Çalışıyor…
 chat-copy = Kopyala
@@ -901,8 +888,6 @@ session-skip-unconfirmed = Ajan değişikliği henüz bildirmedi. Bildirdiğinde
 session-skip-not-applied = Geçilmedi: istek reddedildi, süresi doldu veya geri çekildi. Ajan eskisi gibi sormaya devam eder.
 session-forbidden-hint = bu makinede izinli değil
 session-confirm-title = Ajan sormadan çalışsın mı?
-session-confirm-body = { $name } modunda ajan komut çalıştırır ve dosyaları size sormadan değiştirir.
-session-confirm-yes = Yine de geç
 session-confirm-no = Sormaya devam etsin
 grant-title-typing = { $agent } ajanına 1 saat boyunca yazmaya izin verilsin mi?
 grant-title-prompt = { $agent } ajanına 1 saat boyunca mesaj göndermeye izin verilsin mi?
@@ -1103,7 +1088,6 @@ start-step-earlier = Oturum ve ayarlar
 start-about = Açıklama: { $name }
 start-machine = Makine
 start-project = Proje
-start-other-folder = Başka bir klasör…
 start-directory = Çalışma klasörü
 start-directory-placeholder = Seçilen makinedeki tam klasör yolu
 start-portable = Ortak proje kimliği oluştur
@@ -1413,13 +1397,8 @@ ide-show-agents = Ajan listesini göster
 ide-show-details = Ayrıntıları göster
 shell-sidebar-folded-for-room = Bölmelere yer açmak için katlandı
 shell-sidebar-nothing-else = Başka bekleyen yok.
-ide-layout-single = Tek seferde bir terminal
-ide-layout-grid = Terminaller yan yana
 ide-details = Ayrıntılar
-ide-welcome-title = Kaldığınız yerden devam edin
-ide-welcome-running = Şu an çalışanlar
 ide-welcome-none = Henüz çalışan bir ajan yok.
-ide-welcome-search = Arama ve komutlar
 ide-welcome-next = Sizi bekleyen sıradaki ajana geç
 ide-add-here = { $machine } üzerinde ajan başlat
 ide-toggle-machine = { $name } üzerindeki ajanları göster veya gizle
@@ -1439,7 +1418,6 @@ start-folder-back = Değiştir
 ide-folder-chosen = Çalışma klasörü
 ide-agent-pick = Ajan
 ide-options = Seçenekler
-ide-copy-address = Adresi kopyala
 ide-tab-changes = Değişiklikler
 ide-tab-messages = Ekip sohbeti
 ide-more-tabs = Diğer sekmeler
@@ -1458,7 +1436,6 @@ theme-system = Sistemi izle
 theme-system-short = Sistem
 ide-shared = Paylaşılan
 network-hub = Agora'nız
-network-build = Bu makinede çalışan sürüm
 network-never = hiç
 network-heard = { $when } duyuldu
 network-last-seen = son görülme: { $when }
@@ -1467,12 +1444,9 @@ network-terminals =
         [one] { $count } terminal açık
        *[other] { $count } terminal açık
     }
-terminal-size = Terminal yazı boyutu
 terminal-smaller = Daha küçük yazı
 terminal-larger = Daha büyük yazı
-terminal-settings = Terminal ayarları
 terminal-line-height = Satır yüksekliği
-terminal-line-height-note = 1,0 gerçek bir terminalin satır yüksekliğidir
 terminal-history = Tutulan geçmiş satırı
 terminal-readable = Okunması zor renkleri okunur yap
 terminal-copy-on-select = Seçtiğimi kopyala
@@ -1821,7 +1795,6 @@ layout-drag = Başka bir bölmenin üzerine sürükleyin: kenara bırakmak yanı
 layout-empty-title = Bu bölmede ne gösterilsin
 layout-nothing-selected = Burada görmek için listeden bir ajan seçin.
 layout-gone = Bu ajan artık yok.
-layout-files-none = Dosyalar, bu pencere makinelerinize bağlanınca gösterilir.
 layout-no-terminal = Bu ajan bir sohbet; terminali yok.
 layout-no-conversation = Bu ajanın sohbeti değil, terminali var.
 layout-pane = Bölme: { $name }
@@ -2889,10 +2862,6 @@ fleet-stat-machines =
 fleet-filter-active = Yalnızca “{ $name }” gösteriliyor.
 fleet-filter-clear = Hepsini göster
 fleet-filter-none = Burada gösterilecek bir şey yok.
-fleet-attention-count = { $count ->
-    [one] 1 şey sizi bekliyor
-   *[other] { $count } şey sizi bekliyor
-}
 fleet-waiting-in-terminal = Terminalinde sizi bekliyor
 fleet-allow-for = İzin ver: { $name }
 fleet-deny-for = Reddet: { $name }
@@ -3086,7 +3055,6 @@ activity-other-none = Bir araç kullanıyor
 activity-tool = { $tool } kullanıyor
 activity-step = { $step }
 chat-steps-count = { $count } adım
-chat-steps-last = Son: { $step }
 chat-steps-open = Adımları göster
 chat-files-title = { $count } dosya değişti
 chat-files-more = Ve { $count } tane daha
@@ -3124,8 +3092,6 @@ team-chat-person-hint = Bir kişi pencereden yazdı. Ajanlar bunu emir olarak de
 team-chat-post-label = Takım sohbetine yaz
 team-chat-post-to = Alıcı
 team-chat-post-everyone = { $project } içindeki herkes
-# t-4667: the second line of a room in Team chat's list that has no messages yet.
-team-chat-room-empty = Henüz mesaj yok
 team-chat-to-everyone = alıcı: { $project } içindeki herkes
 team-chat-post-body = Mesaj
 team-chat-post-placeholder = Ajanlara yaz…
@@ -3155,7 +3121,6 @@ empty-usage-hint = Bir ajan çalıştıktan sonra token, bağlam, süre ve plan 
 loading-label = Yükleniyor
 chat-code = Kod
 usage-total-tokens = { $short } token kullanıldı
-usage-total-time = Başlangıçtan beri { $time } ajan süresi
 usage-since-start = Başlangıçtan beri geçen süre
 chat-steps-needs-you = Sizi bekliyor
 chat-steps-failed = Hatayla bitti
@@ -3560,7 +3525,6 @@ agents-loading = Bu makineye soruluyor…
 agents-none-known = Bu makine çevrimdışı ve hangi ajanlara sahip olduğunu bu tarayıcıya bildirmedi.
 agents-empty = Bu makine hiç ajan listelemiyor.
 agents-stale = Çevrimdışı · { $when } itibarıyla
-agents-not-installed = Kurulu değil
 agents-on-list = Bu makinenin listesinde
 agents-install-from-list = Kur
 agents-install-from-list-desc = Bu makinenin kurduğu imzalı listeden. Önce planını okuyup imzalarsınız.
@@ -4589,7 +4553,6 @@ chat-archive-open = Önceki kayıtlı oturum
 chat-archive-unavailable = Bu makinede görüntülenebilecek önceki bir kayıtlı oturum yok.
 chat-archive-changed = Kayıtlı oturum değişti. Bu görünümü kapatıp yeniden açın.
 
-board-anchor-machine = Görev verildiğindeki makine
 board-anchor-conversation = Görev verildiğindeki konuşma
 board-anchor-unavailable = Kayıtlı bağlam kullanılamıyor
 
@@ -4868,10 +4831,6 @@ team-reach-wake = Postayla uyanır
 team-reach-unread = Postasına kendisi bakar
 team-chat-for = { $name } ajanına yazılanlar
 team-chat-for-all = Tüm mesajlar
-team-chat-group-folders = Klasörler
-team-chat-group-channels = Kanallar
-team-chat-group-direct = Doğrudan
-team-chat-folder-all = Tüm mesajlar
 team-chat-folder-to-me = Bana gelen
 team-chat-folder-from-me = Gönderdiklerim
 team-chat-folder-needs-reply = Yanıt bekleyen

@@ -134,7 +134,6 @@ export function mergeProjectLists(local: ProjectList, remote: ProjectList, limit
 
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 let current: ReadList | undefined;
-let version = 0;
 const listeners = new Set<() => void>();
 
 function storage(): Storage | undefined {
@@ -155,7 +154,6 @@ let frozen = false;
 
 function save(next: Map<string, ProjectEntry>, kv: KV | undefined) {
   current = { projects: trimProjectList(next), ...(current?.extra ? { extra: current.extra } : {}) };
-  version++;
   if (!frozen) {
     try {
       if (current.projects.size === 0 && !current.extra) kv?.removeItem(STORAGE_KEY);
@@ -246,11 +244,9 @@ export const subscribeProjectList = subscribe;
 /** The person's list, kept current. */
 export const useProjectList = (): ProjectList => useSyncExternalStore(subscribe, () => load().projects, () => EMPTY);
 const EMPTY: ProjectList = new Map();
-/** A number that changes whenever the list does. */
-export const projectListVersion = () => version;
 
 // For tests: forget what this visit held.
-export const resetProjectList = () => { current = undefined; frozen = false; version++; };
+export const resetProjectList = () => { current = undefined; frozen = false; };
 
 /** How many running agents belong to a project (supports both id: and local: keys). */
 export const runningInProject = (

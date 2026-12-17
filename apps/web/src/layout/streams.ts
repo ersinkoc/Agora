@@ -35,9 +35,6 @@ export function assignAttention(panes: readonly string[], prev: ReadonlyMap<stri
   return out;
 }
 
-export const sameAssignment = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
-  a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
-
 // Pane id → agent id, for every pane on screen whose panel draws a terminal (the registry's `streams`).
 export function streamPlan(ws: Workspace, narrow: boolean, b: Bindings, hasTerminal: (agent: string) => boolean, panels: Pick<PanelRegistry, 'streams'> = PANEL_INFO): Map<string, string> {
   const plan = new Map<string, string>();

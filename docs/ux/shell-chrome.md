@@ -159,8 +159,8 @@ interface MenuItem {
   a check in the icon column.
 - Keys: as today, plus typing a letter moves to the next row starting with it. A disabled row is skipped by the arrows; its reason is
   visible text, so a screen reader reads it.
-- Every menu-like control moves onto it: Tools, Layout, More, the project picker, the pane and tab menus, the agent and card context
-  menus, and TerminalSettings' own popover.
+- The same menu serves Tools, Layout, More, the project picker, the pane and tab menus, and the agent and card context menus.
+  The pane menu includes the settings for a live terminal.
 
 ## Pane strip
 

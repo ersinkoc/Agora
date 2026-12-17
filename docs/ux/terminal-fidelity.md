@@ -107,7 +107,8 @@ Files: `apps/web/src/terminal/` (`renderer.ts`, `wheel.ts`, `links.ts`, `clipboa
   fallback check (250 ms after start and after each resize) cannot catch a browser that settles later. What it fixes is real (see
   Rendering). Flip `DEFAULT_PREFS.gpu` in `prefs.ts` once it is confirmed.
 - Settings the user can change (browser-local, `agora.terminal.prefs`): row height, history, readable colours, copy on select, graphics
-  card (off by default). They sit in a "Terminal settings" menu in the pane's header, next to the text size.
+  card (off by default). The live terminal's pane menu now lists them alongside text size
+  (`layout/Workspace.tsx`, `terminalItems`). It replaced the original `TerminalSettings.tsx` popover.
 
 ## Pointer and wheel in every engine (web client)
 

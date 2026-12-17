@@ -200,4 +200,3 @@ export function createKeyedSync<E>(codec: KeyedCodec<E>, env: SyncEnv<E>) {
     settled: () => chain,
   };
 }
-export type KeyedSync = ReturnType<typeof createKeyedSync>;

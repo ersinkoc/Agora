@@ -10,8 +10,6 @@ export const compareNames = (a: string, b: string): number => COLLATOR.compare(a
 
 // Which panels are tools is the panel registry's to say (layout/panels.ts).
 export { TOOL_PANELS, isToolPanel, type ToolPanel } from '../layout/panels';
-// The panels that need a workspace (a folder the node holds); Terminal needs only the agent's terminal.
-export const needsFolder = (p: string): boolean => p === 'changes' || p === 'files' || p === 'manager';
 
 // The key of the folder an agent works in: agents that share a folder share one entry.
 export const folderKey = (a: AgentTileModel): string => (a.workspaceRef ? `${a.workspaceRef.node}/${a.workspaceRef.id}` : a.id);

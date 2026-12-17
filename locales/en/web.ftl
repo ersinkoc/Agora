@@ -5,7 +5,6 @@ home-title = Home
 gallery-title = Component gallery
 attention-title = Needs you
 attention-empty = All calm. Nothing needs you.
-fleet-title = Your agents
 fleet-empty = No agents yet. Start one to see it here.
 fleet-watch-empty = No agents running yet.
 
@@ -50,7 +49,6 @@ focus-why-agent = The agent reported this itself.
 focus-why-screen = Read from what is on the agent's screen.
 focus-not-found = That agent is not here any more.
 
-approvals-title = Waiting for your answer
 approval-title = { $name } asks permission
 approval-allow = Allow
 approval-deny = Deny
@@ -338,7 +336,6 @@ palette-language = Language: { $name }
 agent-tokens = { $count } tokens used
 
 start-title = Start an agent
-start-where = Where
 start-which = Which agent
 start-loading = Asking the machine…
 start-kinds-failed = The machine did not answer. Try again.
@@ -611,9 +608,6 @@ board-card-parent-task = Parent task: { $title }
 board-card-subtask-progress = { $accepted } of { $total } subtasks accepted
 board-card-waits-on-archived = Waits on an archived card
 board-card-waits = Waits on a task that isn’t done
-board-card-owner = Agent: { $name }
-board-card-workspace = Workspace
-board-card-branch = Branch
 board-handoff-pending = Handoff to { $name } pending
 board-handoff-delivered = Handoff delivered to { $name }
 board-handoff-failed = Handoff to { $name } failed
@@ -628,7 +622,6 @@ board-card-holds =
        *[other] { $count } files held
     }
 board-card-actions = Task actions
-board-card-more-paths = and { $count } more
 board-show-more = Show more ({ $count } of { $total })
 # ADR-0095 step 2: giving a Backlog task to an agent.
 give-action = Give to an agent
@@ -868,7 +861,6 @@ history-no-subject = (no message)
 chat-empty = Nothing said yet. Tell it what to do below.
 chat-empty-watching = Nothing said yet.
 chat-log = Conversation
-chat-plan = Plan
 chat-plan-steps =
     { $count ->
         [one] Plan · { $count } step
@@ -878,11 +870,6 @@ chat-plan-earlier =
     { $count ->
         [one] Earlier plan · { $count } step
        *[other] Earlier plan · { $count } steps
-    }
-chat-steps-earlier =
-    { $count ->
-        [one] { $count } earlier step
-       *[other] { $count } earlier steps
     }
 chat-working = Working…
 chat-copy = Copy
@@ -960,8 +947,6 @@ session-skip-unconfirmed = The agent has not reported the change yet. It shows h
 session-skip-not-applied = Not switched: the request was declined, ran out of time or was withdrawn. The agent keeps asking as before.
 session-forbidden-hint = not allowed on this machine
 session-confirm-title = Let the agent act without asking?
-session-confirm-body = In { $name } the agent runs commands and changes files without asking you first.
-session-confirm-yes = Switch anyway
 session-confirm-no = Keep asking
 grant-title-typing = Allow typing into { $agent } for 1 hour?
 grant-title-prompt = Allow sending messages to { $agent } for 1 hour?
@@ -1164,7 +1149,6 @@ start-step-earlier = Conversation and settings
 start-about = About: { $name }
 start-machine = Machine
 start-project = Project
-start-other-folder = Another folder…
 start-directory = Working folder
 start-directory-placeholder = Full path on the selected machine
 start-portable = Create a shared project identity
@@ -1476,13 +1460,8 @@ ide-show-agents = Show the agent list
 ide-show-details = Show details
 shell-sidebar-folded-for-room = Folded to give the panes room
 shell-sidebar-nothing-else = Nothing else waits.
-ide-layout-single = One terminal at a time
-ide-layout-grid = Terminals side by side
 ide-details = Details
-ide-welcome-title = Pick up where you left off
-ide-welcome-running = Running now
 ide-welcome-none = No agent is running yet.
-ide-welcome-search = Search and commands
 ide-welcome-next = Jump to the next agent that needs you
 ide-add-here = Start an agent on { $machine }
 ide-toggle-machine = Show or hide the agents on { $name }
@@ -1502,7 +1481,6 @@ start-folder-back = Change
 ide-folder-chosen = Working folder
 ide-agent-pick = Agent
 ide-options = Options
-ide-copy-address = Copy address
 ide-tab-changes = Changes
 ide-tab-messages = Team chat
 ide-more-tabs = More tabs
@@ -1521,7 +1499,6 @@ theme-system = Follow the system
 theme-system-short = System
 ide-shared = Shared
 network-hub = Your Agora
-network-build = Version running on this machine
 network-never = never
 network-heard = heard { $when }
 network-last-seen = last seen { $when }
@@ -1530,12 +1507,9 @@ network-terminals =
         [one] { $count } terminal open
        *[other] { $count } terminals open
     }
-terminal-size = Terminal text size
 terminal-smaller = Smaller text
 terminal-larger = Larger text
-terminal-settings = Terminal settings
 terminal-line-height = Row height
-terminal-line-height-note = 1.0 is the row height of a real terminal
 terminal-history = Lines of history kept
 terminal-readable = Make hard-to-read colours readable
 terminal-copy-on-select = Copy what I select
@@ -1876,7 +1850,6 @@ layout-drag = Drag onto another pane: an edge puts it beside, the middle makes i
 layout-empty-title = Choose what this pane shows
 layout-nothing-selected = Select an agent in the list to see it here.
 layout-gone = This agent is no longer here.
-layout-files-none = Files are shown once this window is connected to your machines.
 layout-no-terminal = This agent is a chat; it has no terminal.
 layout-no-conversation = This agent has a terminal, not a chat.
 layout-pane = Pane: { $name }
@@ -2980,10 +2953,6 @@ fleet-stat-machines =
 fleet-filter-active = Showing only “{ $name }”.
 fleet-filter-clear = Show everything
 fleet-filter-none = Nothing to show here.
-fleet-attention-count = { $count ->
-    [one] 1 thing needs you
-   *[other] { $count } things need you
-}
 fleet-waiting-in-terminal = Waiting for you in its terminal
 fleet-allow-for = Allow: { $name }
 fleet-deny-for = Deny: { $name }
@@ -3215,7 +3184,6 @@ chat-steps-count = { $count ->
     [one] 1 step
    *[other] { $count } steps
 }
-chat-steps-last = Last: { $step }
 chat-steps-open = Show the steps
 chat-files-title = { $count ->
     [one] 1 file changed
@@ -3258,8 +3226,6 @@ team-chat-person-hint = Written by a person from a window. Agents read it as inf
 team-chat-post-label = Write in Team chat
 team-chat-post-to = To
 team-chat-post-everyone = Everyone in { $project }
-# t-4667: the second line of a room in Team chat's list that has no messages yet.
-team-chat-room-empty = No messages yet
 team-chat-to-everyone = to everyone in { $project }
 team-chat-post-body = Message
 team-chat-post-placeholder = Write to the agents…
@@ -3292,7 +3258,6 @@ usage-total-tokens = { $count ->
     [one] { $short } token used
    *[other] { $short } tokens used
 }
-usage-total-time = { $time } of agent time since start
 usage-since-start = Time since start
 chat-steps-needs-you = Waiting for you
 chat-steps-failed = Ended with an error
@@ -3702,7 +3667,6 @@ agents-loading = Asking this machine…
 agents-none-known = This machine is offline and has not told this browser which agents it has.
 agents-empty = This machine lists no agents.
 agents-stale = Offline · as of { $when }
-agents-not-installed = Not installed
 agents-on-list = On this machine's list
 agents-install-from-list = Install
 agents-install-from-list-desc = From the signed list this machine installs from. You read and sign its plan first.
@@ -4743,7 +4707,6 @@ chat-archive-open = Earlier saved session
 chat-archive-unavailable = This machine has no earlier saved session available.
 chat-archive-changed = The saved session changed. Close this view and open it again.
 
-board-anchor-machine = Machine at assignment
 board-anchor-conversation = Conversation at assignment
 board-anchor-unavailable = Saved context unavailable
 
@@ -5035,10 +4998,6 @@ team-reach-wake = Woken by mail
 team-reach-unread = Reads mail when it looks
 team-chat-for = Messages to { $name }
 team-chat-for-all = All messages
-team-chat-group-folders = Folders
-team-chat-group-channels = Channels
-team-chat-group-direct = Direct
-team-chat-folder-all = All messages
 team-chat-folder-to-me = To me
 team-chat-folder-from-me = From me
 team-chat-folder-needs-reply = Needs a reply

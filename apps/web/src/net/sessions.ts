@@ -3,9 +3,6 @@
 // title from the person's first message, and whether an agent of the machine holds it. Pure: the command is the caller's.
 import { plainText } from './agentKinds';
 
-/** The capability a machine publishes when it answers `AgentSessions` and starts a picked one (`AgentLaunch.resume_session_id`). */
-export const SESSIONS_CAPABILITY = 'agent.sessions.v1';
-
 /** Whether an agent of the machine holds the conversation: `running` and `still-running` cannot be started again; `interrupted` is brought
  * back by that agent's own Resume; `recent` was written to a moment ago by no agent of the machine (it may be open in another terminal). */
 export type SessionState = 'none' | 'running' | 'interrupted' | 'still-running' | 'recent';

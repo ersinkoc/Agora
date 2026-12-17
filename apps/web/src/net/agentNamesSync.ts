@@ -12,7 +12,7 @@
 // goes into it. An older hub, which refuses the key or the command, leaves the names in this browser, as before.
 import { type Entry, type Names, agentNamesSnapshot, applyAgentNames, cleanAgentName, subscribeAgentNames, trimAgentNames } from './agentNames';
 import { SAFE } from '../plugins/safe';
-import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, type SyncStatus, createKeyedSync, isObject, isOlderForKey, mergeByTime } from './settingsSync';
+import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, createKeyedSync, isObject, isOlderForKey, mergeByTime } from './settingsSync';
 
 export { MAX_BYTES, DEBOUNCE_MS } from './settingsSync';
 export const SETTINGS_KEY = 'agent_names';
@@ -75,7 +75,6 @@ type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 /** Where the names are kept in this browser (agentNames.ts; a stand-in in tests). */
 export type NamesStore = ListStore<Entry>;
 export type NamesSyncEnv = SyncEnv<Entry>;
-export type NamesSyncStatus = SyncStatus;
 /** A hub from before ADR-0140 refuses the key; one from before any settings refuses the command. The names stay in this browser. */
 export const isOlderForNames = isOlderForKey;
 
