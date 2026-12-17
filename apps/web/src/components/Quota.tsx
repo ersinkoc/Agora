@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -9,9 +9,11 @@ import { agentKindOf } from '../net/fleet';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Tag } from './kit';
 import { QuotaRingDetails, QuotaRings, RING_WINDOWS } from './QuotaRings';
-import { planName, plansOf, type Plan } from '../net/quotaPlans';
+import { planName, plansOf, rememberFolds, type Plan } from '../net/quotaPlans';
+import { allowMerging, setAccountWord, useAccountWords } from '../net/accountWords';
 import type { MachineModel } from '../net/view';
 import { useQuotaViewAccess, type QuotaViewAccess, type GroupWord } from '../net/quotaView';
+import type { QuotaView } from '../net/quota';
 
 // ADR-0091: the plan limits of subscription tools. One provider holds the observations and the ONE clock all of it reads (it ticks
 // at most every 30 s; no row has a timer), so the Usage panel, a card chip and the start hint always agree. Without a provider there
@@ -117,6 +119,52 @@ export function useQuotaGroupWords(): readonly GroupWord[] {
   return given ?? (kept && kept.access === access ? kept.words : NO_GROUP_WORDS);
 }
 
+/**
+ * The plans for the owner's cards: machines folded by their readings and the owner's words (ADR-0156 Amendment A). It also remembers,
+ * for this visit only, which machines shared a card, so a machine that stops matching says so instead of silently leaving.
+ */
+export function useAccountPlans(view: QuotaView, words: readonly GroupWord[], fleet: readonly AgentTileModel[], known: readonly MachineModel[], now: number): Plan[] {
+  const accounts = useAccountWords();
+  const was = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
+  const plans = useMemo(() => plansOf(view, words, fleet, known, { words: accounts, now, was: was.current }), [view, words, fleet, known, accounts, now]);
+  useEffect(() => { was.current = rememberFolds(was.current, plans); }, [plans]);
+  return plans;
+}
+
+/**
+ * A card that holds several machines of one account (ADR-0156 Amendment A): which machines, why they are one card, each machine's own
+ * reading one expansion away, and the owner's two statements. The machines the owner confirmed are told apart from those that joined by
+ * their readings, which leave when those stop agreeing. Display only: the buttons keep a word in this window's settings.
+ */
+function FoldedMachines({ plan, now, shortReset }: { plan: Plan; now: number; shortReset?: boolean }) {
+  const folded = plan.folded ?? [];
+  const confirmed = plan.confirmed ?? [];
+  const joined = folded.filter((f) => !confirmed.includes(f.machine.id));
+  const names = (list: readonly { machine: { name: string } }[]) => list.map((f) => visible(f.machine.name)).join(', ');
+  const machines = folded.map((f) => f.machine.id);
+  return <div className="grid min-w-0 gap-1 text-xs text-muted" data-quota-folded={plan.foldedBy}>
+    <p className="m-0 wrap-anywhere">{t('quota-also-on', { count: folded.length, machines: names(folded) })}</p>
+    <p className="m-0">{confirmed.length >= 2 ? t('quota-fold-why-owner') : t('quota-fold-why-readings')}</p>
+    {confirmed.length >= 2 && joined.length > 0 && <p className="m-0 wrap-anywhere">{t('quota-fold-joined', { count: joined.length, machines: names(joined) })}</p>}
+    {plan.differs && <p className="m-0" data-state="differs">{t('quota-fold-differs')}</p>}
+    <details className="min-w-0">
+      <summary className="touch-row min-h-7 cursor-pointer py-1">{t('quota-fold-each')}</summary>
+      <ul className="m-0 mt-1 grid list-none gap-2 p-0">
+        {folded.map((f) => <li key={f.machine.id} className="min-w-0">
+          <strong className="block truncate font-medium text-ink" title={visible(f.machine.name)}>{visible(f.machine.name)}</strong>
+          {f.windows.length === 0 ? <span>{t('quota-no-reading')}</span> : <ul className="m-0 list-none divide-y divide-line p-0">
+            {f.windows.map((b) => <Bar key={b.key} b={b} now={now} shortReset={shortReset} />)}
+          </ul>}
+        </li>)}
+      </ul>
+    </details>
+    <div className="flex flex-wrap gap-2">
+      {confirmed.length < machines.length && <Button size="sm" variant="secondary" className="h-auto! min-h-7 whitespace-normal! py-1 text-start" onClick={() => setAccountWord(plan.tool, machines, 'one')}>{t('quota-fold-confirm')}</Button>}
+      <Button size="sm" variant="secondary" className="h-auto! min-h-7 whitespace-normal! py-1 text-start" onClick={() => setAccountWord(plan.tool, machines, 'apart')}>{t('quota-fold-apart')}</Button>
+    </div>
+  </div>;
+}
+
 export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { plan: Plan; now: number; current?: boolean; showAgents?: boolean; shortReset?: boolean }) {
   const name = visible(planName(plan));
   const kind = toolName(plan.tool);
@@ -128,9 +176,18 @@ export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { 
       <strong className="block truncate font-medium" title={kind}>{kind}</strong>
       {plan.group && <Tag>{t('quota-group-label', { group: name })}</Tag>}
     </header>
-    <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 text-xs text-muted" aria-label={t('shell-place-machines')}>
-      {plan.machines.map((m) => <li className="min-w-0 wrap-anywhere" key={m.id}>{visible(m.name)}</li>)}
-    </ul>
+    {plan.folded ? <FoldedMachines plan={plan} now={now} shortReset={shortReset} /> : (
+      <>
+        <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 text-xs text-muted" aria-label={t('shell-place-machines')}>
+          {plan.machines.map((m) => <li className="min-w-0 wrap-anywhere" key={m.id}>{visible(m.name)}</li>)}
+        </ul>
+        {plan.split && !plan.apart && <p className="m-0 text-xs text-muted wrap-anywhere" data-quota-split>{t('quota-fold-split', { machines: plan.split.names.map(visible).join(', ') })}</p>}
+        {plan.apart && <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted" data-quota-apart>
+          <span className="min-w-0 wrap-anywhere">{t('quota-fold-kept-apart', { machines: plan.apart.names.map(visible).join(', ') })}</span>
+          <Button size="sm" variant="secondary" className="h-auto! min-h-7 whitespace-normal! py-1 text-start" onClick={() => allowMerging(plan.tool, plan.apart?.machines[0] ?? '')}>{t('quota-fold-undo')}</Button>
+        </div>}
+      </>
+    )}
     {offline ? <p className="m-0 text-xs text-muted">{latestSeen > 0
       ? t('shell-usage-not-seen', { when: ago(latestSeen, now) }) : t('shell-usage-not-seen-yet')}</p>
       : <div className="flex min-w-0 items-start gap-3">
@@ -212,7 +269,7 @@ export function QuotaSection({ fleet, machines: known = NO_MACHINES, hideEmpty }
   const { obs, machines, now } = useQuota();
   const words = useQuotaGroupWords();
   const view = useMemo(() => quotaView(obs, fleet, machines, now), [obs, fleet, machines, now]);
-  const plans = useMemo(() => plansOf(view, words, fleet, known), [view, words, fleet, known]);
+  const plans = useAccountPlans(view, words, fleet, known, now);
   const empty = plans.length === 0 && view.unknown.length === 0;
   if (empty && hideEmpty) return null;
   return <section className="grid gap-2" aria-label={t('usage-limits-title')}>

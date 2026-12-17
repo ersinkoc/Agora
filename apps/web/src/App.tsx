@@ -135,6 +135,7 @@ import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
 import { projectsSync } from './net/projectsSync';
+import { accountsSync } from './net/accountsSync';
 import { presetsSync } from './net/presetsSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
@@ -1057,8 +1058,10 @@ export function App() {
   useEffect(() => { projectsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0096: the person's Helper presets, the fourth settings key, on the same terms.
   useEffect(() => { presetsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
+  // ADR-0156 Amendment A: which machines the person called one account in Usage, on the same terms.
+  useEffect(() => { accountsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   useEffect(() => {
-    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); } };
+    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); } };
     // (A link that drops and comes back reads again too: below.)
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
@@ -1066,7 +1069,7 @@ export function App() {
   // Only a return: the first time the link is live, the sign-in read above runs.
   const linkWas = useRef<'never' | 'live' | 'down'>('never');
   useEffect(() => {
-    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); }
+    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); }
     if (link === 'live') linkWas.current = 'live';
     else if (linkWas.current === 'live') linkWas.current = 'down';
   }, [link, viewed]);

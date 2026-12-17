@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
 import { AgentAvatar, EmptyState, ListRow, Pill, Tag } from '../../../components/kit';
-import { QuotaPlanCard, useQuota, useQuotaGroupWords } from '../../../components/Quota';
+import { QuotaPlanCard, useAccountPlans, useQuota, useQuotaGroupWords } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
 import { quotaView, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
@@ -75,13 +75,22 @@ function UsageStatus({ state, nav }: PlaceProps) {
 
 function useUsage({ state }: Pick<PlaceProps, 'state'>) {
   const { plans, now } = usePlans(state);
+  const { obs, machines: names } = useQuota();
+  const words = useQuotaGroupWords();
+  // ADR-0156 Amendment A: the cards show machines of one account as one; `plans` stays per machine for everything that is not a card
+  // (the project's chips, the warnings and the status bar), so the fold never reaches routes, advice or notices.
+  const view = useMemo(() => quotaView(obs, state.fleet, names, now), [obs, names, now, state.fleet]);
+  const cards = useAccountPlans(view, words, state.fleet, state.machines, now);
   const v = useMemo(() => usageView(state.fleet, state.now), [state.fleet, state.now]);
   const projects = useMemo(() => projectsOf(v), [v]);
-  return { plans, projects, v, now };
+  return { plans, cards, projects, v, now };
 }
 
 /** "Not seen since 9:10", or "Not seen yet" for machines never heard from. */
-export const planItem = (p: Plan) => `plan:${p.key}`;
+/** The item a plan opens with. A folded card opens as its first machine's own plan, which the breadcrumb can name and which is still a card when the fold ends. */
+export const planItem = (p: Plan) => (p.folded?.[0] ? `plan:machine:${p.tool}:${p.folded[0].machine.id}` : `plan:${p.key}`);
+/** Whether `item` (a plan the window chose, say from the status bar) is this card: a folded card also holds each of its machines' own plans. */
+export const planChosen = (p: Plan, item: string | undefined) => !!item && (item === planItem(p) || (p.folded?.some((f) => item === `plan:machine:${p.tool}:${f.machine.id}`) ?? false));
 /** t-3845: a plan's name from its key alone (`group:<tool>:<group>`, `machine:<tool>:<machine id>`), as `planName` gives it, for the
  *  breadcrumb, which has no quota readings. */
 export function planLabel(state: Pick<PlaceProps['state'], 'machines'>, key: string): string | undefined {
@@ -106,10 +115,10 @@ function Meter({ value, label }: { value: number; label: string }) {
 
 function UsageSecond(props: PlaceProps) {
   const { nav } = props;
-  const { plans, projects } = useUsage(props);
+  const { cards, projects } = useUsage(props);
   const [filter, setFilter] = useState('');
-  const warn = warningPlans(plans).length;
-  const shownPlans = plans.filter((p) => matches(filter, planName(p), toolName(p.tool)));
+  const warn = warningPlans(cards).length;
+  const shownPlans = cards.filter((p) => matches(filter, planName(p), toolName(p.tool), ...p.machines.map((m) => m.name)));
   const shownProjects = projects.filter((p) => matches(filter, p.name));
   return <>
     <SideHead labelKey="ide-tab-usage" />
@@ -118,9 +127,9 @@ function UsageSecond(props: PlaceProps) {
     </label>
     <div className="shell-list">
       <ListRow current={!nav.item} onClick={() => nav.go('usage')} leading={<Icon name="gauge" className="size-4 text-muted" />}
-        label={<span className="shell-two"><b>{t('shell-usage-all')}</b><span>{t('shell-usage-all-line', { count: plans.length, warn })}</span></span>} />
+        label={<span className="shell-two"><b>{t('shell-usage-all')}</b><span>{t('shell-usage-all-line', { count: cards.length, warn })}</span></span>} />
       {shownPlans.length > 0 && <div className="shell-group"><span>{t('shell-usage-plans')}</span></div>}
-      {shownPlans.map((p) => <ListRow key={p.key} current={nav.item === planItem(p)} onClick={() => nav.go('usage', planItem(p))} leading={<Icon name="gauge" className="size-4 text-muted" />}
+      {shownPlans.map((p) => <ListRow key={p.key} current={planChosen(p, nav.item)} onClick={() => nav.go('usage', planItem(p))} leading={<Icon name="gauge" className="size-4 text-muted" />}
         label={<span className="shell-two"><b>{visible(planName(p))}</b><span>{toolName(p.tool)} · {p.machines.map((m) => visible(m.name)).join(', ')}</span></span>}
         meta={planOffline(p) || p.tightest === undefined ? <span className="shell-meta">—</span> : <Percent value={p.tightest} warn={planWarns(p)} />} />)}
       {shownProjects.length > 0 && <div className="shell-group"><span>{t('shell-usage-projects')}</span></div>}
@@ -132,14 +141,14 @@ function UsageSecond(props: PlaceProps) {
   </>;
 }
 
-function AllPlans({ plans, projects, v, now, chosen }: ReturnType<typeof useUsage> & { chosen?: string }) {
+function AllPlans({ cards, projects, v, now, chosen }: ReturnType<typeof useUsage> & { chosen?: string }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
   return <div className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{t('shell-usage-all')}</h2><span className="shell-meta">{t('shell-usage-reported')}</span></header>
-    {plans.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
+    {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
       <div className="shell-usage__plans">
-        {plans.map((p) => <QuotaPlanCard key={p.key} plan={p} now={now} current={chosen === planItem(p)} showAgents shortReset />)}
+        {cards.map((p) => <QuotaPlanCard key={p.key} plan={p} now={now} current={planChosen(p, chosen)} showAgents shortReset />)}
       </div>
     )}
     <div className="shell-usage__two">

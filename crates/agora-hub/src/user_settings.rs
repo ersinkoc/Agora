@@ -32,6 +32,7 @@ pub const KEYS: &[&str] = &[
     "projects",
     "ready_presets",
     "frame_colours",
+    "usage_accounts",
 ];
 
 fn to_i64(v: u64) -> i64 {
@@ -427,6 +428,39 @@ mod tests {
         );
         assert!(users.remove(&eda.id).unwrap());
         assert_eq!(u.get(&eda.id, "frame_colours").unwrap().version, 0);
+    }
+
+    #[test]
+    fn the_usage_accounts_are_a_sixth_value_of_their_own() {
+        use crate::users::{Role, Users};
+        let s = store();
+        let users = Users::new(&s);
+        let eda = users.add("Eda", Role::Viewer, 1).unwrap();
+        let u = UserSettings::new(&s);
+        u.set(&eda.id, &set("projects", b"p", 0), 2).unwrap();
+        let words = u.set(&eda.id, &set("usage_accounts", b"w", 0), 3).unwrap();
+        assert_eq!((words.key.as_str(), words.version), ("usage_accounts", 1));
+        assert_eq!(words.tag, u.get(&eda.id, "projects").unwrap().tag);
+        assert_eq!(u.get(&eda.id, "projects").unwrap().value, b"p");
+        assert_eq!(u.get(&eda.id, "usage_accounts").unwrap().value, b"w");
+        assert_eq!(
+            u.set(&eda.id, &set("usage_accounts", b"lost", 0), 4)
+                .unwrap_err()
+                .code,
+            ErrorCode::SettingsStale
+        );
+        // Only the exact key: neighbours of it are not kept.
+        for key in [
+            "usage",
+            "usage-accounts",
+            "usage.accounts",
+            "Usage_accounts",
+            "usage_accounts ",
+        ] {
+            assert!(u.set(&eda.id, &set(key, b"x", 0), 5).is_err(), "{key:?}");
+        }
+        assert!(users.remove(&eda.id).unwrap());
+        assert_eq!(u.get(&eda.id, "usage_accounts").unwrap().version, 0);
     }
 
     /// Removing a person forgets their settings, and nobody else's.

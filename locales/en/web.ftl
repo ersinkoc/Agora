@@ -1106,6 +1106,7 @@ audit-setting-agent-names = Agent names
 audit-setting-projects = Project list
 audit-setting-ready-presets = Helper presets
 audit-setting-frame-colours = Frame colours
+audit-setting-usage-accounts = Usage accounts
 audit-action-pair-open = Let new machines ask to join
 audit-action-pair-close = Stopped new machines from asking to join
 audit-action-pair-status = Checked whether new machines may ask to join
@@ -2916,6 +2917,20 @@ route-advice-why-no-access = You may not give it a task
 route-advice-why-no-machine = No machine in this project can start this agent
 route-advice-why-unknown = Its plan is unknown
 quota-group-label = Group { $group }
+quota-also-on = Same account on { $machines }
+quota-fold-why-readings = These machines report the same plan limits, so they are shown as one account.
+quota-fold-why-owner = You said these machines are one account.
+quota-fold-joined = { $count ->
+    [one] { $machines } matches by its plan limits.
+   *[other] { $machines } match by their plan limits.
+}
+quota-fold-differs = Their plan limits differ right now.
+quota-fold-each = Usage by machine
+quota-fold-confirm = These are one account
+quota-fold-apart = Not the same account
+quota-fold-kept-apart = You keep this apart from { $machines }.
+quota-fold-undo = Allow merging again
+quota-fold-split = Its plan limits no longer match { $machines }.
 project-quota-failed = Could not save your change. Try again.
 project-quota-failed-untrusted = Your Agora could not verify this browser as one of your devices. Use a browser your Agora recognizes and try again.
 project-quota-failed-changed = These settings were changed somewhere else since you opened them, so nothing was saved. This now shows what is in force; make your change again.

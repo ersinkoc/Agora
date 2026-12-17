@@ -17,7 +17,8 @@ beforeEach(() => { setLanguage('en'); host = document.createElement('div'); docu
 afterEach(() => { act(() => root.unmount()); host.remove(); setQuotaViewAccess(undefined); });
 
 const at = Date.now();
-const obs = (machineId: string): QuotaObs => ({ machineId, tool: 'claude-code', window: 'five_hour', usedPercent: 40, resetsAtMs: at + 3_600_000, observedAtMs: at - 60_000 });
+// Different reset times: two logins, so without a group they stay two cards (the same times would fold them, ADR-0156 Amendment A).
+const obs = (machineId: string): QuotaObs => ({ machineId, tool: 'claude-code', window: 'five_hour', usedPercent: 40, resetsAtMs: at + (machineId === 'n2' ? 7_200_000 : 3_600_000), observedAtMs: at - 60_000 });
 const names = new Map([['n1', 'Laptop'], ['n2', 'Build server']]);
 const words: GroupWord[] = [
   { machine: 'n1', kind: 'claude-code', account: 'acct-1', group: 'team-max' },

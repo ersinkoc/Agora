@@ -908,6 +908,12 @@ sign: everything it says is on screen too.
   inner ring is five hours and the outer ring is seven days. The window labels, percentages and reset information give the same facts
   as the arcs, including when a reading is missing, reset or out of date. Machines with the same owner-named group for a tool appear
   on one card, using that group's freshest reading for each window. Observations without a unique group appear by tool and machine.
+  Machines of one login also fold into one card by themselves while their readings agree (same reset times, fresh samples taken
+  within two minutes of each other, percentages within five points; ADR-0156 Amendment A): the card says "Same account on" and names
+  them, gives the reason in one line, and shows each machine's own reading under "Usage by machine". **These are one account**
+  keeps a card folded whatever the readings say (a note appears when they differ) and **Not the same account** keeps two machines
+  apart; both are kept per person and follow them to their other devices. The fold is display only: warnings, the project's plan
+  chips, routes and the terminal client still count machines one by one, and a machine in an owner-named group is never folded again.
   The gauge button in a running agent's pane opens Plan limits, with compact rings and the time of each observation. The figures
   are shared readings for the tool on that machine. Agents without a reading say so. Token use is shown separately.
 

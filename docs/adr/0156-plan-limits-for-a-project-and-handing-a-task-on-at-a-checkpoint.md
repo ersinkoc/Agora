@@ -488,25 +488,34 @@ thing, for the owner's own display.
 
 ### Decision
 
-1. **Twin readings are evidence, never an identity.** Two machines show *twin readings* for a tool when, for every evidence window both
-   report, the reset instants differ by at most 5 seconds; there is at least one evidence window; and no shared window contradicts:
-   when the two observations are within 2 minutes of each other their percentages differ by at most 5 points. An **evidence window** is
-   a reading that is not `reset`, has `used_percent` above 0, and whose reset instant is anchored: `resets_at_ms - observed_at_ms` is
-   not within 6 minutes of the window's full length (an idle window reports "now plus its length" and moves with every reading, so it
-   neither confirms nor contradicts). Nothing is read but the numbers of `AgentQuotaObserved`; no account field, email, hash or
-   provider output is used, and ADR-0091's allow-list is unchanged. On the maintainer's real readings (48 hours, four machines) the same
-   login's twin readings differed by 0 s (Antigravity) and at most 3 s (Codex) in reset, and at most 3 points in percent; the two
-   different logins on hand (Claude Code on two machines) differed by days.
+1. **Twin readings are evidence, never an identity.** Two machines show *twin readings* for a tool when they share at least one
+   *evidence window* and no shared window contradicts. A reading is an **evidence window** when it is fresh, was observed at most 6
+   hours ago (a weekly window stays "fresh" for days by the window-length aging of `quota.ts`; that is too old to say two machines
+   agree now), is not `reset`, has `used_percent` above 0, and its reset instant is anchored: `resets_at_ms - observed_at_ms` is not
+   within 6 minutes of the window's full length (an idle window reports "now plus its length" and moves with every reading, so it
+   neither confirms nor contradicts). For a window both machines report as evidence: reset instants more than 5 seconds apart
+   **contradict**, whatever the sample times; otherwise the window **agrees** only when the two samples were taken within 2 minutes of
+   each other and their percentages differ by at most 5 points (more is a contradiction); samples further apart prove nothing. Any
+   contradiction in any shared window vetoes the pair, so a short window that agrees never outvotes a long one that does not. Nothing
+   is read but the numbers of `AgentQuotaObserved`; no account field, email, hash or provider output is used, and ADR-0091's
+   allow-list is unchanged. On the maintainer's real readings (48 hours, four machines) the same login's twin readings differed by 0 s
+   (Antigravity) and at most 3 s (Codex) in reset, and at most 3 points in percent; the two different logins on hand (Claude Code on
+   two machines) differed by days. A machine with no agent running for over 6 hours leaves the card; the owner's confirmation (3)
+   keeps it.
 2. **Automatic fold, in the owner's display.** Machines whose readings are twins fold into one card whenever the evidence holds now:
    every pair of the set must show twin readings (never a chain of pairs), all readings fresh, and doubt never merges. There is no
    sticky memory: when a pair loses fresh agreeing evidence (a reading stale, missing, idle, or contradicting) the card separates into
-   its machines' own cards, with a short note. A folded card shows the freshest reading per window, says "also on" with the machines'
+   its machines' own cards, and a machine that stops matching says so in a short note (the window remembers which machines shared a card for the visit only; a fresh visit has nothing to say, so the memory is never stored or synced). A folded card shows the freshest reading per window, says "also on" with the machines'
    names and in one line why ("same reset times"), and each machine's own row, source and age are one expansion away.
-3. **The owner's two clicks are durable statements.** "These are one account" keeps the fold whatever the readings say (the card notes
-   it when a pair's readings differ); "Not the same account" means those machines are never folded together by their readings. Both
-   are kept as one per-user synced setting `usage.accounts` (the tool and the machine ids), an opaque `UserSettings` value (ADR-0113
-   decision 6; the hub's list of known keys gains the key, no message, field or capability changes). A machine is folded into an owner
-   fold by readings only when it is a twin of every machine in it.
+3. **The owner's two clicks are durable statements.** "These are one account" keeps its machines folded whatever the readings say (the
+   card notes it when a pair's readings differ); "Not the same account" means those machines are never folded together by their
+   readings. Both are kept as one per-user synced setting `usage_accounts` (the tool, the machine ids, the time), an opaque
+   `UserSettings` value (ADR-0113 decision 6; the hub's list of known keys gains the key, no message, field or capability changes;
+   at most 200 words of at most 32 machines). Devices can write overlapping words, so the rule is evaluated at read time: for a pair
+   of machines the latest word that names both wins and "not the same account" wins a tie; a narrower word leaves the pairs it does not
+   name as they were; owner words are taken latest first, then by key, never in arrival order. A machine joins a confirmed card by its
+   readings only when it is a twin of every machine on it and not told apart from any; the card says which machines the owner
+   confirmed and which joined by readings, and the joiners leave when their evidence ends.
 4. **Display only.** The fold is computed in the owner's own windows (Usage page, side panel, phone). It has no effect on quota groups
    (a machine in a signed group is never folded again), routes, route advice, agent chips, the start hint, `quota_changed` notices,
    project views or any other person, and nothing is sent to a machine or kept by the hub beyond the opaque setting. Decision 3 stands
@@ -527,7 +536,7 @@ ends it for that pair.
 
 ### Build, in small steps
 
-A pure rule (`foldsOf`) and the fold in `apps/web/src/net/quotaTwins.ts` and `quotaPlans.ts`; the `usage.accounts` codec and sync; the
+A pure rule (`foldsOf`, `pairWord`) and the fold in `apps/web/src/net/quotaTwins.ts` and `quotaPlans.ts`; the `usage_accounts` codec and sync; the
 card's "also on" line, machine expansion, split note and the two clicks in the Usage page, side panel and phone (en and tr, formal
 Turkish); the hub's known-key line and test; golden cases shared with the terminal client if it adopts the rule later. Red tests
 first: four machines of one login fold by themselves; two logins never fold; unknown, idle, stale and one-sided readings never fold; a

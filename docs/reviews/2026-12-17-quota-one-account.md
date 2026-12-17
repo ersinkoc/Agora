@@ -193,7 +193,7 @@ mechanism that dedups today is bound to the project-sharing policy, which a pers
 - **A. Suggest, owner confirms, display-only (my recommendation).** The window detects *similar readings* with the evidence rule of
   section 3 (anchored non-idle windows, reset <= 5 s, percent contradiction <= 5 points; data in section 9) and shows a quiet line under
   the machine cards: "Codex on blackview, gmktec and Mac report the same plan limits. Show as one account?" The owner's yes is an
-  **owner statement**, stored as one new per-user synced setting (`usage.accounts`: per tool, the machine-id sets the owner called one
+  **owner statement**, stored as one new per-user synced setting (`usage_accounts`: per tool, the machine-id sets the owner called one
   account; opaque `UserSettings` value, ADR-0113 decision 6, which needs one line in the hub's `user_settings::known_key` list and no
   protocol/schema change, no node change, no policy gate). The Usage place folds a set into one card only for **that** owner statement
   and only while **every** pair in the set still has fresh, overlapping, agreeing evidence; on staleness, loss or contradiction the
@@ -211,7 +211,7 @@ mechanism that dedups today is bound to the project-sharing policy, which a pers
 
 ### Decisions for the maintainer (replaces section 8)
 1. Which of A, B, C? (Recommendation: A; B only if "groups are the one grouping" must stay literal.)
-2. If A: confirm the new per-user setting `usage.accounts` (hub allow-list line, ADR-0113 note, ADR-0156 amendment (Proposed) that
+2. If A: confirm the new per-user setting `usage_accounts` (hub allow-list line, ADR-0113 note, ADR-0156 amendment (Proposed) that
    says "the owner's display may fold machines the owner called one account; routes, advice, chips, notices, project views keep signed
    groups only").
 3. Evidence thresholds for the suggestion (reset <= 5 s; percent <= 5 points within 2 min; idle windows excluded), data in section 9.
