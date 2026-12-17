@@ -23,8 +23,16 @@ use crate::store::{write_tx, SqliteStore};
 pub const MAX_VALUE_BYTES: usize = 256 * 1024;
 /// The keys a person may keep. `themes`: their themes, theme packs and theme choice, as the window writes them. `agent_names`
 /// (ADR-0140): the names they gave agents in the agent list. `projects` (ADR-0157): the projects they added to the window's left list.
-/// `ready_presets` (ADR-0096): the Helper presets they made, as the window writes them; the hub never reads them.
-pub const KEYS: &[&str] = &["themes", "agent_names", "projects", "ready_presets"];
+/// `ready_presets` (ADR-0096): the Helper presets they made, as the window writes them; the hub never reads them. `frame_colours`
+/// (ADR-0113, "frame colours are kept the same"): the frame colour they chose for a machine or a project, with a time per choice; the
+/// merge (the later `at` wins, an empty colour is a removal mark) is the window's, the hub keeps the bytes.
+pub const KEYS: &[&str] = &[
+    "themes",
+    "agent_names",
+    "projects",
+    "ready_presets",
+    "frame_colours",
+];
 
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
@@ -370,6 +378,55 @@ mod tests {
         );
         assert!(users.remove(&eda.id).unwrap());
         assert_eq!(u.get(&eda.id, "ready_presets").unwrap().version, 0);
+    }
+
+    /// ADR-0113 (frame colours): a person's frame colours are a fifth key, `frame_colours`, a value of its own beside the others: its own
+    /// version, the same person's tag, the 256 KiB bound, refused at a stale version, forgotten with the person; a key that is not in the
+    /// closed set is still refused. The hub never reads the value (the merge, per id with the later `at`, is the window's).
+    #[test]
+    fn the_frame_colours_are_a_fifth_value_of_their_own() {
+        use crate::users::{Role, Users};
+        let s = store();
+        let users = Users::new(&s);
+        let eda = users.add("Eda", Role::Viewer, 1).unwrap();
+        let u = UserSettings::new(&s);
+        u.set(&eda.id, &set("ready_presets", b"r", 0), 2).unwrap();
+        let colours = u.set(&eda.id, &set("frame_colours", b"c", 0), 3).unwrap();
+        assert_eq!(
+            (colours.key.as_str(), colours.version),
+            ("frame_colours", 1)
+        );
+        assert_eq!(colours.tag, u.get(&eda.id, "ready_presets").unwrap().tag);
+        assert_eq!(u.get(&eda.id, "ready_presets").unwrap().value, b"r");
+        assert_eq!(u.get(&eda.id, "frame_colours").unwrap().value, b"c");
+        assert_eq!(
+            u.set(&eda.id, &set("frame_colours", b"lost", 0), 4)
+                .unwrap_err()
+                .code,
+            ErrorCode::SettingsStale
+        );
+        let at_cap = vec![b'x'; MAX_VALUE_BYTES];
+        assert_eq!(
+            u.set(&eda.id, &set("frame_colours", &at_cap, 1), 5)
+                .unwrap()
+                .version,
+            2
+        );
+        let over = vec![b'x'; MAX_VALUE_BYTES + 1];
+        assert_eq!(
+            u.set(&eda.id, &set("frame_colours", &over, 2), 6)
+                .unwrap_err()
+                .code,
+            ErrorCode::SettingsTooLarge
+        );
+        assert_eq!(
+            u.set(&eda.id, &set("frame_colour", b"c", 0), 7)
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        assert!(users.remove(&eda.id).unwrap());
+        assert_eq!(u.get(&eda.id, "frame_colours").unwrap().version, 0);
     }
 
     /// Removing a person forgets their settings, and nobody else's.
