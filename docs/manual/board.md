@@ -143,8 +143,8 @@ Machine grouping appears only when the project spans at least two machines. Grou
 ## Edit a shared board
 
 The owner can choose **Add task** and enter a title, description, priority, labels, and dependencies. A label goes on its
-own line. Choose **Details** on a card to read its description, dependencies, and recent task history. Members with project
-access can choose **Find task** and enter its ID. The owner can edit an open task, move it up or down in Backlog, or archive an open or finished
+own line. Choose **Details** on a card to read its description, dependencies, and recent task history. A member with project
+access who sees no tasks on the board can choose **Find task** on the empty board and enter a task ID to read that task. The owner can edit an open task, move it up or down in Backlog, or archive an open or finished
 task. The default **Board order** puts ranked tasks first and then orders by priority. Use the priority and label filters to
 narrow the list.
 
