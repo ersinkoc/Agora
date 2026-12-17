@@ -15,6 +15,10 @@ the flow says; Agora's hub cannot widen it.
 
 In the terminal on that machine the same three choices are the words `off`, `give` and `give_and_check`.
 
+A check runs in the project folder on the machine of the agent that holds the task at that step. For example, if the flow checks
+the developer's work before handing it to a reviewer, the developer's machine needs **Receive tasks and run checks**. The
+reviewer's machine needs **Receive tasks** if its agent receives the task and runs no checks later in the flow.
+
 ## 1. See what a machine allows
 
 Open **Machines**, choose the machine, then **Manage** (the section **Flow permission**; only the owner sees how to change it).

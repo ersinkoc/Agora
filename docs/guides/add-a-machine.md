@@ -116,6 +116,9 @@ in **My machines**, or select it as the **Machine** in **Start an agent**.
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach your Agora: `agora status` then says the local service is not connected, and why.
 
+If agents on the new machine will take tasks from a flow, open **Machines**, choose the machine, then open **Manage** and
+**Flow permission**. See [Let a machine take part in a flow](flow-permission.md) to choose which permission it needs and set it locally.
+
 ## Check the connection from a terminal
 
 On the hub machine, run `agora pair close` when you have finished adding machines. Check with `agora pair status`.

@@ -4,10 +4,15 @@ Bu sayfa, panodaki **akışı** (şablon: "Lider, geliştir, incele") ilk kez g�
 bir kartı alır, geliştirici ajana verir, testleri çalıştırır, sonra inceleyici ajana verir ve sizin onayınızı bekler. Sürüm 0.3.73 ve
 sonrası için. Ne olduğunu ve neden bu sırayla denendiğini `docs/reviews/2026-12-13-flow-dogfood.md` ("First trial") anlatır.
 
-Başlamadan önce: ekibinizde bir **geliştirici** ve bir **inceleyici** rolü olmalı (Takım sayfası; bkz. [team.md](../manual/team.md)), ikisi de çalışıyor olmalı,
-ve akışın komutları çalıştıracağı makinenin ayarı `flow = give_and_check` olmalı. Ayarı o makinede
-`agora node flow give_and_check` komutuyla yapabilirsin. Komut eski bir sürümde yoksa Makineler → Yönet'te belirtilen yerel politika
-dosyasını düzenle.
+Başlamadan önce **Takım** sayfasında çalışan bir **geliştirici** ve bir **inceleyici** seçin. Denetim adımı, kartı o sırada
+tutan ajanın makinesinde çalışır. Bu şablon, kartı inceleyiciye vermeden önce denetlediği için geliştiricinin makinesinde
+**Görev alır ve denetim çalıştırır** (`give_and_check`) gerekir. İnceleyici ayrı bir makinedeyse o makine için **Görev alır**
+(`give`) yeterlidir.
+
+Geçerli izni **Makineler → Yönet → Akış izni** altında görebilirsiniz. İlgili makinede masaüstü uygulamasını açıp
+**İzni değiştir…** seçeneğini kullanın ve yerel pencerede **İzni kaydet** düğmesine basın. Tarayıcıda veya başka bir
+makinenin panelinde gösterilen terminal komutunu ilgili makinede çalıştırın. Komut eski sürümde bulunmuyorsa aynı panelde
+gösterilen yerel politika dosyasını düzenleyin. Ayrıntılar için [Akış izni rehberine](flow-permission.md) bakın.
 
 ## On adım
 
