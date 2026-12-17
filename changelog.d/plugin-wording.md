@@ -1,1 +1,0 @@
-- A plugin that sends the window something it cannot read is now stopped with a message that says so, not "too many messages". Changing what an added plugin may see is titled "What it may see and do", not "Add". A refused plugin file with a leading dot is named correctly, and `agora hub plugin add` with a folder says it takes one package file.

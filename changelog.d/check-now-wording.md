@@ -1,1 +1,0 @@
-- Check now no longer says "No newer version was found." when it started no check: it says nothing newer is known yet and that new versions are looked for at most every 10 minutes.

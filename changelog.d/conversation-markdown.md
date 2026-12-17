@@ -1,1 +1,0 @@
-- Download a conversation or an earlier saved session as Markdown from its history. Long conversations include the latest 4,000 entries or 4 MiB of text, whichever comes first (ADR-0089 B).

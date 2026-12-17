@@ -1,1 +1,0 @@
-- The terminal client's Usage panel now shows the same Claude, Codex or Antigravity login on several machines once, as the Usage page of the window does: machines whose plan limits agree are one entry that names them (ADR-0156 Amendment A).

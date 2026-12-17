@@ -1,1 +1,0 @@
-- Long names in keyboard shortcut import errors now wrap so you can read the message without scrolling sideways.

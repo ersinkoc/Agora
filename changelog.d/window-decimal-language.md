@@ -1,1 +1,0 @@
-- File sizes, machine storage and short durations now use the decimal separator of the window language.

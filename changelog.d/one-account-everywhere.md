@@ -1,1 +1,0 @@
-- The warning count, the status bar and the phone's plan fact now count the same Claude, Codex or Antigravity login on several machines once, as the Usage page does (ADR-0156 Amendment A).

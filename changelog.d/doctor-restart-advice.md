@@ -1,1 +1,0 @@
-- `agora doctor` now tells you to restart the local service with `agora down`, then `agora` (or its login service), not `agora node run`, which would start a second one beside it.

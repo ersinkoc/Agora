@@ -1,1 +1,0 @@
-- Activity and conversation notices explain missing or unfamiliar errors in the window language. Open Details to see the original code.

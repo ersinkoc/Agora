@@ -1,1 +1,0 @@
-- Turkish instructions, alerts and questions use a consistent polite tone. Task suggestions now say which agent has the task and where it can run.

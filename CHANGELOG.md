@@ -6,6 +6,40 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.83
+
+- Your Agora's store is still at version 29, as in 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Agents confined to their folder now keep running when Agora restarts or updates: on Linux all of them, on macOS those in a terminal (a confined chat agent there still stops and comes back as your Resume setting says). Windows is unchanged. The update that brings this still ends confined agents that are running at that moment; they come back as your Resume setting says. To go back, add `sandbox.hold = off` to the machine's policy and restart Agora (ADR-0160 Amendment A).
+- The same Claude, Codex or Antigravity login on several machines now shows its plan limits once in Usage, in the side panel and on the phone, not once per machine: machines that report the same limits fold into one card that names them and shows each machine's own reading on request. "These are one account" keeps a card folded, and "Not the same account" keeps two machines apart; both follow you to your other devices (ADR-0156 Amendment A).
+- Download a conversation or an earlier saved session as Markdown from its history. Long conversations include the latest 4,000 entries or 4 MiB of text, whichever comes first (ADR-0089 B).
+- Check now no longer says "No newer version was found." when it started no check: it says nothing newer is known yet and that new versions are looked for at most every 10 minutes.
+- The frame colour you choose for a machine or a project now follows you to your other devices. It shows there the next time that window comes back into view, and it is part of "Keep my themes the same on my devices": turn that off and colours stay in this window (ADR-0113).
+- `agora update` now says in plain words why a release was refused (a different version, a different kind of release, nothing for this computer), and no longer quotes an empty answer when a download is not an Agora program.
+- The warning count, the status bar and the phone's plan fact now count the same Claude, Codex or Antigravity login on several machines once, as the Usage page does (ADR-0156 Amendment A).
+- The terminal client's Usage panel now shows the same Claude, Codex or Antigravity login on several machines once, as the Usage page of the window does: machines whose plan limits agree are one entry that names them (ADR-0156 Amendment A).
+- Open the sign-in page on another device by scanning the QR code in Settings → Devices and trust (ADR-0067).
+- A plugin that sends the window something it cannot read is now stopped with a message that says so, not "too many messages". Changing what an added plugin may see is titled "What it may see and do", not "Add". A refused plugin file with a leading dot is named correctly, and `agora hub plugin add` with a folder says it takes one package file.
+- Activity and conversation notices explain missing or unfamiliar errors in the window language. Open Details to see the original code.
+- Clipboard times and compact token counts follow the window language. English counts now use singular forms for one character, token, task, file, step and check.
+- Turkish instructions, alerts and questions use a consistent polite tone. Task suggestions now say which agent has the task and where it can run.
+- The terminal input name for screen readers and the examples for environment variables and headers follow the window language.
+- File sizes, machine storage and short durations now use the decimal separator of the window language.
+- Dates and times in chat, history, file views, previews and activity records now follow the language selected in the window.
+- An agent whose tool started its Agora mesh tools while Agora was restarting or updating no longer loses them: the tools wait up
+  to 20 seconds for Agora to come back instead of failing at once (`agora mesh stdio`, ADR-0075).
+- High-contrast navigation marks the current page with a line. On very narrow screens the phone tabs wrap so every tab stays reachable.
+- Two machines with the same name can now be told apart where you choose one: the list of agents in "Hand on at checkpoint…" and the machines in the board settings show the machine's id after its name, as the "Give to an agent" window already did.
+- Saved layouts now show long names in full and keep the action buttons in view.
+- `agora doctor` now says when the program that keeps your agents running is older than the installed Agora, and how to replace it, instead of telling you to act "before updating".
+- `agora doctor` no longer opens an "all fine" line with "No credential found": where agents are not confined it now says no separate credential is stored and the agent uses its own login.
+- `agora doctor` now tells you to restart the local service with `agora down`, then `agora` (or its login service), not `agora node run`, which would start a second one beside it.
+- The install script now says in plain words when the folder it was given cannot be written to, and installs nothing, instead of ending with a bare message from mkdir or cp.
+- Long names in keyboard shortcut import errors now wrap so you can read the message without scrolling sideways.
+- In the terminal client, x (stop) and d (remove) now ask first, as the window does, and the "q quit" hint is kept on narrow screens.
+- Search and Keyboard settings now wrap long command names so you can read the entire command beside its shortcut.
+- A command typed wrongly now shows the usage of that command only, and `agora COMMAND --help` shows it too, instead of the list of every command.
+
 ## 0.3.82
 
 - Your Agora's store is still at version 29, as in 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
