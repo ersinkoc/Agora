@@ -8,7 +8,7 @@ use agora_adapters::Manifest;
 use agora_core::{AgentId, NodeId};
 use agora_node::accounts::AccountStore;
 use agora_node::supervisor::{
-    NodeLimits, RestartPolicy, Restore, StartRequest, Supervisor, SupervisorConfig,
+    HookReport, NodeLimits, RestartPolicy, Restore, StartRequest, Supervisor, SupervisorConfig,
 };
 use agora_node::terminal::TerminalOptions;
 use std::path::{Path, PathBuf};
@@ -107,6 +107,11 @@ impl Env {
     /// start from nothing) and behaves as `tool` says. `fork` gives it `[resume] fork_args`; `sessions` its `[sessions]` (the files a
     /// missing conversation is proved by).
     fn supervisor(&self, tool: Tool, fork: bool, sessions: bool) -> Supervisor {
+        self.supervisor_with(tool, fork, sessions, false)
+    }
+
+    /// [`Self::supervisor`], with `[hooks]` when `hooks` (its runs report their state, and the session they run, ADR-0118).
+    fn supervisor_with(&self, tool: Tool, fork: bool, sessions: bool, hooks: bool) -> Supervisor {
         let log = self.log().to_string_lossy().into_owned();
         let projects = self.account.join("projects").join("x");
         let projects = projects.to_string_lossy();
@@ -141,10 +146,16 @@ impl Env {
         } else {
             ""
         };
+        let hooks = if hooks {
+            "[hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n"
+        } else {
+            ""
+        };
         let m = Manifest::parse(&format!(
             "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 41\n[process]\nlaunch = {launch}\n\
              [resume]\nargv = {}\ncontinue_argv = {}\ncontinue = \"{CARRY_ON}\"\nfresh_argv = {}\n{fork_args}\
-             [accounts]\nconfig_dir_env = \"FK_HOME\"\n{sessions}",
+             [accounts]\nconfig_dir_env = \"FK_HOME\"\n{sessions}{hooks}",
             argv("R", &["{session_id}"]),
             argv("C", &["{session_id}", "{continue}"]),
             argv("F", &["{session_id}"]),
@@ -433,4 +444,51 @@ fn a_program_that_reports_another_id_leaves_the_fork_behind() {
     let (from, new) = forked(&launches[1], "R");
     assert_eq!(from, other, "{launches:?}");
     assert_eq!(fork_of(&sup, &id), Some((new, other.to_string())));
+}
+
+/// The leader's take-up case, as far as the node goes today (ADR-0118 D build plan; t-10311 for the rest): the node forked the held id
+/// into another and went before it recorded that, so the next node holds the old id while the process runs under the new one. Its
+/// reports naming the new id are refused (`session`, the doctor's mismatch), the held id stays and nothing forks while it runs; the
+/// next resume forks the held id again.
+#[test]
+fn a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_forks_the_held_one() {
+    let e = Env::new("unrecorded");
+    e.conversation(HELD);
+    let mut sup = e.supervisor_with(Tool::Runs, true, true, true);
+    // Its runs reach the mesh, so they are given a token for their reports.
+    let socket = e.root.join("mesh.sock");
+    sup.set_launch_hook(Box::new(move |launch| {
+        Some(agora_adapters::inject::Endpoint {
+            command: launch.worktree.join("agora"),
+            socket: socket.clone(),
+        })
+    }));
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let launches = e.wait_for(&mut sup, 1);
+    let (_, unrecorded) = forked(launches[0].split(" --settings").next().unwrap(), "R");
+    // What the next node knows: the held id from before the fork, and no pair.
+    sup.report_session(&id, HELD).unwrap();
+    assert_eq!(fork_of(&sup, &id), None);
+    let token = sup.report_token(&id).expect("a token for its reports");
+    let report = HookReport {
+        token: &token,
+        state: "idle",
+        seq: 1,
+        session: Some(&unrecorded),
+    };
+    assert_eq!(
+        sup.report_hook(&id, &report, Instant::now()),
+        Err("session")
+    );
+    assert_eq!(sup.session_of(&id).as_deref(), Some(HELD));
+    assert_eq!(fork_of(&sup, &id), None, "nothing forks while it runs");
+    // The next resume continues the held id under a new one.
+    sup.stop(&id).unwrap();
+    let _ = std::fs::remove_file(e.log());
+    sup.resume(&id, Instant::now()).unwrap();
+    let launches = e.wait_for(&mut sup, 1);
+    let (from, new) = forked(launches[0].split(" --settings").next().unwrap(), "R");
+    assert_eq!(from, HELD);
+    assert_ne!(new, unrecorded);
+    sup.stop(&id).unwrap();
 }

@@ -119,3 +119,8 @@ any code. The problem is in the [first capture](2026-12-17-claude-resume-forks-t
   an empty `fork_args` behaving as before. The `fork_args` line in `manifests/agents/claude-code.toml`, with its `min_engine = 41`, is a
   separate commit after 0.3.83 is installed on every machine, in 0.3.84. Registry manifests reach nodes before the nodes update, and
   an engine-40 node would otherwise drop the claude-code manifest.
+- **The spawn → tick window (the leader's take-up case, 2026-12-17).** A node that ends between a forked resume's spawn and its next
+  tick, about 100 ms, leaves the run unrecorded. The next node takes it up with the old id held, refuses the run's reports naming
+  the new id (`session_mismatch`), and its next resume forks the old id again. The unrecorded transcript stays on disk; the person
+  can pick it (ADR-0154). Accepted for now and covered at supervisor level (not a real take-up from the holder) by
+  `a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_forks_the_held_one`; recovering it is t-10311.

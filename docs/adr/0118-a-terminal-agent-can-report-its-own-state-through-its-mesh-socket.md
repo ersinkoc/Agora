@@ -494,3 +494,24 @@ whose conversation was followed. That change is a fix, not part of this amendmen
 Verification for option 2, with fake agents: the candidate is adopted only after its transcript appears; a report naming a third
 id drops it; another agent's id is never adopted; a stale or wrong-run token is refused; and a transcript that does not continue
 the held one is refused.
+
+### Amendment D, status of the build (2026-12-17)
+
+Option 1 is built in steps (plan and changes in
+[2026-12-17-adr-0118-d-option-1-build-plan.md](../reviews/2026-12-17-adr-0118-d-option-1-build-plan.md)).
+- **Step 1 (3f0dcca5e).** The manifest's `[resume] fork_args` (engine 41).
+- **Step 2 (024137ef6).** The node side. A native resume of a kind with `fork_args` runs under a new id the node chose. The session
+  ledger keeps the pair (`fork_session`, `fork_of`). A session never spoken to is resumed from the id it was forked from, and a
+  forked session is never started from nothing.
+- **Step 3.** The fake agent writes its conversation only at a turn, and node-restart tests cover the fork, the fallback and the
+  chain.
+- **Step 4.** The claude-code manifest's `fork_args` line, with `min_engine = 41`. It comes in 0.3.84, after 0.3.83 is installed on
+  every machine: an engine-40 node would otherwise drop the claude-code manifest it gets from the registry.
+
+The new id is recorded after the launch, not before. The node's tick writes the pair about 100 ms after the spawn. A node that ends
+in that window has started the forked run without recording it. The holder keeps that run, and the next node takes it up with the
+old id held. The run's `SessionStart` came before the take-up, so Amendment B never sees it. Every later report names the new id
+and is refused, with the doctor's `session_mismatch` noted. The next resume forks the held id again, so the turns taken under the
+unrecorded id leave that agent's conversation. Their transcript stays on disk, and the person can continue it by picking it
+(ADR-0154). This is accepted for now (the leader, 2026-12-17). Recovering such a fork at a take-up, by proof that the transcript
+continues the held one, is card t-10311. It needs an interactive capture, its own note here, and the maintainer's word.

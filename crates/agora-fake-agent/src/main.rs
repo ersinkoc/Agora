@@ -52,6 +52,7 @@ fn main() -> ExitCode {
         let mut input = io::stdin().lock();
         while io::BufRead::read_until(&mut input, b'\n', &mut line).is_ok_and(|n| n != 0) {
             line.clear();
+            probe_turn();
         }
         return ExitCode::SUCCESS;
     }
@@ -377,6 +378,30 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// ADR-0118 Amendment D: a line of input is a turn. Like Claude Code, the probe writes its conversation only then, under the id it runs
+/// under (`--session-id <id>`: a first launch's, or the new id of a forked resume), in `$FAKE_SESSION_STORE/projects/x/<id>.jsonl`
+/// (the account folder a kind's `[accounts] config_dir_env` names). Without the variable or an id it writes nothing.
+fn probe_turn() {
+    let Some(store) = std::env::var_os("FAKE_SESSION_STORE") else {
+        return;
+    };
+    let args: Vec<String> = std::env::args().collect();
+    let Some(id) = args
+        .windows(2)
+        .rev()
+        .find(|w| w[0] == "--session-id")
+        .map(|w| w[1].clone())
+        .filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    else {
+        return;
+    };
+    let dir = std::path::Path::new(&store).join("projects").join("x");
+    let line =
+        serde_json::json!({"type": "user", "sessionId": id, "cwd": std::env::current_dir().ok()});
+    let _ = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join(format!("{id}.jsonl")), format!("{line}\n")));
 }
 
 /// The answer line the node gave to one report line (see `--send-report`); `None` when there was no socket, token or answer.

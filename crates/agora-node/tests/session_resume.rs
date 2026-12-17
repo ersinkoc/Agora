@@ -1609,3 +1609,109 @@ fn the_carry_on_policy_is_on_by_default_and_off_for_anything_but_on_or_an_unread
     assert!(read_policy(&unreadable).resume.no_carry_on);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// ADR-0118 Amendment D: a kind with `[resume] fork_args` is resumed after a node restart under a new id the node chose, forked from
+/// the one it held; the session ledger keeps both. A resume whose run never took a turn left no conversation under its new id: the
+/// next one continues the id it was forked from. After a turn the next resume continues the new id, so the chain reads back step by
+/// step. The probe writes its conversation in its account folder only at a turn, as Claude Code does.
+#[test]
+fn a_forked_resume_continues_under_the_nodes_id_and_falls_back_while_it_was_never_spoken_to() {
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new("fork");
+    let q = |v: Vec<String>| serde_json::to_string(&v).unwrap();
+    let probe = |file: &str| {
+        vec![
+            fake(),
+            "--probe-directory".into(),
+            e.root.join(file).to_string_lossy().into_owned(),
+        ]
+    };
+    let mut resume = probe("forky-resume-{pid}.json");
+    resume.extend(["--resume".to_string(), "{session_id}".to_string()]);
+    std::fs::write(
+        e.root.join("manifests/forky.toml"),
+        format!(
+            "kind = \"forky\"\ndisplay_name = \"forky\"\nversion = \"1\"\nmin_engine = 41\n[process]\nlaunch = {}\n\
+             [session]\nid_args = [\"--session-id\", \"{{session_id}}\"]\n\
+             [resume]\nargv = {}\nfork_args = [\"--fork-session\", \"--session-id\", \"{{new_session_id}}\"]\n\
+             [accounts]\nconfig_dir_env = \"FAKE_SESSION_STORE\"\n\
+             [sessions]\nid_filename = true\nglob = \"{{config_dir}}/projects/*/*.jsonl\"\nconfig_dir = \"{{home}}/.forky-unused\"\n\
+             id = \"sessionId\"\ncwd = \"cwd\"\ntime = \"timestamp\"\n",
+            q(probe("forky-start-{pid}.json")),
+            q(resume)
+        ),
+    )
+    .unwrap();
+    // The kind runs in an account of its own, so its conversations are in a folder of this test, never the home folder.
+    let store = agora_node::accounts::AccountStore::in_data(&e.root.join("data"));
+    let account = store.add("forky", "Work").unwrap();
+    store.choose("forky", Some(&account.id)).unwrap();
+    let folder = store.ready_root(&account.id).unwrap();
+    let conversation = |id: &str| folder.join("projects/x").join(format!("{id}.jsonl"));
+    e.start();
+    let id = e.launch("forky");
+    e.wait("the first start", |e| !e.reports("forky-start-").is_empty());
+    let first = e.session(&id);
+    assert_eq!(first.len(), 36, "{first}");
+    let turn = |e: &Env| {
+        let sup = e.node().supervisor.lock().unwrap();
+        sup.terminal(&agora_core::AgentId::new(id.clone()))
+            .unwrap()
+            .input_handle()
+            .unwrap()
+            // A line for the probe: `\r` is one on a Unix terminal (ICRNL), `\n` on a Windows ConPTY; a second one is a second turn.
+            .write_input(b"hello\r\n")
+            .unwrap();
+    };
+    turn(&e);
+    e.wait("the first conversation", |_| conversation(&first).is_file());
+    let forked = |e: &Env| -> (String, String) {
+        let reports = e.reports("forky-resume-");
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        let a = args(&reports[0]);
+        let resumed = a.windows(2).find(|w| w[0] == "--resume").unwrap()[1].clone();
+        assert!(a.iter().any(|x| x == "--fork-session"), "{a:?}");
+        let new = a.windows(2).rev().find(|w| w[0] == "--session-id").unwrap()[1].clone();
+        (resumed, new)
+    };
+    let clear = |e: &Env| {
+        for f in std::fs::read_dir(&e.root).unwrap().flatten() {
+            if f.file_name().to_string_lossy().starts_with("forky-resume-") {
+                std::fs::remove_file(f.path()).unwrap();
+            }
+        }
+    };
+    let resumed = |e: &mut Env| -> (String, String) {
+        e.start();
+        clear(e);
+        e.resume(&id, false).unwrap();
+        e.wait("the resume", |e| !e.reports("forky-resume-").is_empty());
+        let (from, new) = forked(e);
+        // The node holds the new id, with the one it was forked from beside it (written by its tick).
+        e.wait("the fork in the ledger", |e| {
+            e.node()
+                .ledger
+                .get(&id)
+                .is_some_and(|x| x.session_id == new && x.fork_of() == Some(from.as_str()))
+        });
+        (from, new)
+    };
+
+    // A node restart: resumed from the first id under a new one.
+    let (from, second) = resumed(&mut e);
+    assert_eq!(from, first);
+    assert_ne!(second, first);
+    // Again before any turn: nothing was written under the second id, so the resume continues the first one, under a third id.
+    let (from, third) = resumed(&mut e);
+    assert_eq!(from, first, "never the id that was never spoken to");
+    assert!(!conversation(&second).exists());
+    assert!(third != second && third != first);
+    // A turn, then a restart: the third id has the conversation now, and is the one resumed.
+    turn(&e);
+    e.wait("the third conversation", |_| conversation(&third).is_file());
+    let (from, fourth) = resumed(&mut e);
+    assert_eq!(from, third);
+    assert!(fourth != third && fourth != first);
+}
