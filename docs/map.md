@@ -8,11 +8,11 @@ The rule for building: **small rungs, each one usable alone, none depending on a
 ## The four layers
 
 ```
- Interfaces (clients)      web · terminal (TUI) · desktop · CLI          show state, send commands; own nothing
+ Interfaces (clients)      web · terminal (TUI) · desktop · CLI          show state, send commands, keep local settings
         │  one protocol (schema/, signed commands, positioned events)
- Hub (one per group)       identity · event store · routing · approvals · mesh broker · serves the web window
+ Hub (one per group)       identity · event store · routing · approvals · shared boards · serves the web window
         │  node ⇄ hub link (mutual TLS, reconnects by itself, buffers while away)
- Node (one per machine)    THE ENGINE: terminals · agent processes · folders/worktrees · git · files · confinement · ledger
+ Node (one per machine)    terminals · agents · folders/worktrees · git · files · confinement · ledger · local boards
         │  agent kinds: manifest (L1) · ACP (L2) · adapter process (L3)
  Agents                    claude-code · codex · wrongstack · opencode · agy · …   (helpers = agents started by agents)
 ```
@@ -32,7 +32,9 @@ Closing, killing or freezing an interface changes nothing below it. A node keeps
 | **Agent kind** | what tool it is and how Agora talks to it | a manifest/adapter file | `manifests/agents/*.toml` |
 | **Session** | the tool's own conversation id, used to resume | the tool; the node remembers it | the node's **ledger** (ADR-0060) |
 | **Helper (sub-agent)** | an agent another agent asked to start, with your signed OK (ADR-0057) | node (+ your approval) | shown under its parent |
-| **Message / task / lease** | agents talking: messages, shared board, file claims, handoff (the **mesh**) | the mesh broker (hub) + node mesh servers | events |
+| **Message** | agents talking through the **mesh** | node brokers, with the hub routing between machines | per-run inbox on the node |
+| **Task / lease** | work and file claims on a project's board | node for its own board, hub for a shared board | local task store or shared board (ADR-0039) |
+| **Specialist role** | a project role based on a built-in role, with a revision and an assignment to a run | the board's team writer | team state (ADR-0185) |
 | **Approval** | an agent's request that needs a person, signed by your device and checked on the machine | node verifies, hub routes | your device key |
 | **Device** | a browser/terminal key you sign with; a machine trusts it once (ADR-0061) | the machine's trust file | `trusted-devices` |
 | **Launch option** | a named way to start a kind, e.g. "don't ask" (ADR-0059) | manifest + node policy | manifest |
@@ -51,7 +53,7 @@ Closing, killing or freezing an interface changes nothing below it. A node keeps
 ## Rules that keep it simple
 
 1. **One owner per fact.** If two places can disagree, one of them is wrong by design; the table above says which.
-2. **Clients are replaceable.** Nothing may exist only in a client.
+2. **Clients are replaceable.** Closing a window leaves the project and its running agents intact. The device keeps its own signing key.
 3. **The node never needs the hub to keep working.** The hub never acts for you: sensitive actions are signed by your device and verified on the machine.
 4. **Messages from agents are data, never orders.**
 5. **No user text in code:** everything a person reads is in `locales/` (en, tr).

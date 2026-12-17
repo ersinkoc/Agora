@@ -15,8 +15,9 @@ Status: living document. Decisions referenced here are recorded in `adr/`.
                             └──────────────────────────┘
 ```
 
-- **Hub-and-spoke.** Nodes connect to the hub; clients connect to the hub. Clients do not connect to nodes
-  directly today (ADR-0002); a direct client ↔ node path for terminals is accepted but not built (ADR-0023). One hub is
+- **Hub-and-spoke.** Nodes and the web, desktop and terminal clients connect to the hub (ADR-0002).
+  The CLI can also reach the local node over its [control socket](specs/protocol.md#node-local-control-socket).
+  A direct client ↔ node path for terminal streams is accepted but not built (ADR-0023). One hub is
   authoritative. The owner can move it to another machine with a signed manual takeover, including from a standby kept current
   by continuous replication (ADR-0086). Automatic takeover is in progress (t-3558).
 - **Outbound by default.** Nodes dial the hub over WebSocket with mutual TLS for remote links, so nodes behind NAT/firewalls work
@@ -39,7 +40,7 @@ Status: living document. Decisions referenced here are recorded in `adr/`.
 Owns everything that touches the machine:
 
 - **Terminals:** PTY (Unix) / ConPTY (Windows) via `agora-platform`; one I/O actor per terminal.
-- **Terminal emulation:** `agora-vt` exposes a trait; the backend is replaceable (see open questions).
+- **Terminal emulation:** `agora-vt` provides the `Terminal` trait and the Alacritty backend (ADR-0012).
 - **Process inspection:** foreground process, process tree, cwd.
 - **Files:** lazy directory listing and read through the protocol. The node's file module has watch and lease-checked
   write helpers that are not yet wired to any command or tool.
@@ -72,24 +73,25 @@ Rules:
 
 ### 2.3 Mesh plane (coordination)
 
-The hub runs the mesh broker. Each node exposes an MCP server to its local agents and injects it into the
-agent's MCP configuration at launch (any agent with MCP support, independent of integration level). (ADR-0008)
+Each node exposes an MCP server to local agents and supplies its configuration at launch (ADR-0008).
+The node and hub both use the broker logic in `agora-mesh`. The [mesh tool reference](specs/mesh-tools.md)
+lists the parameters and results.
 
-Initial tools exposed to agents:
-
-| Tool | Purpose |
+| Tools | Where the work happens |
 | --- | --- |
-| `mesh.send(to, body)` | Fire-and-forget message to an agent or channel |
-| `mesh.ask(to, question, timeout)` | Message and wait for a reply |
-| `mesh.inbox()` | Read pending messages |
-| `task.list / claim / complete` | Shared task board per project |
-| `lease.acquire(path, ttl) / release` | Exclusive claim on a file or path |
-| `handoff(to, summary, refs)` | Transfer a task with context to another agent |
-| `agents.list(project)` | Discover peers, their kind, node, and state |
+| `agents_list`, `workspace_status` | The node reports local peers and includes remote peers within the caller's scope. |
+| `send_message`, `ask` | The node delivers local messages. The hub routes messages between machines. `ask` stays local. |
+| `inbox`, `inbox_wait` | The node reads the agent's inbox or waits for new messages. |
+| `task_list`, `task_claim`, `task_complete`, `handoff` | The project's board handles tasks and transfers. |
+| `lease_acquire`, `lease_release` | The same board manages claims on project paths. |
 
-Messages are routed by the hub; agents on different machines communicate transparently.
-Agents read messages from the mesh inbox through MCP. The input-path fallback in ADR-0008 is still open. The broker keeps each agent's
-inbox in memory and the node keeps a copy of each run's inbox on disk (`<data>/inboxes`), so an agent the holder keeps across a node
+A project on one online node with no unfinished shared work uses that node's board. The node keeps tasks in
+`agora_node::mesh_server::local_board` and records flow steps separately in its `history` module.
+The hub owns the [shared board](specs/mesh-tools.md#shared-board-adr-0039) when a project spans online nodes.
+An open task, a claimed task or a live lease can keep the board shared after a node disconnects.
+If the hub becomes unreachable, shared board calls return `board.unavailable` and agents keep running.
+
+The node keeps a copy of each run's inbox on disk (`<data>/inboxes`), so an agent the holder keeps across a node
 restart keeps its unread messages (ADR-0079).
 The approved first prompt for a helper has its own delivery rules (ADR-0057).
 
@@ -140,7 +142,9 @@ Owner/Team ─┬─ Node ── Checkout ── Worktree
   mediated by the node; they cannot intercept an agent's own shell writes. Project identity groups sessions across
   machines but transfers no files.
 - **Ownership:** nodes are authoritative for runtime facts (process alive, terminal output, file contents,
-  git state). The hub is authoritative for coordination facts (tasks, leases granted, approvals, messages).
+  git state). The board owner manages its tasks, leases and team.
+- **Specialist roles (ADR-0185):** `agora-core` keeps specialist definitions and run assignments in the same versioned team
+  state as the base roles. The node and hub team writers share the conversions in `agora-mesh` and each checks its own writes.
 - **Event sourcing at the hub:** hub state is a projection of events from nodes and clients. This gives the
   audit log, reconnect replay, and multi-client consistency from one mechanism.
 
@@ -173,13 +177,20 @@ Built: the node forwards the program's raw VT bytes and every client (web, deskt
 emulator. When a client subscribes, the node first sends a repaint of the screen with the program's modes, and, when
 the client asks, the history before it (ADR-0100).
 
+During a clean node restart, the holder can pass bounded terminal state to the next node (ADR-0183).
+The Alacritty backend in `agora-vt` replays output and resizes to reconstruct both screens and partial escape sequences.
+If the handoff is unavailable or exceeds its budget, the node falls back to redraw.
+
 Terminal streams are relayed by the hub without decoding or storing them. Not built: rendered cell deltas (`terminal.cells`
 is named in the schema, and the node refuses it as `protocol.capability_missing`), the direct client ↔ node path
 (ADR-0023), and predictive local echo (a design intent in `design/performance.md`).
 
 ## 5. Clients
 
-- **Web (primary)**, embedded in the hub binary; **desktop** is the same app in Tauri. (ADR-0005)
+- **Web (primary)** is embedded in the hub binary (ADR-0005).
+- **Desktop** runs the web client in Tauri. For a remote hub, `agora-desktop-tunnel` serves the webview on loopback
+  and connects to the hub using the confirmed CA (ADR-0048). Certificate discovery and `agora join` share the
+  optional TLS bootstrap in `agora-protocol`. The person compares the fingerprint before trusting the CA (ADR-0187).
 - **TUI (secondary)** for SSH-only access; supports projects, agents, terminals, approvals; file explorer
   and diff are simplified.
 - **CLI** for scripting. It sends protocol commands and runs local workflows such as setup, service management and updates.
@@ -224,8 +235,12 @@ Main window layout: see `ux/main-window.md`.
 
 | Where | What |
 | --- | --- |
-| Node | local event buffer, terminal scrollback (opt-in persistence), agent session refs, enrolled cert |
+| Node | local task boards, per-run inboxes, local event buffer, terminal scrollback (opt-in persistence), agent session refs, enrolled cert |
 | Hub | event store, projections, users/devices, policies, registry cache |
+
+**Hub startup (ADR-0135).** The hub keeps up to two replay checkpoints beside the SQLite database.
+`agora-hub` checks the saved projection against the build version and the event log. It loads the newest usable
+checkpoint and replays later events. With no usable checkpoint it replays the full log. The database alone is sufficient.
 
 Restore paths, strongest first: live process (never stopped) → native agent resume via session ref →
 layout-only restore with fresh shells in saved directories.
