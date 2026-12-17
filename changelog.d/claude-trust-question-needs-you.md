@@ -1,0 +1,1 @@
+- In a new folder, a Claude Code agent waiting at its "trust this folder" question shows as needing you again (Claude Code 2.1.351 changed the question's wording).

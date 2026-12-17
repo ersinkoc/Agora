@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.17.1"
+version = "2026.12.17.2"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
 min_engine = 41
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
@@ -233,7 +233,8 @@ id = "trust_prompt"
 state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
-all = [{ contains = "Yes, I trust this folder" }, { contains = "Enter to confirm" }]
+# t-10364: Claude Code 2.1.351 writes the dialog's last line in lower case ("enter to confirm · esc to cancel"); 2.1.319 wrote "Enter".
+all = [{ contains = "Yes, I trust this folder" }, { regex = '(?i)enter\s+to\s+confirm' }]
 
 [[rules]]
 id = "permission_prompt"
