@@ -449,7 +449,27 @@ fn fetch(
             program: file,
             signed_manifest: None,
         }),
-        got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
+        got => Err(version_refusal(got)),
+    }
+}
+
+/// The program does not say it is the version it was fetched as: with what it says, or (it said nothing, which a file that is not an
+/// Agora program does) in words that do not quote an empty answer.
+fn version_refusal(got: Option<String>) -> (&'static str, String) {
+    match got.filter(|g| !g.is_empty()) {
+        Some(got) => (key!("cli-update-version-mismatch"), got),
+        None => (key!("cli-update-version-unknown"), String::new()),
+    }
+}
+
+/// The refusal for a signed list that does not fit this download, by the part of it that did not: plain words, never the list's
+/// field names.
+fn manifest_refusal(field: Option<&str>) -> &'static str {
+    match field {
+        Some("version") => key!("cli-update-manifest-version"),
+        Some("channel") => key!("cli-update-manifest-channel"),
+        Some("target") | Some("targets") => key!("cli-update-manifest-target"),
+        _ => key!("cli-update-manifest"),
     }
 }
 
@@ -472,7 +492,10 @@ fn fetch_with_manifest(
             agora_protocol::ErrorCode::UpdateSignature if binary => key!("cli-update-checksum"),
             agora_protocol::ErrorCode::UpdateTooLarge => key!("cli-update-checksum"),
             agora_protocol::ErrorCode::UpdateSignature => key!("cli-update-signature"),
-            _ => key!("cli-update-manifest"),
+            _ => manifest_refusal(match e.params.get("field") {
+                Some(agora_protocol::ParamValue::Str(f)) => Some(f.as_str()),
+                _ => None,
+            }),
         };
         let detail = e
             .params
@@ -526,7 +549,7 @@ fn fetch_with_manifest(
             program: file.to_path_buf(),
             signed_manifest: signed.map(|sig| (bytes, sig)),
         }),
-        got => Err((key!("cli-update-version-mismatch"), got.unwrap_or_default())),
+        got => Err(version_refusal(got)),
     }
 }
 
@@ -999,6 +1022,33 @@ fn desktop_installer(os: &str, arch: &str, app: &Path) -> Option<&'static str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_signed_list_and_an_unnamed_version_are_told_in_plain_words() {
+        // The part of the list that did not fit picks the sentence; none of the list's field names is ever quoted.
+        for (field, id) in [
+            (Some("version"), "cli-update-manifest-version"),
+            (Some("channel"), "cli-update-manifest-channel"),
+            (Some("target"), "cli-update-manifest-target"),
+            (Some("targets"), "cli-update-manifest-target"),
+            (Some("json"), "cli-update-manifest"),
+            (Some("size"), "cli-update-manifest"),
+            (None, "cli-update-manifest"),
+        ] {
+            assert_eq!(manifest_refusal(field), id, "{field:?}");
+        }
+        // A program that says another version is quoted; one that says nothing is not quoted as an empty answer.
+        assert_eq!(
+            version_refusal(Some("0.3.1".into())),
+            ("cli-update-version-mismatch", "0.3.1".to_string())
+        );
+        for none in [None, Some(String::new())] {
+            assert_eq!(
+                version_refusal(none),
+                ("cli-update-version-unknown", String::new())
+            );
+        }
+    }
 
     #[test]
     fn the_desktop_installer_is_the_one_the_release_carries_for_this_system() {

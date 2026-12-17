@@ -1,0 +1,1 @@
+- `agora update` now says in plain words why a release's signed list was refused (a different version, a different kind of release, nothing for this computer), and no longer quotes an empty answer when a download is not an Agora program.
