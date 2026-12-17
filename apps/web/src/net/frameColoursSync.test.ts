@@ -62,7 +62,7 @@ describe('the value', () => {
   it('reads colours and marks of both maps, and leaves out an unknown colour, a long id and a wrong shape', () => {
     const r = readColours(JSON.stringify({
       [FORMAT_KEY]: 1,
-      machines: { a: { colour: 'teal', at: 5 }, b: { colour: '', at: 7 }, c: { colour: 'rose', at: 1 }, d: 3, ['x'.repeat(1025)]: { colour: 'sky', at: 1 } },
+      machines: { a: { colour: 'teal', at: 5 }, b: { colour: '', at: 7 }, c: { colour: 'rose', at: 1 }, d: 3, ['x'.repeat(201)]: { colour: 'sky', at: 1 } },
       projects: { p: { colour: 'violet', at: 9 } },
       later: { x: 1 },
     }));
@@ -72,6 +72,16 @@ describe('the value', () => {
     expect(r.remote.extra?.later).toEqual({ x: 1 });
     expect(readColours('').ok && readColours('nope').ok && readColours('[]').ok).toBe(true);
     expect(readColours(JSON.stringify({ [FORMAT_KEY]: 2, machines: {} }))).toEqual({ ok: false, newer: true });
+  });
+
+  it('counts an id in bytes: 200 are read, 201 are not, and a two-byte letter counts twice', () => {
+    const r = readColours(JSON.stringify({
+      [FORMAT_KEY]: 1,
+      machines: { ['x'.repeat(200)]: { colour: 'sky', at: 1 }, ['x'.repeat(201)]: { colour: 'sky', at: 2 }, ['é'.repeat(100)]: { colour: 'teal', at: 3 }, ['é'.repeat(101)]: { colour: 'teal', at: 4 } },
+    }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect([...r.remote.items.keys()].map((k) => k.length).sort((a, b) => a - b)).toEqual([102, 202]);
   });
 
   it('is written in code point order, so the same choices give the same bytes on every device', () => {

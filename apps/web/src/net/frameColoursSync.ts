@@ -23,7 +23,9 @@ export const FORMAT = 1;
 export const TAG_KEY = 'agora.frameColours.sync.tag.v1';
 /** The most entries kept for each map (500 across both, marks included); the oldest go first. */
 export const MAX_PER_KIND = 250;
-const MAX_ID = 1024;
+/** The longest id read, in UTF-8 bytes (ADR-0113): the same number on every device, not a count of UTF-16 units. */
+export const MAX_ID = 200;
+const idBytes = (id: string) => new TextEncoder().encode(id).length;
 /** Where the entries this window cannot read wait to be written back (a key no reader of `extra` would use). */
 const UNREAD = '\u0000unread';
 
@@ -64,7 +66,7 @@ export function readColours(text: string): ReadColours {
     const map = value[kind];
     if (!isObject(map)) continue;
     for (const [id, e] of Object.entries(map)) {
-      const ok = isObject(e) && id.length > 0 && id.length <= MAX_ID && (e.colour === '' || isColour(e.colour));
+      const ok = isObject(e) && id.length > 0 && idBytes(id) <= MAX_ID && (e.colour === '' || isColour(e.colour));
       if (!ok) { unread[kind]![id] = e; continue; }
       const at = Number((e as Raw).at);
       items.set(PREFIX[kind] + id, { colour: (e as Raw).colour as FrameEntry['colour'], at: Number.isFinite(at) && at > 0 ? at : 0 });
