@@ -123,10 +123,7 @@ impl Pending {
         if draft(hub, scope, draft_id)? != *input
             || !receipt
             || agora_protocol::github_action::saved_draft(prepared).as_ref() != Ok(input)
-            || prepared.project_id != scope.project_id
-            || prepared.node_id != scope.binding_node_id
-            || prepared.repository_id != scope.repository_id
-            || prepared.draft_id != *draft_id
+            || !prepared_matches_scope(prepared, scope, draft_id)
             || prepared.action_id.len() != 16
             || prepared.binding_revision.len() != 32
             || prepared.app_id == 0
@@ -377,4 +374,47 @@ pub(super) fn statuses(
         grant_check: None,
         github_prepare: Some(Box::new(Pending::Status { scope })),
     })
+}
+
+fn prepared_matches_scope(
+    prepared: &v1::GitHubPreparedAction,
+    scope: &v1::ProjectGitHubDrafts,
+    draft_id: &str,
+) -> bool {
+    agora_core::same_project(&prepared.project_id, &scope.project_id)
+        && prepared.node_id == scope.binding_node_id
+        && prepared.repository_id == scope.repository_id
+        && prepared.draft_id == draft_id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepared_matches_folded_scope() {
+        let scope = v1::ProjectGitHubDrafts {
+            project_id: "github.com/owner/repo#root".into(),
+            repository_id: 14,
+            binding_node_id: "node-1".into(),
+            change: None,
+        };
+        let prepared = v1::GitHubPreparedAction {
+            project_id: "github.com/Owner/Repo#root".into(),
+            node_id: "node-1".into(),
+            repository_id: 14,
+            draft_id: "d-1".into(),
+            ..Default::default()
+        };
+        assert!(prepared_matches_scope(&prepared, &scope, "d-1"));
+        assert!(!prepared_matches_scope(&prepared, &scope, "d-2"));
+        assert!(!prepared_matches_scope(
+            &v1::GitHubPreparedAction {
+                project_id: "github.com/Owner/Other#root".into(),
+                ..prepared
+            },
+            &scope,
+            "d-1"
+        ));
+    }
 }

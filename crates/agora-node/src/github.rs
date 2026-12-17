@@ -614,7 +614,7 @@ impl Watch {
                 .ok()
                 .and_then(|bytes| GitHubStateReported::decode(bytes.as_slice()).ok())
                 .filter(|s| {
-                    s.project_id == project_id
+                    agora_core::same_project(&s.project_id, &project_id)
                         && s.repository_id == source.repository_id()
                         && repository_name(&s.repository)
                 });
@@ -1106,5 +1106,33 @@ mod tests {
         assert_eq!(watch.state.state(), GitHubPollState::RateLimited);
         assert_eq!(watch.state.checked_at_ms, 25);
         assert!(watch.next.duration_since(before) >= retry);
+    }
+
+    #[test]
+    fn github_cache_folds_project_id() {
+        let dir = std::env::temp_dir().join(format!("agora-gh-cache-fold-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let b = binding();
+        let path = cache_path(&dir, &b);
+        let cached = GitHubStateReported {
+            project_id: "github.com/Owner/Repo#root".into(),
+            repository_id: b.repository_id,
+            repository: "Owner/Repo".into(),
+            checked_at_ms: 42,
+            ..Default::default()
+        };
+        std::fs::write(&path, cached.encode_to_vec()).unwrap();
+        let watch = Watch::new(&dir, binding());
+        assert_eq!(watch.state.checked_at_ms, 42);
+
+        // Control: unrelated project_id in cache is rejected.
+        let bad = GitHubStateReported {
+            project_id: "github.com/Owner/Other#root".into(),
+            ..cached
+        };
+        std::fs::write(&path, bad.encode_to_vec()).unwrap();
+        let watch_bad = Watch::new(&dir, binding());
+        assert_eq!(watch_bad.state.checked_at_ms, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

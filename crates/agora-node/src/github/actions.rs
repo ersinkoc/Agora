@@ -182,7 +182,7 @@ fn find_binding(data: &Path, project: &str, repository: u64) -> Result<Binding, 
     Config::load(data)
         .into_iter()
         .find(|binding| {
-            agora_core::fold_project_id(&binding.project_id) == project
+            agora_core::same_project(&binding.project_id, project)
                 && binding.repository_id == repository
         })
         .ok_or_else(|| no_binding(data, project, repository))
@@ -192,7 +192,7 @@ fn find_binding(data: &Path, project: &str, repository: u64) -> Result<Binding, 
 /// action is refused as such; otherwise the binding is unknown.
 fn no_binding(data: &Path, project: &str, repository: u64) -> Error {
     let read_only = Config::load_gh(data).iter().any(|binding| {
-        agora_core::fold_project_id(&binding.project_id) == project
+        agora_core::same_project(&binding.project_id, project)
             && binding.repository_id == repository
     });
     if read_only {
@@ -832,5 +832,33 @@ mod tests {
         );
         assert_eq!(store_prepared(&data, draft, false, 45).unwrap(), plain);
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn find_binding_folds_project_id() {
+        let data = std::env::temp_dir().join(format!(
+            "agora-f517111-{}-{}",
+            std::process::id(),
+            crate::daemon::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(
+            data.join("github.toml"),
+            "[[bindings]]\nproject_id = 'github.com/Owner/Repo#root'\nrepository_id = 14\napp_id = 6\ninstallation_id = 17\n",
+        )
+        .unwrap();
+
+        // Control: folded project_id finds the binding.
+        assert_eq!(
+            find_binding(&data, "github.com/owner/repo#root", 14)
+                .unwrap()
+                .repository_id,
+            14
+        );
+        // Bug: unfolded project_id fails find_binding when compared via fold_project_id(&binding.project_id) == project.
+        let res = find_binding(&data, "github.com/Owner/Repo#root", 14);
+        std::fs::remove_dir_all(&data).unwrap();
+        assert_eq!(res.unwrap().repository_id, 14);
     }
 }

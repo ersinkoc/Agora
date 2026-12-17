@@ -157,10 +157,7 @@ impl Preparer {
             .into_iter()
             .find(|action| action.action_id == decision.action_id)
             .ok_or_else(expired)?;
-        if action.project_id != request.project_id
-            || action.node_id != node
-            || action.repository_id != request.repository_id
-        {
+        if !prepared_action_matches_request(&action, request, node) {
             return Err(invalid("prepared_action"));
         }
         let message = agora_protocol::github_action::signed_action_bytes(&action, decision)?;
@@ -204,8 +201,7 @@ impl Preparer {
             return Ok(already.receipt());
         }
         if let Some(already) = attempts.iter().find(|attempt| {
-            attempt.project == action.project_id
-                && attempt.repository == action.repository_id
+            attempt_belongs_to_project(attempt, &action.project_id, action.repository_id)
                 && attempt.draft == action.draft_id
         }) {
             let mut receipt = already.receipt();
@@ -214,8 +210,7 @@ impl Preparer {
         }
         if attempts.iter().any(|attempt| {
             attempt.provider_id.is_none()
-                && attempt.project == action.project_id
-                && attempt.repository == action.repository_id
+                && attempt_belongs_to_project(attempt, &action.project_id, action.repository_id)
                 && attempt.kind == input.kind
                 && attempt.number == input.number
         }) {
@@ -307,7 +302,7 @@ impl Preparer {
         let binding = find_binding(&self.data, &request.project_id, request.repository_id)?;
         let path = self.data.join("github-action-attempts.json");
         let belongs =
-            |a: &Attempt| a.project == request.project_id && a.repository == request.repository_id;
+            |a: &Attempt| attempt_belongs_to_project(a, &request.project_id, request.repository_id);
         let attempts = if request.check_action_id.is_empty() {
             read_attempts(&path)?
         } else {
@@ -681,6 +676,20 @@ fn provider_error(error: PollError) -> Error {
 
 fn expired() -> Error {
     Error::new(ErrorCode::ApprovalExpired).with("approval_id", "github.action")
+}
+
+fn attempt_belongs_to_project(attempt: &Attempt, project_id: &str, repository_id: u64) -> bool {
+    agora_core::same_project(&attempt.project, project_id) && attempt.repository == repository_id
+}
+
+fn prepared_action_matches_request(
+    action: &agora_protocol::v1::GitHubPreparedAction,
+    request: &GitHubActionExecute,
+    node: &str,
+) -> bool {
+    agora_core::same_project(&action.project_id, &request.project_id)
+        && action.node_id == node
+        && action.repository_id == request.repository_id
 }
 
 #[cfg(test)]
@@ -1797,5 +1806,93 @@ mod tests {
         let counted: Vec<Attempt> = (0..MAX_ATTEMPTS).map(|n| attempt(n, true, now)).collect();
         assert!(has_room(counted.iter().map(attempt_cost).sum()));
         assert_eq!(full(&counted), Some(MAX_ATTEMPTS as i64));
+    }
+
+    #[test]
+    fn delivery_matches_folded_project_id() {
+        let action = agora_protocol::v1::GitHubPreparedAction {
+            project_id: "github.com/Owner/Repo#root".into(),
+            node_id: "node-1".into(),
+            repository_id: 14,
+            ..Default::default()
+        };
+        let req = GitHubActionExecute {
+            project_id: "github.com/owner/repo#root".into(),
+            repository_id: 14,
+            ..Default::default()
+        };
+        assert!(prepared_action_matches_request(&action, &req, "node-1"));
+        assert!(!prepared_action_matches_request(&action, &req, "node-2"));
+        assert!(!prepared_action_matches_request(
+            &action,
+            &GitHubActionExecute {
+                project_id: "github.com/owner/other#root".into(),
+                ..req
+            },
+            "node-1"
+        ));
+    }
+
+    #[test]
+    fn delivery_attempts_fold_project_id() {
+        let exact_attempt: Attempt = serde_json::from_value(json!({
+            "action": vec![1; 16],
+            "project": "github.com/owner/repo#root",
+            "repository": 14,
+            "draft": "d1",
+            "kind": 2,
+            "number": 9,
+            "operation": 5,
+            "device": "device",
+            "nonce": [2],
+            "provider_id": "prov-1",
+            "item_id": "issue-9"
+        }))
+        .unwrap();
+        let mixed_attempt: Attempt = serde_json::from_value(json!({
+            "action": vec![2; 16],
+            "project": "github.com/Owner/Repo#root",
+            "repository": 14,
+            "draft": "d2",
+            "kind": 2,
+            "number": 10,
+            "operation": 5,
+            "device": "device",
+            "nonce": [3],
+            "provider_id": "prov-1",
+            "item_id": "issue-10"
+        }))
+        .unwrap();
+        let data = std::env::temp_dir().join(format!(
+            "agora-f517107-{}-{}",
+            std::process::id(),
+            crate::daemon::now_ms()
+        ));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::write(
+            data.join("github.toml"),
+            "[[bindings]]\nproject_id = 'github.com/Owner/Repo#root'\nrepository_id = 14\napp_id = 6\ninstallation_id = 17\n",
+        )
+        .unwrap();
+        write_attempts(
+            &data.join("github-action-attempts.json"),
+            &[exact_attempt, mixed_attempt],
+        )
+        .unwrap();
+        let node = Preparer::new(data.clone(), Arc::new(AtomicBool::new(false)));
+
+        let list = node
+            .statuses_with(
+                &agora_protocol::v1::GitHubActionStatuses {
+                    project_id: "github.com/owner/repo#root".into(),
+                    repository_id: 14,
+                    ..Default::default()
+                },
+                |_, _, _| panic!("no provider call needed"),
+            )
+            .unwrap();
+        std::fs::remove_dir_all(&data).unwrap();
+        // Control: exact-case attempt (vec![1; 16]) is returned; Bug: mixed-case attempt (vec![2; 16]) is dropped!
+        assert_eq!(list.deliveries.len(), 2);
     }
 }
