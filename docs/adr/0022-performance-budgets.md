@@ -25,6 +25,37 @@ The [binary size measurements](../design/performance.md#binary-size-with-web-ass
 The release workflow builds the single binary with the `release-lto` profile, which inherits `release` and sets fat LTO.
 Local `--release` builds, benchmark builds, and CI keep thin LTO. The longer link applies to the published binary.
 
+## Amendment B. Linux release size and CLI optimization
+
+Status: Accepted
+Date: 2026-12-18 (maintainer's answer to the leader's list, relayed by agent-224)
+
+The Linux single binary with embedded web assets may occupy **41,000,000 bytes** before packaging.
+This replaces the Linux limit in Amendment A. The limits remain 40 MB on macOS and 48 MB on Windows.
+
+In the shared `release-lto` profile, set `opt-level = "s"` only for the entry package `agora` and preserve symbol
+stripping with `strip = true`. Keep `agora-tui` and the other packages at level 3. Local `--release` builds and
+ordinary benchmark builds keep their existing settings.
+
+The [Linux x86_64 measurements](../reviews/2026-12-17-linux-release-size.md#release-profile-experiments)
+(t-9975, Rust 1.99.1, baseline `86d55e0f4`) compare each alternative with the same embedded build.
+
+| Package overrides | Bytes | Bytes saved |
+| --- | ---: | ---: |
+| None | 43,462,000 | 0 |
+| **`agora` at `s`** | **40,660,848** | **2,801,152** |
+| `agora` and nine others at `s` | 40,556,152 | 2,905,848 |
+| `agora` at `z` | 40,159,992 | 3,302,008 |
+| `agora` at `z`, nine others at `s` | 40,126,712 | 3,335,288 |
+| `agora` and `agora-tui` at `s` | 39,198,584 | 4,263,416 |
+| Those two and eleven others at `s` | 39,086,832 | 4,375,168 |
+
+The chosen build leaves 339,152 bytes under the new limit. Every measured build that kept the TUI at level 3
+exceeded 40 MB. Optimizing both the CLI and TUI for size raised the
+[median board draw time](../reviews/2026-12-17-linux-release-size.md#why-the-two-package-candidate-was-rejected)
+from 200.878 to 214.185 µs per frame (+6.62%, above the 3% tolerance). The thirteen-package trial had no draw
+timing. The existing runtime performance budgets still apply.
+
 ## Consequences
 - A benchmark harness with simulated nodes, clients, and fake agents is built in Phase 0/1, before features.
 - Some features will be designed around budgets (for example local-first clients, direct data path).
