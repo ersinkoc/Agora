@@ -29,6 +29,20 @@ export function bucketOf(a: AgentTileModel): FleetFilter | undefined {
 const RANK: Record<UiState, number> = { 'needs-you': 0, working: 1, idle: 3, finished: 4, unknown: 5 };
 export const rankOf = (a: AgentTileModel): number => (endedWithError(a) ? 2 : a.closed ? (stopped(a) ? 3 : 4) : RANK[a.state]);
 
+// Home's three groups (ADR-0024 Amendment B, K6): what is live (needs you or working), what ended (finished or failed: it may want a
+// look) and what is quiet (stopped with its machine, idle or not known). Each keeps the urgency order inside; an empty group is left out.
+export type HomeGroup = 'working' | 'ended' | 'quiet';
+export const HOME_GROUPS: readonly HomeGroup[] = ['working', 'ended', 'quiet'];
+export function homeGroupOf(a: AgentTileModel): HomeGroup {
+  const b = bucketOf(a);
+  return b === 'needs-you' || b === 'working' ? 'working' : b === 'finished' || b === 'failed' ? 'ended' : 'quiet';
+}
+export function homeGroups(list: readonly AgentTileModel[]): { key: HomeGroup; agents: AgentTileModel[] }[] {
+  const by = new Map<HomeGroup, AgentTileModel[]>(HOME_GROUPS.map((g) => [g, []]));
+  for (const a of sortByUrgency(list)) by.get(homeGroupOf(a))?.push(a);
+  return HOME_GROUPS.map((key) => ({ key, agents: by.get(key) ?? [] })).filter((g) => g.agents.length > 0);
+}
+
 // Stable: agents of one rank keep the order they came in, so a tile never jumps when something else changes.
 export function sortByUrgency(list: readonly AgentTileModel[]): AgentTileModel[] {
   const keyed = list.map((a, i) => ({ a, r: rankOf(a), i }));

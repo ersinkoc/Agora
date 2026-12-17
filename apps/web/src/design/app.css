@@ -549,6 +549,11 @@
   .fleet-home-head { @apply flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5; }
   .fleet-home-head__title { @apply m-0 font-semibold text-ink; font-size: var(--text-title); }
   .fleet-grid--home { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+  /* Home's state groups (K6): a quiet sentence-case heading with its count, no box around the group. */
+  .fleet-home-group { @apply grid gap-2; }
+  .fleet-home-group + .fleet-home-group { @apply mt-3; }
+  .fleet-home-group__title { @apply m-0 flex items-baseline gap-2 font-semibold text-muted; font-size: var(--text-caption); }
+  .fleet-home-group__count { @apply font-medium tabular-nums; }
   .tile--short { @apply content-start gap-2 p-3.5; }
   .tile__line { @apply min-w-0 truncate text-muted; font-size: var(--text-caption); }
   .tile--needs-you .tile__line { @apply text-ink; }

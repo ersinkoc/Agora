@@ -2,6 +2,10 @@
 
 app-name = Agora
 home-title = Home
+# ADR-0024 Amendment B (K6): Home's agents under three headings by state.
+home-group-working = Working
+home-group-ended = Finished or failed
+home-group-quiet = Stopped or idle
 gallery-title = Component gallery
 attention-title = Needs you
 attention-empty = All calm. Nothing needs you.

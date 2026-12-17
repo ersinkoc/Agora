@@ -76,7 +76,9 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button
   says "Folded to give the panes room"; it opens again by itself once the window has room, unless the person closed it, and opens
   anyway when the person asks. The second area's drag then stops at the width that keeps the 480 px beside the sidebar as shown.
-- **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you"; Needs you
+- **Main area:** the place's view. Home is the fleet console with only the first request as a card and "N more in Needs you", then its
+  agents under three headings by state, each with its count: **Working** (needs you or working), **Finished or failed** and **Stopped or
+  idle**, most urgent first inside each, an empty group left out (ADR-0024 Amendment B, K6; `homeGroups` in `net/fleet.ts`); Needs you
   shows the chosen request as the page, else the one that expires first (t-4271, t-4418, `NeedsRequest.tsx`): the ask as its title, the agent's
   machine and project with "asked N min ago" and the time left under it, then one card across the width with the agent's full request open (an edit whose input is one edit tool's whole
   shape is drawn as the lines it removes and adds instead, from that input only, with the input as it came one click away; t-4362), then Deny, Allow always where offered and Allow, a start or a switch as Review shows it, with

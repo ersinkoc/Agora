@@ -61,11 +61,14 @@ describe("the shell's Home", () => {
     expect(head.textContent).toContain('4 agents on 1 machine · 2 need you');
   });
 
-  it('draws the agents as one grid of short cards, each naming its machine and project, with no group heads', () => {
+  it('draws the agents as short cards under state headings (ADR-0024 Amendment B, K6), each naming its machine and project', () => {
     draw(true);
-    expect(host.querySelectorAll('.fleet-grid')).toHaveLength(1);
-    expect(host.querySelector('.fleet-grid')?.classList.contains('fleet-grid--home')).toBe(true);
+    expect([...host.querySelectorAll('.fleet-home-group__title')].map((h) => h.textContent)).toEqual(['Working3', 'Stopped or idle1']);
+    expect(host.querySelectorAll('.fleet-grid')).toHaveLength(2);
+    for (const g of host.querySelectorAll('.fleet-grid')) expect(g.classList.contains('fleet-grid--home')).toBe(true);
     expect(host.querySelector('.fleet-group__head')).toBeNull();
+    const section = host.querySelector('.fleet-home-group') as HTMLElement;
+    expect(section.getAttribute('aria-labelledby')).toBe(section.querySelector('h3')?.id);
     const tiles = [...host.querySelectorAll<HTMLElement>('.fleet-grid .tile')];
     expect(tiles).toHaveLength(4);
     const c = tiles.find((x) => x.textContent?.includes('claude · c')) as HTMLElement;

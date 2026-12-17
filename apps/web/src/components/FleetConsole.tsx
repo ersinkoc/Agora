@@ -3,7 +3,7 @@ import { CloseConfirm } from './CloseAgent';
 import { shownKey, useKeymap } from '../keys/view';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, sortByUrgency, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet, type AttentionRow } from '../net/fleet';
+import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, homeGroups, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet, type AttentionRow } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { PublicNames, viaWayIn } from '../net/wayIn';
 import { GroupByControl, groupTitle } from './GroupByControl';
@@ -425,6 +425,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const [filter, setFilter] = useState<FleetFilter | undefined>();
   const chosen = useGroupBy();
   const by = framed ? 'project' : chosen;
+  const groupId = useId();
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   // ADR-0123: one provider or one model at a time; offered once the agents run on more than one.
@@ -476,10 +477,16 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
           {filter && !framed && <p className="fleet-tools__filter m-0" role="status">{t('fleet-filter-active', { name: t(FILTER_WORD[filter]) })} <button type="button" className="link" onClick={() => setFilter(undefined)}>{t('fleet-filter-clear')}</button></p>}
         </div>}
         {groups.length === 0 && <p className="muted m-0">{t('fleet-filter-none')}</p>}
-        {/* t-4358: the frame's Home is one grid of short cards, most urgent first, each naming its machine and project. */}
-        {framed && groups.length > 0 && <div className="fleet-grid fleet-grid--home">
-          {sortByUrgency(groups.flatMap((g) => g.agents)).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
-        </div>}
+        {/* t-4358: the frame's Home is short cards, most urgent first, each naming its machine and project; ADR-0024 Amendment B (K6)
+            puts them under three headings by state: Working, Finished or failed, Stopped or idle. */}
+        {framed && groups.length > 0 && homeGroups(groups.flatMap((g) => g.agents)).map((g) => (
+          <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
+            <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
+            <div className="fleet-grid fleet-grid--home">
+              {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+            </div>
+          </section>
+        ))}
         {!framed && groups.map((g) => (
           <section key={g.key} className={`fleet-group${g.online ? '' : ' fleet-group--offline'}`} aria-label={groupTitle(g, by)}>
             <header className="fleet-group__head">

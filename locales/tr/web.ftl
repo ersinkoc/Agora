@@ -2,6 +2,10 @@
 
 app-name = Agora
 home-title = Ana sayfa
+# ADR-0024 Amendment B (K6): Ana sayfadaki ajanlar duruma göre üç başlık altında.
+home-group-working = Çalışıyor
+home-group-ended = Bitti ya da hata verdi
+home-group-quiet = Durdu ya da boşta
 gallery-title = Bileşen galerisi
 attention-title = Sizi bekleyenler
 attention-empty = Her şey sakin. Sizi bekleyen yok.
