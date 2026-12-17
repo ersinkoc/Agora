@@ -1,1 +1,1 @@
-- Live Office keeps the new theme's lighting when you switch themes during a change of time of day (t-10422).
+- Live Office keeps the new theme's lighting when you switch themes during a change of time of day.

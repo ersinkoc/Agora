@@ -174,7 +174,8 @@ link with "if it is older than" the release, as before.
 
 **Where the releases come from.** `agora update`, a hub's own check for new versions and the install scripts look for releases at
 `github.com/agorawing/agora` first and then at `github.com/ersinkoc/Agora`: `agora update` and the hub's check take them from the one that
-names the newest version, the install scripts from the first whose release checks out under the release key. An address that serves what the key does not accept is passed by.
+names the newest version, and the install scripts the newest release whose signature checks out under the release key (an install that cannot check signatures, without `ssh-keygen` or with `--unsigned`, takes the first address that answers). An address that serves what the key does not accept is passed by.
+If the repository moves to a new address, a clone you made earlier can keep its old remote: GitHub forwards the old address, and Agora treats clones made before and after the move as one project.
 To use another address (a mirror of your own), set `AGORA_RELEASE_URL` to it, or write it on one line in a file `release-url` in the data
 folder (`~/.agora`); several addresses on that line are tried in order. For one run, `agora update --release-url ADDRESS` does the same, and
 the install scripts take `--base-url ADDRESS` (Windows: `-BaseUrl`). The addresses end in `/releases/download` (the scripts also accept
