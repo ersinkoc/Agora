@@ -888,7 +888,17 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                             notice = if running {
                                 say.text(key!("tui-forget-running"), &[])
                             } else {
-                                forget_notice(say, session.forget_agent(&selected))
+                                let name = snapshot.as_ref().map_or_else(
+                                    || selected.clone(),
+                                    |s| agora_tui::split::agent_label(s, &selected),
+                                );
+                                let question = say
+                                    .text(key!("tui-forget-confirm"), &[("agent", Arg::Str(name))]);
+                                if confirmed(&mut Plain::new(&rx), &question, CONFIRM_WAIT) {
+                                    forget_notice(say, session.forget_agent(&selected))
+                                } else {
+                                    String::new()
+                                }
                             };
                             dirty_since.get_or_insert_with(Instant::now);
                             draw(&snapshot, &selected, &notice, cost, preview.as_ref());
@@ -898,6 +908,21 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                         if !selected.is_empty() {
                             let (node, local) = selected.split_once('/').unwrap_or(("", &selected));
                             let scope = format!("agent:{local}");
+                            let running = snapshot.as_ref().is_some_and(|s| {
+                                s.agents.iter().any(|a| a.agent_id == selected && a.running)
+                            });
+                            let name = snapshot.as_ref().map_or_else(
+                                || selected.clone(),
+                                |s| agora_tui::split::agent_label(s, &selected),
+                            );
+                            let question =
+                                say.text(key!("tui-stop-confirm"), &[("agent", Arg::Str(name))]);
+                            if running && !confirmed(&mut Plain::new(&rx), &question, CONFIRM_WAIT)
+                            {
+                                notice = String::new();
+                                draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                                continue;
+                            }
                             // ADR-0057: an agent that started helpers asks whether they stop too; yes unless the user says no.
                             let helpers = snapshot.as_ref().map_or(0, |s| {
                                 s.agents

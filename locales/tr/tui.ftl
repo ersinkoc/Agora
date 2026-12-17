@@ -135,6 +135,8 @@ tui-option-unknown = Ajan { $id } seçeneğini sunmuyor. Sunduğu: { $ids }
 tui-option-confirm = { $id } modunda ajan size sormadan çalışır. Yine de geçmek için aynı satırı tekrar yazın.
 tui-stopped = Durduruldu.
 tui-stop-failed = Durdurulamadı ({ $code }).
+tui-stop-confirm = { $agent } durdurulsun mu? Durdurmak için y tuşuna, iptal için başka bir tuşa basın.
+tui-forget-confirm = { $agent } listeden kaldırılsın mı? Kaldırmak için y tuşuna, iptal için başka bir tuşa basın.
 tui-stop-helpers = Başlattığı { $count } yardımcı hâlâ çalışıyor. Onlar da dursun mu? Çalışmaya devam etmeleri için n'ye, durmaları için başka bir tuşa basın.
 tui-send-failed = Gönderilemedi ({ $code }).
 tui-agent-no-answer = Ajan bunu aldığını onaylamadı. Biraz bekleyin; bir şey olmazsa yeniden gönderin.
@@ -308,8 +310,8 @@ tui-activity-tool = { $tool } kullanıyor
 tui-activity-step = { $step }
 
 ## The app shell (ADR-0063 stage 2)
-tui-app-keys-tree = Ctrl K komutlar · Enter aç · N sizi bekleyen sıradaki ajan · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar · q çık
-tui-app-keys-tree-viewer = Ctrl K komutlar · Enter aç · N sizi bekleyen sıradaki ajan · r değişiklikler · o dosyalar · b pano · a onay iste · Tab sonraki bölüm · i ayrıntılar · q çık
+tui-app-keys-tree = Ctrl K komutlar · Enter aç · q çık · N sizi bekleyen sıradaki ajan · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar
+tui-app-keys-tree-viewer = Ctrl K komutlar · Enter aç · q çık · N sizi bekleyen sıradaki ajan · r değişiklikler · o dosyalar · b pano · a onay iste · Tab sonraki bölüm · i ayrıntılar
 tui-app-keys-terminal = Ctrl-] ya da F12 listeye dön · Tuşlarınız ajana gider · Alt+K komutlar · Alt+1…9 sekmeler · Alt+M fare
 tui-app-keys-terminal-viewer = Ctrl-] ya da F12 listeye dön · İzliyorsunuz: tuşlarınız gitmez · Alt+K komutlar · Alt+1…9 sekmeler · Alt+M fare
 tui-app-keys-terminal-waiting = Sizi bekliyor: Alt+Y izin verin · Alt+N reddedin · Ctrl-] ya da F12 listeye dön · Alt+K komutlar
@@ -666,8 +668,8 @@ tui-theme-error-more = …ve { $count } sorun daha.
 tui-theme-issue-in-scheme = { $scheme } renklerde: { $text }
 # ADR-0068 rung 5: layouts in the terminal client (docs/ux/layout.md, "The terminal client"). The panel names and the presets use the
 # web window's words (web.ftl layout-*), so both clients name the same thing the same way.
-tui-app-keys-tree-tiled = Ctrl K komutlar · Enter burada göster · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar · q çık
-tui-app-keys-tree-tiled-viewer = Ctrl K komutlar · Enter burada göster · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · r değişiklikler · o dosyalar · b pano · a onay iste · Tab sonraki bölüm · i ayrıntılar · q çık
+tui-app-keys-tree-tiled = Ctrl K komutlar · Enter burada göster · q çık · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · y / n cevapla · s başlat · f klasör · x durdur · u devam · r değişiklikler · o dosyalar · b pano · d kaldır · a onay iste · v cihazlar · Tab sonraki bölüm · i ayrıntılar
+tui-app-keys-tree-tiled-viewer = Ctrl K komutlar · Enter burada göster · q çık · h / l bölme · z büyüt · 1…6 yerleşim · w bölmeyi kapat · N sizi bekleyen sonraki · r değişiklikler · o dosyalar · b pano · a onay iste · Tab sonraki bölüm · i ayrıntılar
 tui-layout-panel-approvals = Sizi bekleyenler
 tui-layout-panel-fleet = Genel durum
 tui-layout-panel-empty = Boş bölme

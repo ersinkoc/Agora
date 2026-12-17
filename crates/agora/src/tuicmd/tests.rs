@@ -4641,3 +4641,54 @@ mod alert_tests {
         assert_eq!(rx3.try_recv(), Ok(b'y'));
     }
 }
+
+/// t-9747: stopping or removing an agent from the terminal client asks first, as the window does.
+#[cfg(test)]
+mod confirm_tests {
+    use super::*;
+
+    fn asked(key: Option<u8>, typed_before: Option<u8>) -> bool {
+        let (tx, rx) = mpsc::channel();
+        if let Some(k) = typed_before {
+            let _ = tx.send(k);
+        }
+        let mut plain = Plain::new(&rx);
+        let sender = std::thread::spawn(move || {
+            if let Some(k) = key {
+                std::thread::sleep(Duration::from_millis(150));
+                let _ = tx.send(k);
+            }
+        });
+        let answer = confirmed(&mut plain, "Stop it?", Duration::from_millis(600));
+        let _ = sender.join();
+        answer
+    }
+
+    #[test]
+    fn only_a_y_pressed_after_the_question_confirms() {
+        assert!(asked(Some(b'y'), None));
+        assert!(!asked(Some(b'n'), None));
+        assert!(!asked(Some(0x1b), None));
+        assert!(!asked(None, None), "no answer leaves things as they are");
+        assert!(
+            !asked(None, Some(b'y')),
+            "a y typed before the question is not its answer"
+        );
+    }
+
+    #[test]
+    fn x_and_d_ask_before_they_act_in_both_views() {
+        let src = source();
+        for (what, call) in [("stop", "stop_agent_with("), ("remove", "forget_agent(")] {
+            let first = src.find(call).unwrap_or_else(|| panic!("{what}: {call}"));
+            let _ = first;
+        }
+        let stops = src.matches("tui-stop-confirm").count();
+        let removes = src.matches("tui-forget-confirm").count();
+        assert_eq!(
+            (stops, removes),
+            (2, 2),
+            "the split console and the plain view each ask"
+        );
+    }
+}

@@ -117,7 +117,15 @@ pub(super) fn command(
             c.notice = if running {
                 say.text(key!("tui-forget-running"), &[])
             } else {
-                forget_notice(say, session.forget_agent(&selected))
+                let name = agora_tui::split::agent_label(&s, &selected);
+                over_console(say, c, session, None, rx, |session, ask| {
+                    let question =
+                        say.text(key!("tui-forget-confirm"), &[("agent", Arg::Str(name))]);
+                    if !confirmed(ask, &question, CONFIRM_WAIT) {
+                        return String::new();
+                    }
+                    forget_notice(say, session.forget_agent(&selected))
+                })
             };
             true
         }
@@ -131,7 +139,13 @@ pub(super) fn command(
                 .iter()
                 .filter(|a| a.running && a.parent_agent_id == selected)
                 .count();
+            let running = s.agents.iter().any(|a| a.agent_id == selected && a.running);
+            let name = agora_tui::split::agent_label(&s, &selected);
             c.notice = over_console(say, c, session, None, rx, |session, ask| {
+                let question = say.text(key!("tui-stop-confirm"), &[("agent", Arg::Str(name))]);
+                if running && !confirmed(ask, &question, CONFIRM_WAIT) {
+                    return String::new();
+                }
                 let with_helpers = helpers == 0 || {
                     let question = say.text(
                         key!("tui-stop-helpers"),

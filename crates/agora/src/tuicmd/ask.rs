@@ -40,6 +40,15 @@ pub(super) trait Asker {
 }
 
 /// The text of a question as lines.
+/// How long a stop or remove question waits for its answer.
+pub(super) const CONFIRM_WAIT: Duration = Duration::from_secs(30);
+
+/// A question that only a `y` pressed after it is shown answers yes: any other key, a `y` typed before it, or no answer in `wait`
+/// leaves things as they are (t-9747: stopping or removing an agent asks first, as the window does).
+pub(super) fn confirmed(ask: &mut impl Asker, question: &str, wait: Duration) -> bool {
+    ask.answer(&lines_of(question), wait) == Some(b'y')
+}
+
 pub(super) fn lines_of(text: &str) -> Vec<String> {
     text.split('\n').map(str::to_string).collect()
 }

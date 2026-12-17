@@ -1,0 +1,1 @@
+- In the terminal client, x (stop) and d (remove) now ask first, as the window does, and the "q quit" hint is kept on narrow screens.

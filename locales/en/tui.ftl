@@ -137,6 +137,8 @@ tui-option-unknown = The agent does not offer { $id }. It offers: { $ids }
 tui-option-confirm = In { $id } the agent acts without asking you. Type the same line again to switch anyway.
 tui-stopped = Stopped.
 tui-stop-failed = Could not stop it ({ $code }).
+tui-stop-confirm = Stop { $agent }? Press y to stop it, any other key to cancel.
+tui-forget-confirm = Remove { $agent } from the list? Press y to remove it, any other key to cancel.
 tui-stop-helpers = It started { $count } helpers that still run. Stop them too? Press n to keep them, any other key stops them.
 tui-send-failed = Could not send it ({ $code }).
 tui-agent-no-answer = The agent did not confirm it got this. Wait a moment, and send it again only if nothing happens.
@@ -320,8 +322,8 @@ tui-activity-tool = Using { $tool }
 tui-activity-step = { $step }
 
 ## The app shell (ADR-0063 stage 2)
-tui-app-keys-tree = Ctrl K commands · Enter open · N next that needs you · y / n answer · s start · f folder · x stop · u resume · r changes · o files · b board · d remove · a ask · v devices · Tab next part · i details · q quit
-tui-app-keys-tree-viewer = Ctrl K commands · Enter open · N next that needs you · r changes · o files · b board · a ask · Tab next part · i details · q quit
+tui-app-keys-tree = Ctrl K commands · Enter open · q quit · N next that needs you · y / n answer · s start · f folder · x stop · u resume · r changes · o files · b board · d remove · a ask · v devices · Tab next part · i details
+tui-app-keys-tree-viewer = Ctrl K commands · Enter open · q quit · N next that needs you · r changes · o files · b board · a ask · Tab next part · i details
 tui-app-keys-terminal = Ctrl-] or F12 back to the list · Your keys go to the agent · Alt+K commands · Alt+1…9 tabs · Alt+M mouse
 tui-app-keys-terminal-viewer = Ctrl-] or F12 back to the list · You are watching: your keys are not sent · Alt+K commands · Alt+1…9 tabs · Alt+M mouse
 tui-app-keys-terminal-waiting = It needs you: Alt+Y allows · Alt+N denies · Ctrl-] or F12 back to the list · Alt+K commands
@@ -705,8 +707,8 @@ tui-theme-error-more = { $count ->
 tui-theme-issue-in-scheme = In the { $scheme } colours: { $text }
 # ADR-0068 rung 5: layouts in the terminal client (docs/ux/layout.md, "The terminal client"). The panel names and the presets use the
 # web window's words (web.ftl layout-*), so both clients name the same thing the same way.
-tui-app-keys-tree-tiled = Ctrl K commands · Enter show here · h / l pane · z maximize · 1…6 layout · w close pane · N next that needs you · y / n answer · s start · f folder · x stop · u resume · r changes · o files · b board · d remove · a ask · v devices · Tab next part · i details · q quit
-tui-app-keys-tree-tiled-viewer = Ctrl K commands · Enter show here · h / l pane · z maximize · 1…6 layout · w close pane · N next that needs you · r changes · o files · b board · a ask · Tab next part · i details · q quit
+tui-app-keys-tree-tiled = Ctrl K commands · Enter show here · q quit · h / l pane · z maximize · 1…6 layout · w close pane · N next that needs you · y / n answer · s start · f folder · x stop · u resume · r changes · o files · b board · d remove · a ask · v devices · Tab next part · i details
+tui-app-keys-tree-tiled-viewer = Ctrl K commands · Enter show here · q quit · h / l pane · z maximize · 1…6 layout · w close pane · N next that needs you · r changes · o files · b board · a ask · Tab next part · i details
 tui-layout-panel-approvals = Needs you
 tui-layout-panel-fleet = Fleet
 tui-layout-panel-empty = Empty pane
