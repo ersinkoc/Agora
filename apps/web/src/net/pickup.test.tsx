@@ -84,6 +84,15 @@ describe('the owner\'s pickup settings', () => {
     expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(0);
   });
 
+  it('tells two machines of one name apart in the machine list', async () => {
+    const read: PickupSettings = { enabled: true, nodeIds: [], agentKinds: [], active: true, inactiveReason: '' };
+    const api: BoardPickupApi = { machines: () => [{ id: 'n1', name: 'box' }, { id: 'n2', name: 'box' }, { id: 'n3', name: 'solo' }], kinds: () => [], read: async () => read };
+    act(() => root.render(<BoardPickupContext.Provider value={api}><BoardPickup projectId="p" /></BoardPickupContext.Provider>));
+    await settle();
+    const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+    expect(boxes.map((b) => b.parentElement?.textContent)).toEqual(['box · n1', 'box · n2', 'solo']);
+  });
+
   it('cannot be changed without a live link, and shows nothing when the hub does not answer', async () => {
     const off: PickupSettings = { enabled: false, nodeIds: [], agentKinds: [], active: false, inactiveReason: '' };
     act(() => root.render(<BoardPickupContext.Provider value={{ machines: () => [], kinds: () => [], read: async () => off }}><BoardPickup projectId="p" /></BoardPickupContext.Provider>));

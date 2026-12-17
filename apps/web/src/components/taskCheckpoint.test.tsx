@@ -149,6 +149,19 @@ const sharedGive: GiveApi = {
   send: async () => ({ ok: true, queued: false }),
 };
 
+it('tells two machines of one name apart in the hand-on list (the id follows the name only then)', async () => {
+  const twins: GiveApi = {
+    agents: [agent('lap/a', 'amber'), agent('desk/b', 'birch', 'desk'), agent('old/c', 'cedar', 'old')],
+    machines: [{ id: 'lap', name: 'Box' }, { id: 'desk', name: 'Box' }, { id: 'old', name: 'Solo' }],
+    transferNodes: new Set(['lap', 'desk', 'old']),
+    send: async () => ({ ok: true, queued: false }),
+  };
+  render(sharedBoard, card(), vi.fn(), () => {}, { shared: true, give: twins });
+  await click(t('handon-open'));
+  expect([...host.querySelectorAll('option')].map(o => o.textContent)).toEqual([
+    `birch on ${t('machine-name-id', { name: 'Box', id: 'desk' })}`, 'cedar on Solo']);
+});
+
 it('hands a shared task on to an agent on another machine that takes it, and says so while the hub works', async () => {
   const sent: TransferRequest[] = [];
   let answer: (value: { claimRevision: number; replayed: boolean }) => void = () => {};

@@ -1,0 +1,1 @@
+- Two machines with the same name can now be told apart where you choose one: the list of agents in "Hand on at checkpoint…" and the machines in the board settings show the machine's id after its name, as the "Give to an agent" window already did.

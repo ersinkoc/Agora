@@ -4,6 +4,7 @@
 // never by the hub's word alone (agora-ac N1). On the shared board the target may run on any connected machine that takes it.
 import { useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
+import { sharesName } from '../model';
 import type { BoardEditApi } from '../net/boardEdit';
 import { visible } from '../net/hidden';
 import { endHandOn, startHandOn } from '../net/handingOn';
@@ -84,7 +85,12 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
 
   const now = hubNow();
   const nameOf = (id: string) => give?.agents.find(agent => agent.id === agentKey(id, writer))?.name ?? id;
-  const machineName = (id: string) => give?.machines.find(m => m.id === id)?.name ?? id;
+  // A machine's name, with its id after it where two machines share the name (the person picks between them here).
+  const machineName = (id: string) => {
+    const m = give?.machines.find(x => x.id === id);
+    if (!m) return id;
+    return sharesName(m, give?.machines ?? []) ? t('machine-name-id', { name: m.name, id: m.id }) : m.name;
+  };
   const targets = handOn === 'offer'
     ? handOnTargets(give?.agents ?? [], board.projectId, writer, agentKey(task.ownerId ?? '', writer), writer ? undefined : give?.transferNodes)
     : [];

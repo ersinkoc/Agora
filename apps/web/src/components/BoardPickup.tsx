@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
+import { sharesName } from '../model';
 import { visible } from '../net/hidden';
 import type { PickupSettings } from '../net/pickup';
 import { Toggle } from './kit';
@@ -74,7 +75,7 @@ export function BoardPickup({ projectId }: { projectId: string }) {
           {machines.length === 0 && <p className="m-0 text-muted">{t('board-pickup-none')}</p>}
           {machines.map((m) => <label key={m.id} className="flex min-w-0 items-center gap-2">
             <input type="checkbox" checked={settings.nodeIds.includes(m.id)} onChange={(e) => save({ nodeIds: flip(settings.nodeIds, m.id, e.target.checked) })} />
-            <span className="min-w-0 truncate">{visible(m.name)}</span>
+            <span className="min-w-0 truncate">{sharesName(m, machines) ? t('machine-name-id', { name: visible(m.name), id: visible(m.id) }) : visible(m.name)}</span>
           </label>)}
         </fieldset>
         <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0" disabled={locked}>
