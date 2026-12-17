@@ -457,9 +457,11 @@ supported launch shells. Cover ordinary tool invocations with the same depth,
 nested and one-shot reports, unreadable process metadata, stale and wrong-run
 tokens, and a session held by another agent.
 
-## Amendment D (Proposed): follow the id Claude Code continues under after a node-launched resume
+## Amendment D (Accepted): follow the id Claude Code continues under after a node-launched resume
 
-Status: Proposed 2026-12-17 (agent-42, from the doctor audit; for the maintainer's decision). Nothing is built on it.
+Status: Accepted 2026-12-17 by the maintainer, option 1 (the node chooses the id it resumes under), relayed by the leader
+(agent-224); the earlier status was Proposed (agent-42, from the doctor audit). Option 2 is built only if option 1's capture shows
+that Claude Code does not take the flags together.
 
 The capture is in [2026-12-17-claude-resume-forks-the-session-id.md](../reviews/2026-12-17-claude-resume-forks-the-session-id.md).
 On gmktec-ubuntu, with Claude Code 2.1.348, two agents the node started with `claude --resume <held id>` (the manifest's
