@@ -1,0 +1,243 @@
+# 0190. A host protocol for terminal agents
+Status: Proposed
+Date: 2026-12-18
+Task: t-10407
+
+Proposed by blackview/agent-249 for the project leader (agent-224), from the leader's exchange with the WrongStack developer and
+the maintainer's relay (the source of the WrongStack side below). **Nothing here is built until the maintainer decides.** No code
+and no schema change comes with this record.
+
+Builds on [ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) (a terminal agent reports its own
+state on its mesh socket), [ADR-0147](0147-an-idle-agent-is-told-when-messages-wait-for-it.md) (telling an idle agent),
+[ADR-0158](0158-only-an-agents-own-processes-speak-on-its-mesh-socket.md) (only the agent's own processes speak on the socket) and
+[ADR-0175](0175-every-agent-stays-on-the-mesh.md) (mail reaches every agent through its own route). Spec sections it extends:
+[`mesh-tools.md`](../specs/mesh-tools.md) "A terminal agent reports its own state (ADR-0118)" and "Telling an idle agent (ADR-0147)";
+[`agent-manifest.md`](../specs/agent-manifest.md).
+
+## Context
+
+A terminal agent is reached today by three routes, each built around a tool that does not know Agora:
+
+- its **state** is read from the screen by the kind's rules, or reported by hooks the node writes into the tool's own settings file
+  (`[hooks]`, Claude Code and Codex only);
+- its **mail** reaches it through those same hooks (ADR-0175 decision 1: a context line during a turn, a blocked stop at its end),
+  or, for any other kind, as text typed into its input box (the typed wake, ADR-0167 Amendment A, ADR-0147);
+- its **mesh tools** come from an MCP server the node injects (`[mcp]`).
+
+WrongStack has no hook system the node can write into, so it is on the screen and the typed wake: its input box reads one line,
+the notice often does not fit, and every release can change its screen. WrongStack's developer has built the other half instead: when
+started with `--from-agora` the tool acts as a **host**. It reports its own lifecycle on the agent's report socket, takes a wake as an
+MCP notification and acknowledges it, and says which protocol version it speaks (`wstack --version --json` names `hostProtocol`).
+Host mode starts only with that flag, so a person who runs `wstack` by hand sees no change. The maintainer's relay is the source
+for that side.
+
+This record is the node's half: what the node asks of such a tool, what it sends, what it accepts, and what happens when either
+side is older. The protocol is **general**: any tool that can speak it is a host (a manifest says so); WrongStack is the first.
+
+## Decision
+
+### 1. A manifest `[host]` section turns host mode on, and the node checks what the tool says
+
+```toml
+[host]
+args = ["--from-agora"]                 # added to the launch command
+probe = ["--version", "--json"]         # run once; its JSON answer must hold hostProtocol.version
+version_path = "hostProtocol.version"   # dotted path in the probe's JSON
+min = 1                                 # the lowest protocol version the node will host
+```
+
+- `min_engine` 39. An engine that does not know the section refuses the manifest as it refuses any section above its engine, so an
+  old node never half-reads it.
+- **The probe.** Before the first launch of the kind's program (and again when the program file changes: path, size and
+  modification time), the node runs the probe command once, as it runs a version command for `[update]` (ADR-0166): the kind's own
+  program, the fixed argv above, no shell, the node's environment less the agent variables, at most 3 s and 64 KiB of output,
+  never confined (it is the tool's own `--version`). The answer is kept in memory. Anything but a JSON object with an integer at
+  `version_path` means "not a host".
+- **If `version >= min`**, the node adds `args` to the launch command and gives the kind the host variables (decision 5). **If not**
+  (an older tool, a failed probe, a timeout) nothing of host mode happens and the kind runs as today: screen rules, typed wake.
+  The node says which it chose in `agora doctor` (`host-protocol`: the kind, the version the tool reported, `host` or `screen`).
+- A **person's own** `wstack` is never started in host mode by the node's absence: the flag comes only from this section, and the
+  tool starts host mode only with the flag.
+
+### 2. What the host reports, and which reports carry mail
+
+The host sends the report line of ADR-0118 unchanged in shape (`agora/report_state`, first line of a connection of its own, token,
+`seq`, `session_id`), with `event` naming what happened, from this closed list (words of `A-Za-z0-9_`):
+
+| `event` | `state` | meaning |
+|---|---|---|
+| `session_start` | `idle` | the session began or was resumed (carries `session_id`; the ADR-0118 Amendment B rules for `resume` and `clear` apply as for Claude Code) |
+| `turn_start` | `working` | a turn began |
+| `tool_end` | `working` | a tool call ended (mail may be offered, below) |
+| `turn_end` | `idle` | the turn is over and the host is about to wait for the person (mail may block, below) |
+| `approval_request` | `blocked` | the tool asks the person to approve something |
+| `approval_resolved` | `working` | the person answered |
+| `input_request` | `blocked` | the tool asks the person a question |
+| `input_resolved` | `working` | the person answered |
+| `exit` | `done` | the host ends normally |
+| `exit_error` | `done` | the host ends on an error (the node still reads the process's exit status itself; no error text or code is taken from the report) |
+
+An unknown `event` word is accepted as a plain state report with no event meaning (so a newer tool's extra event never breaks an older
+node), and counted in `agora doctor`. ADR-0118 decision 4 holds unchanged: a report is applied at once and the screen corrects it; a
+question on screen replaces a reported `idle`; a report never approves, types or dispatches anything. The limits stay: 4 KiB a line,
+20 reports a second, `seq` rising.
+
+**Mail answers.** The answer to a report may carry `"mail": {"say": "context" | "block", "count": N}` exactly as ADR-0175 decision 1:
+`context` may come in the answer to **any** report of a turn (`turn_start`, `tool_end`), once per newest item; `block` only in the
+answer to `turn_end`, at most 3 in a row per run, never twice for the same items, inside the run's 20 wakes an hour and
+`mesh.wake_terminal` (decision 3 below). Never a body, sender, subject or item number: the host puts its own fixed words in front
+of the model, and the model reads bodies through the `inbox` tool with their provenance (mesh messages stay untrusted data). The
+`stop_hook_active` and `stand` parts of ADR-0175 do not apply: a host has no hook that can loop, and standing by is the wake of
+decision 3.
+
+### 3. The wake: a notification and an acknowledgement, with the budget of the typed wake
+
+For a run in host mode the node does **not** type a notice. When the conditions of ADR-0147 for telling an agent hold (the same
+unread rule, the same 20 s age, the same consent `mesh.wake_terminal` and `agora agent standby`, the same person-was-here quiet
+time, the same 5 minute gap), the node sends, on the run's mesh connection, so that `agora mesh stdio` carries it to the tool's MCP
+client byte for byte (the bridge never interprets lines from the node):
+
+```json
+{"jsonrpc":"2.0","method":"notifications/agora/unread","params":{"unread":3,"direct":2,"kinds":["message","ask"],"from":"agent-7","notice_id":"…"}}
+```
+
+- `unread` and `direct` are counts (ADR-0147's unread; `direct` is the part that is not a channel post). `kinds` is the sorted set of
+  item kinds among them (`message`, `ask`, `reply`, `handoff`, `task_accepted`). **Counts and words only, never text.** `from` is
+  optional; see Question 1.
+- `notice_id` is new for every notification the node sends and **a retry reuses it**, so the host can tell a repeat from a new wake.
+- A notification with `unread: 0` is sent once when the read mark catches up (the agent read its mail) so the host can drop what it
+  showed. It is not a wake and costs no budget.
+- **The acknowledgement** is a request of its own on the report socket (a new connection, like a report, token first, no
+  `initialize`): `agora/notify_ack` with `{token, notice_id, accepted, turn_started, reason}`, `reason` one of `ok`, `busy`,
+  `approval_pending`, `disabled`, `rate_limited`. `accepted: true` with `turn_started: true` means the host started a turn because of
+  it. The node records the outcome in `mesh-notices.log` as `host_notice <agent> count=<n> <accepted|reason>` and answers
+  `{"accepted": true}` (or `agent.report_refused` for a stale `notice_id`, a wrong token or a peer outside the agent).
+- **No acknowledgement within 5 s is "unreached"**: the node sends once more (same `notice_id`) and, if that is not acknowledged
+  either, records `unreached` and leaves the item to the next route (the typed wake is **not** used for a host-mode run: a host that
+  cannot answer is not typed into; the sender is told as for any unreached item, ADR-0175 decision 6).
+- **The budget is the typed wake's.** A wake sent (acknowledged or not) counts in the run's 20 wakes an hour, shared with mail
+  blocks and `mesh.wake_terminal` as ADR-0175 decision 4 says (`off` sends nothing; `leader` counts only the bound leader's items;
+  `any` every direct item). `busy`, `approval_pending` and `rate_limited` are not retried at once: the next try follows the 5
+  minute gap. The owner's other switches (`mesh.tell_idle`, `agora agent standby ID off`) mean the same here as there.
+
+### 4. Reading the inbox moves the read mark, so a host must not poll with it
+
+`inbox` and `inbox_wait` hand items over and move the run's read mark (ADR-0147). A host that calls them to learn *whether* mail
+exists would mark it read and hide it from the unread rule and the wake. So a host-mode run learns counts only from the
+notifications and from `mail` answers; it calls `inbox` when its model or its person asks for the mail, as today. (`agent-1`-style
+standby by `inbox_wait` in a turn still works: that is the model asking, not the host polling.)
+
+### 5. The environment, including Windows
+
+For a host-mode run the node gives the variables ADR-0118 gives a kind with hooks (`AGORA_AGENT_SOCKET`, `AGORA_REPORT_TOKEN`, a new
+token for every process) and two more:
+
+- `AGORA_HOST_PROTOCOL`: the highest version the node speaks (decision 8). The tool speaks the lower of that and its own.
+- `AGORA_AGENT_BIN`: the absolute path of the node's own program (`agora`, `agora.exe`), so the tool starts `agora mesh stdio` and
+  `agora agent report` without finding `agora` on a `PATH` a service did not set.
+
+On Windows `AGORA_AGENT_SOCKET` holds the **ready pipe name** (`\\.\pipe\…`, as the node opens it), not a folder path to build from;
+the host connects to it as it is. Linux and macOS keep the socket path. The node never hands on these variables from its own
+environment (ADR-0118), and a kind without `[host]` and without hooks gets none of them.
+
+### 6. Who may use the token: what is true today, and one tightening
+
+**What the code does today.** The report socket applies ADR-0158 on every report, before the token is looked at
+(`HookReports::check_inside`, `inside`): the connecting process (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS, the pipe's client
+process on Windows) must be the agent's own process (`Supervisor::report_root`) **or any descendant within 64 parents**
+(`agora_platform::descends_from`). A peer that cannot be read is refused. An agent with no process root (an adapter, an agent the
+supervisor does not hold) is admitted unjudged (`MeshRoot::Any`). So an outsider cannot report; **a child tool the agent itself
+runs, which inherits the token, can**. For hooks that is by design (the hook command *is* a child). Today that is acceptable because
+a report is at the trust of the screen and the screen corrects it.
+
+**Why host mode should be stricter.** In host mode the tool process itself writes the reports and the acknowledgements; no hook
+child needs to. A forged `notify_ack` (`accepted: true`) makes the node believe a wake was delivered and stop retrying; a forged
+`turn_end` asks the node for mail it would hand to the forger only; a forged `idle` hides a question the screen shows only after
+`trust_ms`. All are small, but none needs a child's help.
+
+**Proposal.** For a host-mode run the node accepts `agora/report_state` events that carry `mail` answers and `agora/notify_ack`
+only from the process the node started (`peer == report_root`), not from descendants; any other report keeps the ADR-0158 rule.
+One pid comparison in `inside`; no cost on the hot path (reports are 20 a second at most). Question 2 asks for it.
+
+### 7. The generated mesh configuration never sets `lazy`
+
+A client that starts MCP servers lazily would not start `agora mesh stdio` until the model first used a tool, so the node's
+notification would have no reader. The configuration the node writes for a kind (`.agora-mcp.json`, the shared-in-config file) never
+has a `lazy` key on the `agora-mesh` server, whatever the manifest says (an `[mcp]` extra that names it is refused). **A test pins it**
+for every shipped kind and for a fixture with a hostile manifest.
+
+### 8. Version negotiation and what an old node or tool does
+
+- The node sets `AGORA_HOST_PROTOCOL` to the highest version it speaks. **This record is version 1.**
+- **Version 2 is reserved**, not defined here: it would add optional `provider`, `model` and `effort` to `report_state` for the
+  window's agent row. Those are protocol fields the node would carry into events, so **they need the maintainer's schema OK first**
+  (t-10413) and their own ADR. A host sends them only when `AGORA_HOST_PROTOCOL >= 2`; a v1 node never sees them.
+- **Old node, new tool.** The node's manifest has no `[host]` (or the node's engine is below 39): it never passes `--from-agora`, so
+  the tool runs its ordinary terminal mode: screen rules and the typed wake, exactly as today.
+- **New node, old tool.** The probe finds no `hostProtocol` (or a version below `min`): the node passes no flag and no host
+  variables; the typed wake stays.
+- **New node, tool that reports a higher version than the node speaks.** The tool uses the node's version (the lower of the two).
+- **A tool that drops out of host mode** at run time (it exits, or stops acknowledging): the run goes back to the screen rules; mail
+  falls to the next route of ADR-0175; the sender is told as for any unreached item.
+
+**No `schema/` or protobuf change in version 1.** Everything above is the local report socket (JSON-RPC lines, as ADR-0118), one
+MCP notification on the agent's own bridge, a manifest section, and two environment variables. No event, command or hub message
+changes shape, so no ADR for the schema and no `agora-protocol` change is needed for this record.
+
+## Security
+
+- **Mesh content stays untrusted data.** Notifications and mail answers carry counts and fixed words, never message text, so nothing
+  another agent wrote reaches the model through this channel (T4). `from`, if sent, is a node-verified agent id (Question 1).
+- **The probe runs the tool's own program with a fixed argv.** A manifest is third-party input (T6): `probe` is limited to a fixed
+  list of arguments (letters, digits, `-`), no shell, output bounded, and it never runs for a kind the owner turned off.
+- **A report approves nothing** (ADR-0118). A `blocked` state shows a question; the person answers at the terminal. `approval_*`
+  events never carry the decision.
+- **The wake's consent is the owner's** (`mesh.wake_terminal`, `agora agent standby`), the budget is the typed wake's, and nothing
+  is ever written into a person's input box in host mode.
+- **Token binding** is decision 6.
+- It touches the mesh and agent identity, so it is a risky change and gets an independent review before it is pushed.
+
+## Build slices and tests
+
+Each slice is its own commit on `main`, gated before the push; the `agora-node` side is built by agent-248, the platform pieces of
+slice 2 (Windows pipe name, `AGORA_AGENT_BIN`) by agent-134 (Windows) and agent-42 (Linux/macOS review), and WrongStack's half by its
+developer. Slice 5 is the fake host every other slice tests against.
+
+1. **Manifest and probe** (`agora-adapters`, `agora-node`): the `[host]` section and its validation (`min_engine` 39, fixed probe
+   argv, `min` 1), the probe with its cache and bounds, the `host-protocol` line in `agora doctor`. Tests: a fixture manifest parses;
+   an unknown key, a shell word in `probe` and `min = 0` are refused; the probe's answer is read from a fake program (valid, no
+   `hostProtocol`, version 0, not JSON, too long, hangs: each is "not a host"); a changed program file probes again.
+2. **Launch** (`agora-node`, `agora-platform`): the flag and the four variables, a new token for each process, the Windows pipe name and
+   `AGORA_AGENT_BIN`. Tests: argv and environment of a host-mode launch and of a launch that is not; the variables are not
+   inherited; the pipe-name value on Windows (agent-134's machine).
+3. **Reports and mail** (`agora-node` report socket): the event table, the answers with `mail`, the peer rule of decision 6 if
+   accepted. Tests: every event maps to its state; an unknown event is a plain report; `context` on `tool_end`, `block` only on
+   `turn_end`, never twice for the same items, the row of 3 and the budget; a forged report from a descendant is refused (if
+   accepted) and from an outsider always.
+4. **The wake** (`agora-node`, `agora-mesh`, `agora` bridge): the notification, `notice_id` and its retry, `agora/notify_ack`, the
+   5 s rule, the budget, `unread: 0`, the log and doctor lines; confirm that the bridge passes the node's notification line to the
+   client byte for byte (a test with a fake client). Tests: every `reason`; a stale `notice_id`; no ack then one retry then
+   `unreached`; the budget shared with the mail blocks; consent `off`/`leader`/`any`; `inbox_wait` in a turn ends it and an agent in
+   one is not told (ADR-0147).
+5. **The fake host** (`crates/agora-fake-agent --host`): a terminal agent that speaks the protocol (probe answer, events, acks with
+   chosen reasons, optional misbehaviour: late ack, no ack, wrong token, child-tool report). Integration tests in `crates/agora/tests`
+   drive slices 1 to 4 against it, **never a real WrongStack, account or token**. Also the `lazy` test of decision 7 and the
+   old-node/old-tool matrix of decision 8 (both directions fall back to the typed wake).
+6. **Docs and the kind**: `mesh-tools.md` (a "A host-mode agent" section), `agent-manifest.md` (`[host]`), `error-codes.md` if a new
+   refusal reason is added, the WrongStack manifest gains `[host]` once its developer's release carrying `hostProtocol` 1 ships, a
+   changelog fragment, and a threat-model row for the token binding.
+
+## Questions for the maintainer
+
+1. **`from` in the notification.** ADR-0147 keeps sender identities in the inbox, out of any notice, because mesh content is
+   untrusted. The leader's text has `from?` optional. Recommended: **leave it out of version 1** (the notification has no sender, as
+   the typed notice has none); a later version can add a node-verified agent id (never a display name) if the person wants "from agent-7"
+   in the host's line.
+2. **The token rule for host mode** (decision 6): (a) keep the ADR-0158 tree rule (descendants may report); (b) host-mode runs accept
+   mail-carrying reports and `notify_ack` only from the process the node started. Recommended: **(b)**. It needs the WrongStack
+   developer to confirm that the reports come from the process the node starts, not from a worker child of it.
+3. **`exit_error`.** Report it as `done` with no code (decision 2), or leave failure to the process's exit status alone? Recommended:
+   as written; the node already reads the exit status, and a report text would be one more place for untrusted words.
+4. **When a host stops acknowledging.** Decision 3 never falls back to typing for a host-mode run. Should a person's choice
+   (`mesh.wake_terminal = any`) allow the typed wake after the host is `unreached` three times in a row? Recommended: **no**; the
+   sender is told and the host fixes itself (a typed notice into a box a host-mode tool owns could land in a prompt).
