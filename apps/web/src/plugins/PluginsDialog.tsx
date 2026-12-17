@@ -249,7 +249,7 @@ function Grant({ titleId, screen, onChange, onCancel, onSave, twin }: { titleId:
     </label>
   );
   return <>
-    <Dialog.Title id={titleId} className="m-0 text-base font-semibold normal-case tracking-normal text-ink">{t(screen.dev ? 'plugin-grant-title' : 'plugin-grant-title-hub', { name: m.name })}</Dialog.Title>
+    <Dialog.Title id={titleId} className="m-0 text-base font-semibold normal-case tracking-normal text-ink">{t(screen.fresh === false ? 'plugin-grant-title-edit' : screen.dev ? 'plugin-grant-title' : 'plugin-grant-title-hub', { name: m.name })}</Dialog.Title>
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
       <PluginMark dev={screen.dev} />
       {!screen.dev && <span>{t('plugin-from-hub')}</span>}

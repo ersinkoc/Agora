@@ -221,7 +221,9 @@ export function checkedPresentation(m: PresentationMessage):
 
 /** One frame's filter: nothing from a stopped frame, then the rate (a message over it is not read), then the shape, which is
  *  cheap whatever is sent. Nothing is serialised to be measured: a message of the right shape is at most a few hundred bytes. */
-export function frameFilter(clock: () => number = () => Date.now(), onFlood: () => void = () => {}) {
+/** Why a frame was stopped: it sent a message the window cannot read (of no known type or shape, or too big), or too many. */
+export type StopReason = 'unreadable' | 'rate';
+export function frameFilter(clock: () => number = () => Date.now(), onFlood: (reason: StopReason) => void = () => {}) {
   const counts = noCounts();
   const allow = rateLimiter();
   return {
@@ -234,11 +236,11 @@ export function frameFilter(clock: () => number = () => Date.now(), onFlood: () 
       // A stopped frame's messages still queued are never read: its host takes the frame away a moment later, and every read would
       // copy what the frame put in the message into the window.
       if (counts.type + counts.size > 0 || counts.rate >= STOP_AFTER_RATE) { counts.rate++; return undefined; }
-      if (!allow(clock())) { if (++counts.rate === STOP_AFTER_RATE) onFlood(); return undefined; }
+      if (!allow(clock())) { if (++counts.rate === STOP_AFTER_RATE) onFlood('rate'); return undefined; }
       const m = classify(read());
       if (typeof m !== 'string') return m;
       counts[m]++;
-      onFlood();
+      onFlood('unreadable');
       return undefined;
     },
   };

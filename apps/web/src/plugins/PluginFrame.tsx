@@ -95,7 +95,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
   // A frame that sends a malformed or oversized message, or floods the window, is taken away (reading a message costs the window as
   // much as the frame put in it); the person can start it again.
   // `focus`: it kept taking the keyboard while not in use (ADR-0114 decision 4: the focus is the person's).
-  const [stopped, setStopped] = useState<false | 'messages' | 'focus'>(false);
+  const [stopped, setStopped] = useState<false | 'messages' | 'unreadable' | 'focus'>(false);
   const steals = useRef<number[]>([]);
   const flushNow = useRef<() => void>(() => {});
   const m = plugin.manifest;
@@ -108,7 +108,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
   useEffect(() => {
     const win = frame.current?.contentWindow;
     if (!win) return;
-    const filter = frameFilter(undefined, () => { alive = false; setStopped('messages'); });
+    const filter = frameFilter(undefined, (why) => { alive = false; setStopped(why === 'rate' ? 'messages' : 'unreadable'); });
     const watches = new Map<number, Watch>();
     const pendingReads = new Set<() => void>();
     let booted = false;
@@ -366,7 +366,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
     return (
       <div className="grid min-h-0 flex-1 place-items-center p-4 text-center" data-plugin-stopped="">
         <div className="grid justify-items-center gap-2">
-          <p className="m-0 text-muted">{t(stopped === 'focus' ? 'plugin-stopped-focus' : 'plugin-stopped', { name: panel.name ?? m.name })}</p>
+          <p className="m-0 text-muted">{t(stopped === 'focus' ? 'plugin-stopped-focus' : stopped === 'unreadable' ? 'plugin-stopped-unreadable' : 'plugin-stopped', { name: panel.name ?? m.name })}</p>
           <Button size="sm" onClick={() => { setDropped(0); setStopped(false); }}>{t('plugin-restart')}</Button>
         </div>
       </div>

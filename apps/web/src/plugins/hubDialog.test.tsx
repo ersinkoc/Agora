@@ -62,6 +62,11 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     expect(sent.find((b) => b.pluginGrantSet)?.pluginGrantSet).toEqual({ pluginId: 'agents', version: '1.0.0', granted: ['agents.read'], sha256: sha });
     expect(pluginStore.state().plugins[0]?.state).toBe('ready');
     expect(document.querySelector('[data-plugin-row="agents"]')?.textContent).toContain('It sees one thing you allowed');
+    // Changing what a plugin that is already shown may see is not "Show it": the title says it is a change.
+    act(() => button('What it can see and do')?.click());
+    expect(document.body.textContent).toContain('What Agent list may see and do');
+    expect(document.body.textContent).not.toContain('Show Agent list?');
+    act(() => button('Cancel')?.click());
     act(() => button('Stop showing')?.click());
     await settle();
     expect(sent.some((b) => b.pluginGrantRemove)).toBe(true);

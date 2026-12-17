@@ -883,6 +883,21 @@ fn plugins_are_added_listed_and_removed_from_the_command_line_and_audited() {
         ],
     );
     assert!(code == Some(1) && err.contains("Could not read"), "{err}");
+    // A folder is not a package: the refusal says what to give instead.
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    let (code, _, err) = run(
+        &hub,
+        &[
+            "hub",
+            "plugin",
+            "add",
+            root.join("folder").to_str().unwrap(),
+        ],
+    );
+    assert!(
+        code == Some(1) && err.contains("one package file") && err.contains("agora plugin pack"),
+        "{err}"
+    );
     let (code, _, err) = run(&hub, &["hub", "plugin", "remove", "nope"]);
     assert!(code == Some(1) && err.contains("No plugin nope"), "{err}");
     let (code, out, _) = run(&hub, &["hub", "plugin", "remove", "demo"]);

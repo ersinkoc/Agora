@@ -3637,6 +3637,7 @@ plugin-not-shown = Gösterilmiyor. Neleri görmek istediğine bakın, isterseniz
 plugin-look = Bak
 plugin-hide = Göstermeyi bırak
 plugin-grant-title-hub = { $name } gösterilsin mi?
+plugin-grant-title-edit = { $name } nelere bakabilir ve neler yapabilir
 plugin-show = Göster
 # t-935: changed with the English text; needs a native read.
 plugin-grant-failed = Agora'nız seçiminizi saklamadı. Pencereyi yeniden açıp bir kez daha deneyin.
@@ -3698,7 +3699,7 @@ plugin-error-too-large = Bu dosya 2 MB'tan büyük; bir eklenti en fazla bu kada
 plugin-error-format = Bu dosya bir eklenti paketi değil.
 plugin-error-newer-format = Bu eklenti paketi daha yeni bir sürüm için hazırlanmış.
 plugin-error-too-many = Bu paket, bir eklentinin içerebileceğinden fazla dosya içeriyor.
-plugin-error-path = Bu paket, adında klasör ya da yol olan bir dosya içeriyor ({ $detail }); bu yüzden hiçbir parçası yüklenmedi.
+plugin-error-path = Bu paket, adında klasör, yol ya da başında nokta olan bir dosya içeriyor ({ $detail }); bu yüzden hiçbir parçası yüklenmedi.
 plugin-error-link = Bu paket bir bağlantı ya da dosya olmayan başka bir şey içeriyor ({ $detail }); bu yüzden hiçbir parçası yüklenmedi.
 plugin-error-type = Bu paket, bir eklentinin kullanamayacağı türde bir dosya içeriyor ({ $detail }); bu yüzden hiçbir parçası yüklenmedi.
 plugin-error-manifest = Paketin tanımı (agora-plugin.json) eksik ya da "{ $detail }" alanında hatalı.
@@ -3723,6 +3724,7 @@ palette-zoom-in = Yakınlaştır
 palette-zoom-out = Uzaklaştır
 palette-zoom-reset = Gerçek boyut
 plugin-stopped = { $name } durduruldu: pencereye çok fazla ileti gönderdi.
+plugin-stopped-unreadable = { $name } durduruldu: pencerenin okuyamadığı bir şey gönderdi.
 plugin-stopped-focus = { $name } durduruldu: siz kullanmıyorken klavyeyi almaya devam etti.
 plugin-restart = Yeniden başlat
 

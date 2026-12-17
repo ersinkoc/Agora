@@ -119,6 +119,17 @@ describe('a frame\'s filter', () => {
     }
   });
 
+  it('says why it stopped a frame: unreadable (malformed or oversized) or over the rate', () => {
+    const why: string[] = [];
+    const bad = frameFilter(() => 0, (reason) => { why.push(String(reason)); });
+    take(bad, { agora: 1, type: 'nope' });
+    const big = frameFilter(() => 0, (reason) => { why.push(String(reason)); });
+    take(big, { ...read(1), cap: 'x'.repeat(MAX_CAP + 1) });
+    const rate = frameFilter(() => 0, (reason) => { why.push(String(reason)); });
+    for (let i = 0; i < BURST + STOP_AFTER_RATE; i++) take(rate, read(i));
+    expect(why).toEqual(['unreadable', 'unreadable', 'rate']);
+  });
+
   it('keeps the rate for well-formed messages, and stops a frame only after STOP_AFTER_RATE over it', () => {
     let floods = 0;
     const f = frameFilter(() => 0, () => { floods++; });
