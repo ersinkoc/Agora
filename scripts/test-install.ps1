@@ -67,7 +67,12 @@ function Invoke-WebRequest {
     param([string]`$Uri, [string]`$OutFile, [switch]`$UseBasicParsing)
     `$parts = `$Uri.Split('/')
     `$f = Join-Path '$hostDir' (Join-Path `$parts[-2] `$parts[-1])
-    if (-not (Test-Path -LiteralPath `$f)) { throw "404 Not Found: `$Uri" }
+    if (Test-Path -LiteralPath "`$f.offline") { throw "connection interrupted" }
+    if (-not (Test-Path -LiteralPath `$f)) {
+        `$missing = [Exception]::new("404 Not Found: `$Uri")
+        `$missing | Add-Member NoteProperty Response ([pscustomobject]@{ StatusCode = 404 })
+        throw `$missing
+    }
     Copy-Item -LiteralPath `$f -Destination `$OutFile -Force
 }
 function Invoke-RestMethod {
@@ -201,11 +206,13 @@ function Copy-WithRetry([string]$from, [string]$to) {
         }
     }
 }
-# Runs the installer under $shell in a fresh scratch tree with an installed copy that says $old (none when empty) in $T\run\dir, and
-# the arguments in $extra (-Dir $T\run\dir unless $noDir). $setup runs first, in this process, with the tree's root as its argument.
+# Runs the installer under $shell in a fresh scratch tree with an installed copy that says $old (none when empty) in $run\dir, and
+# the arguments in $extra (-Dir $run\dir unless $noDir). $setup runs first, in this process, with the tree's root as its argument.
 function Install-Case([string]$shell, [string]$old, [string[]]$extra, [switch]$noDir, [scriptblock]$setup) {
-    $r = Join-Path $T 'run'
-    Remove-Item -LiteralPath $r -Recurse -Force -ErrorAction SilentlyContinue
+    # Give each case its own folder. A just-run executable can still be locked when the next case starts.
+    $script:run = Join-Path $T ([Guid]::NewGuid().ToString('N'))
+    $r = $script:run
+    $script:app = Join-Path $r 'local\Agora\agora-desktop.exe'
     foreach ($sub in 'dir', 'home', 'agora', 'profile', 'local', 'cwd') { New-Item -ItemType Directory -Force -Path (Join-Path $r $sub) | Out-Null }
     if ($old) { Copy-WithRetry (Get-Program $old) (Join-Path $r 'dir\agora.exe') }
     $saved = @{}
@@ -234,7 +241,7 @@ function Install-Case([string]$shell, [string]$old, [string[]]$extra, [switch]$n
     }
 }
 function Get-Says([string]$exe) { if (Test-Path -LiteralPath $exe) { [string](& $exe --version | Select-Object -First 1) } else { 'none' } }
-function Expect([string]$case, [string]$want, [string]$installedWant, [string]$exe = (Join-Path $T 'run\dir\agora.exe')) {
+function Expect([string]$case, [string]$want, [string]$installedWant, [string]$exe = (Join-Path $script:run 'dir\agora.exe')) {
     $got = Get-Says $exe
     $ok = (($want -eq 'ok' -and $script:code -eq 0) -or ($want -eq 'refused' -and $script:code -ne 0)) -and $got -eq $installedWant
     if ($ok) { Write-Host "ok   [$shell] $case" }
@@ -344,13 +351,13 @@ try {
                 New-Item -ItemType Directory -Force -Path "$T\bin" | Out-Null
                 Copy-Item -LiteralPath (Get-Program 'planted') -Destination "$T\bin\agora.exe" -Force
             }
-            Expect "a relative -Dir $rel installs under the folder it runs in" ok 'Agora 0.3.51' (Join-Path $T 'run\cwd\bin\agora.exe')
-            Expect-Line "a relative -Dir $rel goes on PATH as a full path" 'PATH0=' (Join-Path $T 'run\cwd\bin')
-            Expect-Line "a relative -Dir $rel is what runs from another folder" 'WHERE=' (Join-Path $T 'run\cwd\bin\agora.exe')
+            Expect "a relative -Dir $rel installs under the folder it runs in" ok 'Agora 0.3.51' (Join-Path $script:run 'cwd\bin\agora.exe')
+            Expect-Line "a relative -Dir $rel goes on PATH as a full path" 'PATH0=' (Join-Path $script:run 'cwd\bin')
+            Expect-Line "a relative -Dir $rel is what runs from another folder" 'WHERE=' (Join-Path $script:run 'cwd\bin\agora.exe')
         }
         Install-Case $shell '' @('-Version', '0.3.51') -noDir -setup { $env:AGORA_INSTALL_DIR = 'bin' }
-        Expect 'AGORA_INSTALL_DIR=bin installs under the folder it runs in' ok 'Agora 0.3.51' (Join-Path $T 'run\cwd\bin\agora.exe')
-        Expect-Line 'AGORA_INSTALL_DIR=bin goes on PATH as a full path' 'PATH0=' (Join-Path $T 'run\cwd\bin')
+        Expect 'AGORA_INSTALL_DIR=bin installs under the folder it runs in' ok 'Agora 0.3.51' (Join-Path $script:run 'cwd\bin\agora.exe')
+        Expect-Line 'AGORA_INSTALL_DIR=bin goes on PATH as a full path' 'PATH0=' (Join-Path $script:run 'cwd\bin')
 
         # F2463: a copy on PATH counts as this user's only inside the profile folder, not in one whose name only starts the same.
         Install-Case $shell '' @('-Version', '0.3.51') -noDir -setup {
@@ -359,20 +366,44 @@ try {
             Copy-Item -LiteralPath (Get-Program '0.3.40') -Destination "$r\profile2\bin\agora.exe"
             $env:Path = "$r\profile2\bin;$env:Path"
         }
-        Expect "a copy in a folder named like the profile's is left alone" ok 'Agora 0.3.40' (Join-Path $T 'run\profile2\bin\agora.exe')
-        Expect 'the program goes to %LOCALAPPDATA%\Programs\agora instead' ok 'Agora 0.3.51' (Join-Path $T 'run\local\Programs\agora\agora.exe')
+        Expect "a copy in a folder named like the profile's is left alone" ok 'Agora 0.3.40' (Join-Path $script:run 'profile2\bin\agora.exe')
+        Expect 'the program goes to %LOCALAPPDATA%\Programs\agora instead' ok 'Agora 0.3.51' (Join-Path $script:run 'local\Programs\agora\agora.exe')
         Install-Case $shell '' @('-Version', '0.3.51') -noDir -setup {
             param($r)
             New-Item -ItemType Directory -Force -Path "$r\profile\bin" | Out-Null
             Copy-Item -LiteralPath (Get-Program '0.3.40') -Destination "$r\profile\bin\agora.exe"
             $env:Path = "$r\profile\bin;$env:Path"
         }
-        Expect 'a copy on PATH inside the profile is replaced where it is' ok 'Agora 0.3.51' (Join-Path $T 'run\profile\bin\agora.exe')
+        Expect 'a copy on PATH inside the profile is replaced where it is' ok 'Agora 0.3.51' (Join-Path $script:run 'profile\bin\agora.exe')
 
         # ADR-0048 Amendment G: -Desktop installs the release's desktop app for this user once its setup is checked (checksum,
         # signature, and that it says it is the version), and leaves a running app alone.
-        $app = Join-Path $T 'run\local\Agora\agora-desktop.exe'
         Publish 0.3.62 0.3.62
+        Publish-Desktop 0.3.62 0.3.62
+        # t-9932: a file cannot be the install folder or the parent of one.
+        $blocked = Join-Path $T 'blocked'
+        foreach ($bad in @($blocked, "$blocked\bin")) {
+            Install-Case $shell '' @('-Version', '0.3.62', '-Dir', $bad) -noDir -setup { Set-Content -LiteralPath $blocked -Value 'keep' }
+            Expect 'an unusable -Dir refuses the install' refused none
+            Expect-Text 'an unusable -Dir suggests another folder' 'pass -Dir'
+            Expect-Text 'an unusable -Dir explains the result' 'nothing was installed'
+        }
+        $setupFile = Join-Path $hostDir 'v0.3.62\agora-desktop-windows-x64.setup.exe'
+        Remove-Item -LiteralPath "$setupFile.sha256"
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = $null }
+        Expect 'without a desktop checksum the default still installs the program' ok 'Agora 0.3.62'
+        Expect-App 'without a desktop checksum no setup runs' $app 'none'
+        Expect-Text 'the missing desktop download is explained' 'the release has no desktop app to download yet'
+        Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
+        Expect 'explicit -Desktop requires the checksum' refused none
+        Set-Content -LiteralPath "$setupFile.sha256.offline" -Value 'offline'
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = $null }
+        Expect 'a network failure downloading the checksum refuses the install' refused none
+        Remove-Item -LiteralPath "$setupFile.sha256.offline"
+        Publish-Desktop 0.3.62 0.3.62
+        Remove-Item -LiteralPath $setupFile
+        Install-Case $shell '' @('-Version', '0.3.62') -setup { $env:AGORA_DESKTOP = $null }
+        Expect 'a published checksum requires the setup even by default' refused none
         Publish-Desktop 0.3.62 0.3.62
         Install-Case $shell '' @('-Version', '0.3.62', '-Desktop')
         Expect '-Desktop installs the program' ok 'Agora 0.3.62'

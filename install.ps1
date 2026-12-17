@@ -39,10 +39,6 @@ function Install-AgoraRelease {
 
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's progress bar makes 5.1 downloads many times slower.
-    # A relative -Dir (or AGORA_INSTALL_DIR) is the folder under the location this runs in (PowerShell's, which .NET's current directory
-    # may not be): as given it would go on PATH relative, naming another folder from every other directory (F2462, as install.sh's F2461).
-    if ($Dir) { $Dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir) }
-
     # The product's name and where it is published: the one place they appear in this script.
     $Bin = 'agora'
     $Repo = 'ersinkoc/Agora'
@@ -54,6 +50,16 @@ function Install-AgoraRelease {
     $base = "https://github.com/$Repo/releases"
     $target = 'x86_64-pc-windows-msvc'
     function Fail([string]$why) { throw "error: $why" }
+    function Fail-InstallFolder {
+        Fail "$Dir cannot be used as the install folder (nothing was installed). Please pass -Dir with a folder you can write to."
+    }
+    # A relative -Dir (or AGORA_INSTALL_DIR) is the folder under the location this runs in (PowerShell's, which .NET's current directory
+    # may not be): as given it would go on PATH relative, naming another folder from every other directory (F2462, as install.sh's F2461).
+    if ($Dir) {
+        try { $Dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir) }
+        catch { Fail-InstallFolder }
+        if ([IO.File]::Exists($Dir)) { Fail-InstallFolder }
+    }
     # Whether version $a is older than $b, comparing each dotted field as a number (0.3.9 is older than 0.3.10); a missing field counts
     # as 0, and a suffix after the numbers (-preview.2) is ignored.
     function Test-Older([string]$a, [string]$b) {
@@ -209,13 +215,23 @@ function Install-AgoraRelease {
         if ($wantApp) {
             $appFileName = "$Bin-desktop-windows-x64.setup.exe"
             $appUrl = "$base/download/v$Version/$appFileName"
+            # Only a missing checksum means the optional app has not been published yet.
+            $appChecksum = Join-Path $tmp "$appFileName.sha256"
+            try { Invoke-WebRequest -UseBasicParsing -Uri "$appUrl.sha256" -OutFile $appChecksum }
+            catch {
+                if ($DesktopMode -ne 'auto' -or $_.Exception.Response.StatusCode -ne 404) {
+                    Fail "download failed: $appUrl.sha256 ($($_.Exception.Message)); nothing was installed"
+                }
+                Write-Host "note: the release has no desktop app to download yet: installing the program alone"
+                $wantApp = $false
+            }
+        }
+        if ($wantApp) {
             $appSetup = Join-Path $tmp $appFileName
             Write-Host "Downloading the desktop app ($appFileName; -NoDesktop leaves it out)"
-            foreach ($pair in @(@($appUrl, $appSetup), @("$appUrl.sha256", "$appSetup.sha256"))) {
-                try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
-                catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message)); nothing was installed" }
-            }
-            $appWant = ((Get-Content -Raw -LiteralPath "$appSetup.sha256").Trim() -split '\s+')[0].ToLowerInvariant()
+            try { Invoke-WebRequest -UseBasicParsing -Uri $appUrl -OutFile $appSetup }
+            catch { Fail "download failed: $appUrl ($($_.Exception.Message)); nothing was installed" }
+            $appWant = (([string](Get-Content -Raw -LiteralPath $appChecksum)).Trim() -split '\s+')[0].ToLowerInvariant()
             $appGot = (Get-FileHash -Algorithm SHA256 -LiteralPath $appSetup).Hash.ToLowerInvariant()
             if ($appWant.Length -ne 64 -or $appWant -ne $appGot) {
                 Fail "the desktop app's checksum does not match: the download is damaged or not the release (nothing was installed)"
@@ -276,7 +292,8 @@ function Install-AgoraRelease {
                 $Dir = Join-Path $env:LOCALAPPDATA "Programs\$Bin"
             }
         }
-        New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+        try { New-Item -ItemType Directory -Force -Path $Dir | Out-Null }
+        catch { Fail-InstallFolder }
         $dest = Join-Path $Dir "$Bin.exe"
         $oldVersion = ''
         if (Test-Path -LiteralPath $dest) {
@@ -297,7 +314,8 @@ function Install-AgoraRelease {
         # put in its place, the old one is moved back, so the path a login task runs always holds a program.
         $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
         $staged = "$dest.new-$stamp"
-        Copy-Item -LiteralPath $file -Destination $staged -Force
+        try { Copy-Item -LiteralPath $file -Destination $staged -Force }
+        catch { Fail-InstallFolder }
         $aside = ''
         if (Test-Path -LiteralPath $dest) {
             $aside = "$dest.old-$stamp"
