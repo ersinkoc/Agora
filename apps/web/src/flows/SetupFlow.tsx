@@ -655,6 +655,9 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm }
       <Dialog.Portal>
         <Dialog.Overlay className="kit-overlay" />
         <Dialog.Content className="kit-dialog w-[min(42rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-2rem)]" data-flow-sign-confirm="" aria-busy={busy || undefined}
+          // "Start flow" is disabled while this confirmation is open, so the dialog saw the page body as the opener: put the keyboard back
+          // on the button by hand, however the confirmation was closed (t-10406).
+          onCloseAutoFocus={(e) => { const start = document.querySelector<HTMLElement>('[data-flow-start]'); if (start) { e.preventDefault(); start.focus(); } }}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }} onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}>
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="lock" /></span>
           <Dialog.Title className="kit-dialog__title">{t('flow-sign-title', { name: visible(flow.name) })}</Dialog.Title>
