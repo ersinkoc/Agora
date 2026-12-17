@@ -1,1 +1,0 @@
-- The install scripts ask both release addresses and install the newest release whose signature checks out; `--base-url` (Windows: `-BaseUrl`) or `AGORA_BASE_URL` limits them to one https address. Every signature check stays.

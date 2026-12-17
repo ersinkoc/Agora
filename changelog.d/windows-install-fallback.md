@@ -1,1 +1,0 @@
-- On Windows, the installer now suggests another folder if the chosen one cannot be used. If the desktop download is not yet available, the default install continues with the command-line program alone.

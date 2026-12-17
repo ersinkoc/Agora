@@ -6,6 +6,44 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.84
+
+- Your Agora's store is still at version 29, as in 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Agora can now look for new versions at more than one address, and the old address keeps working. `agora update`, Agora's own check for new versions and `agora hub releases add` ask each address, take the newest release whose signature checks out, and name any address they passed by and why. Nothing else changes except that `agora doctor` shows which address is used (and warns about a plain `http://` one); you can name your own with `AGORA_RELEASE_URL` or a one-line `release-url` file in the data folder. `agora update --check` announces a release only when its release list checks out.
+- A Claude Code agent resumed after a restart or an update now goes on under a session id Agora chose and keeps, so the next restart
+  continues its newest turns instead of the conversation as it was one restart earlier. An agent restarted before anyone spoke to it
+  again continues the conversation it came from, never an empty one (ADR-0118).
+- The window has a calmer frame: the top bar, the left bar and the status bar share the darkest tone without lines, the panes inside
+  are a step lighter, and cards on a page sit back in the frame's tone. With more contrast asked for, the lines come back.
+- The install scripts ask both release addresses and install the newest release whose signature checks out; `--base-url` (Windows: `-BaseUrl`) or `AGORA_BASE_URL` limits them to one https address. Every signature check stays.
+- A project's counts in the Agents list fit again after the window's font loads: they no longer stay folded with room to spare, or
+  spill past the end of the row, when the list first drew in a fallback font.
+- On a very narrow screen or at a large zoom, a plan's limit no longer covers the name of its window ("Seven days") in Usage: it moves
+  under the name.
+- Every filter and search box in the window now looks and behaves the same: the search icon inside the box, one height and one text
+  size, from the agent list to the Board, Team chat, Changes, files and Settings. Page titles share one look too.
+- In a new folder, a Claude Code agent waiting at its "trust this folder" question shows as needing you again (Claude Code 2.1.351 changed the question's wording).
+- Going to another place, its highlight in the left bar slides there from the place you left, and the right sidebar's chosen tab does
+  the same; nothing moves when the system or the Motion setting asks for less motion (ADR-0024).
+- On Windows, the installer now suggests another folder if the chosen one cannot be used. If the desktop download is not yet available, the default install continues with the command-line program alone.
+- On Home each agent's picture sits in a ring that shows its state (a turning arc while it works, a notched ring when it needs you,
+  a whole ring when it finished), so the state reads at a glance even before the word beside it (ADR-0024).
+- Section labels are written in sentence case instead of capitals (Team chat folders, a project's quota panel), and Home's title is
+  the same size as every other page's (ADR-0024).
+- Home shows its agents under three headings, Working, Finished or failed, and Stopped or idle, so what is running stands apart from
+  what ended (ADR-0024).
+- On Home the right sidebar starts folded to its narrow rail when it has nothing beyond the request Home already shows; opening it
+  there is remembered as before (ADR-0024).
+- Calmer colours in the Dark and Light themes: the greys lean slightly toward the accent and the lines between areas are fainter, with
+  the same contrast for text (ADR-0024).
+- Buttons and choices answer the touch: a button gives slightly under the pointer and springs back, a segmented choice slides to the new
+  option, a switch's knob springs across, a changed count settles in, and an agent's ring fills once when it finishes. Reduce motion
+  and the Motion setting turn all of it off. Quiet states (working, finished, idle) show as their coloured word without a filled
+  background, so Needs you and Failed stand out (ADR-0024).
+- The window now ships its own UI font (Inter), so text looks the same on Linux, Windows and macOS instead of falling back to each
+  system's font, Turkish and other Latin Extended letters included (ADR-0024).
+
 ## 0.3.83
 
 - Your Agora's store is still at version 29, as in 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
