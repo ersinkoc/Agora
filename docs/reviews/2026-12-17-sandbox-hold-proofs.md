@@ -8,9 +8,17 @@ stands. The default-on commit and the window's word (`node.holder.confined.v1`, 
 | Proof | What it shows | Where | Result |
 |---|---|---|---|
 | 1. Linux | A real node's confined agents run on through a restart and an update. The next node takes them up still confined. | gmktec, below | **Passed** |
-| 2. Linux with namespaces | The same under CI's root-owned program and AppArmor profile, with user and mount namespaces | CI's namespace job, on a tip with b84e1bb6e's held namespace assertion | Pending (agent-224 runs it) |
+| 2. Linux with namespaces | A held confined start under CI's root-owned program and AppArmor profile gets its namespaces | CI's `linux-namespaces` job, by-hand run 49989773872 on `fafc44b2c` (it has b84e1bb6e's held namespace assertion) | **Passed** |
 | 3. macOS | Proof 1 on the Mac, with Seatbelt refusing the write after the take-up | agent-1's run | agent-1's note |
 | 4. F2662 turned around | "ACTUAL: the confined agent runs after the stop: true", and the window's counts say what happens | gmktec, below | **Passed** |
+
+## Proof 2 (CI, agent-224)
+
+CI's `linux-namespaces` job runs the held tests of `crates/agora/tests/node_start_step.rs` with `AGORA_STEP_EXPECT_NAMESPACES`, the
+node running from the root-owned program its AppArmor profile lets make user namespaces. Each confined agent the holder started (the
+step run from the node's image) had a user namespace of its own there, not the test's, as the node's own start gives it. The job passed
+on `fafc44b2c` (run 49989773872). It ran with `sandbox.hold = on` written in the policy, because the default-on change is not in the
+tip. The path is the same one the default takes.
 
 ## Proofs 1 and 4 (gmktec, Linux 7.0)
 
@@ -70,8 +78,8 @@ window's counts say so, and `sandbox.hold = off` gives back the old behaviour, w
 
 ## Not shown here
 
-- **Namespaces:** this run shows Landlock confinement (`NoNewPrivs`, a refused write), not namespaces. gmktec has no root-owned
-  profiled program, so that is proof 2.
+- **Namespaces** on gmktec: this run shows Landlock confinement (`NoNewPrivs`, a refused write). gmktec has no root-owned profiled
+  program; proof 2 shows the namespaces on CI.
 - **macOS:** proof 3.
 - **A confined adapter on macOS:** it stays the node's own start, so it still ends with the node.
 - **Windows:** unchanged. Every confined agent ends with the node there.
