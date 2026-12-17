@@ -1,1 +1,1 @@
-- Saved layouts now show long names in full and keep the action buttons in view (t-10035).
+- Saved layouts now show long names in full and keep the action buttons in view.

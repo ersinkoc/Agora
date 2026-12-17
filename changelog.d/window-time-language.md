@@ -1,1 +1,1 @@
-- Dates and times in chat, history, file views, previews and activity records now follow the language selected in the window (t-10151).
+- Dates and times in chat, history, file views, previews and activity records now follow the language selected in the window.

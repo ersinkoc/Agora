@@ -1,1 +1,1 @@
-- `agora doctor` now says an agent keeper is older than the installed Agora and how to replace it, instead of telling you to act "before updating".
+- `agora doctor` now says when the program that keeps your agents running is older than the installed Agora, and how to replace it, instead of telling you to act "before updating".

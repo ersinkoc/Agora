@@ -1,1 +1,1 @@
-- The terminal input name for screen readers and the examples for environment variables and headers follow the window language (t-10151).
+- The terminal input name for screen readers and the examples for environment variables and headers follow the window language.

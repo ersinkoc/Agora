@@ -1,1 +1,1 @@
-- Clipboard times and compact token counts follow the window language. English counts now use singular forms for one character, token, task, file, step and check (t-10151).
+- Clipboard times and compact token counts follow the window language. English counts now use singular forms for one character, token, task, file, step and check.
