@@ -202,3 +202,96 @@ describe('an older hub', () => {
     expect(plain(d.names())).toEqual({ 'n/a': ['Kept here', 1], 'n/b': ['Also here', 2] });
   });
 });
+
+describe('changes while a request is in flight', () => {
+  // A replacement attach queues its read behind the first one. Each settled() waits for the work queued at that call.
+  it('ignores a late read from the previous connection, including its tag', async () => {
+    const d = device({ held: names({ 'n/a': ['Local', 1] }) });
+    const first = fakeHub(valueOf(names({ 'n/b': ['Old', 2] })));
+    const second = fakeHub(valueOf(new Map()), 'b'.repeat(32));
+    d.sync.attach(async (body) => {
+      const reply = await first.ask(body);
+      d.sync.attach(second.ask);
+      return reply;
+    });
+    await d.sync.settled();
+    await d.sync.settled();
+    expect(first.h.calls).toEqual(['get']);
+    expect(second.h.calls).toEqual(['get', 'set']);
+    expect(d.kv.getItem(TAG_KEY)).toBe('b'.repeat(32));
+    expect(second.json().names).toEqual({ 'n/a': { name: 'Local', at: 1 } });
+    expect(plain(d.names())).toEqual({ 'n/a': ['Local', 1] });
+  });
+
+  it('does not disable a new connection when the previous hub rejects the key', async () => {
+    const d = device();
+    const next = fakeHub(valueOf(names({ 'n/a': ['New', 1] })));
+    d.sync.attach(async () => {
+      d.sync.attach(next.ask);
+      throw new CommandError('protocol.invalid_message', { field: 'key' });
+    });
+    await d.sync.settled();
+    await d.sync.settled();
+    expect(next.h.calls).toEqual(['get']);
+    expect(d.sync.status()).toBe('synced');
+    expect(plain(d.names())).toEqual({ 'n/a': ['New', 1] });
+  });
+
+  it('stays local after disconnect whether the pending write succeeds or fails', async () => {
+    for (const fail of [false, true]) {
+      const d = device({ held: names({ 'n/a': ['Local', 1] }) });
+      const hub = fakeHub();
+      d.sync.attach(async (body) => {
+        if ('userSettingsSet' in body) {
+          d.sync.attach(undefined);
+          if (fail) throw new CommandError('settings.too_large', {});
+        }
+        return hub.ask(body);
+      });
+      await d.sync.settled();
+      expect(d.sync.status()).toBe('local');
+      expect(hub.h.calls).toEqual(fail ? ['get'] : ['get', 'set']);
+      expect(plain(d.names())).toEqual({ 'n/a': ['Local', 1] });
+    }
+  });
+
+  it('writes an edit made during a write against the acknowledged version', async () => {
+    const d = device({ held: names({ 'n/a': ['First', 1] }) });
+    const hub = fakeHub();
+    const versions: unknown[] = [];
+    d.sync.attach(async (body) => {
+      if ('userSettingsSet' in body) {
+        versions.push(body.userSettingsSet.baseVersion);
+        if (versions.length === 1) d.rename('n/a', 'Second', 2);
+      }
+      return hub.ask(body);
+    });
+    await d.sync.settled();
+    await d.flush();
+    expect(versions).toEqual([0, 1]);
+    expect(hub.h.calls).toEqual(['get', 'set', 'set']);
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Second', at: 2 } });
+  });
+
+  it('stops after three stale retries and recovers on a later refresh', async () => {
+    const d = device({ held: names({ 'n/a': ['Mine', 1] }) });
+    const hub = fakeHub(valueOf(new Map()));
+    let conflicts = 5;
+    d.sync.attach(async (body) => {
+      if ('userSettingsSet' in body && conflicts > 0) {
+        conflicts--;
+        hub.h.version++;
+      }
+      return hub.ask(body);
+    });
+    await d.sync.settled();
+    expect(hub.h.calls).toEqual(['get', 'set', 'get', 'set', 'get', 'set', 'get', 'set']);
+    expect(d.sync.status()).toBe('error');
+    expect(hub.json().names).toEqual({});
+    expect(plain(d.names())).toEqual({ 'n/a': ['Mine', 1] });
+    conflicts = 0;
+    await d.sync.refresh();
+    expect(d.sync.status()).toBe('synced');
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Mine', at: 1 } });
+  });
+});
