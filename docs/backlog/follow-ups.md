@@ -174,7 +174,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   namespace's `setgroups`/`uid_map` write may be refused and the confined start fails (never a start without namespaces). Since t-4575
   `agora doctor` asks for the node's restart then (`confined-namespaces-node-replaced`) and such a failed start answers
   `agent.node_restart_needed`, both from `agora_platform::program_replaced`. Still owed: the real case, as root on a machine with the
-  profile (replace the program, start a confined agent), to show the start fails and says so; never on a machine's live install.
+  profile (replace the program, start a confined agent), to show the start fails and says so; never on a machine's live install. A
+  drill without sudo is ready for gmktec's next signed root update (`docs/reviews/2026-12-17-t6716-root-step-runs.md`).
 - **The macOS session walk can still signal a reused pid, in microseconds** (t-6236 answered by d484284b3, t-6715, 2026-12-15). `macos::kill_session_members`
   reads a process's start time before and after `getsid` and signals only when both match, but macOS has no pidfd: a pid that ends and is reused between
   the second read and `kill()` would be signalled. A job that calls `setsid` leaves the session on either system and would need separate containment.
@@ -486,8 +487,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that opens a new pty's slave by its name is refused (F2423's residual). The machine's card does not show it (a schema field; a
   decision line). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
   `scripts/e2e-confined-namespaces.sh` passed but a new terminal (fixed by t-4050). t-4050's own red/green ran its test binaries under
-  the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` and `crates/agora/tests/node_start_step.rs` still need the
-  root-installed step built from a tree with t-4050 (a person, or the 0.3.60 update on gmktec).
+  the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` (13/13) and `crates/agora/tests/node_start_step.rs` (10/10) passed
+  under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`).
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
