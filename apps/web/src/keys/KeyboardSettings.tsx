@@ -225,7 +225,7 @@ function ImportKeys({ onImport, onClose }: { onImport: (file: import('./file').K
             }} />
           </label>
           {issues.length > 0 && (
-            <div id="keys-import-problems" role="alert" className="grid gap-1 text-danger">
+            <div id="keys-import-problems" role="alert" className="grid gap-1 wrap-anywhere text-danger">
               <p className="m-0 font-medium">{t('keys-import-refused')}</p>
               <ul className="m-0 grid gap-0.5 ps-5">{issues.map((i, n) => <li key={n}>{issueText(i)}</li>)}</ul>
             </div>
