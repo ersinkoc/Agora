@@ -1213,6 +1213,8 @@ export class OfficeScene {
     if (key === this.themeKey) return;
     this.themeKey = key;
     this.palette = officePalette(this.host);
+    // The rebuild applies the current time in the new palette. A pending fade still targets the old one.
+    this.lightTween = undefined;
     this.geometryKey = '';
     this.update(this.buildings, this.selection, this.route);
   };
