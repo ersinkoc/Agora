@@ -3,6 +3,9 @@
 Use these terms exactly in code, docs, and protocol. The UI uses plain-language equivalents defined in
 `ux/visual-language.md` (for example node → "Machine", approval → "Needs your OK").
 
+> **Name (ADR-0188, 2026-12-17).** The product is **Agora Wing**; it was called Agora. In the UI a node becomes a **wing** ("Wing" replaces "Machine" at the
+> flip, stage S2 and S4 of the rename plan; Turkish *kanat*). The terms below stay the internal words in code, protocol and schema.
+
 | Term | Meaning |
 | --- | --- |
 | **Hub** | Central service. Aggregates nodes, owns identity, routing, event store, approvals, and mesh broker. Serves the web client. |
