@@ -99,15 +99,22 @@ export function chatLine(e: agora.v1.ChatEntry.$Properties): ChatLine {
 // anything else), so the id is always a valid Fluent id.
 export const noticeKey = (code: string): string => `notice-${code.replace(/\./g, '-')}`;
 
-// What a notice says, in words: its own message when the window knows the code, a general one naming the code otherwise. Parameters
+type TranslateNotice = (id: string, args?: Record<string, string>, errors?: Error[]) => string;
+
+// An unknown notice or one missing a required field gets a general message with a separate disclosure for its code. Parameters
 // are passed as plain strings (a stderr tail is the agent's text, shown as text). `exit_code` and `stderr_tail` are optional on the wire.
-export function noticeText(line: ChatLine, tr: (id: string, args?: Record<string, string>) => string): string {
+export function noticeMessage(line: ChatLine, tr: TranslateNotice): string | undefined {
   const code = line.code ?? '';
   const args = { exit_code: '?', stderr_tail: '', detail: '', rpc_code: '', restarts: '?', ...(line.params ?? {}) };
   // #902: the node leaves the exit code out when it does not know it; the give-up then says none (never `?`, never an invented one).
   const id = code === 'adapter.gave_up' && line.params?.exit_code === undefined ? 'notice-adapter-gave_up-no_code' : noticeKey(code);
-  const said = tr(id, args);
-  return said === id ? tr('notice-other', { code }) : said;
+  const errors: Error[] = [];
+  const said = tr(id, args, errors);
+  return said === id || errors.length ? undefined : said;
+}
+
+export function noticeText(line: ChatLine, tr: TranslateNotice): string {
+  return noticeMessage(line, tr) ?? tr('notice-other');
 }
 
 // The fields that change in place; a repeat that differs in none of them says nothing new.

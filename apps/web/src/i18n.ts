@@ -137,10 +137,10 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export function t(id: string, args?: Record<string, FluentVariable>): string {
+export function t(id: string, args?: Record<string, FluentVariable>, errors?: Error[]): string {
   for (const b of chain) {
     const msg = b.getMessage(id);
-    if (msg?.value) return b.formatPattern(msg.value, args);
+    if (msg?.value) return b.formatPattern(msg.value, args, errors);
   }
   return id; // a missing key is visible in the UI and caught by the test
 }

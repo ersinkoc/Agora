@@ -1,7 +1,8 @@
+import { NoticeWords } from './NoticeWords';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { mergeLines, noticeText, type ChatLine, type ChatSource } from '../net/chat';
+import { mergeLines, type ChatLine, type ChatSource } from '../net/chat';
 import { CommandError } from '../net/live';
 import { transcript } from '../net/transcript';
 import { Item } from './ChatEntry';
@@ -86,7 +87,7 @@ export function EarlierChat({ load, trigger, close, title = t('chat-archive-open
               {page.status === 'unavailable' && <p role="status">{t('chat-archive-unavailable')}</p>}
               {page.status === 'failed' && <Button onClick={older}>{t('chat-older-failed')}</Button>}
               {page.status === 'ready' && page.more && page.lines.length < LIMIT && <Button onClick={older}>{t('chat-older')}</Button>}
-              {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={line => <p role="note">{noticeText(line, t)}</p>} />)}
+              {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={line => <p role="note"><NoticeWords line={line} /></p>} />)}
             </div>
           </div>
           </div>

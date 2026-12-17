@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { actionKey, outcomeKind, outcomeMark, type AuditResult, type AuditRow } from '../net/audit';
 import { errorText } from '../net/errorText';
 import { getLanguage, t } from '../i18n';
+import { CodeDetails } from '../components/CodeDetails';
 import { PageFrame } from './PageFrame';
 
 // Who did what on this hub, newest first. The hub shows it to its owner only.
@@ -31,7 +32,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
             const outcome = outcomeKind(r.outcome);
             const mark = decision ? outcomeMark(r.outcome) : undefined;
             const action = actionLabel(r.action, r.count);
-            const words = outcome === 'problem' ? problem(r) : undefined;
+            const role = roleLabel(r);
             return (
               <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
                 <span className="muted">{new Date(r.atMs).toLocaleString(getLanguage())}</span>
@@ -47,11 +48,13 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
                   ? t('audit-approval-from-agent', { kind: action, agent: r.agentId })
                   : action}</span>
                 {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{targetLabel(r.action, r.node)}</span> : null}
-                {/* A change to the team carries the role in its outcome, which is a detail and not a result. */}
-                {r.action.startsWith('user.') && r.outcome !== 'ok' ? <span className="muted">{r.outcome}</span> : (
-                  <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : outcome === 'problem' ? (words ? undefined : 'mono') : 'muted'}
-                    title={words ? r.outcome : undefined}>
-                    {outcome === 'problem' ? words ?? r.outcome : t(`audit-outcome-${outcome}`)}
+                {role ? <span className="muted">{role}</span> : outcome === 'problem' ? (
+                  <span className="min-w-0 wrap-anywhere">
+                    {problem(r) ?? t('audit-outcome-problem')} <CodeDetails code={r.outcome} />
+                  </span>
+                ) : (
+                  <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : 'muted'}>
+                    {t(`audit-outcome-${outcome}`)}
                     {/* K18: reported by the machine, not through this window: a claim the hub did not check, said so on hover. */}
                     {mark ? <span className="muted" title={t(`audit-outcome-mark-${mark}-hint`)}>{' · '}{t(`audit-outcome-mark-${mark}`)}</span> : null}
                   </span>
@@ -65,9 +68,14 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
   );
 }
 
-// A refusal or failure in words (errors.ftl, real-machine run 2026-12-03: "approval.signature_invalid" was shown as it came); the row
-// keeps the code, not its parameters, so only the machine and the agent are filled in. The code itself is the tooltip, and a code with no
-// message is shown as it came.
+// Only these two changes put a role in the outcome. A refusal of a user command is still a refusal.
+function roleLabel(r: AuditRow): string | undefined {
+  if (r.action !== 'user.add' && r.action !== 'user.role') return undefined;
+  if (r.outcome === 'member' || r.outcome === 'viewer' || r.outcome === 'owner') return t(`audit-role-${r.outcome}`);
+  return undefined;
+}
+
+// Activity keeps the machine and agent but no other error parameters.
 const problem = (r: AuditRow): string | undefined => errorText(r.outcome, { ...(r.node ? { node_id: r.node } : {}), ...(r.agentId ? { agent_id: r.agentId } : {}) });
 
 // t-935: a setting's change names the setting by its key (the hub's `user_settings::KEYS`); the page says it in words.

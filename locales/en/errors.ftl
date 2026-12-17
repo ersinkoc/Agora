@@ -192,7 +192,7 @@ mesh-helper_limit = The agent cannot start another helper now (limit: { $limit }
         [prompt] Its first prompt is too long.
        *[other] It already runs as many helpers as allowed.
     }
-mesh-unavailable = The mesh is reconnecting. Try again in a moment.
+mesh-unavailable = The agents are reconnecting. Try again in a moment.
 mesh-start_denied = The start was refused ({ $approval_id }).
 task-not_found = Task { $task_id } was not found.
 task-not_open = Task { $task_id } is already taken or done.
@@ -208,7 +208,7 @@ task-not_owner = Task { $task_id } belongs to another agent.
 task-checkpoint_missing = Task { $task_id } has no checkpoint from the agent working on it, so it was not handed on.
 task-checkpoint_ref_locked = Task { $task_id } was not handed on: a lock file left by a git that stopped, { $path }, blocks the other agent's copy from fetching it. Remove that file on its machine, then try again.
 task-checkpoint_unreachable = Task { $task_id } was not handed on: the other agent's copy of the project does not have { $missing } yet.
-task-leases_held = Task { $task_id } was not handed on: the agent working on it still holds files ({ $paths }).
+task-leases_held = Task { $task_id } was not handed on. The agent working on it still has files locked ({ $paths }).
 task-transfer_reused = Task { $task_id } was not handed on: that request was already used for a different hand-on.
 team-joining = The team of { $project_id } is moving to the shared board. Try again in a moment.
 team-not_leader = Only the leader of { $project_id }, with the owner's permission, can do this.

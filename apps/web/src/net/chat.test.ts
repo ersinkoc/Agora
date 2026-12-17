@@ -14,7 +14,7 @@ describe('chat lines', () => {
     expect(mergeLines([line(1), line(2)], [line(2), line(3)]).map((l) => l.id)).toEqual([1, 2, 3]);
     expect(mergeLines([], [line(1)]).map((l) => l.id)).toEqual([1]);
   });
-  it('reads a notice and says it in words, or names an unknown code', () => {
+  it('reads a notice and says it in words, or uses a plain fallback for an unknown or incomplete notice', () => {
     setLanguage('en');
     const l = chatLine(agora.v1.ChatEntry.create({ entryId: 4, kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'adapter.turn_stopped', params: { stop_reason: 'refusal' } }));
     expect([l.kind, l.code, l.params]).toEqual(['notice', 'adapter.turn_stopped', { stop_reason: 'refusal' }]);
@@ -32,7 +32,9 @@ describe('chat lines', () => {
     for (const s of said) expect(s).toContain('terminal still shows everything');
     expect(unavailable('a_reason_from_a_newer_machine')).toBe(unavailable('unreadable'));
     const unknown = chatLine(agora.v1.ChatEntry.create({ kind: agora.v1.ChatKind.CHAT_KIND_NOTICE, code: 'future.thing' }));
-    expect(noticeText(unknown, t)).toContain('future.thing');
+    expect(noticeText(unknown, t)).toBe(t('notice-other'));
+    expect(noticeText(unknown, t)).not.toContain('future.thing');
+    expect(noticeText({ ...unknown, code: 'adapter.no_answer' }, t)).toBe(t('notice-other'));
   });
 });
 

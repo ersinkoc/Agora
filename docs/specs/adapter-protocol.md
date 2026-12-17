@@ -77,7 +77,8 @@ declared `chat.cuts`; from any other it ignores the field and keeps the behaviou
 - **Notices.** A `chat/append` notice becomes a conversation entry of kind `CHAT_KIND_NOTICE` with `code` and `params` and no text.
   The node keeps it only when the code is dotted lowercase words (`[a-z0-9_]+(\.[a-z0-9_]+)+`, at most 64 bytes); it keeps at most 8
   parameters whose keys are such words (at most 32 bytes) and cuts each value at 1 KiB. Clients render a notice from their locale
-  files by its code; the text of a parameter (a stderr tail) is untrusted and shown as text.
+  files by its code; the text of a parameter (a stderr tail) is untrusted and shown as text. The web window
+  shows a general notice when the code is unknown or required fields are missing. **Details** reveals the code.
 - **Options.** The node keeps the last `session/options` of each agent, bounded (at most 200 modes and 200 models; an option with an
   empty or longer than 200-byte id, or a repeated id, is dropped; names cut at 200 bytes, descriptions at 500; a current id that is
   not in its list is dropped; `skipsPermissions` is the adapter's flag or the node's own rule, `agora_adapters::perm`, for modes and

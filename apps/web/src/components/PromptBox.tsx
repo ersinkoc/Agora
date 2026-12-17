@@ -1,9 +1,10 @@
+import { NoticeWords } from './NoticeWords';
 import { registerClipboardTarget } from '../net/clipboardTarget';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type SessionModel } from '../model';
-import { isRich, mergeLines, noticeText, queuedNote, queueState, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
+import { isRich, mergeLines, queuedNote, queueState, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
 import { groupTurns, pairDiffs, type TurnItem } from '../net/chatView';
 import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
 import { refusalKey, type ActionResult } from '../net/refusal';
@@ -42,11 +43,11 @@ export const isMark = (line: ChatLine): boolean => line.code !== undefined && MA
 // A notice (ADR-0058): something went wrong or changed in the conversation, said by the window from the code the adapter sent.
 const notice = (line: ChatLine) => isMark(line) ? (
   <div role="note" data-notice="mark" className="flex max-w-3xl items-center gap-3 py-1 text-[0.8125rem] text-muted">
-    <span aria-hidden="true" className="h-px flex-1 bg-line" /><span className="min-w-0 break-words">{noticeText(line, t)}</span><span aria-hidden="true" className="h-px flex-1 bg-line" />
+    <span aria-hidden="true" className="h-px flex-1 bg-line" /><span className="min-w-0 break-words"><NoticeWords line={line} /></span><span aria-hidden="true" className="h-px flex-1 bg-line" />
   </div>
 ) : (
   <div role="note" className="flex max-w-3xl items-start gap-2 rounded-m border border-danger/60 bg-surface-1 px-3 py-2 text-[0.8125rem] break-words whitespace-pre-wrap text-ink">
-    <Icon name="warn" className="mt-0.5 size-3.5 flex-none text-danger" /><span className="min-w-0"><span className="sr-only">{t('chat-error-label')}: </span>{noticeText(line, t)}</span>
+    <Icon name="warn" className="mt-0.5 size-3.5 flex-none text-danger" /><span className="min-w-0"><span className="sr-only">{t('chat-error-label')}: </span><NoticeWords line={line} /></span>
   </div>
 );
 

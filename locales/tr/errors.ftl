@@ -198,7 +198,7 @@ mesh-helper_limit = Ajan şu anda başka bir yardımcı başlatamaz (sınır: { 
         [prompt] İlk istemi çok uzun.
        *[other] Zaten izin verilen sayıda yardımcı çalıştırıyor.
     }
-mesh-unavailable = Ağ yeniden bağlanıyor. Biraz sonra tekrar deneyin.
+mesh-unavailable = Ajanlar arasındaki bağlantı yeniden kuruluyor. Biraz sonra tekrar deneyin.
 mesh-start_denied = Başlatma reddedildi ({ $approval_id }).
 task-not_found = { $task_id } görevi bulunamadı.
 task-not_open = { $task_id } görevi zaten alınmış veya bitmiş.
@@ -215,7 +215,7 @@ task-not_owner = { $task_id } görevi başka bir ajana ait.
 task-checkpoint_missing = { $task_id } görevinde onu yürüten ajanın bir ara kaydı yok, bu yüzden görev devredilmedi.
 task-checkpoint_ref_locked = { $task_id } görevi devredilmedi: durmuş bir git'in bıraktığı bir kilit dosyası, { $path }, diğer ajanın kopyasının onu almasını engelliyor. O makinede bu dosyayı kaldırın, sonra yeniden deneyin.
 task-checkpoint_unreachable = { $task_id } görevi devredilmedi: diğer ajanın proje kopyasında henüz { $missing } yok.
-task-leases_held = { $task_id } görevi devredilmedi: onu yürüten ajan hâlâ dosya tutuyor ({ $paths }).
+task-leases_held = { $task_id } görevi devredilmedi. Görevi üstlenen ajanın kilitlediği dosyalar var ({ $paths }).
 task-transfer_reused = { $task_id } görevi devredilmedi: bu istek daha önce başka bir devir için kullanıldı.
 # ADR-0155: needs a native read.
 team-joining = { $project_id } projesinin ekibi ortak panoya taşınıyor. Biraz sonra tekrar deneyin.

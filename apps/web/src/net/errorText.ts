@@ -1,11 +1,7 @@
 // An error code in words, from the shared error messages (`locales/<lang>/errors.ftl`, key = the code with its dots as dashes;
 // docs/specs/error-codes.md). Kept in bundles of their own, apart from the window's words (`web.ftl`), so a key both files have keeps
-// each file's meaning. A code with no message is undefined: the caller shows it as it came.
-//
-// Where the code's parameters are not known (an Activity row keeps the code, not its parameters), what a missing one would have said is
-// left out: "Approval { $approval_id } could not be verified." reads "Approval could not be verified.", an empty "( )" or "(limit: )"
-// goes. A message whose first word is such a parameter, or whose clause ends on one, has no words to show: undefined, and the caller
-// shows the code.
+// each file's meaning. Return undefined for an unknown code or a sentence that needs a missing value. The caller supplies
+// a localized fallback. Activity knows only the machine and agent, so an optional parenthesis can be dropped as a whole.
 import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
 import errorsEn from '../../../../locales/en/errors.ftl?raw';
 import errorsTr from '../../../../locales/tr/errors.ftl?raw';
@@ -45,26 +41,14 @@ export function errorText(code: string, params: Record<string, FluentVariable> =
       for (const n of missing) args[n] = GAP;
       errors = [];
       text = b.formatPattern(pattern, args, errors);
-      // A bracket that held only a missing value goes whole ("(limit: )", "( )", empty quotes).
-      text = text.replace(new RegExp(`\\(\\s*(?:[\\p{L}_ -]*:\\s*)?${GAP}\\s*\\)|[“"‘\`]\\s*${GAP}\\s*[”"’\`]`, 'gu'), '');
-      // A sentence whose subject is a parameter it does not know ("{ $path } is in use by …"), or that ends on one ("reached for { $x }."),
-      // reads badly without it: the code instead.
-      if (text.trimStart().startsWith(GAP) || new RegExp(`${GAP}\\s*(?:[.,;:!?]|$)`, 'u').test(text)) return undefined;
-      text = tidy(text.split(GAP).join(''));
-      if (!text) return undefined;
-      return text.charAt(0).toLocaleUpperCase(l) + text.slice(1);
+      // Drop only a parenthesis containing a missing value and its optional label.
+      text = text.replace(new RegExp(`\\(\\s*(?:[\\p{L}_ -]*:\\s*)?${GAP}\\s*\\)`, 'gu'), '');
+      // Dropping just the missing word can leave a broken sentence such as "Try again in seconds."
+      if (text.includes(GAP)) return undefined;
+      text = text.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,:;!?)])/g, '$1').trim();
     }
+    if (errors.length || !text.trim()) return undefined;
     return text;
   }
   return undefined;
-}
-
-// What an empty parameter leaves behind: an empty pair of brackets or quotes, a bracket with only its label ("(limit: )"), two spaces,
-// a space before a stop.
-function tidy(s: string): string {
-  return s
-    .replace(/\(\s*[\p{L}_ -]*:\s*\)|\(\s*\)|“\s*”|"\s*"|‘\s*’|`\s*`/gu, '')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ +([.,:;!?)])/g, '$1')
-    .trim();
 }
