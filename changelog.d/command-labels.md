@@ -1,0 +1,1 @@
+- Search and Keyboard settings now wrap long command names so you can read the entire command beside its shortcut (t-9774).

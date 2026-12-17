@@ -21,7 +21,9 @@ at 800 × 720, 1024 × 800 and 1280 × 800. Each of the 24 combinations had
   project and the three Team dialogs were opened by keyboard. Tab and Shift+Tab
   stayed in the dialogs and Escape closed them. The agent rename control
   appeared on hover and accepted the new name with Enter.
-- Long command labels still shorten in Keyboard and Search (t-9774).
+- In the t-9774 follow-up, Search cut off long project names at all three
+  widths. Keyboard shortened commands at 800 and 1024 px. Both now wrap
+  beside their shortcuts. The long-name regression checks both languages.
 
 This pass covers the browser window, including empty Needs you and Flow,
 machine management and a changed file. Native desktop chrome, every nested

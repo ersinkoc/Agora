@@ -333,8 +333,7 @@ html:has(.phone) body { overscroll-behavior: none; }
 
 /* The pages a phone shows in the window's own frame (machines, this device, audit): Back and the bar's buttons take a finger too. */
 @media (max-width: 699px), (max-height: 500px) and (pointer: coarse) {
-  /* Commands may have the same first words. Show the rest even beside a shortcut. */
-  .palette__label, .keys-row .set-item__name, .start-window .start-card .truncate {
+  .start-window .start-card .truncate {
     white-space: normal;
     overflow-wrap: anywhere;
   }

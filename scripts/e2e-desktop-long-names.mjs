@@ -1,4 +1,4 @@
-// t-9756. Use the local browser harness binaries and production web build.
+// t-9756, t-9774. Use the local browser harness binaries and production web build.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -60,6 +60,32 @@ try {
       })) failures.push(label + ' ' + width);
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'detached' });
+    }
+  }
+  // Keep the distinguishing words of commands visible, even beside shortcut badges.
+  for (const language of ['en', 'tr']) {
+    await page.evaluate(lang => localStorage.setItem('ui.language', lang), language);
+    await page.reload();
+    await page.waitForFunction(lang => document.documentElement.lang === lang, language);
+    for (const width of [800, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      const readable = async (label, items) => {
+        await items.first().waitFor();
+        const cut = await items.evaluateAll(els => els.filter(el => el.scrollWidth > el.clientWidth + 1)
+          .map(el => el.textContent));
+        if (cut.length) failures.push({ label, language, width, cut });
+        if (shots) await page.screenshot({ path: join(shots, [label, language, width].join('-') + '.png'), animations: 'disabled' });
+      };
+      await nav.getByRole('button', { name: /^(Agents|Ajanlar)/ }).press('Enter');
+      await page.locator('.shell-top__search button').first().press('Enter');
+      await page.locator('.palette__input').fill('Anadolu');
+      await readable('search', page.locator('.palette__label').filter({ hasText: folder }));
+      await page.keyboard.press('Escape');
+      await page.locator('.palette__list').waitFor({ state: 'detached' });
+      await nav.getByRole('button', { name: /^(Settings|Ayarlar)/ }).press('Enter');
+      await page.locator('.shell-settings__group button').filter({ hasText: /^(Keyboard|Klavye)$/ }).press('Enter');
+      await page.locator('[data-command="project.start-here"]').waitFor();
+      await readable('keyboard', page.locator('.keys-row .set-item__name'));
     }
   }
   assert.deepEqual(failures, []);
