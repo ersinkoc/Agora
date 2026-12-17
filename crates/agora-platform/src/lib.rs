@@ -4670,12 +4670,18 @@ pub struct Bound {
 /// pidfds, 5.3 and later; without them the child alone is told). macOS, which has no parent-death signal, has only the watcher.
 /// Elsewhere it does nothing.
 ///
-/// The child's whole group ends on *any* end of this process, a clean one included. Its one caller is the shared MCP server launcher
-/// (`crates/agora/src/mcplaunch.rs`); agents and the terminal holder, which must outlive the node, never use it.
+/// The child's whole group ends on *any* end of this process, a clean one included. Its callers are the shared MCP server launcher
+/// (`crates/agora/src/mcplaunch.rs`) and the node's flow checks (`agora-node/src/flow_checks.rs`, t-10418: a node that dies outright
+/// has no clean-up of its own to end a check's shell); agents and the terminal holder, which must outlive the node, never use it.
 ///
 /// Its watcher is forked in the child before `exec`, so the child holds copies of every descriptor of this process for two more
 /// forks and a wait. In the small launcher that is about 1.5 ms; at the node's size (measured on blackview, 120 MB resident, 35
-/// threads) it is about 15 ms per spawn, 31 to 36 ms at p99, against about 6.5 ms for a plain fork. So it stays out of the node.
+/// threads) it is about 15 ms per spawn, 31 to 36 ms at p99, against about 6.5 ms for a plain fork. That is too much for the node's
+/// hot paths (agent starts, terminals), so those never use it; a flow check is a rare spawn (at most 120 an hour a project, ADR-0169),
+/// made on the check's own thread, that runs for seconds or minutes, so the cost is acceptable there. Called after a confinement is put on the
+/// child (on macOS that makes a new command): on Linux the watcher then runs inside the child's Landlock domain, which limits files
+/// and nothing the watcher calls; on macOS it is forked before `sandbox-exec`, so unconfined. It sends `SIGTERM` only: a child
+/// that traps or ignores it survives the end of this process. A flow check interrupted by the node's end is simply not answered.
 pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(target_os = "linux")]
     linux::end_with_parent(cmd);

@@ -224,6 +224,11 @@ fn command(check: &Check, place: &Place, dir: &Path) -> Result<std::process::Com
             cmd.envs(agora_platform::git_config_env(&file));
         }
     }
+    // t-10418: the check and what it started end when this node ends, however it ends (a stop, a kill, a crash): a node that has no
+    // clean-up of its own never leaves a check's shell running on unwatched. After the confinement, on the command that will run: on
+    // macOS the confinement makes a new command (a `sandbox-exec` wrapper), which would drop a watcher set before it. The watcher is
+    // forked before the program runs: on Linux inside the same Landlock domain as the check (the ruleset limits files, and nothing the watcher calls); on macOS before `sandbox-exec`, so unconfined. The confined test is its guard.
+    agora_platform::end_with_parent(&mut cmd);
     agora_platform::no_console_window(&mut cmd);
     agora_platform::keep_only_standard_streams(&mut cmd);
     cmd.stdin(std::process::Stdio::null())
@@ -1397,6 +1402,125 @@ mod tests {
         ));
         assert_eq!(r.checks.running(), 0);
         let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-10418: the node of a running check ends outright (killed, never running its own clean-up): the check's shell and what it
+    /// started end with it. Here the "node" is a copy of this test binary that runs one check; the test kills it outright (SIGKILL;
+    /// `TerminateProcess` on Windows, where the check's job closes with the process).
+    #[test]
+    fn a_check_and_what_it_started_end_when_the_node_is_killed() {
+        killed_node(false);
+    }
+
+    /// The same, for a check the agent's confinement is put on (the watcher is made before it, unconfined): where the confinement
+    /// cannot be put on a check, none runs, so there is nothing to end.
+    #[test]
+    fn a_confined_check_and_what_it_started_end_when_the_node_is_killed() {
+        if cfg!(windows) || !agora_platform::sandbox_supported() {
+            return;
+        }
+        killed_node(true);
+    }
+
+    fn killed_node(confined: bool) {
+        use std::io::BufRead;
+        let mut node = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "flow_checks::tests::starts_a_check_and_waits",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("AGORA_TEST_CONFINED", if confined { "1" } else { "0" })
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(node.stdout.take().unwrap()).lines();
+        let dir = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("dir ").map(PathBuf::from))
+            .expect("the node names the folder its check writes its pids in");
+        // The gate: the check wrote its pids (each file is moved into place whole).
+        let pid = |name: &str| -> u32 {
+            let file = dir.join(name);
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(pid) = std::fs::read_to_string(&file)
+                    .ok()
+                    .and_then(|t| t.trim().trim_start_matches('\u{feff}').parse().ok())
+                {
+                    return pid;
+                }
+                assert!(Instant::now() < end, "the check never wrote {name}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // The check's own process, and (where the check starts one) what it started.
+        let mut pids = vec![pid("sh")];
+        if !cfg!(windows) {
+            pids.push(pid("sleep"));
+        }
+        assert!(pids.iter().all(|p| agora_platform::process_exists(*p)));
+        node.kill().unwrap();
+        let _ = node.wait();
+        let gone = |p: u32| {
+            let end = Instant::now() + Duration::from_secs(15);
+            while agora_platform::process_exists(p) {
+                if Instant::now() > end {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            true
+        };
+        let ended: Vec<bool> = pids.iter().map(|p| gone(*p)).collect();
+        // Never leave the test's own strays behind, whatever the result (only one that is still there: a pid may be given out again).
+        for (p, _) in pids.iter().zip(&ended).filter(|(_, gone)| !**gone) {
+            let _ = if cfg!(windows) {
+                std::process::Command::new("taskkill")
+                    .args(["/F", "/PID", &p.to_string()])
+                    .output()
+            } else {
+                std::process::Command::new("kill")
+                    .args(["-KILL", &p.to_string()])
+                    .output()
+            };
+        }
+        assert!(ended[0], "the check's process outlived the node");
+        assert!(
+            ended.iter().all(|e| *e),
+            "what the check started outlived the node"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The "node" of [`a_check_and_what_it_started_end_when_the_node_is_killed`]: runs one long check that writes its own pid (and, on
+    /// Unix, its child's) and waits (killed from outside, never ends by itself).
+    #[test]
+    #[ignore = "started by a_check_and_what_it_started_end_when_the_node_is_killed"]
+    fn starts_a_check_and_waits() {
+        let d = temp("node-killed");
+        println!("dir {}", d.display());
+        let argv = if cfg!(windows) {
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "$PID | Set-Content -NoNewline sh.tmp; Move-Item sh.tmp sh; Start-Sleep -Seconds 120"]
+                .map(String::from)
+                .to_vec()
+        } else {
+            sh(
+                r#"echo $$ > sh.tmp; mv sh.tmp sh; sleep 120 & echo $! > sleep.tmp; mv sleep.tmp sleep; wait"#,
+            )
+        };
+        let mut c = check(argv);
+        c.timeout = Duration::from_secs(120);
+        let no = AtomicBool::new(false);
+        let sb = agora_platform::Sandbox::new(vec!["/".into()], vec![d.clone()]);
+        let mut place = here(&d);
+        if std::env::var_os("AGORA_TEST_CONFINED").is_some_and(|v| v == "1") {
+            place.sandbox = Some(&sb);
+        }
+        let _ = run(&c, &place, &plain, &no);
     }
 
     /// t-10412: a check whose holder stops holding its task while it runs (the pinned agent restarted into a new run, or its pin was

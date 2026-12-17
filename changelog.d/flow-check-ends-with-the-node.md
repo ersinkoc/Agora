@@ -1,0 +1,1 @@
+- A flow's check no longer keeps running on a machine after the Agora service on it was stopped or killed; it ends with the service, together with everything it started.

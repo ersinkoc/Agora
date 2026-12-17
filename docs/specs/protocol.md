@@ -4405,7 +4405,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
     whose team the hub writes, and keeps the statement beside the team in `hub-teams.json`: the shape the writers hold it to (at the time
     it was signed), a trusted device of the owner, the hash, the expiry by its own clock, a team version not above the kept team and not
     below the kept flow (`flow.stale_version`; another statement at the kept one's version is `protocol.invalid_message` `flow`). A
-    stop naming the kept flow drops it, and a flow replaced or dropped ends its checks running there. A client's `FlowEnable` or
+    stop naming the kept flow drops it, and a flow replaced or dropped ends its checks running there. A check, with everything it started, also ends when the node itself ends, however it ends (a stop, a kill, a crash): Linux and macOS through the platform's parent watch (`end_with_parent`: the check's process group is told `SIGTERM` once the node is gone), Windows through the check's job, which closes with the node. Agents and the terminal holder are not bound so: they outlive the node. A client's `FlowEnable` or
     `FlowStop` naming a machine for a project the hub's shared board writes is refused (`protocol.invalid_message` `field`
     `target_node`), so no node keeps a flow the hub did not take.
   - **`TaskDispatch.flow_give`** (10, `FlowGive`: `flow_sha256` 1, the flow in force; `slot` 2, the give step's role slot;
