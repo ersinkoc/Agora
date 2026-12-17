@@ -510,12 +510,12 @@ const fn rgb(v: u32) -> Rgb {
 }
 
 const DARK: [Rgb; 13] = [
-    rgb(0x09090b),
-    rgb(0x111114),
-    rgb(0x1b1b20),
-    rgb(0x26262c),
-    rgb(0xf4f4f5),
-    rgb(0xa1a1aa),
+    rgb(0x0b0b10),
+    rgb(0x13131b),
+    rgb(0x1a1a24),
+    rgb(0x242432),
+    rgb(0xededf3),
+    rgb(0x9f9fb1),
     rgb(0x8b93ff),
     rgb(0x0b0b14),
     rgb(0x60a5fa),
@@ -525,12 +525,12 @@ const DARK: [Rgb; 13] = [
     rgb(0x8f8f9b),
 ];
 const LIGHT: [Rgb; 13] = [
-    rgb(0xf6f6f8),
+    rgb(0xf6f6f9),
     rgb(0xffffff),
-    rgb(0xefeff3),
-    rgb(0xe1e1e8),
-    rgb(0x17171c),
-    rgb(0x5b5b68),
+    rgb(0xf0f0f5),
+    rgb(0xe1e1ea),
+    rgb(0x16161d),
+    rgb(0x5a5a6c),
     rgb(0x4f46e5),
     rgb(0xffffff),
     rgb(0x175fb5),

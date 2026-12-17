@@ -98,7 +98,7 @@ const DARK: Tokens = {
   'state-idle': '#8b8b96', 'state-unknown': '#8f8f9b', ...SHAPE,
 };
 const LIGHT: Tokens = {
-  'surface-0': '#f6f6f9', 'surface-1': '#ffffff', 'surface-2': '#f0f0f5', border: '#e3e3ec', text: '#16161d', 'text-muted': '#5a5a6c',
+  'surface-0': '#f6f6f9', 'surface-1': '#ffffff', 'surface-2': '#f0f0f5', border: '#e1e1ea', text: '#16161d', 'text-muted': '#5a5a6c',
   accent: '#4f46e5', 'on-accent': '#ffffff', 'state-working': '#175fb5', 'state-needs-you': '#965200', 'state-finished': '#146c36',
   'state-idle': '#5b5b68', 'state-unknown': '#6a6a76', ...SHAPE,
 };
