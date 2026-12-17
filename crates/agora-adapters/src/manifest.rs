@@ -38,7 +38,8 @@ use serde::Deserialize;
 /// 38: [sessions] append_system_prompt, a terminal tool supporting --append-system-prompt.
 /// 39: [update] explicit check result templates (ADR-0181).
 /// 40: [hooks] windows_powershell_min_version, a version-gated fallback for a Claude hooks file (ADR-0118, t-6723).
-pub const ENGINE_VERSION: u32 = 40;
+/// 41: `[resume] fork_args`, the arguments with which a resume continues under a new id the node chose (ADR-0118 Amendment D).
+pub const ENGINE_VERSION: u32 = 41;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -190,7 +191,15 @@ pub struct Resume {
     /// and then carry on. Words are data, so they live here and not in the node's Rust.
     #[serde(default, rename = "continue")]
     pub continue_text: Option<String>,
+    /// ADR-0118 Amendment D: arguments added to `argv` and `continue_argv` (never `fresh_argv`) so the resumed conversation goes on
+    /// under a new id the node chose and wrote down before the launch (`--fork-session --session-id {new_session_id}` for Claude Code).
+    /// `{new_session_id}` appears exactly once. Empty: the tool continues under whatever id it picks, as before. Engine 41.
+    #[serde(default)]
+    pub fork_args: Vec<String>,
 }
+
+/// ADR-0118 Amendment D: the placeholder in `[resume] fork_args` for the id the node chose for the resumed conversation.
+pub const NEW_SESSION_ID: &str = "{new_session_id}";
 
 /// How soon after a resume starts its failure counts as "there was nothing to resume" (`[resume] fresh_argv`).
 pub const FRESH_WINDOW_SECS: u64 = 30;
@@ -1387,12 +1396,31 @@ pub fn valid_option_id(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// ADR-0118 Amendment D: `fork_args` are plain arguments with `{new_session_id}` exactly once: none empty, none with a NUL, no other
+/// placeholder (`{session_id}`, `{continue}`) and no other brace, so the only thing filled in is the id the node chose.
+fn fork_args_ok(args: &[String]) -> bool {
+    let placeholders: usize = args.iter().map(|a| a.matches(NEW_SESSION_ID).count()).sum();
+    placeholders == 1
+        && args.iter().all(|a| {
+            let rest = a.replace(NEW_SESSION_ID, "");
+            !a.is_empty() && !a.contains('\0') && !rest.contains(['{', '}'])
+        })
+}
+
 impl Resume {
     /// ADR-0060 Amendment A: `continue_argv` and `continue` go together; the sentence is one plain line that cannot be read as an option
     /// or as a placeholder; `continue_argv` carries both placeholders, `{continue}` as an argument of its own.
     fn validate(&self) -> Result<(), ManifestError> {
         if !spawnable_argv(&self.argv) || !self.argv.iter().any(|a| a.contains("{session_id}")) {
             return Err(invalid("resume.argv"));
+        }
+        // ADR-0118 Amendment D: the new id is filled in only in `fork_args`; anywhere else it would reach the tool as written.
+        let elsewhere = |argv: &[String]| argv.iter().any(|a| a.contains(NEW_SESSION_ID));
+        if elsewhere(&self.argv) || elsewhere(&self.continue_argv) || elsewhere(&self.fresh_argv) {
+            return Err(invalid("resume.fork_args"));
+        }
+        if !self.fork_args.is_empty() && !fork_args_ok(&self.fork_args) {
+            return Err(invalid("resume.fork_args"));
         }
         if !self.fresh_argv.is_empty()
             && (self
@@ -1869,6 +1897,9 @@ impl Manifest {
         }
         if let Some(r) = &self.resume {
             r.validate()?;
+            if !r.fork_args.is_empty() && self.min_engine < 41 {
+                return Err(invalid("resume.fork_args"));
+            }
         }
         if let Some(a) = &self.accounts {
             let mut seen = HashSet::new();
@@ -4965,6 +4996,75 @@ mod continue_tests {
                 "{bad}"
             );
         }
+    }
+
+    /// ADR-0118 Amendment D: `fork_args` carries `{new_session_id}` exactly once and nothing else to fill in, needs engine 41, and the
+    /// placeholder is refused in the other resume commands; a manifest without it is resumed as before.
+    #[test]
+    fn fork_arguments_are_read_and_checked() {
+        let at = |engine: u32, rest: &str| {
+            with(rest).replace("min_engine = 2", &format!("min_engine = {engine}"))
+        };
+        let ok = format!(
+            "{ARGV}fork_args = [\"--fork-session\", \"--session-id\", \"{{new_session_id}}\"]\n"
+        );
+        let r = Manifest::parse(&at(41, &ok)).unwrap().resume.unwrap();
+        assert_eq!(
+            r.fork_args,
+            ["--fork-session", "--session-id", NEW_SESSION_ID]
+        );
+        assert!(Manifest::parse(&with(ARGV))
+            .unwrap()
+            .resume
+            .unwrap()
+            .fork_args
+            .is_empty());
+        // An older engine level does not know the key.
+        assert!(Manifest::parse(&at(40, &ok)).is_err());
+        let refused = |rest: &str| match Manifest::parse(&at(41, rest)) {
+            Err(ManifestError::Invalid { field }) => field == "resume.fork_args",
+            _ => false,
+        };
+        for bad in [
+            "fork_args = [\"--fork-session\"]",
+            "fork_args = [\"--session-id\", \"{new_session_id}\", \"{new_session_id}\"]",
+            "fork_args = [\"--session-id={new_session_id}{new_session_id}\"]",
+            "fork_args = [\"--session-id\", \"{new_session_id}\", \"{session_id}\"]",
+            "fork_args = [\"--session-id\", \"{new_session_id}\", \"{continue}\"]",
+            "fork_args = [\"--session-id\", \"{new_session_id}\", \"{other}\"]",
+            "fork_args = [\"\", \"{new_session_id}\"]",
+            "fork_args = [\"--x\\u0000\", \"{new_session_id}\"]",
+        ] {
+            assert!(refused(&format!("{ARGV}{bad}\n")), "{bad}");
+        }
+        // The placeholder anywhere but `fork_args` would reach the tool as written.
+        assert!(refused(
+            "argv = [\"k\", \"--resume\", \"{session_id}\", \"{new_session_id}\"]\n"
+        ));
+        assert!(refused(&format!(
+            "{ARGV}fresh_argv = [\"k\", \"--session-id\", \"{{session_id}}\", \"{{new_session_id}}\"]\n"
+        )));
+        assert!(refused(&format!(
+            "{ARGV}continue_argv = [\"k\", \"{{session_id}}\", \"{{new_session_id}}\", \"{{continue}}\"]\ncontinue = \"carry on\"\n"
+        )));
+        // Nor in the "carry on" sentence, which is data and holds no placeholder at all.
+        assert!(matches!(
+            Manifest::parse(&at(
+                41,
+                &format!(
+                    "{ARGV}continue_argv = [\"k\", \"{{session_id}}\", \"{{continue}}\"]\ncontinue = \"go {{new_session_id}}\"\n"
+                )
+            )),
+            Err(ManifestError::Invalid { field }) if field == "resume.continue"
+        ));
+        // `--session-id={new_session_id}`: one argument with the id inside it is fine.
+        assert!(Manifest::parse(&at(
+            41,
+            &format!(
+                "{ARGV}fork_args = [\"--fork-session\", \"--session-id={{new_session_id}}\"]\n"
+            )
+        ))
+        .is_ok());
     }
 
     /// ADR-0060 Amendment A: the two fields go together and the sentence is data that cannot act as an option, a placeholder or a second

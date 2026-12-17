@@ -762,6 +762,12 @@ For stores with `[sessions] id_filename = true` (engine 37, glob ending in `/*/*
 the node looks for `<session id>.jsonl` in the account's project directories. Only a complete lookup proving absence returns
 `agent.session_missing`. On an incomplete lookup the native resume command decides. The owner can still choose a new conversation.
 
+`[resume] fork_args` (optional, `min_engine = 41`, ADR-0118 Amendment D) are the arguments with which a native resume goes on under a
+new id the node chose (Claude Code: `["--fork-session", "--session-id", "{new_session_id}"]`, checked on 2.1.351); `fresh_argv` never
+gets them. `{new_session_id}` appears in them exactly once and nowhere else in `[resume]`; no argument is empty or holds a NUL, another
+placeholder or another brace. Otherwise the manifest is invalid. A kind without it continues under whatever id the tool picks, as
+before.
+
 The node holds a session id only when it learned one:
 
 - **`id_args`** (Claude Code, `--session-id <uuid>`, checked on 2.1.319): the node chooses a random v4 UUID at the agent's first launch,
