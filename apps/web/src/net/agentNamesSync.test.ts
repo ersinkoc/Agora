@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CommandError } from './live';
 import type { Entry, Names } from './agentNames';
 import type { SyncAsk } from '../themes/sync';
-import { FORMAT_KEY, MAX_BYTES, TAG_KEY, type NamesStore, createAgentNamesSync, isOlderForNames, mergeNames, readNames, valueOf } from './agentNamesSync';
+import { FORMAT_KEY, TAG_KEY, type NamesStore, createAgentNamesSync, isOlderForNames, mergeNames, readNames, valueOf } from './agentNamesSync';
 
 function memory(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init));
@@ -14,6 +14,7 @@ const names = (o: Record<string, [string, number]>): Map<string, Entry> => new M
 const plain = (n: Names) => Object.fromEntries([...n].map(([id, e]) => [id, [e.name, e.at]]));
 
 // A hub keeping one person's `agent_names` value with its version and tag, as `user_settings.rs` does.
+const HUB_MAX_BYTES = 256 * 1024; // ADR-0140, independent of the client limit.
 let people = 0;
 function fakeHub(init?: Record<string, unknown>, tag = (++people).toString(16).padStart(32, '0')) {
   const h: { value: Uint8Array; version: number; calls: string[]; keys: string[] } = { value: init ? new TextEncoder().encode(JSON.stringify(init)) : new Uint8Array(), version: init ? 1 : 0, calls: [] as string[], keys: [] as string[] };
@@ -22,7 +23,7 @@ function fakeHub(init?: Record<string, unknown>, tag = (++people).toString(16).p
     h.calls.push('set');
     const s = body.userSettingsSet;
     h.keys.push(s.key);
-    if (s.value.length > MAX_BYTES) throw new CommandError('settings.too_large', { max: String(MAX_BYTES) });
+    if (s.value.length > HUB_MAX_BYTES) throw new CommandError('settings.too_large', { max: String(HUB_MAX_BYTES) });
     if (s.baseVersion !== h.version) throw new CommandError('settings.stale', { version: String(h.version) });
     h.value = s.value;
     h.version += 1;
@@ -293,5 +294,98 @@ describe('changes while a request is in flight', () => {
     await d.sync.refresh();
     expect(d.sync.status()).toBe('synced');
     expect(hub.json().names).toEqual({ 'n/a': { name: 'Mine', at: 1 } });
+  });
+});
+
+describe('settings size and recovery', () => {
+  it('keeps an edit one UTF-8 byte over the limit local, then writes exactly 256 KiB', async () => {
+    // An unknown field from a newer writer fills the value without requiring an invalid, oversized name.
+    const initial = { [FORMAT_KEY]: 1, names: { 'n/a': { name: 'A', at: 1 } }, future: '' };
+    const size = new TextEncoder().encode(JSON.stringify(initial)).length;
+    initial.future = 'x'.repeat(HUB_MAX_BYTES - size - 1);
+    const hub = fakeHub(initial);
+    const d = device();
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(hub.h.value.length).toBe(HUB_MAX_BYTES - 1);
+
+    // All three names have one UTF-16 code unit. Their UTF-8 lengths are 1, 3 and 2 bytes.
+    d.rename('n/a', '€', 2);
+    await d.flush();
+    expect(d.sync.status()).toBe('too-large');
+    expect(hub.h.calls).toEqual(['get']);
+    expect(plain(d.names())).toEqual({ 'n/a': ['€', 2] });
+
+    d.rename('n/a', 'é', 3);
+    await d.flush();
+    expect(d.sync.status()).toBe('synced');
+    expect(hub.h.calls).toEqual(['get', 'set']);
+    expect(hub.h.value.length).toBe(HUB_MAX_BYTES);
+    expect(hub.json()).toEqual({ ...initial, names: { 'n/a': { name: 'é', at: 3 } } });
+  });
+
+  it('retries the same edit at the original version after the hub refuses its size', async () => {
+    const hub = fakeHub(valueOf(names({ 'n/a': ['Old', 1] })));
+    const d = device({ held: names({ 'n/a': ['Mine', 2] }) });
+    const versions: unknown[] = [];
+    d.sync.attach(async (body) => {
+      if ('userSettingsSet' in body) {
+        versions.push(body.userSettingsSet.baseVersion);
+        if (versions.length === 1) throw new CommandError('settings.too_large', {});
+      }
+      return hub.ask(body);
+    });
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('too-large');
+    expect(versions).toEqual([1]);
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Old', at: 1 } });
+    expect(plain(d.names())).toEqual({ 'n/a': ['Mine', 2] });
+
+    d.rename('n/a', 'Mine', 2);
+    await d.flush();
+    expect(versions).toEqual([1, 1]);
+    expect(d.sync.status()).toBe('synced');
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Mine', at: 2 } });
+  });
+
+  it('reads again before writing a local edit after the initial read failed', async () => {
+    const hub = fakeHub(valueOf(names({ 'n/b': ['Remote', 1] })));
+    const d = device();
+    let first = true;
+    d.sync.attach(async (body) => {
+      if (first) { first = false; throw new Error('offline'); }
+      return hub.ask(body);
+    });
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('error');
+    expect(d.kv.getItem(TAG_KEY)).toBeNull();
+
+    d.rename('n/a', 'Mine', 2);
+    await d.flush();
+    expect(hub.h.calls).toEqual(['get', 'set']);
+    expect(d.sync.status()).toBe('synced');
+    expect(plain(d.names())).toEqual({ 'n/a': ['Mine', 2], 'n/b': ['Remote', 1] });
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Mine', at: 2 }, 'n/b': { name: 'Remote', at: 1 } });
+  });
+
+  it('stops trying a key refused on write and keeps later edits local', async () => {
+    const hub = fakeHub(valueOf(new Map()));
+    const d = device({ held: names({ 'n/a': ['First', 1] }) });
+    let writes = 0;
+    d.sync.attach(async (body) => {
+      if ('userSettingsSet' in body) {
+        writes++;
+        throw new CommandError('protocol.invalid_message', { field: 'key' });
+      }
+      return hub.ask(body);
+    });
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('older');
+    d.rename('n/a', 'Second', 2);
+    await d.flush();
+    await d.sync.refresh();
+    expect(writes).toBe(1);
+    expect(hub.h.calls).toEqual(['get']);
+    expect(plain(d.names())).toEqual({ 'n/a': ['Second', 2] });
   });
 });
