@@ -1,0 +1,1 @@
+- `agora doctor` now says an agent keeper is older than the installed Agora and how to replace it, instead of telling you to act "before updating".

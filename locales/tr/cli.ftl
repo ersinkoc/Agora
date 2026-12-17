@@ -1216,7 +1216,7 @@ doctor-holder-old = Bu makinedeki sohbet ajanları node yeniden başlayınca ça
     [one] şu an 1 ajan
    *[other] şu an { $detail } ajan
 }) ve ardından yenisi başlar.
-doctor-holder-link-legacy = Ajan koruyucusu ({ $pid } numaralı süreç) bağlantı protokolünün { $detail }. Sürümünü kullanıyor. Güncellemeden önce, ajanları durdurabileceğiniz bir zamanda "agora down --agents" komutunu çalıştırın. Güncellemeden sonra yerel hizmeti yeniden başlatmak için "agora" komutunu çalıştırın.
+doctor-holder-link-legacy = Ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder. Onlara güncel bir koruyucu vermek için, durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
 doctor-agent-list = Agora ile gelen imzalı kurulabilir ajan listesi { $detail ->
     [one] 1 gün daha
    *[other] { $detail } gün daha

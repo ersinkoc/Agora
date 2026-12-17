@@ -2341,6 +2341,22 @@ mod unreachable_tests {
         }
     }
 
+    /// The doctor's audit (2026-12-17, blackview): a keeper older than the installed Agora is found after the update, so its line
+    /// says what to do now, not "before updating".
+    #[test]
+    fn doctor_keeper_line_says_what_to_do_now() {
+        let args = [("pid", "42".into()), ("detail", "3".into())];
+        for c in [Catalog::english(), Catalog::turkish()] {
+            let keeper = c
+                .render("doctor-holder-link-legacy", &args)
+                .unwrap_or_default();
+            assert!(keeper.contains("agora down --agents"), "{keeper}");
+            for stale in ["Before updating", "Güncellemeden önce"] {
+                assert!(!keeper.contains(stale), "{keeper}");
+            }
+        }
+    }
+
     /// Codex re-review of F1031: a node that ends because its link folder cannot be read yet (a volume still being mounted) must not
     /// end so soon that its supervisor takes it for a refusal and stops trying.
     #[test]
