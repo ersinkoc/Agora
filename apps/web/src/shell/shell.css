@@ -99,6 +99,10 @@
 /* A resting pointer in Settings should not look like a second selected place. */
 .shell[data-shell-place='settings'] .shell-place:not([aria-current]):hover { background: transparent; }
 .shell-place[aria-current] { color: var(--accent); background: var(--tint-accent); font-weight: 600; }
+/* The current name in its heavier weight is tracked tighter, so it is never wider than the same word at rest: whatever fits the bar
+   resting fits it current ("Değişiklikler" and "Ekip sohbeti" are 67-68 px regular, 69.5 px semibold at -0.01em, in a 68 px label;
+   white/agent-141's Windows check of 0.3.84). Semibold adds at most ~0.2 px a letter at 12 px; -0.03em takes 0.24 px. */
+.shell-place[aria-current] em { letter-spacing: -0.03em; }
 /* The selected tint can disappear in forced colors, especially in the icons-only bar. */
 @media (prefers-contrast: more) { .shell { --shell-frame-line: var(--border); } }
 @media (forced-colors: active), (prefers-contrast: more) {
