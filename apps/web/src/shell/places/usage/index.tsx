@@ -22,14 +22,18 @@ import './usage.css';
 function usePlans(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>) {
   const { obs, machines: names, now } = useQuota();
   const words = useQuotaGroupWords();
-  const plans = useMemo(() => plansOf(quotaView(obs, state.fleet, names, now), words, state.fleet, state.machines), [obs, names, now, words, state.fleet, state.machines]);
-  return { plans, now };
+  const view = useMemo(() => quotaView(obs, state.fleet, names, now), [obs, names, now, state.fleet]);
+  // `plans` stays per machine (the project's chips); `cards` folds the machines of one account (ADR-0156 Amendment A) for everything the
+  // person only reads: the cards, the warning count, the status bar and More's plan fact, so one login is one line there too.
+  const plans = useMemo(() => plansOf(view, words, state.fleet, state.machines), [view, words, state.fleet, state.machines]);
+  const cards = useAccountPlans(view, words, state.fleet, state.machines, now);
+  return { plans, cards, view, now };
 }
 
 /** The icon bar's warning mark and the status bar's "N plans near their limit": the same plans and line as the meters. */
 export function useUsageWarnings(state: PlaceProps['state']): number {
-  const { plans } = usePlans(state);
-  return warningPlans(plans).length;
+  const { cards } = usePlans(state);
+  return warningPlans(cards).length;
 }
 
 /** The status bar's plan fact (t-3845, settings-regroup audit section 4): the plan nearest its limit, named, with its percentage and
@@ -50,14 +54,14 @@ export function fullestPlan(plans: readonly Plan[]): Plan | undefined {
 
 /** That plan as More's fact: named as the status bar names it, with its percentage. */
 export function usePlanFact(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>): string | undefined {
-  const { plans } = usePlans(state);
-  const plan = fullestPlan(plans);
+  const { cards } = usePlans(state);
+  const plan = fullestPlan(cards);
   return plan ? t('shell-status-plan-bare', { name: visible(planName(plan)), percent: plan.tightest ?? 0 }) : undefined;
 }
 
 function UsageStatus({ state, nav }: PlaceProps) {
-  const { plans, now } = usePlans(state);
-  const fact = statusPlan(plans);
+  const { cards, now } = usePlans(state);
+  const fact = statusPlan(cards);
   if (!fact) return null;
   const { plan, bar, more } = fact;
   const name = visible(planName(plan));
@@ -74,13 +78,7 @@ function UsageStatus({ state, nav }: PlaceProps) {
 }
 
 function useUsage({ state }: Pick<PlaceProps, 'state'>) {
-  const { plans, now } = usePlans(state);
-  const { obs, machines: names } = useQuota();
-  const words = useQuotaGroupWords();
-  // ADR-0156 Amendment A: the cards show machines of one account as one; `plans` stays per machine for everything that is not a card
-  // (the project's chips, the warnings and the status bar), so the fold never reaches routes, advice or notices.
-  const view = useMemo(() => quotaView(obs, state.fleet, names, now), [obs, names, now, state.fleet]);
-  const cards = useAccountPlans(view, words, state.fleet, state.machines, now);
+  const { plans, cards, now } = usePlans(state);
   const v = useMemo(() => usageView(state.fleet, state.now), [state.fleet, state.now]);
   const projects = useMemo(() => projectsOf(v), [v]);
   return { plans, cards, projects, v, now };
