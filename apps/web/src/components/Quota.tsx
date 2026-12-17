@@ -72,7 +72,7 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
   const observed = t('quota-observed', { when: ago(now - b.ageMs, now) });
   if (b.state === 'reset') {
     return <li className="grid gap-0.5 py-1.5" data-state="reset">
-      <div className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1">{label}</span><span className="kit-tag flex-none">{t('quota-reset')}</span></div>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"><span className="min-w-0 flex-[1_1_auto]">{label}</span><span className="kit-tag flex-none">{t('quota-reset')}</span></div>
       <p className="m-0 text-xs text-muted">{reset ? t('quota-reset-note', { when: reset }) : t('quota-reset-unknown')} · {observed}</p>
     </li>;
   }
@@ -82,8 +82,11 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
   const value = t(!stale && percent === 100 ? 'quota-used-up-percent' : 'quota-percent', { percent });
   const text = stale ? `${value}, ${t('quota-stale')}` : value;
   return <li className="grid gap-1 py-1.5" data-state={b.state} data-level={b.level}>
-    <div className="flex min-w-0 items-baseline gap-2">
-      <span className="min-w-0 flex-1">{label}</span>
+    {/* t-10295: when the window's name and its limit do not fit on one line (a narrow card, a large zoom), the limit wraps under the
+        name rather than over it: the name's basis is its own width (auto, not flex-1's 0), so the row wraps before the name would
+        shrink under the limit. */}
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="min-w-0 flex-[1_1_auto]">{label}</span>
       {stale && <span className="kit-tag flex-none">{t('quota-stale')}</span>}
       {!stale && b.level !== 'normal' && <span className={`flex-none rounded-xs border px-1.5 text-xs whitespace-nowrap text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold' : 'border-needs-you/60'}`}>{percent === 100 ? value : t('quota-chip', { percent })}</span>}
       {(stale || b.level === 'normal') && <span className="flex-none text-xs whitespace-nowrap text-muted">{value}</span>}
