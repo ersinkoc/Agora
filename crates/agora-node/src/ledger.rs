@@ -2234,6 +2234,9 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                 } else {
                     String::new()
                 };
+                // The doctor audit (2026-12-17): a mismatch says the saved conversation is unchanged; once the held id changed (a
+                // verified switch, ADR-0118 Amendment B) that is no longer so, and the doctor stops naming the agent.
+                e.session_mismatch = false;
                 e.updated_at_ms = now;
                 st.dirty = true;
                 true
@@ -3816,6 +3819,33 @@ mod tests {
         a.run_id = vec![8; 16];
         l.observe(&Body::AgentStarted(a), 3);
         assert!(!l.get(id).unwrap().session_mismatch);
+    }
+
+    /// The doctor audit (2026-12-17, agent-32 on gmktec-ubuntu): a verified switch changes the held id in the same run, and the
+    /// mismatch noted before it ("the saved conversation is unchanged") no longer holds. The same id said again keeps it.
+    #[test]
+    fn a_change_of_the_held_conversation_clears_the_mismatch() {
+        let l = Ledger::in_memory();
+        let id = "agent-1";
+        let Body::AgentStarted(mut a) = started(id, "/wt/a", "") else {
+            unreachable!()
+        };
+        a.run_id = vec![7; 16];
+        l.observe(&Body::AgentStarted(a), 1);
+        let report = |session: &str| {
+            Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.into(),
+                session_id: session.into(),
+            })
+        };
+        l.observe(&report("original"), 2);
+        assert!(l.note_session_mismatch(id, [7; 16]));
+        l.observe(&report("original"), 3);
+        assert!(l.get(id).unwrap().session_mismatch, "the same id");
+        l.observe(&report("switched"), 4);
+        let e = Entry::from_json(&l.get(id).unwrap().to_json()).unwrap();
+        assert_eq!(e.session_id, "switched");
+        assert!(!e.session_mismatch);
     }
 
     #[test]

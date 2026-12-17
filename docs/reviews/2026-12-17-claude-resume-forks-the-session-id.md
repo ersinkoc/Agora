@@ -59,8 +59,8 @@ The machine restarted on 2026-12-16. At 12:17 local time (UTC+2) the node brough
 
 agent-32's ledger holds the conversation it really continues, and still has `session_mismatch: true`. The flag is cleared only by
 a new run (`ledger.rs`, `AgentStarted`), never when the held id changes. So the doctor keeps saying "The saved conversation is
-unchanged" after a verified switch changed it. The fix clears the flag when an `AgentSessionReported` changes the held id, with a
-red test. It waits for `ledger.rs` to be free (t-9888 holds it) and touches no adoption rule.
+unchanged" after a verified switch changed it. The fix clears the flag when an `AgentSessionReported` changes the held id
+(`a_change_of_the_held_conversation_clears_the_mismatch`). It touches no adoption rule.
 
 ## Not checked
 

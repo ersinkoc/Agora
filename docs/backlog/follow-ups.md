@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A node-launched `claude --resume` continues under a new id, and the node keeps the old one** (doctor audit, 2026-12-17,
+  ADR-0118 Amendment D, **Proposed**). Seen on gmktec-ubuntu with Claude Code 2.1.348 for agent-42 and agent-32
+  ([capture](../reviews/2026-12-17-claude-resume-forks-the-session-id.md)): the next restart resumes the conversation as of the
+  previous one. Until the maintainer decides, `/resume` to the newest conversation in the agent's terminal fixes one agent. Before
+  building option 1, capture `--resume <held> --fork-session --session-id <new>` on a scratch agent (the person's OK).
 - **Linux root updater: stale progress and interrupted submissions** (t-8317, ADR-0151 Amendment B, 2026-12-16).
   A stopped updater can leave its last phase in the protected status record. Have doctor distinguish an expired applying phase
   from an active one, with a timed fixture on both sides of the systemd timeout. A publisher interrupted before cleanup can leave
