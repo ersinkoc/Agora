@@ -503,10 +503,20 @@ Option 1 is built in steps (plan and changes in
 - **Step 2 (024137ef6).** The node side. A native resume of a kind with `fork_args` runs under a new id the node chose. The session
   ledger keeps the pair (`fork_session`, `fork_of`). A session never spoken to is resumed from the id it was forked from, and a
   forked session is never started from nothing.
-- **Step 3.** The fake agent writes its conversation only at a turn, and node-restart tests cover the fork, the fallback and the
-  chain.
-- **Step 4.** The claude-code manifest's `fork_args` line, with `min_engine = 41`. It comes in 0.3.84, after 0.3.83 is installed on
-  every machine: an engine-40 node would otherwise drop the claude-code manifest it gets from the registry.
+- **Step 3 (0d8af25f0).** The fake agent writes its conversation only at a turn, and node-restart tests cover the fork, the fallback
+  and the chain.
+- **Step 4.** The claude-code manifest's `fork_args` line, with `min_engine = 41` (manifest version 2026.12.17.1). It ships in 0.3.84,
+  after 0.3.83 was installed on every machine: an engine-40 node would otherwise drop the claude-code manifest it gets from the
+  registry.
+  It was checked live first (the maintainer's OK, 2026-12-17). The setup: Claude Code 2.1.351 through a scratch node of 0.3.83 with
+  this manifest, a scratch folder, two short turns on the default model, and everything removed afterwards. What was seen:
+  - The first launch ran `--session-id A`.
+  - A node restart resumed with `--resume A --fork-session --session-id B`. The ledger then held B with `fork_of` A, and there was
+    no mismatch.
+  - A second restart with no turn under B resumed A again, under a new id C.
+  - A turn under C answered from the first turn's context, and C's transcript held A's records under id C.
+  - The next restart resumed C under D, with `fork_of` C.
+  - The node log had no refused report.
 
 The new id is recorded after the launch, not before. The node's tick writes the pair about 100 ms after the spawn. A node that ends
 in that window has started the forked run without recording it. The holder keeps that run, and the next node takes it up with the

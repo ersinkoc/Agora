@@ -2,8 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.14.2"
-min_engine = 38
+version = "2026.12.17.1"
+# Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
+min_engine = 41
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -82,6 +83,10 @@ argv = ["claude", "--resume", "{session_id}"]
 continue_argv = ["claude", "--resume", "{session_id}", "{continue}"]
 # ADR-0179: only a new node-chosen id that crashes before any input qualifies. Never replace a saved conversation.
 fresh_argv = ["claude", "--session-id", "{session_id}"]
+# ADR-0118 Amendment D (option 1): a resume goes on under a new id the node chose, forked from the held one, so the id the node holds is
+# the one Claude Code continues under (checked on Claude Code 2.1.351: `claude --resume A --fork-session --session-id B` reports B and
+# writes B's transcript, with A's entries, at its first turn; A stays as it was).
+fork_args = ["--fork-session", "--session-id", "{new_session_id}"]
 continue = "This session was cut off by a restart of the machine or of Agora. Before anything else, check the state of what you were doing (the files, the running tasks, git status), then carry on where you stopped."
 
 # ADR-0154: the start window offers the earlier sessions in the chosen folder. Each `<session>.jsonl` under `projects/` holds records with

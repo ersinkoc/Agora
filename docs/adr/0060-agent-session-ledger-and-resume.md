@@ -108,3 +108,11 @@ a policy line, the node's automatic-resume path, tests with `agora-fake-agent` (
 and `off` → none; at most once), and a threat-model row: *a message no person sent carries on a step that was half done* (a
 migration, a push). The row's mitigations are only working agents, the text asks to check the state first, approvals still apply,
 an off switch per node, and once per interruption. No schema change.
+
+## Note (2026-12-17): a resume goes on under the id the node chose (ADR-0118 Amendment D)
+
+From manifest engine 41, a kind's `[resume] fork_args` make a native resume continue under a new id the node chose, forked from the
+held one. Claude Code needs it: a plain `claude --resume <id>` goes on under an id of its own, which the node never learned, so the
+next restart resumed the conversation as it was one restart earlier. The session ledger keeps the new id and the one it was forked
+from (`fork_session`, `fork_of`). A resume of an id whose program wrote no conversation under it yet continues the id it was forked
+from instead, never an empty one. See [ADR-0118 Amendment D](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md).
