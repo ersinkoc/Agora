@@ -255,3 +255,51 @@ Lucide's; `restore`, `flow` and `stopCircle` use Tabler's `arrows-minimize`, `sc
 about 3.0 kB gzip (12.5 kB raw); the window's own chunk grew by 0.8 kB gzip (the loader, `iconSets.ts`, and the hook in `Icon`), so the window
 passes at 95.1 % of its budget and the whole dist grew 3.2 kB. The Docker visual run shows `lines` unchanged. A contact sheet of every name in both
 sets was read before the final map. The terminal client's list takes the word (`crates/agora-tui/src/theme/mod.rs`).
+
+## Amendment: frame colours are kept the same on a person's devices (Accepted 2026-12-17, t-6652)
+
+Status: Accepted 2026-12-17 (the maintainer, 2026-12-17, relayed by the leader, in the message "tamam, hepsi önerdiğin gibi:":
+"6. Şema: t-6652, t-6768, t-6758 evet."). Builds on the 2026-12-01 line above ("a third UserSettings key, later") and the 2026-12-11 decision "yes, when a
+person asks" (decisions.md, third round, item 14). The maintainer gave the schema OK on 2026-12-17; as it turns out, nothing in
+`schema/` changes (point 1).
+
+1. **A third key, `frame_colours`.** The hub's closed key set (`KEYS` in `crates/agora-hub/src/user_settings.rs`) gains one word. The
+   `key` of `UserSettingsGet` and `UserSettingsSet` is already a plain string, so **no message changes shape and no proto number is
+   used**: only hub code (the constant and its tests) grows, plus the key's name in the comment of `schema/agora/v1/settings.proto`
+   and in `docs/specs/protocol.md`, if they list the keys (as ADR-0140 did). Everything decision 6 says of a value holds: per person,
+   opaque to the hub, at most 256 KiB, versioned (`settings.stale`), tagged, under the 60-writes-a-minute budget shared by all keys.
+2. **The value** is the window's own, JSON, format 1, written in one order (sorted by id) so a value read and written back unchanged
+   is not written:
+   `{ "agora-frame-colours": 1, "machines": { "<machine id>": { "colour": "teal", "at": <ms> } }, "projects": { "<project id>": { "colour": "violet", "at": <ms> } } }`.
+   A colour is one of the four frame colours (`teal`, `violet`, `sky`, `mint`), checked again by every window that reads it. An
+   **empty `colour` is a removal mark**: the person went back to the default colour at `at`, so that reaches the other devices instead
+   of the old colour coming back. (One entry with a time per id replaces the separate `removed` list the themes use, as for agent
+   names in ADR-0140; the two stay in step by construction.) At most 500 entries across both maps, marks included; the oldest go
+   first. An id is at most 200 bytes; an entry that is not readable is kept as it was and not applied.
+3. **Merging** is by id inside each map: the entry with the later `at` wins, the hub's on a tie (so two devices never write their own
+   over each other's). A time is believed only up to the hub's now (from `Welcome`) plus 5 minutes, as for themes. A value of a newer
+   format is neither read nor written over; unknown top-level fields are written back as they were. A value with another person's tag
+   replaces what the browser holds and nothing of the browser's is merged into it (decision 6's tag rule).
+4. **The local stores stay the fallback.** `agora.machineColours.v1` and `agora.projectColours.v1` keep their shape and remain what the
+   window draws from; the synced value is merged into them when read, and a choice made here is written to them first and to the hub
+   1.5 seconds after the last change. The local stores gain a time per choice kept beside them (`agora.frameColours.at.v1`), so a
+   choice made before this version counts as made at time 1 and a new device takes an existing one's colours.
+5. **The switch is the themes one.** "Keep my themes the same on my devices" (`agora.themes.sync.v1`) also governs this key: on, a
+   colour chosen for a machine or a project shows on the other devices when they come back into view; off, nothing is read or written
+   and nothing changes from today. No new setting and no new word in Settings; the screen's text says "themes", so the **words** of
+   that switch are the one open question: either they stay as they are (a colour is part of how the window looks) or they widen to
+   "Keep my look the same on my devices". The first costs nothing; the second changes en/tr strings and screenshots. Decided: stay
+   for now; the mismatch is a follow-up (`docs/backlog/follow-ups.md`), and the hint under the switch may name colours (step 4, if
+   cheap in en and tr).
+6. **A value the window cannot read** (a colour that is not one of the four, an id that is too long, a newer format) is not applied:
+   the local choice stays on screen, the entry is written back as it was, and the same "Your packs and devices"-style note in Settings
+   says why. Safe mode and a hub that does not know the key (`protocol.invalid_message`, `field: key`) keep colours per device, as
+   today, and say nothing.
+7. **Scope.** Only the person's own windows read the value. The terminal client keeps its default colours: showing a chosen colour
+   there would need `agora tui` to read `UserSettingsGet`, which is not part of this decision.
+
+**Build steps** (each under 1 hour, reviewed before it is pushed): (1) this amendment; (2) hub: the key in `KEYS`, tests for a write
+under it, over the cap refused, an unknown key still refused, a stale write, and another person's value not readable; a fixture
+adding a write under the key; (3) window: `apps/web/src/net/frameColoursSync.ts` beside `agentNamesSync.ts`, with Vitests for the
+merge, a removal mark, an unreadable value, the tag rule and sync off; (4) `docs/ux/themes.md` (the sync section), this ADR's build
+line, a changelog fragment, check-docs, and a visual run only if a screen changes (none is planned).

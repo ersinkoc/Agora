@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The switch "Keep my themes the same on my devices" will also keep frame colours** (t-6652, ADR-0113 amendment of 2026-12-17). Its
+  words say "themes", so a person who turns it off may not expect machine and project colours to stop syncing too. The wording stays
+  for now; step 4 of t-6652 names colours in the hint under the switch if that is cheap in en and tr (formal Turkish), else this
+  item stays. Removed in the commit that does it.
 - **A node-launched `claude --resume` continues under a new id, and the node keeps the old one** (doctor audit, 2026-12-17,
   ADR-0118 Amendment D, **Accepted** 2026-12-17, option 1). Seen on gmktec-ubuntu with Claude Code 2.1.348 for agent-42 and agent-32
   ([capture](../reviews/2026-12-17-claude-resume-forks-the-session-id.md)): the next restart resumes the conversation as of the
