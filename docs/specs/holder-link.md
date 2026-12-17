@@ -710,7 +710,8 @@ are kept for `Keep`, and what it writes on stderr goes to the holder's own stder
 
 ### How the node uses it (Linux, step 4)
 The node sends `StartStep` only for a confined agent (a terminal agent here; an adapter from step 6, below), only when the owner's
-policy says `sandbox.hold = on` (exactly `on`; anything else, and no line, is off), and only to a holder of link version 7. Everything
+policy holds confined agents (`sandbox.hold`: on with no line, the default since the default-on commit; `off`, or any value but
+`on` or `off`, turns it off), and only to a holder of link version 7. Everything
 else starts as before: an older holder, an id the link cannot carry, a Shell, and every other system. The start is the node's own confined start with the
 step's spawn handed to the holder (`agora_platform::spawn_confined_through_holder`):
 1. **The plan as for its own start.** The node builds its plan: the ruleset, the held folder, the namespace plan, the terminal pair
@@ -800,7 +801,7 @@ things (`daemon/workers.rs`, `take_up_confinement`):
    - A process that is not the recorded one takes no file: it stays where it is.
 
 ### Adapters (Linux, step 6)
-The one switch, `sandbox.hold = on`, covers adapters too: a confined adapter asks the holder to run its start step in pipes mode
+The one switch, `sandbox.hold`, covers adapters too: a confined adapter asks the holder to run its start step in pipes mode
 ([design note](../reviews/2026-12-16-t6584-step-6-adapters-through-the-holder.md); `supervisor/launch.rs`,
 `launch_held_confined_adapter`). An unconfined adapter is held as before (`StartPipe`, ADR-0093).
 1. **One start.** `Adapter::spawn` and `Adapter::spawn_through_holder` build the adapter's start in one place (its environment, its
@@ -828,7 +829,8 @@ The one switch, `sandbox.hold = on`, covers adapters too: a confined adapter ask
    and that write (its start had not answered) is ended by the next node; a failed write is logged and the tick writes it again.
    Node-run adapters are not in the spawn record (t-6472's fallback is for terminal agents only).
 
-`sandbox.hold` stays off by default until the plan's real-run proofs are in; turning it on is a commit of its own.
+`sandbox.hold` is on by default since its own commit, after the plan's real-run proofs and the maintainer's decision;
+`sandbox.hold = off` in the node's policy turns it off (read at the node's start, as every line).
 
 ### Tested (step 6)
 - **The platform** (`start_step_piped_held.rs`, the real start step):

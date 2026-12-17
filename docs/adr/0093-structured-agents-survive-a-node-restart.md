@@ -32,7 +32,7 @@ because their kind was not in the node's `resume.kinds`.
    enter the same sandbox, otherwise it is resumed. Stated per agent in the window.
    *Amended by [ADR-0160 Amendment A](0160-a-confined-agent-starts-without-forking-the-node.md) (accepted 2026-12-16; built in
    t-6584): held on Linux and macOS through the holder, which runs the node's own confining step; on Windows it ends with the node
-   and is resumed. Built on Linux and macOS behind the node's policy line `sandbox.hold = on` (off by default); on macOS terminal agents only (t-6584 step 7): a confined adapter there still ends with the node.*
+   and is resumed. Built on Linux and macOS, on by default (the node's policy line `sandbox.hold = off` turns it off); on macOS terminal agents only (t-6584 step 7): a confined adapter there still ends with the node.*
 
 ## Build order
 1. The holder starts and keeps a pipe-based child (Unix) and the node reattaches; test with `agora-fake-agent` through a node kill.

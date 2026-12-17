@@ -1089,6 +1089,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("confined-namespaces", _) => key!("doctor-confined-namespaces"),
         ("confined-held", _) => key!("doctor-confined-held"),
         ("confined-not-held", _) => key!("doctor-confined-not-held"),
+        ("confined-held-old-keeper", _) => key!("doctor-confined-held-old-keeper"),
         ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
         ("confined-namespaces-profile-moved", _) => {
             key!("doctor-confined-namespaces-profile-moved")

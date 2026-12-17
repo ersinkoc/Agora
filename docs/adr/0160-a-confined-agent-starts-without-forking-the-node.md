@@ -358,11 +358,13 @@ pushed.
     published list was raised from 32 to 48 for it, on the maintainer's word (ADR-0132). The window keeps the word past the cut, and
     its dialogs then count such a machine's confined agents as kept.
 - **What differs from the text above:**
-  - **A switch.** A confined start goes through the holder only under the node's policy line `sandbox.hold = on`. It is off by
-    default, and it is read when the node starts, as every policy line is. `agora doctor` says which way it is (`confined-held`,
-    `confined-not-held`).
-  - **The default turns on in a commit of its own,** after the plan's real-run proofs 1, 2 and 4. That commit is the maintainer's
-    decision, and it carries the changelog fragment.
+  - **A switch.** A confined start goes through the holder unless the node's policy says `sandbox.hold = off` (any value but `on`
+    or `off` is off too, and a line not understood). It is read when the node starts, as every policy line is. `agora doctor` says
+    which way it is (`confined-held`, `confined-not-held`), and names a keeper still running from before link version 7
+    (`confined-held-old-keeper`): confined agents start in the node until that keeper is replaced.
+  - **The default turned on in a commit of its own** (`sandbox.hold` off by default until then), after the plan's real-run proofs
+    and the maintainer's decision. The [default-on note](../reviews/2026-12-17-t6584-sandbox-hold-on-by-default.md) says what
+    changes on update day and how to go back.
   - **Adapters too.** Confined adapters (ADR-0093 pipe agents) start through the holder with `StartStep` in pipes mode (step 6).
     Their folder goes by path, as the node's own adapter start sends it.
   - **A test hook.** `Node::hold_supervision` (`#[doc(hidden)]`, in-process tests only, one atomic read under the existing lock) holds

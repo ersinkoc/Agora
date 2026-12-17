@@ -62,6 +62,22 @@ started); another agent is a sandbox of its own even with the same policy. On Wi
 into a process it didn't start (the node, the holder, another agent, your shell and your other programs), nor send it Ctrl+Break, and
 it ends its own children (t-817, measured 2026-12-03). Windows confinement is off by default.
 
+## Restarts and updates (`sandbox.hold`)
+
+A confined agent keeps running when the local service restarts or updates, as an unconfined one does: the machine's agent keeper
+starts it with the local service's own confinement, and the next local service takes it up still confined (ADR-0160 Amendment A).
+This is the default on Linux (terminal agents and chat agents) and on macOS (terminal agents; a confined chat agent there still
+stops and comes back as your Resume setting says). On Windows every confined agent stops and comes back that way.
+
+- **To go back,** add `sandbox.hold = off` to this machine's policy and restart the local service. Confined agents then start in the
+  local service and stop with it, as before. Any value but `on` or `off` also counts as off, and `agora doctor` lists it as a line it
+  did not understand.
+- **A kept agent keeps the confinement it started with.** A narrower policy, or a fix to the confinement in an update, reaches it at
+  its next start: restart the agent to apply it.
+- **An older keeper.** A keeper started by Agora before this (link version below 7) cannot start confined agents. Until it is
+  replaced, they start in the local service and stop with it, and `agora doctor` says so. When you can stop its agents, run
+  `agora down --agents`, then `agora`.
+
 ## Terminals and device files (G014)
 
 A confined agent may use its own terminal (also by name: `/dev/stdout`, `/dev/stderr`, `/dev/tty`) and the device files every program

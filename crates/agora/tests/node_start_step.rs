@@ -103,7 +103,12 @@ fn a_node_whose_program_was_replaced_still_starts_confined_agents() {
         "kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", \"echo \\\"$(grep NoNewPrivs /proc/$$/status | tr -d '\\\\t ') $(readlink /proc/$$/ns/user)\\\" >> probe.log\"]\n",
     )
     .unwrap();
-    std::fs::write(home.join("data/policy"), "sandbox.kind.probe = worktree\n").unwrap();
+    // The node's own start through the step (not the holder's, which `sandbox.hold` would give by default).
+    std::fs::write(
+        home.join("data/policy"),
+        "sandbox.kind.probe = worktree\nsandbox.hold = off\n",
+    )
+    .unwrap();
     // CI's namespace job names a root-owned program an AppArmor profile lets make user namespaces (ADR-0151 decision 4), and expects
     // the step started from the node's own image to get them as the node's fork did. Elsewhere the node runs from its own copy of the
     // program (a link to the same file where the folders share a volume), and gets namespaces where the machine gives them to anyone.
@@ -210,7 +215,7 @@ fn a_node_starts_its_confined_adapters_through_the_step() {
     std::fs::write(
         home.join("data/policy"),
         format!(
-            "sandbox.kind.fake = worktree\nsandbox.read = {}\n",
+            "sandbox.kind.fake = worktree\nsandbox.read = {}\nsandbox.hold = off\n",
             fake.display()
         ),
     )
@@ -486,7 +491,7 @@ fn confined_by_system(pid: u32, holder: u32, privs: &str) -> bool {
 
 /// A node's folder for the held confined starts (ADR-0160 Amendment A): a project, a folder outside it, the `probe` kind (it writes
 /// whether it runs confined, its parent, its pid and whether a write outside its folder went through, then stays), and a policy that
-/// confines it and says `sandbox.hold = on`. Returns the test's folder, the node's, the project's and the outside one.
+/// confines it with no `sandbox.hold` line (the default holds). Returns the test's folder, the node's, the project's and the outside one.
 fn held_probe_home(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     held_probe_home_with(tag, false)
 }
@@ -550,18 +555,16 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
         ),
     )
     .unwrap();
+    // No `sandbox.hold` line: the default (on since the default-on commit) holds confined agents.
     let policy = home.join("data/policy");
-    std::fs::write(
-        &policy,
-        "sandbox.kind.probe = worktree\nsandbox.hold = on\n",
-    )
-    .unwrap();
+    std::fs::write(&policy, "sandbox.kind.probe = worktree\n").unwrap();
     (dir, home, repo, outside)
 }
 
-/// ADR-0160 Amendment A (t-6584 step 4): with `sandbox.hold = on` a confined terminal agent is started through the machine's holder:
-/// it is the holder's child, confined as the node's own start confines it (`NoNewPrivs`, a write outside its folder refused), and it
-/// keeps running when the node stops (`agora down`). With the line taken out, the next node starts the next one itself, as before.
+/// ADR-0160 Amendment A (t-6584 step 4): by default (no `sandbox.hold` line, on since the default-on commit) a confined terminal agent
+/// is started through the machine's holder: it is the holder's child, confined as the node's own start confines it (`NoNewPrivs`, a
+/// write outside its folder refused), and it keeps running when the node stops (`agora down`). With `sandbox.hold = off`, the next
+/// node starts the next one itself, as before.
 #[test]
 fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_its_node() {
     if !held_supported() {
@@ -613,8 +616,12 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
     service.down_keeping_agents();
     assert!(running(pid), "the confined agent ended with its node");
 
-    // Without the line, the next node starts the next confined agent itself, as before.
-    std::fs::write(&policy, "sandbox.kind.probe = worktree\n").unwrap();
+    // With `sandbox.hold = off`, the next node starts the next confined agent itself, as before.
+    std::fs::write(
+        &policy,
+        "sandbox.kind.probe = worktree\nsandbox.hold = off\n",
+    )
+    .unwrap();
     let _service = Service::start(&home, &dir);
     let (privs, parent, pid2, write) = probe(2);
     assert!(

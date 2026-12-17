@@ -739,9 +739,15 @@ pub fn policy_of(text: &str) -> Policy {
                     p.resume.no_restore_permissions = v.trim() != "true"
                 }
                 "sandbox" => p.sandbox.settings_mut().level = crate::sandbox::Level::parse(v),
-                // ADR-0160 Amendment A: only `on` turns it on; a typo (or `ON`) is off, which never keeps more than before. The last
-                // line wins, as for `sandbox`.
-                "sandbox.hold" => p.sandbox.settings_mut().hold = v.trim() == "on",
+                // ADR-0160 Amendment A: on by default (no line). `off` turns it off; any other value (`ON`, a typo) is off too, which
+                // never keeps more than the person wrote, and is a line not understood. The last line wins, as for `sandbox`.
+                "sandbox.hold" => {
+                    let v = v.trim();
+                    p.sandbox.settings_mut().hold = v == "on";
+                    if v != "on" && v != "off" {
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                }
                 "skip_permissions" => {
                     // `"forbid"` as the ADR writes it means the same as `forbid`.
                     let v = v.trim();
@@ -949,25 +955,32 @@ mod quota_share_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ADR-0160 Amendment A (t-6584 step 4): `sandbox.hold` is on only for exactly `on`, read as `sandbox` is read: trimmed, any
-    /// other value (`ON`, `true`, a typo, quoted) is off and never widens anything, the last line wins, and a missing line or file is
-    /// off.
+    /// ADR-0160 Amendment A (the default-on commit): `sandbox.hold` is on with no line or file (it was off until then: the plan's
+    /// real-run proofs and the maintainer's decision turned it on). `off` turns it off; read as `sandbox` is read: trimmed, the last
+    /// line wins. Any other value (`ON`, `true`, a typo, quoted) is off, which never keeps more than the person wrote, and is a line not
+    /// understood.
     #[test]
-    fn confined_agents_are_held_only_when_the_policy_says_exactly_on() {
+    fn confined_agents_are_held_unless_the_policy_says_otherwise() {
         let dir = std::env::temp_dir().join(format!("agora-hold-policy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let read = |text: &str| {
+        let policy = |text: &str| {
             let f = dir.join("policy");
             std::fs::write(&f, text).unwrap();
-            read_policy(&f).sandbox.hold()
+            read_policy(&f)
         };
-        assert!(!read_policy(&dir.join("absent")).sandbox.hold());
-        assert!(!read("sandbox = worktree\n"));
+        let read = |text: &str| policy(text).sandbox.hold();
+        assert!(read_policy(&dir.join("absent")).sandbox.hold());
+        assert!(read("sandbox = worktree\n"));
+        assert!(policy("sandbox = worktree\n").problems.is_empty());
         assert!(read("sandbox.hold = on\n"));
         assert!(read("  sandbox.hold   =   on  \n"));
         assert!(!read("sandbox.hold = off\n"));
-        for other in ["ON", "On", "true", "yes", "\"on\"", "onn", ""] {
-            assert!(!read(&format!("sandbox.hold = {other}\n")), "{other:?}");
+        assert!(!read("  sandbox.hold   =   off  \n"));
+        assert!(policy("sandbox.hold = off\n").problems.is_empty());
+        for other in ["ON", "Off", "true", "yes", "\"on\"", "onn", "of", ""] {
+            let p = policy(&format!("sandbox.hold = {other}\n"));
+            assert!(!p.sandbox.hold(), "{other:?}");
+            assert_eq!(p.problems.len(), 1, "{other:?}");
         }
         // The last line wins, as for `sandbox`.
         assert!(read("sandbox.hold = off\nsandbox.hold = on\n"));

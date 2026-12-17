@@ -372,7 +372,7 @@ does the same from the hub's machine.
 it where the machine takes a restart from the window (it runs under a service that restarts it, and its policy keeps `node.restart`
 on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again, except those
 confined to their folder, which stop and come back as the machine's Resume setting says (F2662, t-6589). On a machine that offers
-`node.holder.confined.v1` (ADR-0160 Amendment A decision 7, t-6584 step 8: its policy has `sandbox.hold = on`, on Linux with a live
+`node.holder.confined.v1` (ADR-0160 Amendment A decision 7, t-6584 step 8: its `sandbox.hold` is on, the default, on Linux with a live
 holder session of link version 7; not macOS until its real-run proof; a machine whose holder is gone, or that has had none yet, does not) those
 keep running too, and the confirm counts every agent as kept: per machine, so an
 agent its holder could not take still stops. On Windows they all stop and come back

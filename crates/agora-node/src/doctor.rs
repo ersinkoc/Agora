@@ -363,6 +363,13 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         out.extend(namespaces_check(std::env::consts::OS, namespaces));
         // ADR-0160 Amendment A: whether confined agents start through the holder (and outlive the node's restart).
         out.extend(hold_check(std::env::consts::OS, policy.sandbox.hold()));
+        // The default-on commit: a keeper still running from before link version 7 cannot start confined agents, so until it is
+        // replaced they start in the local service although the policy holds them.
+        out.extend(hold_keeper_check(
+            std::env::consts::OS,
+            policy.sandbox.hold(),
+            crate::holder_note::running_holder(&inputs.agora_home).map(|h| (h.pid, h.version)),
+        ));
         out.extend(shm_check(namespaces));
         // t-2858: the folder the doctor runs in (normally the project's), when a confined start there would be refused for its label
         // (`label_failed`, a data volume's default ACL): the one command that fits it, `agora confinement prepare-folder`.
@@ -1083,6 +1090,27 @@ fn hold_check(os: &str, hold: bool) -> Option<Check> {
     } else {
         check("confined-not-held", Status::Ok, "")
     })
+}
+
+/// ADR-0160 Amendment A (the default-on commit): with `sandbox.hold` on, a running keeper (`running`: its pid and the link version the
+/// node agreed with it) older than link version 7 answers every confined start `NotHere`, so the local service starts them and they end
+/// with it until the keeper is replaced (`confined-held-old-keeper`, detail: the version, `$pid`). Nothing with no keeper running (the
+/// next start runs a current one), with `sandbox.hold` off, or on other systems.
+fn hold_keeper_check(os: &str, hold: bool, running: Option<(u32, u16)>) -> Option<Check> {
+    let (pid, version) = running?;
+    if !matches!(os, "linux" | "macos")
+        || !hold
+        || version >= crate::holder_link::LINK_VERSION_CONFINED
+    {
+        return None;
+    }
+    let mut c = check(
+        "confined-held-old-keeper",
+        Status::Warn,
+        version.to_string(),
+    );
+    c.args.push(("pid", pid.to_string()));
+    Some(c)
 }
 
 /// A note when the `pwsh` a shell would start (the first `PATH` folder holding one) is a Microsoft Store App Execution Alias: it runs
@@ -1809,6 +1837,26 @@ mod tests {
         assert_eq!((off.id, off.status), ("confined-not-held", Status::Ok));
         assert!(hold_check("macos", true).is_some());
         assert!(hold_check("windows", false).is_none());
+    }
+
+    /// The default-on commit: a keeper from before link version 7 still running is named while the policy holds confined agents,
+    /// since they start in the local service until it is replaced; a current keeper, none, `sandbox.hold = off` or Windows: no line.
+    #[test]
+    fn the_doctor_names_a_keeper_too_old_to_hold_confined_agents() {
+        use crate::holder_link::LINK_VERSION_CONFINED as V7;
+        let old = hold_keeper_check("linux", true, Some((42, V7 - 1))).unwrap();
+        assert_eq!(
+            (old.id, old.status),
+            ("confined-held-old-keeper", Status::Warn)
+        );
+        assert_eq!(old.detail, (V7 - 1).to_string());
+        assert!(old.args.contains(&("pid", "42".to_string())));
+        assert!(hold_keeper_check("macos", true, Some((42, 3))).is_some());
+        assert!(hold_keeper_check("linux", true, Some((42, V7))).is_none());
+        assert!(hold_keeper_check("linux", true, Some((42, V7 + 1))).is_none());
+        assert!(hold_keeper_check("linux", true, None).is_none());
+        assert!(hold_keeper_check("linux", false, Some((42, 3))).is_none());
+        assert!(hold_keeper_check("windows", true, Some((42, 3))).is_none());
     }
 
     #[test]

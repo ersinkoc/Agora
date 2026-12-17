@@ -64,16 +64,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
   start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
   after resumes keeps the bounds.
-- **A confined agent ends at a node's restart or update on Linux and macOS by default** (t-6439 F2662, 2026-12-12). The proof is in
-  [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which agents stop (agent-216).
-  - **Linux:** built behind `sandbox.hold = on` ([ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
-    t-6584 steps 1 to 6). The holder runs the node's own confining step, and the next node takes the agent up still confined.
-  - **macOS:** built for terminal agents (`StartConfined`, t-9888). A confined adapter on macOS stays the node's own start and ends with
-    it. A macOS node does not offer `node.holder.confined.v1` yet (the leader's decision, t-6584 step 8), so the window still says its
-    confined agents stop. Before it does: macOS's real-run proof, and either a macOS holder path for adapters or a count that says
-    adapters ended (the word is per machine and does not tell the two apart).
-  - **Left:** the real-run proofs, then the commit that turns it on by default; Windows (not decided). With `sandbox.hold = on` a
-    Linux node offers `node.holder.confined.v1`, and the window's dialogs count its confined agents as kept.
+- **A confined agent still ends at a node's restart or update on Windows, and a confined adapter on macOS** (t-6439 F2662,
+  2026-12-12). The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which
+  agents stop (agent-216). On Linux every confined agent, and on macOS a confined terminal agent, now keeps running by default
+  (`sandbox.hold`, [ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md), the default-on commit;
+  `sandbox.hold = off` goes back). A Linux node offers `node.holder.confined.v1`, and the window's dialogs count its confined agents
+  as kept.
+  - **macOS:** a confined adapter stays the node's own start and ends with it. A macOS node does not offer `node.holder.confined.v1`
+    yet (the leader's decision, t-6584 step 8), so the window still says its confined agents stop. Before it does: macOS's real-run
+    proof, and either a macOS holder path for adapters or a count that says adapters ended (the word is per machine and does not
+    tell the two apart).
+  - **Left:** Windows (not decided).
 - **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
   174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
 - **The Clipboard tab's Remove takes a shared item off this device's list only** (t-6188 step 4, Q4): the hub keeps it until it

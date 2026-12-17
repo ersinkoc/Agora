@@ -1,0 +1,1 @@
+- Agents confined to their folder now keep running when Agora restarts or updates: on Linux all of them, on macOS those in a terminal (a confined chat agent there still stops and comes back as your Resume setting says). Windows is unchanged. To go back, add `sandbox.hold = off` to the machine's policy and restart Agora (ADR-0160 Amendment A).

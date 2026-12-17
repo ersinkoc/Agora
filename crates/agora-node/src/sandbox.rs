@@ -225,7 +225,7 @@ impl Sandboxes {
 }
 
 /// The node's confinement settings: the level and the extra paths the owner allows every agent (`sandbox.read`, `sandbox.write`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxPolicy {
     pub level: Level,
     pub read: Vec<PathBuf>,
@@ -248,13 +248,35 @@ pub struct SandboxPolicy {
     /// hands the agent whatever the socket's service can do for the user. On Windows only an AF_UNIX socket file that exists at the
     /// start is granted (Amendment A); a named pipe is ignored and `agora doctor` names it.
     pub sockets: Vec<PathBuf>,
-    /// ADR-0160 Amendment A (t-6584 step 4): `sandbox.hold = on` starts a confined terminal agent through the machine's holder, so it
-    /// keeps running when the node restarts or updates (Linux; a holder of link version 7). Anything but `on` is off, the default.
+    /// ADR-0160 Amendment A (t-6584 step 4): a confined agent starts through the machine's holder, so it keeps running when the node
+    /// restarts or updates (Linux; macOS terminal agents; a holder of link version 7). On by default since the default-on commit
+    /// (no line); `sandbox.hold = off` turns it off, and so does any value but `on` or `off` (a line not understood), which never keeps
+    /// more than the person wrote.
     pub hold: bool,
     /// #1146: the folders in the node's home that a user may reach through a link of their own (set by the node: its installed agents,
     /// `<home>/agents`, and its worktrees, `~/proj -> <home>/worktrees/x`). Any other path of the node's reached through a link spelled
     /// outside it refuses the start.
     pub link_ok: Vec<PathBuf>,
+}
+
+impl Default for SandboxPolicy {
+    /// No confinement, no extra paths, and `hold` on (ADR-0160 Amendment A, the default-on commit): it changes nothing while no agent
+    /// is confined.
+    fn default() -> Self {
+        Self {
+            level: Level::default(),
+            read: Vec::new(),
+            write: Vec::new(),
+            trusted_kinds: Vec::new(),
+            protect: Vec::new(),
+            data_dir: None,
+            control_token: None,
+            pass_env: Vec::new(),
+            sockets: Vec::new(),
+            hold: true,
+            link_ok: Vec::new(),
+        }
+    }
 }
 
 /// ADR-0083: variables that point at a socket, and through it at something the user's session can do: the ssh-agent (signs with every
