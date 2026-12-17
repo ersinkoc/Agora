@@ -4983,7 +4983,7 @@ mod store_tests {
         assert!(matches!(got, Ok(Some(_))));
         assert_eq!(mode(&read), 0o700);
         let saved = open("old-open-save");
-        drop(hold_link_within(&saved, std::time::Duration::ZERO).unwrap());
+        drop(hold_link_within(&saved, FREE_WAIT).unwrap());
         assert_eq!(mode(&saved), 0o700);
         let _ = std::fs::remove_dir_all(read);
         let _ = std::fs::remove_dir_all(saved);
