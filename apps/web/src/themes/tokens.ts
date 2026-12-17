@@ -93,12 +93,12 @@ const SHAPE = { 'font-ui': FONT_UI, 'font-mono': FONT_MONO, 'text-16': '16px', '
 
 // The two defaults are design/tokens.css itself (a test holds them equal), so the page looks the same before and after this runs.
 const DARK: Tokens = {
-  'surface-0': '#09090b', 'surface-1': '#111114', 'surface-2': '#1b1b20', border: '#26262c', text: '#f4f4f5', 'text-muted': '#a1a1aa',
+  'surface-0': '#0b0b10', 'surface-1': '#13131b', 'surface-2': '#1a1a24', border: '#242432', text: '#ededf3', 'text-muted': '#9f9fb1',
   accent: '#8b93ff', 'on-accent': '#0b0b14', 'state-working': '#60a5fa', 'state-needs-you': '#fbbf24', 'state-finished': '#4ade80',
   'state-idle': '#8b8b96', 'state-unknown': '#8f8f9b', ...SHAPE,
 };
 const LIGHT: Tokens = {
-  'surface-0': '#f6f6f8', 'surface-1': '#ffffff', 'surface-2': '#efeff3', border: '#e1e1e8', text: '#17171c', 'text-muted': '#5b5b68',
+  'surface-0': '#f6f6f9', 'surface-1': '#ffffff', 'surface-2': '#f0f0f5', border: '#e3e3ec', text: '#16161d', 'text-muted': '#5a5a6c',
   accent: '#4f46e5', 'on-accent': '#ffffff', 'state-working': '#175fb5', 'state-needs-you': '#965200', 'state-finished': '#146c36',
   'state-idle': '#5b5b68', 'state-unknown': '#6a6a76', ...SHAPE,
 };

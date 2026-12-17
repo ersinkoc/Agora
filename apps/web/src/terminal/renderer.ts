@@ -97,7 +97,7 @@ function computedHex(name: string, fallback: string, under?: string): string {
 // Search matches in the theme's accent mixed toward the terminal's background (searchColours.ts), read again for every search and on
 // every theme change, so they follow the theme.
 function searchColors() {
-  return searchDecorations(computedHex('--accent', '#8b93ff'), computedHex('--terminal-background', '#09090b', '--surface-0'), computedHex('--terminal-foreground', '#f4f4f5', '--text'));
+  return searchDecorations(computedHex('--accent', '#8b93ff'), computedHex('--terminal-background', '#0b0b10', '--surface-0'), computedHex('--terminal-foreground', '#ededf3', '--text'));
 }
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 

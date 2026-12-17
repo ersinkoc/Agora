@@ -162,14 +162,14 @@ describe('theme tokens', () => {
   });
 
   it('warns, without refusing, about a theme that passes the surface pairs but not text on its own coloured background', () => {
-    // Idle reads 3.8:1 on Panels (state colours need 3:1 there), but as words on the Idle background it is 3.4:1.
+    // Idle reads 3.8:1 on Panels (state colours need 3:1 there), but as words on the Idle background it is 3.3:1.
     const p = parseTheme(file({ 'state-idle': '#707078' }));
     expect(p.ok).toBe(true);
     if (!p.ok) return;
     expect(contrastIssues(p.tokens)).toEqual([]); // what the check said before: readable
     const bg = tints(p.tokens, 'dark').idle;
     expect(p.warnings).toEqual([{ code: 'tint-contrast', fg: 'state-idle', tint: 'idle', ratio: contrast('#707078', bg), min: 4.5 }]);
-    expect(issueText(p.warnings![0]!)).toBe('Idle on Idle background is 3.4:1; it needs at least 4.5:1 to be readable.');
+    expect(issueText(p.warnings![0]!)).toBe('Idle on Idle background is 3.3:1; it needs at least 4.5:1 to be readable.');
     // A refused theme says why it is refused; the warnings come once it is accepted.
     const both = parseTheme(file({ 'state-idle': '#707078', 'text-muted': '#3a3a40' }));
     expect(issues(both).every((i) => i.code === 'contrast')).toBe(true);
@@ -183,7 +183,7 @@ describe('theme tokens', () => {
     expect(w.map((i) => (i.code === 'tint-contrast' ? `${i.fg}/${i.tint}` : i.code))).toEqual(['text-muted/needs', 'text-muted/finished', 'danger/danger', 'state-idle/idle']);
     expect(issueText(w.find((i) => i.code === 'tint-contrast' && i.fg === 'danger')!)).toBe('Red (errors) on Error background is 4.4:1; it needs at least 4.5:1 to be readable.');
     // Each scheme mixes at its own strength (app.css `--tint`): 14 % in Dark, 10 % in Light.
-    expect(tints(baseTokens('dark'), 'dark').needs).toBe('#2c261d');
+    expect(tints(baseTokens('dark'), 'dark').needs).toBe('#2d2824');
     expect(tints(baseTokens('light'), 'light').needs).toBe('#f5ede7');
   });
 
@@ -198,15 +198,17 @@ describe('theme tokens', () => {
   });
 
   it('warns about an agent\'s initial on its coloured badge (#1054)', () => {
-    // Dimmer text still reads 4.5:1 on every surface, but the badge is the agent colour mixed into the panels: 4.4:1 on Mint.
+    // Dimmer text still reads 4.5:1 on every surface, but the badge is the agent colour mixed into the panels: 4.2:1 on Mint (and, on
+    // the accent-tinted panels of ADR-0024 Amendment B, just under 4.5:1 on Sky too).
     const p = parseTheme(file({ text: '#9c9ca4' }));
     expect(p.ok).toBe(true);
     if (!p.ok) return;
     expect(contrastIssues(p.tokens)).toEqual([]);
     expect(tintIssues(p.tokens, 'dark')).toEqual([]);
-    const badge = kitPalette(p.tokens, 'dark', agentColours(p.tokens))['avatar-mint'];
-    expect(p.warnings).toEqual([{ code: 'kit-contrast', fg: 'text', bg: 'avatar-mint', ratio: contrast('#9c9ca4', badge), min: 4.5 }]);
-    expect(issueText(p.warnings![0]!)).toBe('Text on Mint agent badge is 4.4:1; it needs at least 4.5:1 to be readable.');
+    const kit = kitPalette(p.tokens, 'dark', agentColours(p.tokens));
+    const warn = (bg: 'avatar-sky' | 'avatar-mint') => ({ code: 'kit-contrast', fg: 'text', bg, ratio: contrast('#9c9ca4', kit[bg]), min: 4.5 });
+    expect(p.warnings).toEqual([warn('avatar-sky'), warn('avatar-mint')]);
+    expect(issueText(p.warnings![1]!)).toBe('Text on Mint agent badge is 4.2:1; it needs at least 4.5:1 to be readable.');
   });
 
   it('warns about a control indicator below 3:1, naming the control (#1054)', () => {
@@ -236,7 +238,7 @@ describe('theme tokens', () => {
     expect(dark.ok).toBe(true);
     expect(dark.ok && dark.warnings).toBeUndefined();
     expect(dark.ok && tintIssues(dark.tokens, 'dark')).toEqual([]); // white on its own background, the label is never on a tint
-    expect(dark.ok && tints(dark.tokens, 'dark').accent).toBe('#2c2c2f');
+    expect(dark.ok && tints(dark.tokens, 'dark').accent).toBe('#2e2e36');
     const light = parseTheme(file({ accent: '#ffffff', 'on-accent': '#666666' }, { scheme: 'light' }));
     expect(issues(light).map((i) => (i.code === 'contrast' ? `${i.fg}/${i.bg}` : i.code))).toEqual(['accent/surface-0', 'accent/surface-1', 'accent/surface-2']);
   });

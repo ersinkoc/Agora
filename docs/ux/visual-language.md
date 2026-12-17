@@ -154,7 +154,7 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
 - **Radius and depth:** soft radii (xs 5, s 8, m 12, l 18, and full for pills), almost no shadows; depth from surface tone, not drop
   shadows. **One elevation** (ADR-0102): overlays only (dialogs, menus, the palette, toasts, tooltips) use the raised surface
   (`--surface-raised`) and the one overlay shadow (`--shadow-pop`); pages, panels, cards and tiles stay flat. **Tone, not lines**
-  (Amendment B, K3): the neutrals lean toward the accent's hue, borders are alpha hairlines of that hue, and no card sits inside a card;
+  (Amendment B, K3): the neutrals lean toward the accent's hue, borders are faint hairlines of that hue, and no card sits inside a card;
   rows and groups inside a surface separate by tone and spacing (High contrast keeps solid borders). A raised dark surface may carry a
   1 px inner top highlight, part of the surface and not a second elevation.
 - **Where main is today:** the widget kit follows the no-stripe, one-meaning, one-elevation and sentence-case rules above. The screens

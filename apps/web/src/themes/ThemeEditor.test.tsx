@@ -62,7 +62,7 @@ describe('the theme editor (format 2)', () => {
     for (const r of REGIONS.filter((x) => x !== 'tab-bar')) expect(preview.querySelector(`[data-preview="${r}"]`), r).not.toBeNull();
     expect(preview.querySelector('.ide-tab[aria-selected="true"]')).not.toBeNull(); // the tab bar
     const sample = preview.querySelector('[data-terminal-sample]') as HTMLElement;
-    expect(sample.style.background).toBe('rgb(9, 9, 11)'); // Dark's background
+    expect(sample.style.background).toBe('rgb(11, 11, 16)'); // Dark's background
   });
 
   it('applies a chrome value or a region colour to the page as it is chosen, and exports format 2', () => {

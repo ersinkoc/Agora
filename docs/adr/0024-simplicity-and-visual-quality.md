@@ -101,8 +101,9 @@ workspaces have. The audit of 2026-12-17 found the causes in the system, not in 
    bundle; no network fetch. The monospace stack and the terminal's own font settings do not change. The bundle budgets in
    `docs/design/performance.md` rise by the font's size in the commit that adds it.
 2. **Neutrals lean toward the accent; borders become hairlines (K3).** Dark and Light take a surface ramp tinted toward the accent's
-   hue (dark `#0b0b10`, `#13131b`, `#1a1a24`, raised `#22222e`; light `#f6f6f9`, `#ffffff`, `#f0f0f5`, raised `#ffffff`), and borders
-   become alpha hairlines of that hue. No card sits inside a card: rows and groups inside a surface separate by tone and spacing.
+   hue (dark `#0b0b10`, `#13131b`, `#1a1a24`, border `#242432`; light `#f6f6f9`, `#ffffff`, `#f0f0f5`, border `#e3e3ec`; the raised
+   surface stays derived from them), and borders become faint hairlines of that hue (a theme's `border` stays one colour, so a theme
+   file and the contrast table read it as before). No card sits inside a card: rows and groups inside a surface separate by tone and spacing.
    High contrast keeps solid borders. The contrast thresholds and their tests do not change.
 3. **One motion vocabulary (K2), replacing Amendment A's motion tokens.** Durations 120, 200 and 320 ms and an enter duration of
    420 ms; easings standard `cubic-bezier(.2,0,0,1)`, out `cubic-bezier(.16,1,.3,1)` and spring `cubic-bezier(.34,1.4,.5,1)`, the spring
