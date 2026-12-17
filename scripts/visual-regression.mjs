@@ -203,7 +203,10 @@ for (const p of pages) {
         continue;
       }
       const diff = new PNG({ width: a.width, height: a.height });
-      const n = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.1 });
+      // 0.02, not pixelmatch's 0.1: at 0.1 a pane moved one step of the surface ramp (#0b0b10 to #13131b) counted as no change, so a
+      // tone change passed unseen. One ramp step needs 0.0275 to be missed; the renderer's anti-aliasing noise (a channel off by up to 4,
+      // follow-ups.md) needs 0.0157 to count. All 26 baselines pass at 0.02 (agent-272, 2026-12-17).
+      const n = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.02 });
       const share = n / (a.width * a.height);
       if (share > tolerance) {
         console.log(`FAIL ${name}: ${n} pixels differ (${(share * 100).toFixed(2)}%, allowed ${(tolerance * 100).toFixed(2)}%)`);
