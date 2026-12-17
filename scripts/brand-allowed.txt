@@ -13,3 +13,4 @@ crates/agora-hub/src/ssh_install.rs	script text written on another machine (serv
 crates/agora/src/update.rs	the release address (a repository identifier): R1 replaces it, S5 moves it
 crates/agora/src/hubcli.rs	the release address (a repository identifier): R1 replaces it, S5 moves it
 apps/desktop/src-tauri/src/main.rs	the release page address (a repository identifier): S5 moves it
+crates/agora-core/src/brand.rs	the one place code types the name (NAME) and the version word (VERSION_WORD); a test holds NAME to the app-name message

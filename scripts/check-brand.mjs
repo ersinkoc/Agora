@@ -2,8 +2,8 @@
 // of the product name ("Agora") where it has to come from the Fluent term or a named constant, so the rename stays one mechanical change.
 //
 // What counts as a typed name:
-// - `bare-ftl`: in locales/<lang>/*.ftl, the word `Agora` outside backticks (a command or path such as `agora hub code`), outside a comment, and not
-//   the definition of `app-name` or a `-brand` term.
+// - `bare-ftl`: in locales/<lang>/*.ftl, the word `Agora` outside backticks (a command or path such as `agora hub code`), outside a comment, not
+//   followed by ` Wing` (the name as it is to be written), and not the definition of `app-name` or a `-brand` term.
 // - `code-literal`: in a string literal of a non-test source file of apps/web/src, apps/desktop, crates/*/src and the two HTML files. Comments are
 //   not counted. Test files (`*.test.*`, `tests/`, `tests.rs`) and `#[cfg(test)]` items in a Rust file are not scanned.
 // The places where the name may be typed are scripts/brand-allowed.txt (path glob, a tab, the reason). scripts/brand-baseline.json holds
@@ -75,7 +75,8 @@ function hitsOf(p, kind, text) {
     if (!line.includes('Agora') || inTest.has(i + 1)) continue;
     if (kind === 'bare-ftl') {
       if (/^\s*#/.test(line) || /^(app-name|-brand[a-z-]*)\s*=/.test(line)) continue;
-      if (NAME.test(line.replace(/`[^`]*`/g, ''))) out.push(i + 1);
+      // `Agora Wing` is the name as it is to be written (scripts/flip-brand.mjs): only a bare `Agora` is a hit.
+      if (NAME.test(line.replace(/`[^`]*`/g, '').replace(/(^|[^A-Za-z0-9_-])Agora Wing(?![A-Za-z0-9_-])/g, '$1'))) out.push(i + 1);
     } else {
       const t = line.trim();
       if (/^(\/\/|\/\*|\*|#|<!--)/.test(t)) continue;
