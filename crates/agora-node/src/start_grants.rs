@@ -101,6 +101,12 @@ pub struct Dropped {
     pub reason: &'static str,
 }
 
+/// ADR-0189 (A): the key a project's grant is kept under: its folded id, so a grant the owner signed under a former id of the project
+/// (a repository that moved) is the project's grant (its signature is checked over the bytes as signed).
+fn key(project_id: &str) -> String {
+    agora_core::fold_project_id(project_id).into_owned()
+}
+
 #[derive(Debug, Clone)]
 struct Kept {
     grant: v1::StartGrant,
@@ -251,7 +257,25 @@ impl StartGrants {
         for g in grants {
             match still_good(&g, node_id, now_ms, verify) {
                 Ok(()) => {
-                    me.by_project.insert(g.project_id.clone(), Kept::new(g));
+                    // Two kept for one project (signed under its id before and after the move): the newer is in force, as a newer
+                    // grant replaces the one before it.
+                    let k = key(&g.project_id);
+                    match me.by_project.get(&k) {
+                        Some(held) if held.grant.issued_at_ms >= g.issued_at_ms => {
+                            dropped.push(Dropped {
+                                project_id: g.project_id.clone(),
+                                reason: "replaced",
+                            })
+                        }
+                        _ => {
+                            if let Some(older) = me.by_project.insert(k, Kept::new(g)) {
+                                dropped.push(Dropped {
+                                    project_id: older.grant.project_id,
+                                    reason: "replaced",
+                                });
+                            }
+                        }
+                    }
                 }
                 Err(reason) => dropped.push(Dropped {
                     project_id: g.project_id.clone(),
@@ -339,12 +363,12 @@ impl StartGrants {
         }
         let before = self
             .by_project
-            .insert(g.project_id.clone(), Kept::new(g.clone()));
+            .insert(key(&g.project_id), Kept::new(g.clone()));
         if self.save().is_err() {
             // Not kept on disk: not in force either, so the answer and the machine agree.
             match before {
-                Some(b) => self.by_project.insert(g.project_id.clone(), b),
-                None => self.by_project.remove(&g.project_id),
+                Some(b) => self.by_project.insert(key(&g.project_id), b),
+                None => self.by_project.remove(&key(&g.project_id)),
             };
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant-save"));
         }
@@ -355,11 +379,11 @@ impl StartGrants {
 
     /// Ends the project's grant (`StartGrantEnd`). Agents it started keep running. Returns whether there was one.
     pub fn end(&mut self, project_id: &str) -> Result<bool, Error> {
-        let Some(before) = self.by_project.remove(project_id) else {
+        let Some(before) = self.by_project.remove(&key(project_id)) else {
             return Ok(false);
         };
         if self.save().is_err() {
-            self.by_project.insert(project_id.to_string(), before);
+            self.by_project.insert(key(project_id), before);
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "start-grant-save"));
         }
         let _ = self.save_starts();
@@ -369,7 +393,7 @@ impl StartGrants {
     /// The project has a grant that has not ended: an agent's start there never raises a card (agent-224's note 1).
     pub fn in_force(&self, project_id: &str, now_ms: u64) -> bool {
         self.by_project
-            .get(project_id)
+            .get(&key(project_id))
             .is_some_and(|k| k.grant.expires_at_ms > now_ms)
     }
 
@@ -384,14 +408,14 @@ impl StartGrants {
         now_ms: u64,
         verify: Verify<'_>,
     ) -> Result<Granted, Error> {
-        let Some(kept) = self.by_project.get(project_id) else {
+        let Some(kept) = self.by_project.get(&key(project_id)) else {
             return Err(not_granted("ended"));
         };
         if still_good(&kept.grant, &self.node_id, now_ms, verify).is_err() {
             let _ = self.end(project_id);
             return Err(not_granted("ended"));
         }
-        let Some(kept) = self.by_project.get_mut(project_id) else {
+        let Some(kept) = self.by_project.get_mut(&key(project_id)) else {
             return Err(not_granted("ended"));
         };
         // Cloned: the counts below change `kept` (a start, not a hot path).
@@ -451,7 +475,7 @@ impl StartGrants {
         kept.last.insert(ask.asker.to_string(), now_ms);
         // t-6456: counted on disk before it is let through; not kept there, it is not let through (fail-closed, as `set`).
         if self.save_starts().is_err() {
-            if let Some(kept) = self.by_project.get_mut(project_id) {
+            if let Some(kept) = self.by_project.get_mut(&key(project_id)) {
                 kept.starts.pop_back();
                 kept.last.remove(ask.asker);
             }
@@ -489,14 +513,14 @@ impl StartGrants {
     /// Whether the project's grant starts helpers skipping permissions, while it is kept.
     pub fn skips(&self, project_id: &str) -> Option<bool> {
         self.by_project
-            .get(project_id)
+            .get(&key(project_id))
             .map(|k| k.grant.skip_permissions)
     }
 
     /// The project's grant id, while it is kept.
     pub fn grant_id(&self, project_id: &str) -> Option<&str> {
         self.by_project
-            .get(project_id)
+            .get(&key(project_id))
             .map(|k| k.grant.grant_id.as_str())
     }
 
@@ -1140,6 +1164,72 @@ mod tests {
         let (s, dropped) = StartGrants::load(NODE, &d, NOW + 8 * 24 * HOUR_MS, &ok);
         assert_eq!(dropped[0].reason, "ended");
         assert!(!s.in_force("p-1", NOW + 8 * 24 * HOUR_MS));
+    }
+
+    /// ADR-0189 (A): a grant the owner signed under a moved repository's old id is the project's grant under the new id: in force,
+    /// ended and read back under it; never another repository's. Two kept for the project (old and new id): the newer is in force.
+    #[test]
+    fn a_grant_signed_under_a_moved_projects_old_id_is_the_projects_under_the_new_one() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let d = dir("moved");
+        let work = d.join("work");
+        let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+        s.set(grant(&old, &work), NOW, &ok, &fresh).unwrap();
+        assert!(s.in_force(&new, NOW) && s.in_force(&old, NOW));
+        assert_eq!(s.grant_id(&new), Some("0123456789abcdef0123456789abcdef"));
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            assert!(!s.in_force(&other, NOW), "{other}");
+        }
+        let (mut s, dropped) = StartGrants::load(NODE, &d, NOW, &ok);
+        assert!(dropped.is_empty());
+        assert!(s.in_force(&new, NOW));
+        // A newer grant signed under the new id replaces it.
+        let mut newer = grant(&new, &work);
+        newer.grant_id = "fedcba9876543210fedcba9876543210".into();
+        newer.issued_at_ms = NOW + 1;
+        s.set(newer, NOW, &ok, &fresh).unwrap();
+        assert_eq!(s.grant_id(&old), Some("fedcba9876543210fedcba9876543210"));
+        assert!(s.end(&old).unwrap());
+        assert!(!s.in_force(&new, NOW));
+        // A file holding both (an older node kept its grant beside the newer one): the newer is in force, the other said replaced.
+        let both = [grant(&old, &work), {
+            let mut g = grant(&new, &work);
+            g.grant_id = "fedcba9876543210fedcba9876543210".into();
+            g.issued_at_ms = NOW + 1;
+            g
+        }];
+        for order in [[0, 1], [1, 0]] {
+            let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+            for i in order {
+                s.by_project
+                    .insert(format!("{i}"), Kept::new(both[i].clone()));
+            }
+            s.save().unwrap();
+            let (s, dropped) = StartGrants::load(NODE, &d, NOW, &ok);
+            assert_eq!(
+                s.grant_id(&new),
+                Some("fedcba9876543210fedcba9876543210"),
+                "{order:?}"
+            );
+            assert_eq!(
+                dropped,
+                vec![Dropped {
+                    project_id: old.clone(),
+                    reason: "replaced"
+                }],
+                "{order:?}"
+            );
+            let (mut s, _) = StartGrants::load(NODE, &d, NOW, &ok);
+            let _ = s.end(&new);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// t-6456 (F2611): a grant's starts of the last hour are kept beside it, so a node's restart within the hour does not count them

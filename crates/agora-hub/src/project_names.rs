@@ -154,6 +154,9 @@ pub fn folders(view: &View) -> Vec<Folder> {
 /// Finds the project `project` on `machine`, as the owner typed them. `machine` is a node id or a host name (an id first, since ids are
 /// unique). `project` is the project's id, its name, or the full path of one of its folders; an id wins over a name.
 pub fn resolve(view: &View, machine: &str, project: &str) -> Resolved {
+    // ADR-0189 (and ADR-0115): an id the owner typed in a former spelling (a repository that moved) names the project the view holds
+    // under its id now; a name or a path is unchanged by the fold.
+    let project = &*agora_core::fold_project_id(project);
     let all = folders(view);
     let hosts = hosts(view);
     let nodes: BTreeSet<&str> = if hosts.contains_key(machine) {
@@ -323,6 +326,30 @@ mod tests {
         Resolved::One {
             node: node.into(),
             project: project.into(),
+        }
+    }
+
+    /// ADR-0189: the owner may type a moved repository's project by its old id; it names the project under the new one, never another
+    /// repository's.
+    #[test]
+    fn a_moved_repositorys_project_is_found_by_its_old_id() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let v = view(&[
+            online("n1", "laptop"),
+            checkout("n1", "c1", &old, "/home/a/agora"),
+        ]);
+        assert_eq!(resolve(&v, "laptop", &old), one("n1", &new));
+        assert_eq!(resolve(&v, "laptop", &new), one("n1", &new));
+        assert_eq!(resolve(&v, "laptop", "agora"), one("n1", &new));
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            assert_ne!(resolve(&v, "laptop", &other), one("n1", &new), "{other}");
         }
     }
 

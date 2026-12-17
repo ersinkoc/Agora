@@ -105,6 +105,34 @@ fn add_draft(
 }
 
 impl Hub {
+    /// The item `task` of `project` investigates, as kept when it was opened. ADR-0189: one opened before the project's repository
+    /// moved is kept under a former id; it is given under the project's id (the first kept, its own id first).
+    pub(super) fn github_investigation_source(
+        &self,
+        project: &str,
+        task: &str,
+    ) -> Result<Option<ProjectGitHubInvestigate>, crate::store::StoreError> {
+        for id in std::iter::once(project.to_string()).chain(agora_core::former_ids(project)) {
+            let Some(bytes) = self
+                .store
+                .setting(&format!("github.investigation.source.{id}/{task}"))?
+            else {
+                continue;
+            };
+            let source = ProjectGitHubInvestigate::decode(bytes.as_slice())
+                .map_err(|e| crate::store::StoreError(e.to_string()))?;
+            return Ok(
+                (agora_core::fold_project_id(&source.project_id) == project).then(|| {
+                    ProjectGitHubInvestigate {
+                        project_id: project.to_string(),
+                        ..source
+                    }
+                }),
+            );
+        }
+        Ok(None)
+    }
+
     fn read_github_drafts(
         &self,
         key: &str,
@@ -164,11 +192,9 @@ impl Hub {
             return Err(invalid("task_id"));
         }
         let source = self
-            .store
-            .setting(&format!("github.investigation.source.{task_key}"))
+            .github_investigation_source(project, task_id)
             .map_err(|_| internal())?
             .ok_or_else(|| invalid("task_id"))?;
-        let source = ProjectGitHubInvestigate::decode(source.as_slice()).map_err(|_| internal())?;
         let binding = view.github_project(project, |_| true);
         let summary = binding
             .summary
@@ -183,7 +209,11 @@ impl Hub {
         };
         agora_protocol::github_action::validate_draft_input(&input)?;
         let key = format!("github.drafts.{project}");
-        let mut queue = self.read_github_drafts(&key, summary.repository_id, &binding.node_id)?;
+        // ADR-0189: a queue kept before the project's repository moved is read under its new id; it is written under the new one.
+        let read_key = crate::store::project_setting_key(&*self.store, "github.drafts.", project)
+            .map_err(|_| internal())?;
+        let mut queue =
+            self.read_github_drafts(&read_key, summary.repository_id, &binding.node_id)?;
         Ok(add_draft(&mut queue, &input, task_id)?.then(|| (key, queue.encode_to_vec())))
     }
 
@@ -204,7 +234,11 @@ impl Hub {
             .filter(|_| binding.node_id == request.binding_node_id)
             .ok_or_else(|| invalid("binding"))?;
         let key = format!("github.drafts.{project}");
-        let mut queue = self.read_github_drafts(&key, summary.repository_id, &binding.node_id)?;
+        // ADR-0189: a queue kept before the project's repository moved is read under its new id; it is written under the new one.
+        let read_key = crate::store::project_setting_key(&*self.store, "github.drafts.", &project)
+            .map_err(|_| internal())?;
+        let mut queue =
+            self.read_github_drafts(&read_key, summary.repository_id, &binding.node_id)?;
         match &request.change {
             None => return Ok(queue),
             Some(Change::Create(input)) => {

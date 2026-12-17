@@ -412,12 +412,14 @@ struct Ends {
 }
 
 impl Ends {
-    /// The ends a check of `task_id` of that flow is ended by, so far.
+    /// The ends a check of `task_id` of that flow is ended by, so far. ADR-0189: kept by the project's folded id, so an end named
+    /// under a former id of the project ends its checks too.
     fn of(&self, project_id: &str, flow_sha256: &[u8], task_id: &str) -> [u64; 3] {
+        let project = agora_core::fold_project_id(project_id);
         let count = |task: Option<&str>| {
             self.flows
                 .get(&(
-                    project_id.to_string(),
+                    project.to_string(),
                     flow_sha256.to_vec(),
                     task.map(str::to_string),
                 ))
@@ -505,7 +507,8 @@ impl FlowChecks {
             );
         };
         let wire = req.statement.as_ref().map(prost::Message::encode_to_vec);
-        if kept.project_id != req.project_id
+        // ADR-0189 (A): a flow the owner signed under a former id of the project (a repository that moved) is the project's.
+        if !agora_core::same_project(&kept.project_id, &req.project_id)
             || kept.flow_sha256 != req.flow_sha256
             || wire.as_deref() != Some(prost::Message::encode_to_vec(&kept).as_slice())
         {
@@ -636,7 +639,8 @@ impl FlowChecks {
         Ok(())
     }
 
-    /// Ends the running checks of a flow (one task's with `task_id`): stopped, replaced or expired. They answer nothing.
+    /// Ends the running checks of a flow (one task's with `task_id`): stopped, replaced or expired. They answer nothing. ADR-0189: an
+    /// end that names the project under a former id (a repository that moved) ends them too, failing toward stopping.
     pub fn end(&self, project_id: &str, flow_sha256: &[u8], task_id: Option<&str>) {
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         *self
@@ -645,13 +649,13 @@ impl FlowChecks {
             .unwrap_or_else(|e| e.into_inner())
             .flows
             .entry((
-                project_id.to_string(),
+                agora_core::fold_project_id(project_id).into_owned(),
                 flow_sha256.to_vec(),
                 task_id.map(str::to_string),
             ))
             .or_default() += 1;
         for r in running.values() {
-            if r.project_id == project_id
+            if agora_core::same_project(&r.project_id, project_id)
                 && r.flow_sha256 == flow_sha256
                 && task_id.is_none_or(|t| t == r.task_id)
             {
@@ -1175,6 +1179,8 @@ mod tests {
     fn rig_at(tag: &str, s: v1::FlowStatement, now: fn() -> u64) -> Rig {
         let dir = temp(tag);
         let policy = Arc::new(Mutex::new("give_and_check"));
+        let held_in = s.project_id.clone();
+        let holds_in = held_in.clone();
         let kept = Arc::new(Mutex::new(Some(s)));
         let vouch = Arc::new(AtomicBool::new(true));
         let holder = Arc::new(AtomicBool::new(true));
@@ -1199,7 +1205,7 @@ mod tests {
                     k.lock()
                         .unwrap()
                         .clone()
-                        .filter(|s| s.project_id == project)
+                        .filter(|s| agora_core::same_project(&s.project_id, project))
                         .map(|s| (4, s))
                 }),
                 vouched: Box::new(move |_, _| {
@@ -1214,7 +1220,9 @@ mod tests {
                         came.send(()).unwrap();
                         go.recv().unwrap();
                     }
-                    (h.load(Ordering::SeqCst) && agent == "a1" && project == "p" && task == "t-1")
+                    // The holder is in the project of the flow kept (`p` in every test but the moved one's).
+                    let in_project = agora_core::same_project(&held_in, project);
+                    (h.load(Ordering::SeqCst) && agent == "a1" && in_project && task == "t-1")
                         .then(|| Holder {
                             checkout: d.clone(),
                             sandbox: None,
@@ -1229,7 +1237,7 @@ mod tests {
                     let holds = !missed
                         && h2.load(Ordering::SeqCst)
                         && agent == "a1"
-                        && project == "p"
+                        && agora_core::same_project(&holds_in, project)
                         && task == "t-1";
                     if let Some(tx) = l2.lock().unwrap().as_ref() {
                         let _ = tx.send(());
@@ -1370,6 +1378,78 @@ mod tests {
         assert!(code(&r.checks.start(&request(&s, 3), done).unwrap_err())
             .1
             .contains("signature"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// ADR-0189 (A): a flow the owner signed under a moved repository's old id runs its checks for the project under the new id; a
+    /// request for another repository finds none in force.
+    #[test]
+    fn a_flow_signed_under_a_moved_projects_old_id_runs_its_checks_under_the_new_one() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let s = v1::FlowStatement {
+            project_id: old.clone(),
+            ..statement("echo ok", 30)
+        };
+        let r = rig("moved", s.clone());
+        // A1: folding touches the project only: under the new id, a request naming another flow, step or task still fails its checks.
+        for (field, change) in [
+            (
+                "flow.stale_version",
+                &(|q: &mut v1::FlowCheckRun| q.flow_sha256 = vec![0; 32])
+                    as &dyn Fn(&mut v1::FlowCheckRun),
+            ),
+            ("flow.stale_version", &|q: &mut v1::FlowCheckRun| {
+                q.statement.as_mut().unwrap().nonce = "f".repeat(32)
+            }),
+            ("flow.check_refused", &|q: &mut v1::FlowCheckRun| {
+                q.step_id = "give".into()
+            }),
+            ("flow.check_refused", &|q: &mut v1::FlowCheckRun| {
+                q.task_id = "t-2".into()
+            }),
+            ("flow.check_refused", &|q: &mut v1::FlowCheckRun| {
+                q.agent_id = "a2".into()
+            }),
+        ] {
+            let (done, _rx) = answer();
+            let mut req = v1::FlowCheckRun {
+                project_id: new.clone(),
+                ..request(&s, 3)
+            };
+            change(&mut req);
+            assert_eq!(code(&r.checks.start(&req, done).unwrap_err()).0, field);
+        }
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            let (done, _rx) = answer();
+            let req = v1::FlowCheckRun {
+                project_id: other.clone(),
+                ..request(&s, 4)
+            };
+            assert_eq!(
+                code(&r.checks.start(&req, done).unwrap_err()).0,
+                "flow.not_enabled",
+                "{other}"
+            );
+        }
+        let (done, rx) = answer();
+        let req = v1::FlowCheckRun {
+            project_id: new.clone(),
+            ..request(&s, 5)
+        };
+        r.checks.start(&req, done).unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .unwrap()
+                .outcome
+        );
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
@@ -1585,6 +1665,49 @@ mod tests {
         assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
         // Three in a row end it.
         r.misses.store(HOLDS_MISSES, Ordering::SeqCst);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// ADR-0189: a stop that names a moved repository's project under its old id ends the project's running check (fail toward
+    /// stopping); one naming another repository leaves it.
+    #[test]
+    fn a_stop_under_a_moved_projects_old_id_ends_its_running_check() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let s = v1::FlowStatement {
+            project_id: new.clone(),
+            ..statement(
+                if cfg!(windows) {
+                    "ping -n 30 127.0.0.1 >NUL"
+                } else {
+                    "sleep 30"
+                },
+                60,
+            )
+        };
+        let r = rig("moved-stop", s.clone());
+        let (done, rx) = answer();
+        let req = v1::FlowCheckRun {
+            project_id: new.clone(),
+            ..request(&s, 6)
+        };
+        r.checks.start(&req, done).unwrap();
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            r.checks.end(&other, &s.flow_sha256, None);
+            assert_eq!(r.checks.running(), 1, "{other}");
+        }
+        r.checks.end(&old, &s.flow_sha256, None);
         assert!(matches!(
             rx.recv_timeout(Duration::from_secs(15)),
             Err(mpsc::RecvTimeoutError::Disconnected)

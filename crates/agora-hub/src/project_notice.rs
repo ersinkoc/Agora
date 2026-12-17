@@ -64,8 +64,8 @@ pub fn settings(
     store: &SqliteStore,
     project: &str,
 ) -> Result<v1::ProjectNoticesSettings, StoreError> {
-    let saved = store
-        .setting(&settings_key(project))?
+    // ADR-0189: settings saved before the project's repository moved are read under its new id.
+    let saved = crate::store::project_setting(store, SETTINGS_PREFIX, project)?
         .and_then(|b| v1::ProjectNoticesSettings::decode(b.as_slice()).ok())
         .unwrap_or_default();
     Ok(v1::ProjectNoticesSettings {
@@ -148,12 +148,22 @@ fn all_of(store: &SqliteStore, glob: &str) -> Result<Vec<v1::ProjectNotice>, Sto
         .collect())
 }
 
-/// `project`'s notices only (the key already separates them; the id is checked again).
+/// `project`'s notices only (the key already separates them; the id is checked again). ADR-0189: with those kept under its former ids
+/// (a repository that moved), given under its id; their own ids differ, so none is given twice.
 fn of_project(store: &SqliteStore, project: &str) -> Result<Vec<v1::ProjectNotice>, StoreError> {
-    Ok(all_of(store, &notices_glob(project))?
-        .into_iter()
-        .filter(|n| n.project_id == project)
-        .collect())
+    let mut mine = Vec::new();
+    for id in std::iter::once(project.to_string()).chain(agora_core::former_ids(project)) {
+        mine.extend(
+            all_of(store, &notices_glob(&id))?
+                .into_iter()
+                .filter(|n| n.project_id == id)
+                .map(|n| v1::ProjectNotice {
+                    project_id: project.to_string(),
+                    ..n
+                }),
+        );
+    }
+    Ok(mine)
 }
 
 /// Removes what the limits and the expiry no longer keep: notices older than 30 days, then the oldest beyond 50 of `project`'s channel,
@@ -587,6 +597,73 @@ mod tests {
         assert_eq!(read("a/b").len(), 1, "pruning a never touches a/b");
         drop(s);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// ADR-0189: the owner's settings and the notices kept before the project's repository moved are the project's under its new id;
+    /// nothing is rewritten.
+    #[test]
+    fn settings_and_notices_kept_under_a_moved_projects_old_id_are_read_under_its_new_one() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        set_settings(
+            &s,
+            &v1::ProjectNoticesSettingsSet {
+                project_id: old.clone(),
+                dispatcher: true,
+                channel: "#dev".into(),
+            },
+            &old,
+        )
+        .unwrap()
+        .unwrap();
+        let read = settings(&s, &new).unwrap();
+        assert_eq!(
+            (
+                read.project_id.as_str(),
+                read.dispatcher,
+                read.channel.as_str()
+            ),
+            (new.as_str(), true, "#dev")
+        );
+        let (k, v) = pending(&s, &old, "t1", 1, 1000).unwrap().unwrap();
+        s.set_setting(&k, &v).unwrap();
+        let (k, v) = pending(&s, &new, "t2", 1, 1001).unwrap().unwrap();
+        s.set_setting(&k, &v).unwrap();
+        let req = v1::ProjectNoticesPage {
+            limit: 50,
+            ..Default::default()
+        };
+        let notices = page(&s, &new, &req, 2000).unwrap().notices;
+        assert_eq!(
+            notices
+                .iter()
+                .map(|n| (n.task_id.as_str(), n.project_id.as_str()))
+                .collect::<Vec<_>>(),
+            [("t1", new.as_str()), ("t2", new.as_str())]
+        );
+        assert_eq!(agent_page(&s, &new, None, 50, 0).unwrap().0, notices);
+        assert!(
+            s.setting(&settings_key(&new)).unwrap().is_none(),
+            "read, not rewritten"
+        );
+        // A2: once the new id has its own settings, they win; the old record is never merged in.
+        set_settings(
+            &s,
+            &v1::ProjectNoticesSettingsSet {
+                project_id: new.clone(),
+                dispatcher: false,
+                channel: String::new(),
+            },
+            &new,
+        )
+        .unwrap()
+        .unwrap();
+        let read = settings(&s, &new).unwrap();
+        assert!(!read.dispatcher && read.channel.is_empty());
     }
 
     #[test]

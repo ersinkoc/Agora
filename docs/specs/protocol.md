@@ -611,6 +611,10 @@ spelling. A node compares a confirmed
 folder binding, a resumed agent's recorded project, a signed launch's project and a device's `device.<id>.projects` with the
 folder's id after folding both, so an id that differs only by this fold is the same project (no `directory.identity_changed`,
 no `agent.folder_changed`); any other change still needs `accept_identity_change`.
+ADR-0189: the same fold names a repository in the table of known moves (`agora_core::KNOWN_MOVES`, compiled in) where it lives
+now: `github.com/ersinkoc/agora#<root>` is read as `github.com/agorawing/agora#<root>` everywhere the case fold applies, and a
+statement the owner signed under the former id (a team grant, a flow, a start grant, a shared item's scope, a GitHub action) is
+the project's, its signature checked over the bytes as signed. No message changes shape.
 
 `WorkspaceRegistered` (event tag 24: `workspace_id`, `node_id`, `project_id`, `path`, `git_root`, `branch`,
 `managed_worktree`, `files_changed`) and `AgentWorkspaceBound` (35: `agent_id`, `workspace_id`) precede `AgentStarted`.

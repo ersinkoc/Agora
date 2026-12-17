@@ -1454,8 +1454,8 @@ mod tests {
         let file = p.join("bindings.json");
         let root = "0123456789abcdef0123456789abcdef01234567";
         let (cased, folded) = (
-            format!("github.com/Ersinkoc/Agora#{root}"),
-            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/Example/Project#{root}"),
+            format!("github.com/example/project#{root}"),
         );
         let other_host = format!("git.example.org/O/R#{root}");
         std::fs::create_dir_all(&p).unwrap();
@@ -1477,14 +1477,14 @@ mod tests {
         assert_eq!(
             b.previous(&info(
                 "/work",
-                &format!("github.com/ersinkoc/agora2#{root}")
+                &format!("github.com/example/project2#{root}")
             )),
             folded
         );
         assert_eq!(
             b.previous(&info(
                 "/work",
-                &format!("github.com/ersinkoc/agora#{}", "f".repeat(40))
+                &format!("github.com/example/project#{}", "f".repeat(40))
             )),
             folded
         );
@@ -1500,6 +1500,44 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(written["/work"], folded);
         assert_eq!(written["/self-hosted"], other_host);
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// ADR-0189 decision 5: a folder confirmed under a moved repository's old id is the same project under the new one: no "identity
+    /// changed", and the next confirmation writes the new id. Another root, or another repository of either owner, is still a change.
+    #[test]
+    fn a_binding_made_under_a_moved_repositorys_old_id_is_the_same_project() {
+        let p = temp("binding-moved");
+        let file = p.join("bindings.json");
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&serde_json::json!({ "/work": old })).unwrap(),
+        )
+        .unwrap();
+        let info = |id: &str| v1::DirectoryInfo {
+            path: "/work".into(),
+            project_id: id.into(),
+            ..Default::default()
+        };
+        let mut b = Bindings::load(file.clone());
+        assert_eq!(b.previous(&info(&new)), "");
+        for other in [
+            format!("github.com/agorawing/agora#{}", "f".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+            format!("github.com/ersinkoc/agora2#{root}"),
+        ] {
+            assert_eq!(b.previous(&info(&other)), new, "{other}");
+        }
+        b.confirm(&info(&new)).unwrap();
+        let written: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(written["/work"], new);
         let _ = std::fs::remove_dir_all(p);
     }
 

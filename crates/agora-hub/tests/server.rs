@@ -5905,14 +5905,14 @@ async fn next_command<T>(
     }
 }
 
-/// ADR-0115 over real sockets: an older node whose clone's remote is `…/ersinkoc/Agora` and a newer one that folds it to
-/// `…/ersinkoc/agora` are one project. The window gets the older node's events with the folded id (as its snapshot has them), the
+/// ADR-0115 over real sockets: an older node whose clone's remote is `…/example/Project` and a newer one that folds it to
+/// `…/example/project` are one project. The window gets the older node's events with the folded id (as its snapshot has them), the
 /// board asks both to join, and the join and a window's start reach the older node in its own spelling.
 #[tokio::test]
 async fn an_older_and_a_newer_node_with_two_cases_of_one_github_repository_are_one_project() {
     let root = "db6f7d0123456789abcdef0123456789abcdef01";
-    let old_id = format!("github.com/ersinkoc/Agora#{root}");
-    let folded = format!("github.com/ersinkoc/agora#{root}");
+    let old_id = format!("github.com/example/Project#{root}");
+    let folded = format!("github.com/example/project#{root}");
     let st = Arc::new(ServerState {
         hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
         support: Support {

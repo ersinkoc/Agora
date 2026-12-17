@@ -1674,6 +1674,56 @@ mod tests {
         .unwrap()
     }
 
+    /// ADR-0189: an attempt recorded, or an action prepared, under a moved repository's old id is the project's under the new id, so an
+    /// attempt is answered again and never sent twice; another repository's never is.
+    #[test]
+    fn an_attempt_recorded_under_a_moved_projects_old_id_is_never_sent_twice() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let recorded = Attempt {
+            project: old.clone(),
+            ..f2580_attempt(1, true, 0)
+        };
+        let repository = recorded.repository;
+        assert!(attempt_belongs_to_project(&recorded, &new, repository));
+        let prepared = |project: &str| agora_protocol::v1::GitHubPreparedAction {
+            project_id: project.into(),
+            node_id: "node".into(),
+            repository_id: repository,
+            ..Default::default()
+        };
+        let request = |project: &str| GitHubActionExecute {
+            project_id: project.into(),
+            repository_id: repository,
+            ..Default::default()
+        };
+        assert!(prepared_action_matches_request(
+            &prepared(&old),
+            &request(&new),
+            "node"
+        ));
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            assert!(
+                !attempt_belongs_to_project(&recorded, &other, repository),
+                "{other}"
+            );
+            assert!(
+                !prepared_action_matches_request(&prepared(&old), &request(&other), "node"),
+                "{other}"
+            );
+            assert!(
+                !prepared_action_matches_request(&prepared(&other), &request(&new), "node"),
+                "{other}"
+            );
+        }
+    }
+
     /// F2580 (t-5261): a journal full by bytes long before `MAX_ATTEMPTS` (recent delivered attempts only) makes room for the next
     /// attempt, as F1 promises: the intent is written, the provider called and its id kept on disk.
     #[test]

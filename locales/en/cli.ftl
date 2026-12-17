@@ -391,6 +391,7 @@ doctor-board-rows-aside = { $detail ->
        *[other] were
     } set aside in { $path }; the rest of the board runs. The local service keeps that file and never deletes it: look at what it holds, then delete it by hand.
 doctor-board-rows-aside-unreadable = The cards this machine's board set aside, in { $detail }, cannot be read. The local service keeps the file and never deletes it; until it can be read again, a card the board cannot read keeps the board from opening: its tasks are refused, and its store is kept as it is.
+doctor-board-project-former-id = This machine's board keeps project { $detail } under that name, because it also holds the same project under its current name, { $now } (its repository moved, or its name differs only in letter case). Nothing was merged or removed: the cards under the old name stay as they were and the rest of the board runs.
 doctor-board-rows-aside-near-full = The file of cards this machine's board set aside, { $path }, is { $detail }% full. Once it is full, a card the board cannot read keeps the board from opening (its tasks are refused, and its store is kept as it is) until you clear the file: look at what it holds, then delete it by hand.
 doctor-registry-off = Agents from the public agent list are switched off on this machine (policy line `agents.registry = off`): it neither offers nor starts them. Your own agent descriptions are not affected.
 doctor-registry-denied = { $detail ->

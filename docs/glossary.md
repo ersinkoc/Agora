@@ -11,7 +11,7 @@ Use these terms exactly in code, docs, and protocol. The UI uses plain-language 
 | **Hub** | Central service. Aggregates nodes, owns identity, routing, event store, approvals, and mesh broker. Serves the web client. |
 | **Node** | Daemon on one machine. Owns terminals, agent processes, files, and git operations on that machine. |
 | **Client** | A user interface connected to the hub: web, desktop (Tauri), TUI, or CLI. |
-| **Project** | A logical group of sessions/checkouts across machines; optional portable `project_id`, otherwise Git remote + root commit. A standalone folder can stay node-local. |
+| **Project** | A logical group of sessions/checkouts across machines; optional portable `project_id`, otherwise Git remote + root commit; a repository that moved keeps its project (ADR-0189). A standalone folder can stay node-local. |
 | **Checkout** | A project's working copy on a specific node. |
 | **Workspace** | A canonical working directory on one node, selected by the owner. May be shared, a subdirectory, non-Git, or an explicitly created worktree. |
 | **Worktree** | An optional isolated Git working copy/branch created by the node on explicit request. |

@@ -573,16 +573,34 @@ impl Hub {
         let Ok(projects) = self.store().settings_with_prefix_keyed("quota.project.") else {
             return 0;
         };
+        // ADR-0189: a row kept under a moved project's former id is its project's, named by the folded id; when the project has rows
+        // under both, the one the project's own reader takes is in force (its own id first), so a project is looked at once. A row
+        // kept only under a spelling that is neither (an older hub's case spelling, ADR-0115) is read as it is, as before.
+        let mut folded: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for (key, bytes) in projects {
+            if let Some(kept) = key.strip_prefix("quota.project.") {
+                folded
+                    .entry(agora_core::fold_project_id(kept).into_owned())
+                    .or_insert(bytes);
+            }
+        }
         // The projects that share, decoded first: with none, the view is never copied (agora-ac's nit).
-        let projects: Vec<(String, agora_protocol::v1::ProjectQuotaSettings)> = projects
+        let projects: Vec<(String, agora_protocol::v1::ProjectQuotaSettings)> = folded
             .into_iter()
-            .filter_map(|(key, bytes)| {
-                let project = key.strip_prefix("quota.project.")?.to_string();
+            .filter_map(|(project, spelled)| {
                 let settings =
-                    <agora_protocol::v1::ProjectQuotaSettings as prost::Message>::decode(
-                        bytes.as_slice(),
-                    )
-                    .ok()?;
+                    match crate::store::project_setting(self.store(), "quota.project.", &project)
+                        .ok()?
+                    {
+                        Some(_) => crate::project_quota::settings(self.store(), &project).ok()?,
+                        None => agora_protocol::v1::ProjectQuotaSettings {
+                            project_id: project.clone(),
+                            ..<agora_protocol::v1::ProjectQuotaSettings as prost::Message>::decode(
+                                spelled.as_slice(),
+                            )
+                            .ok()?
+                        },
+                    };
                 settings.share.then_some((project, settings))
             })
             .collect();
@@ -790,12 +808,17 @@ mod tests {
     /// A hub where machine n1 (link agreed on `usage.quota_routes.v1`, not connected now) holds P, runs an agent of P on `ACCT`, which
     /// the owner put in team-max, and read team-max as critical just now.
     fn hub(share: bool) -> Hub {
+        hub_of(P, P, share)
+    }
+
+    /// [`hub`] with the project's settings kept under `settings_of` and its machine's events naming `project`.
+    fn hub_of(settings_of: &str, project: &str, share: bool) -> Hub {
         let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
         let now = now_ms();
         crate::project_quota::save(
             hub.store(),
             &ProjectQuotaSettings {
-                project_id: P.into(),
+                project_id: settings_of.into(),
                 share,
                 routes: vec!["solo".into(), "team-max".into()],
                 ..Default::default()
@@ -838,14 +861,14 @@ mod tests {
             Body::CheckoutDiscovered(CheckoutDiscovered {
                 node_id: "n1".into(),
                 checkout_id: "co".into(),
-                project_id: P.into(),
+                project_id: project.into(),
                 path: "/w".into(),
             }),
             Body::AgentStarted(AgentStarted {
                 node_id: "n1".into(),
                 agent_id: "agent-1".into(),
                 kind: "claude-code".into(),
-                project_id: P.into(),
+                project_id: project.into(),
                 account_id: ACCT.into(),
                 ..Default::default()
             }),
@@ -862,7 +885,7 @@ mod tests {
             }),
             // agent-1 holds t-1 on n1's own board.
             Body::LocalTaskBoardChanged(agora_protocol::v1::LocalTaskBoardChanged {
-                project_id: P.into(),
+                project_id: project.into(),
                 revision: 1,
                 task: Some(agora_protocol::v1::local_task_board_changed::Task::Upsert(
                     agora_protocol::v1::LocalTaskBoardRow {
@@ -1190,5 +1213,56 @@ mod tests {
         // The same state a minute later: nothing.
         assert_eq!(hub.quota_notice_tick(&mut tracker, later + 60_000), 0);
         assert!(rx.try_recv().is_err());
+    }
+    const ROOT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// The notices [`a_routes_change_is_told_to_its_holder_once`] counts, for a hub made by `make`: the first look, then two hours on.
+    fn notices_of(make: impl FnOnce() -> Hub) -> (usize, usize) {
+        let hub = make();
+        let caps = vec![
+            agora_protocol::handshake::QUOTA_VIEW_V1.to_string(),
+            agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+        ];
+        let (_link, _rx) = hub.router().register_with_capabilities("n1", caps);
+        let mut tracker = crate::quota_notices::Tracker::default();
+        let now = now_ms();
+        let first = hub.quota_notice_tick(&mut tracker, now);
+        (
+            first,
+            hub.quota_notice_tick(&mut tracker, now + 2 * 3_600_000),
+        )
+    }
+
+    /// ADR-0189: settings kept before the project's repository moved still tell the project's agents of their route's change; when the
+    /// project also has settings under its new id, those are the ones in force.
+    #[test]
+    fn a_moved_projects_settings_kept_under_its_old_id_still_tell_its_agents() {
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{ROOT}"),
+            format!("github.com/agorawing/agora#{ROOT}"),
+        );
+        assert_eq!(notices_of(|| hub_of(&old, &new, true)), (0, 1));
+        // A row kept only under an older hub's case spelling (ADR-0115) still tells them, as before.
+        assert_eq!(
+            notices_of(|| hub_of("github.com/Acme/App#a1b2", P, true)),
+            (0, 1)
+        );
+        assert_eq!(
+            notices_of(|| {
+                let hub = hub_of(&old, &new, true);
+                crate::project_quota::save(
+                    hub.store(),
+                    &ProjectQuotaSettings {
+                        project_id: new.clone(),
+                        share: false,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                hub
+            }),
+            (0, 0),
+            "the new id's own settings, not shared, are in force"
+        );
     }
 }

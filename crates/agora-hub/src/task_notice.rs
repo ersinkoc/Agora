@@ -104,10 +104,8 @@ pub(crate) fn enable(store: &SqliteStore, project: &str) -> Result<(), StoreErro
 }
 
 pub(crate) fn enabled(store: &SqliteStore, project: &str) -> Result<bool, StoreError> {
-    Ok(store
-        .setting(&format!("{ENABLE_PREFIX}{project}"))?
-        .as_deref()
-        == Some(b"on"))
+    // ADR-0189: one turned on before the project's repository moved is read under its new id.
+    Ok(crate::store::project_setting(store, ENABLE_PREFIX, project)?.as_deref() == Some(b"on"))
 }
 
 pub(crate) fn load(store: &SqliteStore) -> Result<Queue, StoreError> {
@@ -267,6 +265,28 @@ pub(crate) async fn run(hub: &Hub) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0189: notices turned on before the project's repository moved stay on under its new id.
+    #[test]
+    fn notices_turned_on_under_a_moved_projects_old_id_stay_on_under_its_new_one() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        assert!(!enabled(
+            &store,
+            "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567"
+        )
+        .unwrap());
+        enable(
+            &store,
+            "github.com/ersinkoc/agora#0123456789abcdef0123456789abcdef01234567",
+        )
+        .unwrap();
+        assert!(enabled(
+            &store,
+            "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567"
+        )
+        .unwrap());
+        assert!(!enabled(&store, "github.com/agorawing/other#0123").unwrap());
+    }
 
     fn parent() -> ReviewParent {
         ReviewParent {

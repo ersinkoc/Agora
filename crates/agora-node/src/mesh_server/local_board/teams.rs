@@ -95,6 +95,16 @@ pub(in crate::mesh_server) enum TeamWrite<E> {
 }
 
 impl StoredTeam {
+    /// ADR-0189: the project this team is kept under, which the board's open may fold.
+    pub(super) fn project_mut(&mut self) -> &mut String {
+        &mut self.project
+    }
+
+    /// The project this team is kept under.
+    pub(super) fn project(&self) -> &str {
+        &self.project
+    }
+
     fn from_team(project: &str, team: &TeamState) -> Self {
         Self {
             project: project.to_string(),

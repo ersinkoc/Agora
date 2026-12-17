@@ -78,8 +78,9 @@ fn assignment(a: v1::SpecialistAssignment) -> Option<(AgentIdentity, Assignment)
 
 /// Read only what this writer could have stored. A missing field in a
 /// nonempty catalogue cannot silently turn a specialist into a base member.
+/// ADR-0189: a catalogue stored under a project's former id (a repository that moved) is that project's.
 pub fn restore(project: &str, team: TeamState, c: v1::SpecialistCatalogue) -> Option<TeamState> {
-    if project != c.project_id
+    if !agora_core::same_project(project, &c.project_id)
         || team.version() != c.team_version
         || c.definitions.is_empty()
         || c.definitions.len() > MAX_DEFINITIONS
@@ -264,6 +265,22 @@ mod tests {
         assert!(restore("other", bare(3), wire.clone()).is_none());
         assert!(restore("p", bare(4), wire.clone()).is_none());
         assert_eq!(restore("p", bare(3), wire.clone()).unwrap(), team);
+        // ADR-0189: stored under a moved repository's old id, it is the project's under the new one; never another repository's.
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let at = |id: &str| catalogue(id, &team);
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        assert_eq!(restore(&new, bare(3), at(&old)).unwrap(), team);
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/ersinkoc/agora2#{root}"),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            assert!(restore(&new, bare(3), at(&other)).is_none(), "{other}");
+            assert!(restore(&other, bare(3), at(&new)).is_none(), "{other}");
+        }
         let mut enable = v1::SpecialistFlowEnable {
             statement: Some(v1::FlowStatement {
                 team_version: 4,

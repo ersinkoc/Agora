@@ -234,9 +234,10 @@ pub fn judge(
     Ok(())
 }
 
-/// Whether an item's scope covers an agent of `kind` in `project`.
+/// Whether an item's scope covers an agent of `kind` in `project`. ADR-0189 (A): a scope the owner signed under a former id of the
+/// project (a repository that moved) covers it.
 pub fn covers(scope: &v1::ShareScope, project: &str, kind: &str) -> bool {
-    (scope.project_id.is_empty() || scope.project_id == project)
+    (scope.project_id.is_empty() || agora_core::same_project(&scope.project_id, project))
         && (scope.kinds.is_empty() || scope.kinds.iter().any(|k| k == kind))
 }
 
@@ -2925,6 +2926,25 @@ mod tests {
         };
         assert!(covers(&one, "p", "claude-code"));
         assert!(!covers(&one, "q", "claude-code") && !covers(&one, "p", "codex"));
+        // ADR-0189 (A): signed under a moved repository's old id, it covers the project under the new one; never another repository.
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let scoped = |project: &str| v1::ShareScope {
+            project_id: project.into(),
+            ..one.clone()
+        };
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        assert!(covers(&scoped(&old), &new, "claude-code"));
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            assert!(!covers(&scoped(&old), &other, "claude-code"), "{other}");
+            assert!(!covers(&scoped(&other), &new, "claude-code"), "{other}");
+            assert!(!covers(&scoped(&new), &other, "claude-code"), "{other}");
+        }
     }
 
     /// A test's folder, removed when the test ends (before, every run left an agora-shared-* folder in the temp folder). Bind it before what is

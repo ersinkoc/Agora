@@ -7291,11 +7291,18 @@ mod hub_tests {
         }
     }
 
-    /// ADR-0115: `old` (an older node, its clone's remote `…/ersinkoc/Agora`) and `new` (a newer node, which folds `…/ersinkoc/agora`).
+    /// ADR-0115: `old` (an older node, its clone's remote `…/example/Project`) and `new` (a newer node, which folds `…/example/project`).
     fn two_spellings(hub: &Hub) -> (String, String) {
+        two_spellings_of(
+            hub,
+            format!("github.com/example/Project#{ROOT_0115}"),
+            format!("github.com/example/project#{ROOT_0115}"),
+        )
+    }
+
+    /// [`two_spellings`] with node `old` naming the project `old` and node `new` naming it `folded`.
+    fn two_spellings_of(hub: &Hub, old: String, folded: String) -> (String, String) {
         let sup = support();
-        let old = format!("github.com/ersinkoc/Agora#{ROOT_0115}");
-        let folded = format!("github.com/ersinkoc/agora#{ROOT_0115}");
         for (node, project) in [("old", &old), ("new", &folded)] {
             let mut s = open_session(hub, &sup, node);
             hub.ingest(&mut s, &online(node, 1)).unwrap();
@@ -7415,6 +7422,89 @@ mod hub_tests {
             .expect("taken");
         assert_eq!(info.state, v::FlowState::Enabled as i32);
         assert_eq!(recorded(&hub), 1);
+        remove_db(&path);
+    }
+
+    /// ADR-0189 decision 5: a node that still names a moved repository by its old id (a release before the table) is in one project
+    /// with a node that names it by the new one: in the view, the rebuilt view, board membership and the board; a command about the
+    /// project reaches each node in its own spelling.
+    #[test]
+    fn an_older_nodes_moved_project_id_is_one_project_with_a_newer_nodes() {
+        let (hub, path) = hub_on_file("adr0189-one-project");
+        let (old, folded) = two_spellings_of(
+            &hub,
+            format!("github.com/ersinkoc/agora#{ROOT_0115}"),
+            format!("github.com/agorawing/agora#{ROOT_0115}"),
+        );
+        let check = |view: &View| {
+            assert_eq!(view.checkouts["old/c"].1, folded);
+            assert_eq!(view.checkouts["new/c"].1, folded);
+            assert_eq!(view.agents["old/a"].project_id, folded);
+            assert_eq!(view.agents["new/a"].project_id, folded);
+            assert_eq!(crate::board::nodes_with(view, &folded), ["new", "old"]);
+            assert!(crate::board::nodes_with(view, &old).is_empty());
+            assert_eq!(view.spelled_for("old", &folded), old);
+            assert_eq!(view.spelled_for("new", &folded), folded);
+        };
+        check(&hub.view().0);
+        check(&View::rebuild(hub.store()).unwrap().0);
+        let mut asked = hub.board_membership(4);
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                ("new".to_string(), folded.clone()),
+                ("old".to_string(), folded.clone())
+            ]
+        );
+        hub.board_join_settled("old", &folded);
+        hub.board_join_settled("new", &folded);
+        let made = hub.board_call(
+            "old",
+            &board_call_0115(&old, "task_create", r#"{"title":"ship it"}"#),
+            5,
+        );
+        assert!(
+            matches!(
+                made.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            made.verdict
+        );
+        match hub
+            .board_call("new", &board_call_0115(&folded, "task_list", "{}"), 6)
+            .verdict
+        {
+            crate::board::Verdict::Done { result, .. } => {
+                assert!(result.to_string().contains("ship it"), "{result}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(hub.view().0.tasks.values().all(|t| t.project_id == folded));
+        let join = |node: &str| match hub
+            .spelled_for(
+                node,
+                agora_protocol::v1::CommandRequest {
+                    command: Some(agora_protocol::v1::command_request::Command::BoardJoin(
+                        agora_protocol::v1::BoardJoin {
+                            project_id: folded.clone(),
+                        },
+                    )),
+                    ..Default::default()
+                },
+            )
+            .command
+        {
+            Some(agora_protocol::v1::command_request::Command::BoardJoin(j)) => j.project_id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(join("old"), old);
+        assert_eq!(join("new"), folded);
+        drop(hub);
         remove_db(&path);
     }
 
@@ -7616,7 +7706,7 @@ mod hub_tests {
     fn every_board_stored_under_an_older_spelling_is_merged_once() {
         let (hub, path) = hub_on_file("adr0115-many-boards");
         let (old, folded) = two_spellings(&hub);
-        let upper = format!("github.com/ERSINKOC/AGORA#{ROOT_0115}");
+        let upper = format!("github.com/EXAMPLE/PROJECT#{ROOT_0115}");
         let sup = support();
         let mut s = open_session(&hub, &sup, "older");
         hub.ingest(&mut s, &online("older", 1)).unwrap();
@@ -7719,8 +7809,8 @@ mod hub_tests {
         let (hub, path) = hub_on_file("f1821-hub-spellings");
         let (_, folded) = two_spellings(&hub);
         // Spellings no node reports now: only the older hub's own board facts name them, the second one last.
-        let first = format!("github.com/Ersinkoc/agora#{ROOT_0115}");
-        let last = format!("github.com/ERSINKOC/AGORA#{ROOT_0115}");
+        let first = format!("github.com/Example/project#{ROOT_0115}");
+        let last = format!("github.com/EXAMPLE/PROJECT#{ROOT_0115}");
         let mut seq = hub.store().acked(RESERVED_HUB_ID).unwrap();
         for (project, task) in [(&first, "t-first"), (&last, "t-last")] {
             seq += 1;
@@ -9657,6 +9747,273 @@ mod hub_tests {
         assert_eq!(pos(&hub), after, "off again records nothing");
         drop(hub);
         remove_db(&path);
+    }
+
+    /// ADR-0189: a Review request stored under a moved repository's old id is the project's under its new id: once two machines share
+    /// the project (reporting the new id), the request is published for it.
+    #[test]
+    fn a_review_opt_in_stored_under_a_moved_projects_old_id_turns_on_under_its_new_one() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let support = support();
+        let mut links = Vec::new();
+        for (index, node) in ["giver", "receiver"].into_iter().enumerate() {
+            let (registration, _, _) = hub.node_link_opened(node, Vec::new(), 10).unwrap();
+            links.push(registration);
+            let mut session = open_session(&hub, &support, node);
+            let mut started = Event::decode(agent(node, 1, "a").as_slice()).unwrap();
+            let Some(Body::AgentStarted(a)) = started.body.as_mut() else {
+                panic!("expected an agent start");
+            };
+            a.run_id = vec![index as u8 + 1; 16];
+            a.project_id = new.clone();
+            hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+        }
+        hub.store().enable_task_review(&old).unwrap();
+        hub.refresh_task_review_projects(12).unwrap();
+        assert!(
+            hub.view().0.review_projects.contains(&new),
+            "{:?}",
+            hub.view().0.review_projects
+        );
+        assert!(!hub.view().0.review_projects.contains(&old));
+        // A2: turning Review off under the new id drops the old id's request too, so the hub's look never turns it on again.
+        hub.task_review_set(
+            &agora_protocol::v1::TaskReviewSet {
+                project_id: new.clone(),
+                enabled: false,
+            },
+            13,
+        )
+        .unwrap();
+        assert!(!hub.view().0.review_projects.contains(&new));
+        assert!(hub.store().requested_review_projects().unwrap().is_empty());
+        hub.refresh_task_review_projects(14).unwrap();
+        assert!(!hub.view().0.review_projects.contains(&new));
+    }
+
+    /// ADR-0189: a project's GitHub draft queue kept under its id before the repository moved is the queue of the new id: it is read
+    /// there, and the next change writes it under the new id.
+    #[test]
+    fn a_github_draft_queue_kept_under_a_moved_projects_old_id_is_read_under_its_new_one() {
+        use agora_protocol::v1 as v;
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let (hub, support) = (hub(), support());
+        let payload = |seq, body| {
+            Event {
+                producer_id: "n1".into(),
+                seq,
+                at_ms: 0,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let mut bound = open_session(&hub, &support, "n1");
+        hub.ingest(&mut bound, &online("n1", 1)).unwrap();
+        hub.ingest(
+            &mut bound,
+            &payload(
+                2,
+                Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: "c".into(),
+                    node_id: "n1".into(),
+                    project_id: new.clone(),
+                    path: "/project".into(),
+                }),
+            ),
+        )
+        .unwrap();
+        hub.ingest(
+            &mut bound,
+            &payload(
+                3,
+                Body::GithubStateReported(v::GitHubStateReported {
+                    project_id: new.clone(),
+                    repository_id: 33,
+                    repository: "agorawing/agora".into(),
+                    checked_at_ms: 10,
+                    state: v::GitHubPollState::Current.into(),
+                    issues: vec![v::GitHubItem {
+                        number: 7,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            ),
+        )
+        .unwrap();
+        let kept = v::ProjectGitHubDraftQueue {
+            repository_id: 33,
+            binding_node_id: "n1".into(),
+            drafts: vec![v::GitHubActionDraft {
+                draft_id: "kept".into(),
+                input: Some(v::GitHubActionDraftInput {
+                    kind: v::GitHubItemKind::Issue.into(),
+                    number: 7,
+                    operation: v::GitHubActionOperation::IssueComment.into(),
+                    text: "Kept before the move.".into(),
+                }),
+                investigation_task_id: String::new(),
+            }],
+        };
+        hub.store()
+            .set_setting(&format!("github.drafts.{old}"), &kept.encode_to_vec())
+            .unwrap();
+        let read = v::ProjectGitHubDrafts {
+            project_id: new.clone(),
+            repository_id: 33,
+            binding_node_id: "n1".into(),
+            ..Default::default()
+        };
+        assert_eq!(hub.github_drafts(&read).unwrap(), kept);
+        // The old spelling of the id names the same project.
+        let by_old = v::ProjectGitHubDrafts {
+            project_id: old.clone(),
+            ..read.clone()
+        };
+        assert_eq!(hub.github_drafts(&by_old).unwrap(), kept);
+
+        let dismiss = v::ProjectGitHubDrafts {
+            change: Some(v::project_git_hub_drafts::Change::Dismiss("kept".into())),
+            ..read.clone()
+        };
+        // A2: from here the new id's queue is the one in force; the old record, which still holds the draft, is never merged in.
+        assert!(hub.github_drafts(&dismiss).unwrap().drafts.is_empty());
+        let written = hub
+            .store()
+            .setting(&format!("github.drafts.{new}"))
+            .unwrap()
+            .unwrap();
+        assert!(v::ProjectGitHubDraftQueue::decode(&*written)
+            .unwrap()
+            .drafts
+            .is_empty());
+        assert!(hub.github_drafts(&read).unwrap().drafts.is_empty());
+    }
+
+    /// ADR-0189: a GitHub item's investigation task opened before the project's repository moved stays the item's one task under the
+    /// new id: asking again gives it, not a second one, and its kept source is the project's.
+    #[test]
+    fn an_investigation_opened_under_a_moved_projects_old_id_is_still_the_items_one_task() {
+        use agora_protocol::v1 as v;
+        use sha2::{Digest, Sha256};
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let (hub, support) = (hub(), support());
+        let now = crate::server::now_ms() + crate::board::JOIN_WAIT_MS + 100;
+        let payload = |node: &str, seq, body| {
+            Event {
+                producer_id: node.into(),
+                seq,
+                at_ms: 0,
+                body: Some(body),
+            }
+            .encode_to_vec()
+        };
+        let checkout = |node: &str| {
+            payload(
+                node,
+                2,
+                Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: "c".into(),
+                    node_id: node.into(),
+                    project_id: new.clone(),
+                    path: "/project".into(),
+                }),
+            )
+        };
+        let mut bound = open_session(&hub, &support, "n1");
+        hub.ingest(&mut bound, &online("n1", 1)).unwrap();
+        hub.ingest(&mut bound, &checkout("n1")).unwrap();
+        hub.ingest(
+            &mut bound,
+            &payload(
+                "n1",
+                3,
+                Body::GithubStateReported(v::GitHubStateReported {
+                    project_id: new.clone(),
+                    repository_id: 33,
+                    repository: "agorawing/agora".into(),
+                    checked_at_ms: 10,
+                    state: v::GitHubPollState::Current.into(),
+                    issues: vec![v::GitHubItem {
+                        number: 7,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+            ),
+        )
+        .unwrap();
+        let mut other = open_session(&hub, &support, "n2");
+        hub.ingest(&mut other, &online("n2", 1)).unwrap();
+        hub.ingest(&mut other, &checkout("n2")).unwrap();
+        let request = v::ProjectGitHubInvestigate {
+            project_id: new.clone(),
+            repository_id: 33,
+            number: 7,
+            kind: v::GitHubItemKind::Issue.into(),
+        };
+        let id = hub.github_investigate(&request, now).unwrap();
+        // As a hub before the move kept them: the association and the source under the old id.
+        let association = |project: &str| {
+            let digest = Sha256::digest(format!("{project}\0{}\0issues\0{}", 33, 7));
+            format!(
+                "github.investigation.{}",
+                crate::sshsig::base64_encode(&digest)
+            )
+        };
+        let store = hub.store();
+        assert_eq!(
+            store.setting(&association(&new)).unwrap().unwrap(),
+            id.as_bytes()
+        );
+        store.remove_setting(&association(&new)).unwrap();
+        store
+            .set_setting(&association(&old), id.as_bytes())
+            .unwrap();
+        let source_key = |project: &str| format!("github.investigation.source.{project}/{id}");
+        store.remove_setting(&source_key(&new)).unwrap();
+        let kept = v::ProjectGitHubInvestigate {
+            project_id: old.clone(),
+            ..request.clone()
+        };
+        store
+            .set_setting(&source_key(&old), &kept.encode_to_vec())
+            .unwrap();
+
+        assert_eq!(hub.github_investigate(&request, now).unwrap(), id);
+        assert_eq!(hub.view().0.tasks.len(), 1, "no second task");
+        assert_eq!(
+            hub.github_investigation_source(&new, &id).unwrap(),
+            Some(request.clone())
+        );
+        // A task that a former association names, but whose kept source is another item (a merged board numbered it anew), is not
+        // this item's: a new task is opened.
+        store.remove_setting(&source_key(&new)).unwrap();
+        store
+            .set_setting(
+                &source_key(&old),
+                &v::ProjectGitHubInvestigate {
+                    number: 9,
+                    ..kept.clone()
+                }
+                .encode_to_vec(),
+            )
+            .unwrap();
+        assert_ne!(hub.github_investigate(&request, now).unwrap(), id);
+        assert_eq!(hub.view().0.tasks.len(), 2);
     }
 
     #[test]

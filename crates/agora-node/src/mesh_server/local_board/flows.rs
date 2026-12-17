@@ -44,6 +44,18 @@ pub(super) struct StoredFlow {
     stopped: Vec<String>,
 }
 
+impl StoredFlow {
+    /// ADR-0189: the project this flow is kept under, which the board's open may fold.
+    pub(super) fn project_mut(&mut self) -> &mut String {
+        &mut self.project
+    }
+
+    /// The project this flow is kept under.
+    pub(super) fn project(&self) -> &str {
+        &self.project
+    }
+}
+
 fn state_word(state: FlowState) -> &'static str {
     match state {
         FlowState::Stopped => "stopped",

@@ -117,7 +117,10 @@ Owner/Team ─┬─ Node ── Checkout ── Worktree
   `Owner/Repo.GIT` are one project; every other host keeps the path's case and drops only a lowercase `.git`.
   The hub folds an older node's ids for those hosts as it reads its events and board calls, and sends a command about the
   project to that node in the node's own spelling; a node treats a confirmed binding that differs only by this fold as the
-  same project (ADR-0115). A standalone folder has a
+  same project (ADR-0115). A repository that moved to another owner or name is folded the same way through a table of known
+  moves compiled into every binary (ADR-0189): the id names where it lives now, values stored under an id it had before are read
+  under the new one (nothing is rewritten, so a downgrade still reads them), and a statement the owner signed under a former id
+  holds for the project under the new one, its signature checked over the bytes as signed. A standalone folder has a
   node-local identity, without a fabricated Git commit. Metadata never grants access. Changed confirmed bindings
   require explicit owner confirmation. (ADR-0003, ADR-0052)
   The hub resolves board membership from both discovered checkouts and registered selected workspaces, by project identity

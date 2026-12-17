@@ -518,17 +518,26 @@ impl MeshServer {
     /// For the control tests: a card on project `p` of this node's own board that `holder` holds (claimed as a node claims) with a
     /// checkpoint written; returns its id and claim revision.
     pub(crate) fn checkpointed_card_for_test(&self, holder: &str) -> (String, u64) {
+        self.checkpointed_card_in_for_test("p", holder)
+    }
+
+    /// [`Self::checkpointed_card_for_test`] on `project`.
+    pub(crate) fn checkpointed_card_in_for_test(
+        &self,
+        project: &str,
+        holder: &str,
+    ) -> (String, u64) {
         let holder = AgentId::new(holder);
         let mut boards = self.local_boards.lock().unwrap();
         let boards_ = boards.as_mut().unwrap();
         let task = boards_
-            .mutate(&self.mesh, "p", |m| {
+            .mutate(&self.mesh, project, |m| {
                 m.task_create(&holder, "parser", "write the parser", &[])
                     .map_err(|e| e.to_error(&m.limits()))
             })
             .unwrap();
         drop(boards);
-        self.dispatch_claim_bound("p", &holder, task.as_str(), "n")
+        self.dispatch_claim_bound(project, &holder, task.as_str(), "n")
             .unwrap();
         let mut boards = self.local_boards.lock().unwrap();
         let boards = boards.as_mut().unwrap();
@@ -536,7 +545,7 @@ impl MeshServer {
             .write_checkpoint(
                 &self.mesh,
                 &local_board::CheckpointWrite {
-                    project: "p",
+                    project,
                     task: task.as_str(),
                     holder: &holder,
                     summary: "parser written; tests left",
@@ -548,7 +557,7 @@ impl MeshServer {
             )
             .unwrap();
         let revision = boards
-            .transfer_view("p", task.as_str())
+            .transfer_view(project, task.as_str())
             .unwrap()
             .claim_revision
             .unwrap();

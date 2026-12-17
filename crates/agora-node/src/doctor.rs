@@ -43,6 +43,19 @@ pub(crate) fn board_rows_aside(data_dir: &std::path::Path) -> Option<Check> {
     }
 }
 
+/// ADR-0189: `board-project-former-id` (detail: the id the board's store keeps a project under; `now`: the id this machine gives it now)
+/// for each project the board left under a former id because the board already holds the project under its id now: never folded
+/// silently, never merged.
+pub(crate) fn board_project_former_id(data_dir: &std::path::Path) -> Vec<Check> {
+    crate::mesh_server::former_keys(data_dir)
+        .into_iter()
+        .map(|(kept, now)| Check {
+            args: vec![("now", now)],
+            ..check("board-project-former-id", Status::Warn, kept)
+        })
+        .collect()
+}
+
 /// t-6599: `board-rows-aside-near-full` (detail: how full the file of cards set aside is, in percent; `path`: the file) from three
 /// quarters of its limit: once full, a card the board cannot read keeps the whole board from opening until the owner clears it.
 pub(crate) fn board_rows_aside_near_full(data_dir: &std::path::Path) -> Option<Check> {
@@ -432,6 +445,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     }
     out.extend(board_rows_aside(&inputs.data_dir));
     out.extend(board_rows_aside_near_full(&inputs.data_dir));
+    out.extend(board_project_former_id(&inputs.data_dir));
 
     let running = agora_platform::LOCAL_SOCKETS_SUPPORTED
         && agora_platform::local_connect(&inputs.socket).is_ok();

@@ -1140,6 +1140,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("board-rows-aside", _) => key!("doctor-board-rows-aside"),
         ("board-rows-aside-unreadable", _) => key!("doctor-board-rows-aside-unreadable"),
         ("board-rows-aside-near-full", _) => key!("doctor-board-rows-aside-near-full"),
+        ("board-project-former-id", _) => key!("doctor-board-project-former-id"),
         ("manifest-older", _) => key!("doctor-manifest-older"),
         ("policy-path-dropped", _) => key!("doctor-policy-path-dropped"),
         ("policy-path-missing", _) => key!("doctor-policy-path-missing"),

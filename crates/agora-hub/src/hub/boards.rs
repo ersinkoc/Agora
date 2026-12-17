@@ -447,10 +447,10 @@ impl Hub {
             .take_back(project, &finish.task_id, &row.owner)
             .map_err(|_| stale())?;
         events.push(crate::task_anchor::change(project, &finish.task_id, None));
-        Ok(Some((
-            events,
-            crate::dispatch_ref::key(project, &finish.task_id),
-        )))
+        // ADR-0189: the row as it is kept, under a moved project's former id when that is where it is.
+        let kept = crate::dispatch_ref::kept_key(self.store(), project, &finish.task_id)
+            .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
+        Ok(Some((events, kept)))
     }
 
     /// ADR-0039 amendment B: the `(node, project)` pairs that must hand over their local work now (see `Boards::membership`).

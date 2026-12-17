@@ -95,7 +95,8 @@ fn role_set(
                 .as_ref()
                 .and_then(|ledger| ledger.get(identity.agent.as_str()))
                 .ok_or_else(|| invalid("agent"))?;
-            if entry.project_id != set.project_id {
+            // ADR-0189: an agent recorded under a former id of the project (a repository that moved) is the project's.
+            if !agora_core::same_project(&entry.project_id, &set.project_id) {
                 return Err(invalid("agent"));
             }
             if entry.first_run != Some(*identity.first_run.as_bytes()) {
@@ -161,7 +162,8 @@ fn grant_set(
         }
         Some(Change::End(false)) | None => return Err(invalid("change")),
     };
-    if g.project_id != agora_core::fold_project_id(&set.project_id)
+    // ADR-0189 (A): a grant the owner signed under a former id of the project is the project's (its signature is checked as signed).
+    if !agora_core::same_project(&g.project_id, &set.project_id)
         || set.expected_team_version.checked_add(1) != Some(g.team_version)
     {
         return Err(invalid("grant"));
@@ -175,7 +177,7 @@ fn grant_set(
         .as_ref()
         .and_then(|ledger| ledger.get(grant.leader.agent.as_str()))
         .ok_or_else(|| invalid("grant"))?;
-    if entry.project_id != set.project_id
+    if !agora_core::same_project(&entry.project_id, &set.project_id)
         || entry.first_run != Some(*grant.leader.first_run.as_bytes())
         || entry.ended
         || live(&grant.leader.agent) != Some(*grant.bound_run.as_bytes())
@@ -429,6 +431,19 @@ pub(super) mod tests {
     /// [`node_with`]; `configured`: `p` and `q` are the node's own projects (`node_projects`); `bound`: the owner confirmed a folder of
     /// each here instead, as for agents launched from a chosen folder (t-6016).
     fn node_from(tag: &str, review: &BTreeSet<String>, configured: bool, bound: bool) -> Node {
+        node_at(tag, review, configured, bound, P, P)
+    }
+
+    /// [`node_from`] with `project` for `p`, whose agents a and b the ledger recorded under `recorded` (ADR-0189: an id from before the
+    /// project's repository moved).
+    fn node_at(
+        tag: &str,
+        review: &BTreeSet<String>,
+        configured: bool,
+        bound: bool,
+        project_p: &str,
+        recorded: &str,
+    ) -> Node {
         let dir = std::env::temp_dir().join(format!("agora-team-cmd-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -436,7 +451,7 @@ pub(super) mod tests {
             std::fs::create_dir_all(dir.join("worktrees")).unwrap();
             std::fs::write(
                 dir.join("worktrees").join(crate::directory::BINDINGS_FILE),
-                serde_json::json!({ "/f/p": P, "/f/q": "q" }).to_string(),
+                serde_json::json!({ "/f/p": project_p, "/f/q": "q" }).to_string(),
             )
             .unwrap();
         }
@@ -446,11 +461,15 @@ pub(super) mod tests {
         mesh.open_local_boards(&dir.join("data"), "n", review);
         mesh.set_team_writer(true);
         let ledger = Arc::new(crate::ledger::Ledger::in_memory());
-        for (agent, project, first) in [("a", P, 1), ("b", P, 2), ("c", "q", 3)] {
+        for (agent, project, first) in [("a", project_p, 1), ("b", project_p, 2), ("c", "q", 3)] {
             ledger.observe(
                 &agora_protocol::v1::event::Body::AgentStarted(v1::AgentStarted {
                     agent_id: agent.into(),
-                    project_id: project.into(),
+                    project_id: if project == project_p {
+                        recorded.into()
+                    } else {
+                        project.into()
+                    },
                     worktree_id: format!("/wt/{agent}"),
                     kind: "fake".into(),
                     run_id: vec![first; 16],
@@ -468,7 +487,7 @@ pub(super) mod tests {
                 state: "idle".into(),
             });
         }
-        let projects = [P, "q"]
+        let projects = [project_p, "q"]
             .into_iter()
             .filter(|_| configured)
             .map(|id| ProjectEntry {
@@ -1221,6 +1240,63 @@ pub(super) mod tests {
 
     const NONCE: &str = "00112233445566778899aabbccddeeff";
 
+    /// ADR-0189 (A): after a project's repository moved, its agents recorded under the old id take a role, and the owner's grant signed
+    /// under the old id is taken (its signature checked as signed); a grant signed for another repository is not.
+    #[test]
+    fn a_moved_projects_agents_and_a_grant_signed_under_its_old_id_take_team_commands() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let n = node_at("moved", &BTreeSet::new(), true, false, &new, &old);
+        let in_new = |cmd: Cmd| match cmd {
+            Cmd::TeamRoleSet(mut s) => {
+                s.project_id = new.clone();
+                Cmd::TeamRoleSet(s)
+            }
+            Cmd::TeamGrantSet(mut s) => {
+                s.project_id = new.clone();
+                Cmd::TeamGrantSet(s)
+            }
+            other => other,
+        };
+        n.run(in_new(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader)))
+            .unwrap();
+        n.run(in_new(set(1, who("b", 2), &[], v1::TeamRole::Developer)))
+            .unwrap();
+        let now = crate::grants::now_ms();
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            let g = grant_with(
+                &n.owner,
+                "dev-1",
+                &other,
+                2,
+                who("a", 1),
+                &RUN_A,
+                NONCE,
+                now,
+            );
+            assert_eq!(refused(n.run(in_new(g))), invalid("grant"), "{other}");
+        }
+        let team = n
+            .run(in_new(grant_with(
+                &n.owner,
+                "dev-1",
+                &old,
+                2,
+                who("a", 1),
+                &RUN_A,
+                "ffeeddccbbaa99887766554433221100",
+                now,
+            )))
+            .unwrap();
+        assert_eq!(team.team_version, 3);
+    }
+
     fn end(expected: u64, end: bool) -> Cmd {
         Cmd::TeamGrantSet(v1::TeamGrantSet {
             project_id: P.into(),
@@ -1579,6 +1655,104 @@ pub(super) mod tests {
         n.run(end(2, true)).unwrap();
         assert_eq!(drop_if_grant_gone(&n.ctx, P, 2, now), 1);
         assert!(dispatches.reserve(&AgentId::new("b"), instant).is_ok());
+    }
+
+    /// ADR-0189: after a project's repository moved, a leader's transfer (under a grant signed under the old id) to an agent the ledger
+    /// recorded under the old id passes the ledger's check (here it then stops at the checkout, `target`); an agent recorded under
+    /// another repository is not one (`to`).
+    #[test]
+    fn a_leaders_transfer_to_an_agent_recorded_under_a_moved_projects_old_id_passes_the_ledger() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let n = node_at(
+            "leader-xfer-moved",
+            &[new.clone()].into_iter().collect(),
+            true,
+            false,
+            &new,
+            &old,
+        );
+        for (agent, project, first) in [
+            (
+                "e",
+                format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+                5u8,
+            ),
+            ("f", format!("github.com/agorawing/other#{root}"), 6),
+        ] {
+            n.ledger.observe(
+                &agora_protocol::v1::event::Body::AgentStarted(v1::AgentStarted {
+                    agent_id: agent.into(),
+                    project_id: project,
+                    worktree_id: format!("/wt/{agent}"),
+                    kind: "fake".into(),
+                    run_id: vec![first; 16],
+                    ..Default::default()
+                }),
+                1,
+            );
+        }
+        let Cmd::TeamRoleSet(mut lead) = set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader) else {
+            unreachable!()
+        };
+        lead.project_id = new.clone();
+        n.run(Cmd::TeamRoleSet(lead)).unwrap();
+        let (task, _) = n.mesh.checkpointed_card_in_for_test(&new, "a");
+        let now = crate::grants::now_ms();
+        let Cmd::TeamGrantSet(v1::TeamGrantSet {
+            change: Some(v1::team_grant_set::Change::Grant(mut g)),
+            ..
+        }) = grant_with(&n.owner, "dev-1", &old, 1, who("a", 1), &RUN_A, NONCE, now)
+        else {
+            unreachable!()
+        };
+        g.actions = vec!["give".into(), "move_on_quota".into()];
+        g.signature = n
+            .owner
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::team_grant::message_of(&g),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        let moves = crate::mesh_server::team_writer::grant_of(&g).unwrap();
+        let leader = AgentId::new("a");
+        let field = |to: &str| {
+            let to = AgentId::new(to);
+            let e = super::super::transfer::leader_task_transfer_with(
+                &n.ctx,
+                &crate::mesh_server::LeaderTransfer {
+                    project: &new,
+                    task_id: &task,
+                    to: &to,
+                    leader: &leader,
+                    grant: &moves,
+                    claim_revision: None,
+                    transfer_id: None,
+                    now_ms: now,
+                },
+                |_: &AgentId| Some([0xee; 16]),
+                |_: &std::path::Path, _: &agora_core::task_transfer::TaskCheckpoint| {
+                    Ok(crate::git::CheckpointReach::Reachable)
+                },
+            )
+            .unwrap_err();
+            match e.params.get("field") {
+                Some(agora_protocol::ParamValue::Str(f)) => f.clone(),
+                _ => format!("{e:?}"),
+            }
+        };
+        assert_eq!(
+            field("b"),
+            "target",
+            "b, recorded under the old id, is the project's"
+        );
+        assert_eq!(field("e"), "to", "another root");
+        assert_eq!(field("f"), "to", "another repository");
     }
 
     /// ADR-0156 slice 3 (t-3205 S7): the control layer's checks on a leader's `task_transfer` before anything moves: the owner's device

@@ -60,6 +60,37 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
+/// ADR-0189: the key under which `prefix` + `project` is stored: `project`'s own, or, when nothing is there, the first of its former ids
+/// ([`agora_core::former_ids`], a repository that moved) that holds a value. Fold on read: a value stored before the move is found
+/// under the new id and nothing is rewritten, so a downgrade still finds it; a write goes under `project`'s own key.
+pub(crate) fn project_setting_key<S: EventStore + ?Sized>(
+    store: &S,
+    prefix: &str,
+    project: &str,
+) -> Result<String, StoreError> {
+    let own = format!("{prefix}{project}");
+    if store.setting(&own)?.is_some() {
+        return Ok(own);
+    }
+    for former in agora_core::former_ids(project) {
+        let key = format!("{prefix}{former}");
+        if store.setting(&key)?.is_some() {
+            return Ok(key);
+        }
+    }
+    Ok(own)
+}
+
+/// ADR-0189: the value of `prefix` + `project`, read as [`project_setting_key`] finds it.
+pub(crate) fn project_setting<S: EventStore + ?Sized>(
+    store: &S,
+    prefix: &str,
+    project: &str,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    let key = project_setting_key(store, prefix, project)?;
+    store.setting(&key)
+}
+
 pub trait EventStore {
     /// Applies the producer's next event, or reports why it was not applied.
     fn append(
@@ -1018,11 +1049,17 @@ impl SqliteStore {
     }
 
     /// ADR-0125 Amendment C: the owner turned a shared project's Review off; the request goes, so the hub's look never turns it on again.
+    /// ADR-0189: with any request kept under a former id of the project (a repository that moved), which the look reads as the project's.
     pub fn disable_task_review(&self, project: &str) -> Result<(), StoreError> {
-        self.lock()?.execute(
-            "DELETE FROM task_review_projects WHERE project_id = ?1",
-            [project],
-        )?;
+        let mut conn = self.lock()?;
+        let tx = write_tx(&mut conn)?;
+        for id in std::iter::once(project.to_string()).chain(agora_core::former_ids(project)) {
+            tx.execute(
+                "DELETE FROM task_review_projects WHERE project_id = ?1",
+                [id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1865,6 +1902,47 @@ mod tests {
 
     fn store() -> SqliteStore {
         SqliteStore::open_in_memory().expect("open")
+    }
+
+    /// ADR-0189: a project's setting is found under its own key first, else under a former id's (a repository that moved); a write
+    /// then goes under the own key, which wins from then on.
+    #[test]
+    fn a_project_setting_is_read_under_a_moved_repositorys_former_id() {
+        let s = store();
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        assert_eq!(
+            project_setting_key(&s, "x.", &new).unwrap(),
+            format!("x.{new}")
+        );
+        assert_eq!(project_setting(&s, "x.", &new).unwrap(), None);
+        s.set_setting(&format!("x.{old}"), b"before").unwrap();
+        assert_eq!(
+            project_setting_key(&s, "x.", &new).unwrap(),
+            format!("x.{old}")
+        );
+        assert_eq!(
+            project_setting(&s, "x.", &new).unwrap().as_deref(),
+            Some(&b"before"[..])
+        );
+        s.set_setting(&format!("x.{new}"), b"after").unwrap();
+        assert_eq!(
+            project_setting(&s, "x.", &new).unwrap().as_deref(),
+            Some(&b"after"[..])
+        );
+        assert_eq!(
+            s.setting(&format!("x.{old}")).unwrap().as_deref(),
+            Some(&b"before"[..]),
+            "kept for a downgrade"
+        );
+        // Another project never reads it.
+        assert_eq!(
+            project_setting(&s, "x.", "github.com/agorawing/other#r").unwrap(),
+            None
+        );
     }
 
     #[test]

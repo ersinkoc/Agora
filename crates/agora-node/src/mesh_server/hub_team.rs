@@ -389,8 +389,10 @@ impl HubTeams {
         vouch: impl FnOnce(&crate::grants::Grants) -> Result<(), Error>,
     ) -> Result<Option<Vec<u8>>, Error> {
         use agora_protocol::flow::{shape, FlowShape};
+        // ADR-0189 (A): a statement the owner signed under a former id of the project (a repository that moved) is the project's; its
+        // signature is checked over the bytes as signed, and it is kept under the project's id.
         let project = agora_core::fold_project_id(&s.project_id).into_owned();
-        if project != s.project_id || !self.ours.contains(&project) {
+        if !self.ours.contains(&project) {
             return Err(invalid("project_id"));
         }
         // Its shape as the writers hold it, at the time it was signed: the signing window was the hub's to judge when the owner sent
@@ -580,7 +582,8 @@ impl HubTeams {
     ) -> Result<String, NotTaken> {
         use agora_protocol::team_grant::{actions_ok, lifetime_ok};
         let bytes = prost::Message::encode_to_vec(g);
-        if g.project_id != project
+        // ADR-0189 (A): a grant signed under a former id of the project is the project's (its signature is checked as signed).
+        if !agora_core::same_project(&g.project_id, project)
             || !actions_ok(&g.actions)
             || !lifetime_ok(g.issued_at_ms, g.expires_at_ms)
             || bytes.len() > MAX_STATEMENT
@@ -1177,8 +1180,20 @@ mod tests {
         flow: &[u8],
         expires: u64,
     ) -> v1::FlowStatement {
+        flow_statement_in("p", key, device, version, flow, expires)
+    }
+
+    /// [`flow_statement`] signed for `project`.
+    fn flow_statement_in(
+        project: &str,
+        key: &EcdsaKeyPair,
+        device: &str,
+        version: u64,
+        flow: &[u8],
+        expires: u64,
+    ) -> v1::FlowStatement {
         let mut s = v1::FlowStatement {
-            project_id: "p".into(),
+            project_id: project.into(),
             name: "lead-dev".into(),
             flow: flow.to_vec(),
             flow_sha256: ring::digest::digest(&ring::digest::SHA256, flow)
@@ -1452,6 +1467,73 @@ mod tests {
         let old = teams(&d.0);
         assert_eq!(old.kept("p").map(|k| k.team_version), Some(5));
         assert_eq!(old.bound_leader("p"), None);
+    }
+
+    /// ADR-0189 (A): a grant and a flow the owner signed under a moved repository's old id hold for the project under its new id, the
+    /// signature checked as signed; one signed for another repository (another root, or another name) never does.
+    #[test]
+    fn a_grant_and_a_flow_signed_under_a_moved_projects_old_id_hold_under_its_new_one() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let others = [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ];
+        let d = dir("moved");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        let grants =
+            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+                .with_owner_file(d.0.join(crate::approvals::TRUSTED_DEVICES_FILE));
+        let t = HubTeams::open(&d.0, Arc::new(grants), [new.as_str()]);
+        let at = |version: u64, g: v1::TeamGrant| v1::TeamChanged {
+            project_id: new.clone(),
+            ..statement(version, Some(g))
+        };
+        for (version, other) in (2..).zip(&others) {
+            t.take(&at(version, grant(&owner, "d1", other, version, 2)), NOW)
+                .unwrap();
+            assert_eq!(t.grant_in_force(&new), None, "{other}");
+        }
+        // A1: folding touches the project only: under the old id, a grant to another run, or one changed after its signature, is
+        // still not taken.
+        t.take(&at(4, grant(&owner, "d1", &old, 4, 9)), NOW)
+            .unwrap();
+        assert_eq!(t.grant_in_force(&new), None, "another run");
+        let mut forged = grant(&owner, "d1", &old, 5, 2);
+        forged.include_skip_permissions = true;
+        t.take(&at(5, forged), NOW).unwrap();
+        assert_eq!(t.grant_in_force(&new), None, "changed after its signature");
+        t.take(&at(6, grant(&owner, "d1", &old, 6, 2)), NOW)
+            .unwrap();
+        assert_eq!(t.grant_in_force(&new).map(|(_, g)| g.version), Some(6));
+
+        let hour = NOW + 60 * 60 * 1000;
+        for other in &others {
+            assert_eq!(
+                t.take_flow(
+                    &flow_statement_in(other, &owner, "d1", 6, b"one", hour),
+                    NOW
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::ProtocolInvalidMessage,
+                "{other}"
+            );
+        }
+        let mut forged = flow_statement_in(&new, &owner, "d1", 6, b"one", hour);
+        forged.project_id = old.clone();
+        assert_eq!(
+            t.take_flow(&forged, NOW).unwrap_err().code,
+            ErrorCode::ApprovalSignatureInvalid,
+            "the old id's text is what must have been signed"
+        );
+        t.take_flow(&flow_statement_in(&old, &owner, "d1", 6, b"one", hour), NOW)
+            .unwrap();
     }
 
     /// A grant is not taken when it names another project, a run the leader is not bound to, a version past its statement's, another

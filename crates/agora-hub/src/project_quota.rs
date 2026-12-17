@@ -20,8 +20,8 @@ pub(crate) fn settings(
     store: &SqliteStore,
     project: &str,
 ) -> Result<v1::ProjectQuotaSettings, StoreError> {
-    let saved = store
-        .setting(&key(project))?
+    // ADR-0189: a setting saved before the project's repository moved is read under its new id.
+    let saved = crate::store::project_setting(store, SETTINGS_PREFIX, project)?
         .and_then(|b| v1::ProjectQuotaSettings::decode(b.as_slice()).ok())
         .unwrap_or_default();
     Ok(v1::ProjectQuotaSettings {
@@ -42,6 +42,57 @@ pub(crate) fn save(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0189: settings saved before the project's repository moved are read under its new id; the old record is not rewritten.
+    #[test]
+    fn settings_saved_under_a_moved_projects_old_id_read_back_under_its_new_one() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let kept = v1::ProjectQuotaSettings {
+            project_id: "github.com/ersinkoc/agora#0123456789abcdef0123456789abcdef01234567".into(),
+            share: true,
+            ..Default::default()
+        };
+        store
+            .set_setting(
+                &key("github.com/ersinkoc/agora#0123456789abcdef0123456789abcdef01234567"),
+                &kept.encode_to_vec(),
+            )
+            .unwrap();
+        let read = settings(
+            &store,
+            "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567",
+        )
+        .unwrap();
+        assert!(read.share);
+        assert_eq!(
+            read.project_id,
+            "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567"
+        );
+        assert!(
+            store
+                .setting(&key(
+                    "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567"
+                ))
+                .unwrap()
+                .is_none(),
+            "read, not rewritten"
+        );
+        // A2: once the new id has its own, it wins; the old record is never merged in.
+        let new = "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567";
+        save(
+            &store,
+            &v1::ProjectQuotaSettings {
+                project_id: new.into(),
+                share: false,
+                routes: vec!["solo".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let read = settings(&store, new).unwrap();
+        assert!(!read.share);
+        assert_eq!(read.routes, ["solo"]);
+    }
 
     #[test]
     fn a_project_without_settings_shares_nothing_and_a_saved_one_reads_back() {

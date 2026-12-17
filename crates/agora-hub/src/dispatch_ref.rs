@@ -394,6 +394,55 @@ pub fn key(project: &str, task: &str) -> String {
     format!("{PROVENANCE_PREFIX}{}.{}", part(project), part(task))
 }
 
+/// ADR-0189: the key and project id under which `task`'s provenance in `project` is kept: `project`'s own, or, when nothing is there,
+/// the first of its former ids (a repository that moved) whose row exists (`held`); `project`'s own when none is. A row keeps the id
+/// it was written under, so it is read, settled and dropped under that id; nothing is rewritten.
+fn held_key<E>(
+    project: &str,
+    task: &str,
+    mut held: impl FnMut(&str) -> Result<bool, E>,
+) -> Result<(String, String), E> {
+    let own = key(project, task);
+    if held(&own)? {
+        return Ok((own, project.to_string()));
+    }
+    for former in agora_core::former_ids(project) {
+        let k = key(&former, task);
+        if held(&k)? {
+            return Ok((k, former));
+        }
+    }
+    Ok((own, project.to_string()))
+}
+
+/// [`held_key`] read from `store`: the key a task's provenance is removed under.
+pub(crate) fn kept_key(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+) -> Result<String, StoreError> {
+    Ok(held_key(project, task, |k| {
+        Ok::<_, StoreError>(store.setting(k)?.is_some())
+    })?
+    .0)
+}
+
+/// [`held_key`] read inside a write transaction.
+fn held_in(
+    tx: &rusqlite::Transaction<'_>,
+    project: &str,
+    task: &str,
+) -> Result<(String, String), StoreError> {
+    use rusqlite::OptionalExtension;
+    held_key(project, task, |k| {
+        Ok::<_, StoreError>(
+            tx.query_row("SELECT 1 FROM settings WHERE key = ?1", [k], |_| Ok(()))
+                .optional()?
+                .is_some(),
+        )
+    })
+}
+
 /// The row to keep for a claim's provenance (its key and bytes).
 pub fn row(project: &str, task: &str, p: &Provenance) -> (String, Vec<u8>) {
     let run: String = p.run.iter().map(|b| format!("{b:02x}")).collect();
@@ -434,9 +483,9 @@ pub(crate) fn settle_bound(
     done: bool,
 ) -> Result<(), StoreError> {
     use rusqlite::OptionalExtension;
-    let key = key(project, task);
     let mut conn = store.lock()?;
     let tx = crate::store::write_tx(&mut conn)?;
+    let (key, _) = held_in(&tx, project, task)?;
     let bytes: Option<Vec<u8>> = tx
         .query_row("SELECT value FROM settings WHERE key=?1", [&key], |r| {
             r.get(0)
@@ -465,10 +514,13 @@ pub fn get(
     project: &str,
     task: &str,
 ) -> Result<Option<Provenance>, StoreError> {
-    let Some(bytes) = store.setting(&key(project, task))? else {
+    let (k, id) = held_key(project, task, |k| {
+        Ok::<_, StoreError>(store.setting(k)?.is_some())
+    })?;
+    let Some(bytes) = store.setting(&k)? else {
         return Ok(None);
     };
-    Ok(parse_provenance(&bytes, project, task))
+    Ok(parse_provenance(&bytes, &id, task))
 }
 
 fn parse_provenance(bytes: &[u8], project: &str, task: &str) -> Option<Provenance> {
@@ -499,9 +551,9 @@ fn parse_provenance(bytes: &[u8], project: &str, task: &str) -> Option<Provenanc
 /// Marks `task`'s provenance verified (the dispatch's answer came back done).
 pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
     use rusqlite::OptionalExtension;
-    let k = key(project, task);
     let mut conn = store.lock()?;
     let tx = crate::store::write_tx(&mut conn)?;
+    let (k, id) = held_in(&tx, project, task)?;
     let bytes: Option<Vec<u8>> = tx
         .query_row("SELECT value FROM settings WHERE key = ?1", [&k], |r| {
             r.get(0)
@@ -509,10 +561,10 @@ pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), Stor
         .optional()?;
     if let Some(mut p) = bytes
         .as_deref()
-        .and_then(|b| parse_provenance(b, project, task))
+        .and_then(|b| parse_provenance(b, &id, task))
     {
         p.verified = true;
-        let (k, v) = row(project, task, &p);
+        let (k, v) = row(&id, task, &p);
         tx.execute(
             "INSERT INTO settings(key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -523,9 +575,14 @@ pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), Stor
     Ok(())
 }
 
-/// Forgets `task`'s provenance (the dispatch failed, or the claim it named is no longer the task's).
+/// Forgets `task`'s provenance (the dispatch failed, or the claim it named is no longer the task's), with any kept under the project's
+/// former ids (ADR-0189), so none is read again later.
 pub fn forget(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
-    store.remove_setting(&key(project, task))
+    store.remove_setting(&key(project, task))?;
+    for former in agora_core::former_ids(project) {
+        store.remove_setting(&key(&former, task))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -627,6 +684,58 @@ mod tests {
         assert!(get(&s, "p", "t1").unwrap().unwrap().verified);
         forget(&s, "p", "t1").unwrap();
         assert_eq!(get(&s, "p", "t1").unwrap(), None);
+    }
+
+    /// ADR-0189: a task's provenance kept before the project's repository moved is the task's under the new id: read, verified,
+    /// settled and dropped there, under the key it was kept under; the new id's own row wins, and dropping it drops both.
+    #[test]
+    fn provenance_kept_under_a_moved_projects_old_id_is_the_tasks_under_its_new_one() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let p = Provenance {
+            user: "eda".into(),
+            agent: "n1/a1".into(),
+            run: [7; 16],
+            verified: false,
+            by_leader: false,
+        };
+        let (k, v) = row(&old, "t1", &p);
+        s.set_setting(&k, &v).unwrap();
+        assert_eq!(get(&s, &new, "t1").unwrap(), Some(p.clone()));
+        assert_eq!(kept_key(&s, &new, "t1").unwrap(), k);
+        verify(&s, &new, "t1").unwrap();
+        assert!(get(&s, &new, "t1").unwrap().unwrap().verified);
+        assert!(
+            s.setting(&key(&new, "t1")).unwrap().is_none(),
+            "kept where it was"
+        );
+
+        let reference = [3; REF_LEN];
+        let (k, v) = bound_row(&old, "t2", &p, &reference);
+        s.set_setting(&k, &v).unwrap();
+        settle_bound(&s, &new, "t2", &reference, true).unwrap();
+        assert!(get(&s, &new, "t2").unwrap().unwrap().verified);
+        settle_bound(&s, &new, "t2", &reference, false).unwrap();
+        assert_eq!(get(&s, &new, "t2").unwrap(), None);
+
+        let mine = Provenance {
+            user: "ada".into(),
+            ..p.clone()
+        };
+        let (k, v) = row(&new, "t1", &mine);
+        s.set_setting(&k, &v).unwrap();
+        assert_eq!(
+            get(&s, &new, "t1").unwrap(),
+            Some(mine),
+            "the new id's own row wins"
+        );
+        forget(&s, &new, "t1").unwrap();
+        assert_eq!(get(&s, &new, "t1").unwrap(), None, "both dropped");
+        assert!(s.setting(&key(&old, "t1")).unwrap().is_none());
     }
 
     #[test]

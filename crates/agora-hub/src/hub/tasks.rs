@@ -598,6 +598,8 @@ impl Hub {
         }
         let mut g = self.lock();
         for project in projects {
+            // ADR-0189 (and ADR-0115): a request stored under an id the view folds is the folded project's.
+            let project = agora_core::fold_project_id(&project).into_owned();
             if g.view.review_projects.contains(&project) {
                 continue;
             }
@@ -838,14 +840,17 @@ impl Hub {
         if !items.iter().any(|entry| entry.number == req.number) {
             return Err(invalid("number"));
         }
-        let digest = Sha256::digest(format!(
-            "{}\0{}\0{suffix}\0{}",
-            project, req.repository_id, req.number
-        ));
-        let association = format!(
-            "github.investigation.{}",
-            crate::sshsig::base64_encode(&digest)
-        );
+        let association_of = |id: &str| {
+            let digest = Sha256::digest(format!(
+                "{}\0{}\0{suffix}\0{}",
+                id, req.repository_id, req.number
+            ));
+            format!(
+                "github.investigation.{}",
+                crate::sshsig::base64_encode(&digest)
+            )
+        };
+        let association = association_of(&project);
         let internal =
             || Error::new(ErrorCode::Internal).with("incident_id", "github.investigation");
         let (board_key, notices) = self.restore_board(&mut guard, &project, now_ms)?;
@@ -869,6 +874,35 @@ impl Hub {
                 .tasks
                 .get(&format!("{project}/{id}"))
                 .is_some_and(|task| !task.done)
+            {
+                return Ok(id);
+            }
+        }
+        // ADR-0189: an item's task opened before the project's repository moved is associated under a former id. It is the item's
+        // task under the project's id while it is open and its kept source names this item (a merged board may number tasks anew).
+        for former in agora_core::former_ids(&project) {
+            let Some(id) = self
+                .store
+                .setting(&association_of(&former))
+                .map_err(|_| internal())?
+            else {
+                continue;
+            };
+            let id = String::from_utf8(id).map_err(|_| internal())?;
+            let same_item = self
+                .github_investigation_source(&project, &id)
+                .map_err(|_| internal())?
+                .is_some_and(|s| {
+                    s.repository_id == req.repository_id
+                        && s.number == req.number
+                        && s.kind == req.kind
+                });
+            if same_item
+                && guard
+                    .view
+                    .tasks
+                    .get(&format!("{project}/{id}"))
+                    .is_some_and(|task| !task.done)
             {
                 return Ok(id);
             }

@@ -1436,8 +1436,9 @@ fn a_grant_stored_in_another_case_of_a_github_project_is_revoked_by_the_folded_i
     let (ok, _, err) = run(&["hub", "user", "add", "Ayse"]);
     assert!(ok, "{err}");
     let commit = "db6f7d0123456789abcdef0123456789abcdef01";
-    let cased = format!("github.com/ersinkoc/Agora#{commit}");
-    let folded = format!("github.com/ersinkoc/agora#{commit}");
+    // ADR-0189: a neutral repository; this one's own URL is folded to where it moved.
+    let cased = format!("github.com/example/Project#{commit}");
+    let folded = format!("github.com/example/project#{commit}");
     let rows = || -> Vec<String> {
         let c = rusqlite::Connection::open(root.join("hub.db")).unwrap();
         let mut st = c

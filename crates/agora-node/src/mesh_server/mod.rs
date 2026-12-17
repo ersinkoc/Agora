@@ -34,7 +34,7 @@ pub(crate) mod hub_team;
 pub use hub_team::{reset_kept, KeptNumbers, ResetKeptRefused};
 mod leases;
 mod local_board;
-pub(crate) use local_board::rows_aside;
+pub(crate) use local_board::{former_keys, rows_aside};
 mod replies;
 mod server;
 pub(crate) mod team_writer;

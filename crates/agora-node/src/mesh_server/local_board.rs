@@ -508,6 +508,129 @@ impl Row {
     }
 }
 
+/// ADR-0189: folds the store's project keys as this node now names projects ([`agora_core::fold_project_id`]: a repository that moved,
+/// or a case spelling): the project, its rows, its Review setting, its team, its flow and its waiting transfer, all under the folded id,
+/// so the next commit writes them so. Nothing is merged. When two kept keys fold to one, the one that is already the folded id is kept
+/// (else the first); another without a team, a flow, a Review setting or a transfer is no longer one of the board's projects, so its
+/// cards are set aside (t-6454, reason `project`), never dropped. One that holds any of those stays exactly as it was kept, under its
+/// own key, and is returned with the id it folds to, for the log and `agora doctor` ([`former_keys`]). The flag says whether anything
+/// was folded or set aside (the store's next commit then rewrites it: [`keep_before_fold`] first).
+fn fold_moved(stored: &mut Stored) -> (bool, Vec<(String, String)>) {
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for kept in &stored.projects {
+        groups
+            .entry(agora_core::fold_project_id(kept).into_owned())
+            .or_default()
+            .push(kept.clone());
+    }
+    if groups
+        .iter()
+        .all(|(folded, keys)| keys.len() == 1 && keys[0] == *folded)
+    {
+        return (false, Vec::new());
+    }
+    let holds_state = |key: &str| {
+        stored.review_off.contains(key)
+            || stored.teams.iter().any(|t| t.project() == key)
+            || stored.flows.iter().any(|f| f.project() == key)
+            || stored.transfers.iter().any(|t| t.project == key)
+    };
+    let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+    let mut aside: BTreeSet<String> = BTreeSet::new();
+    let mut left = Vec::new();
+    for (folded, keys) in groups {
+        let winner = if keys.contains(&folded) {
+            folded.clone()
+        } else {
+            keys[0].clone()
+        };
+        for key in keys {
+            if key == winner {
+                if key != folded {
+                    renamed.insert(key, folded.clone());
+                }
+            } else if holds_state(&key) {
+                left.push((key, folded.clone()));
+            } else {
+                aside.insert(key);
+            }
+        }
+    }
+    let rename = |key: &mut String| {
+        if let Some(folded) = renamed.get(key.as_str()) {
+            key.clone_from(folded);
+        }
+    };
+    stored.projects = std::mem::take(&mut stored.projects)
+        .into_iter()
+        .filter(|key| !aside.contains(key))
+        .map(|mut key| {
+            rename(&mut key);
+            key
+        })
+        .collect();
+    stored.review_off = std::mem::take(&mut stored.review_off)
+        .into_iter()
+        .map(|mut key| {
+            rename(&mut key);
+            key
+        })
+        .collect();
+    for row in &mut stored.tasks {
+        rename(&mut row.project);
+    }
+    for team in &mut stored.teams {
+        rename(team.project_mut());
+    }
+    for flow in &mut stored.flows {
+        rename(flow.project_mut());
+    }
+    for transfer in &mut stored.transfers {
+        rename(&mut transfer.project);
+    }
+    (!renamed.is_empty() || !aside.is_empty(), left)
+}
+
+/// ADR-0189: the copy of the board's store as it was before its first fold, beside it.
+pub(crate) const BEFORE_FOLD: &str = "local-task-boards.json.before-0189";
+
+/// ADR-0189: keeps `bytes` (the store as read, so within [`MAX_BYTES`]) once, before the commit that rewrites the store under folded
+/// ids, so a release before this one can be given its store back by hand. Never overwritten: the first copy is the one before any
+/// fold. Written as the store is (owner-only, durable, replaced whole); an error when it cannot be, and then the store is not rewritten:
+/// the open fails closed on purpose, as it does anyway when that condition (a full disk, a read-only data folder) keeps the store's own
+/// commit at the end of the same open from being written. The store stays as it is, and the next open tries again.
+fn keep_before_fold(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    let path = dir.join(BEFORE_FOLD);
+    match path.symlink_metadata() {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            agora_platform::write_private_durable(&path, bytes)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// ADR-0189: the projects the board's store in `dir` keeps under a key that is not the id this node now gives them, each with that id:
+/// those [`fold_moved`] left because another key already holds the project. Empty when there is no store or it cannot be read (the
+/// board's open says that itself).
+pub(crate) fn former_keys(dir: &Path) -> Vec<(String, String)> {
+    let Ok(bytes) = agora_platform::read_small_regular_file_no_follow(&dir.join(FILE), MAX_BYTES)
+    else {
+        return Vec::new();
+    };
+    let Ok(stored) = serde_json::from_slice::<Stored>(&bytes) else {
+        return Vec::new();
+    };
+    stored
+        .projects
+        .iter()
+        .filter_map(|kept| {
+            let folded = agora_core::fold_project_id(kept);
+            (folded != kept.as_str()).then(|| (kept.clone(), folded.into_owned()))
+        })
+        .collect()
+}
+
 impl LocalBoards {
     pub(super) fn open(
         dir: &Path,
@@ -612,11 +735,37 @@ impl LocalBoards {
         mesh: &mut Mesh,
         team_writer: bool,
     ) -> io::Result<Option<Self>> {
+        // ADR-0189: the projects Review is on for, as this node names them now.
+        let configured: &BTreeSet<String> = &configured
+            .iter()
+            .map(|p| agora_core::fold_project_id(p).into_owned())
+            .collect();
         let mut boards = Self::empty(dir.join(FILE), node, configured.clone());
         boards.team_writer = team_writer;
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
-                let stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+                let mut stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+                let (folded, left) = fold_moved(&mut stored);
+                if folded {
+                    keep_before_fold(dir, &bytes).map_err(|e| {
+                        // Operational log, not UI text: says why the board is refused for this run.
+                        crate::log_line!(
+                            "local board: not opened: the copy of its store from before the project ids were folded ({BEFORE_FOLD}) could not be written ({e}); the board's folder is full or not writable. The store is kept as it is; the next start tries again"
+                        );
+                        // Never `InvalidData`, which would set a store that reads aside as damaged.
+                        let kind = match e.kind() {
+                            io::ErrorKind::InvalidData => io::ErrorKind::Other,
+                            kind => kind,
+                        };
+                        io::Error::new(kind, format!("{BEFORE_FOLD} not written: {e}"))
+                    })?;
+                }
+                for (kept, now) in left {
+                    // Operational log, not UI text; `agora doctor` says it too (`board-project-former-id`).
+                    crate::log_line!(
+                        "local board: project {kept} is kept under that id: it is now {now}, which the board already holds"
+                    );
+                }
                 let version_ok = match stored.version {
                     VERSION => {
                         stored.review_off.is_empty()
@@ -663,7 +812,6 @@ impl LocalBoards {
                 // ADR-0156 slice 3 (agora-ac F1): a checkpoint is its holder's advisory record, not board state. One this release would
                 // not have written (bounds since narrowed, a claim changed past it) is dropped, and the board opens as it would without
                 // it; the commit at the end of opening writes the store without it. The row's own checks stay strict.
-                let mut stored = stored;
                 for row in &mut stored.tasks {
                     if row
                         .checkpoint
@@ -2043,6 +2191,231 @@ mod tests {
             .1
             .iter()
             .any(|t| t.id == task && t.project == "q"));
+    }
+
+    const ROOT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// ADR-0189: a project's id before and after its repository moved.
+    fn moved_ids() -> (String, String) {
+        (
+            format!("github.com/ersinkoc/agora#{ROOT}"),
+            format!("github.com/agorawing/agora#{ROOT}"),
+        )
+    }
+
+    /// ADR-0189: a board stored under `project` with two cards, the first claimed by agent `a`, as a node before the fold wrote it (made
+    /// under `p`, then named `project` in the store); the store's JSON.
+    fn stored_under(dir: &Path, project: &str) -> serde_json::Value {
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("a", "p"));
+        let mut board = LocalBoards::open(dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let one = active
+            .task_create(&AgentId::new("a"), "one", "", &[])
+            .unwrap();
+        active
+            .task_create(&AgentId::new("a"), "two", "", &[])
+            .unwrap();
+        active.task_claim(&AgentId::new("a"), one.as_str()).unwrap();
+        board.commit(&active).unwrap();
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        stored["projects"] = json!([project]);
+        for row in stored["tasks"].as_array_mut().unwrap() {
+            row["project"] = json!(project);
+        }
+        std::fs::write(dir.join(FILE), stored.to_string()).unwrap();
+        stored
+    }
+
+    /// The board in `dir` opened with Review on for `configured`, and the mesh it filled.
+    fn reopened(dir: &Path, configured: &str) -> (LocalBoards, Mesh) {
+        let mut m = Mesh::new(Limits::default());
+        let board = LocalBoards::open(dir, "n", &[configured.to_string()].into(), &mut m)
+            .unwrap()
+            .unwrap();
+        (board, m)
+    }
+
+    /// ADR-0189: a board stored under a moved repository's old id opens under the new one: projects, cards and claims, the store is
+    /// written so at the version it had (an older node reads it as it always did), what the board holds is what its digest names, and
+    /// nothing is left for `agora doctor` to name.
+    #[test]
+    fn a_board_kept_under_a_moved_projects_old_id_opens_under_its_new_one() {
+        let (old, new) = moved_ids();
+        let dir = fresh_dir("moved");
+        let before = stored_under(&dir, &old);
+        let (board, m) = reopened(&dir, &old);
+        let tasks = m.export_tasks().1;
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| t.project == new));
+        assert!(tasks
+            .iter()
+            .any(|t| t.owner.as_ref().is_some_and(|o| o.as_str() == "a")));
+        assert!(m.review_enabled(&new) && !m.review_enabled(&old));
+        let bytes = std::fs::read(dir.join(FILE)).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("ersinkoc"));
+        assert_eq!(after["projects"], json!([new]));
+        assert_eq!(after["version"], before["version"]);
+        let keys =
+            |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(
+            keys(&after),
+            keys(&before),
+            "no field an older node does not know"
+        );
+        assert_eq!(
+            board.committed.unwrap().as_ref(),
+            ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref()
+        );
+        assert!(former_keys(&dir).is_empty());
+        // S3: the store as it was before the fold is kept once beside it, for a release before this one.
+        let kept = std::fs::read(dir.join(BEFORE_FOLD)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&kept).unwrap(),
+            before
+        );
+        drop(board);
+        // Opened again (a restart, or a node of this release after a downgrade wrote nothing): the same board.
+        let (_, again) = reopened(&dir, &new);
+        assert_eq!(again.export_tasks().1, tasks);
+        // Never overwritten: a later fold (another store under the old id) keeps the first copy.
+        stored_under(&dir, &old);
+        let _ = reopened(&dir, &old);
+        assert_eq!(std::fs::read(dir.join(BEFORE_FOLD)).unwrap(), kept);
+        // A store with nothing to fold keeps no copy.
+        let plain = fresh_dir("moved-none");
+        stored_under(&plain, &new);
+        let _ = reopened(&plain, &new);
+        assert!(!plain.join(BEFORE_FOLD).exists());
+    }
+
+    /// ADR-0189: when the copy of the store from before the fold cannot be written (here, a folder this user may not write), the board
+    /// is not opened, the error is not one that sets the store aside as damaged, and the store is left as it was; once the folder can be
+    /// written, the next open folds it.
+    #[cfg(unix)]
+    #[test]
+    fn a_fold_whose_copy_cannot_be_kept_leaves_the_store_and_refuses_the_board() {
+        use std::os::unix::fs::PermissionsExt;
+        let (old, new) = moved_ids();
+        let dir = fresh_dir("moved-readonly");
+        stored_under(&dir, &old);
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        std::fs::set_permissions(&*dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let mut m = Mesh::new(Limits::default());
+        let refused = LocalBoards::open(&dir, "n", &[old.clone()].into(), &mut m);
+        std::fs::set_permissions(&*dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Root may write anyway; the case is then not reachable here.
+        if dir.join(BEFORE_FOLD).exists() {
+            return;
+        }
+        let error = refused.err().unwrap();
+        assert_ne!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains(BEFORE_FOLD), "{error}");
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+        let (_, again) = reopened(&dir, &new);
+        assert!(again.export_tasks().1.iter().all(|t| t.project == new));
+        assert!(dir.join(BEFORE_FOLD).exists());
+    }
+
+    /// ADR-0189: a project adopted for its team under the old id keeps its Review setting under the new one (`review_off` stays one of
+    /// the projects).
+    #[test]
+    fn a_projects_review_setting_and_board_move_together() {
+        let (old, new) = moved_ids();
+        let dir = fresh_dir("moved-review");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("a", "p"));
+        active.register(agent_in("b", &old));
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        active
+            .task_create(&AgentId::new("b"), "team work", "", &[])
+            .unwrap();
+        adopt(&mut board, &old, &mut active).unwrap();
+        drop(board);
+        let (board, m) = reopened(&dir, "p");
+        assert!(board.without_review(&new) && !board.without_review(&old));
+        assert!(!m.review_enabled(&new) && m.durable_board(&new));
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(after["review_off"], json!([new]));
+    }
+
+    /// ADR-0189: a store holding a project under both ids (a node of this release, a downgrade, and back) never merges them. The old
+    /// key holding nothing but cards is no longer one of the board's projects: its cards are set aside, kept beside the store, and their
+    /// holders told; the new key's cards stay.
+    #[test]
+    fn a_board_holding_both_ids_sets_the_old_ids_cards_aside_and_merges_nothing() {
+        let (old, new) = moved_ids();
+        let dir = fresh_dir("moved-clash");
+        let mut stored = stored_under(&dir, &old);
+        stored["projects"] = json!([new, old]);
+        stored["tasks"][1]["project"] = json!(new);
+        std::fs::write(dir.join(FILE), stored.to_string()).unwrap();
+        let (mut board, m) = reopened(&dir, &new);
+        let tasks = m.export_tasks().1;
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|t| (t.title.as_str(), t.project.as_str()))
+                .collect::<Vec<_>>(),
+            [("two", new.as_str())]
+        );
+        let aside = board.take_set_aside();
+        assert_eq!(
+            aside
+                .iter()
+                .map(|a| (a.project.as_str(), a.reason, a.holder.as_deref()))
+                .collect::<Vec<_>>(),
+            [(old.as_str(), "project", Some("a"))]
+        );
+        assert_eq!(rows_aside::count(&dir).unwrap(), 1);
+        assert!(former_keys(&dir).is_empty());
+    }
+
+    /// ADR-0189: an old key that also holds a project's state (here its Review setting) is kept exactly as it was, beside the new key;
+    /// nothing is merged or dropped, and `agora doctor` names it.
+    #[test]
+    fn an_old_id_holding_state_beside_the_new_one_is_kept_as_it_was_and_named() {
+        let (old, new) = moved_ids();
+        let dir = fresh_dir("moved-clash-state");
+        let mut stored = stored_under(&dir, &old);
+        stored["projects"] = json!([new, old]);
+        stored["tasks"][1]["project"] = json!(new);
+        stored["review_off"] = json!([old]);
+        stored["version"] = json!(VERSION_2);
+        std::fs::write(dir.join(FILE), stored.to_string()).unwrap();
+        let (mut board, m) = reopened(&dir, &new);
+        assert!(board.take_set_aside().is_empty());
+        let mut tasks: Vec<(String, String)> = m
+            .export_tasks()
+            .1
+            .into_iter()
+            .map(|t| (t.title, t.project))
+            .collect();
+        tasks.sort();
+        assert_eq!(
+            tasks,
+            [("one".into(), old.clone()), ("two".into(), new.clone())]
+        );
+        assert!(board.without_review(&old));
+        assert_eq!(former_keys(&dir), [(old.clone(), new.clone())]);
+        let checks = crate::doctor::board_project_former_id(&dir);
+        assert_eq!(
+            checks
+                .iter()
+                .map(|c| (c.id, c.detail.as_str(), c.args.clone()))
+                .collect::<Vec<_>>(),
+            [(
+                "board-project-former-id",
+                old.as_str(),
+                vec![("now", new.clone())]
+            )]
+        );
     }
 
     /// t-6454: a board whose store holds `cards` (title, depends on the card at that index), the card at `claimed` claimed by agent `a`.

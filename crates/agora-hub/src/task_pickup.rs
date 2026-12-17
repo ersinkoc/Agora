@@ -40,8 +40,8 @@ fn settings_key(project: &str) -> String {
 
 /// The owner's settings for `project`; off with empty lists when none were saved. `active` and `inactive_reason` are the caller's.
 pub fn settings(store: &SqliteStore, project: &str) -> Result<v1::TaskPickupSettings, StoreError> {
-    let saved = store
-        .setting(&settings_key(project))?
+    // ADR-0189: a setting saved before the project's repository moved is read under its new id.
+    let saved = crate::store::project_setting(store, SETTINGS_PREFIX, project)?
         .and_then(|b| v1::TaskPickupSettings::decode(b.as_slice()).ok())
         .unwrap_or_default();
     Ok(v1::TaskPickupSettings {
@@ -269,6 +269,42 @@ pub fn prune(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0189: the owner's settings saved before the project's repository moved are read under its new id.
+    #[test]
+    fn pickup_settings_saved_under_a_moved_projects_old_id_read_back_under_its_new_one() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let saved = v1::TaskPickupSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        store
+            .set_setting(
+                &settings_key("github.com/ersinkoc/agora#0123456789abcdef0123456789abcdef01234567"),
+                &saved.encode_to_vec(),
+            )
+            .unwrap();
+        let read = settings(
+            &store,
+            "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567",
+        )
+        .unwrap();
+        assert!(read.enabled);
+        assert_eq!(
+            read.project_id,
+            "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567"
+        );
+        // A2: once the new id has its own, it wins; the old record is never merged in.
+        store
+            .set_setting(
+                &settings_key(NEW_ID),
+                &v1::TaskPickupSettings::default().encode_to_vec(),
+            )
+            .unwrap();
+        assert!(!settings(&store, NEW_ID).unwrap().enabled);
+    }
+
+    const NEW_ID: &str = "github.com/agorawing/agora#0123456789abcdef0123456789abcdef01234567";
 
     #[test]
     fn the_owners_lists_are_checked_kept_sorted_and_read_back() {

@@ -378,6 +378,7 @@ doctor-board-rows-aside = Bu makinenin panosundaki { $detail ->
        *[other] { $detail } kart
     } okunamadı ve { $path } dosyasına ayrıldı; panonun geri kalanı çalışıyor. Yerel hizmet bu dosyayı saklar ve asla silmez: içindekine bakın, sonra elle silin.
 doctor-board-rows-aside-unreadable = Bu makinenin panosunun ayırdığı kartlar, { $detail } içinde, okunamıyor. Yerel hizmet dosyayı saklar ve asla silmez; dosya yeniden okunabilene kadar panonun okuyamadığı bir kart panonun açılmasını engeller: görevleri reddedilir, deposu olduğu gibi saklanır.
+doctor-board-project-former-id = Bu makinenin panosu { $detail } projesini bu adla tutuyor, çünkü aynı projeyi şimdiki adıyla, { $now }, de tutuyor (deposu taşındı ya da adı yalnızca harf büyüklüğünde farklı). Hiçbir şey birleştirilmedi ya da silinmedi: eski addaki kartlar olduğu gibi duruyor ve panonun geri kalanı çalışıyor.
 doctor-board-rows-aside-near-full = Bu makinenin panosunun ayırdığı kartların dosyası, { $path }, %{ $detail } dolu. Dolduğunda panonun okuyamadığı bir kart, siz dosyayı temizleyene kadar panonun açılmasını engeller (görevleri reddedilir, deposu olduğu gibi saklanır): içindekine bakın, sonra elle silin.
 doctor-registry-off = Herkese açık ajan listesindeki ajanlar bu makinede kapalı (politika satırı `agents.registry = off`): makine onları ne sunar ne başlatır. Kendi ajan tanımlarınız etkilenmez.
 doctor-registry-denied = Herkese açık ajan listesinden { $detail ->

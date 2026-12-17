@@ -96,7 +96,7 @@ fn task_transfer_with(
             .as_ref()
             .and_then(|ledger| ledger.get(identity.agent.as_str()))
             .ok_or_else(|| invalid("target"))?;
-        if entry.project_id != t.project_id
+        if !agora_core::same_project(&entry.project_id, &t.project_id)
             || entry.first_run != Some(*identity.first_run.as_bytes())
         {
             return Err(invalid("target"));
@@ -172,7 +172,8 @@ pub(super) fn leader_task_transfer_with(
         .ledger
         .as_ref()
         .and_then(|ledger| ledger.get(t.to.as_str()))
-        .filter(|e| e.project_id == t.project && !e.ended)
+        // ADR-0189: an agent recorded under a former id of the project (a repository that moved) is the project's.
+        .filter(|e| agora_core::same_project(&e.project_id, t.project) && !e.ended)
         .ok_or_else(|| invalid("to"))?;
     let first_run = entry.first_run.ok_or_else(|| invalid("to"))?;
     let run = live(t.to).ok_or_else(|| invalid("to"))?;
@@ -579,7 +580,10 @@ fn task_checkpoint_probe_with(
         .as_ref()
         .and_then(|ledger| ledger.get(agent.as_str()))
         .ok_or_else(|| invalid("agent_id"))?;
-    if entry.project_id != p.project_id || entry.ended || !running(&agent) {
+    if !agora_core::same_project(&entry.project_id, &p.project_id)
+        || entry.ended
+        || !running(&agent)
+    {
         return Err(invalid("agent_id"));
     }
     let at = checkout(&agent).ok_or_else(|| invalid("agent_id"))?;
@@ -677,6 +681,7 @@ mod tests {
     struct Node {
         ctx: ControlContext,
         mesh: Arc<crate::mesh_server::MeshServer>,
+        ledger: Arc<crate::ledger::Ledger>,
         dir: PathBuf,
         /// The owner's device `dev-1`, trusted by this node (ADR-0163 Amendment B: a person's finish is signed by it).
         owner: ring::signature::EcdsaKeyPair,
@@ -697,13 +702,19 @@ mod tests {
     /// [`node`]; `configured`: `p` is also one of the node's own projects (`node_projects`). Without it `p` is only on the board, as a
     /// project whose agents were launched from a chosen folder is (t-6016).
     fn node_with(tag: &str, configured: bool) -> Node {
+        node_in(tag, configured, "p", "p")
+    }
+
+    /// [`node_with`] with `project` for `p`, whose agents the ledger recorded under `recorded` (ADR-0189: an id from before the
+    /// project's repository moved).
+    fn node_in(tag: &str, configured: bool, project: &str, recorded: &str) -> Node {
         let dir = std::env::temp_dir().join(format!("agora-xfer-cmd-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let mesh = Arc::new(
             crate::mesh_server::MeshServer::new(&dir.join("m"), Limits::default()).unwrap(),
         );
-        mesh.open_local_boards(&dir.join("data"), "n", &["p".to_owned()].into());
+        mesh.open_local_boards(&dir.join("data"), "n", &[project.to_owned()].into());
         let rng = ring::rand::SystemRandom::new();
         let alg = &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING;
         let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
@@ -732,7 +743,7 @@ mod tests {
             ledger.observe(
                 &v1::event::Body::AgentStarted(v1::AgentStarted {
                     agent_id: agent.into(),
-                    project_id: "p".into(),
+                    project_id: recorded.into(),
                     worktree_id: format!("/wt/{agent}"),
                     kind: "fake".into(),
                     run_id: vec![first; 16],
@@ -744,7 +755,7 @@ mod tests {
                 id: AgentId::new(agent),
                 kind: "fake".into(),
                 node: "n".into(),
-                project: "p".into(),
+                project: project.into(),
                 label: agent.into(),
                 worktree: String::new(),
                 state: "idle".into(),
@@ -761,7 +772,7 @@ mod tests {
             ))),
             if configured {
                 vec![ProjectEntry {
-                    id: "p".into(),
+                    id: project.into(),
                     name: "p".into(),
                     root: dir.join("p"),
                 }]
@@ -775,11 +786,12 @@ mod tests {
             None,
             Arc::new(crate::chat::ChatBoard::new()),
         )
-        .with_ledger(ledger)
+        .with_ledger(Arc::clone(&ledger))
         .with_local_review_grants(grants);
         Node {
             ctx,
             mesh,
+            ledger,
             dir,
             owner,
         }
@@ -856,6 +868,96 @@ mod tests {
             _ => String::new(),
         };
         (e.code, field)
+    }
+
+    /// ADR-0189: after a project's repository moved, the hub's probe looks in the checkout of an agent the ledger recorded under the old
+    /// id; one for another repository is refused.
+    #[test]
+    fn a_probe_finds_an_agent_recorded_under_a_moved_projects_old_id() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let node = node_in("probe-moved", true, &new, &old);
+        let probe = |project: &str| v1::TaskCheckpointProbe {
+            leader_transfer: None,
+            project_id: project.into(),
+            checkpoint: Some(v1::TaskCheckpoint {
+                summary: "half".into(),
+                commits: vec!["c".repeat(40)],
+                branch: "work".into(),
+                ..Default::default()
+            }),
+            agent_id: "b".into(),
+        };
+        let ask = |p: &v1::TaskCheckpointProbe| {
+            task_checkpoint_probe_with(
+                &node.ctx,
+                p,
+                |agent: &AgentId| agent.as_str() == "b",
+                |_: &AgentId| Some(PathBuf::from("/wt/b")),
+                |_: &Path, _: &[String], _: &str| Ok(CheckpointReach::Reachable),
+            )
+        };
+        assert!(ask(&probe(&new)).is_ok());
+        for other in [
+            format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+            format!("github.com/agorawing/other#{root}"),
+        ] {
+            assert!(ask(&probe(&other)).is_err(), "{other}");
+        }
+    }
+
+    /// ADR-0189: after a project's repository moved, the owner's transfer to an agent the ledger recorded under the old id passes the
+    /// ledger's check (here it then stops at the run it names, `target_run_id`); an agent recorded under another repository is not a
+    /// target (`target`).
+    #[test]
+    fn a_transfer_to_an_agent_recorded_under_a_moved_projects_old_id_passes_the_ledger() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let node = node_in("xfer-moved", true, &new, &old);
+        for (agent, project, first) in [
+            (
+                "e",
+                format!("github.com/ersinkoc/agora#{}", "1".repeat(40)),
+                5u8,
+            ),
+            ("f", format!("github.com/agorawing/other#{root}"), 6),
+        ] {
+            node.ledger.observe(
+                &v1::event::Body::AgentStarted(v1::AgentStarted {
+                    agent_id: agent.into(),
+                    project_id: project,
+                    worktree_id: format!("/wt/{agent}"),
+                    kind: "fake".into(),
+                    run_id: vec![first; 16],
+                    ..Default::default()
+                }),
+                1,
+            );
+        }
+        let (task, revision) = node.mesh.checkpointed_card_in_for_test(&new, "a");
+        let ask = |agent: &str, first: u8| {
+            let mut t = request(&task, revision, 1);
+            t.project_id = new.clone();
+            let target = t.target.as_mut().unwrap();
+            target.agent_id = agent.into();
+            target.first_run_id = vec![first; 16];
+            t.target_run_id = vec![0xee; 16];
+            refusal(run(&node, &t))
+        };
+        let invalid = |field: &str| (ErrorCode::ProtocolInvalidMessage, field.to_owned());
+        assert_eq!(
+            ask("b", 2),
+            invalid("target_run_id"),
+            "b, recorded under the old id, is the project's"
+        );
+        assert_eq!(ask("e", 5), invalid("target"), "another root");
+        assert_eq!(ask("f", 6), invalid("target"), "another repository");
     }
 
     /// t-3205 S8b: the hub's probe looks in the checkout of an agent this node runs in that project, and says what it found; the
