@@ -55,12 +55,19 @@ A panel this client does not know is kept and shown as a placeholder; it never f
 
 ## 3D Office
 
-Select the map icon at the top right of the window's title bar to see the office over the whole window (**Back to the window** or Esc returns), or open **Map → 3D Office** in a pane. Machines are buildings, projects are floors, and each
+Select **Office** in the sidebar. If your window has a map icon in the title bar, select it to open the office over the whole
+window (**Back to the window** or Esc returns). You can also open **Map → 3D Office** in a pane.
+Machines are buildings, projects are floors, and each
 running agent gets a desk. Choose a building, floor or agent from the scene or the directory. A building of one floor opens on that
 floor, with the building in the location bar. A building of several floors fills the view, and its list shows each floor's agents
 that need you, work and do neither, its tasks in progress, and its last change while the office was open. Floors with an agent that
 needs you come first.
 **How to read the office** under the title explains the pictures and the state colours.
+
+Use **Time** at the bottom of the scene to keep the lighting on **Day**, **Evening** or **Night**.
+The default, **Follow my local time**, uses the clock on the device displaying the office. Day starts at 06:00,
+evening at 17:00 and night at 20:00. In the evening and at night, lamps light the workspaces and paths,
+and screens cast a cool glow on desks.
 
 Each building's label counts its agents that need you, that work, and that do neither, with the state shapes the rest of the window
 uses. A building's label sits above the building, or beside it when the view leaves no room above, and never over it. **Labels** at the
