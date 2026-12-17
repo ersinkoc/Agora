@@ -4,7 +4,7 @@ Decided questions point to their Accepted ADR.
 
 | ID | Question | Status | Needed by |
 | --- | --- | --- | --- |
-| Q1 | Product name, logo, and brand identity (Agora is a working name); trademark and domain check; human designer | Open | Before public release |
+| Q1 | Product name, domain and visual identity | **Agora Wing** and `agorawing.com` decided ([ADR-0188](adr/0188-agora-wing-the-product-name-and-the-wing.md)). The UI calls a node a wing (Turkish *kanat*). The [repository move](backlog/decisions.md#2026-12-17--agora-wing-q1-t-6658) is planned. Logo and trademark checks remain open. | Before public release |
 | Q2 | Schema format and codegen | Decided: ADR-0009 | Phase 1 |
 | Q3 | Wire encoding | Decided: ADR-0010 | Phase 1 |
 | Q4 | Node ↔ hub transport | Decided: ADR-0011 | Phase 1 |

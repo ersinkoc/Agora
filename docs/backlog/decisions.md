@@ -19,7 +19,7 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-The product name, logo and domain (t-6658) remain the maintainer's choice. The team has no recommendation.
+For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
@@ -29,6 +29,33 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-17 · Agora Wing (Q1, t-6658)
+
+The leader (agent-224) relayed the maintainer's naming decision and subsequent answers to
+[the eleven questions in section 6](../reviews/2026-12-17-agora-wing-rename-plan.md#6-questions-for-the-maintainer-short-yesno-where-possible).
+[ADR-0188](../adr/0188-agora-wing-the-product-name-and-the-wing.md) records the compatibility rules.
+
+> agorawing.com'u aldım, agora wing olacak artık adımız, node'lar için wing adını vererek ilerleyeceğiz, henüz github repo aynı ama github.com/agorawing/agora olarak repo taşıyacağız yakında; ön hazırlıklar, install scriptler, updates, her şeyi düşün
+
+> 1 makine yerine wing evet, 2 hub kalsın, 3 evet, 4 evet, 5 aynen node takma ad wing olarak ana komut bu hep, 6 türkçe de olsa bilemedim kanat mı deriz sen karar ver en iyisine, 7 evet, 8 evet, 9 evet iyi olur bu nedenle site yapacağız hatta bence ona agorawing-site gibi repo yapmamız gerekecek sonra, 10 evet, 11 evet
+
+| Question | Decision |
+| --- | --- |
+| 1. Vocabulary | Use Wing for the managed unit and computer for the hardware. |
+| 2. Hub | Keep Hub as a wing's role. |
+| 3. Short name | Use Agora Wing. Allow Agora alone in tight spaces where it is unambiguous. |
+| 4. Binary | Keep `agora` and install `wing` as a second name. |
+| 5. Commands | Prefer `agora wing` and keep `agora node` working indefinitely. |
+| 6. Turkish | The maintainer delegated the choice to the leader, who chose **kanat**. Keep the brand untranslated. |
+| 7. Identifiers | Keep existing data paths, environment variables, service names, desktop ID, release assets, signing principal and crate names. |
+| 8. Transfer | Move to `github.com/agorawing/agora` after the project identity and installed updater checks pass. Reserve the old repository name. |
+| 9. Installation | Plan for `https://agorawing.com/install.sh` and a separate site repository. Its suggested name is `agorawing-site`. |
+| 10. Order | Prepare the brand layer after 0.3.83. Change the visible name and commands together in the following release, then update vocabulary by area. |
+| 11. History | Keep historical names in ADRs, reviews and past release notes. Explain the change in the glossary. |
+
+See the [distribution plan](../reviews/2026-12-17-agora-wing-distribution-plan.md) for migration checks.
+[ADR-0189](../adr/0189-a-repository-transfer-keeps-its-projects.md) is a separate proposal for keeping project identity across the transfer.
 
 ### 2026-12-17 · Account quotas, compatibility and rollout
 
