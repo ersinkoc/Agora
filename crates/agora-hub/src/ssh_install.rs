@@ -286,9 +286,10 @@ pub fn install(
              program=./agora; {verify}\
              if [ \"$program\" = ./agora ]; then chmod 755 agora; fi; \
              v=$(AGORA_LANG=en \"$program\" --version 2>/dev/null | head -n 1) || true; \
-             [ \"$v\" = \"Agora {version}\" ] || {{ echo \"version mismatch: $v\" >&2; exit 5; }}; \
+             [ \"$v\" = \"{word} {version}\" ] || {{ echo \"version mismatch: $v\" >&2; exit 5; }}; \
              if [ \"$program\" = ./agora ]; then \
              mkdir -p \"$HOME/.local/bin\"; install -m 755 agora \"$HOME/.local/bin/agora\"; fi",
+            word = agora_core::brand::VERSION_WORD,
             version = o.version
         );
         let out = run(

@@ -1,6 +1,7 @@
 // Passkeys (WebAuthn, ADR-0015): add one while signed in, then sign in with it instead of a code. The hub keeps only the
 // public key; the private key stays in this device's authenticator. The browser and the hub do the checking: this file
 // only carries the messages between them.
+import { t } from '../i18n';
 import { rememberToken } from './session';
 
 export function b64urlEncode(bytes: ArrayBuffer | Uint8Array): string {
@@ -53,7 +54,7 @@ export async function addPasskey(session: string, env: Env = defaults(), passwor
     const cred = (await env.credentials.create({
       publicKey: {
         challenge: b64urlDecode(challenge),
-        rp: { name: 'Agora', id: rpId },
+        rp: { name: t('app-name'), id: rpId },
         user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'owner', displayName: 'Owner' },
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' },

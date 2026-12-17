@@ -379,12 +379,16 @@ impl Node {
                     }
                     Reconciled::EndedDuplicate => "ended: its agent runs as another process",
                 };
-                crate::log_line!("start: a process Agora started for {agent} {why}");
+                crate::log_line!(
+                    "start: a process {} started for {agent} {why}",
+                    agora_core::brand::NAME
+                );
             }
             // t-6472 (F2694): one that still runs but could not be handled now is kept for the next start.
             for row in &left {
                 crate::log_line!(
-                    "start: a process Agora started for {} still runs and is kept for the next start: it could not be handled now",
+                    "start: a process {} started for {} still runs and is kept for the next start: it could not be handled now",
+                    agora_core::brand::NAME,
                     row.agent
                 );
             }

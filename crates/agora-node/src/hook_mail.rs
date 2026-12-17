@@ -30,11 +30,14 @@ pub const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(1)
 /// The node's fixed line, the only text a hook ever gives the model, with the count as its one variable. The same words for a line
 /// added during a turn and for a blocked stop's reason.
 pub fn line(count: usize) -> String {
+    let name = agora_core::brand::NAME;
     if count == 1 {
-        "You have 1 unread Agora mesh message; read it with the inbox tool before you go on.".into()
+        format!(
+            "You have 1 unread {name} mesh message; read it with the inbox tool before you go on."
+        )
     } else {
         format!(
-            "You have {count} unread Agora mesh messages; read them with the inbox tool before you go on."
+            "You have {count} unread {name} mesh messages; read them with the inbox tool before you go on."
         )
     }
 }

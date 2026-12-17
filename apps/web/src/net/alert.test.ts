@@ -12,5 +12,7 @@ describe('alert', () => {
   it('puts the count in the title only when something waits', () => {
     expect(titleWithCount('Agora', 0)).toBe('Agora');
     expect(titleWithCount('Agora', 2)).toBe('(2) Agora');
+    // The desktop shell reads only the `(N) ` prefix, so a longer name changes nothing for it (ADR-0188).
+    expect(titleWithCount('Agora Wing', 2)).toBe('(2) Agora Wing');
   });
 });

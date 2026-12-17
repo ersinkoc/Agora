@@ -4,7 +4,7 @@
 //! messages or after [`Timing::repeat`], and at most one try per [`Timing::retry`]. Plain data and a clock; the delivery itself is
 //! [`deliver`], on a thread of its own.
 //!
-//! The node's notice is one fixed line ([`TEXT`]), with no count (t-2542). Sender identities and message content stay in the inbox.
+//! The node's notice is one fixed line ([`text`]), with no count (t-2542). Sender identities and message content stay in the inbox.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -301,8 +301,12 @@ impl Outcome {
 
 /// ADR-0147's fixed English notice for both delivery paths. t-2542: it carries no count, so a notice left in a box by an earlier try
 /// is the same text as every later one, and gets its Enter ([`crate::spawn::confirm_by_rule_seen`]).
-const TEXT: &str =
-    "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+fn text() -> String {
+    format!(
+        "[{}] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.",
+        agora_core::brand::NAME
+    )
+}
 
 /// One running agent as the supervision loop saw it, for [`Notices::tick`].
 #[derive(Debug, Clone)]
@@ -1104,7 +1108,7 @@ impl Notices {
                 before_first_turn: early,
                 agent: v.id.clone(),
                 run: v.run,
-                text: TEXT.to_string(),
+                text: text(),
                 count: unread.count,
                 newest: unread.newest,
                 route,
@@ -2179,7 +2183,7 @@ mod tests {
         let got = n.tick(&[seen(AgentState::Done, u.clone())], later, 21_000);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].count, 2);
-        assert_eq!(got[0].text, TEXT);
+        assert_eq!(got[0].text, text());
         // In flight: no second one.
         assert!(n
             .tick(

@@ -605,10 +605,10 @@ pub(crate) fn installed_version(file: &Path) -> Option<String> {
     version_in(&out)
 }
 
-/// The version in a `--version` line: the word after `Agora`, on the first line.
+/// The version in a `--version` line: the word after [`agora_core::brand::VERSION_WORD`], on the first line.
 fn version_in(output: &str) -> Option<String> {
     let mut words = output.lines().next()?.split_whitespace();
-    (words.next()? == "Agora")
+    (words.next()? == agora_core::brand::VERSION_WORD)
         .then(|| words.next())
         .flatten()
         .filter(|v| {

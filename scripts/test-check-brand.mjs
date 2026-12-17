@@ -28,6 +28,22 @@ try {
   put('apps/web/src/a.test.ts', 'const t = "Agora in a test";\n');
   put('crates/x/src/lib.rs', '/// Agora doc\nfn f() { let s = "Agora"; let r = 1; } // Agora trailing comment\n');
   put('crates/x/tests/t.rs', 'fn t() { let s = "Agora"; }\n');
+  // A `#[cfg(test)]` module (and a test-only fn) is test code: its fixtures may name the product; the code after it is scanned again.
+  put('crates/x/src/gated.rs', [
+    'fn prod() {}',
+    '#[cfg(test)]',
+    'mod tests {',
+    '    fn t() { let a = "Agora"; let b = "{"; }',
+    '    fn u() { let c = "Agora"; }',
+    '}',
+    '#[cfg(test)]',
+    '#[allow(dead_code)]',
+    'fn only_in_tests() {',
+    '    let d = "Agora";',
+    '}',
+    'fn prod2() { let e = 1; }',
+    '',
+  ].join('\n'));
   execFileSync('git', ['-C', dir, 'add', '-A']);
 
   let r = run();

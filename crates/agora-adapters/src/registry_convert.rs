@@ -514,8 +514,9 @@ pub fn convert(src: &str) -> Result<Converted, Reason> {
         .collect::<Vec<_>>()
         .join(", ");
     let display = toml::Value::String(name.to_string()).to_string();
+    let product = agora_core::brand::NAME;
     let manifest = format!(
-        "# {GENERATED}\n# Registry id {id}, version {version}. Untested in Agora until someone runs it.\nkind = {}\ndisplay_name = {display}\nversion = {}\nmin_engine = 1\n\n[structured]\nacp = {{ argv = [{argv_toml}] }}\n",
+        "# {GENERATED}\n# Registry id {id}, version {version}. Untested in {product} until someone runs it.\nkind = {}\ndisplay_name = {display}\nversion = {}\nmin_engine = 1\n\n[structured]\nacp = {{ argv = [{argv_toml}] }}\n",
         toml::Value::String(kind.clone()),
         toml::Value::String(version.to_string()),
     );

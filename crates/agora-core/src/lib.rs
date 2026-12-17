@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod auto_takeover;
+pub mod brand;
 pub mod events;
 pub mod filename;
 pub mod flow;

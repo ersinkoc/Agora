@@ -1692,6 +1692,10 @@ mod tests {
         assert_eq!(super::waiting("(x) Agora"), 0);
         assert_eq!(super::waiting("Agora (3)"), 0);
         assert_eq!(super::waiting("(12) Agora — Activity"), 12);
+        // The name is never read: the same count whatever the page's title says after it (ADR-0188, the name may be longer).
+        assert_eq!(super::waiting("(3) Agora Wing"), 3);
+        assert_eq!(super::waiting("(2) Agora Wing — Aktivite"), 2);
+        assert_eq!(super::waiting("Agora Wing (3)"), 0);
     }
 
     fn url(s: &str) -> super::Url {

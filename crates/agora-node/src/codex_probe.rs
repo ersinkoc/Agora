@@ -65,12 +65,13 @@ fn listed(program: &str, flag: &[String], home: &Path) -> Option<bool> {
         .join("cache")
         .join(crate::shared_items::CODEX_MARKETPLACE)
         .join(crate::shared_items::codex_plugin(PLUGIN_AGENT));
+    let name = agora_core::brand::NAME;
     let skill = v1::SkillDef {
-        description: "Agora's check that this Codex loads its plugin".into(),
+        description: format!("{name}'s check that this Codex loads its plugin"),
         files: vec![v1::SkillFile {
             path: "SKILL.md".into(),
             content: format!(
-                "---\nname: {SKILL}\ndescription: Agora's check that this Codex loads its plugin\n---\n"
+                "---\nname: {SKILL}\ndescription: {name}'s check that this Codex loads its plugin\n---\n"
             )
             .into_bytes(),
         }],
