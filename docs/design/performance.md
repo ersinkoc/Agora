@@ -32,7 +32,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Node | 50 concurrent agent terminals; idle CPU ≤ 1%; ≤ 50 MB base + ≤ 10 MB per terminal (default scrollback) |
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
-| Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 40 MB on Linux and macOS (ADR-0022 Amendment A) |
+| Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 41 MB on Linux, ≤ 40 MB on macOS (ADR-0022 Amendments A and B) |
 | Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 732 kB gzip, both together (a window opened with a session) ≤ 935 kB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.58 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
@@ -722,6 +722,20 @@ Not measured yet: process start (exec) in the cold-start figure. Real-browser fr
 in a real browser" below.
 
 ### Binary size with web assets
+
+[ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
+sets a Linux limit of 41,000,000 bytes before packaging. The published `release-lto` build optimizes only the
+`agora` entry package for size (`opt-level = "s"`). The TUI and all other packages stay at level 3.
+With package overrides, Cargo 1.99.1, pinned in `rust-toolchain.toml`, needs explicit `strip = true` to
+preserve symbol stripping. Local `--release` builds and ordinary benchmarks keep their previous settings.
+
+On Linux x86_64 at `f1cf7f43f`, the executable shrank from 43,463,544 to 40,661,368 bytes with the same
+embedded web client. Both builds used `cargo build --locked --profile release-lto --target x86_64-unknown-linux-gnu -p agora`.
+The compiler log showed `strip=symbols` and `file` confirmed a stripped ELF. The 338,632 bytes left
+could disappear in a dependency update. Recheck the linked executable before each release. If it grows past
+the limit, measure level `z` on the entry package again before considering a change to the TUI.
+The [earlier comparison](../reviews/2026-12-17-linux-release-size.md) measured a 6.62% increase in median
+board draw time when the TUI also used level `s` (t-9975, t-10361).
 
 Release profile comparison (t-6240) used v0.3.68 (`75307e476`), Rust 1.99.1, and the same embedded web build within each pair.
 Sizes are raw binary bytes before any release signing or packaging.

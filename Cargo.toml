@@ -47,3 +47,9 @@ strip = true
 [profile.release-lto]
 inherits = "release"
 lto = "fat"
+
+# Optimize the entry crate for size. Cargo 1.99.1 needs explicit symbol
+# stripping here to preserve the release profile's strip setting.
+[profile.release-lto.package.agora]
+opt-level = "s"
+strip = true
