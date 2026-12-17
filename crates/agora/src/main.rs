@@ -2316,6 +2316,30 @@ mod unreachable_tests {
         }
     }
 
+    /// The doctor's audit (2026-12-17): every doctor line that asks for a restart of the local service names the command a person
+    /// runs (`agora down`, then `agora`, or its login service), not `agora node run`, which starts a second, unsupervised one beside a
+    /// running service; and the Turkish lines say "yerel hizmet", not the internal "node".
+    #[test]
+    fn doctor_restart_advice_names_the_front_door() {
+        for key in [
+            "doctor-policy-restart",
+            "doctor-policy-changed",
+            "doctor-policy-unreadable",
+            "doctor-confined-namespaces-node-replaced",
+        ] {
+            for c in [Catalog::english(), Catalog::turkish()] {
+                let t = c.render(key, &[("detail", "D".into())]).unwrap_or_default();
+                assert!(
+                    t.contains("agora down") && !t.contains("agora node run"),
+                    "{key}: {t}"
+                );
+                // A command named by its own words ("agora node typing") is not the internal term.
+                let words = t.replace("agora node typing", "");
+                assert!(!words.to_lowercase().contains("node"), "{key}: {t}");
+            }
+        }
+    }
+
     /// Codex re-review of F1031: a node that ends because its link folder cannot be read yet (a volume still being mounted) must not
     /// end so soon that its supervisor takes it for a refusal and stops trying.
     #[test]
