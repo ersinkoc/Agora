@@ -535,7 +535,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         </div>
         <div className="ms-auto flex items-center gap-1.5">
           <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />
-          <ConversationHistory key={agent.id} items={all} name={agent.name} />
+          <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} />
         </div>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -559,7 +559,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
               return <Turn key={row.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} model={model} atMs={row.atMs}>{paired.items.map(draw)}</Turn>;
             })}
             {working && lines.length > 0 && <div role="status" className="flex items-center gap-2 text-xs text-muted"><StateMark state="working" />{t('chat-working')}</div>}
-            {earlierSource && earlierOpen?.agent === agent.id && <EarlierChat load={earlierSource} trigger={earlierOpen.trigger} close={() => setEarlierOpen(undefined)} />}
+            {earlierSource && earlierOpen?.agent === agent.id && <EarlierChat downloadable={!stale} load={earlierSource} trigger={earlierOpen.trigger} close={() => setEarlierOpen(undefined)} />}
             <FilesChanged lines={lines} onGo={goTo} onReview={onReview} />
           </div>
         </div>

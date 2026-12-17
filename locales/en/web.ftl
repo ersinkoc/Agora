@@ -5968,6 +5968,13 @@ prompt-suggested = Suggested
 prompt-role-suggest = Suggest this version for { $role } in this project and browser
 prompt-suggest-failed = This browser could not save the suggestion.
 
+chat-md-download = Download as Markdown
+chat-md-saving = Preparing download…
+chat-md-failed = Could not download this conversation. Reopen the history and try again.
+chat-md-cut = The earliest part of this conversation is not in this file.
+chat-md-notice = Notice
+chat-md-permission = Permission request
+chat-md-diff = Changes
 chat-browse = History
 chat-browse-hint = Browse the messages loaded when you opened history. Load older messages in the conversation to include them.
 chat-find = Search questions and replies

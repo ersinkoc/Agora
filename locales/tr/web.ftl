@@ -5630,6 +5630,13 @@ prompt-suggested = Önerilen
 prompt-role-suggest = Bu projede { $role } rolü için bu sürümü bu tarayıcıda öner
 prompt-suggest-failed = Tarayıcı öneriyi kaydedemedi.
 
+chat-md-download = Markdown olarak indir
+chat-md-saving = Dosya hazırlanıyor…
+chat-md-failed = Konuşma indirilemedi. Geçmişi yeniden açıp tekrar deneyin.
+chat-md-cut = Bu dosya konuşmanın ilk bölümünü içermiyor.
+chat-md-notice = Bildirim
+chat-md-permission = İzin isteği
+chat-md-diff = Değişiklikler
 chat-browse = Geçmiş
 chat-browse-hint = Geçmişi açtığınız anda yüklü olan mesajları inceleyin. Daha eskileri de görmek için önce konuşmada yükleyin.
 chat-find = Sorularda ve yanıtlarda arayın

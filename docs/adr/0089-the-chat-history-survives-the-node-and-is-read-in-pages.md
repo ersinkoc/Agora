@@ -127,7 +127,7 @@ same redacted entries. No schema change: a follower gets the same messages, with
 ## Amendment B (Accepted 2026-12-13, t-6768): how a conversation is downloaded as Markdown
 
 Status: Accepted 2026-12-13 (the maintainer: "hepsi önerdiğin gibi, 39 ve 47 hariç", [seventh round, item 37](../backlog/decisions.md#decided-waiting-on-the-build), option (a)).
-The window makes the download from the redacted pages the node sent. The export is still to be built.
+The window makes the download from the redacted pages the node sent. In History and Earlier saved session, Download as Markdown reads the saved pages again. Closing the dialog cancels the download. A failed read or a changed archive produces no file.
 
 **What is already true.**
 - `ChatHistory` (CommandRequest 166) and `ChatEarlierHistory` return a conversation's entries newest first in pages of at most 200 entries and

@@ -667,8 +667,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
-          {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
-              : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} /> : asChat ? <PromptBox key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
+          {agent.terminal === false ? <PromptBox stale={stale} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
+              : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} /> : asChat ? <PromptBox stale={stale} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
               <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
                 <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} />
               </Suspense></PartBoundary>

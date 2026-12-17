@@ -89,3 +89,26 @@ describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
     expect(switchOf()).toBeNull();
   });
 });
+
+it.each([
+  { phone: false, terminal: false }, { phone: true, terminal: false },
+  { phone: false, terminal: true }, { phone: true, terminal: true },
+])('hides the download in an open history when disconnected (phone=$phone, terminal=$terminal)', async ({ phone, terminal }) => {
+  const tile = { ...agent, terminal };
+  const older = vi.fn(async () => ({
+    lines: [{ id: 1, atMs: 1, role: 'agent' as const, kind: 'text' as const, text: 'saved', path: '' }], more: false,
+  }));
+  const props = { agent: tile, chatSource: { ...chat, older }, sendPrompt: send, onBack: () => {} };
+  const show = (offline: boolean) => act(async () => root.render(phone
+    ? <PhoneAgent {...props} agents={[tile]} machines={machines} approvals={[]} onOpen={() => {}} link={offline ? 'offline' : 'live'} />
+    : <Focus {...props} stale={offline} />));
+  await show(false);
+  if (terminal) choose('chat');
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t('chat-browse')}"]`)!.click());
+  const dialog = () => document.querySelector('[role=dialog]')?.textContent;
+  expect(dialog()).toContain(t('chat-md-download'));
+  await show(true);
+  expect(dialog()).toContain(t('chat-browse'));
+  expect(dialog()).not.toContain(t('chat-md-download'));
+  expect(older).toHaveBeenCalledTimes(1);
+});

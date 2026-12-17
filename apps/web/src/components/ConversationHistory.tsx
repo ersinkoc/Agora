@@ -4,13 +4,15 @@ import { getLanguage, t } from '../i18n';
 import type { TranscriptItem } from '../net/transcript';
 import { visible } from '../net/hidden';
 import { Icon } from './Icon';
+import { ChatDownload } from './ChatDownload';
+import type { ChatSource } from '../net/chat';
 import { Item } from './ChatEntry';
 
 type Message = Extract<TranscriptItem, { kind: 'user' | 'reply' }>;
 const body = (item: Message) => item.kind === 'user' ? item.line.text : item.text;
 
 // Freeze the loaded messages on opening. Live output and paging cannot move the reader's cursor.
-export function ConversationHistory({ items, name }: { items: TranscriptItem[]; name: string }) {
+export function ConversationHistory({ items, name, older }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string }) {
   const [snapshot, setSnapshot] = useState<Message[]>();
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
@@ -38,6 +40,7 @@ export function ConversationHistory({ items, name }: { items: TranscriptItem[]; 
           <Dialog.Close className="ide-iconbtn pointer-coarse:size-11" aria-label={t('quota-details-close')}><Icon name="close" /></Dialog.Close>
         </div>
         <Dialog.Description className="m-0 text-xs text-muted">{t('chat-browse-hint')}</Dialog.Description>
+        {older && <div className="flex flex-wrap items-center gap-2"><ChatDownload read={older} /></div>}
         <label className="flex items-center gap-2 rounded-m border border-line bg-surface-0 px-3 focus-within:border-accent">
           <Icon name="search" />
           <input type="search" className="min-w-0 flex-1 bg-transparent py-2 text-sm" aria-label={t('chat-find')} placeholder={t('chat-find')} value={query}
