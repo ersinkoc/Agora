@@ -848,7 +848,10 @@ def late(*_):
 signal.signal(signal.SIGALRM, late)
 signal.alarm(15)
 server = json.load(open(sys.argv[1]))["mcpServers"]["agora-mesh"]
-p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+# The bridge waits for its first connection while nothing listens (20 s); a debug build's seam makes it 1 s here, for the ask with
+# no node.
+p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                     env=dict(os.environ, AGORA_TEST_BRIDGE_FIRST_WAIT_MS="1000"))
 def send(m):
     p.stdin.write(json.dumps(m) + "\n")
     p.stdin.flush()
@@ -952,7 +955,8 @@ fn a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up() {
     });
     service.down_keeping_agents();
     assert!(running(pid), "the confined agent ended with its node");
-    // With no node its mesh does not answer: what the probe says is the mesh's own answer, not a constant.
+    // With no node its mesh does not answer: what the probe says is the mesh's own answer, not a constant (its bridge waited its
+    // first connection's bound, 1 s here, and ended).
     let alone = ask_mesh(&repo);
     assert_ne!(alone, "reached", "the mesh answered with no node");
     let _service = Service::start(&home, &dir);

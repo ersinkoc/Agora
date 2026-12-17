@@ -468,7 +468,11 @@ connection starts uninitialized on the node, so the bridge replays the client's 
 `notifications/initialized`) and discards the answer, exactly as at start; it carries nothing else over, and a peer that does not
 answer `initialize` with a result is not given the client's calls. It retries while its client keeps stdin open and gives up (exit 1)
 after 15 minutes without a connection. Refused with `mesh.outside_agent`, it answers each request in flight with that code and
-ends at once (exit 1) without reconnecting, since every connection would be refused the same way. The bridge ends when its client's output closes. A bridge started by an older version does not do this and ends with its connection. The node
+ends at once (exit 1) without reconnecting, since every connection would be refused the same way. Its first connection waits too:
+when nothing listens at the path yet (no socket there, or one nobody serves, as while the node restarts or updates), the bridge tries
+again with the same doubling wait for at most 20 s, reading nothing from its client meanwhile (the client's `initialize` is the
+connection's first line once there is one), and only then reports that no local service listens and exits 1. Any other failure (a
+server that is not this user's, or whose credentials cannot be read) ends it at once. The bridge ends when its client's output closes. A bridge started by an older version does not do this and ends with its connection. The node
 side is unchanged: the endpoint's owner-only access (and, on Windows, the per-agent identity) applies to every new connection.
 The node registers the agent on start, keeps its state current for `agents_list`, and on stop or exit
 unregisters it, which gives back its tasks, leases and open asks and closes the endpoint (its open connections are closed too, so

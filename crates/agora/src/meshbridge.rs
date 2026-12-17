@@ -19,6 +19,13 @@
 //! [`MAX_DELAY`], and gives up (exits 1, which the client sees as its server ending) after [`MAX_OUTAGE`] without a connection. The
 //! endpoint is removed when the agent ends, so a bridge whose agent is gone ends with its client's stdin, not by retrying forever.
 //!
+//! The first connection (t-6584 follow-up, `docs/reviews/2026-12-17-the-mesh-bridge-waits-for-its-first-connection.md`): a client
+//! may start this server while the node restarts or updates. When nothing listens at the path yet, the bridge tries again with the
+//! same doubling wait for at most [`FIRST_WAIT`], reading nothing from its client meanwhile (the client's `initialize` waits in the
+//! pipe and is the connection's first line once there is one). Any other failure (a server that is not this user's, or whose
+//! credentials cannot be read) ends it at once, and after the bound it ends as it did before: so a client is never left with a
+//! server that failed only because it started a moment too early.
+//!
 //! What crosses is untouched: lines from the node go to the client byte for byte. The bridge never interprets, caches or
 //! answers tool content, only request ids.
 
@@ -44,6 +51,9 @@ pub const FIRST_DELAY: Duration = Duration::from_millis(50);
 pub const MAX_DELAY: Duration = Duration::from_secs(2);
 /// How long the bridge goes without a connection before it gives up.
 pub const MAX_OUTAGE: Duration = Duration::from_secs(15 * 60);
+/// How long the bridge waits for its first connection while nothing listens at its path (a node restarting or updating comes back
+/// within seconds; the supervisor's crash wait is 30 s).
+pub const FIRST_WAIT: Duration = Duration::from_secs(20);
 /// How long a new connection may take to answer the replayed `initialize`.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(5);
 /// Sleeps are cut into slices of this length so the end of the client's input is noticed.
@@ -645,9 +655,72 @@ fn run(
     ExitCode::SUCCESS
 }
 
-/// `agora mesh stdio`: `Err` is the failure of the first connection, which the caller reports as for any command.
+/// Whether a failed try means nothing listens at the path yet: the file is not there, or nobody serves it (a socket left over).
+/// On Windows a pipe that is not there is `NotFound` (`local_connect` maps `ERROR_FILE_NOT_FOUND` to it), waited for under the same
+/// bound; a busy pipe is not (it waits inside its own try, then fails). Worth waiting for; anything else is not (a server that is not
+/// this user's, or whose credentials cannot be read).
+fn nothing_listens(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
+}
+
+/// The first connection: tried again while nothing listens at `path`, with the doubling wait, for at most `bound`; then the last
+/// failure. Nothing is read from the client meanwhile, and every try is the one way the bridge connects ([`connect_to_node`]).
+fn first_connection(path: &Path, bound: Duration) -> std::io::Result<LocalStream> {
+    first_connection_by(bound, || connect_to_node(path))
+}
+
+/// [`first_connection`] over `dial`. The bound is a budget for starting tries, on the monotonic clock: a try starts only before it
+/// ends (agent-246's read: never one at or after the cutoff), and each sleep takes only what is left of it. A try itself is not cut
+/// short: the ones repeated here are quick (a missing socket or pipe), and a busy Windows pipe, which waits up to its own limit
+/// inside a try, fails with another error and ends the bridge at once as before. A path that is not a socket at all reads as
+/// "nobody serves it" on Linux (`ECONNREFUSED`): it is waited on within the same bound, and nothing is ever sent to it.
+fn first_connection_by<T>(
+    bound: Duration,
+    mut dial: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let began = Instant::now();
+    let mut backoff = Backoff::new(FIRST_DELAY, MAX_DELAY);
+    loop {
+        match dial() {
+            Err(e) if nothing_listens(&e) => {
+                let left = bound.saturating_sub(began.elapsed());
+                if left.is_zero() {
+                    return Err(e);
+                }
+                std::thread::sleep(backoff.wait().min(left));
+                if began.elapsed() >= bound {
+                    return Err(e);
+                }
+            }
+            other => return other,
+        }
+    }
+}
+
+/// [`FIRST_WAIT`], or in a debug build only `AGORA_TEST_BRIDGE_FIRST_WAIT_MS` (milliseconds, at most [`FIRST_WAIT`]), so a test
+/// with no node does not wait 20 s (`crates/agora/tests/node_start_step.rs`). A release build has neither the variable's name nor
+/// the code that reads it.
+#[cfg(debug_assertions)]
+fn first_wait() -> Duration {
+    std::env::var("AGORA_TEST_BRIDGE_FIRST_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(FIRST_WAIT, |ms| Duration::from_millis(ms).min(FIRST_WAIT))
+}
+
+/// The bound described above: always [`FIRST_WAIT`] in a release build.
+#[cfg(not(debug_assertions))]
+fn first_wait() -> Duration {
+    FIRST_WAIT
+}
+
+/// `agora mesh stdio`: `Err` is the failure of the first connection (after [`first_connection`]'s wait), which the caller reports
+/// as for any command.
 pub fn mesh_stdio(path: &Path) -> Result<ExitCode, std::io::Error> {
-    let first = connect_to_node(path)?;
+    let first = first_connection(path, first_wait())?;
     Ok(run(
         first,
         path,
@@ -682,6 +755,97 @@ mod tests {
         let client = connect_to_node(&path).unwrap();
         let _node = listener.accept().unwrap();
         drop(client);
+    }
+
+    /// t-6584 follow-up: a bridge started while nothing listens at its path (the node restarting) connects once the endpoint is
+    /// there, within the bound, instead of ending at once and leaving its client without its mesh server.
+    #[test]
+    fn the_first_connection_waits_for_an_endpoint_that_comes() {
+        let path = Sock::new(format!("agora-bridge-first-{}.sock", std::process::id()));
+        let later = {
+            let path = path.to_path_buf();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                let listener = agora_platform::local_listen(&path).unwrap();
+                let node = listener.accept().unwrap();
+                (listener, node)
+            })
+        };
+        let began = Instant::now();
+        if let Err(e) = first_connection(&path, Duration::from_secs(10)) {
+            panic!("no first connection: {e}");
+        }
+        assert!(began.elapsed() >= Duration::from_millis(250));
+        let _served = later.join().unwrap();
+    }
+
+    /// The bound: with nothing ever listening, the first connection's failure comes back after it, not before and not much after.
+    #[test]
+    fn the_first_connection_gives_up_after_its_bound() {
+        let path = Sock::new(format!("agora-bridge-none-{}.sock", std::process::id()));
+        let began = Instant::now();
+        let Err(e) = first_connection(&path, Duration::from_millis(400)) else {
+            panic!("connected with nothing listening");
+        };
+        assert!(nothing_listens(&e), "{e:?}");
+        let took = began.elapsed();
+        assert!(took >= Duration::from_millis(400), "{took:?}");
+        assert!(took < Duration::from_secs(3), "{took:?}");
+    }
+
+    /// agent-246's read: no try starts at or after the cutoff, and the failure comes back at it.
+    #[test]
+    fn no_try_starts_after_the_bound() {
+        let began = Instant::now();
+        let mut tries = Vec::new();
+        let bound = Duration::from_millis(300);
+        let got: std::io::Result<()> = first_connection_by(bound, || {
+            tries.push(began.elapsed());
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        });
+        assert!(got.is_err());
+        assert!(tries.len() >= 3, "{tries:?}");
+        assert!(tries.iter().all(|t| *t < bound), "{tries:?}");
+        assert!(began.elapsed() >= bound);
+        assert!(began.elapsed() < bound + Duration::from_secs(1));
+    }
+
+    /// agent-246's read: a path that is not a socket at all. Whether the first try says "nobody serves it" (Linux) or something
+    /// else, the bridge ends within the bound and never writes to it.
+    #[test]
+    fn a_path_that_is_not_a_socket_is_never_written_and_ends_within_the_bound() {
+        let path = Sock::new(format!("agora-bridge-file-{}.sock", std::process::id()));
+        std::fs::write(&*path, b"keep").unwrap();
+        let began = Instant::now();
+        assert!(first_connection(&path, Duration::from_millis(300)).is_err());
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_eq!(std::fs::read(&*path).unwrap(), b"keep");
+    }
+
+    /// Only "nothing listens" is waited for: a server that is not this user's, or one whose credentials cannot be read, ends the
+    /// bridge at once as before.
+    #[test]
+    fn only_a_missing_listener_is_waited_for() {
+        use std::io::{Error, ErrorKind};
+        assert!(nothing_listens(&Error::from(ErrorKind::NotFound)));
+        assert!(nothing_listens(&Error::from(ErrorKind::ConnectionRefused)));
+        let refused = trust_server(Ok(agora_platform::Peer {
+            pid: 1,
+            same_user: false,
+        }))
+        .unwrap_err();
+        assert!(!nothing_listens(&refused));
+        assert!(!nothing_listens(&Error::from(ErrorKind::InvalidInput)));
+    }
+
+    /// The real bound is 20 s, and it is what the bridge uses unless a debug build's test asks for less (the variable is not set
+    /// in this test's environment).
+    #[test]
+    fn the_first_wait_is_twenty_seconds() {
+        assert_eq!(FIRST_WAIT, Duration::from_secs(20));
+        if std::env::var_os("AGORA_TEST_BRIDGE_FIRST_WAIT_MS").is_none() {
+            assert_eq!(first_wait(), FIRST_WAIT);
+        }
     }
 
     #[test]
