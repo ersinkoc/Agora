@@ -107,7 +107,7 @@ pub(crate) fn plugin(say: &Say, op: &str, o: &Opts) -> ExitCode {
             o.watch,
         ),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             say.err(key!("cli-plugin-usage"), &[]);
             ExitCode::from(2)
         }

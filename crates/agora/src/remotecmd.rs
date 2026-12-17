@@ -390,7 +390,7 @@ fn shown(text: &str) -> Arg {
 /// given. Off until this is run; `agora remote off` takes it back. The screen password comes first, as for every way in.
 fn proxy_on(say: &Say, o: &Opts, dir: &Path) -> ExitCode {
     let Some(header) = o.trust_header.as_deref().filter(|_| !o.hosts.is_empty()) else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     if !password_set(dir) {

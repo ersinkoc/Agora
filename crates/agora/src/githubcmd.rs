@@ -35,7 +35,7 @@ pub fn github(say: &Say, o: &Opts) -> ExitCode {
         _ => {}
     }
     let ["forget", action] = args.as_slice() else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let Some(bytes) = unhex(action).filter(|b| b.len() == 16) else {

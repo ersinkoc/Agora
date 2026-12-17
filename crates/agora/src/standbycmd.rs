@@ -21,7 +21,7 @@ pub fn hub_standby(say: &Say, o: &Opts) -> ExitCode {
         ["list"] => list(say, o),
         [verb @ ("allow" | "withdraw"), machine] => set(say, o, *verb == "allow", machine),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }

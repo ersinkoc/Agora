@@ -175,7 +175,7 @@ pub(crate) fn team(say: &Say, o: &Opts, op: &str) -> ExitCode {
         Err((id, args)) => {
             say.err(id, &args);
             if id == key!("cli-bad-arguments") {
-                say.err(key!("cli-usage"), &[]);
+                say.usage_error();
             }
             return ExitCode::from(2);
         }

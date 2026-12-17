@@ -182,7 +182,7 @@ pub(crate) fn is_close(line: &str) -> bool {
 
 pub(crate) fn mcp_launch(say: &Say, o: &Opts) -> ExitCode {
     let (Some(socket), [item, launch_id]) = (&o.socket, o.positional.as_slice()) else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let (answer, link) = match ask_with_room(socket, item, launch_id) {

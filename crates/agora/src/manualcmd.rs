@@ -95,8 +95,7 @@ fn print(text: &str) {
 
 pub(crate) fn manual(say: &Say, o: &Opts, topic: Option<&str>) -> ExitCode {
     if !o.positional.is_empty() {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let Some(id) = topic else {

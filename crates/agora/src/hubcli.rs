@@ -1172,7 +1172,7 @@ pub fn new_login_code(dir: &Path) -> Result<String, String> {
 /// new token from the file.
 pub fn hub_token(say: &Say, o: &Opts) -> ExitCode {
     if o.positional.as_slice() != ["rotate"] {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let path = hub_dir(o).join("token");
@@ -1268,7 +1268,7 @@ pub fn hub_ca(say: &Say, o: &Opts) -> ExitCode {
         [] => false,
         [w] if w == "path" => true,
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -1399,7 +1399,7 @@ pub fn password(say: &Say, o: &Opts, op: &str) -> ExitCode {
             }
         }
         _ => {
-            say.err(key!("cli-usage"), &[]);
+            say.usage_error();
             ExitCode::from(2)
         }
     }
@@ -1449,7 +1449,7 @@ pub fn hub_remote_helpers(say: &Say, o: &Opts) -> ExitCode {
     let op = match o.positional.as_slice() {
         [op] if matches!(op.as_str(), "on" | "off" | "status") => op.as_str(),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -1494,7 +1494,7 @@ pub fn hub_remote_helpers(say: &Say, o: &Opts) -> ExitCode {
 /// ADR-0125: configure opt-in on the hub's own machine. The running hub publishes it once the project is shared.
 pub fn hub_task_review(say: &Say, o: &Opts) -> ExitCode {
     let [op, project] = o.positional.as_slice() else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     if !matches!(op.as_str(), "enable" | "notify-parent")
@@ -1502,7 +1502,7 @@ pub fn hub_task_review(say: &Say, o: &Opts) -> ExitCode {
         || project.len() > 4096
         || project.chars().any(char::is_control)
     {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let project = agora_core::fold_project_id(project);
@@ -1549,7 +1549,7 @@ pub fn hub_fleet(say: &Say, o: &Opts) -> ExitCode {
     let op = match o.positional.as_slice() {
         [op] if matches!(op.as_str(), "on" | "off" | "status") => op.as_str(),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -1604,7 +1604,7 @@ pub fn hub_plugin(say: &Say, o: &Opts) -> ExitCode {
     };
     let words: Vec<&str> = o.positional.iter().map(String::as_str).collect();
     if !matches!(words.as_slice(), ["add", _] | ["list"] | ["remove", _]) {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     // A package is read before the hub's database is opened, and only up to its limit.
@@ -1728,7 +1728,7 @@ pub fn hub_plugin(say: &Say, o: &Opts) -> ExitCode {
             Err(e) => fail(e.to_string()),
         },
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }
@@ -1760,7 +1760,7 @@ fn hub_user_write(say: &Say, o: &Opts) -> ExitCode {
         ExitCode::from(1)
     };
     let bad = || {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         ExitCode::from(2)
     };
     let dir = hub_dir(o);
@@ -2133,7 +2133,7 @@ pub fn hub_metrics_token(say: &Say, o: &Opts) -> ExitCode {
         ExitCode::from(1)
     };
     let bad = || {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         ExitCode::from(2)
     };
     let words: Vec<&str> = o.positional.iter().map(String::as_str).collect();
@@ -2330,7 +2330,7 @@ pub fn hub_devices(say: &Say, o: &Opts) -> ExitCode {
     // `agora hub devices forget ID`: a revoked device leaves the list (its revocations stay, so machines keep refusing it).
     if let [verb, id] = o.positional.as_slice() {
         if verb != "forget" {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
         let done = SqliteStore::open(&dir.join("hub.db"))
@@ -2368,7 +2368,7 @@ pub fn hub_devices(say: &Say, o: &Opts) -> ExitCode {
         };
     }
     if !o.positional.is_empty() {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let list = SqliteStore::open(&dir.join("hub.db"))
@@ -2424,7 +2424,7 @@ pub fn hub_audit(say: &Say, o: &Opts) -> ExitCode {
         return hub_audit_verify(say, o, rest);
     }
     if args != ["export"] {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let dir = hub_dir(o);
@@ -2469,7 +2469,7 @@ fn hub_audit_verify(say: &Say, o: &Opts, rest: &[&str]) -> ExitCode {
             }
         },
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -2610,8 +2610,7 @@ pub fn hub_prices(say: &Say, o: &Opts) -> ExitCode {
     let dir = hub_dir(o);
     let args: Vec<&str> = o.positional.iter().map(String::as_str).collect();
     let usage = || {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         ExitCode::from(2)
     };
     let overrides_failed = |e: pf::OverrideError| {
@@ -3060,8 +3059,7 @@ pub fn hub_ssh(say: &Say, o: &Opts) -> ExitCode {
         }
         [verb, machine] if verb == "install" => hub_ssh_install(say, o, &dir, machine, &text),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
-            say.err(key!("cli-usage"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }
@@ -3370,7 +3368,7 @@ pub fn hub_notify(say: &Say, o: &Opts) -> ExitCode {
         (None, Some(u)) => Some(("webhook", u)),
         (None, None) => None,
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -3543,8 +3541,7 @@ fn prune_backups(dir: &Path, keep: usize) {
 /// database stays next to it as `hub.db.before-restore`.
 pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
     let Some(file) = o.positional.first() else {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let dest = hub_dir(o).join("hub.db");
@@ -3875,8 +3872,7 @@ pub(crate) fn fingerprint_text(hex: &str) -> String {
 /// Written owner-only, in a private folder beside `FILE` first, then renamed to it; never over an existing file.
 pub fn hub_export(say: &Say, o: &Opts) -> ExitCode {
     let Some(file) = o.positional.first() else {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let dest = PathBuf::from(file);
@@ -3949,8 +3945,7 @@ fn stamp(ms: u64) -> String {
 pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
     use agora_hub::store::{check_import, ImportRefusal};
     let Some(file) = o.positional.first() else {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let src = Path::new(file);
@@ -4065,14 +4060,12 @@ pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String
 /// `agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME`
 pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
     let (Some(url), Some(ca_file), Some(code), Some(id)) = (&o.hub, &o.ca, &o.code, &o.id) else {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     // ADR-0061: `--yes` covers exactly the devices whose fingerprints are given; checked before anything is enrolled.
     if o.yes != !o.fingerprints.is_empty() || (o.include_others && !o.yes) {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     // t-673: the devices trusted at enrolment go to `--data`'s trust file; a folder that is no data folder is refused before anything.
@@ -5811,7 +5804,7 @@ pub fn hub_machines(say: &Say, o: &Opts) -> ExitCode {
             }
         }
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -5955,7 +5948,7 @@ pub fn hub_folders(say: &Say, o: &Opts) -> ExitCode {
             }
         }
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };

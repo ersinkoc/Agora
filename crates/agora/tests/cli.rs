@@ -851,12 +851,26 @@ fn without_a_node_the_cli_says_so_and_bad_arguments_print_usage() {
     assert_eq!(code, 1);
     assert!(err.contains("No local service is listening"), "{err}");
 
+    // t-9746: the usage of the command typed, not the page of all of them.
     let (code, _, err) = cli(&s, &["agent", "start"]);
     assert_eq!(code, 2);
-    assert!(err.contains("Usage:"), "{err}");
+    assert!(
+        err.contains("Usage:") && err.contains("agora agent start KIND"),
+        "{err}"
+    );
+    assert!(!err.contains("agora node enroll"), "{err}");
     let (code, _, err) = cli(&s, &["frobnicate"]);
     assert_eq!(code, 2);
-    assert!(err.contains("Usage:"), "{err}");
+    assert!(
+        err.contains("agora --help") && !err.contains("agora agent start"),
+        "{err}"
+    );
+    let (code, out, _) = cli(&s, &["join", "--help"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("agora join [ADDRESS]") && !out.contains("agora node enroll"),
+        "{out}"
+    );
     let (code, _, err) = cli(&s, &["agent", "stop", "--bogus"]);
     assert_eq!(code, 2);
     assert!(err.contains("not understood"), "{err}");

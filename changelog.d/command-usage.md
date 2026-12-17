@@ -1,0 +1,1 @@
+- A command typed wrongly now shows the usage of that command only, and `agora COMMAND --help` shows it too, instead of the list of every command.

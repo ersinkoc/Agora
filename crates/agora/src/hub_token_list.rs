@@ -16,7 +16,7 @@ pub fn hub_token(say: &Say, o: &Opts) -> ExitCode {
         [verb] if verb == "list" => list(say, o),
         [verb] if verb == "rotate" => hubcli::hub_token(say, o),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }

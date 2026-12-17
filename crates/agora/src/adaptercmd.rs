@@ -121,7 +121,7 @@ fn ask() -> bool {
 
 pub fn install(say: &Say, o: &Opts) -> ExitCode {
     let Some(name) = o.positional.first().cloned() else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     install_named(say, o, &name, false)
@@ -376,7 +376,7 @@ pub fn remove(say: &Say, o: &Opts) -> ExitCode {
         .cloned()
         .filter(|n| package::valid_name(n))
     else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let dir = h.join("adapters").join(&name);

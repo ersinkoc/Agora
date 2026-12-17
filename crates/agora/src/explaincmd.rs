@@ -28,7 +28,7 @@ const MAX_SHOWN_CHARS: usize = 200;
 
 pub(crate) fn explain(say: &Say, o: &Opts) -> ExitCode {
     let ([kind], Some(file)) = (o.positional.as_slice(), o.file.as_deref()) else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let size = match o.size.as_deref() {

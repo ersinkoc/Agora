@@ -31,8 +31,7 @@ fn normalized(given: &str) -> String {
 }
 
 fn bad(say: &Say) -> ExitCode {
-    say.err(key!("cli-bad-arguments"), &[]);
-    say.err(key!("cli-usage"), &[]);
+    say.bad_arguments();
     ExitCode::from(2)
 }
 

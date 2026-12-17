@@ -818,7 +818,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
     let won = if o.auto_takeover {
         if !o.yes || o.old_hub.is_none() || o.accept_unknown_lag || o.max_behind_positions.is_some()
         {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
         match auto_ready(o, &dir) {

@@ -32,13 +32,13 @@ pub fn hub_themes(say: &Say, o: &Opts) -> ExitCode {
     let op = match o.positional.as_slice() {
         [op] if matches!(op.as_str(), "on" | "off" | "status" | "update") => op.as_str(),
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
     // `--url` belongs to `update` alone; a wrong command line never creates the hub folder.
     if o.url.is_some() && op != "update" {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let fail = |e: String| {

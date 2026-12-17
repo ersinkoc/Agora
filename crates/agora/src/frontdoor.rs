@@ -508,7 +508,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
         None => None,
         Some(Some(u)) => Some(u),
         Some(None) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -518,7 +518,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
         Some("auto") => Some(true),
         Some("ask") => Some(false),
         Some(_) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
@@ -528,7 +528,7 @@ pub fn front_door(say: &Say, o: &Opts) -> ExitCode {
         None => None,
         Some(Ok(l)) => Some(l.to_string()),
         Some(Err(_)) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };

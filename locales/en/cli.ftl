@@ -177,6 +177,7 @@ cli-plugin-out-inside = The package would be written into { $folder } itself ({ 
 cli-plugin-hashes-written = Wrote the files' hashes into { $folder }/agora-plugin.json.
 cli-plugin-packed = Packed { $folder } into { $out } ({ $bytes } bytes).
 cli-plugin-watching = Packing { $folder } again on every change. Ctrl+C stops.
+cli-usage-all = All commands: agora --help
 cli-bad-arguments = The arguments were not understood.
 cli-mcp-launch-refused = The shared MCP server { $item } was not started: { $reason }.
 cli-mcp-launch-spent = This agent's launch of the shared MCP server { $item } is no longer known to this machine (the agent's run ended, or the machine restarted since). Restart the agent to start it again.

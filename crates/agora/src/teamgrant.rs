@@ -154,7 +154,7 @@ pub(crate) fn grant(say: &Say, o: &Opts) -> ExitCode {
         Err((id, args)) => {
             say.err(id, &args);
             if id == key!("cli-bad-arguments") {
-                say.err(key!("cli-usage"), &[]);
+                say.usage_error();
             }
             return ExitCode::from(2);
         }

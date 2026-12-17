@@ -35,7 +35,7 @@ pub fn hub_plugins(say: &Say, o: &Opts) -> ExitCode {
     };
     // A wrong command line never creates the hub folder.
     if !fits {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     // A key file is read before the hub's database is opened, and only up to its limit.
@@ -113,7 +113,7 @@ pub fn hub_plugins(say: &Say, o: &Opts) -> ExitCode {
             run_install(say, &store, id, mode, Limits::default(), &mut ask)
         }
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }

@@ -174,6 +174,7 @@ cli-plugin-out-inside = Paket { $folder } klasörünün kendi içine yazılırd�
 cli-plugin-hashes-written = Dosyaların karmaları { $folder }/agora-plugin.json içine yazıldı.
 cli-plugin-packed = { $folder }, { $out } içine paketlendi ({ $bytes } bayt).
 cli-plugin-watching = { $folder } her değişiklikte yeniden paketleniyor. Durdurmak için Ctrl+C.
+cli-usage-all = Tüm komutlar: agora --help
 cli-bad-arguments = Komut satırı argümanları anlaşılamadı.
 cli-mcp-launch-refused = Paylaşılan MCP sunucusu { $item } başlatılmadı: { $reason }.
 cli-mcp-launch-spent = Bu ajanın paylaşılan MCP sunucusu { $item } için başlatması bu makinece artık bilinmiyor (ajanın çalışması bitti ya da makine o zamandan beri yeniden başladı). Yeniden başlatmak için ajanı yeniden başlatın.

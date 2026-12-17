@@ -295,7 +295,7 @@ pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
                     .as_deref()
                     .is_some_and(|c| c != release::channel_of(version))
             {
-                say.err(key!("cli-bad-arguments"), &[]);
+                say.bad_arguments();
                 return ExitCode::from(2);
             }
             if releases.join(version).exists() {
@@ -376,7 +376,7 @@ pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
             }
         }
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }

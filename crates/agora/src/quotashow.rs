@@ -50,7 +50,7 @@ fn route_line(say: &Say, r: &v1::QuotaRouteState, now_ms: u64) {
 /// `agora quota show [--project PROJECT]`.
 pub(crate) fn show(say: &Say, o: &Opts) -> ExitCode {
     if !o.positional.is_empty() {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let mut session = match connect(say, o) {
@@ -171,7 +171,7 @@ fn role(word: &str) -> Option<i32> {
 /// `agora task advice TASK_ID --project PROJECT [--board MACHINE] [--kind KIND] [--role ROLE]`.
 pub(crate) fn advice(say: &Say, o: &Opts) -> ExitCode {
     let ([task], Some(project)) = (o.positional.as_slice(), &o.project) else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let wanted_role = match o.role.as_deref() {
@@ -179,7 +179,7 @@ pub(crate) fn advice(say: &Say, o: &Opts) -> ExitCode {
         Some(word) => match role(word) {
             Some(r) => r,
             None => {
-                say.err(key!("cli-bad-arguments"), &[]);
+                say.bad_arguments();
                 return ExitCode::from(2);
             }
         },

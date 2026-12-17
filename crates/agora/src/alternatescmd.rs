@@ -14,7 +14,7 @@ fn data_dir(o: &Opts) -> PathBuf {
 
 pub(crate) fn trust(say: &Say, o: &Opts) -> ExitCode {
     let [path] = o.positional.as_slice() else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let checkout = Path::new(path);

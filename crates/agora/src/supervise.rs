@@ -781,20 +781,20 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
     let handoff = start.handoff;
     let planned = |code: u8| ExitCode::from(planned_exit(start.log, code));
     let Some(role) = Role::from_name(word) else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let handoff = match handoff.map(parse_handoff) {
         None => None,
         Some(Some(h)) => Some(h),
         Some(None) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
     // A service passes the folder; a relative one would depend on where the service manager runs it from.
     if start.home.as_ref().is_some_and(|h| !h.is_absolute()) {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let h = start.home.clone().unwrap_or_else(home);
@@ -807,7 +807,7 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
         Some("auto") => m.resume = Some(true),
         Some("ask") => m.resume = Some(false),
         Some(_) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return planned(2);
         }
     }

@@ -17,8 +17,7 @@ use agora_protocol::{Error, ErrorCode};
 use crate::{home, Opts, Say};
 
 fn bad(say: &Say) -> ExitCode {
-    say.err(key!("cli-bad-arguments"), &[]);
-    say.err(key!("cli-usage"), &[]);
+    say.bad_arguments();
     ExitCode::from(2)
 }
 

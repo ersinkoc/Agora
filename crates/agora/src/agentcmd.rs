@@ -88,7 +88,7 @@ fn open_list(o: &Opts, h: &Path) -> Result<AgentList, InstallError> {
 pub fn source_add(say: &Say, o: &Opts) -> ExitCode {
     // The first positional is the operation (`add`), which `route` checked.
     let Some(file) = o.positional.get(1) else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let h = home();
@@ -117,7 +117,7 @@ pub fn source_add(say: &Say, o: &Opts) -> ExitCode {
 
 pub fn install(say: &Say, o: &Opts) -> ExitCode {
     let Some(name) = o.positional.first().cloned() else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let h = home();

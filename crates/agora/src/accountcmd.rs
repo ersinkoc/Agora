@@ -297,8 +297,7 @@ pub fn account(say: &Say, o: &Opts) -> ExitCode {
             Err(e) => failed(say, &e),
         },
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
-            say.err(key!("cli-usage"), &[]);
+            say.bad_arguments();
             ExitCode::from(2)
         }
     }

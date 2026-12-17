@@ -273,11 +273,11 @@ pub(crate) fn agent_prompt(say: &Say, o: &Opts) -> ExitCode {
         o.positional.first(),
         o.positional[1.min(o.positional.len())..].join(" "),
     ) else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     if text.is_empty() || (o.timeout.is_some() && !o.wait) {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     }
     let mut c = match crate::connect(say, o) {
@@ -341,7 +341,7 @@ pub(crate) fn agent_prompt(say: &Say, o: &Opts) -> ExitCode {
 /// `agora agent wait AGENT_ID [--until STATE[,STATE...]] [--timeout SECS]`: returns at once when the agent is in one of the states.
 pub(crate) fn agent_wait(say: &Say, o: &Opts) -> ExitCode {
     let Some(id) = o.positional.first().filter(|_| o.positional.len() == 1) else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let Some(want) = until(o.until.as_deref()) else {
@@ -585,7 +585,7 @@ fn text_line(say: &Say, c: &Change) -> String {
 /// kept, so memory does not grow with time.
 pub(crate) fn events(say: &Say, o: &Opts) -> ExitCode {
     if !o.positional.is_empty() {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     }
     let mut c = match crate::connect(say, o) {

@@ -247,6 +247,13 @@ fn put(w: &mut impl std::io::Write, text: &str, end: &[u8]) -> bool {
         .is_ok()
 }
 
+/// `agora COMMAND --help` (or `-h`) asks for that command's usage. Not for text typed to an agent (`agent prompt ID TEXT`).
+fn wants_command_help(args: &[String]) -> bool {
+    args.len() >= 2
+        && matches!(args.last().map(String::as_str), Some("--help" | "-h"))
+        && !(args[0] == "agent" && args[1] == "prompt")
+}
+
 pub(crate) struct Say(Catalog);
 
 impl Say {
@@ -260,6 +267,70 @@ impl Say {
 
     fn err(&self, id: &str, args: &[(&str, Arg)]) {
         err_line(&self.text(id, args));
+    }
+
+    /// The lines of the usage page that belong to the command the person typed: those whose command word is its first word,
+    /// narrowed to the ones that also name its second word. None when the first word is no command (t-9746).
+    fn usage_lines(&self, args: &[String]) -> Vec<String> {
+        let page = self.text(key!("cli-usage"), &[]);
+        let mut words = args.iter().take_while(|a| !a.starts_with('-'));
+        let Some(first) = words.next() else {
+            return Vec::new();
+        };
+        let named = |line: &str, word: &str| {
+            line.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+                .any(|w| w == word)
+        };
+        let of_command: Vec<&str> = page
+            .lines()
+            .filter(|line| {
+                let mut tokens = line.split_whitespace();
+                tokens.next() == Some("agora")
+                    && tokens
+                        .next()
+                        .is_some_and(|t| t.split('|').any(|w| w == first))
+            })
+            .collect();
+        let narrowed: Vec<&str> = match words.next() {
+            Some(second) => of_command
+                .iter()
+                .copied()
+                .filter(|line| named(line, second))
+                .collect(),
+            None => Vec::new(),
+        };
+        let shown = if narrowed.is_empty() {
+            of_command
+        } else {
+            narrowed
+        };
+        shown.into_iter().map(str::to_owned).collect()
+    }
+
+    /// What a mistyped command prints after its error: the usage of that command, and where the page of all of them is.
+    fn usage_text(&self, args: &[String]) -> String {
+        let page = self.text(key!("cli-usage"), &[]);
+        let all = self.text(key!("cli-usage-all"), &[]);
+        let lines = self.usage_lines(args);
+        if lines.is_empty() {
+            return all;
+        }
+        format!(
+            "{}\n{}\n{all}",
+            page.lines().next().unwrap_or_default(),
+            lines.join("\n")
+        )
+    }
+
+    /// "The arguments were not understood", then the usage of the command typed.
+    fn bad_arguments(&self) {
+        self.err(key!("cli-bad-arguments"), &[]);
+        self.usage_error();
+    }
+
+    fn usage_error(&self) {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        err_line(&self.usage_text(&args));
     }
 
     /// A refused request whose `field` names something the person can act on has a sentence of its own
@@ -691,13 +762,21 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    if wants_command_help(&args) {
+        let asked = &args[..args.len() - 1];
+        if say.usage_lines(asked).is_empty() {
+            say.out(key!("cli-usage"), &[]);
+        } else {
+            out_line(&say.usage_text(asked));
+        }
+        return ExitCode::SUCCESS;
+    }
     let Some((words, opts)) = split(&args) else {
-        say.err(key!("cli-bad-arguments"), &[]);
-        say.err(key!("cli-usage"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let Some(run) = route(&words, &opts) else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     run(&say, &opts)
@@ -904,7 +983,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
                 }
             },
             None => {
-                say.err(key!("cli-bad-arguments"), &[]);
+                say.bad_arguments();
                 ExitCode::from(2)
             }
         }),
@@ -1319,7 +1398,7 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // A crash can leave folder permissions for a confined agent behind (Windows); nothing is running yet, so undo them.
     agora_platform::recover_sandbox_leftovers();
     if !matches!(o.resume.as_deref(), None | Some("auto" | "ask")) {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let h = home();
@@ -1681,7 +1760,7 @@ fn project_init(say: &Say, o: &Opts) -> ExitCode {
 
 fn agent_start(say: &Say, o: &Opts) -> ExitCode {
     let Some(kind) = o.positional.first() else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     // ADR-0066: `id=value` each; the node checks the id and the value against its manifest.
@@ -1696,7 +1775,7 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
         })
         .collect::<Option<Vec<_>>>()
     else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let mut c = match connect(say, o) {
@@ -1930,7 +2009,7 @@ fn agent_kinds(say: &Say, o: &Opts) -> ExitCode {
 
 fn agent_stop(say: &Say, o: &Opts) -> ExitCode {
     let Some(id) = o.positional.first() else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let mut c = match connect(say, o) {
@@ -1962,7 +2041,7 @@ fn agent_stop(say: &Say, o: &Opts) -> ExitCode {
 /// this machine's own user (ADR-0082). The node answers why it cannot (`agent.not_interrupted`, `agent.session_missing`, ...).
 fn agent_resume(say: &Say, o: &Opts) -> ExitCode {
     let Some(id) = o.positional.first() else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let mut c = match connect(say, o) {
@@ -1995,7 +2074,7 @@ fn agent_resume(say: &Say, o: &Opts) -> ExitCode {
 
 fn terminal_attach(say: &Say, o: &Opts) -> ExitCode {
     let Some(agent) = o.positional.first() else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let terminal_id = format!("t-{agent}");
@@ -2709,5 +2788,72 @@ mod usage_page_tests {
             }
         }
         assert!(missing.is_empty(), "not on the usage page: {missing:#?}");
+    }
+}
+
+#[cfg(test)]
+mod usage_for_tests {
+    use super::*;
+
+    fn say() -> Say {
+        Say(Catalog::english())
+    }
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// t-9746: a mistyped command shows the usage of that command, not the page of all of them.
+    #[test]
+    fn a_mistyped_command_shows_its_own_usage_lines_only() {
+        let say = say();
+        let text = say.usage_text(&args(&["hub", "user", "add"]));
+        assert!(text.contains("agora hub user add NAME"), "{text}");
+        assert!(!text.contains("agora node enroll"), "{text}");
+        assert!(text.lines().count() < 15, "{text}");
+        let pair = say.usage_text(&args(&["pair", "open", "--minutes", "x"]));
+        assert!(pair.contains("agora pair open"), "{pair}");
+        assert!(!pair.contains("agora hub user add"), "{pair}");
+    }
+
+    #[test]
+    fn a_word_that_is_no_command_points_to_the_whole_page() {
+        let say = say();
+        let text = say.usage_text(&args(&["bogus"]));
+        assert!(text.contains("agora --help"), "{text}");
+        assert!(!text.contains("agora hub user add"), "{text}");
+    }
+
+    /// Every first word of the usage page finds its own lines, so no command is left with only the pointer.
+    #[test]
+    fn every_command_of_the_usage_page_finds_its_lines() {
+        let say = say();
+        let page = say.text(key!("cli-usage"), &[]);
+        for line in page
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("agora "))
+        {
+            let Some(word) = line.split_whitespace().nth(1) else {
+                continue;
+            };
+            if word.starts_with('[') || word.starts_with('-') {
+                continue;
+            }
+            let word = word.split('|').next().unwrap_or(word);
+            let text = say.usage_text(&args(&[word]));
+            assert!(text.contains(line), "{word}: {text}");
+        }
+    }
+
+    #[test]
+    fn help_after_a_command_asks_for_that_commands_usage() {
+        assert!(wants_command_help(&args(&["join", "--help"])));
+        assert!(wants_command_help(&args(&["hub", "user", "-h"])));
+        assert!(!wants_command_help(&args(&["--help"])));
+        assert!(
+            !wants_command_help(&args(&["agent", "prompt", "agent-1", "--help"])),
+            "text typed to an agent is not a request for help"
+        );
     }
 }

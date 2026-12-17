@@ -296,7 +296,7 @@ pub fn join(say: &Say, o: &Opts, address: Option<&str>) -> ExitCode {
     // The device options (`--yes` with the fingerprints it covers, `--include-others` only with them), checked before anything is
     // asked of the hub, as `agora node enroll` does: a join must not end with its devices refused after the owner approved it.
     if o.yes != !o.fingerprints.is_empty() || (o.include_others && !o.yes) {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     }
     let found;

@@ -574,7 +574,7 @@ fn read_line_max(lines: &mut impl BufRead, max: u64) -> Got {
 
 pub(crate) fn mcp_bridge(say: &Say, o: &Opts) -> ExitCode {
     let (Some(socket), [item, launch_id]) = (&o.socket, o.positional.as_slice()) else {
-        say.err(key!("cli-bad-arguments"), &[]);
+        say.bad_arguments();
         return ExitCode::from(2);
     };
     let refuse = |reason: &str| {

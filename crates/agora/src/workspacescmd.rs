@@ -188,7 +188,7 @@ pub(crate) fn list(say: &Say, o: &Opts) -> ExitCode {
 pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
     let older_than_ms = match o.older_than.as_deref().map(parse_age) {
         Some(None) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
         Some(Some(ms)) => Some(ms),

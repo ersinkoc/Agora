@@ -146,7 +146,7 @@ pub fn pair(say: &Say, o: &Opts, op: &str) -> ExitCode {
         ("open", None) => None,
         (_, None) if op != "open" => None,
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             say.err(
                 key!("pair-minutes-usage"),
                 &[("max", (MAX_MINUTES as i64).into())],

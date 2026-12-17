@@ -362,7 +362,7 @@ fn same_folder(record: &Record, path: &Path) -> bool {
 /// agents, or with `--undo` puts back what it had. Agora never does this by itself; the person runs it once per folder.
 pub(crate) fn prepare_folder(say: &Say, path: Option<&str>, undo: bool) -> ExitCode {
     let Some(path) = path else {
-        say.err(key!("cli-usage"), &[]);
+        say.usage_error();
         return ExitCode::from(2);
     };
     let result = if undo {

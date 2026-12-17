@@ -278,7 +278,7 @@ pub(crate) fn quota(say: &Say, o: &Opts, word: &str) -> ExitCode {
     let mut ask = match parse(&args) {
         Ok(a) => a,
         Err(Bad::Arguments) => {
-            say.err(key!("cli-bad-arguments"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
         Err(Bad::Group(g)) => {

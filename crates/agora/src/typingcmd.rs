@@ -123,8 +123,7 @@ pub fn typing(say: &Say, o: &Opts) -> ExitCode {
             }
         },
         _ => {
-            say.err(key!("cli-bad-arguments"), &[]);
-            say.err(key!("cli-usage"), &[]);
+            say.bad_arguments();
             return ExitCode::from(2);
         }
     };
