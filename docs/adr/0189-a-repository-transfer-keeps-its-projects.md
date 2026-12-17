@@ -1,10 +1,11 @@
 # 0189. A repository transfer keeps its projects
-Status: Proposed
+Status: Accepted
 Date: 2026-12-17
 Task: t-10319 (rename plan, finding 1)
 
-Proposed: a precondition of moving this repository from `ersinkoc/Agora` to `agorawing/agora` ([ADR-0188](0188-agora-wing-the-product-name-and-the-wing.md)).
-Not final: the maintainer's decision is needed before it is built on.
+Accepted on 2026-12-18 in the [maintainer's answer to the leader's list](../backlog/decisions.md#2026-12-18--repository-identity-linux-release-size-and-three-live-checks),
+as relayed by agent-224. Implementing this decision is a prerequisite for moving the repository from `ersinkoc/Agora`
+to `agorawing/agora` under [ADR-0188](0188-agora-wing-the-product-name-and-the-wing.md).
 
 ## Context
 
@@ -16,7 +17,7 @@ clone made after has `github.com/agorawing/agora`, and the same root commit give
 two projects, and the hub never sees the project as shared (the failure ADR-0115 closed for case). GitHub keeps answering at the old
 URL, so both kinds of clone work side by side. Any repository a person transfers or renames hits the same thing.
 
-## Decision (proposed)
+## Decision
 
 1. **A known-moves table in `agora-core`, beside the host list of ADR-0115.** It maps a normalized `host/owner/repo` to the one it
    moved to, and `normalize_remote` applies it after the case fold, so both clones normalize to the same id. The first entry is
@@ -45,5 +46,5 @@ URL, so both kinds of clone work side by side. Any repository a person transfers
 - Project ids of this repository print as `github.com/agorawing/agora#…` once the change is built; where a client takes a display name from the id it
   shows `agora`.
 - The fold is a change to a published value's text; old and new nodes agree because the hub folds (as ADR-0115).
-- If the maintainer decides against it: the transfer happens anyway and each machine's clone needs `git remote set-url origin
-  https://github.com/agorawing/agora`, with the project split in between. This record recommends against that.
+- Existing clones can keep their old remote URL during the transition. Changing each clone's remote by hand would split
+  the project until the last clone changed.

@@ -205,4 +205,4 @@ Date: YYYY-MM-DD
 | 0186 | Conversation coverage for terminal agents | Accepted |
 | 0187 | Find the hub certificate from the desktop connection screen | Accepted |
 | 0188 | Agora Wing: the product's name, and the wing | Accepted |
-| 0189 | A repository transfer keeps its projects | Proposed |
+| 0189 | A repository transfer keeps its projects | Accepted |
