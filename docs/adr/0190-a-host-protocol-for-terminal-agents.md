@@ -42,7 +42,8 @@ side is older. The protocol is **general**: any tool that can speak it is a host
 [host]
 args = ["--from-agora"]                 # added to the launch command
 probe = ["--version", "--json"]         # run once; its JSON answer must hold hostProtocol.version
-version_path = "hostProtocol.version"   # dotted path in the probe's JSON
+version_path = "hostProtocol.version"   # dotted path in the probe's JSON: the tool's own host protocol version
+versions_path = "hostProtocol.agoraVersions"  # dotted path to the list of Agora protocol versions the tool can speak, e.g. [1, 2]
 min = 1                                 # the lowest protocol version the node will host
 ```
 
@@ -52,8 +53,9 @@ min = 1                                 # the lowest protocol version the node w
   modification time), the node runs the probe command once, as it runs a version command for `[update]` (ADR-0166): the kind's own
   program, the fixed argv above, no shell, the node's environment less the agent variables, at most 3 s and 64 KiB of output,
   never confined (it is the tool's own `--version`). The answer is kept in memory. Anything but a JSON object with an integer at
-  `version_path` means "not a host".
-- **If `version >= min`**, the node adds `args` to the launch command and gives the kind the host variables (decision 5). **If not**
+  `version_path` and a list of integers at `versions_path` means "not a host". `wstack --version --json` now shows
+  `hostProtocol.agoraVersions: [1, 2]`.
+- **If the tool's list holds at least one version from `min` up to the highest the node speaks**, the node adds `args` to the launch command and gives the kind the host variables (decision 5). **If not**
   (an older tool, a failed probe, a timeout) nothing of host mode happens and the kind runs as today: screen rules, typed wake.
   The node says which it chose in `agora doctor` (`host-protocol`: the kind, the version the tool reported, `host` or `screen`).
 - A **person's own** `wstack` is never started in host mode by the node's absence: the flag comes only from this section, and the
@@ -74,6 +76,7 @@ The host sends the report line of ADR-0118 unchanged in shape (`agora/report_sta
 | `approval_resolved` | `working` | the person answered |
 | `input_request` | `blocked` | the tool asks the person a question |
 | `input_resolved` | `working` | the person answered |
+| `route_changed` | the current state | provider, model or effort changed mid-run: a report carrying the state the run is in now, nothing else new. Version 2 only: a host sends it only when `AGORA_HOST_PROTOCOL >= 2` and stays silent below that (the fields themselves are decision 8) |
 | `exit` | `done` | the host ends normally |
 | `exit_error` | `done` | the host ends on an error (the node still reads the process's exit status itself; no error text or code is taken from the report) |
 
@@ -132,7 +135,7 @@ standby by `inbox_wait` in a turn still works: that is the model asking, not the
 For a host-mode run the node gives the variables ADR-0118 gives a kind with hooks (`AGORA_AGENT_SOCKET`, `AGORA_REPORT_TOKEN`, a new
 token for every process) and two more:
 
-- `AGORA_HOST_PROTOCOL`: the highest version the node speaks (decision 8). The tool speaks the lower of that and its own.
+- `AGORA_HOST_PROTOCOL`: the highest version the node speaks that is also in the tool's `agoraVersions` (decision 8); the tool speaks exactly that one.
 - `AGORA_AGENT_BIN`: the absolute path of the node's own program (`agora`, `agora.exe`), so the tool starts `agora mesh stdio` and
   `agora agent report` without finding `agora` on a `PATH` a service did not set.
 
@@ -168,7 +171,8 @@ for every shipped kind and for a fixture with a hostile manifest.
 
 ### 8. Version negotiation and what an old node or tool does
 
-- The node sets `AGORA_HOST_PROTOCOL` to the highest version it speaks. **This record is version 1.**
+- The node reads the tool's `agoraVersions` (probe, decision 1) and sets `AGORA_HOST_PROTOCOL` to the highest version it speaks that
+  is in that list; the manifest's `min` (1 now) is the lowest it accepts. **This record is version 1**, so a v1 node always sets 1.
 - **Version 2 is reserved**, not defined here: it would add optional `provider`, `model` and `effort` to `report_state` for the
   window's agent row. Those are protocol fields the node would carry into events, so **they need the maintainer's schema OK first**
   (t-10413) and their own ADR. A host sends them only when `AGORA_HOST_PROTOCOL >= 2`; a v1 node never sees them.
@@ -176,7 +180,7 @@ for every shipped kind and for a fixture with a hostile manifest.
   the tool runs its ordinary terminal mode: screen rules and the typed wake, exactly as today.
 - **New node, old tool.** The probe finds no `hostProtocol` (or a version below `min`): the node passes no flag and no host
   variables; the typed wake stays.
-- **New node, tool that reports a higher version than the node speaks.** The tool uses the node's version (the lower of the two).
+- **New node, tool whose list has higher versions too** (`[1, 2]` against a v1 node): the node sets 1, the tool speaks 1 and sends no `route_changed` and no v2 fields.
 - **A tool that drops out of host mode** at run time (it exits, or stops acknowledging): the run goes back to the screen rules; mail
   falls to the next route of ADR-0175; the sender is told as for any unreached item.
 
