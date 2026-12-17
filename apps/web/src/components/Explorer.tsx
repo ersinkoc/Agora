@@ -33,6 +33,10 @@ import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWind
 import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
+import { CardThemes } from './CardThemes';
+import { CardFace, useCardWork } from './CardFace';
+import { layoutOf, useCards } from './cardLayouts';
+import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 
 const LARGE_FLEET = 120;
@@ -143,6 +147,11 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // t-2346: each agent's number after its name, with its machine where two shown agents share one.
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const roles = useAgentRoles();
+  const layout = layoutOf(useCards());
+  const work = useCardWork(layout);
+  const titles = layout?.lines.some(line => line.includes('title'));
+  const sessionFor = useCardSessions();
+  const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
   const rowWindow = { viewport, current, windowed };
@@ -267,7 +276,11 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // has every fact in words. Each line stays one line and is cut at its end. The card in front is an accent tint and ring, never a bar on its edge.
   // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
-  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list') => { const doing = doingOf?.(a); return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
+  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list') => {
+    const doing = doingOf?.(a);
+    const machine = machineOf.get(machineKey(a));
+    const session = titles && !watching ? sessionFor(a, machine) : undefined;
+    return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
     {isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
@@ -281,7 +294,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
+      {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number: numbers.get(a.id), role: roles.get(a.id), doing, now, stale, title: session?.title }} /> : <>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
@@ -320,15 +334,17 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       <NoAskBadge agent={a} nested bare />
       <FinishedMark agentId={a.id} compact />
       <StatusMark state={a.state} />
+      </>}
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
     {!isNaming(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
-      <CloseAgentMenu agent={a} where="row" />
+      <CloseAgentMenu agent={a} where="row" session={session?.action} />
     </span>}
     </div>
+    {session?.notice && <p role="status" className="m-0 px-2 text-xs text-muted">{session.notice}</p>}
     <CloseConfirm agent={a} where="row" />
   </li>; };
 
@@ -401,6 +417,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </div>}
     {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
     <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex flex-none items-center gap-2 p-2'}>
+      <CardThemes />
       <FilterField value={filter} onChange={setFilter} label={t('filter-placeholder')} placeholder={t('filter-short')} className="flex-1" />
       {by === 'project' && <button type="button" className="ide-iconbtn flex-none aria-pressed:text-accent"
         title={t('sidebar-fixed-order')} aria-label={t('sidebar-fixed-order')} aria-pressed={fixedOrder}
@@ -416,7 +433,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
-    <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} data-card-lines={layout?.lines.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>

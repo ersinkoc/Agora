@@ -151,3 +151,21 @@ real widget kit and design tokens. The checks in it (UI words only, nothing scro
 The built start, its menu and two starts on their way, dark and light:
 `docs/ux/screens/sidebar-projects-start-{menu,starting}-{dark,light}.png`, written by `scripts/screenshots-sidebar-projects-start.mjs`
 against the app itself, with the same checks.
+
+## Agent card themes
+
+The palette beside the agent filter opens a gallery. Classic keeps the existing rows. The other designs change the live
+cards inside each group. They leave the group order, helper tree, search, stopped agents and restart controls alone.
+The editor previews sample agents. Choose the frame, background, logo and vertical label, then up to three fields on
+each of three lines. Selecting a field already in use moves or swaps it. The name stays on the card. Empty facts
+collapse, and a request can add a line so that even a compact card shows what needs attention. State and permission
+marks stay visible. Apply keeps the selection and any named designs in this browser. Cancel discards pending edits
+and removals.
+
+The agent's ⋯ menu offers team roles on the same eligible boards as the leader action. Each change needs confirmation.
+Remove leadership first to give that agent a different role. A role grants no permissions.
+
+With Session title in the layout, an owner can ask for the title from ⋯ on a live agent. This uses the existing signed
+earlier-session query (ADR-0154) for that folder, kind and account. A title may contain part of the first prompt.
+Only one matching running conversation can supply it. It stays in the current list for that run, outside saved designs.
+Task and lease details come from visible boards. File counts belong to the folder and may include other agents' changes.

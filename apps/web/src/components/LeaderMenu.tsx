@@ -5,7 +5,7 @@ import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
 import { visible } from '../net/hidden';
 import { permissionState } from '../net/teamGrant';
-import { teamBoard, teamKey, teamRows } from '../net/team';
+import { TEAM_ROLES, rolesByAgent, type TeamRoleName, teamBoard, teamKey, teamRows } from '../net/team';
 import { teamCandidates, teamRefusal, teamRequest } from '../net/teamActions';
 import { LeaderActionContext } from './CloseAgent';
 import { TeamContext, type TeamSource } from './ProjectTeam';
@@ -35,6 +35,7 @@ export function leaderChoices(source: TeamSource | undefined, boards: readonly B
     if (team?.stale) continue;
     const leader = team?.members.find(m => m.role === 'leader');
     const current = team && leader && teamRows({ ...team, members: [leader] }, agents, source.online)[0];
+    const assigned = rolesByAgent(team, agents);
     for (const c of teamCandidates(agents, target, source.online)) {
       const id = c.agent.id;
       const remove = current?.agent?.id === id && current.member.identity.firstRun === c.identity.firstRun;
@@ -43,32 +44,51 @@ export function leaderChoices(source: TeamSource | undefined, boards: readonly B
         key: () => JSON.stringify([key, team?.version, c.identity, c.run]),
         label, name: c.agent.name, old: current && (current.agent?.name ?? current.member.identity.agent),
         endsPermission: () => permissionState(team?.grant, current?.member, Date.now()) === 'in-force',
-        request: () => teamRequest(target, team, remove ? { kind: 'clear', identity: c.identity }
-          : { kind: 'role', role: 'leader', identity: c.identity, run: c.run }),
+        assigned: assigned.get(id),
+        request: (role) => teamRequest(target, team, role === 'clear' || remove ? { kind: 'clear', identity: c.identity }
+          : { kind: 'role', role: role ?? 'leader', identity: c.identity, run: c.run }),
       });
     }
   }
   return choices;
 }
 
+type RoleChange = Exclude<TeamRoleName, 'leader'> | 'clear';
 interface Choice {
+  assigned?: TeamRoleName;
   key: () => string; label: string; name: string; old?: string; endsPermission: () => boolean;
-  request: () => ReturnType<typeof teamRequest>;
+  request: (role?: RoleChange) => ReturnType<typeof teamRequest>;
 }
 
 export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]; children: ReactNode }) {
   const source = useContext(TeamContext);
   const choices = useMemo(() => leaderChoices(source, boards), [source, boards]);
-  const [ask, setAsk] = useState<{ id: string; key: string; endsPermission: boolean }>();
+  const [ask, setAsk] = useState<{ id: string; key: string; endsPermission: boolean; role?: RoleChange }>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const genRef = useRef(0);
   const [error, setError] = useState<string>();
   const item = useMemo(() => (agent: AgentTileModel) => {
     const choice = choices.get(agent.id);
-    return choice && { label: t(choice.label), run: () => { setError(undefined); setAsk({ id: agent.id, key: choice.key(), endsPermission: choice.endsPermission() }); } };
+    if (!choice) return;
+    const askFor = (role?: RoleChange) => {
+      setError(undefined);
+      setAsk({ id: agent.id, key: choice.key(), endsPermission: !role && choice.endsPermission(), role });
+    };
+    const roles = choice.label === 'team-remove-leader' || choice.assigned === 'leader' ? undefined : {
+      label: t('team-give-role'), icon: 'agents' as const,
+      items: [
+        ...TEAM_ROLES.flatMap(role => role === 'leader' ? [] : [{
+          label: t(`team-role-${role}`), checked: role === choice.assigned, run: () => askFor(role),
+        }]),
+        ...(choice.assigned ? [{ label: t('team-remove-role'), divider: true, run: () => askFor('clear') }] : []),
+      ],
+    };
+    return { label: t(choice.label), run: () => askFor(), roles };
   }, [choices]);
   const choice = ask && choices.get(ask.id);
+  const action = ask?.role === 'clear' ? t('team-remove-role') : ask?.role
+    ? t('team-make-role', { role: t(`team-role-${ask.role}`) }) : choice && t(choice.label);
   const openKey = choice && ask && choice.key() === ask.key ? ask.key : undefined;
   useEffect(() => {
     genRef.current += 1;
@@ -83,7 +103,7 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
     const gen = genRef.current;
     setBusy(true);
     try {
-      await source.send(choice.request());
+      await source.send(choice.request(ask.role));
       if (genRef.current === gen) setAsk(undefined);
     } catch (e) {
       if (genRef.current === gen) setError(teamRefusal(e));
@@ -101,14 +121,14 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
         <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content className="kit-dialog z-[60]" aria-describedby={undefined}>
           <div className="col-span-2 grid min-w-0 gap-3">
-            <Dialog.Title className="kit-dialog__title">{t(choice.label)}</Dialog.Title>
-            <p className="m-0 text-sm">{t(choice.label === 'team-remove-leader' ? 'team-confirm-remove-leader'
+            <Dialog.Title className="kit-dialog__title">{action}</Dialog.Title>
+            <p className="m-0 text-sm">{ask.role ? t('team-member-actions', { agent: visible(choice.name) }) : t(choice.label === 'team-remove-leader' ? 'team-confirm-remove-leader'
               : choice.old ? 'team-leader-confirm-change' : 'team-leader-confirm', { agent: visible(choice.name), old: visible(choice.old ?? '') })}</p>
             {ask.endsPermission && <p className="m-0 text-xs text-muted">{t('team-permission-ends-on-change')}</p>}
             {error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
             <div className="flex flex-wrap justify-end gap-2">
               <Button disabled={busy} onClick={() => setAsk(undefined)}>{t('team-cancel')}</Button>
-              <Button variant="primary" disabled={busy} onClick={() => void confirm()}>{t(choice.label)}</Button>
+              <Button variant="primary" disabled={busy} onClick={() => void confirm()}>{action}</Button>
             </div>
           </div>
         </Dialog.Content>

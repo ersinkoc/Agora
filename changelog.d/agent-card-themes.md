@@ -1,0 +1,1 @@
+- Choose from 27 agent card designs or build your own with a live preview. The agent’s ⋯ menu also lets you assign team roles and load a session title when the layout includes it (ADR-0154, ADR-0155).

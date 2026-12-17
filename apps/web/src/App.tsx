@@ -176,6 +176,8 @@ import { FlowContext, type FlowSource } from './flows/flowSource';
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
+import { CardBoards } from './components/CardFace';
+import { CardSessionSource } from './components/CardSession';
 import { LeaderMenu } from './components/LeaderMenu';
 import { TeamContext, type TeamSource } from './components/ProjectTeam';
 import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
@@ -1903,6 +1905,7 @@ export function App() {
     <ApprovalTrustProvider value={approvalTrustMap}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
+    <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
@@ -1987,6 +1990,7 @@ export function App() {
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
     </ProjectStartContext.Provider></ProjectAddContext.Provider>
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
+    </CardSessionSource.Provider></CardBoards.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </ApprovalTrustProvider>

@@ -14,6 +14,7 @@ const AMBER =
   /\b(?:text|bg|border|ring|fill|stroke|outline|from|to|via|shadow|divide|decoration|caret|accent)-needs-you\b|--(?:state|color)-needs-you\b|\b(?:tint|line)-needs\b|\bkit-tone-needs\b|\bphone-card--needs\b|\btone(?:=["']|=\{[^}\n]*['"]|:\s*['"])needs['"]|(['"`])needs\1/g;
 
 const ALLOWED: Record<string, { uses: number; why: string }> = {
+  'components/cardThemes.css': { uses: 1, why: 'the state stripe and request on a card waiting for the person' },
   'office/office.css': { uses: 8, why: 'the labels of agents who need you, the Needs you button on each machine or floor with waiting agents, and how long a request has waited in the close-up' },
   'design/tokens.css': { uses: 3, why: 'the token itself, Dark and Light' },
   'flows/flow.ts': { uses: 2, why: 'a card waiting in a flow for the person: its Review decision or a Go on? (t-6005, ADR-0169)' },
