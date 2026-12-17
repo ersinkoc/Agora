@@ -174,7 +174,8 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   **selection slide** (the chosen mark of the rail, tabs and segmented controls moves to its new place), **switch**, **arrival** (a new
   request rises in once, with an amber tint that fades), **count tick**, **finished settle** (the ring fills and the check draws, once),
   **state rings** and **toast**. Only `transform` and `opacity` animate, except the finished ring's fill and check (at most 40 px,
-  once); a hover's colour change (≤ 120 ms) is not motion. Two loops only: the working arc and the needs-you ring's breathing. Never in
+  once); a hover's colour change (≤ 120 ms) is not motion. Loops only for a live state: working (its arc, or its dot's breathing) and needs you (its ring's or dot's pulse), and a
+  loading placeholder's slow pulse. Never in
   the terminal or a hot path, never in the way of input; all of it off under reduced motion (the durations become 0). Main reaches
   this vocabulary through the slices S1–S7 of t-10263; until then the older tokens still exist.
 - **Icons:** one outline icon set, one stroke width: Lucide (ISC), vendored into `components/iconSet.ts` by `scripts/vendor-icons.mjs`

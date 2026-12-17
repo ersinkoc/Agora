@@ -1130,6 +1130,7 @@
 .state-ring[data-ring='failed'] .state-ring__arc { stroke-width: 3.5; }
 /* The ring is the avatar's frame: the mark sits in it alone, in the agent's colour. */
 .state-ring > .kit-avatar { background: none; box-shadow: none; color: var(--avatar); }
+.state-ring--l { width: 2.75rem; height: 2.75rem; }
 @media (prefers-reduced-motion: no-preference) {
   .state-ring[data-ring='working'] .state-ring__line { animation: state-ring-turn 1.6s linear infinite; }
   .state-ring[data-ring='needs-you'] .state-ring__line { animation: breathe 1.6s ease-in-out infinite; }
@@ -1288,10 +1289,15 @@
   .kit-btn--ghost:hover:not(:disabled) { @apply border-transparent bg-surface-2 text-ink; }
   .kit-btn--danger-ghost { color: var(--danger); }
   .kit-btn--danger-ghost:hover:not(:disabled) { border-color: transparent; background: var(--tint-danger); }
-  .kit-btn:active:not(:disabled), .kit-seg__item:active, .kit-row:active, button.kit-stat:active { @apply translate-y-px; }
+  /* Press (ADR-0024 Amendment B): a small control gives under the finger and springs back; a wide row or tile gives less. */
+  .kit-btn, .kit-seg__item, .kit-row, button.kit-stat, button.kit-card { transition-property: background-color, border-color, color, filter, transform; transition-duration: var(--duration-1); transition-timing-function: var(--ease-spring); }
+  .kit-btn:active:not(:disabled), .kit-seg__item:active:not(:disabled) { transform: scale(0.96); }
+  .kit-row:active, button.kit-stat:active, button.kit-card:active { transform: scale(0.985); }
 
   /* A state as a pill: tint, state colour, shape and word, never colour alone. */
   .kit-pill { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full; height: 1.25rem; padding-inline: 0.375rem 0.5rem; font-size: var(--text-caption); font-weight: 550; background: var(--kit-tint); color: var(--kit-fg); }
+  /* A state that asks nothing of the person (working, finished, idle) is its mark and coloured word, without the fill (Amendment B). */
+  .kit-pill--bare { background: none; padding-inline: 0; }
   .kit-pill .state__mark { @apply size-2.5; }
   .kit-mark { @apply inline-flex flex-none items-center; color: var(--kit-fg); }
   .kit-mark .state__mark { @apply size-3; }
@@ -1323,11 +1329,10 @@
   .kit-card > * { @apply min-w-0; }
   .kit-card--dense { @apply p-3; }
   .kit-card--flush { @apply gap-0 p-0; }
-  button.kit-card { @apply transition-[border-color,transform] duration-150; }
   button.kit-card:hover { border-color: var(--border-strong); @apply -translate-y-px; }
   .kit-card[data-selected] { border-color: var(--accent); background: var(--tint-accent); box-shadow: 0 0 0 0.5px var(--accent); }
 
-  .kit-row { @apply flex w-full min-w-0 items-center gap-2 rounded-s px-2 py-1 text-start text-ink transition-colors duration-150 hover:bg-surface-2; min-height: 1.875rem; }
+  .kit-row { @apply flex w-full min-w-0 items-center gap-2 rounded-s px-2 py-1 text-start text-ink hover:bg-surface-2; min-height: 1.875rem; }
   .kit-row[aria-current]:not([aria-current='false']) { background: var(--tint-accent); }
   .kit-row[aria-current]:not([aria-current='false']) .kit-row__label { @apply font-semibold; }
   .kit-row__label { @apply min-w-0 flex-1 truncate; }
@@ -1342,8 +1347,14 @@
 
   /* One segmented control: the chosen item is a raised thumb ringed in the accent (3:1 against the thumb and the track, a test checks
      it) with bolder ink text. */
-  .kit-seg { @apply inline-flex max-w-full flex-wrap gap-0.5 rounded-s border border-line bg-surface-2 p-0.5; }
-  .kit-seg__item { @apply inline-flex min-w-0 items-center justify-center gap-1.5 truncate rounded-xs px-2.5 font-medium text-muted transition-colors duration-150 hover:text-ink; height: 1.5rem; font-size: var(--text-caption); }
+  .kit-seg { @apply relative inline-flex max-w-full flex-wrap gap-0.5 rounded-s border border-line bg-surface-2 p-0.5; }
+  /* The selection slide (SegmentedControl.tsx): a ghost of the thumb moves from the old item to the new one, under the labels; the new
+     item's own thumb is hidden until it lands. */
+  .kit-seg__ghost { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-xs); background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .kit-seg--risk .kit-seg__ghost { box-shadow: inset 0 0 0 1.5px var(--danger); }
+  .kit-seg__item { position: relative; z-index: 1; }
+  .kit-seg[data-sliding] .kit-seg__item[aria-checked='true'] { background: transparent; box-shadow: none; }
+  .kit-seg__item { @apply inline-flex min-w-0 items-center justify-center gap-1.5 truncate rounded-xs px-2.5 font-medium text-muted hover:text-ink; height: 1.5rem; font-size: var(--text-caption); }
   .kit-seg__item[aria-checked='true'] { @apply font-semibold text-ink; background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
   .kit-seg__item:disabled { @apply cursor-not-allowed opacity-50; }
   /* A choice that lets an agent act without asking, once chosen: the track takes the red tint, the thumb a red ring and red text. */
@@ -1352,9 +1363,10 @@
 
   /* A switch: off is an outline with a muted thumb, on is filled; one that lets an agent act without asking is red when on. */
   .kit-toggle { @apply relative inline-flex flex-none items-center rounded-full p-0.5 transition-colors duration-150; width: 2.25rem; height: 1.25rem; border: 1.5px solid var(--text-muted); background: transparent; }
-  .kit-toggle::after { content: ''; @apply rounded-full transition-[margin] duration-150; width: 0.75rem; height: 0.75rem; background: var(--text-muted); }
+  .kit-toggle::after { content: ''; @apply rounded-full; width: 0.75rem; height: 0.75rem; background: var(--text-muted); transition: translate var(--duration-2) var(--ease-spring), background-color var(--duration-1) var(--ease-standard); }
   .kit-toggle[aria-checked='true'] { border-color: var(--accent); background: var(--accent); }
-  .kit-toggle[aria-checked='true']::after { margin-inline-start: calc(2.25rem - 0.75rem - 0.25rem - 3px); background: var(--on-accent); }
+  .kit-toggle[aria-checked='true']::after { translate: calc(2.25rem - 0.75rem - 0.25rem - 3px) 0; background: var(--on-accent); }
+  .kit-toggle[aria-checked='true']:dir(rtl)::after { translate: calc(-1 * (2.25rem - 0.75rem - 0.25rem - 3px)) 0; }
   .kit-toggle--risk[aria-checked='true'] { border-color: var(--danger); background: var(--danger); }
   .kit-toggle--risk[aria-checked='true']::after { background: var(--on-danger); }
   .kit-toggle:disabled { @apply cursor-not-allowed opacity-50; }
@@ -1733,7 +1745,15 @@
   .set-kind .kit-tip { inset-inline-start: auto; inset-inline-end: 0; }
   .set-risk { @apply inline-grid size-5 flex-none place-items-center rounded-xs; color: var(--danger); background: var(--tint-danger); }
 }
+/* Enter and arrival (ADR-0024 Amendment B): a list's items rise 8 px and fade in, 30 ms apart for at most 8 (`--i` is the item's place);
+   a new request rises in once with an amber tint that fades. Durations are the tokens, so the Motion setting stops them too. */
+@keyframes kit-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes kit-flash { from { opacity: 0.22; } to { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
+  .kit-enter { animation: kit-rise var(--duration-enter) var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 30ms); }
+  .kit-arrive { position: relative; animation: kit-rise var(--duration-enter) var(--ease-out) both; }
+  .kit-arrive::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: var(--state-needs-you); opacity: 0; animation: kit-flash 900ms var(--ease-standard); }
+  :root:is([data-motion='reduced'], [data-motion='off']) :is(.kit-enter, .kit-arrive), :root:is([data-motion='reduced'], [data-motion='off']) .kit-arrive::after { animation: none; }
   .kit-pill.kit-tone-working .state__mark { animation: breathe 2.4s ease-in-out infinite; }
   .kit-pill.kit-tone-needs .state__mark { animation: attend 1.6s ease-in-out infinite; }
   .kit-mark.kit-tone-working .state__mark { animation: breathe 2.4s ease-in-out infinite; }

@@ -42,6 +42,29 @@ describe('widget kit', () => {
     expect(q('.kit-pill').textContent).not.toMatch(/fleet-failed|Failed/);
   });
 
+  it('only Needs you and Failed are filled pills; the other states are their mark and word without a fill (ADR-0024 Amendment B)', () => {
+    render(<><StatusPill state="working" /><StatusPill state="finished" /><StatusPill state="idle" /><StatusPill state="unknown" />
+      <StatusPill state="needs-you" /><StatusPill state="finished" failed /></>);
+    const bare = Array.from(host.querySelectorAll('.kit-pill')).map((p) => p.classList.contains('kit-pill--bare'));
+    expect(bare).toEqual([true, true, true, true, false, false]);
+  });
+
+  it('a segmented control draws no slide without motion, and its chosen item keeps its own thumb', () => {
+    const Pick = () => { const [v, setV] = useState<'a' | 'b'>('a'); return <SegmentedControl label="View" items={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} value={v} onChange={setV} />; };
+    render(<Pick />);
+    act(() => { host.querySelectorAll<HTMLButtonElement>('[role=radio]')[1]?.click(); });
+    expect(q('[role=radio][aria-checked=true]').textContent).toBe('B');
+    expect(host.querySelector('.kit-seg__ghost')).toBeNull();
+    expect(q('[role=radiogroup]').hasAttribute('data-sliding')).toBe(false);
+  });
+
+  it('a count that changes keeps its number and its tile (the tick is motion only)', () => {
+    const Count = ({ n }: { n: number }) => <StatTile value={n} label="Working" />;
+    render(<Count n={2} />);
+    render(<Count n={3} />);
+    expect(q('.kit-stat__n').textContent).toBe('3');
+  });
+
   it('a status mark is the shape alone in its kit colour, failed in red, with the word for screen readers', () => {
     render(<><StatusMark state="finished" failed /><StatusMark state="working" /></>);
     const [failed, working] = Array.from(host.querySelectorAll('.kit-mark'));

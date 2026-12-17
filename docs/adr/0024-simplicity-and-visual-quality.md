@@ -113,7 +113,8 @@ workspaces have. The audit of 2026-12-17 found the causes in the system, not in 
    **count tick** (a changed number settles in from above), **finished settle** (the ring fills and the check draws, once),
    **state rings** (below) and **toast** (rises from its corner). Only `transform` and `opacity` animate; the one exception is the
    finished ring's fill and the check's stroke, at most 40 px and once. Colour changes on hover (≤ 120 ms) are not motion. Only today's
-   two loops stay: the working arc and the needs-you ring's breathing. Never in the terminal or a hot path, nothing delays input
+   loops stay, one per state that is live: working (its turning arc, or its dot's breathing where no ring is drawn) and needs you (its
+   ring's or dot's gentle pulse), and a loading placeholder's slow pulse. Never in the terminal or a hot path, nothing delays input
    (ADR-0022), and everything is still under reduced motion.
 4. **State lives on the avatar ring (K4).** The `StateRing` of the pane's head card goes on every agent avatar 24 px or larger (tiles,
    rows, the sidebar's request cards). A filled pill is kept only for **Needs you** and **Failed**; Working, Finished, Idle and Stopped

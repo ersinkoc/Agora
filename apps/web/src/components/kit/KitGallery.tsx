@@ -4,7 +4,7 @@ import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
-import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, KeyValue, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
+import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, KeyValue, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
 
 // The widget kit in every state, for the gallery (one per theme panel). Demo data only; nothing here is sent anywhere.
 const VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-ghost'];
@@ -48,6 +48,13 @@ export function KitGallery() {
           <AgentAvatar accent="var(--agent-amber)" kind="claude" size="s" />
           <AgentAvatar accent="var(--agent-teal)" kind="codex" size="l" needsYou label="codex · teal" />
           <AgentAvatar accent="var(--agent-slate)" kind="goose" icon={registryInfo('registry-goose')?.icon} label="goose" />
+        </Row>
+        <Row>
+          {(['working', 'needs-you', 'finished', 'idle', 'unknown'] as const).map((s, i) => (
+            <StateRing key={s} state={s} size="l"><AgentAvatar accent={`var(--agent-${AGENT_COLOUR_NAMES[i] ?? 'slate'})`} kind={KINDS[i] ?? s} size="l" /></StateRing>
+          ))}
+          <StateRing state="finished" failed size="l"><AgentAvatar accent="var(--agent-rose)" kind="codex" size="l" /></StateRing>
+          <StateRing state="working"><AgentAvatar accent="var(--agent-sky)" kind="claude" /></StateRing>
         </Row>
       </Section>
       <Section title={t('kit-roles')}>

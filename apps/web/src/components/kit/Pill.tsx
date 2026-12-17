@@ -16,12 +16,16 @@ export function Pill({ tone = 'plain', icon, children }: { tone?: Tone; icon?: R
 const STATE_TONE: Record<UiState, Tone> = { working: 'working', 'needs-you': 'needs', finished: 'finished', idle: 'idle', unknown: 'plain' };
 export const stateTone = (state: UiState): Tone => STATE_TONE[state];
 
-// An agent's state as a pill: tint, colour, shape and word, never colour alone. Failed is red with a cross in a ring (ADR-0102).
+// An agent's state as a pill: colour, shape and word, never colour alone. Failed is red with a cross in a ring (ADR-0102). Only the two
+// states that ask something of the person, Needs you and Failed, are filled; the others are their mark and coloured word without a fill
+// (ADR-0024 Amendment B), so a page of tiles is not a page of coloured pills and the one that needs you stands out.
 export function StatusPill({ state, failed, label }: { state: UiState; failed?: boolean; label?: string }) {
+  const filled = failed || state === 'needs-you';
   return (
-    <Pill tone={failed ? 'danger' : stateTone(state)} icon={<Mark state={state} failed={failed} />}>
+    <span className={`kit-pill kit-tone-${failed ? 'danger' : stateTone(state)}${filled ? '' : ' kit-pill--bare'}`}>
+      <Mark state={state} failed={failed} />
       {label ?? t(failed ? 'fleet-failed' : `state-${state}`)}
-    </Pill>
+    </span>
   );
 }
 
