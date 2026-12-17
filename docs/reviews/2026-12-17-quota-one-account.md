@@ -2,8 +2,9 @@
 
 Status: **decided 2026-12-17** ([ADR-0156 Amendment A](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md)).
 The maintainer accepted the twin-readings evidence, the amendment and the one-click "these are one account"; Claude email comparison
-comes later. The build is **option A of section 10** (suggest from agreeing readings, the owner confirms, display only, no sticky
-memory, every pair must agree). Sections 3 and 8 are superseded by sections 10 and 11 and are kept as the record of how the design
+comes later. The build is **option A of section 10 with one change**: agent-224 made the maintainer's intent exact, so the fold is **automatic**
+while the readings agree (every pair, fresh, no sticky memory) and the owner's "These are one account" is an additional durable
+statement, with "Not the same account" as its undo; display only. Where section 10 says "suggest", read "fold automatically". Sections 3 and 8 are superseded by sections 10 and 11 and are kept as the record of how the design
 changed after agent-246's attacker read. Written by agent-249 for t-10166; node-side facts are agent-42's
 [identity facts page](2026-12-17-quota-account-identity-facts.md).
 

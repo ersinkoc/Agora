@@ -467,12 +467,15 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 - Items written as "not yet", "follow" or "still to build" in decisions 9, 13, 15 and 18 are built since: the window's plan-limit panels (`apps/web/src/components/ProjectQuota.tsx`, `Quota.tsx`), `agora quota show` (`crates/agora/src/quotashow.rs`), the shared board's transfer route (`crates/agora-hub/src/server/task_transfer.rs`) and the leader's hand-on (`746b55ecf`, `e5ff62dbc`, `f499f93b7`); M8.11 is done (`c5c53e291`). Still open: attributing plan limits to the default login (card t-6787, a decision).
 
-## Amendment A (Accepted 2026-12-17): the owner's Usage page may show machines of one account as one card (t-10166)
+## Amendment A (Accepted 2026-12-17): the owner's Usage page folds machines of one account into one card (t-10166)
 
 Status: **Accepted** 2026-12-17. The maintainer, relayed by agent-224 from his message of about 09:35: "Kota tekilleştirme: "ikiz
-okumalar" evet, ADR-0156 ek evet, tek tıkla "bunlar tek hesap" evet, Claude e-posta karşılaştırması ileride." The design and the data
-behind it are [the design note](../reviews/2026-12-17-quota-one-account.md); agent-246's attacker read of an earlier draft (auto-fold from
-readings alone, with a sticky memory) is why the build below folds only on the owner's own statement.
+okumalar" evet, ADR-0156 ek evet, tek tıkla "bunlar tek hesap" evet, Claude e-posta karşılaştırması ileride." agent-224 then made the
+intent exact (2026-12-17, about 10:50): "ikiz okumalar" is how rows fold **automatically**, because the pain is the same quota shown
+four times; the one click is an **additional durable confirmation**, not a replacement. (An earlier draft of this amendment read the
+approval as suggest-only; that read left the same four rows until a click and is withdrawn.) The design and the data behind it are
+[the design note](../reviews/2026-12-17-quota-one-account.md); agent-246's attacker read of the first draft (auto-fold with a sticky
+memory and chains of pairs) is why the rule below needs every pair to agree and keeps no memory.
 
 ### Context
 
@@ -494,19 +497,20 @@ thing, for the owner's own display.
    provider output is used, and ADR-0091's allow-list is unchanged. On the maintainer's real readings (48 hours, four machines) the same
    login's twin readings differed by 0 s (Antigravity) and at most 3 s (Codex) in reset, and at most 3 points in percent; the two
    different logins on hand (Claude Code on two machines) differed by days.
-2. **The window suggests, the owner decides, one click.** When all pairs of a set of machines for a tool show twin readings, the Usage
-   page says so ("These machines report the same plan limits. Show them as one account?") with one button. The owner's yes is an owner
-   statement, kept as one per-user synced setting `usage.accounts` (the tool and the machine ids the owner called one account), an
-   opaque `UserSettings` value (ADR-0113 decision 6; the hub's list of known keys gains the key, no message, field or capability
-   changes). Without a yes nothing folds. A "No, keep them apart" is kept the same way and silences the suggestion for that set.
-3. **A fold lasts only while its evidence does.** A folded card shows the freshest reading per window and the names of its machines,
-   and each machine's own row, source and age are one expansion away. The card falls apart into its machines' own cards, with a short
-   note, as soon as any pair in the set no longer has fresh agreeing evidence (a reading stale, missing, idle, or contradicting). There
-   is no sticky memory, and connected components are not enough: every pair of the set must agree.
-4. **Display only.** The fold and the suggestion are in the owner's own windows (Usage page, side panel, phone), computed there. They
-   have no effect on quota groups, routes, route advice, agent chips, the start hint, `quota_changed` notices, project views or any
-   other person, and nothing is sent to a machine or kept by the hub beyond the opaque setting. Decision 3 stands for all of those: a
-   group is the owner's signed statement. The terminal client keeps its per-machine rows until a later step says otherwise.
+2. **Automatic fold, in the owner's display.** Machines whose readings are twins fold into one card whenever the evidence holds now:
+   every pair of the set must show twin readings (never a chain of pairs), all readings fresh, and doubt never merges. There is no
+   sticky memory: when a pair loses fresh agreeing evidence (a reading stale, missing, idle, or contradicting) the card separates into
+   its machines' own cards, with a short note. A folded card shows the freshest reading per window, says "also on" with the machines'
+   names and in one line why ("same reset times"), and each machine's own row, source and age are one expansion away.
+3. **The owner's two clicks are durable statements.** "These are one account" keeps the fold whatever the readings say (the card notes
+   it when a pair's readings differ); "Not the same account" means those machines are never folded together by their readings. Both
+   are kept as one per-user synced setting `usage.accounts` (the tool and the machine ids), an opaque `UserSettings` value (ADR-0113
+   decision 6; the hub's list of known keys gains the key, no message, field or capability changes). A machine is folded into an owner
+   fold by readings only when it is a twin of every machine in it.
+4. **Display only.** The fold is computed in the owner's own windows (Usage page, side panel, phone). It has no effect on quota groups
+   (a machine in a signed group is never folded again), routes, route advice, agent chips, the start hint, `quota_changed` notices,
+   project views or any other person, and nothing is sent to a machine or kept by the hub beyond the opaque setting. Decision 3 stands
+   for all of those: a group is the owner's signed statement. The terminal client keeps its per-machine rows until a later step.
 5. **Not in this amendment.** Writing the signed group of decision 3 from the same click: only for machines whose policy accepts group
    words, and only as a separate, later step. A login identity hashed on the machine (ADR-0165, deferred) and the comparison of Claude
    Code logins by email through ADR-0149's signed request ("ileride", later) need their own decisions.
@@ -514,16 +518,18 @@ thing, for the owner's own display.
 ### Threat model
 
 The readings come from nodes: a node under a member's control can misreport or withhold its own readings, and could make two of an
-owner's machines look like twins or not. Plan limits already reach only the owner's unscoped windows (privacy rule of ADR-0091 step 3),
-the fold needs the owner's yes, ends on any disagreement, and changes nothing but the owner's own display, so the worst case is one
-card the owner sees as two or two as one, with each machine's reading one click away. A coincidence of two different logins (reset
-instants within 5 seconds, percentages within 5 points, readings within 2 minutes) is possible and is not bounded by this text; the
-owner's yes and the visible machines are the remedy, and "No, keep them apart" ends the suggestion.
+owner's machines fold or stay apart. Plan limits already reach only the owner's unscoped windows (privacy rule of ADR-0091 step 3);
+the fold needs every pair to agree, ends on any disagreement, keeps no memory, and changes nothing but the owner's own display, so the
+worst case is one card the owner sees as two or two as one, each machine's reading one expansion away and the owner's two clicks as the
+remedy. A coincidence of two different logins (reset instants within 5 seconds, percentages within 5 points, readings within 2
+minutes) is possible and is not bounded by this text; the card names its machines and says why it folded, and "Not the same account"
+ends it for that pair.
 
 ### Build, in small steps
 
-A pure `similarReadings` and the fold in `apps/web/src/net/quotaPlans.ts` with the setting's codec and sync; the suggestion line, the
-card's machine expansion and the split note in the Usage page, side panel and phone (en and tr, formal Turkish); the hub's known-key
-line and test; golden cases shared with the terminal client if it adopts the rule later. Red tests first: four machines of one login
-suggest one card; two logins suggest nothing; unknown, idle and one-sided readings never suggest; a yes folds, a stale or
-contradicting reading splits; nothing leaves the window.
+A pure rule (`foldsOf`) and the fold in `apps/web/src/net/quotaTwins.ts` and `quotaPlans.ts`; the `usage.accounts` codec and sync; the
+card's "also on" line, machine expansion, split note and the two clicks in the Usage page, side panel and phone (en and tr, formal
+Turkish); the hub's known-key line and test; golden cases shared with the terminal client if it adopts the rule later. Red tests
+first: four machines of one login fold by themselves; two logins never fold; unknown, idle, stale and one-sided readings never fold; a
+chain of pairs does not fold; "one account" folds and notes a difference; "not the same account" stops a pair; a signed group wins;
+nothing leaves the window.
