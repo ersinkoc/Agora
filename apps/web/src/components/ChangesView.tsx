@@ -12,7 +12,7 @@ import { Rounds } from '../net/rounds';
 import { Icon } from './Icon';
 import { pathMenu } from './pathMenu';
 import { Resizer } from './Resizer';
-import { SegmentedControl } from './kit';
+import { FilterField, SegmentedControl } from './kit';
 
 // The review screen's body (docs/ux/review.md): the changed files on the left, grouped by folder and filterable; one file at a time
 // on the right, unified or side by side, with the unchanged lines between hunks folded and shown on request from the file as it is
@@ -225,11 +225,7 @@ export function ChangesView({ load, read, changed }: {
           ))}
         </div>
         <span className="flex-1" />
-        <label className="relative flex min-w-0 items-center">
-          <Icon name="search" className="pointer-events-none absolute start-2 size-3.5 text-muted" />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('changes-search')} aria-label={t('changes-search')}
-            className="w-44 min-w-0 rounded-xs bg-surface-0 py-1 ps-7 pe-2 text-xs placeholder:text-muted" />
-        </label>
+        <FilterField value={query} onChange={setQuery} label={t('changes-search')} className="w-44" />
         <SegmentedControl label={t('changes-layout')} value={layout} onChange={setLayout}
           items={(['unified', 'split'] as const).map((l) => ({ value: l, label: t(`changes-layout-${l}`) }))} />
         {layout === 'unified' && <button type="button" className="ide-iconbtn w-auto px-2 text-xs disabled:opacity-50" aria-pressed={wrap && !windowed} disabled={windowed}

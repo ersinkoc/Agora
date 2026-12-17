@@ -123,6 +123,8 @@
   flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   background: var(--surface-1); border-inline-end: 1px solid var(--border);
 }
+/* A list's filter in the second area (FilterField): one place under the list's head, the same in every place. */
+.shell-side .shell-side-filter { flex: none; margin: 0 var(--space-3) var(--space-2); }
 .shell-side__edge { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 10; }
 /* The agent list embedded in the Agents place is still the old frame's sidebar region, whose edge rule (app.css) would draw a second
    line beside this one, in the text colour since the embedded list sets none (white/agent-85, WebView2 and any Chromium >= 64rem). */
@@ -291,7 +293,10 @@
   .shell-badge--needs { animation: shell-pop var(--duration-2) var(--ease-emphasis), shell-pulse var(--duration-3) var(--ease-standard) var(--duration-2) 1; }
   .shell-place { transition: background-color var(--duration-1) var(--ease-standard), color var(--duration-1) var(--ease-standard); }
 }
-.shell-main__title { margin: 0 0 var(--space-3); font-size: var(--text-20); font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+/* The one page title (ADR-0024 Amendment B, S4): every place's main-area head says its title in this one look, Home's and Needs you's
+   included; the facts beside it are `.shell-meta`. */
+.shell-main__title, .fleet-home-head__title, .needs-page__title { margin: 0; font-size: var(--text-20); font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.shell-main__title { margin-bottom: var(--space-3); }
 .shell-main[data-place='board'] .shell-main__title { min-width: 0; overflow-wrap: anywhere; }
 .shell-main[data-place='board'] [data-board-task-count] { flex: none; }
 /* t-4422: a place's main-area head, its title and one fact line (Changes, Machines). */
@@ -323,8 +328,7 @@
 .chat-mailbox__title h2 { margin: 0; font-size: var(--text-16); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-mailbox__facts { font-size: var(--text-12); color: var(--text-muted); white-space: nowrap; }
 .chat-mailbox__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.chat-mailbox__search { flex: 1; min-width: 140px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); height: 28px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); }
-.chat-mailbox__search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: var(--text-12); outline: none; }
+.chat-mailbox__search { flex: 1; min-width: 140px; }
 .chat-mailbox__list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .chat-mailbox__row { display: grid; grid-template-columns: 8px auto minmax(0, 1fr); align-items: start; gap: var(--space-2); width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .chat-mailbox__row:hover { background: var(--surface-1); }
@@ -398,7 +402,7 @@
 .needs-page { display: grid; gap: var(--space-3); padding: 0 0 var(--space-6); min-width: 0; }
 .needs-page__head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); min-width: 0; }
 .needs-page__ask { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); min-width: 0; }
-.needs-page__title { margin: 0; min-width: 0; font-size: var(--text-20); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.needs-page__title { min-width: 0; overflow-wrap: anywhere; }
 .needs-page__facts { margin: 0; font-size: var(--text-13); color: var(--text-muted); }
 .needs-page__card { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
 /* t-4478: the change is the card's body, not a card inside it: the file and its counts head the card, the lines are one framed box. */

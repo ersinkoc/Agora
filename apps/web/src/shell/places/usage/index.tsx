@@ -5,7 +5,7 @@ import { SideHead } from '../../sideHead';
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
-import { AgentAvatar, EmptyState, ListRow, Pill, Tag } from '../../../components/kit';
+import { AgentAvatar, EmptyState, FilterField, ListRow, Pill, Tag } from '../../../components/kit';
 import { QuotaPlanCard, useAccountPlans, useQuota, useQuotaGroupWords } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
@@ -120,9 +120,7 @@ function UsageSecond(props: PlaceProps) {
   const shownProjects = projects.filter((p) => matches(filter, p.name));
   return <>
     <SideHead labelKey="ide-tab-usage" />
-    <label className="shell-usage__filter"><Icon name="search" className="size-3.5 text-muted" />
-      <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('shell-usage-filter')} aria-label={t('shell-usage-filter')} />
-    </label>
+    <FilterField value={filter} onChange={setFilter} label={t('shell-usage-filter')} className="shell-usage__filter shell-side-filter" />
     <div className="shell-list">
       <ListRow current={!nav.item} onClick={() => nav.go('usage')} leading={<Icon name="gauge" className="size-4 text-muted" />}
         label={<span className="shell-two"><b>{t('shell-usage-all')}</b><span>{t('shell-usage-all-line', { count: cards.length, warn })}</span></span>} />

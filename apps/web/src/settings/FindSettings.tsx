@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Icon } from '../components/Icon';
-import { ListRow } from '../components/kit';
+import { FilterField, ListRow } from '../components/kit';
 import { t } from '../i18n';
 import { findSettings, type SettingsSearchEntry } from './search';
 
@@ -44,10 +43,8 @@ export function FindSettings({ entries, onChoose, children }: {
   const choose = (entry: SettingsSearchEntry) => { setQuery(''); onChoose(entry); };
   return (
     <>
-      <div className="settings-find">
-        <Icon name="search" />
-        <input ref={input} data-settings-find type="search" value={query} aria-label={t('settings-find')} aria-controls={id}
-          placeholder={t('settings-find')} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
+      <FilterField inputRef={input} data-settings-find value={query} label={t('settings-find')} aria-controls={id} className="settings-find shell-side-filter"
+          onChange={setQuery} onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape' && searching) {
               event.preventDefault();
@@ -60,7 +57,6 @@ export function FindSettings({ entries, onChoose, children }: {
               choose(matches[0]);
             }
           }} />
-      </div>
       <div id={id} ref={list} className={searching ? 'settings-find-results' : 'contents'}>
         {searching ? (matches.length ? [...groups].map(([section, group]) => (
           <section key={section} aria-label={group.label}>

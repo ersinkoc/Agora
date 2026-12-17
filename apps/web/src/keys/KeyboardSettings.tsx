@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { SettingsBlock, SettingsCard } from '../components/SettingsCard';
 import { MoreRows } from '../settings/MoreRows';
-import { Button, ConfirmDialog, Pill } from '../components/kit';
+import { Button, ConfirmDialog, FilterField, Pill } from '../components/kit';
 import { FIXED_KEYS, type CommandDef, type FixedReason, allCommands, commandById, fixedReason, isPluginCommandId } from './commands';
 import { keptFromPlugins, pluginMayNotHave } from './file';
 import { PluginMark } from '../plugins/PluginMark';
@@ -109,10 +109,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
     <SettingsCard id="keyboard" icon="keyboard" title={t('keys-title')} description={t('keys-desc')}
       end={own.size > 0 ? <Pill tone="plain">{t('keys-changed-count', { count: own.size })}</Pill> : undefined}>
       <div className="keys-bar">
-        <label className="keys-search">
-          <Icon name="search" className="size-3.5 flex-none text-muted" />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('keys-search')} aria-label={t('keys-search')} />
-        </label>
+        <FilterField value={query} onChange={setQuery} label={t('keys-search')} className="keys-search" />
         <Button size="sm" variant="ghost" onClick={() => setImporting(true)}><Icon name="upload" className="size-3.5" />{t('keys-import')}</Button>
         <Button size="sm" variant="ghost" onClick={() => download(writeKeys(state.file))}><Icon name="download" className="size-3.5" />{t('keys-export')}</Button>
         <Button size="sm" variant="ghost" disabled={own.size === 0} onClick={() => setResetting(true)}>{t('keys-reset-all')}</Button>

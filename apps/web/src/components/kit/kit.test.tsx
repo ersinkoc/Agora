@@ -3,7 +3,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../../i18n';
-import { AgentAvatar, Button, Callout, Card, EmptyState, KeyValue, ListRow, Pill, SegmentedControl, SettingRow, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip } from '.';
+import { AgentAvatar, Button, Callout, Card, EmptyState, FilterField, KeyValue, ListRow, Pill, SegmentedControl, SettingRow, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip } from '.';
 import { KitGallery } from './KitGallery';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -276,4 +276,27 @@ describe('widget kit', () => {
       }
     });
   }
+});
+
+describe('FilterField', () => {
+  it('is one labelled search field whose icon sits inside it, and says each change', () => {
+    const seen: string[] = [];
+    act(() => root.render(<FilterField value="" onChange={(v) => seen.push(v)} label="Filter the agents" placeholder="Filter" className="extra" maxLength={8} />));
+    const field = host.querySelector('label.kit-filter')!;
+    expect(field.classList.contains('extra')).toBe(true);
+    expect(field.querySelector('svg')).not.toBeNull();
+    const input = field.querySelector('input')!;
+    expect(input.type).toBe('search');
+    expect(input.getAttribute('aria-label')).toBe('Filter the agents');
+    expect(input.placeholder).toBe('Filter');
+    expect(input.maxLength).toBe(8);
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => { set.call(input, 'max'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(seen).toEqual(['max']);
+  });
+
+  it('takes its label as the placeholder when no shorter word is given', () => {
+    act(() => root.render(<FilterField value="" onChange={() => {}} label="Find a setting" />));
+    expect(host.querySelector('input')!.placeholder).toBe('Find a setting');
+  });
 });

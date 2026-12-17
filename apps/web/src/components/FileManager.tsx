@@ -8,6 +8,7 @@ import { compareNames, filterEntries, kindOf, nextSort, parentOf, sortEntries, t
 import { useHighlightedFile } from '../highlight/useHighlight';
 import { Skeleton } from './EmptyState';
 import { CodeView, keepLetters } from './FilesView';
+import { FilterField } from './kit';
 import { Icon, type IconName } from './Icon';
 import { codeLines, visible } from '../net/hidden';
 
@@ -282,11 +283,7 @@ export function FileManager({ files, rootName, onTerminal, terminalWhy }: {
         </nav>
         <button type="button" className="ide-iconbtn" disabled={!dir} onClick={() => go(parentOf(dir))} aria-label={t('fm-up')} title={t('fm-up')}><Icon name="chevron" className="-rotate-90" /></button>
         <button type="button" className="ide-iconbtn" onClick={refresh} aria-label={t('files-refresh')} title={t('files-refresh')}><Icon name="restore" /></button>
-        <label className="relative flex min-w-36 max-w-56 flex-1 items-center">
-          <Icon name="search" className="pointer-events-none absolute start-2 size-3.5 text-muted" />
-          <input ref={filter} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('files-filter')} aria-label={t('files-filter')}
-            className="w-full min-w-0 rounded-xs bg-surface-0 py-1 ps-7 pe-2 text-xs placeholder:text-muted" />
-        </label>
+        <FilterField inputRef={filter} value={query} onChange={setQuery} label={t('files-filter')} className="min-w-36 max-w-56 flex-1" />
       </div>
       <div className="ide-bar flex-none flex-wrap gap-1 border-b py-1" role="toolbar" aria-label={t('fm-actions')}>
         <button type="button" className="ide-iconbtn" onClick={() => void copyPath()} aria-label={t('fm-copy-path')} title={t('fm-copy-path-hint')}><Icon name="copy" /></button>

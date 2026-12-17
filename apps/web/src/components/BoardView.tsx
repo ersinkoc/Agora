@@ -12,7 +12,7 @@ import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, Button, EmptyState, RoleBadge, SegmentedControl, StatusMark, StatusPill, Tag, type Tone } from './kit';
+import { AgentAvatar, Button, EmptyState, FilterField, RoleBadge, SegmentedControl, StatusMark, StatusPill, Tag, type Tone } from './kit';
 import { useAgentRoles } from './useAgentRole';
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
 import { assignMachineColours, defaultMachineColour, machineColourVar, useMachineColours, type MachineColour } from '../net/machineColour';
@@ -367,11 +367,8 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add, side 
   const ranked = hasPriority || tasks.some(task => task.fields?.rank);
   return (
     <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-line bg-surface-0 px-3 py-2">
-      <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2">
-        <Icon name="search" className="size-4 shrink-0 text-muted" />
-        <input type="search" value={query.text} maxLength={FILTER_MAX} aria-label={t('board-filter-label')} placeholder={t('board-filter-placeholder')}
-          className="min-h-11 min-w-0 flex-1 text-body" onChange={(e) => onChange({ ...query, text: e.target.value })} />
-      </label>
+      <FilterField value={query.text} maxLength={FILTER_MAX} label={t('board-filter-label')} placeholder={t('board-filter-placeholder')}
+        className="flex-[1_1_14rem]" onChange={(text) => onChange({ ...query, text })} />
       {add}
       {!side && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}

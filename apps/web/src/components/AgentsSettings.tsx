@@ -10,7 +10,7 @@ import { InstallDialog, InstallList, type InstallActions } from './AgentInstall'
 import type { SelfUpdates } from './AgentSelfUpdate';
 import { canSelfUpdate } from '../net/agentSelfUpdate';
 import { canInstallAgents, installable, type InstallFinished, type Package } from '../net/agentInstall';
-import { AgentAvatar, Button, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './kit';
+import { AgentAvatar, Button, FilterField, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './kit';
 import { labelOf } from './launchChoice';
 import { settingName } from './launchSettingsModel';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
@@ -101,10 +101,7 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
       {!known ? <p className="muted m-0" role="status">{t(stale ? 'agents-none-known' : 'agents-loading')}</p>
         : groups.installed.length + groups.missing.length === 0 ? <p className="muted m-0">{t('agents-empty')}</p>
         : <>
-          <label className="keys-search set-kinds-find">
-            <Icon name="search" className="size-3.5 flex-none text-muted" />
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('agents-find')} aria-label={t('agents-find')} />
-          </label>
+          <FilterField value={query} onChange={setQuery} label={t('agents-find')} className="keys-search" />
           {q && installed.length + untried.length + missing.length === 0 && <p className="muted m-0" role="status">{t('agents-find-none')}</p>}
           {installed.length > 0 && <section className="set-kinds-group" aria-labelledby={`here-${machine.id}`}>
             <h4 id={`here-${machine.id}`} className="set-kinds-add__title">{t('agents-group-here')} <span className="set-kinds-add__count">{installed.length}</span></h4>

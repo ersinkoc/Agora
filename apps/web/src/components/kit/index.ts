@@ -5,6 +5,7 @@ export { Callout, EmptyState, type CalloutTone } from './Callout';
 export { Card, KeyValue, ListRow, SettingRow } from './Card';
 export { ConfirmDialog } from './ConfirmDialog';
 export { CopyChip } from './CopyChip';
+export { FilterField } from './FilterField';
 export { Pill, StatusMark, StatusPill, Tag, stateTone, type Tone } from './Pill';
 export { StateRing } from './StateRing';
 export { RoleBadge, roleWords, type RoleAway } from './RoleBadge';

@@ -2,8 +2,6 @@
 .shell-usage { display: grid; gap: var(--space-4); align-content: start; container: usage / inline-size; }
 .shell-usage__head { display: flex; align-items: baseline; gap: var(--space-3); }
 .shell-usage__head .shell-main__title { margin: 0; }
-.shell-usage__filter { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) var(--space-3) var(--space-2); padding: 0 var(--space-2); height: 30px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
-.shell-usage__filter input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
 .shell-usage__card { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); min-width: 0; }
 .shell-usage__cardhead { display: flex; align-items: center; gap: var(--space-2); }
 .shell-usage__cardhead h3 { margin: 0; flex: 1; display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-14); font-weight: 600; }

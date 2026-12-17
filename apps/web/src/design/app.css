@@ -552,7 +552,6 @@
      agent's name and its state stay whole: 3 a row at 1440 px with the right sidebar folded, 2 beside it open and at 1280, 1 when
      narrow. A short card: who and its state, one line of what it does, its machine and project. */
   .fleet-home-head { @apply flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5; }
-  .fleet-home-head__title { @apply m-0 font-semibold text-ink; font-size: var(--text-page); letter-spacing: -0.01em; }
   .fleet-grid--home { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
   /* Home's state groups (K6): a quiet sentence-case heading with its count, no box around the group. */
   .fleet-home-group { @apply grid gap-2; }
@@ -1375,6 +1374,20 @@
   .kit-seg--risk .kit-seg__item[aria-checked='true'] { color: var(--danger); box-shadow: inset 0 0 0 1.5px var(--danger); }
 
   /* A switch: off is an outline with a muted thumb, on is filled; one that lets an agent act without asking is red when on. */
+  /* The one filter field (FilterField): icon inside, 32 px, the inset surface and the inputs' line; the field takes the focus ring. */
+  .kit-filter {
+    display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 2rem; padding-inline: var(--space-2);
+    border: 1px solid var(--color-input-line); border-radius: var(--radius-s); background: var(--inputs-surface, var(--surface-0));
+    color: var(--text-muted); cursor: text;
+  }
+  .kit-filter:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; }
+  .kit-filter__icon { flex: none; width: 0.875rem; height: 0.875rem; }
+  .kit-filter > input {
+    flex: 1; min-width: 0; min-height: calc(2rem - 2px); padding: 0; border: 0; border-radius: 0; background: transparent;
+    color: var(--color-input-ink); font-size: var(--text-13);
+  }
+  .kit-filter > input:focus-visible { outline: none; }
+  .kit-filter > input::placeholder { color: var(--text-muted); }
   .kit-toggle { @apply relative inline-flex flex-none items-center rounded-full p-0.5 transition-colors duration-150; width: 2.25rem; height: 1.25rem; border: 1.5px solid var(--text-muted); background: transparent; }
   .kit-toggle::after { content: ''; @apply rounded-full; width: 0.75rem; height: 0.75rem; background: var(--text-muted); transition: translate var(--duration-2) var(--ease-spring), background-color var(--duration-1) var(--ease-standard); }
   .kit-toggle[aria-checked='true'] { border-color: var(--accent); background: var(--accent); }
@@ -1670,8 +1683,7 @@
   .set-dot { @apply inline-block size-1.5 flex-none rounded-full; background: currentColor; }
   /* Settings > Keyboard (keybindings.md): a search and the file's actions, every command in a list that scrolls in the card, the fixed keys. */
   .keys-bar { @apply flex flex-wrap items-center gap-2 px-4 py-2.5; }
-  .keys-search { @apply flex min-w-0 flex-1 items-center gap-2 rounded-s border border-line bg-surface-0 px-2.5; flex-basis: 12rem; }
-  .keys-search input { @apply min-w-0 flex-1 border-0 bg-transparent py-1.5 outline-none; }
+  .keys-search { flex: 1 1 12rem; }
   .keys-list { @apply overflow-y-auto; max-height: 26rem; }
   .keys-row .set-item__name { white-space: normal; overflow-wrap: anywhere; }
   .keys-row code, .keys-unknown code { @apply font-mono; font-size: var(--text-caption); }
@@ -1728,7 +1740,6 @@
   .set-kinds-add__count { @apply rounded-xs bg-surface-2 px-1.5 text-muted; font-size: var(--text-caption); font-weight: 500; }
   /* Audit §F: a link in an opened card is a 24 px target. */
   .set-kind__link { @apply inline-flex items-center text-accent underline decoration-line underline-offset-2 hover:decoration-current; min-height: 1.5rem; min-width: 1.5rem; overflow-wrap: anywhere; }
-  .set-kinds-find { @apply min-h-8; }
   .set-kinds-fold > summary { list-style: none; }
   .set-kinds-fold > summary::-webkit-details-marker { display: none; }
   .set-kinds-fold__head { @apply flex cursor-pointer items-start gap-2 rounded-s; }

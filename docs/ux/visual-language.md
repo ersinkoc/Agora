@@ -201,6 +201,7 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
   Button (primary, secondary, ghost, danger, danger-ghost; sm and md), StatusPill and Pill, Tag, AgentAvatar (the agent's colour and
   the first letter of its kind: identity lives here, not on a tile's edge), Card, ListRow (the current row is an accent tint, no bar),
   SettingRow, SegmentedControl (a radio group: arrows move and choose; red when its chosen item lets an agent act without asking), Toggle (a switch; red when it lets an agent act without asking),
+  FilterField (the one filter field of every list and page: the search icon inside it, 32 px, the inset surface; S4),
   StatTile (only Needs you is tinted, and only above zero), Callout (a tinted box with an icon chip, never a side bar), EmptyState
   (a small line drawing in the icons' style from `kit/EmptyArt.tsx`, title, one line, at most one action; Home's first run, the one
   page-sized empty state, has a primary and a secondary action),

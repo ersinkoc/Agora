@@ -8,6 +8,7 @@ import { markRanges } from '../net/highlight';
 import { useHighlightedFile } from '../highlight/useHighlight';
 import { StatusBadge } from './ChangesView';
 import { pathMenu } from './pathMenu';
+import { FilterField } from './kit';
 import { Icon } from './Icon';
 import { Resizer } from './Resizer';
 import { codeLines, visible } from '../net/hidden';
@@ -311,11 +312,7 @@ export function FilesView({ files, load, changed, compact = false, held }: {
     <div className="flex h-full min-h-0 flex-col @2xl:flex-row">
       <div className="flex max-h-56 flex-none flex-col border-b border-line @2xl:max-h-none @2xl:w-[var(--tree-w)] @2xl:border-b-0" style={{ ['--tree-w' as string]: `${treeWidth}px` }}>
         <div className="ide-bar flex-none gap-1.5 border-b py-1.5">
-          <label className="relative flex min-w-0 flex-1 items-center">
-            <Icon name="search" className="pointer-events-none absolute start-2 size-3.5 text-muted" />
-            <input ref={filterRef} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('files-filter')} aria-label={t('files-filter')}
-              className="w-full min-w-0 rounded-xs bg-surface-0 py-1 ps-7 pe-2 text-xs placeholder:text-muted" />
-          </label>
+          <FilterField inputRef={filterRef} value={query} onChange={setQuery} label={t('files-filter')} className="flex-1" />
           {(status.size > 0 || onlyChanged) && <button type="button" className="ide-iconbtn w-auto px-2 text-xs" aria-pressed={onlyChanged} onClick={() => setOnlyChanged((v) => !v)} title={t('files-only-changed')}>
             {t('files-changed-count', { count: status.size })}
           </button>}

@@ -6,7 +6,7 @@ import { isOwnPost, useMineVersion } from '../net/teamChatPost';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { kindOf } from './AgentTile';
-import { AgentAvatar, RoleBadge, Tag } from './kit';
+import { AgentAvatar, FilterField, RoleBadge, Tag } from './kit';
 import { Icon } from './Icon';
 import { EmptyState } from './EmptyState';
 import { TeamChatComposer } from './TeamChatComposer';
@@ -291,11 +291,8 @@ export function TeamChatMailbox({
             {facts && <span className="chat-mailbox__facts">{facts}</span>}
           </div>}
           <div className="chat-mailbox__controls">
-            <div className="chat-mailbox__search">
-              <Icon name="search" className="size-3.5 text-muted" />
-              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('team-chat-search')} title={t('team-chat-search-hint')} aria-label={t('team-chat-search-hint')} />
-            </div>
+            <FilterField value={query} onChange={setQuery} label={t('team-chat-search-hint')} placeholder={t('team-chat-search')} title={t('team-chat-search-hint')}
+              className="chat-mailbox__search" />
             {folderKey === 'all' && (
               <button type="button" className={`kit-btn kit-btn--sm ${showActivity ? 'is-on' : ''}`}
                 aria-pressed={showActivity} onClick={() => setShowActivity((v) => !v)}>

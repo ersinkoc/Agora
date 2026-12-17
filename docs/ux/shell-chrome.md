@@ -112,6 +112,9 @@ While the window waits for the hub's first word and knows no machine or agent ye
 grey (the kit's skeleton, still under reduced motion), and only after 300 ms, so a fast load never flashes it. It never says "no
 machines" before it knows; a screen reader hears "Loading your fleet…" once (t-4149, `shell/LoadingShape.tsx`).
 
+A list in the second area filters with the kit's one filter field, under the list's head and in the same place everywhere (Agents,
+Usage, Settings); a page's own filter (Board, Changes, Files, Team chat) is the same field.
+
 ## Right sidebar
 
 The old right rail's five places as tabs, beside the main area, never over it (t-3974 part 1):

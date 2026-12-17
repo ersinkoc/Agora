@@ -13,7 +13,7 @@ import { ago, agoShort } from '../net/time';
 import { Icon } from './Icon';
 import { CloseAgentMenu, CloseConfirm } from './CloseAgent';
 import { FinishedMark } from './FinishedMark';
-import { AgentAvatar, Button, RoleBadge, StatusMark } from './kit';
+import { AgentAvatar, Button, FilterField, RoleBadge, StatusMark } from './kit';
 import { useAgentRoles } from './useAgentRole';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
@@ -393,11 +393,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </div>}
     {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
     <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex flex-none items-center gap-2 p-2'}>
-      <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xs border border-line bg-surface-0 px-2 text-muted focus-within:border-accent">
-        <Icon name="search" className="size-3.5" />
-        <input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder={t('filter-short')} aria-label={t('filter-placeholder')}
-          className="min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-[0.8125rem] focus-visible:outline-none" />
-      </label>
+      <FilterField value={filter} onChange={setFilter} label={t('filter-placeholder')} placeholder={t('filter-short')} className="flex-1" />
       {by === 'project' && <button type="button" className="ide-iconbtn flex-none aria-pressed:text-accent"
         title={t('sidebar-fixed-order')} aria-label={t('sidebar-fixed-order')} aria-pressed={fixedOrder}
         onClick={() => saveFixedOrder(!fixedOrder)}><Icon name="lock" /></button>}

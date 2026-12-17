@@ -4,7 +4,7 @@ import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
-import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, KeyValue, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
+import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, FilterField, KeyValue, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
 
 // The widget kit in every state, for the gallery (one per theme panel). Demo data only; nothing here is sent anywhere.
 const VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-ghost'];
@@ -26,6 +26,7 @@ export function KitGallery() {
   const [notify, setNotify] = useState(true);
   const [free, setFree] = useState(true);
   const [pressed, setPressed] = useState(true);
+  const [query, setQuery] = useState('');
   return (
     <section className="kit-gallery" data-kit aria-label={t('kit-title')}>
       <h2 className="kit-gallery__title">{t('kit-title')}</h2>
@@ -94,6 +95,7 @@ export function KitGallery() {
       <Section title={t('kit-controls')}>
         <Row>
           <Groups by={by} onBy={setBy} />
+          <FilterField value={query} onChange={setQuery} label={t('filter-placeholder')} placeholder={t('filter-short')} className="w-48" />
           <Toggle checked={false} onChange={() => {}} label={t('kit-sample-notify')} />
           <Toggle checked onChange={() => {}} label={t('kit-sample-notify')} />
           <Toggle risk checked onChange={() => {}} label={t('agent-does-not-ask')} />
