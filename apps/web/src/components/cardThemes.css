@@ -105,3 +105,59 @@
 .agent-list-head:has([data-card-themes]) { gap: var(--space-1); }
 .agent-list-head:has([data-card-themes]) > span:has(> .agent-list-head__project) { max-width: 40%; }
 .card-gallery > button > .card-preview { pointer-events: none; }
+[data-card-lines="4"] { --explorer-row-size: 5.625rem; }
+[data-card-lines="5"] { --explorer-row-size: 6.75rem; }
+[data-card-lines="6"] { --explorer-row-size: 7.875rem; }
+.card-count { display: none; }
+@container (max-width: 20rem) {
+  .card-line [data-fact]:has(.card-count) { flex-shrink: 0; }
+  .card-line [data-fact]:has(.card-count) > svg { display: block; }
+  .card-line [data-fact]:has(.card-count) > bdi {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .card-count { display: inline; font-variant-numeric: tabular-nums; }
+}
+.card-slot, .card-fields > button, .card-picker input[type=search] {
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+}
+.card-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+.card-slot:disabled { opacity: 0.45; }
+.card-slot:enabled:hover, .card-fields > button:hover { border-color: var(--accent); }
+.kit-dialog.card-picker {
+  z-index: 70;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  width: min(42rem, calc(100vw - 1rem));
+  height: min(40rem, calc(100dvh - 2rem));
+  gap: var(--space-3);
+  font-size: var(--text-13);
+}
+.card-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-content: start;
+  gap: var(--space-2);
+  overflow: auto;
+  padding: var(--space-1);
+}
+.card-fields > button { display: grid; text-align: start; gap: var(--space-1); grid-template-columns: minmax(0, 1fr); }
+.card-fields > button[aria-pressed=true] { border-color: var(--accent); background: var(--tint-accent); }
+@media (pointer: coarse) { .card-slot { min-height: var(--tap); } }
+.card-line > [data-fact=task-id] { max-width: 40%; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.card-preview-area { min-width: 0; background: var(--surface-raised); }
+@media (min-height: 42rem) and (min-width: 42rem) {
+  .card-preview-area[data-live] { position: sticky; top: 0; z-index: 1; padding-block: var(--space-1); }
+}

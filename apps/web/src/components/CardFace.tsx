@@ -13,7 +13,7 @@ import { roleIcons, roleWords } from './kit/RoleBadge';
 import { reachWords } from './NoMailChip';
 import { NoAskBadge } from './NoAskBadge';
 import { ContextBar, hasContextBar } from './SessionBar';
-import { actsFreely } from './sessionChoice';
+import { actsFreely, contextLabel } from './sessionChoice';
 import { LimitChip } from './Quota';
 import { FinishedMark } from './FinishedMark';
 import './cardThemes.css';
@@ -54,10 +54,10 @@ export interface Facts {
 }
 const glyphs: Partial<Record<Field, IconName>> = {
   machine: 'machine', branch: 'branch', files: 'files', project: 'folder', folder: 'folder', title: 'history',
-  mail: 'chat', time: 'clock', tokens: 'gauge', confined: 'lock', parent: 'agents', step: 'step', path: 'code',
+  claims: 'board', reviews: 'check', leases: 'lock', mail: 'chat', time: 'clock', tokens: 'gauge', confined: 'lock', parent: 'agents', step: 'step', path: 'code',
 };
 
-function value(field: Field, f: Facts): string | undefined {
+export function cardValue(field: Field, f: Facts): string | undefined {
   const { agent: a, machine: m, now, stale } = f;
   const s = a.session;
   const activity = a.state === 'working' && !stale ? a.activity : undefined;
@@ -75,7 +75,10 @@ function value(field: Field, f: Facts): string | undefined {
     case 'model': return a.model || s?.currentModel;
     case 'effort': return a.effort;
     case 'provider': return a.provider;
-    case 'context': return;
+    case 'context': {
+      const label = contextLabel(s);
+      return label && t(label.key, { percent: label.percent });
+    }
     case 'state': return t(`state-${a.state}`);
     case 'time': return since(a.since);
     case 'age': return since(a.startedMs);
@@ -120,17 +123,20 @@ function value(field: Field, f: Facts): string | undefined {
 export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Facts; preview?: boolean }) {
   const { agent: a, role } = facts;
   const { logo, rail, lines } = layout;
-  const side = rail !== 'off' && value(rail, facts);
+  const side = rail !== 'off' && cardValue(rail, facts);
   const needs = a.state === 'needs-you';
   const skip = !a.skipsPermissions && actsFreely(a.session);
   const render = (field: Field): ReactNode => {
     if (field === 'context') return hasContextBar(a.session) && <span key={field} data-fact={field}><ContextBar session={a.session} compact /></span>;
-    const raw = value(field, facts);
+    const raw = cardValue(field, facts);
     if (!raw) return null;
     const label = visible(plain(raw, 160));
     const icon = field === 'role' && role ? roleIcons[role.role] : glyphs[field];
+    const count = field === 'files' ? a.filesChanged : field === 'mail' ? a.unreadMessages
+      : field === 'claims' || field === 'reviews' || field === 'leases' ? facts.work?.[field] : undefined;
     return <span key={field} data-fact={field} title={field === 'number' ? facts.number?.full : label}>
       {icon && <Icon name={icon} className="size-3" />}<bdi className="truncate">{label}</bdi>
+      {count !== undefined && <span aria-hidden className="card-count">{count}</span>}
     </span>;
   };
   return <>

@@ -417,7 +417,11 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </div>}
     {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
     <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex flex-none items-center gap-2 p-2'}>
-      <CardThemes />
+      <CardThemes fleet={fleet} current={current} factsOf={a => {
+        const machine = machineOf.get(machineKey(a));
+        return { agent: a, machine, number: numbers.get(a.id), role: roles.get(a.id), doing: doingOf?.(a), now, stale,
+          title: !watching ? sessionFor(a, machine)?.title : undefined };
+      }} />
       <FilterField value={filter} onChange={setFilter} label={t('filter-placeholder')} placeholder={t('filter-short')} className="flex-1" />
       {by === 'project' && <button type="button" className="ide-iconbtn flex-none aria-pressed:text-accent"
         title={t('sidebar-fixed-order')} aria-label={t('sidebar-fixed-order')} aria-pressed={fixedOrder}

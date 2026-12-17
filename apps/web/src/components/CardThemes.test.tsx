@@ -8,7 +8,7 @@ import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
 import { CardFace } from './CardFace';
-import { fields, layoutOf, presets, readCards } from './cardLayouts';
+import { fields, layoutOf, placeField, presets, readCards, type Layout } from './cardLayouts';
 import { heldTitle } from './CardSession';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
 
@@ -36,6 +36,26 @@ describe('agent card designs', () => {
       expect(html).toContain(t('state-needs-you'));
     }
     for (const field of fields) expect(t(`cards-${field}`)).not.toBe('cards-' + field);
+  });
+
+  it('moves and swaps fields without duplicating them or dropping the name', () => {
+    const card: Layout = { frame: 'plain', fill: 'base', logo: 'small', rail: 'off', lines: [['name', 'model'], ['role']] };
+    expect(placeField(card, 0, 0, '')).toBe(card);
+    expect(placeField(card, 0, 0, 'state')).toBe(card);
+    expect(placeField(card, 0, 0, 'role').lines).toEqual([['role', 'model'], ['name']]);
+    expect(placeField(card, 0, 2, 'name').lines).toEqual([['model', 'name'], ['role']]);
+    expect(placeField(card, 1, 1, 'model').lines).toEqual([['name'], ['role', 'model']]);
+    expect(card.lines).toEqual([['name', 'model'], ['role']]);
+  });
+
+  it('accepts six lines and rejects a seventh or a repeated field', () => {
+    const layout = presets.dossier!;
+    const restored = (lines: Layout['lines']) => layoutOf(readCards(JSON.stringify({
+      selected: 'user-test', custom: [{ id: 'user-test', name: 'Test', layout: { ...layout, lines } }],
+    })));
+    expect(restored(layout.lines)?.lines).toHaveLength(6);
+    expect(restored([...layout.lines, ['machine']])).toBeUndefined();
+    expect(restored([['name'], ['name']])).toBeUndefined();
   });
 
   it('falls back to classic for corrupted storage and unknown fields', () => {

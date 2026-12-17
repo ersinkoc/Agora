@@ -8,6 +8,7 @@ export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket'] as const;
 export const logos = ['none', 'small', 'large', 'end'] as const;
 export const fills = ['base', 'raised', 'tinted', 'status'] as const;
 export const rails = ['off', 'number', 'role', 'kind', 'state'] as const;
+export const maxLines = 6;
 export interface Layout {
   fill: typeof fills[number];
   rail: typeof rails[number];
@@ -43,6 +44,9 @@ export const presets: Record<string, Layout> = {
   guard: { ...card('stripe', 'none', ['name', 'role'], ['permissions', 'allowed'], ['confined', 'reach']), fill: 'status' },
   trace: { ...card('ticket', 'none', ['name', 'age'], ['tool', 'path'], ['step']), rail: 'state', fill: 'status' },
   board: { ...card('panel', 'small', ['name', 'role'], ['task-id', 'task'], ['claims', 'reviews', 'leases']), fill: 'tinted' },
+  cockpit: { ...card('stripe', 'small', ['name', 'number', 'role'], ['model', 'effort', 'context'], ['state', 'time', 'mail'], ['doing']), fill: 'status' },
+  delivery: { ...card('panel', 'none', ['name', 'role'], ['project', 'machine'], ['branch', 'files'], ['task-id', 'task'], ['claims', 'reviews', 'leases']), rail: 'number' },
+  dossier: { ...card('ticket', 'none', ['name', 'number'], ['kind', 'model', 'effort'], ['state', 'time', 'mail'], ['title'], ['project', 'branch', 'files'], ['tokens', 'context', 'cost']), rail: 'role', fill: 'tinted' },
   full: card('ticket', 'small', ['number', 'name', 'role'], ['model', 'effort', 'context'], ['project', 'branch', 'files']),
 };
 
@@ -50,7 +54,7 @@ export interface Preferences { selected: string; custom: { id: string; name: str
 const key = 'fleet.cardThemes.v1';
 function valid(layout: Layout) {
   return layout && fills.includes(layout.fill) && rails.includes(layout.rail) && frames.includes(layout.frame) && logos.includes(layout.logo) &&
-    Array.isArray(layout.lines) && layout.lines.length > 0 && layout.lines.length <= 3 &&
+    Array.isArray(layout.lines) && layout.lines.length > 0 && layout.lines.length <= maxLines &&
     layout.lines.every(line => Array.isArray(line) && line.length <= 3 && line.every(field => fields.includes(field))) &&
     layout.lines.flat().includes('name') && new Set(layout.lines.flat()).size === layout.lines.flat().length;
 }
@@ -80,4 +84,22 @@ export function saveCards(next: Preferences) {
 export function useCards() { return useSyncExternalStore(subscribe, load, load); }
 export function layoutOf(prefs: Preferences) {
   return prefs.custom.find(c => c.id === prefs.selected)?.layout ?? presets[prefs.selected];
+}
+
+// A field can occur only once. Move it into an empty slot, or exchange it with the current field.
+export function placeField(layout: Layout, row: number, col: number, field: Field | ''): Layout {
+  const lines = layout.lines.map(line => [...line]);
+  const target = lines[row];
+  if (!target || col < 0 || col > target.length || col >= 3) return layout;
+  const old = target[col];
+  if (field === old) return layout;
+  const from = field && lines.find(line => line.includes(field));
+  if (old === 'name' && !from) return layout;
+  if (from && field) {
+    const index = from.indexOf(field);
+    if (old) from[index] = old;
+    else from.splice(index, 1);
+  }
+  target.splice(col, 1, ...(field ? [field] : []));
+  return { ...layout, lines };
 }

@@ -156,11 +156,14 @@ against the app itself, with the same checks.
 
 The palette beside the agent filter opens a gallery. Classic keeps the existing rows. The other designs change the live
 cards inside each group. They leave the group order, helper tree, search, stopped agents and restart controls alone.
-The editor previews sample agents. Choose the frame, background, logo and vertical label, then up to three fields on
-each of three lines. Selecting a field already in use moves or swaps it. The name stays on the card. Empty facts
+Choose a sample or a live agent for the preview. The editor uses the width of the list when it opened.
+Choose a frame, background, logo and vertical label, then up to three fields on each of six lines. Select a slot
+to search field names and values or show only fields available for this agent. Selecting a field already in use
+moves or swaps it. The name stays on the card. Empty facts
 collapse, and a request can add a line so that even a compact card shows what needs attention. State and permission
-marks stay visible. Apply keeps the selection and any named designs in this browser. Cancel discards pending edits
-and removals.
+marks stay visible. Switching designs keeps drafts while the editor is open. Reset edits restores just the selected design.
+Saving keeps all edits and applies the selected design. Only the layouts and their names are saved in this browser.
+Cancel discards pending edits and removals.
 
 The agent's ⋯ menu offers team roles on the same eligible boards as the leader action. Each change needs confirmation.
 Remove leadership first to give that agent a different role. A role grants no permissions.
