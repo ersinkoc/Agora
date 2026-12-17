@@ -116,13 +116,19 @@ try {
 
   // Save it by name, reload: the layout and the divider are as they were, and the name is listed.
   await layoutMenu('Save layout as…');
-  await page.getByRole('dialog').locator('input').fill('Four shells');
+  const savedName = 'Four shells ' + 'W'.repeat(48);
+  await page.getByRole('dialog').locator('input').fill(savedName);
   await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll('[data-pane] .xterm').length === 4, null, { timeout: 20000 });
   check(Number(await vertical.getAttribute('aria-valuenow')) === keyed, 'after a reload the 2 × 2 layout and its divider are back');
   await layoutMenu('Saved layouts…');
-  check(await page.getByRole('dialog').getByText('Four shells', { exact: true }).isVisible(), 'the saved layout is listed by name');
+  const savedLabel = page.getByRole('dialog').getByText(savedName, { exact: true });
+  check(await savedLabel.isVisible(), 'the saved layout is listed by name');
+  check(await savedLabel.evaluate(el => {
+    const dialog = el.closest('[role=dialog]');
+    return el.scrollWidth <= el.clientWidth + 1 && dialog.scrollWidth <= dialog.clientWidth + 1;
+  }), 'a full-length layout name and its actions fit without horizontal scrolling');
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
 
   // Drag the first pane's bar onto the middle of the second: it becomes a tab there.
