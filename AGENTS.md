@@ -3,7 +3,7 @@
 Instructions for every coding agent working on this repository (Codex, Claude Code, and any other).
 Claude Code loads this file through `CLAUDE.md`. Keep this file the single source of truth for agent rules.
 
-> Working name: **Agora**. The final product name is undecided (see `docs/open-questions.md`).
+> The product name is **Agora Wing**. The rename is staged (see [ADR-0188](docs/adr/0188-agora-wing-the-product-name-and-the-wing.md)).
 > Renaming must be a single mechanical change, so never hardcode the name outside `crates/agora-*` names,
 > the binary name, and user-facing strings in `locales/`. The desktop app's name (`tauri.conf.json` productName and window title)
 > counts as the binary name, and the two HTML bootstrap `<title>`s (`apps/web/index.html`, `apps/desktop/ui/index.html`) are

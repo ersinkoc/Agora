@@ -10,7 +10,6 @@ crates/agora-platform/src/linux.rs	looks for installed desktop apps by the names
 crates/agora-platform/src/macos.rs	same: the bundle name of installed desktop apps (S2/S4)
 crates/agora-platform/src/windows.rs	same: the folder and file names of installed desktop apps (S2/S4)
 crates/agora-hub/src/ssh_install.rs	script text written on another machine (service description): moves with the service texts in S4
-crates/agora/src/update.rs	the release address (a repository identifier): R1 replaces it, S5 moves it
-crates/agora/src/hubcli.rs	the release address (a repository identifier): R1 replaces it, S5 moves it
+crates/agora/src/releasehost.rs	OLD_BASE keeps the original repository address for installed updaters (ADR-0019 Amendment E)
 apps/desktop/src-tauri/src/main.rs	the release page address (a repository identifier): S5 moves it
 crates/agora-core/src/brand.rs	the one place code types the name (NAME) and the version word (VERSION_WORD); a test holds NAME to the app-name message

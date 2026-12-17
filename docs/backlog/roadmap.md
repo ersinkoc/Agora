@@ -508,7 +508,12 @@ checkpoint and retention decision.
 
 ## M4. Ready for other people
 
-- [ ] **M4.1 Name, logo, domain** (**human**, `docs/open-questions.md`): then the one mechanical rename
+- [ ] **M4.1 Name, logo, domain** ([Q1](../open-questions.md), [ADR-0188](../adr/0188-agora-wing-the-product-name-and-the-wing.md))
+  - [x] Name and domain chosen. The code uses a shared product name constant in 0.3.84 (`039f48e1d`).
+  - [ ] Confirm the logo and trademark checks (**human**).
+  - [ ] Change the visible name and commands together, then update the vocabulary by area.
+  - [ ] Before transferring the repository, roll out [ADR-0189](../adr/0189-a-repository-transfer-keeps-its-projects.md)
+    to every machine and verify redirects with an installed 0.3.83 updater.
 - [ ] **M4.2 Signed releases on every OS** (needs M2.12): install guides that need no warnings clicked away
 - [ ] **M4.3 Words**: a native read of the Turkish locale (**human**); the English pass over every screen
 - [ ] **M4.4 First-run**: from a fresh machine to an agent running in under five minutes, measured with people (**human**)
