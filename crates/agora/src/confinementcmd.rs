@@ -86,7 +86,11 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
     let Ok(own) = agora_platform::own_program() else {
         return out;
     };
-    let moved = ProfileMoved::find(Some(named), &own, agora_platform::root_owned_program);
+    let node = crate::frontdoor::node_process(&crate::home());
+    // The program confined agents start from is the running local service's, not this command's: the login services may run the
+    // root-owned copy the profile names while the person's own copy, which `agora doctor` was typed as, is another file.
+    let checked = checked_program(node.and_then(agora_platform::process_program), own);
+    let moved = ProfileMoved::find(Some(named), &checked, agora_platform::root_owned_program);
     let same = moved.is_none();
     if let Some(m) = moved {
         out.push(agora_node::doctor::Check {
@@ -98,10 +102,15 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
     }
     out.extend(node_replaced_check(
         same,
-        crate::frontdoor::node_process(&crate::home()),
+        node,
         agora_platform::program_replaced,
     ));
     out
+}
+
+/// The program the doctor holds the namespaces profile against: the running local service's (`node`), else this one (`own`).
+fn checked_program(node: Option<PathBuf>, own: PathBuf) -> PathBuf {
+    node.unwrap_or(own)
 }
 
 /// The doctor's code for a profile that names another program than this one.
@@ -601,6 +610,42 @@ mod tests {
             moved(false).root_step(&services, old, "0.3.66", |_| None),
             None
         );
+    }
+
+    /// The doctor holds the profile against the running local service's program, not its own: on a machine whose login services run
+    /// the root-owned copy the profile names, `agora doctor` typed as the person's own copy has nothing to say (gmktec, 0.3.82).
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn the_doctor_checks_the_profile_against_the_running_services_program() {
+        let dir = std::env::temp_dir().join(format!("agora-profile-node-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (own, step) = (dir.join("agora"), dir.join("agora-step"));
+        std::fs::write(&own, b"mine").unwrap();
+        std::fs::write(&step, b"root's").unwrap();
+        let moved = |node: Option<PathBuf>| {
+            ProfileMoved::find(
+                Some(step.clone()),
+                &checked_program(node, own.clone()),
+                |_| true,
+            )
+        };
+        // The service runs the copy the profile names: nothing to say.
+        assert_eq!(moved(Some(step.clone())), None);
+        // It runs another copy, or none runs: this program is held against the profile, as before.
+        assert!(moved(Some(own.clone())).is_some());
+        assert!(moved(None).is_some());
+        // What a running process's program is, read from the system (Linux; elsewhere nothing, and the doctor uses its own).
+        let here = agora_platform::process_program(std::process::id());
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                here.map(|p| std::fs::canonicalize(p).unwrap()),
+                Some(std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap())
+            );
+        } else {
+            assert_eq!(here, None);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-5157: a profile in a temporary folder (never `/etc`) naming another program makes `agora update`'s last line and the node's

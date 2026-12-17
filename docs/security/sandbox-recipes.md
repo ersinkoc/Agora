@@ -91,7 +91,8 @@ sudo /usr/local/bin/agora confinement enable-namespaces    # `disable-namespaces
 ```
 
 then make the node run that program (for the login service, `/usr/local/bin/agora service install`) and restart it. A root-owned
-program is replaced by an update only with root's rights too; after one moves it, run the step again. `agora doctor` says when, and so do the last line of `agora update` and the node's
+program is replaced by an update only with root's rights too; after one moves it, run the step again. `agora doctor` says when (it holds the profile against the program the running local service
+runs, or its own when none runs), and so do the last line of `agora update` and the node's
 log at its start (`confined-namespaces-profile-moved`), each with the command: the step again for a root-owned program, or for a
 program you own, a root-owned copy put at the path the profile names (`sudo install -o root -g root -m 0755 <program> <that path>`),
 which the node must then run. When the login services already run that root-owned copy and `agora update` replaced your own, it ends

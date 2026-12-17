@@ -8208,6 +8208,12 @@ fn exe_path(link: &str) -> &str {
     link.strip_suffix(" (deleted)").unwrap_or(link)
 }
 
+/// [`crate::process_program`]: `/proc/<pid>/exe`'s target, without the kernel's ` (deleted)` mark.
+pub(crate) fn process_program(pid: u32) -> Option<PathBuf> {
+    let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(PathBuf::from(exe_path(link.to_str()?)))
+}
+
 /// t-4575: whether process `pid` runs a program whose file was replaced since it started ([`crate::program_replaced`]).
 pub(crate) fn program_replaced(pid: u32) -> bool {
     use std::os::unix::fs::MetadataExt as _;

@@ -4373,6 +4373,20 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
     }
 }
 
+/// The path of the program process `pid` runs (as it was when it started: a file an update replaced since is named by its path):
+/// Linux only, where the namespaces profile is. `None` on every other system, and when the process cannot be read.
+pub fn process_program(pid: u32) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::process_program(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// t-4575: whether the program process `pid` runs was replaced on disk since it started (an update put a new file at its path):
 /// Linux only. A node in that state is still the old image, which an AppArmor profile naming that path may no longer cover, so its
 /// confined starts can lose their namespaces until it restarts (ADR-0151, ADR-0160 step 3). `false` on every other system, and when
