@@ -111,10 +111,13 @@ says “Bir klasör seçin.”
 | Unknown | muted | dashed ring | none |
 | Failed | danger red (ADR-0102) | cross in a ring | none |
 
-**As a ring** (`StateRing`, the pane's head card with its project first): the same colours around the agent's mark, each with its own shape:
+**As a ring** (`StateRing`, first on the pane's head card; on every agent avatar 24 px or larger with ADR-0024 Amendment B): the same
+colours around the agent's mark, each with its own shape:
 working a turning arc, in place of the breathing pulse (it says "at work", never a share of it), needs you a notched ring with a gentle
 fade, finished a whole ring, failed a heavy one, idle a thin one, unknown a dashed one. The state's word is always written beside it or,
-where there is no room, in its tooltip. Only `transform` and `opacity` move, and nothing moves with reduced motion.
+where there is no room, in its tooltip. Only `transform` and `opacity` move, and nothing moves with reduced motion. Where the ring is
+drawn, a filled pill is kept only for **Needs you** and **Failed**; Working, Finished, Idle and Stopped show the ring and their coloured
+word without a fill (Amendment B, K4).
 
 **Finished, not seen yet** (an agent that finished while the person was not looking at it) is the Finished green and its check, in a
 tinted disc on a row or a tab and a **New** pill on a tile, never amber, a dot on the avatar or a bar; it is not a state of its own and goes
@@ -142,14 +145,18 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
 - **Smooth focus transition:** a tile expands into the Focus view (shared-element transition ≤ 250 ms).
 
 ### Foundations
-- **Typography:** one sans family for UI, one monospace for terminals and code; a short type scale
-  (12/13/14/16/20/28).
+- **Typography:** one sans family for UI, Inter Variable, shipped with the window (Latin and Latin Extended woff2, no network;
+  ADR-0024 Amendment B), and one monospace for terminals and code; a short type scale (12/13/14/16/20/28). Weights: a name 500, a
+  title 600, the page title 600 with slightly tight tracking.
 - **Spacing:** 4 px base grid.
 - **Type roles:** caption 12 (meta, tags, counts), body 13 (rows, text), strong 14 (card and section titles), title 16 (panel, dialog
   and group titles), page 20 (page titles, stat numbers), display 28 (the pairing number). Section titles are sentence case.
 - **Radius and depth:** soft radii (xs 5, s 8, m 12, l 18, and full for pills), almost no shadows; depth from surface tone, not drop
   shadows. **One elevation** (ADR-0102): overlays only (dialogs, menus, the palette, toasts, tooltips) use the raised surface
-  (`--surface-raised`) and the one overlay shadow (`--shadow-pop`); pages, panels, cards and tiles stay flat.
+  (`--surface-raised`) and the one overlay shadow (`--shadow-pop`); pages, panels, cards and tiles stay flat. **Tone, not lines**
+  (Amendment B, K3): the neutrals lean toward the accent's hue, borders are alpha hairlines of that hue, and no card sits inside a card;
+  rows and groups inside a surface separate by tone and spacing (High contrast keeps solid borders). A raised dark surface may carry a
+  1 px inner top highlight, part of the surface and not a second elevation.
 - **Where main is today:** the widget kit follows the no-stripe, one-meaning, one-elevation and sentence-case rules above. The screens
   reach them as they adopt the kit (the redesign plan's PRs 2–13). Home has (PR 2): its tiles are flat cards with an avatar and a status
   pill, its counts are stat tiles and what needs you is request cards, with no stripe, glow or moving foot line. Settings has (PR 8), and
@@ -161,10 +168,15 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   global `h2`, the theme editor's sections, the Agents list's title and Settings' group titles are sentence case at the strong step
   (visual pass 2026-11, finding 12). Amber
   means only "needs you" everywhere (PR 3).
-- **Motion:** three durations and two easings as tokens (`--duration-1/2/3` = 120/200/320 ms, `--ease-standard`, `--ease-emphasis`),
-  only with a purpose (a place change, a new request, a count that changes, the working state, a success tick, a drag); never in the
-  terminal or a hot path; all of it off under reduced motion (the durations become 0). Nothing decorative loops except the working pulse (or its ring)
-  (t-3703).
+- **Motion** (ADR-0024 Amendment B, K2, replacing t-3703's tokens): one token set, durations 120/200/320 ms and an enter of 420 ms,
+  easings standard `(.2,0,0,1)`, out `(.16,1,.3,1)` and spring `(.34,1.4,.5,1)` (the spring only for a press and a selection). Nine
+  named motions, each with a purpose: **enter** (8 px rise and fade, 30 ms stagger for at most 8 items), **press** (scale .96 and back),
+  **selection slide** (the chosen mark of the rail, tabs and segmented controls moves to its new place), **switch**, **arrival** (a new
+  request rises in once, with an amber tint that fades), **count tick**, **finished settle** (the ring fills and the check draws, once),
+  **state rings** and **toast**. Only `transform` and `opacity` animate, except the finished ring's fill and check (at most 40 px,
+  once); a hover's colour change (≤ 120 ms) is not motion. Two loops only: the working arc and the needs-you ring's breathing. Never in
+  the terminal or a hot path, never in the way of input; all of it off under reduced motion (the durations become 0). Main reaches
+  this vocabulary through the slices S1–S7 of t-10263; until then the older tokens still exist.
 - **Icons:** one outline icon set, one stroke width: Lucide (ISC), vendored into `components/iconSet.ts` by `scripts/vendor-icons.mjs`
   with no runtime package, on its 24-unit grid. The marks of the systems a machine runs (Windows, macOS, Linux) are our own, on a
   16-unit grid (t-3703).

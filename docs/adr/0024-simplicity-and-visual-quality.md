@@ -78,3 +78,61 @@ an icon bar of places, a second area, and a main area ([mockup](../ux/mockups/20
 - The phone keeps its bottom bar: Home, Needs you, Agents, Board, More.
 - Build order, after the tag, one place per slice: the shell, the icon swap and the motion tokens (agent-192), then Usage and Settings
   (agent-199), Machines and the other pages and dialogs (agent-197).
+
+## Amendment B (2026-12-17, t-10263): one visual language, calmer surfaces and purposeful motion
+
+Status: Accepted (the maintainer, 2026-12-17: "onaylıyorum devam et", on the direction canvas with decisions K1–K6). Drafted by
+agent-272. Mockup shots: [mockups/2026-12-makeover](../ux/mockups/2026-12-makeover/README.md).
+
+**Why.** The maintainer finds the whole window rough and inconsistent, and asked for the visual polish and motion other agent
+workspaces have. The audit of 2026-12-17 found the causes in the system, not in single screens:
+
+- **No UI font is shipped.** The tokens name Inter Variable, but no `@font-face` and no font file is in the web bundle, so the window
+  falls back to the system font and looks different on every OS (Noto Sans on Linux, Segoe UI on Windows, SF on macOS).
+- **Boxes in boxes.** Surfaces are plain neutrals with no relation to the accent, so separation is done with solid borders: a group card
+  holds row cards, a board column box holds card boxes, a settings box holds ruled rows.
+- **A coloured state pill on every tile.** On Home all ten tiles carry one, so the agent that needs the person does not stand out.
+- **Motion has no shared vocabulary.** Two token sets (`--motion-*`, `--duration-*`), 43 hard-coded Tailwind `duration-*` classes
+  against 12 uses of a token, and no shared press, enter, selection or arrival motion.
+
+**Decisions.**
+
+1. **The window ships its font (K1).** Inter Variable (SIL OFL 1.1), roman, Latin and Latin Extended subsets, as woff2 in the web
+   bundle; no network fetch. The monospace stack and the terminal's own font settings do not change. The bundle budgets in
+   `docs/design/performance.md` rise by the font's size in the commit that adds it.
+2. **Neutrals lean toward the accent; borders become hairlines (K3).** Dark and Light take a surface ramp tinted toward the accent's
+   hue (dark `#0b0b10`, `#13131b`, `#1a1a24`, raised `#22222e`; light `#f6f6f9`, `#ffffff`, `#f0f0f5`, raised `#ffffff`), and borders
+   become alpha hairlines of that hue. No card sits inside a card: rows and groups inside a surface separate by tone and spacing.
+   High contrast keeps solid borders. The contrast thresholds and their tests do not change.
+3. **One motion vocabulary (K2), replacing Amendment A's motion tokens.** Durations 120, 200 and 320 ms and an enter duration of
+   420 ms; easings standard `cubic-bezier(.2,0,0,1)`, out `cubic-bezier(.16,1,.3,1)` and spring `cubic-bezier(.34,1.4,.5,1)`, the spring
+   only for a press and a selection. Nine named motions: **enter** (an 8 px rise with a fade, staggered 30 ms for at most 8 items),
+   **press** (scale .96 and back on the spring), **selection slide** (the chosen mark of the rail, tabs and segmented controls moves to
+   its new place), **switch** (the thumb on the spring), **arrival** (a new request rises in once with an amber tint that fades),
+   **count tick** (a changed number settles in from above), **finished settle** (the ring fills and the check draws, once),
+   **state rings** (below) and **toast** (rises from its corner). Only `transform` and `opacity` animate; the one exception is the
+   finished ring's fill and the check's stroke, at most 40 px and once. Colour changes on hover (≤ 120 ms) are not motion. Only today's
+   two loops stay: the working arc and the needs-you ring's breathing. Never in the terminal or a hot path, nothing delays input
+   (ADR-0022), and everything is still under reduced motion.
+4. **State lives on the avatar ring (K4).** The `StateRing` of the pane's head card goes on every agent avatar 24 px or larger (tiles,
+   rows, the sidebar's request cards). A filled pill is kept only for **Needs you** and **Failed**; Working, Finished, Idle and Stopped
+   show their ring and their coloured word without a fill. Colour + shape + motion + text stays the rule.
+5. **The right sidebar starts as its rail when it has nothing new (K5).** It keeps its tabs (t-3974). Only the default changes: on a
+   place where it would only say "Nothing else waits" (Home with one request) it starts closed, as its 44 px rail with the counts. A
+   person's choice per place (t-4267) always wins; below 1280 px nothing changes.
+6. **Home groups its agents by state (K6).** Requests stay cards at the top; the tiles follow under three headings in the UI
+   vocabulary: **Working**, **Finished or failed**, **Stopped or idle**. The phone's Home uses the same groups.
+
+**What it keeps.** ADR-0102 whole: one danger red, no stripes, amber only for "needs you" (and the quota sign), and one elevation
+(a raised dark surface may carry a 1 px inner top highlight, part of that surface, not a second elevation). The UI vocabulary, the
+tokens-only rule, the kit, the complexity budget and Amendment A's shell.
+
+**Consequences.**
+
+- `ux/visual-language.md` changes its state language, typography, radius and depth, and motion lines; `ux/main-window.md` and
+  `ux/shell-chrome.md` change with the slices that build Home's groups and the sidebar default.
+- Every visual baseline moves; `themes/tokens.ts` stays equal to `tokens.css`; the theme editor's contrast table follows.
+- Build order, each slice pushed with shots of both themes at 1440, 1024 and phone width: S1 the font, the ramp, the hairlines and the
+  one motion token set; S2 the kit (press, card, row, avatar with its ring, segmented slide, switch, pill dose, the gallery); S3 the
+  shell (rail slide, top bar, status bar, sidebar default); S4 one page skeleton (one page header, one filter field, no uppercase
+  labels); S5 the places, one per push (Home's groups first); S6 the phone; S7 the desktop shells checked in WebView2 and WebKit.
