@@ -69,6 +69,9 @@
   --text-page: var(--text-page);
   --text-display: var(--text-display);
   --spacing: var(--space-1);
+  /* A bare `transition` utility takes the motion tokens (ADR-0024 Amendment B). */
+  --default-transition-duration: var(--duration-1);
+  --default-transition-timing-function: var(--ease-standard);
   /* The regions a theme may colour on their own (theme format 2, docs/ux/themes.md, ADR-0113): utilities like `bg-sidebar` and
      `text-card-ink`. Each falls back to the token the region is drawn in without a theme, so nothing changes until a theme sets one. */
   --color-sidebar: var(--sidebar-surface, var(--surface-1));
@@ -1801,7 +1804,7 @@ body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 
 /* Motion: follow the system (today's), reduced (as the system's reduced-motion setting, tokens.css: every duration token is 0, so the
    shell's entrances and badges stand still too; t-3844), or off. */
-:root:is([data-motion='reduced'], [data-motion='off']) { --motion-fast: 0ms; --motion-base: 0ms; --duration-1: 0ms; --duration-2: 0ms; --duration-3: 0ms; }
+:root:is([data-motion='reduced'], [data-motion='off']) { --motion-fast: 0ms; --motion-base: 0ms; --duration-1: 0ms; --duration-2: 0ms; --duration-3: 0ms; --duration-enter: 0ms; }
 :root[data-motion='reduced'] :is(.state__mark, .state-ring__line, .skeleton) { animation: none !important; }
 :root[data-motion='off'] :is(*, *::before, *::after) { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
