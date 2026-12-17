@@ -49,24 +49,27 @@ foreach ($k in 'release', 'other') {
 }
 $pub = ((Get-Content -Raw -LiteralPath "$T\release.pub").Trim() -split ' ')[0..1] -join ' '
 
-# The installer with the test key in place of the release key, and one repository that does not exist (`latest` then falls back to the
-# API, which the shadow answers; the installer's own first try at github.com gets a 404 or no network, and is passed by).
+# The installer with the test key in place of the release key, and two repositories that do not exist (`latest` then falls back to the
+# API, which the shadow answers; the installer's own first try at github.com gets a 404 or no network, and is passed by). The second,
+# `squat`, answers only once a case writes $T\latest2 and publishes with -Squat: until then it is a repository with no release.
 $underTest = Join-Path $T 'install.ps1'
 $text = [IO.File]::ReadAllText($Installer, $utf8)
 $keyLine = [regex]::Match($text, "(?m)^\s*\`$ReleaseKey = '[^']*'")
 $reposLine = [regex]::Match($text, '(?m)^\s*\$Repos = @\([^)]*\)')
 if (-not $keyLine.Success -or -not $reposLine.Success) { throw "install.ps1 no longer sets `$ReleaseKey and `$Repos where this test expects" }
-$text = $text.Replace($keyLine.Value, "    `$ReleaseKey = 'agora-release $pub'").Replace($reposLine.Value, "    `$Repos = @('agora-test/fake')")
+$text = $text.Replace($keyLine.Value, "    `$ReleaseKey = 'agora-release $pub'").Replace($reposLine.Value, "    `$Repos = @('agora-test/fake', 'agora-test/squat')")
 [IO.File]::WriteAllText($underTest, $text, $utf8)
 
 # The host: a download is the file of that name under host\<tag>\; the API's `latest` answers the tag in $T\latest.
 $hostDir = Join-Path $T 'host'
+$hostDir2 = Join-Path $T 'host2'
 $prelude = Join-Path $T 'prelude.ps1'
 [IO.File]::WriteAllText($prelude, @"
 function Invoke-WebRequest {
     param([string]`$Uri, [string]`$OutFile, [string]`$Method, [switch]`$UseBasicParsing)
     `$parts = `$Uri.Split('/')
-    `$f = Join-Path '$hostDir' (Join-Path `$parts[-2] `$parts[-1])
+    `$root = if (`$Uri -match '/agora-test/squat/') { '$hostDir2' } else { '$hostDir' }
+    `$f = Join-Path `$root (Join-Path `$parts[-2] `$parts[-1])
     if (Test-Path -LiteralPath "`$f.offline") { throw "connection interrupted" }
     if (-not (Test-Path -LiteralPath `$f)) {
         `$missing = [Exception]::new("404 Not Found: `$Uri")
@@ -78,7 +81,8 @@ function Invoke-WebRequest {
 }
 function Invoke-RestMethod {
     param([string]`$Uri, [switch]`$UseBasicParsing)
-    [pscustomobject]@{ tag_name = 'v' + ([IO.File]::ReadAllText('$T\latest').Trim()) }
+    `$latest = if (`$Uri -match '/agora-test/squat/') { '$T\latest2' } else { '$T\latest' }
+    [pscustomobject]@{ tag_name = 'v' + ([IO.File]::ReadAllText(`$latest).Trim()) }
 }
 # The processes the installer sees when it looks for a running desktop app: none, or a running app (AGORA_TEST_APP_RUNNING), never
 # this machine's own.
@@ -151,8 +155,9 @@ function Test-Older([string]$a, [string]$b) { [version]$a -lt [version]$b }
 
 # Publishes under tag v$version a program that says $says, its checksum and signature, and (from 0.3.50, or when $manifestVersion is
 # given) a signed manifest naming $manifestVersion (default $version) with that program's size and SHA-256 ($manifestSha instead).
-function Publish([string]$version, [string]$says, [string]$manifestVersion = '', [string]$manifestSha = '', [string]$key = 'release') {
-    $d = Join-Path $hostDir "v$version"
+function Publish([string]$version, [string]$says, [string]$manifestVersion = '', [string]$manifestSha = '', [string]$key = 'release', [switch]$Squat) {
+    $root = if ($Squat) { $hostDir2 } else { $hostDir }
+    $d = Join-Path $root "v$version"
     Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $d | Out-Null
     $f = Join-Path $d $name
@@ -332,6 +337,21 @@ try {
         [IO.File]::WriteAllText("$T\latest", '0.3.10', $utf8)
         Install-Case $shell 0.3.9 @()
         Expect 'the newest, newer than the copy it replaces (0.3.10 > 0.3.9), installs' ok 'Agora 0.3.10'
+
+        # Two repositories: the second serves a higher release signed by another key (a stranger's repository at the new address). It is
+        # passed by and the first one's release installs; when both serve what the key refuses, nothing is installed.
+        Publish 0.3.70 0.3.70
+        Publish 0.3.99 0.3.99 '' '' 'other' -Squat
+        [IO.File]::WriteAllText("$T\latest", '0.3.70', $utf8)
+        [IO.File]::WriteAllText("$T\latest2", '0.3.99', $utf8)
+        Install-Case $shell '' @()
+        Expect 'a repository that serves a higher release signed by another key is passed by' ok 'Agora 0.3.70'
+        Publish 0.3.70 0.3.70 '' '' 'other'
+        Install-Case $shell '' @()
+        Expect 'when every repository serves a release the key refuses, nothing is installed' refused none
+        Remove-Item -LiteralPath "$T\latest2" -Force
+        Remove-Item -LiteralPath (Join-Path $hostDir2 'v0.3.99') -Recurse -Force
+        [IO.File]::WriteAllText("$T\latest", '0.3.10', $utf8)
 
         # No ssh-keygen that checks signatures: refused unless -Unsigned, and then the program must still say the version asked for.
         Publish 0.3.51 0.3.51
