@@ -2614,7 +2614,12 @@ mod tests {
     #[test]
     fn how_the_holder_confined_a_run_is_kept_and_an_older_reader_still_reads_the_entry() {
         let dir = temp("held-confined");
-        let git = "/data/node/git-config/agent-0123456789abcdef0123456789abcdef";
+        // An absolute path on every system (a Unix path is not one on Windows, which then keeps no such file): the test's folder.
+        let git_path = dir
+            .join("node")
+            .join("git-config")
+            .join("agent-0123456789abcdef0123456789abcdef");
+        let git = git_path.to_str().unwrap();
         let l = Ledger::open(&dir, 1).unwrap();
         assert!(
             !l.set_held_confinement("agent-1", Some((true, None)), 1),
