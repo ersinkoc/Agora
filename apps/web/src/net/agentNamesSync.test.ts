@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { CommandError } from './live';
 import type { Entry, Names } from './agentNames';
 import type { SyncAsk } from '../themes/sync';
-import { CLOCK_SLACK_MS } from '../themes/sync';
 import { FORMAT_KEY, MAX_BYTES, TAG_KEY, type NamesStore, createAgentNamesSync, isOlderForNames, mergeNames, readNames, valueOf } from './agentNamesSync';
 
 function memory(init: Record<string, string> = {}) {
@@ -49,6 +48,46 @@ function device(opts: { kv?: ReturnType<typeof memory>; now?: () => number; held
 }
 
 describe('the value', () => {
+  it('counts Unicode characters when shortening names and bounds ids independently', () => {
+    const id = 'n/' + 'a'.repeat(254);
+    const prefix = '😀'.repeat(39);
+    const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: {
+      [id]: { name: prefix + 'A', at: -1 },
+      [id + 'b']: { name: 'Too long an id', at: 1 },
+      'n/b': { name: prefix + 'AB', at: 'Infinity' },
+    } }));
+    expect(r.ok && plain(r.remote.names)).toEqual({ [id]: [prefix + 'A', 0], 'n/b': [prefix + '…', 0] });
+  });
+
+  it('ignores names in a malformed format without treating it as a future version', () => {
+    for (const format of [0, 0.5, 1.5, '1']) {
+      const r = readNames(JSON.stringify({ [FORMAT_KEY]: format, names: { 'n/a': { name: 'A', at: 1 } } }));
+      expect(r).toEqual({ ok: true, remote: { names: new Map() } });
+    }
+  });
+
+  it('round trips unknown fields in stable order when a name changes', () => {
+    const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: {}, z: { x: 1 }, a: false }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    r.remote.names.set('n/a', { name: 'A', at: 5 });
+    expect(JSON.stringify(valueOf(r.remote.names, r.remote.extra))).toBe(
+      JSON.stringify({ [FORMAT_KEY]: 1, names: { 'n/a': { name: 'A', at: 5 } }, a: false, z: { x: 1 } }),
+    );
+  });
+
+  it('keeps the newest 500 entries including clears on both read and merge, breaking ties by id', () => {
+    const local = names({ 'n/z': ['Z', 2], 'n/old': ['Old', 1], 'n/a': ['A', 2] });
+    const remote = new Map<string, Entry>();
+    for (let i = 0; i < 498; i++) remote.set('n/' + i, { name: 'B', at: i + 3 });
+    remote.set('n/clear', { name: '', at: 501 });
+    const expected = new Map(remote);
+    expected.set('n/a', { name: 'A', at: 2 });
+    const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: Object.fromEntries([...local, ...remote]) }));
+    expect(r.ok && r.remote.names).toEqual(expected);
+    expect(mergeNames(local, { names: remote })).toEqual(expected);
+  });
+
   it('reads names and marks, cleans every name again, and leaves out what is not one', () => {
     const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: { 'n/a': { name: ' Back\nend ', at: 5 }, 'n/b': { name: '', at: 7 }, 'n/c': { name: 3 }, 'n/d': { name: '\u0000', at: 1 } }, later: { x: 1 } }));
     expect(r.ok).toBe(true);
@@ -141,7 +180,7 @@ describe('two devices of one person', () => {
     const d = device({ now: () => 1_000, held: names({ 'n/a': ['Ahead', 10_000_000] }) });
     d.sync.attach(hub.ask);
     await d.sync.settled();
-    expect(hub.json().names['n/a']?.at).toBe(1_000 + CLOCK_SLACK_MS);
+    expect(hub.json().names['n/a']?.at).toBe(301_000);
   });
 });
 
