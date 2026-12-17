@@ -86,9 +86,10 @@ The old frame's Home keeps the five counts below; the phone's Home has none eith
      and opening or closing it restarts the queue's dwell. The row's buttons are the banner's buttons: the same
      function answers, the same signing runs (ADR-0020); nothing is decided on text that was cut.
 3. **Tiles**, grouped by machine, by project, by agent kind or by state (the viewer's choice, made with the shared segmented control,
-   remembered in this browser only; the agent list uses the same choice). A tile is a flat card: the agent's avatar (its colour) beside
-   its name and its state as a pill at the top; what it is doing in an inset mono well (two lines at most); in the foot grey tags for
-   where it is (the project under a machine, the machine under a project, the branch) and changed files, the acting-without-asking bolt
+   remembered in this browser only; the agent list uses the same choice). A tile is a flat card: the agent's avatar (its colour) in its
+   state's ring (ADR-0024 Amendment B, K4) beside its name and its state at the top, as a filled pill for Needs you and Failed and as
+   its coloured word for the others (the ring draws the shape); what it is doing in an inset mono well (two lines at most); in the
+   foot grey tags for where it is (the project under a machine, the machine under a project, the branch) and changed files, the acting-without-asking bolt
    and the limit chip when they apply, the model and its reasoning effort ("opus · high", the provider's name in its tooltip;
    ADR-0123), and how long it has been in this state. Once the agents run on more than one provider or model, a menu beside the
    grouping narrows the tiles to one provider or one model ("Every model" shows them all). **Needs you** is the amber tint with an amber hairline

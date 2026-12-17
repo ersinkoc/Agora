@@ -1136,6 +1136,9 @@
 /* The ring is the avatar's frame: the mark sits in it alone, in the agent's colour. */
 .state-ring > .kit-avatar { background: none; box-shadow: none; color: var(--avatar); }
 .state-ring--l { width: 2.75rem; height: 2.75rem; }
+/* A tile's head keeps the avatar's own footprint (1.75rem), so the name has the room it had before the ring (K4). */
+.tile__head > .state-ring { width: 1.75rem; height: 1.75rem; }
+.tile__head > .state-ring > .kit-avatar { width: 1.375rem; height: 1.375rem; }
 @media (prefers-reduced-motion: no-preference) {
   .state-ring[data-ring='working'] .state-ring__line { animation: state-ring-turn 1.6s linear infinite; }
   .state-ring[data-ring='needs-you'] .state-ring__line { animation: breathe 1.6s ease-in-out infinite; }

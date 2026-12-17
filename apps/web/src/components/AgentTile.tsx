@@ -6,7 +6,7 @@ import { lastLine, span, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { ProjectChip } from './ProjectMark';
 import { ago } from '../net/time';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, StatusPill, Tag } from './kit';
+import { AgentAvatar, StateRing, StatusPill, Tag } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
 import { ConfinedChip } from './Confined';
@@ -58,15 +58,15 @@ function activity(a: AgentTileModel, ctx: TileContext): string {
 // The kind the avatar's letter comes from: what the node reported, else the first part of the generated name ("claude · amber").
 export const kindOf = (a: { kind?: string; name: string }): string => a.kind || a.name.split(' · ')[0] || '?';
 
-// Who it is and how it is: the avatar (its colour lives here, never on an edge of the tile), the name, and the state as a pill. Failed is
-// the red pill with a cross in a ring (ADR-0102).
+// Who it is and how it is: the avatar (its colour lives here, never on an edge of the tile) in its state's ring (ADR-0024 Amendment B, K4),
+// the name, and the state as a pill. Failed is the red pill with a cross in a ring (ADR-0102).
 function Head({ agent, failed, number }: { agent: AgentTileModel; failed: boolean; number?: AgentNumberLabel }) {
   return (
     <span className="tile__head">
-      <AgentAvatar accent={agent.accent} kind={kindOf(agent)} />
+      <StateRing state={shownState(agent).state} failed={failed}><AgentAvatar accent={agent.accent} kind={kindOf(agent)} /></StateRing>
       <span className="tile__name">{visible(agent.name)}{/* A space, so the number moves to the next line whole instead of breaking the name. */}{number && ' '}<AgentNumber label={number} /></span>
       <FinishedMark agentId={agent.id} />
-      <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} />
+      <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} ringed />
     </span>
   );
 }
