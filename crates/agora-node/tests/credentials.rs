@@ -296,6 +296,7 @@ fn a_resumed_agent_gets_its_secret_again() {
         session: None,
         carry_on: false,
         private_config: None,
+        fork_of: None,
     })
     .unwrap();
     sup.resume(&id, Instant::now()).unwrap();
@@ -317,6 +318,7 @@ fn a_resumed_agent_gets_its_secret_again() {
         session: None,
         carry_on: false,
         private_config: None,
+        fork_of: None,
     })
     .unwrap();
     sup.resume(&id, Instant::now()).unwrap();

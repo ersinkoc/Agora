@@ -171,6 +171,11 @@ const MAX_FILES: usize = 5000;
 /// ADR-0179: only a complete negative lookup proves absence. Never read conversation text or use
 /// the picker's head/file limits. On a timeout, unreadable directory or link, let the native tool try.
 pub(crate) fn definitely_missing(glob: &str, session: &str) -> bool {
+    definitely_missing_within(glob, session, MAX_TIME)
+}
+
+/// [`definitely_missing`] that gives up (not proved) after `budget`, for a look under a lock (ADR-0118 Amendment D).
+pub(crate) fn definitely_missing_within(glob: &str, session: &str, budget: Duration) -> bool {
     let Some(root) = glob.strip_suffix("/*/*.jsonl") else {
         return false;
     };
@@ -185,7 +190,7 @@ pub(crate) fn definitely_missing(glob: &str, session: &str) -> bool {
     missing_in(
         Path::new(root),
         session,
-        Instant::now() + MAX_TIME,
+        Instant::now() + budget,
         MAX_ENTRIES,
     )
 }

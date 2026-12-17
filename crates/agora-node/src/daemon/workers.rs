@@ -1542,6 +1542,8 @@ pub(super) fn take_up_held(
                     .join(".sessions")
                     .join(format!("resume-{id}"))
             }),
+            // ADR-0118 Amendment D: a run taken up keeps what its session was forked from, for a later restart.
+            fork_of: entry.fork_of().map(str::to_string),
         };
         let held_pid = h.info.info.pid;
         // A failed take-up consumes the terminal: the agent is ended by name below, like the others.
@@ -1660,6 +1662,8 @@ pub(super) fn take_up_held(
             session: (!entry.session_id.is_empty()).then(|| entry.session_id.clone()),
             carry_on: false,
             private_config: None,
+            // ADR-0118 Amendment D: a run taken up keeps what its session was forked from, for a later restart.
+            fork_of: entry.fork_of().map(str::to_string),
         };
         let kept = ledger.kept_session(&id);
         let (options, config, commands) = kept_session_parts(&kept);

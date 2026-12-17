@@ -604,6 +604,7 @@ impl Supervisor {
                 native_since: None,
                 fresh_next: false,
                 picked: false,
+                fork: None,
                 launch: choice,
                 folder: None,
             },
@@ -930,7 +931,7 @@ impl Supervisor {
             if argv.is_empty() {
                 return Err(SupervisorError::UnknownKind(req.kind.clone()));
             }
-            let planned = picked.as_ref().map_or(&argv, |(resume, _)| resume);
+            let planned = picked.as_ref().map_or(&argv, |((resume, _), _)| resume);
             self.refuse_reachable_before_writing(
                 &project.to_string(),
                 &req.kind,
@@ -968,7 +969,7 @@ impl Supervisor {
             // ADR-0154: a picked conversation runs its resume command (never `[session] id_args`, which a resume refuses) and is the
             // agent's session from the start, so the node's own Resume continues it later.
             let launched = match &picked {
-                Some((resume, session)) => self
+                Some(((resume, _), session)) => self
                     .launch_in(
                         &id,
                         &project.to_string(),
@@ -1008,6 +1009,14 @@ impl Supervisor {
                 IntegrationLevel::L1Manifest,
             );
             agent.session = session;
+            // ADR-0118 Amendment D: a picked conversation the node forked runs under the id it chose.
+            let fork = match picked.as_ref().map(|((_, next), _)| next.clone()) {
+                Some(NextSession::Forked { session, from }) => {
+                    agent.session = Some(session.clone());
+                    Some((session, from))
+                }
+                _ => None,
+            };
             self.agents.insert(
                 id.clone(),
                 Entry {
@@ -1045,6 +1054,7 @@ impl Supervisor {
                     native_since: None,
                     fresh_next: false,
                     picked: picked.is_some(),
+                    fork,
                     launch: choice,
                     folder: folder.map(|f| f.path().to_path_buf()),
                 },

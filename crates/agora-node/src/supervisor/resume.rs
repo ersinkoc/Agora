@@ -35,7 +35,7 @@ enum ResumeWhat {
         folder: Option<agora_platform::HeldFolder>,
         extras: Box<Extras>,
         native: bool,
-        fresh: Option<String>,
+        next: NextSession,
         carried: bool,
     },
     Adapter {
@@ -257,7 +257,7 @@ impl Supervisor {
             .map(|p| held_again(checked, p))
             .transpose()?;
         let carry = entry.carry_on;
-        let (argv, native, fresh, carried) =
+        let (argv, native, next, carried) =
             self.argv_for_resume(&kind, session.as_deref(), carry, false);
         // A stopped agent left the mesh and its endpoint closed; resuming joins again with a fresh one.
         let config = self.agents.get(id).and_then(|e| e.private_config.clone());
@@ -295,7 +295,7 @@ impl Supervisor {
             folder,
             extras: Box::new(extras),
             native,
-            fresh,
+            next,
             carried,
         })
     }
@@ -372,12 +372,12 @@ impl Supervisor {
                 ResumeWhat::Terminal {
                     extras,
                     native,
-                    fresh,
+                    next,
                     carried,
                     ..
                 },
                 SpawnedWhat::Terminal(t),
-            ) => self.put_terminal_back(&id, *t, *extras, native, fresh, carried, now),
+            ) => self.put_terminal_back(&id, *t, *extras, native, next, carried, now),
             // A step spawns what it planned: a terminal for a terminal agent, an adapter for an adapter agent.
             (_, other) => {
                 if let Some(hook) = &self.abort_hook {
@@ -447,7 +447,7 @@ impl Supervisor {
         terminal: TerminalHandle,
         extras: Extras,
         native: bool,
-        fresh: Option<String>,
+        next: NextSession,
         carried: bool,
         now: Instant,
     ) -> Vec<SupervisorEvent> {
@@ -479,9 +479,8 @@ impl Supervisor {
         entry.unspoken = None;
         entry.fresh_next = false;
         entry.native_since = native.then_some(now);
-        if !native {
-            entry.agent.session = fresh;
-        }
+        // A new session when its own could not be continued (ADR-0060), or the one the node forked its own into (ADR-0118 Amendment D).
+        next.apply(entry);
         let mut events = vec![SupervisorEvent::Resumed {
             agent: id.clone(),
             native,

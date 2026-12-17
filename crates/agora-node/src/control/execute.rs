@@ -1920,6 +1920,9 @@ pub(crate) fn resume_agent_as(
                 .ok_or_else(folder_changed)
         })
         .transpose()?;
+    // ADR-0118 Amendment D: the session the resume continues: the held one, or the one it was forked from when the program never wrote
+    // a conversation under the held one (it was never spoken to).
+    let mut resume_from = None;
     // ADR-0179: before accepting a resume that used to fall back to a blank session, rule out absence
     // in the original account. Keep the bounded directory scan outside the supervisor lock.
     if !new_session && ctx.sup().check_before_resume(&entry.kind) {
@@ -1931,10 +1934,20 @@ pub(crate) fn resume_agent_as(
             .sup()
             .sessions_source(&entry.kind, &choice)
             .map_err(sup_err)?;
-        if source.is_some_and(|src| {
-            crate::session_list::definitely_missing(&src.glob, &entry.session_id)
-        }) {
-            return Err(Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id));
+        if let Some(src) = source
+            .filter(|src| crate::session_list::definitely_missing(&src.glob, &entry.session_id))
+        {
+            match entry
+                .fork_of()
+                .filter(|from| !crate::session_list::definitely_missing(&src.glob, from))
+            {
+                Some(from) => resume_from = Some(from.to_string()),
+                None => {
+                    return Err(
+                        Error::new(ErrorCode::AgentSessionMissing).with("agent_id", agent_id)
+                    )
+                }
+            }
         }
     }
     // ADR-0089 decision 5, ADR-0104 C1: a resume continues the conversation its file holds, and a fresh start begins a new file,
@@ -1963,13 +1976,22 @@ pub(crate) fn resume_agent_as(
         folder: folder.clone(),
         directory: entry.directory,
         branch: entry.branch.clone(),
-        session: (!new_session).then(|| entry.session_id.clone()),
+        session: (!new_session).then(|| {
+            resume_from
+                .clone()
+                .unwrap_or_else(|| entry.session_id.clone())
+        }),
         carry_on: carry_on && !new_session,
         private_config: (entry.directory && !entry.managed_worktree).then(|| {
             ctx.worktree_root
                 .join(".sessions")
                 .join(format!("resume-{agent_id}"))
         }),
+        // ADR-0118 Amendment D: the pair holds only while the held session is resumed (`session`, above); a resume of the id it was
+        // forked from (`resume_from`) forks that one anew, with no pair to keep.
+        fork_of: (!new_session && resume_from.is_none())
+            .then(|| entry.fork_of().map(str::to_string))
+            .flatten(),
     };
     let (events, views, has_terminal, carried) = {
         let mut sup = ctx.sup();
@@ -2014,6 +2036,9 @@ pub(crate) fn resume_agent_as(
             if let Some(p) = &parent {
                 sup.set_parent(&id, p);
             }
+        } else if let Some(from) = &resume_from {
+            // ADR-0118 Amendment D: resumed in place, from the session its held one was forked from.
+            sup.resume_from_fork(&id, from);
         }
         if let Some((_, text)) = prompt {
             sup.restore_prompt(&id, text);

@@ -1359,6 +1359,10 @@ impl Node {
                             }
                             // ADR-0154: whether it runs a picked conversation, so a later resume never replaces that with a new one.
                             ledger_tick.set_picked(v.id.as_str(), v.picked, now_ms());
+                            // ADR-0118 Amendment D: the id the node forked its session into, and from which, for a later resume.
+                            if let Some((session, from)) = &v.fork {
+                                ledger_tick.set_fork(v.id.as_str(), session, from, now_ms());
+                            }
                             // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
                             if run_known {
                                 ledger_tick.set_confinement_in(

@@ -160,6 +160,7 @@ impl Env {
                 session: Some(SID.into()),
                 carry_on: false,
                 private_config: None,
+                fork_of: None,
             })
             .unwrap();
         let _ = std::fs::remove_file(self.log());

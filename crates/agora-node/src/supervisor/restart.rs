@@ -14,7 +14,7 @@ use super::*;
 pub(super) struct RestartedTerminal {
     pub(super) extras: Box<Extras>,
     pub(super) native: bool,
-    pub(super) fresh: Option<String>,
+    pub(super) next: NextSession,
     pub(super) kept_launch: bool,
     pub(super) kept_shared: bool,
     pub(super) from_nothing: bool,

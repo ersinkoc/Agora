@@ -398,6 +398,7 @@ mod announce_tests {
             confinement_next: "off",
             held_confined: None,
             picked: false,
+            fork: None,
             mesh_tools: true,
         }
     }
@@ -2104,6 +2105,7 @@ mod process_record_tests {
             confinement_next: "off",
             held_confined: None,
             picked: false,
+            fork: None,
             mesh_tools: true,
         };
         let exited = |code| SupervisorEvent::Exited {

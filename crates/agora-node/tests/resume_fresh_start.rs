@@ -180,6 +180,7 @@ id_filename = true
             session: Some(SID.into()),
             carry_on: false,
             private_config: None,
+            fork_of: None,
         })
         .unwrap();
         // The start above ran `exit 1` and the stop ended it; only the resume logs. Clear the log all the same.

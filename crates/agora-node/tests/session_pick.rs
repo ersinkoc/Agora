@@ -330,6 +330,7 @@ fn a_restored_listable_conversation_that_fails_at_once_is_never_started_fresh() 
                 session: Some(SID.into()),
                 carry_on: false,
                 private_config: None,
+                fork_of: None,
             })
             .unwrap();
             sup.resume(&id, Instant::now()).unwrap();

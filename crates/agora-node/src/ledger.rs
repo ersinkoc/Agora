@@ -188,6 +188,11 @@ pub struct Entry {
     pub picked: bool,
     /// A valid hook for this run reported a different conversation. Do not retain its unverified id.
     pub session_mismatch: bool,
+    /// ADR-0118 Amendment D: the run continues under the id the node chose for it (`fork_session`), forked from `fork_of`, the id it
+    /// was resumed from. Read through [`Self::fork_of`], which holds only while `fork_session` is still the held id. Both empty when
+    /// there is none, and in an entry from before.
+    pub fork_session: String,
+    pub fork_of: String,
     /// ADR-0182. The digest of a locally retained signed prompt revision, never its instructions.
     pub prompt_revision: String,
     /// Saved conversation associations survive a fresh restart with the same agent id.
@@ -519,6 +524,19 @@ pub const CONFINED_BY_STEP: &str = "step";
 /// before this word reads it as no record (it reads only `step`), so a run it takes up is unconfined to it: the strict side.
 pub const CONFINED_BY_SEATBELT: &str = "seatbelt";
 
+/// ADR-0118 Amendment D: the fork pair as written, both ids safe on a command line, or neither.
+fn fork_pair(v: &Value) -> (String, String) {
+    let (session, of) = (field(v, "fork_session"), field(v, "fork_of"));
+    if crate::session_files::argv_safe(&session)
+        && crate::session_files::argv_safe(&of)
+        && session != of
+    {
+        (session, of)
+    } else {
+        (String::new(), String::new())
+    }
+}
+
 /// A Git file path as a node writes them: absolute, in a folder named `git-config`, named `agent-` and more. Where exactly is checked
 /// when the file is taken over ([`crate::gitconfig::LaunchFile::take_over`]); anything else is not kept.
 fn git_config_named(path: &str) -> bool {
@@ -672,6 +690,11 @@ impl Entry {
             }
             if !self.prompt_revision.is_empty() {
                 o.insert("prompt_revision".into(), json!(self.prompt_revision));
+            }
+            // ADR-0118 Amendment D: only for a run the node forked, so every other entry stays as long as before.
+            if !self.fork_of.is_empty() {
+                o.insert("fork_session".into(), json!(self.fork_session));
+                o.insert("fork_of".into(), json!(self.fork_of));
             }
             if let Some(reason) = self.resume_permission_reason {
                 o.insert("resume_permission_reason".into(), json!(reason));
@@ -933,6 +956,9 @@ impl Entry {
                 .unwrap_or_default(),
             picked: flag(v, "picked"),
             session_mismatch: flag(v, "session_mismatch"),
+            // ADR-0118 Amendment D: both ids go on a command line at a resume, so both must be safe there, or neither is kept.
+            fork_session: fork_pair(v).0,
+            fork_of: fork_pair(v).1,
             prompt_revision: field(v, "prompt_revision"),
             prior_prompts: v
                 .get("prior_prompts")
@@ -953,6 +979,15 @@ impl Entry {
             run: v.get("run").and_then(Value::as_str).and_then(hex_run),
         };
         (!e.agent_id.is_empty() && !e.kind.is_empty()).then_some(e)
+    }
+
+    /// ADR-0118 Amendment D: the id the held session was forked from, while the held session is still the one the node forked
+    /// (a session switch since, ADR-0118 Amendment B, leaves the pair behind it).
+    pub fn fork_of(&self) -> Option<&str> {
+        (!self.fork_of.is_empty()
+            && self.fork_session == self.session_id
+            && self.fork_of != self.fork_session)
+            .then_some(self.fork_of.as_str())
     }
 
     /// When it stops being offered or kept.
@@ -1442,6 +1477,33 @@ impl Ledger {
             return true;
         }
         e.picked = picked;
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// ADR-0118 Amendment D: the current run continues under `session`, which the node forked from `from`. Written when it changed.
+    /// `false` when the ledger does not hold the agent yet (try again later), as [`Self::set_process`]; ids that may not go on a
+    /// command line are never kept.
+    pub fn set_fork(&self, agent_id: &str, session: &str, from: &str, now_ms: u64) -> bool {
+        // A session is never its own fork (the pair would send a resume back to the same id).
+        if !crate::session_files::argv_safe(session)
+            || !crate::session_files::argv_safe(from)
+            || session == from
+        {
+            return true;
+        }
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if e.fork_session == session && e.fork_of == from {
+            return true;
+        }
+        e.fork_session = session.to_string();
+        e.fork_of = from.to_string();
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -2794,6 +2856,52 @@ mod tests {
                 .unwrap()
                 .picked
         );
+    }
+
+    /// ADR-0118 Amendment D: the id a run was forked from is kept with the id it was forked into, through a restart of the node, and
+    /// holds only while that id is still the agent's session; an entry from before has none, and an id that could be read as an option
+    /// is never kept.
+    #[test]
+    fn a_forked_session_keeps_the_id_it_was_forked_from_while_it_is_held() {
+        let dir = temp("fork");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let report = |id: &str, session: &str| {
+            Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.into(),
+                session_id: session.into(),
+            })
+        };
+        assert!(!l.set_fork("agent-1", "b", "a", 1), "not in the ledger yet");
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&started("agent-2", "/wt/b", ""), 1);
+        l.observe(&report("agent-1", "b"), 2);
+        l.observe(&report("agent-2", "d"), 2);
+        assert!(l.set_fork("agent-1", "b", "a", 3));
+        assert!(l.set_fork("agent-2", "d", "-c", 3), "refused, not retried");
+        assert!(l.set_fork("agent-2", "d", "d", 3), "never its own fork");
+        assert_eq!(l.get("agent-1").unwrap().fork_of(), Some("a"));
+        assert_eq!(l.get("agent-2").unwrap().fork_of(), None);
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert_eq!(l.get("agent-1").unwrap().fork_of(), Some("a"));
+        // A session switch since (ADR-0118 Amendment B) leaves the pair behind it.
+        l.observe(&report("agent-1", "e"), 21);
+        assert_eq!(l.get("agent-1").unwrap().fork_of(), None);
+        l.observe(&report("agent-1", "b"), 22);
+        assert_eq!(l.get("agent-1").unwrap().fork_of(), Some("a"));
+        drop(l);
+        // Written only for a forked run; a pair with an id that is not safe on a command line is dropped whole.
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("\"fork_of\"").count(), 1, "{text}");
+        std::fs::write(
+            &file,
+            text.replace("\"fork_of\":\"a\"", "\"fork_of\":\"--a\""),
+        )
+        .unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!((e.fork_of(), e.fork_session.as_str()), (None, ""));
     }
 
     /// ADR-0155: only a first start names the first run; restarts, resumes and a restart of the node keep it, a process taken up without

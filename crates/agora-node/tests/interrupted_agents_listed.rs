@@ -427,6 +427,7 @@ fn an_interrupted_agent_the_supervisor_holds_again_is_listed_in_agents_only() {
             session: None,
             carry_on: false,
             private_config: None,
+            fork_of: None,
         })
         .unwrap();
     // The ledger has not caught up: it still offers the agent.

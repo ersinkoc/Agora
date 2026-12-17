@@ -597,6 +597,8 @@ impl Supervisor {
     /// per-agent pacer decides when a screen is actually inspected. Returns the events since the last call.
     pub fn tick(&mut self, now: Instant) -> Vec<SupervisorEvent> {
         let mut events = Vec::new();
+        // ADR-0118 Amendment D: this tick's restarts look for forked sessions' conversations for this long, all together.
+        self.fork_look_until = Instant::now() + FORK_LOOK;
         let ids: Vec<AgentId> = self.agents.keys().cloned().collect();
         for id in ids {
             self.tick_agent(&id, now, &mut events);
@@ -762,6 +764,8 @@ impl Supervisor {
             entry.fresh_next = quick
                 && !status.success()
                 && !entry.picked
+                // ADR-0118 Amendment D: a forked session that failed at once has a conversation it was forked from; never an empty one.
+                && entry.fork_of().is_none()
                 && self
                     .kinds
                     .get(&entry.agent.kind)
@@ -935,8 +939,15 @@ impl Supervisor {
         }
         // ADR-0122 Amendment C: a kind that takes one MCP file names the one file while it is there, else the worktree file.
         self.relaunch_one_file(id, &kind, &worktree, &mut extras, kept_shared);
-        let (argv, native, fresh, _) =
-            self.argv_for_resume(&kind, session.as_deref(), false, fresh_next);
+        // ADR-0118 Amendment D: a forked session never spoken to is resumed from the one it was forked from (a start from nothing,
+        // `fresh_next`, is never one of those: see the exit above).
+        let source = if fresh_next {
+            session
+        } else {
+            self.restart_source(id)
+        };
+        let (argv, native, next, _) =
+            self.argv_for_resume(&kind, source.as_deref(), false, fresh_next);
         self.notify_run(id, "", None);
         // F1020: a selected folder is held again, so a restart never follows a link swapped in for it since the agent started.
         let planned = folder
@@ -965,7 +976,7 @@ impl Supervisor {
         let after = RestartedTerminal {
             extras: Box::new(extras),
             native,
-            fresh,
+            next,
             kept_launch,
             kept_shared,
             from_nothing,
@@ -1001,7 +1012,7 @@ impl Supervisor {
         let RestartedTerminal {
             extras,
             native,
-            fresh,
+            next,
             kept_launch,
             kept_shared,
             from_nothing,
@@ -1038,10 +1049,9 @@ impl Supervisor {
                     entry.extras = extras;
                     self.kept_shared.remove(id);
                 }
-                // A new session when its own could not be continued (ADR-0060): that one is its session now.
-                if !native {
-                    entry.agent.session = fresh;
-                }
+                // A new session when its own could not be continued (ADR-0060), or the one the node forked its own into (ADR-0118
+                // Amendment D): that one is its session now.
+                next.apply(entry);
                 events.push(SupervisorEvent::Started { agent: id.clone() });
                 events.extend(session_report(&entry.agent));
                 self.publish_run(id);
@@ -1072,16 +1082,19 @@ impl Supervisor {
     ///
     /// ADR-0060: only an id [`argv_safe`](crate::session_files::argv_safe) allows goes on the command line (whatever reported it, an id
     /// that could be read as an option never does). Without one, a kind with `[session] id_args` gets a new id the node chooses, as at a
-    /// first launch, so it can be resumed later; that new id is the third value (the agent's session from then on).
+    /// first launch, so it can be resumed later; that new id is the agent's session from then on ([`NextSession::Replaced`]).
+    ///
+    /// ADR-0118 Amendment D: a native resume of a kind with `[resume] fork_args` continues under a new id the node chooses, forked from
+    /// `session` ([`NextSession::Forked`]); never a start from nothing (`fresh_argv`), whose id never existed.
     pub(super) fn argv_for_resume(
         &self,
         kind: &str,
         session: Option<&str>,
         carry_on: bool,
         fresh_start: bool,
-    ) -> (Vec<String>, bool, Option<String>, bool) {
+    ) -> (Vec<String>, bool, NextSession, bool) {
         let Some(k) = self.kinds.get(kind) else {
-            return (Vec::new(), false, None, false);
+            return (Vec::new(), false, NextSession::Replaced(None), false);
         };
         let safe = session.filter(|s| crate::session_files::argv_safe(s));
         if let (Some(r), Some(sid)) = (&k.manifest.resume, safe) {
@@ -1092,8 +1105,28 @@ impl Supervisor {
                     .iter()
                     .map(|a| a.replace("{session_id}", sid))
                     .collect();
-                return (argv, true, None, false);
+                return (argv, true, NextSession::Kept, false);
             }
+            // ADR-0118 Amendment D: the new id, and the arguments that say it (`[resume] fork_args`, checked by the manifest: one
+            // placeholder, nothing else to fill in). Without a new id the resume goes on as before, under whatever id the program says.
+            let fork = (!r.fork_args.is_empty())
+                .then(new_session_id)
+                .and_then(Result::ok)
+                .map(|new| {
+                    let args: Vec<String> = r
+                        .fork_args
+                        .iter()
+                        .map(|a| a.replace(agora_adapters::manifest::NEW_SESSION_ID, &new))
+                        .collect();
+                    (new, args)
+                });
+            let next = |fork: Option<(String, Vec<String>)>| match fork {
+                Some((new, _)) => NextSession::Forked {
+                    session: new,
+                    from: sid.to_string(),
+                },
+                None => NextSession::Kept,
+            };
             // ADR-0060 Amendment A: the node's own resume of a working agent uses the resume command that carries the kind's "carry on"
             // sentence (from its manifest, which checked it: one plain line, no placeholder, not an option) as one argument.
             if let (true, false, Some(text)) = (
@@ -1101,19 +1134,28 @@ impl Supervisor {
                 r.continue_argv.is_empty(),
                 r.continue_text.as_deref(),
             ) {
-                let argv = r
-                    .continue_argv
-                    .iter()
-                    .map(|a| a.replace("{session_id}", sid).replace("{continue}", text))
-                    .collect();
-                return (argv, true, None, true);
+                let mut argv: Vec<String> = Vec::with_capacity(r.continue_argv.len() + 3);
+                let mut forked = fork.as_ref().map(|(_, args)| args);
+                for a in &r.continue_argv {
+                    // The fork's options go before the message, so the message stays where the manifest put it.
+                    if a.contains("{continue}") {
+                        argv.extend(forked.take().into_iter().flatten().cloned());
+                    }
+                    argv.push(a.replace("{session_id}", sid).replace("{continue}", text));
+                }
+                // A command with no message argument (the manifest requires one) still says the id the node records.
+                argv.extend(forked.into_iter().flatten().cloned());
+                return (argv, true, next(fork), true);
             }
-            let argv = r
+            let mut argv: Vec<String> = r
                 .argv
                 .iter()
                 .map(|a| a.replace("{session_id}", sid))
                 .collect();
-            return (argv, true, None, false);
+            if let Some((_, args)) = &fork {
+                argv.extend(args.iter().cloned());
+            }
+            return (argv, true, next(fork), false);
         }
         let mut argv = k.manifest.process.launch.clone();
         let id_args = k
@@ -1123,14 +1165,56 @@ impl Supervisor {
             .map(|s| s.id_args.clone())
             .unwrap_or_default();
         if id_args.is_empty() {
-            return (argv, false, None, false);
+            return (argv, false, NextSession::Replaced(None), false);
         }
         match new_session_id() {
             Ok(new) => {
                 argv.extend(id_args.iter().map(|a| a.replace("{session_id}", &new)));
-                (argv, false, Some(new), false)
+                (argv, false, NextSession::Replaced(Some(new)), false)
             }
-            Err(_) => (argv, false, None, false),
+            Err(_) => (argv, false, NextSession::Replaced(None), false),
+        }
+    }
+
+    /// ADR-0118 Amendment D: the next resume of `id` continues `from`, the session its held one was forked from (the program wrote no
+    /// conversation under the held one: see `resume_agent_as`). Nothing changes when `from` is not that.
+    pub(crate) fn resume_from_fork(&mut self, id: &AgentId, from: &str) {
+        if let Some(entry) = self.agents.get_mut(id) {
+            if entry.fork_of() == Some(from) {
+                entry.agent.session = Some(from.to_string());
+            }
+        }
+    }
+
+    /// ADR-0118 Amendment D: the id a restart of `id` resumes. Its own session, unless that is one the node forked whose program has
+    /// written no conversation under it yet (it was never spoken to), proved by the kind's session files in the run's account: then
+    /// the id it was forked from, which holds the conversation. The look is bounded ([`FORK_LOOK`] per tick, for all its restarts): it
+    /// runs under the supervisor's lock, only for such a restart; when it cannot prove the absence, the agent's own session is resumed,
+    /// as before.
+    pub(super) fn restart_source(&self, id: &AgentId) -> Option<String> {
+        let entry = self.agents.get(id)?;
+        let held = entry.agent.session.clone();
+        let (Some(from), Some(session)) = (entry.fork_of(), held.as_deref()) else {
+            return held;
+        };
+        // The time left of this tick's look (a storm of restarts shares it); none left proves nothing.
+        let budget = self
+            .fork_look_until
+            .saturating_duration_since(Instant::now());
+        if budget.is_zero() || !self.check_before_resume(&entry.agent.kind) {
+            return held;
+        }
+        let source = self
+            .sessions_source(&entry.agent.kind, &self.account_choice(Some(id)))
+            .ok()
+            .flatten();
+        match source {
+            Some(src)
+                if crate::session_list::definitely_missing_within(&src.glob, session, budget) =>
+            {
+                Some(from.to_string())
+            }
+            _ => held,
         }
     }
 
@@ -1346,6 +1430,12 @@ impl Supervisor {
             r.kind,
             IntegrationLevel::L1Manifest,
         );
+        // ADR-0118 Amendment D: the pair holds while its session is still the agent's.
+        let fork = r
+            .session
+            .clone()
+            .zip(r.fork_of)
+            .filter(|(session, from)| session != from);
         agent.session = r.session;
         self.agents.insert(
             r.id,
@@ -1383,6 +1473,8 @@ impl Supervisor {
                 fresh_next: false,
                 // ADR-0154: a picked conversation stays one, so its resume never falls back to a new conversation.
                 picked: r.picked,
+                // ADR-0118 Amendment D: the pair holds while its session is still the agent's.
+                fork,
                 // A cold resume revalidates the ledger's options before spawning.
                 launch: LaunchChoice::default(),
             },

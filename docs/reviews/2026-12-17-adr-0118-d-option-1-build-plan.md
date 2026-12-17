@@ -96,3 +96,26 @@ any code. The problem is in the [first capture](2026-12-17-claude-resume-forks-t
   The proposal is to accept it and say so in the note.
 - **Is `fork_of` enough with one level?** A chain A → B (no turn) → B' (no turn) keeps `fork_of = A` throughout, because the
   fallback never replaces `fork_of` with an id that has no transcript. That is the intent.
+
+## Changes while building step 2
+
+- **The new id is recorded after the launch, not before.** No resume path writes the session ledger before its program starts, a first
+  launch included. The node holds the pair `(new id, the id it was resumed from)` on the agent from its start; the node's tick writes it
+  to the session ledger as `fork_session` and `fork_of` (as it writes `picked`), and `AgentSessionReported` records the new id. The pair
+  holds only while `fork_session` is still the held id, so a session switch since (ADR-0118 Amendment B) needs no clearing. No new event,
+  no schema change, ledger `VERSION` stays 1.
+- **Design point 3, "clears `fork_of`".** When the held id's conversation exists, the resume forks from it and `fork_of` becomes the held
+  id. It is not cleared. So a chain A → B → C reads back one step at a time.
+- **Where the absence is proved.** A cold resume (`agent.resume`, mail) already looks outside the supervisor's lock (ADR-0179). It now
+  falls back to `fork_of` when the held id is proved missing and `fork_of` is not, and refuses (`agent.session_missing`) only when both
+  are missing. A crash restart runs under the lock, so the restarts of one tick share a 50 ms bound for their looks. Past that
+  nothing is proved and the held id is resumed. The bound counts from the start of the tick, where the restarts are planned (a deferred
+  restart's spawn comes later, but its look is part of its planning), so the fallback in a crash restart is best effort; the cold resume,
+  which looks outside the lock, covers the rest. The check runs only for an agent whose session the node forked. A pair that names
+  the same id twice is never kept (agent-249's read).
+- **`continue_argv`.** The fork arguments go just before the message argument, so the message stays the last argument as the manifest
+  put it.
+- **When the manifest line ships (the leader, 2026-12-17).** The engine-41 code ships in 0.3.83: the parser, and the node's fork with
+  an empty `fork_args` behaving as before. The `fork_args` line in `manifests/agents/claude-code.toml`, with its `min_engine = 41`, is a
+  separate commit after 0.3.83 is installed on every machine, in 0.3.84. Registry manifests reach nodes before the nodes update, and
+  an engine-40 node would otherwise drop the claude-code manifest.

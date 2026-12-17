@@ -321,6 +321,7 @@ fn an_agent_restored_after_a_node_restart_keeps_its_own_session() {
         session: Some(OLD.into()),
         carry_on: false,
         private_config: None,
+        fork_of: None,
     })
     .unwrap();
     sup.resume(&id, Instant::now()).unwrap();

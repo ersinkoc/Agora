@@ -269,6 +269,8 @@ pub struct Restore {
     pub account: Option<String>,
     /// ADR-0154: it was started on a conversation the person picked: a resume that fails at once is never replaced by a new one.
     pub picked: bool,
+    /// ADR-0118 Amendment D: `session` is one the node forked, from this id (the session ledger's [`crate::ledger::Entry::fork_of`]).
+    pub fork_of: Option<String>,
 }
 
 /// Something that happened to an agent. Plain data, ready to become protocol events.
@@ -951,6 +953,8 @@ pub struct AgentView {
     pub held_confined: Option<(bool, Option<PathBuf>)>,
     /// ADR-0154: it runs a conversation the person picked (kept in the session ledger for a later resume).
     pub picked: bool,
+    /// ADR-0118 Amendment D: its session is one the node forked, `(session, from)` (kept in the session ledger for a later resume).
+    pub fork: Option<(String, String)>,
     /// t-6321: its kind is given the mesh tools (a terminal kind with `[mcp]`; an adapter agent always is).
     pub mesh_tools: bool,
 }
@@ -1602,6 +1606,36 @@ const FOREGROUND_EVERY: Duration = Duration::from_secs(2);
 /// the process's name on Unix; on Windows the snapshot is shared by every terminal of the tick.
 const FOREGROUND_IDLE_EVERY: Duration = Duration::from_secs(10);
 
+/// ADR-0118 Amendment D: the longest the restarts of one tick look, all together, for forked sessions' conversations under the
+/// supervisor's lock (one directory read per project folder of the kind's sessions; far less on a usual machine). Past it nothing is
+/// proved, and a restart resumes the agent's own session.
+const FORK_LOOK: Duration = Duration::from_millis(50);
+
+/// What a run's session is once its process started (ADR-0060, ADR-0118 Amendment D).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NextSession {
+    /// The session it resumed (or started from nothing under its own id) stays its session.
+    Kept,
+    /// Not a native resume: this one is its session now (a new id the node chose, or none).
+    Replaced(Option<String>),
+    /// A native resume the node forked: it continues under `session`, which holds the conversation of `from` from its first turn.
+    Forked { session: String, from: String },
+}
+
+impl NextSession {
+    /// Applied once the process started.
+    fn apply(self, entry: &mut Entry) {
+        match self {
+            NextSession::Kept => {}
+            NextSession::Replaced(session) => entry.agent.session = session,
+            NextSession::Forked { session, from } => {
+                entry.fork = Some((session.clone(), from));
+                entry.agent.session = Some(session);
+            }
+        }
+    }
+}
+
 struct Entry {
     agent: Agent,
     /// The agent's current state is one it reported itself (see [`Origin`]).
@@ -1641,6 +1675,9 @@ struct Entry {
     /// ADR-0154: this run continues an earlier conversation the start picked, which exists, so a resume that fails at once never
     /// starts it from nothing (`[resume] fresh_argv`); its restarts resume it, or fail.
     picked: bool,
+    /// ADR-0118 Amendment D: the node resumed this agent under an id it chose, `(that id, the id it was resumed from)`. It holds only
+    /// while that id is still the agent's session ([`Entry::fork_of`]).
+    fork: Option<(String, String)>,
     /// ADR-0059: the options it was started with (their arguments are in `extras.options`).
     launch: LaunchChoice,
     /// A selected folder (ADR-0052): its path as its start held it. A restart or resume holds it again and starts in it, or not at all
@@ -1659,6 +1696,18 @@ struct Entry {
     notice_typing: bool,
     /// ADR-0147 (verification 3): a person's prompts queued on its input line and not yet entered: no notice begins meanwhile.
     prompts_typing: u32,
+}
+
+impl Entry {
+    /// ADR-0118 Amendment D: the id its session was forked from, while that session is still the one the node forked.
+    fn fork_of(&self) -> Option<&str> {
+        self.fork
+            .as_ref()
+            .filter(|(session, from)| {
+                self.agent.session.as_deref() == Some(session.as_str()) && from != session
+            })
+            .map(|(_, from)| from.as_str())
+    }
 }
 
 /// ADR-0145: how an `AgentPrompt` for an agent is delivered now ([`Supervisor::startup_gate`]).
@@ -1769,6 +1818,9 @@ pub struct Supervisor {
     cancelled_starts: BTreeSet<AgentId>,
     /// t-6088 B3b: the node's loop starts the restarts the tick plans ([`Supervisor::set_defer_restarts`]); these are the last tick's.
     defer_restarts: bool,
+    /// ADR-0118 Amendment D: until when this tick's restarts may still look for forked sessions' conversations ([`FORK_LOOK`] in all,
+    /// set at the start of each tick), so a storm of restarts never holds the lock longer than that.
+    fork_look_until: Instant,
     restarts_due: Vec<restart::RestartStep>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
     shut_down: bool,
@@ -1845,6 +1897,7 @@ impl Supervisor {
             spawning: Arc::default(),
             cancelled_starts: BTreeSet::new(),
             defer_restarts: false,
+            fork_look_until: Instant::now(),
             restarts_due: Vec::new(),
             shut_down: false,
             self_report_off: false,

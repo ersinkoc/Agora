@@ -1641,17 +1641,19 @@ impl Supervisor {
 
     /// ADR-0154: the command that continues `session` for `kind`: its `[resume] argv` with the id, only for an id that may go on a
     /// command line.
-    pub(super) fn picked_session_argv(&self, kind: &str, session: &str) -> Option<Vec<String>> {
+    /// ADR-0154: the command that continues the earlier conversation `session` a start picked, and what the run's session is then:
+    /// with `[resume] fork_args` a new id the node chooses, forked from it (ADR-0118 Amendment D), as any resume of the kind.
+    pub(super) fn picked_session_argv(
+        &self,
+        kind: &str,
+        session: &str,
+    ) -> Option<(Vec<String>, NextSession)> {
         if !self.keeps_sessions(kind) || !crate::session_files::argv_safe(session) {
             return None;
         }
-        let r = self.kinds.get(kind)?.manifest.resume.as_ref()?;
-        Some(
-            r.argv
-                .iter()
-                .map(|a| a.replace("{session_id}", session))
-                .collect(),
-        )
+        self.kinds.get(kind)?.manifest.resume.as_ref()?;
+        let (argv, native, next, _) = self.argv_for_resume(kind, Some(session), false, false);
+        native.then_some((argv, next))
     }
 
     pub(crate) fn accepts_prompt(&self, kind: &str) -> bool {
