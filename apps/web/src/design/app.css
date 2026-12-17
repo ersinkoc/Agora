@@ -547,7 +547,7 @@
      agent's name and its state stay whole: 3 a row at 1440 px with the right sidebar folded, 2 beside it open and at 1280, 1 when
      narrow. A short card: who and its state, one line of what it does, its machine and project. */
   .fleet-home-head { @apply flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5; }
-  .fleet-home-head__title { @apply m-0 font-semibold text-ink; font-size: var(--text-title); }
+  .fleet-home-head__title { @apply m-0 font-semibold text-ink; font-size: var(--text-page); letter-spacing: -0.01em; }
   .fleet-grid--home { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
   /* Home's state groups (K6): a quiet sentence-case heading with its count, no box around the group. */
   .fleet-home-group { @apply grid gap-2; }

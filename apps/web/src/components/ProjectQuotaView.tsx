@@ -28,7 +28,7 @@ function RouteRow({ r, now }: { r: RouteState; now: number }) {
 /** The three lists; side by side when `wide` (a wide dialog), stacked otherwise. */
 export function ProjectQuotaPanel({ view, wide }: { view: ProjectQuotaView; wide?: boolean }) {
   const routesId = useId(), allowedId = useId(), agentsId = useId();
-  const head = 'm-0 text-caption font-semibold uppercase tracking-wide text-muted';
+  const head = 'm-0 text-caption font-semibold text-muted';
   return <div className={`grid gap-4${wide ? ' md:grid-cols-3' : ''}`} data-project-quota-view="">
     <section aria-labelledby={routesId} className="grid content-start gap-2">
       <h3 id={routesId} className={head}>{t('quota-view-routes')}</h3>

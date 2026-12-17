@@ -279,7 +279,7 @@
   .shell-badge--needs { animation: shell-pop var(--duration-2) var(--ease-emphasis), shell-pulse var(--duration-3) var(--ease-standard) var(--duration-2) 1; }
   .shell-place { transition: background-color var(--duration-1) var(--ease-standard), color var(--duration-1) var(--ease-standard); }
 }
-.shell-main__title { margin: 0 0 var(--space-3); font-size: var(--text-20); font-weight: 600; color: var(--text); }
+.shell-main__title { margin: 0 0 var(--space-3); font-size: var(--text-20); font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
 .shell-main[data-place='board'] .shell-main__title { min-width: 0; overflow-wrap: anywhere; }
 .shell-main[data-place='board'] [data-board-task-count] { flex: none; }
 /* t-4422: a place's main-area head, its title and one fact line (Changes, Machines). */
@@ -303,7 +303,7 @@
 .shell[data-link='offline'] main[data-place='home'] .tile { opacity: 0.55; filter: grayscale(0.6); }
 
 /* t-5993: 3-pane mailbox inside Team chat (folders in Second, message list + reading pane in Main, never a modal). */
-.shell-group-label { padding: var(--space-3) var(--space-3) var(--space-1); font-size: var(--text-11); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.shell-group-label { padding: var(--space-3) var(--space-3) var(--space-1); font-size: var(--text-caption); font-weight: 600; color: var(--text-muted); } /* sentence case, as every section title (ADR-0024 Amendment B, S4) */
 .chat-mailbox { flex: 1; height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(360px, 40%) minmax(0, 1fr); outline: none; }
 .chat-mailbox__list-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); background: var(--surface-0); }
 .chat-mailbox__head { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
