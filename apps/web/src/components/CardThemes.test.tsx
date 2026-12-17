@@ -113,6 +113,42 @@ describe('agent card designs', () => {
     expect(views.get('unknown')?.titles).toBe(false);
   });
 
+  it('applies state, agent, shared project and machine designs in order, even with identical labels', () => {
+    const targets = { 'machine/m': 'git', 'project/github.com/org/repo#123': 'board', 'agent/m/agent-1': 'classic',
+      'project/bad': 'user-gone', 'other/key': 'git', constructor: 'git' };
+    const prefs = readCards(JSON.stringify({ custom: [], selected: 'minimal', byState: { working: 'session' }, targets }));
+    expect(Object.keys(prefs.targets!)).toHaveLength(3);
+    const { viewOf, layouts } = cardViews(prefs);
+    const a = { ...agent, projectId: 'github.com/Org/Repo#123' };
+    expect(viewOf({ ...a, state: 'working' }).titles).toBe(true);
+    expect(viewOf(a).layout).toBeUndefined();
+    expect(viewOf({ ...a, id: 'm/agent-2' }).layout).toBe(presets.board);
+    expect(viewOf({ ...a, id: 'n/agent-1', machineId: 'n' }).layout).toBe(presets.board);
+    expect(viewOf({ ...agent, id: 'm/agent-2' }).layout).toBe(presets.git);
+    expect(viewOf({ ...agent, id: 'n/agent-2', machineId: 'n' }).layout).toBe(presets.minimal);
+    expect(viewOf({ ...agent, id: 'x', machineId: undefined }).layout).toBe(presets.minimal);
+    expect(layouts).toContain(presets.board);
+  });
+
+  it('merges independent assignments, warns on a stale change and removes dangling links', async () => {
+    const key = 'fleet.cardThemes.v1';
+    const before = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    const empty = readCards(null);
+    const read = () => readCards(localStorage.getItem(key));
+    try {
+      const custom = [{ id: 'user-test', name: 'Test', layout: presets.session! }];
+      await saveCards(empty, { ...empty, custom, targets: { 'machine/m': 'user-test' } }, new Set());
+      await saveCards(empty, { ...empty, targets: { 'project/p': 'board' } }, new Set());
+      expect(read().targets).toEqual({ 'machine/m': 'user-test', 'project/p': 'board' });
+      expect(await saveCards(empty, { ...empty, targets: { 'machine/m': 'git' } }, new Set())).toBe('cards-target-conflict');
+      await saveCards(read(), { ...read(), custom: [] }, new Set(['user-test']));
+      expect(read().targets).toEqual({ 'project/p': 'board' });
+    } finally {
+      if (before === null) localStorage.removeItem(key); else localStorage.setItem(key, before);
+    }
+  });
+
   it('merges separate state edits, blocks conflicting assignments and clears removed designs', async () => {
     const key = 'fleet.cardThemes.v1';
     const before = localStorage.getItem(key);

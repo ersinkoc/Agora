@@ -169,10 +169,17 @@ write leaves the editor open. The gallery holds up to 100 custom designs and ski
 On a phone only the gallery scrolls sideways. The title and actions stay in view.
 
 **By state** previews a separate design for Working, Needs you, Idle, Finished and Unknown. Try suggested designs
-or choose any preset, custom design or Classic for each state. Default follows the design selected in the gallery.
+or choose any preset, custom design or Classic for each state. Default follows the first matching assignment below.
 Choose Done, then apply in the editor. Clearing assignments or removing a linked design restores the default for
 the affected states. Changes to different states merge across tabs. Conflicting assignments show a warning.
 State assignments stay in this browser and are excluded from exported files.
+
+**Agent & group** lets you select a live agent and choose designs for that agent, its project and its machine.
+The first match wins in this order — state, agent, project, machine, gallery selection. Classic is an explicit choice.
+The preview shows the winning design. A project assignment follows the same project across machines. A machine
+assignment follows the enrolled machine, even if another machine has the same display name. A missing project or
+machine identity hides that selector. The editor saves assignments by ID in this browser and omits them from
+design files. Clear all removes even assignments for agents that are no longer in the list.
 
 Line spacing can be compact, normal or relaxed. Choose a field to emphasize, such as the number, role or branch.
 The emphasis follows that field when moved and clears when the field is removed.

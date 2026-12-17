@@ -102,6 +102,37 @@ try {
   await a.locator('[data-agent-row][data-state=working][data-frame=ticket]').first().waitFor();
   console.log('ok  state layouts after reload, cancel, reset', rows.length, 'rows');
   await open(a);
+  await a.locator('[data-card-targets]').click();
+  const subject = a.locator('[data-card-subject]');
+  await subject.selectOption('a1');
+  for (const [kind, design] of [['machine', 'minimal'], ['project', 'board'], ['agent', 'watch']]) {
+    await a.locator(`[data-card-target=${kind}]`).selectOption(design);
+  }
+  assert.equal(await a.locator('.card-target-preview [data-frame=stripe]').count(), 1);
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    for (const scheme of ['light', 'dark']) {
+      await a.emulateMedia({ colorScheme: scheme });
+      await a.locator('.card-targets').screenshot({ path: join(shots, `cards-targets-${scheme}.png`) });
+    }
+  }
+  await subject.selectOption('a8');
+  assert.equal(await a.locator('[data-card-target=project]').inputValue(), 'board');
+  assert.equal(await a.locator('[data-card-target=machine]').inputValue(), '');
+  assert.equal(await a.locator('.card-target-preview [data-frame=panel]').count(), 1);
+  await a.locator('[data-target-confirm]').click();
+  await apply(a);
+  await a.reload();
+  await a.locator('[data-agent-row=a1][data-frame=stripe]').first().waitFor({ timeout: 10000 });
+  await a.locator('[data-agent-row=a8][data-frame=panel]').first().waitFor({ timeout: 10000 });
+  await open(a);
+  await a.locator('[data-card-targets]').click();
+  await a.locator('[data-target-clear]').click();
+  await a.locator('[data-target-confirm]').click();
+  await apply(a);
+  assert.equal(await a.evaluate(() => JSON.parse(localStorage.getItem('fleet.cardThemes.v1')).targets), undefined);
+  console.log('ok  agent overrides, projects across machines, save, reload, clear');
+  await open(a);
   await a.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
   await a.locator('.card-editor [data-variant=primary]').click();
   await a.locator('.card-editor [role=alert]').waitFor();
@@ -145,6 +176,10 @@ try {
       last.scrollIntoView({ block: 'end', behavior: 'instant' });
       return last.getBoundingClientRect().bottom <= el.querySelector('[data-card-confirm]').getBoundingClientRect().top;
     }));
+    await phone.keyboard.press('Escape');
+    await phone.locator('[data-card-targets]').click();
+    assert.ok(await phone.locator('.card-targets').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+      el.querySelector('[data-target-confirm]').getBoundingClientRect().bottom <= innerHeight));
     await phone.keyboard.press('Escape');
     if (engine === 'chromium') {
       await phone.emulateMedia({ forcedColors: 'active' });

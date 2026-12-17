@@ -213,3 +213,18 @@
   .kit-dialog.card-states { padding: var(--space-3); }
   .card-state-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
 }
+.card-editor-head {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  row-gap: var(--space-2);
+}
+.card-editor-head > div:last-child { grid-column: 1 / -1; }
+.kit-dialog.card-targets { grid-template-rows: auto auto minmax(0, 1fr) auto; width: min(32rem, calc(100vw - 1rem)); }
+.card-targets label, .card-targets .card-target-preview { min-width: 0; }
+.card-target-preview {
+  padding: var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+  grid-template-columns: minmax(0, 1fr);
+}

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import type { UiState } from '../model';
+import { foldProjectId } from '../terminal/typingGrant';
+import type { AgentTileModel, UiState } from '../model';
 import { replaceHidden } from '../net/hidden';
 
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
@@ -57,7 +58,22 @@ export const presets: Record<string, Layout> = {
 
 export const cardStates = ['needs-you', 'working', 'idle', 'finished', 'unknown'] as const satisfies readonly UiState[];
 export type StateDesigns = Partial<Record<UiState, string>>;
-export interface Preferences { byState?: StateDesigns; selected: string; custom: { id: string; name: string; layout: Layout }[] }
+export type TargetDesigns = Record<string, string>;
+export const targetKinds = ['agent', 'project', 'machine'] as const;
+type TargetKind = typeof targetKinds[number];
+export function targetKey(a: AgentTileModel, kind: TargetKind) {
+  const id = kind === 'agent' ? a.id : kind === 'project' ? a.projectId && foldProjectId(a.projectId) : a.machineId ?? a.workspaceRef?.node;
+  return id && id.length <= 1024 ? kind + '/' + id : undefined;
+}
+
+export function targetMatch(targets: TargetDesigns, a: AgentTileModel) {
+  for (const kind of targetKinds) {
+    const key = targetKey(a, kind);
+    if (key && targets[key]) return targets[key];
+  }
+}
+
+export interface Preferences { targets?: TargetDesigns; byState?: StateDesigns; selected: string; custom: { id: string; name: string; layout: Layout }[] }
 const key = 'fleet.cardThemes.v1';
 function valid(layout: Layout) {
   return layout && fills.includes(layout.fill) && rails.includes(layout.rail) && frames.includes(layout.frame) && logos.includes(layout.logo) &&
@@ -126,6 +142,11 @@ export function readCards(raw: string | null): Preferences {
       const id = data.byState?.[state];
       if (known(id)) (prefs.byState ??= {})[state] = id;
     }
+    if (data.targets && typeof data.targets === 'object') {
+      for (const [key, id] of Object.entries(data.targets)) {
+        if (/^(agent|project|machine)\/.{1,1024}$/u.test(key) && known(id)) (prefs.targets ??= {})[key] = id;
+      }
+    }
     return prefs;
   } catch { /* Missing or malformed document. */ }
   return { selected: 'classic', custom };
@@ -184,6 +205,17 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
       if (!known(id)) return 'cards-state-conflict';
       (next.byState ??= {})[state] = id;
     }
+    const keys = new Set([base, changes, latest].flatMap(p => Object.keys(p.targets ?? {})));
+    for (const key of keys) {
+      const before = base.targets?.[key];
+      const now = latest.targets?.[key];
+      const wanted = changes.targets?.[key];
+      const id = before === wanted ? now : wanted;
+      if (before !== wanted && now !== before && now !== wanted) return 'cards-target-conflict';
+      if (!id || removed.has(id)) continue;
+      if (!known(id)) return 'cards-target-conflict';
+      (next.targets ??= {})[key] = id;
+    }
     localStorage.setItem(key, JSON.stringify(next));
     current = next;
     listeners.forEach(fn => fn());
@@ -204,8 +236,19 @@ export function cardViews(prefs: Preferences) {
     const layout = layoutOf(prefs, state);
     return [state, { layout, titles: layout?.lines.some(line => line.includes('title')) }] as const;
   }));
-  const layouts = Array.from(views.values(), view => view.layout);
-  return { views, layouts };
+  const assigned = new Map([...new Set(Object.values(prefs.targets ?? {}))].map(id => {
+    const layout = layoutOf({ selected: id, custom: prefs.custom });
+    return [id, { layout, titles: layout?.lines.some(line => line.includes('title')) }] as const;
+  }));
+  function viewOf(a: AgentTileModel) {
+    if (prefs.targets && !prefs.byState?.[a.state]) {
+      const id = targetMatch(prefs.targets, a);
+      if (id) return assigned.get(id)!;
+    }
+    return views.get(a.state)!;
+  }
+  const layouts = [...views.values(), ...assigned.values()].map(view => view.layout);
+  return { views, layouts, viewOf };
 }
 
 // A field can occur only once. Move it into an empty slot, or exchange it with the current field.

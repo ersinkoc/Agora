@@ -148,7 +148,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const roles = useAgentRoles();
   const cards = useCards();
-  const { views, layouts } = useMemo(() => cardViews(cards), [cards]);
+  const { viewOf, layouts } = useMemo(() => cardViews(cards), [cards]);
   const work = useCardWork(...layouts);
   const sessionFor = useCardSessions();
   const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
@@ -279,7 +279,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list') => {
     const doing = doingOf?.(a);
     const machine = machineOf.get(machineKey(a));
-    const { layout, titles } = views.get(a.state)!;
+    const { layout, titles } = viewOf(a);
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">

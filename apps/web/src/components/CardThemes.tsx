@@ -6,7 +6,7 @@ import { plain } from './boardColumns';
 import { CardFace, cardValue, useCardWork, type Facts } from './CardFace';
 import {
   cardFileBytes, cardLimit, cardStates, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
-  presets, saveCards, spacing, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns,
+  presets, saveCards, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
 } from './cardLayouts';
 import { Icon } from './Icon';
 import { Button, StatusMark } from './kit';
@@ -57,6 +57,7 @@ type Draft = { name: string; layout: Layout };
 function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { width: number; close: () => void }) {
   const prefs = useCards();
   const [base] = useState(prefs);
+  const [targets, setTargets] = useState<TargetDesigns>(base.targets ?? {});
   const [rules, setRules] = useState<StateDesigns>(base.byState ?? {});
   const [removed, setRemoved] = useState(new Set<string>());
   const [error, setError] = useState<string>();
@@ -94,6 +95,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   }
   function remove() {
     reset();
+    setTargets(Object.fromEntries(Object.entries(targets).filter(([, value]) => value !== id)));
     setRules(Object.fromEntries(Object.entries(rules).filter(([, value]) => value !== id)));
     if (fromFile) setImports(imports.filter(c => c.id !== id));
     else setRemoved(new Set(removed).add(id));
@@ -107,7 +109,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   async function apply(copy: boolean) {
     if (saving) return;
     const byState = { ...rules };
-    const next: Preferences = { selected: id, custom: [], byState };
+    const next: Preferences = { selected: id, custom: [], byState, targets: { ...targets } };
     const pending = new Map(edits);
     for (const design of imports) if (!pending.has(design.id)) pending.set(design.id, design);
     if (copy && draft) pending.set(id, { name, layout: draft });
@@ -120,7 +122,10 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       const entry = { id: selected, name: copy && key === id ? t('cards-copy-name', { name: label.slice(0, 48) }) : label, layout: change.layout };
       if (key === id) next.selected = selected;
       // Edited presets become named designs. A copy leaves the original assignments intact.
-      if (!existing) for (const state of cardStates) if (byState[state] === key) byState[state] = selected;
+      if (!existing) {
+        for (const state of cardStates) if (byState[state] === key) byState[state] = selected;
+        for (const target of Object.keys(targets)) if (targets[target] === key) next.targets![target] = selected;
+      }
       next.custom.push(entry);
     }
     setSaving(true);
@@ -136,12 +141,16 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   return <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
     <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}>
-      <div className="flex items-center justify-between">
+      <div className="card-editor-head">
         <Dialog.Title className="kit-dialog__title me-auto">{t('cards-heading')}</Dialog.Title>
-        <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} />
         <CardFiles key={id} saved={base.custom} remaining={cardLimit - custom.length} onImport={addDesigns}
           selected={draft && { layout: draft, name: name.trim() || user?.name || t(`cards-preset-${id}`) }} />
         <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
+        <div className="flex flex-wrap gap-2">
+          <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} />
+          <TargetCards agents={agents} current={agentId} rules={rules} targets={targets} change={setTargets}
+            fallback={id} choices={choices} edits={edits} factsOf={a => ({ ...factsOf(a), work: work?.get(a.id) })} />
+        </div>
       </div>
       <div className="card-studio">
         <div className="card-gallery">
@@ -228,6 +237,73 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       </div>
     </Dialog.Content>
   </Dialog.Portal>;
+}
+
+function TargetCards({ agents, current, factsOf, rules, targets, change, fallback, choices, edits }: {
+  agents: Facts['agent'][]; current: string; factsOf: PreviewSource['factsOf'];
+  rules: StateDesigns; targets: TargetDesigns; change: (next: TargetDesigns) => void;
+  fallback: string; choices: Preferences['custom']; edits: Map<string, Draft>;
+}) {
+  const [draft, setDraft] = useState<TargetDesigns>();
+  const [selected, setSelected] = useState(current);
+  const count = Object.keys(targets).length;
+  const agent = draft && (agents.find(a => a.id === selected) ?? agents[0]);
+  const stateDesign = agent && rules[agent.state];
+  const active = agent && draft && (stateDesign ?? targetMatch(draft, agent) ?? fallback);
+  const choice = active && choices.find(c => c.id === active);
+  const layout = choice && (edits.get(choice.id)?.layout ?? choice.layout);
+  const label = (c: Preferences['custom'][number]) => visible(edits.get(c.id)?.name.trim() || c.name);
+  return <Dialog.Root open={!!draft} onOpenChange={open => { setSelected(current); setDraft(open ? targets : undefined); }}>
+    <Dialog.Trigger asChild><Button size="sm" data-card-targets="">{t('cards-targets')}{count > 0 && <span>{count}</span>}</Button></Dialog.Trigger>
+    {draft && <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-surface-0/70" />
+      <Dialog.Content className="kit-dialog card-states card-targets">
+        <div className="flex items-center justify-between">
+          <Dialog.Title className="kit-dialog__title">{t('cards-targets')}</Dialog.Title>
+          <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
+        </div>
+        <Dialog.Description className="m-0 text-muted">{t('cards-target-hint')}</Dialog.Description>
+        <div className="grid min-w-0 grid-cols-1 content-start gap-3 overflow-auto pe-1">
+          {agent ? <>
+            <label>{t('cards-preview-source')}
+              <select data-card-subject="" value={agent.id} onChange={event => setSelected(event.target.value)}>
+                {agents.map(a => <option key={a.id} value={a.id}>{visible(a.name)} · {visible(a.machine)} · {visible(a.id.split('/').at(-1) ?? '')}</option>)}
+              </select>
+            </label>
+            <div className="card-target-preview grid gap-2" aria-live="polite">
+              <strong className="flex min-w-0 items-center gap-2"><StatusMark state={agent.state} />
+                <span className="truncate">{stateDesign ? t('cards-state-wins') : t('cards-active-design')} · {choice ? label(choice) : t('cards-classic')}</span>
+              </strong>
+              {layout && <Preview layout={layout} facts={factsOf(agent)} live />}
+            </div>
+            {targetKinds.map(kind => {
+              const key = targetKey(agent, kind);
+              if (!key) return null;
+              const title = kind === 'agent' ? agent.name : kind === 'project' ? agent.project ?? agent.workspace : agent.machine;
+              return <label className="card-state-row" data-assigned={!!draft[key]} key={kind}>
+                <span className="grid gap-1"><strong>{t(`cards-${kind}`)}</strong><span className="truncate text-muted">{visible(title)}</span></span>
+                <select data-card-target={kind} value={draft[key] ?? ''} onChange={event => {
+                  const next = { ...draft };
+                  if (event.target.value) next[key] = event.target.value;
+                  else delete next[key];
+                  setDraft(next);
+                }}>
+                  <option value="">{t('cards-inherit')}</option>
+                  <option value="classic">{t('cards-classic')}</option>
+                  {choices.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}
+                </select>
+              </label>;
+            })}
+          </> : <p>{t('cards-target-empty')}</p>}
+          <Button size="sm" variant="ghost" data-target-clear="" disabled={!Object.keys(draft).length} onClick={() => setDraft({})}>{t('cards-target-clear')}</Button>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Dialog.Close asChild><Button>{t('team-cancel')}</Button></Dialog.Close>
+          <Button data-target-confirm="" variant="primary" onClick={() => { change(draft); setDraft(undefined); }}>{t('cards-confirm-states')}</Button>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>}
+  </Dialog.Root>;
 }
 
 function StateCards({ rules, change, fallback, choices, edits }: {
