@@ -331,3 +331,40 @@ If it is refuted, those starts fail in the step and the node starts the agent it
   - the namespace job, under the AppArmor profile.
 - **Docs:** `docs/specs/holder-link.md`, the threat model's T47, ADR-0093 and ADR-0101 as above, and the window's dialogs.
 - **Build:** in steps of an hour or less, each reviewed (the plan's steps 1 to 8).
+
+### Build notes (Amendment A, t-6584)
+
+Recorded with step 8 (2026-12-17, gmktec-ubuntu/agent-42). Each step had a design note in `docs/reviews/` and a review before it was
+pushed.
+
+- **What is built (Linux):**
+  - step 1, link version 7 and its frames (cd207afb4);
+  - step 2, the holder runs the step from the node's image (732dcc228);
+  - step 3, `linuxstep::start` split into the spawn and the conversation (0c6f232ef);
+  - step 4, the node starts a confined terminal through its holder (bbb6d5293);
+  - step 5, the take-up: the ledger record, a fresh check, the Git file (573702a32, f66db9d26);
+  - step 6, confined adapters through the holder in pipes mode (522fe1f5f);
+  - t-9709, a held adapter started just before its node went is taken up rather than ended (1254675f9, with CI fixes 71ae478e6 and
+    9aab2252a).
+- **What differs from the text above:**
+  - **A switch.** A confined start goes through the holder only under the node's policy line `sandbox.hold = on`. It is off by
+    default, and it is read when the node starts, as every policy line is. `agora doctor` says which way it is (`confined-held`,
+    `confined-not-held`).
+  - **The default turns on in a commit of its own,** after the plan's real-run proofs 1, 2 and 4. That commit is the maintainer's
+    decision, and it carries the changelog fragment.
+  - **Adapters too.** Confined adapters (ADR-0093 pipe agents) start through the holder with `StartStep` in pipes mode (step 6).
+    Their folder goes by path, as the node's own adapter start sends it.
+  - **A test hook.** `Node::hold_supervision` (`#[doc(hidden)]`, in-process tests only, one atomic read under the existing lock) holds
+    the supervision tick, so t-9709's race can be tested.
+- **What is proved, and where:**
+  - The unit and integration tests named in each step's note, each seen failing with its piece removed.
+  - **"Not proved yet" (the AppArmor attachment).** Measured on gmktec for a node's own start (f65a35be9). With step 8, CI's namespace
+    job runs `node_start_step`'s held tests under the root-owned profiled program (`AGORA_STEP_NODE_PROGRAM`). Under
+    `AGORA_STEP_EXPECT_NAMESPACES`, a held agent must show a user namespace of its own, so the next CI run proves or refutes it for a
+    start through the holder.
+- **What is left:**
+  - step 7, macOS `StartConfined` (t-9888);
+  - Windows, not decided;
+  - the real-run proofs;
+  - the window's capability `node.holder.confined.v1`. The node's offer, the hub's agreement and its published list (whose documented
+    limit of 32 is full) go as one commit, after the maintainer's word on the limit.

@@ -126,11 +126,7 @@ fn a_node_whose_program_was_replaced_still_starts_confined_agents() {
             .expect("start node"),
         dir.clone(),
     );
-    let end = Instant::now() + Duration::from_secs(60);
-    while !home.join("node.sock").exists() {
-        assert!(Instant::now() < end, "node did not create its socket");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    node_answers(&home);
     let log = repo.join("probe.log");
     let start = |n: usize| {
         let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
@@ -234,11 +230,7 @@ fn a_node_starts_its_confined_adapters_through_the_step() {
             .expect("start node"),
         dir.clone(),
     );
-    let end = Instant::now() + Duration::from_secs(60);
-    while !home.join("node.sock").exists() {
-        assert!(Instant::now() < end, "node did not create its socket");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    node_answers(&home);
     let start = |n: usize| {
         let (code, said) = cli(&home, &["agent", "start", "fake", "--project", "demo"]);
         assert_eq!(code, 0, "start {n}: {said}");
@@ -278,13 +270,35 @@ struct Service {
     kept: bool,
 }
 
+/// Waits until the node answers its CLI. Its socket exists before the control token the CLI presents is written (the token is
+/// written after the bind, behind the node's lock), so the socket file alone is not enough: a start right after it was refused once.
+fn node_answers(home: &Path) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while cli(home, &["agent", "list"]).0 != 0 {
+        assert!(Instant::now() < end, "the node did not answer");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The program the service runs: CI's namespace job names a root-owned copy an AppArmor profile lets make user namespaces
+/// (`AGORA_STEP_NODE_PROGRAM`, the same build), so a held start's step, run from that node's image, gets the profile as the node's own
+/// start does (ADR-0160 Amendment A, "Not proved yet"); elsewhere the test's own build.
+fn node_program() -> PathBuf {
+    std::env::var_os("AGORA_STEP_NODE_PROGRAM").map_or_else(|| PathBuf::from(AGORA), PathBuf::from)
+}
+
+/// CI's namespace job: confined agents must get user and mount namespaces of their own there.
+fn namespaces_expected() -> bool {
+    std::env::var_os("AGORA_STEP_EXPECT_NAMESPACES").is_some()
+}
+
 impl Service {
     fn start(home: &Path, dir: &Path) -> Service {
         Self::start_with(home, dir, &[])
     }
 
     fn start_with(home: &Path, dir: &Path, env: &[(&str, &str)]) -> Service {
-        let supervisor = Command::new(AGORA)
+        let supervisor = Command::new(node_program())
             .args(["supervise", "node", "--home"])
             .arg(home)
             .arg("--log")
@@ -294,11 +308,7 @@ impl Service {
             .stderr(Stdio::null())
             .spawn()
             .expect("start the service");
-        let end = Instant::now() + Duration::from_secs(60);
-        while cli(home, &["agent", "list"]).0 != 0 {
-            assert!(Instant::now() < end, "the node did not come up");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        node_answers(home);
         Service {
             supervisor,
             home: home.to_path_buf(),
@@ -427,8 +437,8 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
     }
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
-    // The agent says whether it runs confined, who its parent is, its own pid, whether a write outside its folder went through, and
-    // its Git file; then it stays (`exec sleep`, the same process).
+    // The agent says whether it runs confined, who its parent is, its own pid, whether a write outside its folder went through, its
+    // Git file and its user namespace; then it stays (`exec sleep`, the same process).
     // With the mesh, `sh -c` is given `--mcp-config FILE` after its script: `$0` and `$1`.
     let stay = if mesh {
         "while :; do if [ -f ask ]; then rm -f ask; /usr/bin/python3 -I mesh_probe.py \"$1\" >> mesh.log 2>&1; fi; sleep 0.2; done"
@@ -436,7 +446,7 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
         "exec sleep 600"
     };
     let script = format!(
-        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL\" >> probe.log; {stay}",
+        "echo \"$(grep NoNewPrivs /proc/$$/status)|$PPID|$$|$( (echo x > {}) 2>/dev/null && echo wrote || echo refused)|$GIT_CONFIG_GLOBAL|$(readlink /proc/$$/ns/user)\" >> probe.log; {stay}",
         outside.join("x").display()
     );
     let launch = serde_json::to_string(&["/bin/sh", "-c", script.as_str()]).unwrap();
@@ -485,12 +495,21 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
     let (dir, home, repo, _) = held_probe_home("held");
     let policy = home.join("data/policy");
     let log = repo.join("probe.log");
+    let ours = std::fs::read_link("/proc/self/ns/user").unwrap();
     let probe = |n: usize| -> (String, u32, u32, String) {
         let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
         assert_eq!(code, 0, "start {n}: {said}");
         let line = lines(&log, n).pop().unwrap();
         let parts: Vec<&str> = line.split('|').collect();
-        assert_eq!(parts.len(), 5, "{line}");
+        assert_eq!(parts.len(), 6, "{line}");
+        // CI's namespace job: the step the holder ran from the node's image got the profile's namespaces, as the node's own does.
+        if namespaces_expected() {
+            assert_ne!(
+                Path::new(parts[5]),
+                ours,
+                "start {n}: no user namespace of its own: {line}"
+            );
+        }
         (
             parts[0].split_whitespace().collect::<Vec<_>>().join(" "),
             parts[1].parse().unwrap(),

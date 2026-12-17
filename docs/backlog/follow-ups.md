@@ -55,11 +55,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
   start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
   after resumes keeps the bounds.
-- **A confined agent ends at a node's restart or update on Linux and macOS** (t-6439 F2662, 2026-12-12). The holder keeps only
-  unconfined agents: a confined one is always the node's own ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md)),
-  so it ends with the node's process. The proof is in [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md): a real
-  `agora node run` under the holder, stopped as a restart stops it. The window now says which agents stop (agent-216). Making them
-  survive needs the holder to carry a confinement, as ADR-0079 decision 6 planned.
+- **A confined agent ends at a node's restart or update on Linux and macOS by default** (t-6439 F2662, 2026-12-12). The proof is in
+  [the review](../reviews/2026-12-12-evidence-audit-restart-from-window.md), and the window says which agents stop (agent-216).
+  - **Linux:** built behind `sandbox.hold = on` ([ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
+    t-6584 steps 1 to 6). The holder runs the node's own confining step, and the next node takes the agent up still confined.
+  - **Left:** the real-run proofs, then the commit that turns it on by default; macOS (`StartConfined`, t-9888); Windows (not
+    decided); the window's capability `node.holder.confined.v1`, until which the dialogs still say these agents stop.
 - **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
   174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
 - **The Clipboard tab's Remove takes a shared item off this device's list only** (t-6188 step 4, Q4): the hub keeps it until it

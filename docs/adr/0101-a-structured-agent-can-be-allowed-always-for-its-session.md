@@ -355,6 +355,9 @@ Codex then reviewed the implementation (PR #1007 at e79a2011); its findings refi
    the check of an always answer and the outdated-bridge refusal of a single Allow (item 2) all read it. "Behind an ACP bridge" (item 2)
    is read from the command the adapter was started with (`<agora> acp-bridge -- ...`): every adapter agent's integration level is L3,
    so the level could not say it.
+   *Amended by [ADR-0160 Amendment A](0160-a-confined-agent-starts-without-forking-the-node.md) (accepted 2026-12-16; built in
+   t-6584 steps 5 and 6): confined also for one the holder runs after a confined start the node checked, as its ledger record says and
+   a fresh check of the same process confirms at the take-up; unconfined for any other the holder runs.*
 8. **The policy file is read at node start.** As for every line of the node's policy file, `skip_permissions` is read when the node
    starts; a change applies from the next start. "Checked again when the decision arrives" means against the policy the node holds and
    the agent's launch as they are then (a card raised by an earlier node, or for an agent whose process was replaced since, is checked

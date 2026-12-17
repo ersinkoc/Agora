@@ -208,7 +208,11 @@ next frame's.
   elsewhere the check, then the signal), and `agora down` stops the node's lock holder the same way.
 - **Known limits:** (1) a selected folder is checked to be in place right before and right after the start, but the holder changes
   into the *path*, not into the handle the node holds (the node's own start uses `fchdir` on the handle): a swap within that window is
-  possible, and the agent is ended at once if the check after fails; carrying the folder handle needs a new tag. (2) Under `agora
+  possible, and the agent is ended at once if the check after fails; carrying the folder handle needs a new tag. This is narrowed
+  for a confined terminal started through the holder (link version 7, `StartStep`, ADR-0160 Amendment A, t-6584 step 8): its folder
+  travels as a held descriptor with the step's plan and the step changes into it (`fchdir`), as the node's own start does. A confined
+  adapter through the step takes its folder by path, as the node's own adapter start does. macOS's `StartConfined` carries the folder
+  by descriptor too (t-6584 step 7). (2) Under `agora
   service` on Linux the node's unit has `KillMode=process`: stopping or restarting it signals only the supervisor, which passes
   `SIGTERM` on to the node (as `agora down` does); the holder and the agents are in sessions of their own and keep running, and the
   new node attaches to the holder. systemd logs "left-over process" for them: expected. The hub's unit keeps `control-group`. A unit
