@@ -63,4 +63,57 @@ describe('the owner\'s account words (usage_accounts)', () => {
     expect(wordsOf(next).map((w) => [w.machines, w.state])).toEqual([[['b', 'c'], 'one'], [['b', 'd'], 'apart']]);
     expect(wordsOf(withoutApart(words, 'claude-code', 'a', 9))).toHaveLength(4);
   });
+
+  it('counts unique machines before the 32-machine limit on both read and write', () => {
+    const ids = Array.from({ length: 32 }, (_, i) => String(i).padStart(2, '0'));
+    const repeated = [...ids].reverse().concat('01');
+    const expected = map(e('codex', ids, 'one', 5));
+    expect(withWord(new Map(), 'codex', repeated, 'one', 5)).toEqual(expected);
+    const r = readAccounts(JSON.stringify({ 'agora-accounts': 1, words: {
+      valid: e('codex', repeated, 'one', 5),
+      oversized: e('codex', [...ids, '32'], 'one', 6),
+      single: e('codex', ['a', 'a'], 'apart', 7),
+    } }));
+    expect(r.ok && r.remote.words).toEqual(expected);
+  });
+
+  it('keeps the newest 200 entries including withdrawals, breaking ties by key on read, merge and edit', () => {
+    const pair = (id: string, at: number) => e('codex', [id, 'zz'], 'one', at);
+    const recent = Array.from({ length: 198 }, (_, i) => pair(String(i), i + 3));
+    const a = pair('a', 2);
+    const older = map(pair('z', 2), pair('old', 1), a);
+    const mark = e('codex', ['x', 'y'], 'none', 201);
+    const expected = map(...recent, a, mark);
+    const all = map(...older.values(), ...recent, mark);
+    const r = readAccounts(JSON.stringify(accountsValue(all)));
+    expect(r.ok && r.remote.words).toEqual(expected);
+    expect(mergeAccounts(older, { words: map(...recent, mark) })).toEqual(expected);
+    expect(withWord(map(pair('z', 2), a, ...recent), 'codex', ['x', 'y'], 'none', 201)).toEqual(expected);
+  });
+
+  it('withdraws only opposite decisions sharing at least two machines and keeps earlier withdrawals dated', () => {
+    const opposite = e('codex', ['a', 'b'], 'one', 1);
+    const single = e('codex', ['a', 'd'], 'one', 2);
+    const same = e('codex', ['a', 'c'], 'apart', 3);
+    const withdrawn = e('codex', ['b', 'c'], 'none', 4);
+    const before = map(opposite, single, same, withdrawn);
+    const next = withWord(before, 'codex', ['a', 'b', 'c'], 'apart', 9);
+    const expected = map(e('codex', ['a', 'b'], 'none', 9), single, same, withdrawn, e('codex', ['a', 'b', 'c'], 'apart', 9));
+    expect(next).toEqual(expected);
+    expect(mergeAccounts(next, { words: before })).toEqual(expected);
+  });
+
+  it('keeps dated withdrawals for every affected pair so stale devices cannot restore them', () => {
+    const stale = map(e('codex', ['a', 'b'], 'apart', 5), e('codex', ['a', 'c'], 'apart', 6));
+    const next = withoutApart(stale, 'codex', 'a', 9);
+    const expected = map(e('codex', ['a', 'b'], 'none', 9), e('codex', ['a', 'c'], 'none', 9));
+    expect(next).toEqual(expected);
+    expect(mergeAccounts(next, { words: stale })).toEqual(expected);
+  });
+
+  it('clips both clocks before resolving a tie in favour of the hub withdrawal', () => {
+    const local = map(e('codex', ['a', 'b'], 'one', 500));
+    const remote = map(e('codex', ['a', 'b'], 'none', 400));
+    expect(mergeAccounts(local, { words: remote }, 100)).toEqual(map(e('codex', ['a', 'b'], 'none', 100)));
+  });
 });
