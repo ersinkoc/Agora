@@ -344,6 +344,8 @@ pub type InForce = Box<dyn Fn(&str) -> Option<(u64, v1::FlowStatement)> + Send +
 pub type Vouched = Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), Error> + Send + Sync>;
 /// The task's holder: (agent, project, task), or the reason it is not one (`checkout`, `confinement`).
 pub type HolderOf = Box<dyn Fn(&str, &str, &str) -> Result<Holder, &'static str> + Send + Sync>;
+/// Whether the task's holder still holds it: (agent, project, task).
+pub type HoldsOf = Box<dyn Fn(&str, &str, &str) -> bool + Send + Sync>;
 /// Spends a run id until a time: its refusal when it was spent before (`replayed`) or cannot be kept (`node.resource_limit`).
 pub type Spend = Box<dyn Fn(&[u8], u64) -> Result<(), Error> + Send + Sync>;
 
@@ -360,6 +362,10 @@ pub struct Sources {
     /// The task's holder on this machine: `agent_id` a running agent of `project_id` here holding `task_id` (or having reported it, with
     /// no decision yet), with the confinement its own launch got (`confinement` when that is not known or cannot be built now).
     pub holder: HolderOf,
+    /// Whether that holder still holds the task now (the same look as `holder`, without building a confinement): asked again every
+    /// [`HOLDS_EVERY`] while its check runs. A check whose holder stopped holding the task (its run changed, its pin was cleared or
+    /// went stale, it ended) is ended with no answer, as a stopped flow's is: the check belonged to that run of that agent.
+    pub holds: HoldsOf,
     /// Spends a run id once, kept until `until_ms` across a restart.
     pub spend: Spend,
     /// Replaces the node's known secret values.
@@ -414,6 +420,21 @@ impl Ends {
                 .unwrap_or(0)
         };
         [self.all, count(None), count(Some(task_id))]
+    }
+}
+
+/// How often a running check's holder is asked whether it still holds the task ([`Sources::holds`]).
+const HOLDS_EVERY: Duration = Duration::from_millis(200);
+/// How many looks in a row must say it does not before the check is ended (a run turning over or a state flipping for a moment is not
+/// the holder letting go): 3 looks, 600 ms. Any look that says it does starts the count again.
+const HOLDS_MISSES: u32 = 3;
+
+/// Ends with the check's thread, also when it panics: the watcher of its holder then stops.
+struct Finished(Arc<AtomicBool>);
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -541,9 +562,38 @@ impl FlowChecks {
         }
         let (sources, running) = (self.sources.clone(), self.running.clone());
         let (agent, run_id) = (req.agent_id.clone(), req.run_id.clone());
+        let (project, task) = (req.project_id.clone(), req.task_id.clone());
         let started = std::thread::Builder::new()
             .name("agora-flow-check".into())
             .spawn(move || {
+                let finished = Finished(Arc::new(AtomicBool::new(false)));
+                {
+                    // The holder asked again while the check runs (t-10412): the hub pauses a run whose pin went stale and says nothing
+                    // to this machine, and a restarted agent is a new run, so the check ends here with no answer.
+                    let (sources, stop, over) = (sources.clone(), stop.clone(), finished.0.clone());
+                    let (agent, project, task) = (agent.clone(), project, task);
+                    // A watcher that cannot start leaves the check as it was before: it runs to its end or its limit.
+                    let _ = std::thread::Builder::new()
+                        .name("agora-flow-check-holder".into())
+                        .spawn(move || {
+                            let mut misses = 0;
+                            loop {
+                                std::thread::sleep(HOLDS_EVERY);
+                                if over.load(Ordering::SeqCst) {
+                                    break;
+                                }
+                                misses = if (sources.holds)(&agent, &project, &task) {
+                                    0
+                                } else {
+                                    misses + 1
+                                };
+                                if misses >= HOLDS_MISSES {
+                                    stop.store(true, Ordering::SeqCst);
+                                    break;
+                                }
+                            }
+                        });
+                }
                 let leave = Leave { running, agent };
                 let place = Place {
                     checkout: &holder.checkout,
@@ -552,6 +602,7 @@ impl FlowChecks {
                     home: sources.home.clone(),
                 };
                 let ended = run(&of_step(&check), &place, &*sources.redact, &stop);
+                drop(finished);
                 drop(leave);
                 match ended {
                     Ended::Ran(o) => done(Ok(v1::FlowCheckResult {
@@ -1104,6 +1155,9 @@ mod tests {
         kept: Arc<Mutex<Option<v1::FlowStatement>>>,
         vouch: Arc<AtomicBool>,
         holder: Arc<AtomicBool>,
+        /// t-10412: how many of the next `holds` looks say no (whatever `holder` says), and where each look is reported.
+        misses: Arc<std::sync::atomic::AtomicU32>,
+        looks: Arc<Mutex<Option<mpsc::Sender<()>>>>,
         /// F2640: when set, the next holder lookup says it came, then waits until it is let go.
         gate: Gate,
         dir: PathBuf,
@@ -1121,10 +1175,14 @@ mod tests {
         let holder = Arc::new(AtomicBool::new(true));
         let gate: Gate = Arc::new(Mutex::new(None));
         let spent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-        let (p, k, v, h, d, g) = (
+        let misses = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let looks: Arc<Mutex<Option<mpsc::Sender<()>>>> = Arc::new(Mutex::new(None));
+        let (m2, l2) = (misses.clone(), looks.clone());
+        let (p, k, v, h, h2, d, g) = (
             policy.clone(),
             kept.clone(),
             vouch.clone(),
+            holder.clone(),
             holder.clone(),
             dir.clone(),
             gate.clone(),
@@ -1159,6 +1217,20 @@ mod tests {
                         })
                         .ok_or("checkout")
                 }),
+                holds: Box::new(move |agent, project, task| {
+                    let missed = m2
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
+                    let holds = !missed
+                        && h2.load(Ordering::SeqCst)
+                        && agent == "a1"
+                        && project == "p"
+                        && task == "t-1";
+                    if let Some(tx) = l2.lock().unwrap().as_ref() {
+                        let _ = tx.send(());
+                    }
+                    holds
+                }),
                 spend: Box::new(move |id, _| {
                     let mut s = spent.lock().unwrap();
                     if s.iter().any(|x| x == id) {
@@ -1183,6 +1255,8 @@ mod tests {
             kept,
             vouch,
             holder,
+            misses,
+            looks,
             gate,
             dir,
         }
@@ -1317,6 +1391,76 @@ mod tests {
         r.checks.end("p", &s.flow_sha256, Some("t-2"));
         assert_eq!(r.checks.running(), 1);
         r.checks.end("p", &s.flow_sha256, Some("t-1"));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-10412: a check whose holder stops holding its task while it runs (the pinned agent restarted into a new run, or its pin was
+    /// cleared: the hub paused the run and told this machine nothing) is ended with no answer, and its process tree with it.
+    #[test]
+    fn a_running_check_is_ended_when_its_holder_no_longer_holds_the_task() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        let r = rig("holder-leaves", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 4), done).unwrap();
+        assert_eq!(r.checks.running(), 1);
+        // Control: asked again and still holding, the check goes on (no answer yet, still running after several looks).
+        std::thread::sleep(HOLDS_EVERY * 3);
+        assert_eq!(r.checks.running(), 1, "a holder that still holds");
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        // The holder lets go: ended, never answered (the answer's sender is dropped when its thread ends).
+        r.holder.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// t-10412: the holder is read from live state that can flicker for a moment, so one look (or two) that says it does not hold the
+    /// task leaves the check alone; the count starts again at any look that says it does, and [`HOLDS_MISSES`] in a row end it.
+    #[test]
+    fn a_look_or_two_that_misses_does_not_end_the_check() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        let r = rig("holder-flickers", s.clone());
+        let (looked, looks) = mpsc::channel();
+        *r.looks.lock().unwrap() = Some(looked);
+        let (done, rx) = answer();
+        // Two misses, a look that holds, two more misses: never three in a row.
+        r.misses.store(2, Ordering::SeqCst);
+        r.checks.start(&request(&s, 4), done).unwrap();
+        let look = || looks.recv_timeout(Duration::from_secs(15)).unwrap();
+        for _ in 0..3 {
+            look();
+        }
+        assert_eq!(r.checks.running(), 1, "two misses, then a look that holds");
+        r.misses.store(2, Ordering::SeqCst);
+        for _ in 0..3 {
+            look();
+        }
+        assert_eq!(r.checks.running(), 1, "the count started again");
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        // Three in a row end it.
+        r.misses.store(HOLDS_MISSES, Ordering::SeqCst);
         assert!(matches!(
             rx.recv_timeout(Duration::from_secs(15)),
             Err(mpsc::RecvTimeoutError::Disconnected)

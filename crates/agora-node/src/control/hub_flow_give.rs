@@ -665,6 +665,7 @@ mod tests {
                             git_file: None,
                         })
                     }),
+                    holds: Box::new(|_, _, _| true),
                     spend: Box::new(|_, _| Ok(())),
                     redact: Box::new(|t| t.to_string()),
                     path: std::env::var_os("PATH"),
@@ -833,6 +834,7 @@ mod tests {
                             git_file: None,
                         })
                     }),
+                    holds: Box::new(|_, _, _| true),
                     spend: Box::new(|_, _| Ok(())),
                     redact: Box::new(|t| t.to_string()),
                     path: std::env::var_os("PATH"),

@@ -2359,6 +2359,7 @@ next = "take"
                         git_file: None,
                     })
                 }),
+                holds: Box::new(|_, _, _| true),
                 spend: Box::new(|_, _| Ok(())),
                 redact: Box::new(|t| t.to_string()),
                 path: std::env::var_os("PATH"),
@@ -2552,6 +2553,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                         git_file: None,
                     })
                 }),
+                holds: Box::new(|_, _, _| true),
                 spend: Box::new(|_, _| Ok(())),
                 redact: Box::new(|t| t.to_string()),
                 path: std::env::var_os("PATH"),

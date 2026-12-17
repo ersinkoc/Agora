@@ -708,6 +708,11 @@ impl Node {
             let holder_mesh = Arc::downgrade(&mesh);
             let vouch_mesh = Arc::downgrade(&mesh);
             let node_id = cfg.node_id.clone();
+            let (holds_mesh, holds_sup, holds_node) = (
+                Arc::downgrade(&mesh),
+                Arc::clone(&supervisor),
+                cfg.node_id.clone(),
+            );
             let (vouching, spending) = (Arc::clone(&grants), Arc::clone(&grants));
             let sup = Arc::clone(&supervisor);
             let board = Arc::clone(&chat);
@@ -764,6 +769,40 @@ impl Node {
                             sandbox,
                             git_file,
                         })
+                    }),
+                    // t-10412: the same look as `holder`, asked again while a check runs: the board's holder is still this agent, running in
+                    // the project, and (for a pinned flow) still on the pinned run. An unpinned flow, another agent and another machine always pass the pin
+                    // (`holds_pinned_run`, tested in mesh_server/hub_team.rs), so the common case is never ended here. The supervisor's lock is held
+                    // for the `list()` clone only, never across the mesh's looks. The watcher ends a check after several misses in a row. A project
+                    // whose board changes hands during a check (`flow_task_holder` reads the other board) may also end it: that is a new writer.
+                    holds: Box::new(move |agent, project, task| {
+                        let Some(m) = holds_mesh.upgrade() else {
+                            return false;
+                        };
+                        let Some(held) = m.flow_task_holder(project, task) else {
+                            return false;
+                        };
+                        if held.as_str() != agent {
+                            return false;
+                        }
+                        let run = holds_sup
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .list()
+                            .into_iter()
+                            .find(|v| {
+                                v.id == held
+                                    && v.running
+                                    && agora_core::same_project(&v.project, project)
+                            })
+                            .map(|v| v.run_id);
+                        run.is_some()
+                            && m.holds_pinned_run(
+                                project,
+                                &holds_node,
+                                held.as_str(),
+                                run.flatten(),
+                            )
                     }),
                     spend: Box::new(move |run_id, until| {
                         spending.spend_flow_run(run_id, until, crate::grants::now_ms())

@@ -457,6 +457,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
   only emulates a phone's size on the desktop's GPU; a real device needs Safari's Web Inspector or Chrome's remote debugging.
 - **A node attests a pinned specialist revision once instruction delivery exists** (t-7148 step 09a, 2026-12-16; a decision for the maintainer). The node checks a pinned give's agent identity and run id; the revision is the hub's check (`check_pins`), because the node keeps no specialist table and nothing delivers specialist text to an agent yet. Option A: the owner-signed team statement carries each member's assigned revision (a team statement field, so schema) and the node compares it with the pin.
+- **A hub-only pause of a shared flow's run does not end the check on the node** (t-10412 part 2, 2026-12-18). Part 1 (`Sources::holds`) ends a running check when its agent restarts or exits; a pin cleared or edited in Team with no restart pauses the run on the hub, which tells the node nothing, so the check still runs to its end and its answer is dropped by the hub. Ending it needs a hub-to-node message (schema, the maintainer's OK first). A node that stops also leaves the check's shell behind: t-10418.
 
 ## Windows (**win**)
 

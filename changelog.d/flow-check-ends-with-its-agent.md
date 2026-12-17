@@ -1,0 +1,1 @@
+- A flow's check on a shared project now ends when the agent it runs for is restarted, instead of finishing in the background and reporting for a run that was paused (t-10412).

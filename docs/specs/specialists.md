@@ -132,6 +132,14 @@ exactly as before), the guard before each step vouches for a pinned run in the s
 or check, no check is in force for a pinned flow, an answer to a check of one is dropped, and enabling the flow again resumes a run only
 with the same digest and the same pins. Steps 08 and 09 recheck the pins at dispatch and open the give.
 
+A check that runs on a machine for a hub-written project (step 09b) is ended by that machine when its holder stops holding the task (the
+agent restarted into a new run, or exited), with no answer: the machine asks again every 200 ms whether the board's holder is still that
+agent, running in the project and, under a pinned flow, still on the pinned run (`Sources::holds`, the same look as at the start); three
+looks in a row must say no, so a state that flickers for a moment ends nothing. The hub counts the unanswered check lost after the check's
+own time plus 60 s, as for any lost answer. The hub's own pause of a run whose pins went stale sends the machine
+nothing, so a restarted agent (a new run) is what ends the check there; a pin cleared in Team with no restart is seen by the machine only
+when its statement or the run changes (follow-ups).
+
 The hub's give of a pinned flow (step 08) is the first dispatch to a pinned agent. Under the hub's lock, the first failure pausing the run
 (refused, for the owner, who confirms by enabling the flow again with fresh signed pins; a stale pin never moves to another member): the
 record in force is exactly the signed enable and every pinned member holds exactly that specialist revision for that run now
