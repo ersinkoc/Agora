@@ -1,0 +1,5 @@
+# Where the product name may be typed (ADR-0188; AGENTS.md). Path glob, a tab, the reason. ** crosses folders, * does not.
+apps/web/index.html	the bootstrap title (AGENTS.md allows one literal)
+apps/desktop/ui/index.html	the bootstrap title (AGENTS.md allows one literal)
+apps/desktop/src-tauri/tauri.conf.json	productName and window title count as the binary name (AGENTS.md)
+locales/*/main.ftl	holds the app-name term
