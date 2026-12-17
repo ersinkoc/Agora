@@ -13,6 +13,10 @@ Windows, what you should see, and what to do when a step fails.
 8. [Your first flow, in Turkish](flow-trial-tr.md): set up one flow of a developer and a reviewer and try it on a single card.
 9. [Let a machine take part in a flow](flow-permission.md): the machine's own **Flow permission**, and two machines with the same name.
 10. [Back up and manage your hub](hub-operations.md): restore a backup, move the database or recover from an export.
+11. [See your plan limits in Usage](usage-plan-limits.md): what a card shows, and one login on several machines.
+12. [Save a conversation as a Markdown file](conversation-download.md): History, what is in the file and how long it can be.
+13. [Tell your machines and projects apart by colour](frame-colours.md): choose a frame colour and keep it on your devices.
+14. [Keep confined agents running through a restart or update](keep-confined-agents-running.md): on by default; how to go back.
 
 The guides follow the current release. The full reference for each subject is in [Get started](../getting-started.md),
 [the board manual](../manual/board.md) and `agora manual` (it prints the topics an agent needs).

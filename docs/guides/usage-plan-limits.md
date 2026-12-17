@@ -1,0 +1,44 @@
+# See your plan limits in Usage
+
+The **Usage** place shows how much of each plan (Claude Code, Codex, Antigravity) is used, so you know which agent can still
+work today. This page says what a card shows, and what happens when the same login is signed in on several machines.
+
+## Where to look
+
+- **Window:** open **Usage** in the bar on the left. The side panel and the phone show the same cards.
+- **Terminal client:** the Usage panel of `agora tui` shows the same readings.
+
+Each plan card has a pair of rings next to its bars: the inner ring is the five-hour window and the outer ring is the seven-day
+window. The words beside them (percent used, when it resets, or that a reading is missing or out of date) say the same as the rings.
+
+## One login on several machines
+
+A plan belongs to your login at the provider, not to a machine. If the same Claude, Codex or Antigravity login is signed in on
+three of your machines, you used to see three identical cards. Now they fold into **one card** while their readings agree:
+
+- the card says **Same account on** and names the machines;
+- one line says why (**These machines report the same plan limits, so they are shown as one account.**);
+- **Usage by machine** opens each machine's own reading underneath.
+
+**What "agree" means.** Agora does not look at who you are signed in as. It never reads an email address, a token or a login file
+for this fold. It compares the readings the machines already report: the same reset times, samples taken within two minutes of each
+other, and percentages within five points.
+
+## When the guess is wrong
+
+- **These are one account** keeps a card folded whatever the readings say. When the readings differ right now, the card says
+  **Their plan limits differ right now.** It stays folded.
+- **Not the same account** keeps two machines apart, even when their readings agree. The card says **You keep this apart from**
+  and names them. **Allow merging again** undoes it.
+- If a folded machine stops matching, the card says **Its plan limits no longer match** and names it, and the machine shows on its
+  own again.
+
+Both choices are yours, not the machine's: they are kept for your person and follow you to your other devices.
+
+## What folding does not change
+
+- It only changes how Usage is drawn. No limit, route or task is changed by it.
+- A machine that you put in a named group of your own is never folded a second time.
+- Agent chips and the "start an agent" hint still work per machine, because an agent runs on one machine.
+- A project's plan chips and routes still count machines one by one.
+- The terminal client folds machines whose readings agree the same way. It has no **These are one account** button.

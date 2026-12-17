@@ -1,0 +1,44 @@
+# Keep confined agents running through a restart or update
+
+If you run agents with a sandbox (`sandbox` and its `sandbox.*` lines in the machine's policy), the machine can keep them running
+when Agora restarts or updates. This is on by default. This page says what it covers, and how to go back.
+
+## What changes, and for whom
+
+- **Nothing**, on a machine that runs no confined agent. That is the default: no `sandbox` lines.
+- Otherwise, a confined agent started from now on is kept by a small program that outlives the restart (the keeper). The restart or
+  update of Agora no longer ends it.
+- **The update that turns this on still ends the confined agents that were running at that moment.** They were started the old way.
+  They come back as the machine's Resume setting says, and the kept way starts with the next confined start.
+- Nobody is asked anything, no agent is restarted for this, and the policy file is not rewritten.
+
+## What is kept on each system
+
+| System | A confined terminal agent | A confined chat agent |
+|---|---|---|
+| Linux | kept | kept |
+| macOS | kept | stops, then comes back as Resume says |
+| Windows | stops, then comes back as Resume says | stops, then comes back as Resume says |
+
+A kept agent keeps the confinement it started with. A narrower policy reaches it at its next start.
+
+## Go back
+
+1. Add this line to the machine's policy file (`policy` in the machine's data folder):
+   ```
+   sandbox.hold = off
+   ```
+2. Restart the machine's local service: `agora down`, then `agora`, or restart its login service.
+
+The policy is read when the local service starts. Only `on` and `off` are understood: any other value (`ON`, `true`, a typo) counts
+as `off`, and `agora doctor` lists it as a line it did not understand, so a typo never keeps more than you wrote.
+
+Agents the keeper already holds keep running, and the next local service takes them up still confined. To end them, stop them or
+run `agora down --agents`.
+
+## Check it
+
+Run `agora doctor`. **confined-held** says it is on by default and how to turn it off. **confined-not-held** says your policy
+turned it off. **confined-held-old-keeper** says an older keeper (from before this was possible) is still running and cannot hold
+confined agents yet; it goes when none of its agents run any more, or when you run `agora down --agents` and then `agora` while
+those agents can stop.

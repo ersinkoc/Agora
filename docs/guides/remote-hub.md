@@ -59,9 +59,16 @@ you set up separately uses the same port.
 In 0.3.76 and 0.3.77 the card is read-only. Follow section A to set up Tailscale on the server.
 In builds with the access buttons, use a trusted device and choose **Turn on Tailscale access**.
 The device signs the change and the machine running the hub checks it. Wait for the address to appear.
-**Turn off Tailscale access** removes the access set up here. If the machine's policy sets
-`remote.from_window = off`, use the terminal steps in section A. If the change fails, check the
+**Turn off Tailscale access** removes the access set up here. If the change fails, check the
 screen password, Tailscale sign-in and port availability before trying again.
+
+The button is on this card, under **Settings** → **Sign-in and lock** (not under **Devices and trust**, which is where the
+**Add a device** QR code is). It appears only when all of this is true:
+
+- the machine that is running the hub is also the machine this window talks to, that is, the hub's own machine;
+- you have set a **Screen password** first (the card says so until you have);
+- the machine's policy allows it. It does by default; a `remote.from_window = off` line takes the buttons away. Then use the
+  terminal steps in section A.
 
 ## What you need
 
