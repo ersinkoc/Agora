@@ -21,8 +21,12 @@ three of your machines, you used to see three identical cards. Now they fold int
 - **Usage by machine** opens each machine's own reading underneath.
 
 **What "agree" means.** Agora does not look at who you are signed in as. It never reads an email address, a token or a login file
-for this fold. It compares the readings the machines already report: the same reset times, samples taken within two minutes of each
-other, and percentages within five points.
+for this fold. It compares the readings the machines already report, and only readings that can tell accounts apart count: a
+reading that is fresh (taken in the last six hours) and shows something used. A plan with nothing used yet reports a window that
+rolls forward with every reading, so it proves nothing and is never folded. For a window both machines report, the reset times must
+be the same (within five seconds), and when the two samples were taken within two minutes of each other the percentages must be
+within five points. One window that disagrees keeps the machines apart, and at least one window must agree. Every machine of a
+folded card must agree with every other one on it. Nothing is remembered: when the readings stop agreeing, the card splits again.
 
 ## When the guess is wrong
 
@@ -40,5 +44,7 @@ Both choices are yours, not the machine's: they are kept for your person and fol
 - It only changes how Usage is drawn. No limit, route or task is changed by it.
 - A machine that you put in a named group of your own is never folded a second time.
 - Agent chips and the "start an agent" hint still work per machine, because an agent runs on one machine.
-- A project's plan chips and routes still count machines one by one.
-- The terminal client folds machines whose readings agree the same way. It has no **These are one account** button.
+- A project's plan chips and routes still count machines one by one. The warning count, the status bar and the phone's plan
+  fact count the folded cards.
+- The terminal client folds machines whose readings agree the same way and says **Same account: these machines report the same
+  limits.** under the card. It has no **These are one account** or **Not the same account** button, so only the readings decide there.
