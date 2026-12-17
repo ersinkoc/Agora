@@ -2346,3 +2346,41 @@ fn a_forged_claim_of_a_newer_release_leaves_a_program_that_is_up_to_date_up_to_d
     );
     let _ = std::fs::remove_dir_all(&s.dir);
 }
+
+/// A machine with no pinned key file asks under the built-in release key, as `agora update` does: `--check` against a host whose
+/// signed list another key signed does not announce its release, and fails for what it is (a signature).
+#[test]
+fn update_check_without_a_key_file_does_not_announce_a_release_the_built_in_key_did_not_sign() {
+    let Some(s) = scratch("checknokey") else {
+        return;
+    };
+    let other = keygen(&s.dir, "other");
+    let forged = host_files(
+        &s.dir,
+        &other,
+        "/a",
+        "9.9.99",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let a = serve_moved(forged, "9.9.99", "/none", "/a");
+    // No --release-key and an empty data folder: no key file, so the built-in key is the one asked.
+    let out = output(
+        Command::new(&s.program)
+            .args(["update", "--check", "--release-url"])
+            .arg(format!("http://127.0.0.1:{a}/a/releases/download"))
+            .env("AGORA_HOME", &s.home)
+            .env("AGORA_LANG", "en")
+            .env("no_proxy", "127.0.0.1"),
+    );
+    assert!(!s.home.join("release-key").exists());
+    let said = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && !said.contains("is available") && err.contains("signature"),
+        "{said} {err}"
+    );
+    assert!(s.untouched());
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
