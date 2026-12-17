@@ -1,1 +1,0 @@
-- Saving agent card designs in a second tab keeps changes from the first. The editor warns about conflicting changes or storage errors. On phones the gallery scrolls independently of the save button (ADR-0024).

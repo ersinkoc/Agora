@@ -1,1 +1,0 @@
-- Assign designs to individual agents, projects across machines or a single machine. Preview which card wins when several assignments match (ADR-0024).

@@ -1,1 +1,0 @@
-- Preview agent cards with your own agents, search available fields and values, and compare drafts before saving. Three more designs bring the gallery to 30. Custom cards now fit up to six lines (ADR-0024).
