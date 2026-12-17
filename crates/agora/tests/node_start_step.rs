@@ -510,7 +510,7 @@ fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, Pa
     // Git file and its user namespace; then it stays (`exec sleep`, the same process).
     // With the mesh, `sh -c` is given `--mcp-config FILE` after its script: `$0` and `$1`.
     let stay = if mesh {
-        "while :; do if [ -f ask ]; then rm -f ask; /usr/bin/python3 -I mesh_probe.py \"$1\" >> mesh.log 2>&1; fi; sleep 0.2; done"
+        "while :; do if [ -f ask ]; then rm -f ask; /usr/bin/python3 -I mesh_probe.py \"$1\" >> mesh.log 2>&1; echo -- end >> mesh.log; fi; sleep 0.2; done"
     } else {
         "exec sleep 600"
     };
@@ -838,7 +838,9 @@ fn a_taken_up_agent_whose_confinement_does_not_check_out_counts_as_unconfined() 
 }
 
 /// The agent's MCP client, as far as this test needs one: starts the `agora-mesh` server its configuration (the file in `argv[1]`)
-/// names, initializes, calls `workspace_status` and prints `reached` when that has a result, else what came back. 15 s at most.
+/// names, initializes, calls `workspace_status` and prints `reached` when that has a result, else one line saying what failed (the
+/// answer to `initialize`, or the bridge's exit code when it closed its input: it ends at once when its first connection fails). Its
+/// last line is always that one line. 15 s at most.
 const MESH_PROBE: &str = r#"import json, os, signal, subprocess, sys
 def late(*_):
     print("failed: no answer in 15 s", flush=True)
@@ -855,30 +857,63 @@ def answer(i):
         m = json.loads(line)
         if m.get("id") == i:
             return m
-send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}}})
-answer(1)
-send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "workspace_status", "arguments": {}}})
+def failed(what):
+    try:
+        code = p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        code = "still running"
+    print("failed: " + what + "; the bridge's exit code: " + str(code), flush=True)
+    sys.exit(1)
+try:
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}}})
+    first = answer(1)
+    if not first or "result" not in first:
+        failed("initialize answered " + json.dumps(first))
+    send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "workspace_status", "arguments": {}}})
+except BrokenPipeError:
+    failed("the bridge closed its input")
 r = answer(2)
 p.stdin.close()
 ok = bool(r) and isinstance(r.get("result"), dict) and not r["result"].get("isError")
 print("reached" if ok else "failed " + json.dumps(r))
 "#;
 
-/// Asks the mesh probe agent of `repo` to reach its mesh once (a file `ask`) and returns what it said (at most 15 s for the probe).
+/// Asks the mesh probe agent of `repo` to reach its mesh once (a file `ask`) and returns the last line this probe wrote, once the
+/// agent marked its end (`-- end`; at most 15 s for the probe). Never the first new line: a failed probe writes several (the
+/// bridge's own message, then the probe's), and on a slow machine the previous probe's could still be arriving when the next ask
+/// counted the log, so its leftover was once read as the next answer (CI, after the take-up).
 fn ask_mesh(repo: &Path) -> String {
     let log = repo.join("mesh.log");
-    let before = std::fs::read_to_string(&log)
-        .unwrap_or_default()
-        .lines()
-        .count();
+    let ends = |text: &str| text.lines().filter(|l| *l == "-- end").count();
+    let before = ends(&std::fs::read_to_string(&log).unwrap_or_default());
     std::fs::write(repo.join("ask"), "").unwrap();
-    lines(&log, before + 1).pop().unwrap()
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if ends(&text) > before {
+            // The lines between the `before`-th end and the next one are this probe's; its last is its answer.
+            return text
+                .lines()
+                .scan(0, |seen, l| {
+                    let this = *seen;
+                    if l == "-- end" {
+                        *seen += 1;
+                    }
+                    Some((this, l))
+                })
+                .filter(|(n, l)| *n == before && *l != "-- end")
+                .map(|(_, l)| l.to_string())
+                .last()
+                .unwrap_or_default();
+        }
+        assert!(Instant::now() < end, "the probe gave no answer: {text}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
-/// What the mesh probe of `repo` wrote so far (a Python traceback is written line by line: read after it had time to end).
+/// What the mesh probes of `repo` wrote so far, each ending at its `-- end`.
 fn mesh_said(repo: &Path) -> String {
-    std::thread::sleep(Duration::from_millis(500));
     std::fs::read_to_string(repo.join("mesh.log")).unwrap_or_default()
 }
 
