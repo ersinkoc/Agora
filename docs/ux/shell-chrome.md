@@ -73,6 +73,9 @@ needs-you colour for Needs you), and a tooltip with the place's name on hover an
 Above Settings, the **Health** ring sums up every machine's figures and shows Machine health in the second area without changing the
 main area ([main-window.md](main-window.md), #1280).
 
+The frame (this bar, the top bar and the status bar) is the window's darkest surface, without lines; the panes it holds are a step
+lighter ([visual-language.md](visual-language.md), the framed look).
+
 Going to another place, the current place's tint slides from the place left to the new one on the spring (the selection slide of
 ADR-0024 Amendment B; `useSelectionSlide`); the right sidebar's chosen tab does the same, and nothing moves under reduced motion or with
 the Motion setting off.

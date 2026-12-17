@@ -1,6 +1,11 @@
 /* The window shell (t-3703; docs/ux/mockups/2026-12-shell): tokens only (tokens.css and the tints app.css derives from them). */
 .shell {
   --shell-bar-w: 76px;
+  /* The framed look (ADR-0024 Amendment B, the makeover mockup): the frame (top bar, icon bar, status bar) is the window's darkest
+     surface, with no lines of its own; the panes it holds (the second area, the main area, the right sidebar) are a step lighter, and
+     the main area's cards sit back in the frame's tone. The frame's lines are kept, transparent, so forced colours draw them, and they
+     come back with more contrast asked for. */
+  --shell-frame-line: transparent;
   display: grid; height: 100dvh; min-height: 0; overflow: hidden; background: var(--surface-0); color: var(--text); font-size: var(--text-13);
   /* The containing block of absolute parts without a positioned parent (a list row's screen-reader state): else they escape the clip
      below the window, and a long agent list scrolls the whole page. */
@@ -16,7 +21,7 @@
   /* The search stays in the window's centre (t-3974): both sides take the same share of what is left. It narrows first as the window
      does, from 28rem down to 15rem, so the breadcrumb beside it keeps its room (white/agent-85's finding, t-3977). */
   grid-template-columns: minmax(0, 1fr) clamp(15rem, 100vw - 52rem, 28rem) minmax(0, 1fr);
-  border-bottom: 1px solid var(--border); background: var(--surface-1);
+  border-bottom: 1px solid var(--shell-frame-line); background: var(--surface-0);
 }
 /* ADR-0048 Amendment D: in the Mac desktop app the window's buttons sit at the top bar's start, centred in its 44 px. The app sets the two
    variables (0 in full screen), and the shell says it places itself around them, so the app does not push the page down. */
@@ -66,7 +71,7 @@
   /* A short window (125-150 % on a laptop) scrolls the bar: its scrollbar must not push the places sideways into a horizontal bar of
      their own (white/agent-85's finding of the maintainer's bar). */
   overflow-x: hidden; scrollbar-width: thin;
-  background: var(--surface-0); border-inline-end: 1px solid var(--border);
+  background: var(--surface-0); border-inline-end: 1px solid var(--shell-frame-line);
   position: relative;
 }
 .shell-bar__gap { flex: 1; }
@@ -95,6 +100,7 @@
 .shell[data-shell-place='settings'] .shell-place:not([aria-current]):hover { background: transparent; }
 .shell-place[aria-current] { color: var(--accent); background: var(--tint-accent); font-weight: 600; }
 /* The selected tint can disappear in forced colors, especially in the icons-only bar. */
+@media (prefers-contrast: more) { .shell { --shell-frame-line: var(--border); } }
 @media (forced-colors: active), (prefers-contrast: more) {
   .shell-place[aria-current]::after {
     content: ''; position: absolute; inset-inline: 30%; bottom: 0; border-bottom: 3px solid currentColor;
@@ -205,7 +211,7 @@
 .shell-dot--needs { box-shadow: inset 0 0 0 2px var(--state-needs-you); }
 .shell-dot--working { background: var(--state-working); box-shadow: none; }
 
-.shell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.shell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface-1); --color-card: var(--cards-surface, var(--surface-0)); }
 .shell-main--wide { grid-column: side / main; }
 /* The right sidebar (t-3974 part 1, docs/ux/shell-chrome.md): open, the old rail's subjects are a row of tabs under its title; closed, a
    44 px rail of them. It takes its own column, so it never covers the main area; from 1024 px the open panel has the width the person
@@ -256,7 +262,7 @@
 .shell-crumb__part--short { min-width: 0; flex: none; }
 .shell-status {
   grid-area: status; display: flex; align-items: center; gap: var(--space-4); min-height: 24px; padding: 0 var(--space-3);
-  border-top: 1px solid var(--border); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12);
+  border-top: 1px solid var(--shell-frame-line); background: var(--surface-0); color: var(--text-muted); font-size: var(--text-12);
 }
 .shell-status button { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .shell-status button:hover { color: var(--text); text-decoration: underline; }
