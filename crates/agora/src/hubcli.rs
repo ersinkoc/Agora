@@ -339,6 +339,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0019 Amendment D (t-6297): routes the unscoped owner's `NodeRestart` to a node that offers it, which a node does only under a
     // supervisor that restarts it and its policy's `node.restart` (so not in the node's fixed list).
     agora_protocol::handshake::NODE_RESTART_V1,
+    // ADR-0160 Amendment A decision 7 (t-6584 step 8): publishes to windows that a node keeps its confined agents through a restart; a
+    // node offers it only while its holder does (so not in the node's fixed list).
+    agora_protocol::handshake::NODE_HOLDER_CONFINED_V1,
     // ADR-0088 Amendment A: the hub routes a window's signed `PreviewOpen`, `PreviewClose` and `PreviewList`, and carries the forward's
     // connections itself (its own `PreviewConnect`; a window's stays refused).
     "preview.v1",
@@ -5216,6 +5219,7 @@ fn link_files(
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         },
     )))
 }
@@ -5563,6 +5567,15 @@ mod tests {
     #[test]
     fn the_hub_agrees_on_a_restart_a_node_offers_under_its_policy() {
         let c = agora_protocol::handshake::NODE_RESTART_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
+    }
+
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): the hub agrees on a node's word that it keeps its confined agents, which a node
+    /// offers only while its holder does.
+    #[test]
+    fn the_hub_agrees_on_a_node_keeping_its_confined_agents() {
+        let c = agora_protocol::handshake::NODE_HOLDER_CONFINED_V1;
         assert!(HUB_CAPABILITIES.contains(&c));
         assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }

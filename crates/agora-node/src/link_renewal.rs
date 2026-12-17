@@ -609,6 +609,7 @@ impl Renewer {
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         };
         let mut pending = read(&self.dir, PENDING).and_then(|t| Pending::decode(&t));
         let mut finishing = false;

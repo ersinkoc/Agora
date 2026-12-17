@@ -1625,6 +1625,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         node.spawner.set_link(out_for_helpers.clone());
         // ADR-0122: the shared items are asked for and fetched on the same connection.
         l.shared = Some(Arc::clone(&node.shared));
+        // ADR-0160 Amendment A decision 7 (t-6584 step 8): whether this node keeps its confined agents, read at each dial.
+        l.holder_confined = Some(Arc::clone(&node.holder_confined));
         // ADR-0019 Amendment A: an update's release comes over the same connection.
         node.updates.set_link(out_for_helpers.clone());
         node.shared.set_link(out_for_helpers);

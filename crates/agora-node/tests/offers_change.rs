@@ -122,6 +122,7 @@ fn link(e: &Env, n: &Node, port: u16) -> HubLink {
         state_dir: Some(e.dir.join("data")),
         certs: None,
         spawner: None,
+        holder_confined: None,
     }
 }
 

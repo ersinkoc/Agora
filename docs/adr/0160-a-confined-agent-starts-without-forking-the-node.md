@@ -345,7 +345,18 @@ pushed.
   - step 5, the take-up: the ledger record, a fresh check, the Git file (573702a32, f66db9d26);
   - step 6, confined adapters through the holder in pipes mode (522fe1f5f);
   - t-9709, a held adapter started just before its node went is taken up rather than ended (1254675f9, with CI fixes 71ae478e6 and
-    9aab2252a).
+    9aab2252a);
+  - step 8, the window is told (decision 7). The node offers `node.holder.confined.v1` while three things hold:
+    - its `sandbox.hold` is on, as the node started;
+    - it runs on Linux, whose holder runs the confining step for terminals and adapters alike. Not macOS yet (the leader's
+      decision): a macOS holder from before step 7 also speaks link version 7 and answers every confined start `NotHere`, and a
+      macOS holder never takes a confined adapter, so the word waits for macOS's real-run proof and a holder-capability distinction;
+    - it has a live holder session of link version 7 or later (`holder::holder_confined_offered`). A holder that is gone, or none had
+      yet, never counts (agent-246's read): a node offers the word once its first held start opens a session.
+
+    It is read at each dial and while a link is up, so a change redials once. The hub agrees on the word and publishes it: its
+    published list was raised from 32 to 48 for it, on the maintainer's word (ADR-0132). The window keeps the word past the cut, and
+    its dialogs then count such a machine's confined agents as kept.
 - **What differs from the text above:**
   - **A switch.** A confined start goes through the holder only under the node's policy line `sandbox.hold = on`. It is off by
     default, and it is read when the node starts, as every policy line is. `agora doctor` says which way it is (`confined-held`,
@@ -378,6 +389,4 @@ pushed.
     start through the holder.
 - **What is left:**
   - Windows, not decided;
-  - the real-run proofs;
-  - the window's capability `node.holder.confined.v1`. The node's offer, the hub's agreement and its published list (whose documented
-    limit of 32 is full) go as one commit, after the maintainer's word on the limit.
+  - the real-run proofs.

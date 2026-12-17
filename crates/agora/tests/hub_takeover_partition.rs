@@ -335,6 +335,7 @@ impl Machine {
             state_dir: Some(self.data.clone()),
             certs: Some(self.renewer.clone()),
             spawner: None,
+            holder_confined: None,
         }
     }
 

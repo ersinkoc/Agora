@@ -188,6 +188,7 @@ fn hub_test(
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         },
     )
     .unwrap();

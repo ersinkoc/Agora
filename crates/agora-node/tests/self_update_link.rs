@@ -98,6 +98,7 @@ fn hub(e: &Env, agreed: bool, lines: u64) -> (bool, Vec<v1::AgentSelfUpdateOutpu
             state_dir: Some(e.dir.join("data")),
             certs: None,
             spawner: None,
+            holder_confined: None,
         },
     )
     .unwrap();

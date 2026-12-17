@@ -69,10 +69,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **Linux:** built behind `sandbox.hold = on` ([ADR-0160 Amendment A](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
     t-6584 steps 1 to 6). The holder runs the node's own confining step, and the next node takes the agent up still confined.
   - **macOS:** built for terminal agents (`StartConfined`, t-9888). A confined adapter on macOS stays the node's own start and ends with
-    it, but the window's count of kept confined agents (`node.holder.confined.v1`, per machine) does not tell the two apart: either
-    give adapters a macOS holder path or make the count say adapters ended.
-  - **Left:** the real-run proofs, then the commit that turns it on by default; Windows (not
-    decided); the window's capability `node.holder.confined.v1`, until which the dialogs still say these agents stop.
+    it. A macOS node does not offer `node.holder.confined.v1` yet (the leader's decision, t-6584 step 8), so the window still says its
+    confined agents stop. Before it does: macOS's real-run proof, and either a macOS holder path for adapters or a count that says
+    adapters ended (the word is per machine and does not tell the two apart).
+  - **Left:** the real-run proofs, then the commit that turns it on by default; Windows (not decided). With `sandbox.hold = on` a
+    Linux node offers `node.holder.confined.v1`, and the window's dialogs count its confined agents as kept.
 - **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
   174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
 - **The Clipboard tab's Remove takes a shared item off this device's list only** (t-6188 step 4, Q4): the hub keeps it until it

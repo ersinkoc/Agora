@@ -58,8 +58,9 @@ function nodeCapabilities(names: readonly string[]): string[] {
   // ADR-0171 (t-5890): whether the machine makes folders and clones from the Start an agent dialog is kept wherever it stands, and
   // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), ADR-0166 (t-5518): whether it
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the
-  // window ("Restart Agora on this machine").
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // window ("Restart Agora on this machine"), and ADR-0160 Amendment A (t-6584 step 8): whether it keeps its confined agents through
+  // that restart.
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.

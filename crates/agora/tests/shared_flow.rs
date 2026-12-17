@@ -538,6 +538,7 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
             state_dir: Some(data),
             certs: None,
             spawner: None,
+            holder_confined: None,
         };
         let link = spawn(Arc::clone(&node.events), link).unwrap();
         let mut local = Client::connect(&cfg.socket).unwrap();

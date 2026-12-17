@@ -371,8 +371,11 @@ does the same from the hub's machine.
 **Restart Agora on this machine** (ADR-0019 Amendment D, t-6297): for the owner of the whole Agora, an online machine's **Maintenance** section offers
 it where the machine takes a restart from the window (it runs under a service that restarts it, and its policy keeps `node.restart`
 on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again, except those
-confined to their folder, which stop and come back as the machine's Resume setting says (F2662, t-6589; they would keep running on a
-machine that offers `node.holder.confined.v1`, ADR-0160 Amendment A, which none does yet); on Windows they all stop and come back
+confined to their folder, which stop and come back as the machine's Resume setting says (F2662, t-6589). On a machine that offers
+`node.holder.confined.v1` (ADR-0160 Amendment A decision 7, t-6584 step 8: its policy has `sandbox.hold = on`, on Linux with a live
+holder session of link version 7; not macOS until its real-run proof; a machine whose holder is gone, or that has had none yet, does not) those
+keep running too, and the confirm counts every agent as kept: per machine, so an
+agent its holder could not take still stops. On Windows they all stop and come back
 that way. **Cancel** is the focused answer; **Restart** signs the decision with this device,
 and the machine checks it itself. The dialog then follows the machine: "Restarting…" until its link is back as a new one, then
 "Restarted"; after 2 minutes, "not back yet" with where to look on that machine. A refusal is said in words (a restart within 2 minutes
@@ -382,6 +385,8 @@ agents keep running, sends `HubRestartPlain`, and follows the hub link back.
 
 ![The restart confirm (dark)](screens/machine-restart-dialog-dark.png)
 ![The restart confirm (light)](screens/machine-restart-dialog-light.png)
+![The restart confirm on a machine that keeps its confined agents (dark)](screens/machine-restart-dialog-confined-kept-dark.png)
+![The restart confirm on a machine that keeps its confined agents (light)](screens/machine-restart-dialog-confined-kept-light.png)
 
 **Project colour** (ADR-0113 amendment, t-571): with two projects or more, each project has a colour too, from the same four, on its
 **folder icon** wherever the project is named: the Agents list's folder rows, its Project headings and an agent's header. The line on
@@ -421,7 +426,8 @@ machine itself.
 **Update to X** (ADR-0019 Amendment A, t-645): under **Maintenance** on the machine's management page, for the owner, when the machine is online, takes updates
 from the hub (`node.update.v1`) and names its release target and update channel, and the hub keeps a release of that channel newer
 than what the machine runs and not newer than the hub itself. The dialog says what will happen before anything is sent: the version
-now and the new one, the channel, how many agents keep running (and how many confined to their folder stop, as for a restart), and that the machine restarts its node (and goes back to the version it
+now and the new one, the channel, how many agents keep running (and how many confined to their folder stop, as for a restart, none on a machine that offers
+`node.holder.confined.v1`), and that the machine restarts its node (and goes back to the version it
 runs if the new one does not start). **Cancel** is first and focused; **Update to X** signs this device's decision over exactly that
 release and sends it. The dialog names the machine by its id too when that differs from its name, and, since the window does not know
 which machine runs the hub, always says that on the hub's machine the hub shares the program and starts with the new version next time

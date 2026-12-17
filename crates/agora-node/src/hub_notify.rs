@@ -543,6 +543,7 @@ pub(crate) mod tests {
             state_dir: Some(dir.to_path_buf()),
             certs: Some(certs),
             spawner: None,
+            holder_confined: None,
         }
     }
 

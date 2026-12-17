@@ -302,6 +302,7 @@ impl Hubside {
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         }
     }
 

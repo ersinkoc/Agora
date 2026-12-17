@@ -62,9 +62,11 @@ export function restartErrorKey(code: string | undefined): string {
   }
 }
 
-/** The capability of a machine whose terminal holder keeps its confined agents through a restart or an update. It is named by ADR-0160
- *  Amendment A, which is still Proposed (`docs/backlog/decisions.md`, seventh round), so this line is inert until the maintainer accepts
- *  it: no machine offers the capability, and nothing here may be read as the amendment being built. */
+/** The capability of a machine whose terminal holder keeps its confined agents through a restart or an update (ADR-0160 Amendment A
+ *  decision 7, t-6584 step 8). A machine offers it while its policy has `sandbox.hold = on` (as the machine's Agora started with it), on
+ *  Linux, whose holder runs the confining step, with a live holder session of link version 7 (not macOS until its real-run proof:
+ *  a macOS holder from before step 7 speaks version 7 too). The count stays per machine: an agent the holder could not take still
+ *  stops. */
 export const HOLDER_CONFINED_CAPABILITY = 'node.holder.confined.v1';
 
 /** F2662 (t-6439, t-6589): how many of a machine's running agents stop when its Agora restarts or updates, on any system: those

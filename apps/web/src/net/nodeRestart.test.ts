@@ -49,6 +49,14 @@ describe('a machine\'s restart from the window', () => {
     expect(m?.linkGen).toBe(3);
   });
 
+  it('keeps the word that a machine keeps its confined agents past the first forty-eight (t-6584 step 8)', () => {
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'hub', seq: 1, body: 'nodeLink', nodeLink: { nodeId: 'n1', up: true, generation: 3, reason: 1 } } as never);
+    const many = Array.from({ length: 50 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
+    applyEvent(v, 2, { producerId: 'hub', seq: 2, body: 'nodeCapabilitiesChanged', nodeCapabilitiesChanged: { nodeId: 'n1', generation: 3, capabilities: { names: [...many, HOLDER_CONFINED_CAPABILITY] } } } as never);
+    expect(machines(v).find((x) => x.id === 'n1')?.capabilities).toContain(HOLDER_CONFINED_CAPABILITY);
+  });
+
   it('says each refusal and what happens to the agents in words', () => {
     expect(restartErrorKey('node.restart_too_soon')).toBe('machine-restart-err-too-soon');
     expect(restartErrorKey('node.policy_denied')).toBe('machine-restart-err-policy');

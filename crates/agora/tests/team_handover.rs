@@ -174,6 +174,7 @@ fn a_node_local_team_goes_to_the_hub_with_its_board_and_the_next_role_change_is_
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         };
         spawn(Arc::clone(&node.events), link).unwrap()
     };

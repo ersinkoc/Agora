@@ -127,6 +127,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::NODE_UPDATE_V1,
     // ADR-0019 Amendment D (t-6297): and "Restart Agora on this machine" only where the machine takes a restart from the window.
     agora_protocol::handshake::NODE_RESTART_V1,
+    // ADR-0160 Amendment A decision 7 (t-6584 step 8): the restart and update dialogs count a machine's confined agents as kept only
+    // where the machine keeps them.
+    agora_protocol::handshake::NODE_HOLDER_CONFINED_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
     agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
     // ADR-0155 slice 2 (t-2128): the window offers the leader's permission on a machine's own board only where that machine keeps it.
@@ -4595,6 +4598,23 @@ pub(crate) mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_eq!(published_capabilities(&names), ["node.restart.v1"]);
+    }
+
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): the window learns which machines keep their confined agents through a restart,
+    /// so its restart and update dialogs count them as kept there only.
+    #[test]
+    fn the_window_learns_which_machines_keep_their_confined_agents() {
+        let names: Vec<String> = [
+            agora_protocol::handshake::NODE_HOLDER_CONFINED_V1,
+            agora_protocol::handshake::NODE_RESTART_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            ["node.holder.confined.v1", "node.restart.v1"]
+        );
     }
 
     /// ADR-0166 (t-5518, found by the Linux real-updater run): the window learns which machines run agents' own updaters, so Settings →

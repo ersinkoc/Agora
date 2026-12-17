@@ -8,6 +8,7 @@ import type { BoardModel, BoardTaskModel } from './net/view';
 import type { MachineModel, MessageModel } from './net/view';
 import type { QuotaObs } from './net/quota';
 import { markMine, type TeamChatPostAccess } from './net/teamChatPost';
+import { HOLDER_CONFINED_CAPABILITY, NODE_RESTART_CAPABILITY } from './net/nodeRestart';
 import type { NoticeRowModel } from './net/notices';
 
 // Demo data for the gallery and the first Home screen until the hub connection feeds the store.
@@ -182,6 +183,13 @@ export function demoRestart(): boolean {
   try { return new URLSearchParams(location.search).has('demo-restart'); } catch { return false; }
 }
 export const demoRestartMachine = async (): Promise<void> => undefined;
+/** What the demo machines offer with `?demo-restart`: the restart, and with `&demo-holder-confined` (t-6584 step 8) that their holder
+ *  keeps their confined agents through it (ADR-0160 Amendment A decision 7), so the confirm counts those as kept. */
+export function demoRestartCapabilities(): string[] {
+  let kept = false;
+  try { kept = new URLSearchParams(location.search).has('demo-holder-confined'); } catch { /* no location: the plain restart */ }
+  return [NODE_RESTART_CAPABILITY, ...(kept ? [HOLDER_CONFINED_CAPABILITY] : [])];
+}
 
 export const demoMachines = [
   // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).

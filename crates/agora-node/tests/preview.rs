@@ -205,6 +205,7 @@ fn through_hub(n: &Node, e: &Env, cmds: Vec<Cmd>) -> Vec<CommandResponse> {
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         },
     )
     .unwrap();
@@ -887,6 +888,7 @@ fn hub_link(
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         },
     )
     .unwrap();

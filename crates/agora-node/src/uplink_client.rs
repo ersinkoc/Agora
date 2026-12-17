@@ -297,6 +297,9 @@ pub struct HubLink {
     pub spawner: Option<Arc<crate::spawn::Spawner>>,
     /// ADR-0122: the shared items this node verifies; `share.items` is offered while its policy gives them.
     pub shared: Option<Arc<crate::shared_items::SharedItems>>,
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): whether the node keeps its confined agents through a restart
+    /// (`node.holder.confined.v1`). `None`: never offered.
+    pub holder_confined: Option<Arc<crate::holder::HolderConfined>>,
 }
 
 /// What the hub answered (its `CommandOk`, if any), or the error: the hub's own as it sent it, or the link's (t-3146).
@@ -1278,7 +1281,7 @@ pub async fn run_once(
     sink: &Arc<EventSink>,
     stop: &AtomicBool,
 ) -> Result<(), LinkError> {
-    let offers = offers_for(link.state_dir.as_deref());
+    let offers = offers_for(link.state_dir.as_deref(), link.holder_confined.as_deref());
     run_once_noting(link, sink, stop, &AtomicBool::new(false), offers, None).await
 }
 
@@ -1586,10 +1589,16 @@ pub struct PolicyOffers {
     pub restart: bool,
     /// ADR-0067 Amendment A3: turning Tailscale access on or off from the window (`remote.from_window`), where a runner is installed.
     pub remote_access: bool,
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): this node keeps its confined agents through a restart (its holder does, under
+    /// the `sandbox.hold` it started with). Not policy alone: it changes when the holder in use does.
+    pub holder_confined: bool,
 }
 
 /// What this machine's policy lets a link offer now: read at each dial, and again while a link is up ([`offers_changed`]).
-fn offers_for(state_dir: Option<&std::path::Path>) -> PolicyOffers {
+fn offers_for(
+    state_dir: Option<&std::path::Path>,
+    holder: Option<&crate::holder::HolderConfined>,
+) -> PolicyOffers {
     PolicyOffers {
         installs: crate::agent_installs::offered_for(state_dir),
         self_updates: crate::self_updates::offered_for(state_dir),
@@ -1599,7 +1608,16 @@ fn offers_for(state_dir: Option<&std::path::Path>) -> PolicyOffers {
         gh_read: crate::github::connect::gh_read_offered_for(state_dir),
         restart: crate::updates::restart_offered_for(state_dir),
         remote_access: crate::remote_access::offered_for(state_dir),
+        holder_confined: holder.is_some_and(crate::holder::HolderConfined::offered),
     }
+}
+
+/// ADR-0160 Amendment A decision 7 (t-6584 step 8): `node.holder.confined.v1` while the dial's offers say this node keeps its confined
+/// agents through a restart; never in the fixed list.
+fn holder_confined_capability(offers: &PolicyOffers) -> Option<&'static str> {
+    offers
+        .holder_confined
+        .then_some(agora_protocol::handshake::NODE_HOLDER_CONFINED_V1)
 }
 
 /// Resolves once the connection the hub took has been up for [`OFFERS_STEADY`] and the machine's policy now offers something
@@ -1609,6 +1627,7 @@ fn offers_for(state_dir: Option<&std::path::Path>) -> PolicyOffers {
 /// the dial (turning `flow` on, say) is refused by the hub as a missing capability until the next link.
 async fn offers_changed(
     state_dir: Option<std::path::PathBuf>,
+    holder: Option<Arc<crate::holder::HolderConfined>>,
     dialled: PolicyOffers,
     accepted: &AtomicBool,
 ) {
@@ -1624,9 +1643,11 @@ async fn offers_changed(
             continue;
         }
         let dir = state_dir.clone();
-        let now = tokio::task::spawn_blocking(move || offers_for(dir.as_deref()))
-            .await
-            .unwrap_or(dialled);
+        let holder = holder.clone();
+        let now =
+            tokio::task::spawn_blocking(move || offers_for(dir.as_deref(), holder.as_deref()))
+                .await
+                .unwrap_or(dialled);
         if now != dialled {
             return;
         }
@@ -1827,6 +1848,9 @@ where
     if offers.restart {
         capabilities.push(agora_protocol::handshake::NODE_RESTART_V1);
     }
+    // ADR-0160 Amendment A decision 7 (t-6584 step 8): offered only while this node keeps its confined agents through a restart, so the
+    // window's restart and update dialogs count them as kept on this machine only then.
+    capabilities.extend(holder_confined_capability(&offers));
     // ADR-0067 Amendment A3 (t-6760): offered only where the program installed the runner and the policy allows it.
     if offers.remote_access {
         capabilities.push(agora_protocol::handshake::REMOTE_ACCESS_V1);
@@ -4249,7 +4273,10 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         let r = {
                             // The offers this dial says, read once: the `Hello` carries this value and the watcher compares against it,
                             // so a change at any moment after it is seen.
-                            let dialled_offers = offers_for(dialled.state_dir.as_deref());
+                            let dialled_offers = offers_for(
+                                dialled.state_dir.as_deref(),
+                                dialled.holder_confined.as_deref(),
+                            );
                             let connected_url = std::sync::Mutex::new(None);
                             let run = run_once_noting(
                                 &dialled,
@@ -4286,6 +4313,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                             };
                             let changed = offers_changed(
                                 dialled.state_dir.clone(),
+                                dialled.holder_confined.clone(),
                                 dialled_offers,
                                 &accepted,
                             );
@@ -4716,6 +4744,38 @@ mod tests {
         assert!(!CAPABILITIES.contains(&agora_protocol::handshake::FLOW_SPECIALISTS_V1));
     }
 
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): a dial offers `node.holder.confined.v1` only while the node's probe says it
+    /// keeps its confined agents (its `sandbox.hold` on, a live holder session of link version 7, on a system whose holder starts them;
+    /// the rule's own test covers the versions); a link with no probe never offers it, and it is never in the fixed list.
+    #[test]
+    fn a_node_offers_to_keep_its_confined_agents_only_while_its_holder_does() {
+        use crate::holder::{HolderConfined, HolderHub, HolderSetup};
+        use agora_protocol::handshake::NODE_HOLDER_CONFINED_V1;
+        let hub = || {
+            Some(Arc::new(HolderHub::new(HolderSetup {
+                home: std::env::temp_dir().join("agora-no-such-home"),
+                exe: std::path::PathBuf::from("agora"),
+            })))
+        };
+        let offered =
+            |probe: Option<&HolderConfined>| holder_confined_capability(&offers_for(None, probe));
+        assert_eq!(offered(None), None);
+        assert_eq!(offered(Some(&HolderConfined::new(true, None))), None);
+        assert_eq!(offered(Some(&HolderConfined::new(false, hub()))), None);
+        // No live session (no holder had yet, or one gone): not offered (agent-246's read).
+        assert_eq!(offered(Some(&HolderConfined::new(true, hub()))), None);
+        // Offers that say so (a live session of link version 7: `holder::holder_confined_offered`'s own test) carry the word.
+        let keeps = PolicyOffers {
+            holder_confined: true,
+            ..PolicyOffers::default()
+        };
+        assert_eq!(
+            holder_confined_capability(&keeps),
+            Some(NODE_HOLDER_CONFINED_V1)
+        );
+        assert!(!CAPABILITIES.contains(&NODE_HOLDER_CONFINED_V1));
+    }
+
     /// ADR-0175 decision 5 (t-6332): a node with a mesh offers to keep the hub's team statement, team writer or not; one without a mesh
     /// keeps none (it answers a statement with a missing capability). Never in the fixed list.
     #[test]
@@ -4804,6 +4864,7 @@ mod tests {
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         };
         let started = std::time::Instant::now();
         let (at, _) = dial_first(&link, &urls).await.unwrap();
@@ -5408,6 +5469,7 @@ mod tests {
                 state_dir: None,
                 certs: None,
                 spawner: None,
+                holder_confined: None,
             };
             assert!(dial_hub(&link, &url).await.is_err());
             // The same old hub, through the proof-only notify (which trusts the CA before): reached.
@@ -6724,6 +6786,7 @@ mod tests {
                     state_dir: None,
                     certs: None,
                     spawner: None,
+                    holder_confined: None,
                 };
                 let r = dial_hub(&l, &url).await;
                 hub.abort();

@@ -179,6 +179,9 @@ impl Node {
         } else {
             None
         };
+        // ADR-0160 Amendment A decision 7: whether this node keeps its confined agents is the value it starts with, as its supervisor
+        // reads it (a policy file changed later counts from the next node).
+        let hold_confined = sandbox.hold();
         sup.set_sandbox(sandbox);
         // t-6088 B3b: a restart after a crash is started by the supervision loop below with the lock let go.
         sup.set_defer_restarts(true);
@@ -341,9 +344,12 @@ impl Node {
         let mut taken_up = Vec::new();
         // t-6465: opened first, so the holder's take-up finds a held agent started just before the node went (t-6472 follow-up).
         let spawn_record = Arc::new(crate::spawn_record::SpawnRecord::open(&cfg.data_dir));
+        let mut holder_confined = crate::holder::HolderConfined::new(hold_confined, None);
         if let Some(setup) = holder {
             let hub = Arc::new(crate::holder::HolderHub::new(setup));
             taken_up = take_up_held(&hub, &mut sup, &ledger, cfg, &spawn_record.rows_now());
+            holder_confined =
+                crate::holder::HolderConfined::new(hold_confined, Some(Arc::clone(&hub)));
             sup.set_holder(hub);
         }
         // t-6465: the processes an earlier node spawned but had not yet written to the ledger when it ended (killed between a spawn and
@@ -2241,6 +2247,7 @@ impl Node {
             grants,
             spawner,
             shared,
+            holder_confined: Arc::new(holder_confined),
             updates,
             chat: Arc::clone(&chat),
             devices,

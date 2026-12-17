@@ -986,6 +986,16 @@ impl HolderHub {
         }
     }
 
+    /// The link version agreed with the holder, while a live session exists.
+    pub fn link_version(&self) -> Option<u16> {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|s| !s.gone())
+            .map(|s| s.link_version)
+    }
+
     /// The holder's process, as the ledger records it, while a live session exists.
     pub fn identity(&self) -> Option<(u32, u64)> {
         self.current
@@ -997,10 +1007,87 @@ impl HolderHub {
     }
 }
 
+/// ADR-0160 Amendment A decision 7 (t-6584 step 8): whether a node offers `node.holder.confined.v1`, so the window counts its confined
+/// agents as kept through a restart or an update: its `sandbox.hold` is on (as the node started with it), its holder runs the
+/// confining step for terminals and adapters alike (`through_holder`: [`agora_platform::HOLDER_RUNS_STEP`]), and it has a live
+/// session with a holder that speaks link version 7 or later (`live_session_version`; `None`: no live session, a holder gone or never
+/// had, which never counts: agent-246's read). A node with no session yet offers it once its first held start opens one (the offers
+/// are read again while a link is up, which redials once). Per machine, as the window counts: an agent that live holder could not
+/// take (full, an environment that is not UTF-8) still ends with the node. Linux only (`os`, the leader's decision): a macOS holder
+/// from before step 7 also speaks link version 7 and answers every confined start `NotHere`, and a macOS holder never takes a
+/// confined adapter, so there the word waits for macOS's real-run proof and a holder-capability distinction.
+pub fn holder_confined_offered(
+    os: &str,
+    hold: bool,
+    through_holder: bool,
+    live_session_version: Option<u16>,
+) -> bool {
+    os == "linux"
+        && hold
+        && through_holder
+        && live_session_version.is_some_and(|v| v >= crate::holder_link::LINK_VERSION_CONFINED)
+}
+
+/// [`holder_confined_offered`] for a running node: read at each dial and while a link is up (`offers_changed`), from the value the
+/// node started with and its holder's current session (no supervisor lock).
+pub struct HolderConfined {
+    hold: bool,
+    hub: Option<Arc<HolderHub>>,
+}
+
+impl HolderConfined {
+    pub fn new(hold: bool, hub: Option<Arc<HolderHub>>) -> Self {
+        Self { hold, hub }
+    }
+
+    pub fn offered(&self) -> bool {
+        holder_confined_offered(
+            std::env::consts::OS,
+            self.hold,
+            agora_platform::HOLDER_RUNS_STEP && self.hub.is_some(),
+            self.hub.as_ref().and_then(|h| h.link_version()),
+        )
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): the word is offered only with `sandbox.hold` on, on a system whose holder starts
+    /// confined agents, and with a live holder session of link version 7 or later: never with none (agent-246's read) or an older one.
+    #[test]
+    fn a_node_says_it_keeps_its_confined_agents_only_when_its_holder_does() {
+        use crate::holder_link::LINK_VERSION_CONFINED as V7;
+        let linux = |hold, through, v| holder_confined_offered("linux", hold, through, v);
+        assert!(linux(true, true, Some(V7)));
+        assert!(linux(true, true, Some(V7 + 1)));
+        assert!(!linux(true, true, Some(V7 - 1)));
+        // No live session (the holder is gone, or none was had yet): never, whatever the policy (agent-246's read).
+        assert!(!linux(true, true, None));
+        assert!(!linux(false, true, None));
+        assert!(!linux(false, true, Some(V7)));
+        assert!(!linux(true, false, None));
+        assert!(!linux(true, false, Some(V7)));
+        // Linux only (the leader's decision): a macOS holder of link version 7 may be one from before step 7, and never takes a
+        // confined adapter; Windows has no such start.
+        for os in ["macos", "windows"] {
+            assert!(
+                !holder_confined_offered(os, true, true, Some(V7 + 1)),
+                "{os}"
+            );
+        }
+        // No holder set up: never.
+        assert!(!HolderConfined::new(true, None).offered());
+        // A hub whose holder was never had (no such home): no live session, so not offered either.
+        let hub = Arc::new(HolderHub::new(HolderSetup {
+            home: std::env::temp_dir().join("agora-no-such-home"),
+            exe: PathBuf::from("agora"),
+        }));
+        assert_eq!(hub.link_version(), None);
+        assert!(!HolderConfined::new(true, Some(hub)).offered());
+    }
 
     /// ADR-0162 (b) step 1b: a holder of link version 4 or later takes the login on a descriptor; every older one in the environment.
     /// Where no descriptor travels to the holder (Windows, agent-204's review) every version is the environment.

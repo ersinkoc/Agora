@@ -223,6 +223,7 @@ impl Rig {
             state_dir: None,
             certs: None,
             spawner: None,
+            holder_confined: None,
         };
         let n = DIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = tmp(&format!("{}-{id}-{n}", self.tag));
@@ -702,6 +703,7 @@ fn a_node_renews_its_own_short_certificate_and_stays_connected_past_the_original
         state_dir: None,
         certs: Some(Arc::clone(&r) as Arc<dyn CertSource>),
         spawner: None,
+        holder_confined: None,
     };
     let m = rig.machines.iter().find(|m| m.id == "m").unwrap();
     let timer = link_renewal::spawn(Arc::clone(&r)).unwrap();
@@ -995,6 +997,7 @@ fn a_machine_whose_certificate_ended_joins_again_under_its_id_without_a_restart_
         state_dir: None,
         certs: Some(Arc::clone(&r) as Arc<dyn CertSource>),
         spawner: None,
+        holder_confined: None,
     };
     let _node = spawn(Arc::clone(&events), link).unwrap();
     std::thread::sleep(Duration::from_secs(3));

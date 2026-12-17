@@ -200,6 +200,11 @@ pub const HUB_RESTART_V1: &str = "hub.restart.v1";
 /// ADR-0019 Amendment D (t-6172): the node restarts in place without an update on its owner's signed decision (`NodeRestart`), under a
 /// supervisor that restarts it and its policy `node.restart`. Named in the schema step; offered by nobody until the node step.
 pub const NODE_RESTART_V1: &str = "node.restart.v1";
+/// ADR-0160 Amendment A decision 7 (t-6584 step 8): this node keeps its confined agents through a restart or an update, its holder
+/// starting them with the node's own confining step. Offered only while the running node's `sandbox.hold` is on, it runs on Linux
+/// (not macOS until its real-run proof), and it has a live holder session of link version 7; the hub publishes it, and the window's
+/// restart and update dialogs then count such a machine's confined agents as kept.
+pub const NODE_HOLDER_CONFINED_V1: &str = "node.holder.confined.v1";
 /// ADR-0019 Amendment D (t-6172): the hub restarts into the program it runs on its owner's word (`HubRestartPlain`), under
 /// `agora supervise hub`. Named in the schema step; offered by nobody until the hub step.
 pub const HUB_RESTART_PLAIN_V1: &str = "hub.restart.plain.v1";
@@ -371,6 +376,7 @@ pub const NAMED: &[&str] = &[
     HUB_RELEASES_CHECK_V1,
     HUB_RESTART_V1,
     NODE_RESTART_V1,
+    NODE_HOLDER_CONFINED_V1,
     HUB_RESTART_PLAIN_V1,
     NODE_RENAME_V1,
     FLOW_V1,

@@ -1190,6 +1190,9 @@ pub struct Node {
     pub spawner: Arc<crate::spawn::Spawner>,
     /// ADR-0122: the owner's shared skills and MCP servers this node verified and gives its agents.
     pub shared: Arc<crate::shared_items::SharedItems>,
+    /// ADR-0160 Amendment A decision 7 (t-6584 step 8): whether this node keeps its confined agents through a restart, for the hub link's
+    /// `node.holder.confined.v1`.
+    pub holder_confined: Arc<crate::holder::HolderConfined>,
     /// ADR-0019 Amendment A (t-601): updates from the hub (its link is set when the hub connection is made).
     pub updates: Arc<crate::updates::Updates>,
     /// The conversations of the agents without a terminal (ADR-0038, ADR-0090).
