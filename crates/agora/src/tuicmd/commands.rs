@@ -297,15 +297,7 @@ pub(super) fn command(
                 return false;
             };
             let snapshot = session.with_overflow(&s);
-            let writer = selected
-                .split_once('/')
-                .map(|(node, _)| node)
-                .filter(|writer| {
-                    snapshot
-                        .local_review_boards
-                        .iter()
-                        .any(|board| board.node_id == *writer && board.project_id == project)
-                });
+            let writer = local_board_writer(&snapshot, &selected, &project);
             c.notice = over_console(say, c, session, None, rx, |session, ask| {
                 board_view(say, session, ask, &project, writer)
             });
@@ -2209,4 +2201,19 @@ pub(super) fn split_kinds(
         )
     });
     (installed, line)
+}
+
+pub(super) fn local_board_writer<'a>(
+    snapshot: &agora_protocol::v1::Snapshot,
+    selected: &'a str,
+    project: &str,
+) -> Option<&'a str> {
+    selected
+        .split_once('/')
+        .map(|(node, _)| node)
+        .filter(|writer| {
+            snapshot.local_review_boards.iter().any(|board| {
+                board.node_id == *writer && agora_core::same_project(&board.project_id, project)
+            })
+        })
 }

@@ -49,8 +49,11 @@ pub fn choices(
     notices: Option<&ProjectNoticesSettings>,
     pickup: Option<&TaskPickupSettings>,
 ) -> Choices {
-    let in_project =
-        |agent: &str| crate::board::project_of(s, agent).as_deref() == Some(project_id);
+    let in_project = |agent: &str| {
+        crate::board::project_of(s, agent)
+            .as_deref()
+            .is_some_and(|p| agora_core::same_project(p, project_id))
+    };
     // A channel an agent of the project wrote to, in the messages the snapshot holds.
     let mut channels: Vec<String> = crate::traffic::messages(s)
         .into_iter()
@@ -67,12 +70,12 @@ pub fn choices(
     let mut machines: Vec<(String, String)> = s
         .checkouts
         .iter()
-        .filter(|c| c.project_id == project_id)
+        .filter(|c| agora_core::same_project(&c.project_id, project_id))
         .map(|c| c.node_id.clone())
         .chain(
             s.workspaces
                 .iter()
-                .filter(|w| w.project_id == project_id)
+                .filter(|w| agora_core::same_project(&w.project_id, project_id))
                 .map(|w| w.node_id.clone()),
         )
         .chain(
@@ -419,5 +422,35 @@ mod tests {
         assert!(l.contains(&"  tui-settings-no-channels".to_string()));
         assert!(l.contains(&"  tui-settings-paused-shared".to_string()));
         assert_eq!(l.last().map(String::as_str), Some("tui-settings-keys"));
+    }
+
+    #[test]
+    fn matches_choices_when_project_id_differs_by_case_or_git_suffix() {
+        let mut s = snapshot();
+        for c in &mut s.checkouts {
+            if c.project_id == "p" {
+                c.project_id = "github.com/Org/Repo.git#1".into();
+            }
+        }
+        for w in &mut s.workspaces {
+            if w.project_id == "p" {
+                w.project_id = "github.com/Org/Repo.git#1".into();
+            }
+        }
+        for a in &mut s.agents {
+            if a.project_id == "p" {
+                a.project_id = "github.com/Org/Repo.git#1".into();
+            }
+        }
+        let c = choices(&s, "github.com/org/repo#1", None, None);
+        assert_eq!(c.channels, ["#build"]);
+        assert_eq!(
+            c.machines,
+            [
+                ("mac".to_string(), "macbook".to_string()),
+                ("vps".into(), "vps".into())
+            ]
+        );
+        assert_eq!(c.kinds, ["codex"]);
     }
 }

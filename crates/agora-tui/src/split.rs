@@ -562,7 +562,9 @@ pub(crate) fn project_name(s: &Snapshot, a: &AgentSnapshot) -> String {
         .checkouts
         .iter()
         .find(|c| {
-            !a.project_id.is_empty() && c.project_id == a.project_id && c.node_id == a.node_id
+            !a.project_id.is_empty()
+                && agora_core::same_project(&c.project_id, &a.project_id)
+                && c.node_id == a.node_id
         })
         .map(|c| folder(&c.path))
         .filter(|n| !n.is_empty());
@@ -2264,5 +2266,32 @@ mod tests {
         assert_eq!(machine_name(&n), "box");
         n.hostname.clear();
         assert_eq!(machine_name(&n), "n7");
+    }
+
+    #[test]
+    fn project_name_matches_checkout_across_case_and_git_suffix() {
+        let s = Snapshot {
+            checkouts: vec![agora_protocol::v1::CheckoutSnapshot {
+                node_id: "n1".into(),
+                project_id: "github.com/org/repo#1".into(),
+                path: "/home/user/MyRepo".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let literal = AgentSnapshot {
+            node_id: "n1".into(),
+            project_id: "github.com/org/repo#1".into(),
+            folder: String::new(),
+            ..Default::default()
+        };
+        let folded = AgentSnapshot {
+            node_id: "n1".into(),
+            project_id: "github.com/Org/Repo.git#1".into(),
+            folder: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(project_name(&s, &literal), "MyRepo");
+        assert_eq!(project_name(&s, &folded), "MyRepo");
     }
 }

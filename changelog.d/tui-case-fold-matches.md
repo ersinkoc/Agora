@@ -1,0 +1,1 @@
+- The terminal view finds a project's folder, notices, team and review board when its address differs only in letter case or a trailing .git.

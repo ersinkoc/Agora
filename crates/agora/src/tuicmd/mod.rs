@@ -1308,14 +1308,14 @@ fn read_notices(session: &mut Session, c: &mut Console) {
             .as_ref()
             .map(|s| s.review_enabled_project_ids.clone())
             .unwrap_or_default();
-        rows.retain(|n| n.personal || projects.contains(&n.project_id));
+        retain_enabled_project_notices(&mut rows, &projects);
         for project in projects {
             if c.notices_refused.1 {
                 break;
             }
             match session.project_notices(&project) {
                 Ok(list) => {
-                    rows.retain(|n| n.personal || n.project_id != project);
+                    drop_project_notices(&mut rows, &project);
                     rows.extend(list.into_iter().map(|n| Notice {
                         notice_id: n.notice_id,
                         project_id: n.project_id,
@@ -1329,7 +1329,7 @@ fn read_notices(session: &mut Session, c: &mut Console) {
                 }
                 Err(e) => {
                     if refused(&e) {
-                        rows.retain(|n| n.personal || n.project_id != project);
+                        drop_project_notices(&mut rows, &project);
                         c.notices_refused.1 = true;
                         break;
                     }
@@ -1421,6 +1421,19 @@ static STDIN_GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 fn terminal_gone() -> bool {
     STDIN_GONE.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn retain_enabled_project_notices(rows: &mut Vec<agora_tui::traffic::Notice>, projects: &[String]) {
+    rows.retain(|n| {
+        n.personal
+            || projects
+                .iter()
+                .any(|p| agora_core::same_project(&n.project_id, p))
+    });
+}
+
+fn drop_project_notices(rows: &mut Vec<agora_tui::traffic::Notice>, project: &str) {
+    rows.retain(|n| n.personal || !agora_core::same_project(&n.project_id, project));
 }
 
 #[cfg(test)]

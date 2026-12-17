@@ -329,7 +329,7 @@ pub fn render(
     let folder = |project: &str| {
         s.checkouts
             .iter()
-            .find(|c| c.project_id == project)
+            .find(|c| agora_core::same_project(&c.project_id, project))
             .and_then(|c| {
                 c.path
                     .trim_end_matches(['/', '\\'])
@@ -2434,5 +2434,22 @@ mod tests {
         for shown in ["Grü\\u{34f}ße", "ça\\u{3164}lış", "漢\\u{2800}字-😀"] {
             assert!(text.contains(shown), "missing {shown:?}: {text:?}");
         }
+    }
+
+    #[test]
+    fn render_resolves_checkout_folder_across_case_and_git_suffix() {
+        let mut snap = snapshot();
+        snap.checkouts[0].project_id = "github.com/org/repo#1".into();
+        snap.checkouts[0].path = "/w/MyRepo".into();
+
+        // Control: literal match resolves folder name
+        snap.agents[0].project_id = "github.com/org/repo#1".into();
+        let control = render(&snap, false, false, "", "", 0, 0, &t).join("\n");
+        assert!(control.contains("MyRepo"), "control missing: {control:?}");
+
+        // Bug: unfolded agent project_id misses checkout folder name
+        snap.agents[0].project_id = "github.com/Org/Repo.git#1".into();
+        let folded = render(&snap, false, false, "", "", 0, 0, &t).join("\n");
+        assert!(folded.contains("MyRepo"), "folded missing: {folded:?}");
     }
 }

@@ -308,6 +308,15 @@ fn decode_welcome(f: &Frame) -> Option<agora_protocol::v1::Welcome> {
     agora_protocol::v1::Welcome::decode(f.payload.as_slice()).ok()
 }
 
+fn filter_project_notices_page(
+    notices: Vec<agora_protocol::v1::ProjectNotice>,
+    project_id: &str,
+) -> impl Iterator<Item = agora_protocol::v1::ProjectNotice> + '_ {
+    notices.into_iter().filter(move |n| {
+        agora_core::same_project(&n.project_id, project_id) && !n.notice_id.is_empty()
+    })
+}
+
 #[cfg(test)]
 fn welcome_role(frame: &Frame) -> Option<PersonRole> {
     decode_welcome(frame).map(|welcome| welcome.person_role())
@@ -1239,11 +1248,7 @@ impl Session {
                 break;
             };
             let more = page.more;
-            rows.extend(
-                page.notices
-                    .into_iter()
-                    .filter(|n| n.project_id == project_id && !n.notice_id.is_empty()),
-            );
+            rows.extend(filter_project_notices_page(page.notices, project_id));
             let Some(last) = rows.last().filter(|_| more) else {
                 break;
             };
@@ -4666,5 +4671,30 @@ mod sign_in_tests {
         }
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].kind, KIND_BEHIND);
+    }
+
+    #[test]
+    fn project_notices_filter_folds_project_id_case() {
+        let notices = vec![
+            agora_protocol::v1::ProjectNotice {
+                notice_id: "n-1".into(),
+                project_id: "github.com/Acme/Repo#abc123".into(),
+                ..Default::default()
+            },
+            agora_protocol::v1::ProjectNotice {
+                notice_id: "n-other".into(),
+                project_id: "github.com/Acme/Other#abc123".into(),
+                ..Default::default()
+            },
+            agora_protocol::v1::ProjectNotice {
+                notice_id: "".into(),
+                project_id: "github.com/acme/repo#abc123".into(),
+                ..Default::default()
+            },
+        ];
+        let kept: Vec<_> =
+            filter_project_notices_page(notices, "github.com/acme/repo#abc123").collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].notice_id, "n-1");
     }
 }

@@ -4691,4 +4691,55 @@ mod confirm_tests {
             "the split console and the plain view each ask"
         );
     }
+
+    #[test]
+    fn tui_notices_retain_folds_project_id() {
+        let notice = |id: &str, project_id: &str, personal: bool| agora_tui::traffic::Notice {
+            notice_id: id.into(),
+            project_id: project_id.into(),
+            task_id: "t-1".into(),
+            channel: "ch".into(),
+            personal,
+            accepted_ms: 0,
+            created_ms: 1,
+            flow: None,
+        };
+        let mut rows = vec![
+            notice("n-match", "github.com/Acme/Repo#root", false),
+            notice("n-other", "github.com/Acme/Other#root", false),
+            notice("n-personal", "github.com/Acme/Other#root", true),
+        ];
+        retain_enabled_project_notices(&mut rows, &["github.com/acme/repo#root".into()]);
+        let ids: Vec<_> = rows.iter().map(|n| n.notice_id.as_str()).collect();
+        assert_eq!(ids, vec!["n-match", "n-personal"]);
+
+        drop_project_notices(&mut rows, "github.com/acme/repo#root");
+        let after: Vec<_> = rows.iter().map(|n| n.notice_id.as_str()).collect();
+        assert_eq!(after, vec!["n-personal"]);
+    }
+
+    #[test]
+    fn local_board_writer_folds_project_id() {
+        use super::commands::local_board_writer;
+        let mut snapshot = agora_protocol::v1::Snapshot::default();
+        snapshot
+            .local_review_boards
+            .push(agora_protocol::v1::LocalReviewBoardSnapshot {
+                node_id: "n1".into(),
+                project_id: "github.com/acme/repo#root".into(),
+                ..Default::default()
+            });
+        assert_eq!(
+            local_board_writer(&snapshot, "n1/a1", "github.com/Acme/Repo#root"),
+            Some("n1")
+        );
+        assert_eq!(
+            local_board_writer(&snapshot, "n2/a1", "github.com/Acme/Repo#root"),
+            None
+        );
+        assert_eq!(
+            local_board_writer(&snapshot, "n1/a1", "github.com/Acme/Other#root"),
+            None
+        );
+    }
 }

@@ -318,7 +318,7 @@ fn task_title(s: &Snapshot, n: &Notice) -> Option<String> {
         .iter()
         .find(|t| {
             t.local_board_node_id.is_empty()
-                && t.project_id == n.project_id
+                && agora_core::same_project(&t.project_id, &n.project_id)
                 && t.task_id == n.task_id
         })
         .map(|t| crate::board::one_line(&t.title, crate::board::TITLE_MAX))
@@ -1224,5 +1224,32 @@ mod tests {
             })
             .collect();
         assert_eq!(counts, [2, 3, 1]);
+    }
+
+    #[test]
+    fn task_title_matches_across_project_id_case_and_git_suffix() {
+        let s = Snapshot {
+            tasks: vec![agora_protocol::v1::TaskSnapshot {
+                project_id: "github.com/org/repo#1".into(),
+                task_id: "t-1".into(),
+                title: "Fix it".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let notice = |project_id: &str| Notice {
+            notice_id: "n-1".into(),
+            project_id: project_id.into(),
+            task_id: "t-1".into(),
+            channel: "#build".into(),
+            personal: false,
+            accepted_ms: 1,
+            created_ms: 1,
+            flow: None,
+        };
+        let literal = notice("github.com/org/repo#1");
+        let folded = notice("github.com/Org/Repo.git#1");
+        assert_eq!(task_title(&s, &literal).as_deref(), Some("Fix it"));
+        assert_eq!(task_title(&s, &folded).as_deref(), Some("Fix it"));
     }
 }

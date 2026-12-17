@@ -105,7 +105,7 @@ fn team_of<'a>(
         snapshot
             .team
             .iter()
-            .filter(move |t| agora_core::fold_project_id(&t.project_id) == project_id)
+            .filter(move |t| agora_core::same_project(&t.project_id, project_id))
     };
     let mine = |t: &&v1::ProjectTeam| {
         !t.local_board_node_id.is_empty()
@@ -787,5 +787,19 @@ mod tests {
             ]
         );
         assert!(rows(&snap, None).is_empty());
+    }
+
+    #[test]
+    fn team_of_matches_unfolded_project_id_argument() {
+        let snap = v1::Snapshot {
+            team: vec![v1::ProjectTeam {
+                project_id: "github.com/org/repo#1".into(),
+                team_version: 3,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(team_of(&snap, "github.com/org/repo#1", "").is_some());
+        assert!(team_of(&snap, "github.com/Org/Repo.git#1", "").is_some());
     }
 }
