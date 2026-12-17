@@ -1,0 +1,1 @@
+- The install script now says in plain words when the folder it was given cannot be written to, and installs nothing, instead of ending with a bare message from mkdir or cp.

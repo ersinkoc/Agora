@@ -245,7 +245,11 @@ install_main() {
             dir="$HOME/.local/bin"
         fi
     fi
-    mkdir -p "$dir"
+    # A folder this user cannot create or write to (/usr/local/bin without root, a file in the way) stops here in plain words, with
+    # nothing installed, rather than as the bare message of mkdir or cp.
+    if ! mkdir -p "$dir" 2> /dev/null || [ ! -d "$dir" ] || [ ! -w "$dir" ]; then
+        die "$dir cannot be used: it is not a folder this user may write to (nothing was installed); run this as the user who will use $BIN and pass --dir with one of your own folders"
+    fi
     old_version=""
     if [ -x "$dir/$BIN" ]; then
         old_version=$("$dir/$BIN" --version 2>/dev/null | awk '{print $NF; exit}' || true)

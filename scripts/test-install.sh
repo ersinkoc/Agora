@@ -230,6 +230,21 @@ else
     failures=$((failures + 1))
 fi
 
+# A folder that cannot be used is said in plain words before anything is installed, not left to a bare "mkdir: ..." of the tool.
+publish 0.3.51 0.3.51
+rm -rf "${T:?}/home"
+mkdir -p "$T/home"
+: > "$T/notadir"
+code=$(PATH="$T/fake:$PATH" HOME="$T/home" AGORA_HOME="$T/home/.agora" \
+    sh "$T/install.sh" --no-service --no-desktop --version 0.3.51 --dir "$T/notadir" > "$T/out" 2>&1; echo $?)
+if [ "$code" != 0 ] && grep -q "^error: $T/notadir .*nothing was installed" "$T/out" && ! grep -q '^mkdir' "$T/out"; then
+    echo "ok   a --dir that cannot be used is refused in plain words"
+else
+    echo "FAIL a --dir that cannot be used is refused in plain words: exit $code"
+    sed 's/^/     /' "$T/out"
+    failures=$((failures + 1))
+fi
+
 # Without an ssh-keygen that checks signatures, --unsigned: the program must still say the version asked for.
 cat > "$T/fake/ssh-keygen" << 'KG'
 #!/bin/sh

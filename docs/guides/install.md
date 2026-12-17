@@ -299,6 +299,22 @@ transaction once the installed release is newer than the pending version.
   `~/.agora/hub/hub-policy.toml`. If you started the hub with `agora hub run --hub-dir DIR`, use `DIR/hub-policy.toml`.
 - Closing the browser changes nothing: Agora and your agents keep running.
 
+## Remove Agora
+
+Agora has no uninstaller: you undo what the installer did. Stop it first, while the program is still there.
+
+1. **Stop it.** Run `agora service remove` if Agora starts when you log in, then `agora down --agents`. Without `--agents` the
+   agents keep running.
+2. **Delete the program.** On Linux and macOS, delete `~/.local/bin/agora` (or the folder named on the `Installed ...` line the
+   installer printed). On Linux also delete `~/.local/bin/agora-desktop-linux-x86_64.AppImage`. On macOS delete `Agora.app` from
+   `/Applications` or `~/Applications`. On Windows, delete the folder `%LOCALAPPDATA%\Programs\agora`.
+3. **Take the folder off `PATH`.** On Linux and macOS, delete the line that ends with `# added by the agora installer` from
+   `~/.profile` and from `~/.bashrc`, `~/.bash_profile` or `~/.zshrc`, and with Fish delete `~/.config/fish/conf.d/agora.fish`.
+   On Windows, remove the folder from your user `PATH`.
+4. **Keep or delete your data.** The `.agora` folder in your home folder holds this machine's identity, settings and logs, and
+   on the machine that runs your Agora the sign-ins and history. Delete it only when you will not use this Agora again: it
+   cannot be brought back.
+
 ## If something goes wrong
 
 Run `agora doctor` on the affected machine. A disk warning identifies the data folder and remaining space
