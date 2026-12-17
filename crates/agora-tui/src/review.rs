@@ -162,6 +162,19 @@ fn header_name(rest: &str) -> String {
             return unquote(&format!("\"{}", &rest[at + 4..]));
         }
     }
+    // `a/P b/P` names one path twice; split it in the middle so a folder containing ` b/` (`a/x b/f b/x b/f`) is not cut at its own ` b/`.
+    if let Some(after_a) = rest.strip_prefix("a/") {
+        if after_a.len() > 3 && (after_a.len() - 3) % 2 == 0 {
+            let half = (after_a.len() - 3) / 2;
+            if after_a.is_char_boundary(half)
+                && after_a.is_char_boundary(half + 3)
+                && &after_a[half..half + 3] == " b/"
+                && after_a[..half] == after_a[half + 3..]
+            {
+                return after_a[half + 3..].to_string();
+            }
+        }
+    }
     rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_string()
 }
 
@@ -674,5 +687,34 @@ mod tests {
         assert_eq!(buf[(0, 3)].fg, Color::Red);
         assert_eq!(buf[(0, 4)].fg, Color::Green);
         assert!(row(5).starts_with("5–8/8  tui-review-keys"), "{}", row(5));
+    }
+
+    #[test]
+    fn summary_keeps_folder_containing_space_b_slash_in_diff_header() {
+        let diff = "diff --git a/x b/f.rs b/x b/f.rs\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/x b/.env b/x b/.env\nindex 1..2 100644\n";
+        let secret = [agora_protocol::v1::SecretFileChange {
+            path: "x b/.env".into(),
+            added: 3,
+            removed: 1,
+        }];
+        assert_eq!(
+            summary(diff, &secret),
+            [
+                FileChange {
+                    path: "x b/f.rs".into(),
+                    added: 1,
+                    removed: 1,
+                    hidden: false,
+                    unread: false,
+                },
+                FileChange {
+                    path: "x b/.env".into(),
+                    added: 3,
+                    removed: 1,
+                    hidden: true,
+                    unread: false,
+                },
+            ]
+        );
     }
 }

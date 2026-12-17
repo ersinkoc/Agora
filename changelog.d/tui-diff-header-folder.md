@@ -1,0 +1,1 @@
+- The terminal diff summary shows the right file name for a folder whose name contains " b/".
