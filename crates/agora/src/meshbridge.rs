@@ -793,21 +793,24 @@ mod tests {
         assert!(took < Duration::from_secs(3), "{took:?}");
     }
 
-    /// agent-246's read: no try starts at or after the cutoff, and the failure comes back at it.
+    /// agent-246's read: no try starts at or after the cutoff, and the failure comes back at it. What is proved is when tries start,
+    /// not how many fit: a slow runner oversleeps (CI's macOS run 50000114328 slept 200 ms for a 50 ms wait and made two tries in 300
+    /// ms), so the bound leaves room for a few and only two are asked for. The loop without the check after its last sleep dials at
+    /// the cutoff and fails here.
     #[test]
     fn no_try_starts_after_the_bound() {
         let began = Instant::now();
         let mut tries = Vec::new();
-        let bound = Duration::from_millis(300);
+        let bound = Duration::from_secs(1);
         let got: std::io::Result<()> = first_connection_by(bound, || {
             tries.push(began.elapsed());
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))
         });
         assert!(got.is_err());
-        assert!(tries.len() >= 3, "{tries:?}");
+        assert!(tries.len() >= 2, "{tries:?}");
         assert!(tries.iter().all(|t| *t < bound), "{tries:?}");
         assert!(began.elapsed() >= bound);
-        assert!(began.elapsed() < bound + Duration::from_secs(1));
+        assert!(began.elapsed() < bound + Duration::from_secs(2));
     }
 
     /// agent-246's read: a path that is not a socket at all. Whether the first try says "nobody serves it" (Linux) or something
