@@ -1,0 +1,20 @@
+# Lines the name flip (scripts/flip-brand.mjs --tests / --docs) leaves alone, reviewed once: <path glob> TAB <fragment of the line>.
+# An empty fragment skips the whole file. These are fixtures (a project's name, a folder, a path) or words that are not the product's
+# name as the person reads it; the product name itself is flipped everywhere else.
+apps/web/src/components/projectQuota*.test.tsx	name="Agora"
+apps/web/src/components/projectQuota*.test.tsx	name: 'Agora'
+apps/web/src/net/projectsSync.test.ts	'Agora'
+apps/web/src/components/reminders.test.tsx	document.title
+apps/web/src/components/reminders.test.tsx	(2) Agora
+apps/web/src/components/reminders.test.tsx	min) Agora
+apps/web/src/net/alert.test.ts	titleWithCount('Agora'
+crates/agora-core/src/brand.rs	
+crates/agora/src/update.rs	"Agora",
+crates/agora-node/src/spawn/remote.rs	
+crates/agora-platform/src/linux.rs	"Agora"
+crates/agora-platform/src/windows.rs	join("Agora")
+crates/agora-tui/src/board.rs	#ab12
+crates/agora-tui/src/split.rs	"Agora"
+apps/desktop/src-tauri/src/main.rs	"Agora"
+apps/desktop/src-tauri/src/main.rs	) Agora"
+crates/agora-platform/src/linux.rs	Starts the Agora node

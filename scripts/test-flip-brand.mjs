@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EN_SUFFIX, TR_SUFFIX, flipLine, flipText, messageFiles } from './flip-brand.mjs';
+import { EN_SUFFIX, TR_SUFFIX, flipCodeLine, flipFile, flipLine, flipProse, flipText, messageFiles } from './flip-brand.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..');
@@ -39,6 +39,37 @@ assert.equal(flip('Bu Agora uygulaması ve bir Agora.', 'tr'), 'Bu Agora Wing uy
 assert.equal(flip("`agora'nın` ve Agora'nın", 'tr'), "`agora'nın` ve Agora Wing'in");
 assert.equal(Object.keys(EN_SUFFIX).join(), 's');
 
+
+// --- Tests: only string and regex literals move; comments, identifiers and a bare name outside a string are left (and counted).
+assert.equal(flipCodeLine(`expect(t).toContain('Your Agora');`).line, `expect(t).toContain('Your Agora Wing');`);
+assert.equal(flipCodeLine('expect(t).toBe("Agora\'da henüz denenmedi");').line, 'expect(t).toBe("Agora Wing\'de henüz denenmedi");');
+assert.equal(flipCodeLine('assert!(text.contains("newer Agora"), "{text}");').line, 'assert!(text.contains("newer Agora Wing"), "{text}");');
+assert.equal(flipCodeLine('let t = r#"say Agora"#;').line, 'let t = r#"say Agora Wing"#;');
+assert.equal(flipCodeLine('expect(x).toMatch(/^Agora removes/);').line, 'expect(x).toMatch(/^Agora Wing removes/);');
+assert.equal(flipCodeLine('// Agora in a comment').line, '// Agora in a comment');
+assert.equal(flipCodeLine('const Agora = 1; use(Agora2); AGORA_HOME').n, 0);
+assert.equal(flipCodeLine('const a = Agora;').bare, 1);
+assert.equal(flipCodeLine('Agora is in "this Agora"').bare, 1);
+assert.deepEqual(flipCodeLine('x("Agora\'lar")').unknown, ['lar']);
+
+// --- Docs: prose only; code spans, fenced blocks, links, addresses, paths and file names are kept.
+const prose = (s) => flipProse(s, false).line;
+assert.equal(prose('Agora keeps your agents; ask your Agora.'), 'Agora Wing keeps your agents; ask your Agora Wing.');
+assert.equal(prose("Agora'nın hub'ı ve Agora'ya"), "Agora Wing'in hub'ı ve Agora Wing'e");
+assert.equal(prose('See `agora hub` and `Agora` and [the Agora guide](docs/Agora/x.md).'), 'See `agora hub` and `Agora` and [the Agora Wing guide](docs/Agora/x.md).');
+assert.equal(prose('Open https://github.com/ersinkoc/Agora/releases or github.com/ersinkoc/Agora now'), 'Open https://github.com/ersinkoc/Agora/releases or github.com/ersinkoc/Agora now');
+assert.equal(prose('Run Agora.app, D:\\Codebox\\PROJECTS\\Agora and ~/Codebox/Agora'), 'Run Agora.app, D:\\Codebox\\PROJECTS\\Agora and ~/Codebox/Agora');
+assert.equal(flipProse('Agora in a fence', true).line, 'Agora in a fence');
+const doc = ['Agora says hi', '```', 'Agora in a block', '```', 'Agora again'].join('\n');
+assert.equal(flipFile('docs/x.md', doc, [], 'docs').text, ['Agora Wing says hi', '```', 'Agora in a block', '```', 'Agora Wing again'].join('\n'));
+// The reviewed skip list: a fragment keeps a line, an empty fragment keeps the file.
+const skipLine = [[/^docs\/x\.md$/, 'says hi']];
+assert.equal(flipFile('docs/x.md', doc, skipLine, 'docs').lines, 1);
+assert.equal(flipFile('docs/x.md', doc, [[/^docs\/x\.md$/, '']], 'docs').lines, 0);
+// Rust test code: only `#[cfg(test)]` items are flipped in a src file, never the code around them.
+const rs = ['fn code() { say("Agora"); }', '#[cfg(test)]', 'mod tests {', '    fn t() { assert!(x.contains("Agora")); }', '}'].join('\n');
+assert.equal(flipFile('crates/a/src/lib.rs', rs, [], 'tests').text.split('\n').filter((l) => l.includes('Agora Wing')).length, 1);
+
 // --- A suffix the table lacks is never guessed: the line stays as it is, and the script says so.
 const unknown = flipLine("Agora'lar yeni", 'tr');
 assert.deepEqual(unknown, { line: "Agora'lar yeni", changed: false, unknown: ['lar'] });
@@ -53,6 +84,12 @@ assert.deepEqual(r.unknown, [[4, 'lar']]);
 const real = spawnSync('node', [script, '--root', repo], { encoding: 'utf8' });
 assert.equal(real.status, 0, real.stdout + real.stderr);
 assert.match(real.stdout, / 0 suffixes without a rule/, real.stdout);
+// The test and doc modes know every suffix the tree holds too, and leave no name in a string for a person to look at.
+for (const mode of ['--tests', '--docs']) {
+  const m = spawnSync('node', [script, '--root', repo, mode], { encoding: 'utf8' });
+  assert.equal(m.status, 0, m.stdout + m.stderr);
+  assert.match(m.stdout, / 0 suffixes without a rule/, m.stdout);
+}
 const dir = mkdtempSync(join(tmpdir(), 'flip-'));
 try {
   cpSync(join(repo, 'locales'), join(dir, 'locales'), { recursive: true });
