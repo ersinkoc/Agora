@@ -8,6 +8,7 @@ import type { Crumb, Place, PlaceProps } from './place';
 import { SIDE_DEFAULT, SIDE_MIN, saveSideWidth, shownSideWidth, sideMax, useBarVariant, useSideWidth } from './nav';
 import { SideFold } from './sideHead';
 import { Resizer } from '../components/Resizer';
+import { useSelectionSlide } from '../components/kit/useSelectionSlide';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { WindowFrame } from '../net/desktopFrame';
@@ -38,6 +39,9 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const ownFrame = useContext(WindowFrame);
   // The top bar's right side folds into More by fit (topFit.ts), whatever it holds: never two of its controls on each other.
   const [endRef, fold] = useTopFit(props.state.link !== 'live');
+  // The rail's selection slide (ADR-0024 Amendment B): going to another place, its tint moves there from the place left.
+  const barRef = useRef<HTMLElement | null>(null);
+  useSelectionSlide(barRef, '.shell-place[aria-current]', props.nav.place, 'shell-place__ghost');
   const dragged = useSideWidth();
   const room = sideRoom ?? sideMax();
   const sideWidth = shownSideWidth(dragged, room);
@@ -140,7 +144,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         <div className="shell-top__search" {...topDrag()}>{search}</div>
         <div className="shell-top__end" ref={endRef} {...topDrag()}><TopFold.Provider value={fold}>{end}</TopFold.Provider>{ownFrame && <WindowButtons />}</div>
       </header>
-      <nav className="shell-bar" aria-label={t('shell-places')}>
+      <nav ref={barRef} className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}
         <span className="shell-bar__gap" />
         {/* #1280: every machine's health at a glance, above the foot, where Machines is one click away. */}

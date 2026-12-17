@@ -9,6 +9,7 @@ export { Pill, StatusMark, StatusPill, Tag, stateTone, type Tone } from './Pill'
 export { StateRing } from './StateRing';
 export { RoleBadge, roleWords, type RoleAway } from './RoleBadge';
 export { SegmentedControl, type Segment } from './SegmentedControl';
+export { useSelectionSlide } from './useSelectionSlide';
 export { StatTile } from './StatTile';
 export { Toggle } from './Toggle';
 export { Tooltip } from './Tooltip';

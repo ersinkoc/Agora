@@ -27,6 +27,7 @@ import { pathParts } from '../net/paneTools';
 import { badgeText, railItems, railLabel, resolveTab, type RailTab } from './rail';
 import { useCommands } from '../keys/registry';
 import { ariaKey, shownKey, useKeymap } from '../keys/view';
+import { useSelectionSlide } from './kit/useSelectionSlide';
 
 type Tab = RailTab;
 
@@ -92,6 +93,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   const seen = useRef(needs);
   useEffect(() => { if (needs > seen.current && without !== 'needs') onTab('needs', false); seen.current = needs; }, [needs]); // eslint-disable-line react-hooks/exhaustive-deps
   const rail = useRef<HTMLElement>(null);
+  // The selection slide (ADR-0024 Amendment B): choosing another tab moves its tint there; opening or folding the panel does not slide.
+  useSelectionSlide(rail, ".rail__btn[aria-selected='true']", open ? active : undefined, 'rail__ghost');
   // The side panel's commands (docs/ux/keybindings.md): Alt+Shift+1 to 6 by default open the subject at that place of the rail; the
   // same key again closes the panel.
   useCommands(Object.fromEntries(Array.from({ length: 6 }, (_, i) => {

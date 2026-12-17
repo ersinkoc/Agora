@@ -67,8 +67,14 @@
      their own (white/agent-85's finding of the maintainer's bar). */
   overflow-x: hidden; scrollbar-width: thin;
   background: var(--surface-0); border-inline-end: 1px solid var(--border);
+  position: relative;
 }
 .shell-bar__gap { flex: 1; }
+/* The selection slide (useSelectionSlide): the current place's tint, moving from the place left to the new one under the icons. */
+.shell-place__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-s); background: var(--tint-accent); }
+.shell-bar[data-sliding] > .shell-place[aria-current] { background: transparent; }
+/* The ghost lands on the tint: the current place takes it at once, never fading in under or after the ghost. */
+.shell-bar > .shell-place[aria-current] { transition: none; }
 .shell-place {
   position: relative; width: calc(var(--shell-bar-w) - 8px); max-width: 100%; min-width: 0; height: 52px; flex: none; display: grid; justify-items: center; align-content: center; gap: 2px;
   border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-12); cursor: pointer;

@@ -294,6 +294,11 @@
   .fm-row[aria-selected='true'] { background: var(--tint-accent); }
   .fm-row:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
   .rail__btn[aria-selected='true'] { @apply text-accent; background: var(--tint-accent); }
+  /* The selection slide (useSelectionSlide): the chosen tab's tint moves under the icons from the tab left; the tab takes it at once. */
+  :is(.rail, .inspector__tabs) { position: relative; }
+  .rail__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-s); background: var(--tint-accent); }
+  :is(.rail, .inspector__tabs) > .rail__btn[aria-selected='true'] { transition: none; }
+  :is(.rail, .inspector__tabs)[data-sliding] > .rail__btn[aria-selected='true'] { background: transparent; }
   .rail__badge { @apply absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-surface-2 px-1 text-center text-xs leading-4 font-semibold text-ink; border: 1px solid var(--border); }
   .rail__badge--alert { @apply border-transparent bg-needs-you text-on-accent; }
   /* The name and shortcut of a rail icon: beside it, towards the panel, on hover and keyboard focus. */
