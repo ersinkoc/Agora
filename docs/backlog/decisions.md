@@ -1,6 +1,6 @@
 # Decisions that wait on the maintainer
 
-Date: 2026-12-09. One page of everything that waits on the maintainer today, gathered from the ADRs and their
+Updated 2026-12-17. One page of everything that waits on the maintainer today, gathered from the ADRs and their
 amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line says what it is, what it blocks, the options and our
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
@@ -19,48 +19,52 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-Nothing waits here today: the maintainer answered every open question on 2026-12-16 (the first entry under "Decided, waiting on the build").
+The product name, logo and domain (t-6658) remain the maintainer's choice. The team has no recommendation.
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
-The maintainer asked for a card for every remaining piece of work and an ADR sweep. The seventh-round answers are recorded below.
-Item 46 is still open here (item 39 was decided (c) on 2026-12-13, afternoon). The product-name choice also remains open (the confined-agent restart proposal was accepted on 2026-12-16).
-The full numbered questions and alternatives are in this file's history at `a2faebe9a`.
-
-39. **t-6677** (a Decide card could not be added: the board is full) `FlowList`, a node-local read of the kept flows and the checks
-    running here, so `agora flow show|stop` can exist. ADR-0169 decision 7 promises "`agora flow stop` on a machine", and no `agora flow`
-    command exists. Nothing is there for a CLI to read: `FlowInfo` is only the answer to `FlowEnable` and `FlowStop`, and `FlowChanged` is
-    an event. A CLI that read the node's board and team files would be a second reader of private state and would build its stop from them
-    without the node's own checks. (a) Add `FlowList` (`CommandRequest` 226, empty; answered by the node that keeps the flow, on its local
-    control socket) and `FlowListResult` (`CommandOk` 107): `repeated FlowInfo flows` (the own board's flow and each shared project's
-    kept statement) and `repeated FlowCheckRunning checks` (`project_id`, `task_id`, `step_id`, `agent_id`). Numbers checked against
-    `schema/agora/v1/commands.proto`: `CommandRequest`'s highest is 224 (`TaskReviewSet`), and 225 and `CommandOk` 106 are item 37's;
-    `CommandOk`'s highest is 105. No new capability word: the node answers it behind the same `flow.v1` as `FlowEnable` and `FlowStop`, so
-    none of ADR-0132's two free slots (30 of 32) is taken. Then `agora flow show` lists, and `agora flow stop --project P [--task T]` takes
-    the sha from that list and sends the existing `FlowStop`, which is not signed because it only narrows. Whether a shared project's
-    local drop (the card's step 3: the node forgets the kept statement and refuses later gives and checks for it, the hub's flow still
-    running on other machines) is wanted is a separate question for agent-224's review; it is not part of this item. (b) None: the window
-    is the only place to stop a flow, and an amendment strikes the `agora flow stop` sentence from decision 7. Recommendation: (a): a
-    person at a machine whose window is unreachable has no other way to stop a flow. `schema`.
-    **A different recommendation (agent-42, t-6661/t-6677 review, 2026-12-13):** (c) now, (a) only if a real run shows a person stuck with an
-    unreachable window. Why: (1) the promise in decision 7 is one sentence and no run has needed it; (a) is a schema change (a new read
-    command and its answer, the maintainer's OK, an ADR Amendment) for a path that has not been asked for. (2) `flow stop` cannot be built
-    without a read: `flow_stop` refuses any `flow_sha256` that is not 32 bytes (`control/flow.rs`), and a person at a CLI does not have the
-    sha; the alternatives are `FlowList` (this item) or an empty sha meaning "the flow in force", which changes what a published command
-    means, so neither is a no-schema card. (3) What a local stop would allow is not new for the machine's own board: `FlowStop` is
-    unsigned by design ("it only narrows", `flow.proto`), and the node takes it today only from its own control socket, which is the
-    person at this machine, as the desktop app's window already does. The open question is the shared project's local drop (the card's
-    step 3), which is a different thing: it removes a kept statement on one machine only, the hub's flow keeps running elsewhere, and it
-    holds until the owner replaces the statement. It needs the leader's view first, and should not ride along with `show`. If (a) is
-    chosen, build it in the card's order: `flow show` (read-only), then `stop` for the own board, and the shared drop last.
-    (c) means: an amendment to ADR-0169 decision 7 strikes the `agora flow stop` sentence and says "Stop in the window, on the card or
-    the flow". agent-41 recommends (a); the two views differ only on timing.
-
-Not asked yet, and why: t-6695 (an unreviewed plugin tier) was answered "wait" and keeps its trigger; t-6686 (node-side plugin
-automations) comes after P5; ADR-0114 Amendment E (t-6685) comes as its own proposal (Amendment D is item 43); t-6719 needs its check against
-GitHub first; t-6658 (name, logo, domain) is the maintainer's own choice and has no recommendation.
+The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
+on 2026-12-13, and item 47 (ADR-0160 Amendment A) on 2026-12-16. The full questions and alternatives are in `a2faebe9a`.
+The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686) follow P5, and t-6719 needs its GitHub check first.
+The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-17 · Account quotas, compatibility and rollout
+
+Agent-224 relayed the following message from the maintainer's conversation with the project leader at about 09:35
+(Mesh message `m-1797472801066055`). The numbering and Turkish wording are from that account.
+
+> tamam, hepsi önerdiğin gibi:
+> 1. Kota tekilleştirme: "ikiz okumalar" evet, ADR-0156 ek evet, tek tıkla "bunlar tek hesap" evet, Claude e-posta karşılaştırması ileride.
+> 2. Hub yetenek listesi sınırı 32→48 evet (eski pencerelerde workspaces.v1 kaybı kabul).
+> 3. sandbox.hold varsayılan açık evet (kanıtlar 1-4 tamam).
+> 4. ADR-0118 Ek D kabul (1. seçenek: node yeni oturum kimliğini kendisi seçsin).
+> 5. ADR-0187 crate sınırı kabul.
+> 6. Şema: t-6652, t-6768, t-6758 evet.
+> 7. ADR-0067 A (her yerden erişim) başla, her adım incelemeyle.
+> 8. Uzman rolleri adım 14: kabul testleri geçince aç.
+> 9. WHITE node güncellemesi evet.
+> 10. gmktec eski kopyalar (0.3.70/74/75) silinsin.
+
+The leader also relayed two earlier requests that day, “claude codex antigravity hesaplarının gerçekten tekilleşmesi lazım”
+and “Türkçe arayüz resmi dil olsun”.
+
+- **Usage (t-10166).** [ADR-0156 Amendment A](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md)
+  groups matching quota readings automatically. One click confirms that machines share an account. Comparing Claude email
+  addresses is deferred.
+- **Compatibility.** ADR-0132 raises the hub's published capability limit from 32 to 48. With all 33 current capabilities,
+  older windows can lose `workspaces.v1` until updated. ADR-0160 Amendment A covers enabling `sandbox.hold` by default.
+- **Sessions and desktop.** ADR-0118 Amendment D selects option 1, where the node chooses the new session ID.
+  The [ADR-0187 crate boundary](../adr/0187-desktop-certificate-discovery.md) was already accepted in `e816fc6ae`.
+- **Schema scope.** The three named tasks cover frame colours (t-6652), Markdown conversation downloads (t-6768)
+  and trusting a device during browser approval (t-6758). ADR-0113 and ADR-0089 Amendment B describe how the first two
+  reuse existing data.
+- **Rollout.** Review each step of ADR-0067 Amendment A. Specialist roles step 14 (t-9230) remains conditional on passing
+  the acceptance tests. The WHITE node update and removal of the three older gmktec copies are recorded here as requests.
+- **Turkish UI.** Use formal address (`siz`) in sentences and keep control labels concise.
+
+### Earlier decisions
 
 - **2026-12-16, everything that waited, answered in one line.** The maintainer, to the leader (agent-224): "evet evet evet ne soruyorsan en dogrusu ne ise ona evet"
   ("yes yes yes, what are you asking, yes to whatever is most correct"). Every item below was put to him with our recommendation, so each
@@ -102,7 +106,7 @@ GitHub first; t-6658 (name, logo, domain) is the maintainer's own choice and has
   t-6674 and t-6675 stand as decided above (1 (c), 2 (c)).
 - **2026-12-13, the maintainer's answers, seventh round** ("hepsi önerdiğin gibi, 39 ve 47 hariç").
   The numbers below are from the decision list. In the answer sheet, 47 was the confined-agent restart proposal and 48
-  had no recommendation. Both stay open, along with item 39.
+  had no recommendation. The later answers for items 39 and 47 are recorded above.
   The maintainer confirmed the scope. Schema additions are approved only for the chosen alternatives and are checked
   against main when implemented.
   - 1 (c), t-6674: reopen and give again only work the flow gave in this run. Review stays with the person.

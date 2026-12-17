@@ -1,4 +1,4 @@
-# Roadmap (from 2026-11-21, updated 2026-12-15)
+# Roadmap (from 2026-11-21, updated 2026-12-17)
 
 The order the work is done in. One milestone at a time, top to bottom; inside a milestone, the tasks in their order unless a task waits
 on a gate. From 2026-11-26 work lands straight on `main` after local tests (fmt, clippy, the affected tests, the web checks, docs
@@ -16,9 +16,8 @@ Gates, written in the task:
 Every open **decision** and **human** item, with the Proposed ADRs and amendments, is gathered on one page for the maintainer:
 [decisions](decisions.md) (options, recommendation, and what each unblocks).
 
-**Waiting on the maintainer (2026-12-13):** the items on [decisions](decisions.md), most of them in its
-[seventh round](decisions.md#seventh-round-2026-12-13-the-decisions-the-plan-1212-sweep-found) (what the plan-1212 sweep found). A card
-that waits on one carries the label `decision`; nothing below is built on a Proposed ADR.
+See [open questions](decisions.md#waiting-for-an-answer) and the [decision log](decisions.md#decided-waiting-on-the-build)
+for the current status. A card waiting for a decision carries the label `decision`. Work starts once the relevant ADR is accepted.
 
 Owner: the merger session (Claude, Linux) builds unless the task says otherwise.
 
@@ -81,7 +80,7 @@ Plan for 0.3.76 (2026-12-15): five lanes, one owner each, and a release when lan
 pushes its own finished steps; the leader reviews every risky one first (auth, approvals, mesh, networking, hot paths, schema).
 - A. Reach from anywhere (ADR-0067 Amendment A, agent-249): done on `main`: t-6759 the owner-only `GET /api/reach` and its read-only place
   (64bfdaf3e), t-6762 the QR code (ffac1ec2b), t-6757 a new browser asks in and the owner approves (hub 01db8f3f5, screen b76ad0ca8; auth,
-  reviewed before the push). Left: t-6758 and t-6760 are schema steps and wait for the maintainer's OK per step (M7.14). The web bundle
+  reviewed before the push). The two further schema steps, t-6758 and t-6760, have since shipped (M7.14). The web bundle
   is at 98.4% of its budget after the diet of t-7222; each web push reports the bytes left.
 - B. Proof replay of the node pile (agent-248): t-7214, t-7215 (approvals, cert_renew, lease_renewal, holder), each with a red test on `main`
   or dropped with a mutation proof; later, evidence-audit rounds on the crates with the least coverage.
@@ -612,7 +611,7 @@ Items already in M2 and M3 are not repeated here.
   (**schema**): all three built 2026-12-02, Windows' IPv6 socket and index included (9586a7ba6). Approve on the hub remains the pairing
   flow (t-6774, 2026-12-13). A browser's sign-in by the owner's approval (ADR-0065 decision 6 = ADR-0067 Amendment A5.1,
   `docs/specs/pairing.md` section 16) is built too, 2026-12-15: the hub's path (01db8f3f5) and the sign-in screen with "Ask the owner to
-  approve this browser" (b76ad0ca8). Left: trusting the new device in the same press (A5.2, t-6758, **schema**).
+  approve this browser" (b76ad0ca8). The owner can also trust the new device in the same press (A5.2, t-6758, a9c834801).
 - [x] **M7.6 Prices and the panel** (ADR-0021, ADR-0056): periodic price-catalog fetch (off until `agora hub prices auto on`), owner
   overrides (`agora hub prices set|unset|show`), manifest `model_map`, `agora panel` and `agora web` opening the browser, an exclusive
   bind of the panel port. Plain `agora` opens the panel on a node-only machine when the browser is its chosen interface (done
@@ -657,6 +656,7 @@ Items already in M2 and M3 are not repeated here.
 - [ ] **M7.14 Reach Agora from anywhere, from the window** (ADR-0067 Amendment A, Accepted 2026-12-10 with schema; plan:
   `docs/reviews/2026-12-10-reach-from-anywhere-plan.md`, parent t-6754). Built: A1 one name list (c4d0ff557), A6 the window says why instead
   of failing at a way in (10300b2d1), A2 the owner's read-only reach place, `GET /api/reach` (64bfdaf3e, bdfdaa62a), A5.4 the QR code of
-  the address (ffac1ec2b), A5.1 a new browser asks in and the owner approves with one press (01db8f3f5, b76ad0ca8). Left: A5.2 allow and
-  trust in one press (t-6758, **schema**), A3 Tailscale on and off from the window (t-6760, **schema**, a real tailnet on the Mac for the live
-  check), A4 the Cloudflare form (t-6679, **human**). The two schema steps wait for the maintainer's OK per step (t-7230).
+  the address (ffac1ec2b), A5.1 a new browser asks in and the owner approves with one press (01db8f3f5, b76ad0ca8), A5.2 allow and
+  trust in one press (t-6758, a9c834801), A3 Tailscale on and off from the window (t-6760, e55a418f5).
+  The A3 live check needs a real tailnet on the Mac. A4 covers the Cloudflare form (t-6679, **human**).
+  Each step gets a review before push, as recorded in the [decision log](decisions.md#decided-waiting-on-the-build).
