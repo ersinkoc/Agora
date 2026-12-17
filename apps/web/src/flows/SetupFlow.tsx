@@ -16,13 +16,14 @@ import { commandLine, slotWord, type Flow, type FlowBinding } from './flow';
 import { checksByHolder } from './flowCheckHolders';
 import { edgeAt, edgeKeysOf, type EdgePath } from './flowEdit';
 import { readFlow, type FlowError } from './flowRead';
-import { FlowSetupMachines, FLOW_MACHINE_CHOICE_KEY, type FlowMachineWarning } from './FlowSetupMachines';
+import { machineFlowPermissionLabel } from '../components/MachineFlow';
+import { FlowSetupMachines, type FlowMachineWarning } from './FlowSetupMachines';
 import { FlowEditor } from './FlowEditor';
 import { confirmedSpecialist } from './SpecialistFlow';
 import type { SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
-import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowSource, type FlowState, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
 import './flows.css';
 
 export const FLOW_HOURS: readonly number[] = [1, 2, 4, 8, 12, 24];
@@ -234,7 +235,7 @@ interface PendingSign {
   checks: { n: number; command: string; dir: string; timeoutS: number; envPairs: string[]; metric?: { after: string; atLeast?: number; atMost?: number } }[];
   messages: { n: number; to: string; text: string }[];
   edgeNotes: { from: number; to: number; note: string; tail: boolean }[];
-  machines: { id: string; name: string; choice: MachineFlowChoice }[];
+  machines: FlowMachine[];
   machineWarnings: readonly FlowMachineWarning[];
   limits: FlowLimits;
   hours: number;
@@ -722,7 +723,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm }
                   ? <span>{t('flow-sign-machines-none')}</span>
                   : machines.map((m) => (
                     <span key={m.id} data-flow-sign-machine={m.choice}>
-                      {t('flow-sign-machine', { machine: visible(m.name), choice: t(FLOW_MACHINE_CHOICE_KEY[m.choice]) })}
+                      {t('flow-sign-machine', { machine: visible(m.name), choice: machineFlowPermissionLabel(m) })}
                     </span>
                   ))}
               </dd>

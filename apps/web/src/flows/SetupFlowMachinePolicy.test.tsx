@@ -23,7 +23,8 @@ it.each([
       machines: () => [
         { id: 'other', name: firstName, choice: other },
         { id: 'work', name: 'Server', choice: actual },
-        { id: 'review', name: 'Review PC', choice: 'give_and_check' as const },
+        { id: 'review', name: 'Review PC', choice: 'give' as const },
+        { id: 'offline', name: 'Offline PC', choice: 'off' as const, online: false },
       ],
     };
     const host = document.createElement('div');
@@ -35,9 +36,13 @@ it.each([
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     try {
       act(() => root.render(<SetupFlowDialog source={source} flowKey="p" onClose={() => {}} />));
+      expect(document.querySelector('[data-flow-machine="give"]')?.textContent).toContain('Receive tasks');
       const setup = document.querySelector('[data-flow-machine-warn]');
       await act(async () => document.querySelector<HTMLButtonElement>('[data-flow-start]')?.click());
       expect(document.querySelector('[data-flow-sign-confirm]')).not.toBeNull();
+      const permissions = document.querySelector('[data-flow-sign-machines]')?.textContent;
+      expect(permissions).toContain('Review PC (Receive tasks)');
+      expect(permissions).toContain('Offline PC (Status unavailable)');
       const confirmation = document.querySelector('[data-flow-sign-warn]');
       expect([setup?.getAttribute('data-flow-machine-warn') ?? null, confirmation?.getAttribute('data-flow-sign-warn') ?? null],
         'both dialogs must use the policy of the Developer’s host, not another machine with the same name').toEqual(warning ? ['off', 'off'] : [null, null]);

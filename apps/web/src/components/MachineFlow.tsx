@@ -17,6 +17,10 @@ const modeLabel: Record<MachineFlowChoice, string> = {
 const modes: MachineFlowChoice[] = ['off', 'give', 'give_and_check'];
 const commandFor = (mode: MachineFlowChoice) => `agora node flow ${mode}`;
 
+export function machineFlowPermissionLabel({ choice, online }: Pick<FlowMachine, 'choice' | 'online'>): string {
+  return t(online === false ? 'machine-flow-unavailable' : modeLabel[choice]);
+}
+
 export function MachineFlow({ machine, owner, live }: { machine: MachineModel; owner: boolean; live: boolean }) {
   return <MachineFlowPermission machine={{
     id: machine.id, name: machine.name, os: machine.os, online: machine.online && live,
@@ -100,7 +104,7 @@ export function MachineFlowPermission({ machine, owner }: { machine: FlowMachine
   return <section className="kit-card grid min-w-0 content-start gap-3" aria-label={t('machine-flow-title')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="machine-section-title"><Icon name="flow" className="size-4 text-muted" />{t('machine-flow-title')}</h3>
-      <Pill tone={known && current !== 'off' ? 'finished' : 'plain'}>{t(known ? modeLabel[current] : 'machine-flow-unavailable')}</Pill>
+      <Pill tone={known && current !== 'off' ? 'finished' : 'plain'}>{machineFlowPermissionLabel(machine)}</Pill>
     </div>
     {owner && (canChangeLocally ? <>
       <div className="flex flex-wrap items-center gap-2">

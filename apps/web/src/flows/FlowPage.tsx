@@ -3,6 +3,7 @@
 // none, what a flow does and who sets one up.
 import type { ReactNode } from 'react';
 import { Icon } from '../components/Icon';
+import { machineFlowPermissionLabel } from '../components/MachineFlow';
 import { EmptyState } from '../components/kit';
 import { t } from '../i18n';
 import { resetShortText } from '../net/quota';
@@ -14,10 +15,8 @@ import { slotWord, type FlowBinding } from './flow';
 import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
-import { flowKey, useProjectFlow, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
 import './flows.css';
-
-const CHOICE_KEY: Record<MachineFlowChoice, string> = { give_and_check: 'flow-machine-give-and-check', give: 'flow-machine-give', off: 'flow-machine-off' };
 
 /** The tasks of the board in a run of this flow version, not ended. */
 export function tasksInFlow(board: BoardModel, flow: ProjectFlow): BoardTaskModel[] {
@@ -55,8 +54,8 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
   const machines = source.machines(key);
   const machineList = machines.length > 0 && <Panel title={t('flow-machines-title')}>
     <ul className="m-0 grid list-none p-0">{machines.map((m) => <li key={m.id} className="flow-row" data-flow-machine={m.choice}>
-      <Icon name={m.choice === 'off' ? 'shieldOff' : 'machine'} className="size-4 text-muted" />
-      <span className="grid min-w-0"><span className="truncate">{visible(m.name)}</span><span className="text-caption text-muted">{t(CHOICE_KEY[m.choice])}</span></span>
+      <Icon name={m.online !== false && m.choice === 'off' ? 'shieldOff' : 'machine'} className="size-4 text-muted" />
+      <span className="grid min-w-0"><span className="truncate">{visible(m.name)}</span><span className="text-caption text-muted">{machineFlowPermissionLabel(m)}</span></span>
       <a className="kit-btn kit-btn--sm ms-auto" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
     </li>)}</ul>
   </Panel>;
