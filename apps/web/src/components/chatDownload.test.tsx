@@ -104,3 +104,61 @@ it('a late read for the previous agent cannot grant the next agent a download', 
     expect(create).not.toHaveBeenCalled();
   } finally { act(() => root.unmount()); }
 });
+
+it('pins the displayed archive on click and never downloads a replacement', async () => {
+  const { root, create } = mount();
+  const version = new Uint8Array(32).fill(1);
+  const read = vi.fn(async () => ({ ...page, archiveVersion: new Uint8Array(32).fill(2) }));
+  try {
+    await act(async () => root.render(<ChatDownload read={read} version={version} />));
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => button()!.click());
+    expect(read).toHaveBeenCalledExactlyOnceWith(0, new Uint8Array());
+    expect(create).not.toHaveBeenCalled();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(t('chat-md-failed'));
+  } finally { act(() => root.unmount()); }
+});
+
+it('blocks duplicate saves and permits a fresh retry after a transient failure', async () => {
+  const { root, create, click } = mount();
+  let reject!: (error: Error) => void;
+  const read = vi.fn(async () => page).mockResolvedValueOnce(page)
+    .mockImplementationOnce(() => new Promise<typeof page>((_, fail) => { reject = fail; }));
+  try {
+    await act(async () => root.render(<ChatDownload read={read} />));
+    await act(async () => button()!.click());
+    const saving = host.querySelector('button')!;
+    expect(saving.disabled).toBe(true);
+    expect(saving.textContent).toBe(t('chat-md-saving'));
+    await act(async () => saving.click());
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => reject(Object.assign(new Error('offline'), { code: 'offline' })));
+    expect(create).not.toHaveBeenCalled();
+    expect(host.querySelector('[role=alert]')).toBeTruthy();
+    const retry = button();
+    expect(retry).toBeDefined();
+    expect(retry!.disabled).toBe(false);
+    await act(async () => retry!.click());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(click).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(button()?.disabled).toBe(false);
+  } finally { act(() => root.unmount()); }
+});
+
+it('releases the downloaded URL after the click even when the dialog is closed', async () => {
+  const { root, click } = mount();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => root.render(<ChatDownload read={async () => page} />));
+    await act(async () => button()!.click());
+    expect(click).toHaveBeenCalledOnce();
+    expect((click.mock.contexts[0] as HTMLAnchorElement).href).toBe('blob:conversation');
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  }
+  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:conversation');
+});

@@ -109,3 +109,63 @@ it('does not silently replace missing history with a partial file', async () => 
   await expect(render(async before => before ? { lines: [], more: false } : { lines: [line(2)], more: true }))
     .rejects.toThrow('chat.history_unavailable');
 });
+
+it('does not request even the first page when cancelled before the read', async () => {
+  const controller = new AbortController();
+  const read = vi.fn(async () => ({ lines: [line(1)], more: false }));
+  controller.abort();
+  await expect(chatMarkdown(read, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('discards the last page if cancelled while waiting for it', async () => {
+  const controller = new AbortController();
+  const read = async () => {
+    controller.abort();
+    return { lines: [line(1)], more: false };
+  };
+  await expect(chatMarkdown(read, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects invalid entry id %s', async id => {
+  await expect(render(async () => ({ lines: [line(id)], more: false }))).rejects.toThrow('chat.history_changed');
+});
+
+it('rejects a page that jumps forward across the cursor', async () => {
+  await expect(render(async before => ({ lines: [line(before ? 3 : 2)], more: !before })))
+    .rejects.toThrow('chat.history_changed');
+});
+
+it.each([0, 31, 33])('rejects an archive token with %i bytes even when its prefix matches', async length => {
+  const read = async () => ({ lines: [line(1)], more: false, archiveVersion: new Uint8Array(length) });
+  await expect(render(read, new Uint8Array(32))).rejects.toThrow('chat.history_changed');
+});
+
+it('includes text from prior pages in the byte budget and reports a cut inside the last page', async () => {
+  // 32 pages of 128 KiB minus one byte each leave room for exactly 32 ASCII bytes.
+  const text = 'x'.repeat(128 * 1024 - 1);
+  const read = vi.fn(async (before: number) => {
+    const id = before ? before - 1 : 34;
+    if (id > 2) return { lines: [line(id, text)], more: true };
+    return { lines: [line(1, 'omit'), line(2, 'y'.repeat(32))], more: false };
+  });
+  const md = await render(read);
+  expect(read).toHaveBeenCalledTimes(33);
+  expect(md.startsWith(t('chat-md-cut'))).toBe(true);
+  expect(md.includes('omit')).toBe(false);
+  expect(md.includes('y'.repeat(32))).toBe(true);
+  expect(md.match(/^## /gm)).toHaveLength(33);
+});
+
+it('uses localized labels and keeps unknown notice metadata out of the conversation', async () => {
+  const lines: ChatLine[] = [
+    { ...line(1, 'private fallback'), kind: 'notice', code: 'unknown.event', params: { detail: 'internal detail' } },
+    { ...line(2, 'consider'), kind: 'thought' },
+    { ...line(3, 'allow?'), kind: 'permission' },
+    { ...line(4, '+text'), kind: 'diff' },
+  ];
+  const md = await render(async () => ({ lines, more: false }));
+  expect(md.match(/^## .+$/gm)).toEqual(['chat-md-notice', 'tool-think', 'chat-md-permission', 'chat-md-diff'].map(key => '## ' + t(key)));
+  expect(md).toContain(t('notice-other'));
+  expect(md).not.toMatch(/unknown\.event|internal detail|private fallback/);
+});
