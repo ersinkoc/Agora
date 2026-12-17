@@ -109,7 +109,7 @@ the same entries when you search from elsewhere in the window.
   compatible release when one is known. Preview releases are offered to preview apps.
   Other update controls are for the owner of the whole hub (ADR-0019 Amendment C; `hub.releases.check.v1`):
   - **Check now** at the card's end lists again, which wakes the hub's check (at most once in 10 minutes); "Checking…" for 20 s, then
-    the new list, or "No newer version was found."
+    the new list, or "Nothing newer is known yet" with the 10-minute rule in words (a press inside the 10 minutes starts no check, so it never says that one found nothing).
   - **"Agora X is available."** with **Get it** for the newest release the hub knows of: the hub downloads it with every check
     (`ReleaseKeep`), "Downloading…" until it is kept; a refusal in words under the row (the check turned off in `hub-policy.toml`,
     a download already running, the release site out of reach, the release not passing its checks).

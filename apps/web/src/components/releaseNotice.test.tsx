@@ -68,10 +68,10 @@ describe('the release in Settings › About and updates', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('hub-policy.toml turns that off');
   });
 
-  it('says when Check now found nothing newer', () => {
+  it('says nothing newer is known, and that the check is made at most every 10 minutes, never that one was made', () => {
     act(() => setHubRelease(hub(), view({ none: true })));
     act(() => root.render(<AboutSettings version="0.3.66" machines={machines} />));
-    expect(text('[data-release="none"]')).toBe('No newer version was found.');
+    expect(text('[data-release="none"]')).toBe('Nothing newer is known yet. Your Agora looks for new versions at most every 10 minutes, so check again a little later.');
     expect(text('[data-release-check]')).toBe('Check now');
   });
 });
