@@ -737,6 +737,15 @@ the limit, measure level `z` on the entry package again before considering a cha
 The [earlier comparison](../reviews/2026-12-17-linux-release-size.md) measured a 6.62% increase in median
 board draw time when the TUI also used level `s` (t-9975, t-10361).
 
+[Release 0.3.84](https://github.com/ersinkoc/Agora/releases/tag/v0.3.84) (`35b65870f`) includes the entry-package
+override from `833d5cd33`. The release workflow copies the linked Linux executable directly to each download.
+The published file lengths leave the following room under Amendment B.
+
+| Linux target | Published bytes | Bytes below 41,000,000 |
+| --- | ---: | ---: |
+| `x86_64-unknown-linux-gnu` | 40,719,608 | 280,392 |
+| `aarch64-unknown-linux-gnu` | 34,756,080 | 6,243,920 |
+
 Release profile comparison (t-6240) used v0.3.68 (`75307e476`), Rust 1.99.1, and the same embedded web build within each pair.
 Sizes are raw binary bytes before any release signing or packaging.
 
