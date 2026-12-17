@@ -1,0 +1,1 @@
+- Assign a card design to each agent state, preview suggested combinations and let the list switch designs automatically (ADR-0024).

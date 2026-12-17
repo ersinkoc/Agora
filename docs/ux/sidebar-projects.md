@@ -162,11 +162,17 @@ to search field names and values or show only fields available for this agent. S
 moves or swaps it. The name stays on the card. Empty facts
 collapse, and a request can add a line so that even a compact card shows what needs attention. State and permission
 marks stay visible. Switching designs keeps drafts while the editor is open. Reset edits restores just the selected design.
-Saving keeps all edits and applies the selected design. Only the layouts and their names are saved in this browser.
+Saving keeps all edits and applies the selected design. This browser stores design names, layouts and state assignments.
 Cancel discards pending edits and removals. Each save merges only edited and explicitly removed designs with the
 latest browser data. When another window has changed the same design, saving stops with a warning. A failed
 write leaves the editor open. The gallery holds up to 100 custom designs and skips malformed entries on load.
 On a phone only the gallery scrolls sideways. The title and actions stay in view.
+
+**By state** previews a separate design for Working, Needs you, Idle, Finished and Unknown. Try suggested designs
+or choose any preset, custom design or Classic for each state. Default follows the design selected in the gallery.
+Choose Done, then apply in the editor. Clearing assignments or removing a linked design restores the default for
+the affected states. Changes to different states merge across tabs. Conflicting assignments show a warning.
+State assignments stay in this browser and are excluded from exported files.
 
 Line spacing can be compact, normal or relaxed. Choose a field to emphasize, such as the number, role or branch.
 The emphasis follows that field when moved and clears when the field is removed.

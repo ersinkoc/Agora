@@ -5,11 +5,11 @@ import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
 import { CardFace, cardValue, useCardWork, type Facts } from './CardFace';
 import {
-  cardFileBytes, cardLimit, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
-  presets, saveCards, spacing, useCards, withLines, type Field, type Layout, type Preferences,
+  cardFileBytes, cardLimit, cardStates, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
+  presets, saveCards, spacing, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns,
 } from './cardLayouts';
 import { Icon } from './Icon';
-import { Button } from './kit';
+import { Button, StatusMark } from './kit';
 
 function example(): Facts {
   return {
@@ -57,6 +57,7 @@ type Draft = { name: string; layout: Layout };
 function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { width: number; close: () => void }) {
   const prefs = useCards();
   const [base] = useState(prefs);
+  const [rules, setRules] = useState<StateDesigns>(base.byState ?? {});
   const [removed, setRemoved] = useState(new Set<string>());
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -93,6 +94,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   }
   function remove() {
     reset();
+    setRules(Object.fromEntries(Object.entries(rules).filter(([, value]) => value !== id)));
     if (fromFile) setImports(imports.filter(c => c.id !== id));
     else setRemoved(new Set(removed).add(id));
     setId('classic');
@@ -104,7 +106,8 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   }
   async function apply(copy: boolean) {
     if (saving) return;
-    const next: Preferences = { selected: id, custom: [] };
+    const byState = { ...rules };
+    const next: Preferences = { selected: id, custom: [], byState };
     const pending = new Map(edits);
     for (const design of imports) if (!pending.has(design.id)) pending.set(design.id, design);
     if (copy && draft) pending.set(id, { name, layout: draft });
@@ -116,6 +119,8 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       const label = change.name.trim() || t('cards-mine', { count: custom.length + next.custom.length + 1 });
       const entry = { id: selected, name: copy && key === id ? t('cards-copy-name', { name: label.slice(0, 48) }) : label, layout: change.layout };
       if (key === id) next.selected = selected;
+      // Edited presets become named designs. A copy leaves the original assignments intact.
+      if (!existing) for (const state of cardStates) if (byState[state] === key) byState[state] = selected;
       next.custom.push(entry);
     }
     setSaving(true);
@@ -133,6 +138,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}>
       <div className="flex items-center justify-between">
         <Dialog.Title className="kit-dialog__title me-auto">{t('cards-heading')}</Dialog.Title>
+        <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} />
         <CardFiles key={id} saved={base.custom} remaining={cardLimit - custom.length} onImport={addDesigns}
           selected={draft && { layout: draft, name: name.trim() || user?.name || t(`cards-preset-${id}`) }} />
         <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
@@ -222,6 +228,65 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       </div>
     </Dialog.Content>
   </Dialog.Portal>;
+}
+
+function StateCards({ rules, change, fallback, choices, edits }: {
+  rules: StateDesigns; change: (next: StateDesigns) => void; fallback: string;
+  choices: Preferences['custom']; edits: Map<string, Draft>;
+}) {
+  const [draft, setDraft] = useState<StateDesigns>();
+  const count = Object.keys(rules).length;
+  const label = (choice: Preferences['custom'][number]) => visible(edits.get(choice.id)?.name.trim() || choice.name);
+  const main = choices.find(c => c.id === fallback);
+  return <Dialog.Root open={!!draft} onOpenChange={open => setDraft(open ? rules : undefined)}>
+    <Dialog.Trigger asChild><Button size="sm" data-card-states="">{t('cards-states')}{count > 0 && <span>{count}</span>}</Button></Dialog.Trigger>
+    {draft && <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-surface-0/70" />
+      <Dialog.Content className="kit-dialog card-states">
+        <div className="flex items-center justify-between">
+          <Dialog.Title className="kit-dialog__title">{t('cards-states')}</Dialog.Title>
+          <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
+        </div>
+        <Dialog.Description className="m-0 text-muted">{t('cards-states-hint')}</Dialog.Description>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" data-card-suggest="" onClick={() => setDraft({ 'needs-you': 'watch', working: 'cockpit', idle: 'minimal', finished: 'git' })}>{t('cards-suggest')}</Button>
+          <Button size="sm" variant="ghost" data-card-clear="" onClick={() => setDraft({})}>{t('cards-clear-states')}</Button>
+        </div>
+        <div className="grid min-w-0 content-start gap-2 overflow-auto pe-1">
+          {cardStates.map(state => {
+            const choice = choices.find(c => c.id === (draft[state] ?? fallback));
+            const layout = choice && (edits.get(choice.id)?.layout ?? choice.layout);
+            const sample = example();
+            sample.agent.state = state;
+            if (state !== 'working') {
+              sample.doing = state === 'needs-you' ? t('cards-example-request') : undefined;
+              sample.agent.activity = undefined;
+            }
+            return <div key={state} className="card-state-row" data-assigned={!!draft[state]}>
+              <label>
+                <span className="flex items-center gap-2 font-semibold"><StatusMark state={state} />{t(`state-${state}`)}</span>
+                <select data-card-state={state} value={draft[state] ?? ''} onChange={event => {
+                  const next = { ...draft };
+                  if (event.target.value) next[state] = event.target.value;
+                  else delete next[state];
+                  setDraft(next);
+                }}>
+                  <option value="">{t('cards-default', { name: main ? label(main) : t('cards-classic') })}</option>
+                  <option value="classic">{t('cards-classic')}</option>
+                  {choices.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}
+                </select>
+              </label>
+              {layout ? <Preview layout={layout} facts={sample} /> : <span className="text-muted">{t('cards-classic')}</span>}
+            </div>;
+          })}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Dialog.Close asChild><Button>{t('team-cancel')}</Button></Dialog.Close>
+          <Button data-card-confirm="" variant="primary" onClick={() => { change(draft); setDraft(undefined); }}>{t('cards-confirm-states')}</Button>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>}
+  </Dialog.Root>;
 }
 
 function FieldPicker({ layout, facts, row, col, close, choose }: {

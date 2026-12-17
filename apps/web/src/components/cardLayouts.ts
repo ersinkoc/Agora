@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { UiState } from '../model';
 import { replaceHidden } from '../net/hidden';
 
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
@@ -54,7 +55,9 @@ export const presets: Record<string, Layout> = {
   full: card('ticket', 'small', ['number', 'name', 'role'], ['model', 'effort', 'context'], ['project', 'branch', 'files']),
 };
 
-export interface Preferences { selected: string; custom: { id: string; name: string; layout: Layout }[] }
+export const cardStates = ['needs-you', 'working', 'idle', 'finished', 'unknown'] as const satisfies readonly UiState[];
+export type StateDesigns = Partial<Record<UiState, string>>;
+export interface Preferences { byState?: StateDesigns; selected: string; custom: { id: string; name: string; layout: Layout }[] }
 const key = 'fleet.cardThemes.v1';
 function valid(layout: Layout) {
   return layout && fills.includes(layout.fill) && rails.includes(layout.rail) && frames.includes(layout.frame) && logos.includes(layout.logo) &&
@@ -117,8 +120,13 @@ export function readCards(raw: string | null): Preferences {
         if (custom.length === cardLimit) break;
       }
     }
-    const selected = data.selected;
-    if (typeof selected === 'string' && (Object.hasOwn(presets, selected) || seen.has(selected))) return { selected, custom };
+    const known = (id: unknown): id is string => typeof id === 'string' && (id === 'classic' || Object.hasOwn(presets, id) || seen.has(id));
+    const prefs: Preferences = { selected: known(data.selected) ? data.selected : 'classic', custom };
+    for (const state of cardStates) {
+      const id = data.byState?.[state];
+      if (known(id)) (prefs.byState ??= {})[state] = id;
+    }
+    return prefs;
   } catch { /* Missing or malformed document. */ }
   return { selected: 'classic', custom };
 }
@@ -162,9 +170,20 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
     }
     const custom = [...changes.custom, ...latest.custom.filter(c => !touched.has(c.id))];
     if (custom.length > cardLimit) return 'cards-limit';
-    const selected = changes.selected;
-    if (selected !== 'classic' && !Object.hasOwn(presets, selected) && !custom.some(c => c.id === selected)) return 'cards-conflict';
-    const next = { selected, custom };
+    const known = (id: string) => id === 'classic' || Object.hasOwn(presets, id) || custom.some(c => c.id === id);
+    const selected = changes.selected === base.selected && !removed.has(latest.selected) ? latest.selected : changes.selected;
+    if (!known(selected)) return 'cards-conflict';
+    const next: Preferences = { selected, custom };
+    for (const state of cardStates) {
+      const before = base.byState?.[state];
+      const now = latest.byState?.[state];
+      const wanted = changes.byState?.[state];
+      const id = before === wanted ? now : wanted;
+      if (before !== wanted && now !== before && now !== wanted) return 'cards-state-conflict';
+      if (!id || removed.has(id)) continue;
+      if (!known(id)) return 'cards-state-conflict';
+      (next.byState ??= {})[state] = id;
+    }
     localStorage.setItem(key, JSON.stringify(next));
     current = next;
     listeners.forEach(fn => fn());
@@ -175,8 +194,18 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
   } catch { return 'cards-save-failed'; }
 }
 export function useCards() { return useSyncExternalStore(subscribe, load, load); }
-export function layoutOf(prefs: Preferences) {
-  return prefs.custom.find(c => c.id === prefs.selected)?.layout ?? presets[prefs.selected];
+export function layoutOf(prefs: Preferences, state?: UiState): Layout | undefined {
+  const id = (state && prefs.byState?.[state]) ?? prefs.selected;
+  return prefs.custom.find(c => c.id === id)?.layout ?? presets[id];
+}
+
+export function cardViews(prefs: Preferences) {
+  const views = new Map(cardStates.map(state => {
+    const layout = layoutOf(prefs, state);
+    return [state, { layout, titles: layout?.lines.some(line => line.includes('title')) }] as const;
+  }));
+  const layouts = Array.from(views.values(), view => view.layout);
+  return { views, layouts };
 }
 
 // A field can occur only once. Move it into an empty slot, or exchange it with the current field.

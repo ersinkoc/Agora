@@ -28,7 +28,7 @@
 }
 .card-gallery > button:hover { background: var(--surface-2); }
 .card-gallery > button[aria-pressed=true] { border-color: var(--accent); background: var(--tint-accent); }
-.card-editor :is(select, input) {
+:is(.card-editor, .card-states) :is(select, input) {
   display: block;
   width: 100%;
   min-width: 0;
@@ -97,7 +97,7 @@
 [data-frame=ticket] [data-fact=number] { background: var(--surface-2); padding-inline: var(--space-1); border-radius: var(--radius-xs); }
 .card-line:first-child > [data-fact=number]:first-child { font-size: var(--text-16); }
 .card-line[data-request], .card-line > [data-fact=state] { color: var(--signal); }
-@media (pointer: coarse) { .ide-card[data-frame], .card-editor :is(select, input) { min-height: var(--tap); } }
+@media (pointer: coarse) { .ide-card[data-frame], :is(.card-editor, .card-states) :is(select, input) { min-height: var(--tap); } }
 @container (max-width: 11rem) {
   .card-line [data-fact] > svg, .card-line [data-fact=context] { display: none; }
   .card-line { gap: var(--space-1); }
@@ -187,3 +187,29 @@
 }
 .card-copy .card-line > [data-featured][data-fact=state] { color: var(--signal); }
 .card-copy .card-line > [data-featured][data-fact=context] { padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-xs); }
+
+.kit-dialog.card-states {
+  z-index: 70;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  width: min(39rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  gap: var(--space-3);
+  font-size: var(--text-13);
+}
+.card-state-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+.card-state-row[data-assigned=true] { border-inline-start: var(--space-1) solid var(--accent); background: var(--tint-accent); }
+.card-state-row > * { min-width: 0; }
+@media (max-width: 34rem) {
+  .kit-dialog.card-states { padding: var(--space-3); }
+  .card-state-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}

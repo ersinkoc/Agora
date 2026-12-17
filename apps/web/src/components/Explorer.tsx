@@ -35,7 +35,7 @@ import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardThemes';
 import { CardFace, useCardWork } from './CardFace';
-import { layoutOf, useCards } from './cardLayouts';
+import { cardViews, layoutOf, useCards } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 
@@ -147,9 +147,9 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // t-2346: each agent's number after its name, with its machine where two shown agents share one.
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const roles = useAgentRoles();
-  const layout = layoutOf(useCards());
-  const work = useCardWork(layout);
-  const titles = layout?.lines.some(line => line.includes('title'));
+  const cards = useCards();
+  const { views, layouts } = useMemo(() => cardViews(cards), [cards]);
+  const work = useCardWork(...layouts);
   const sessionFor = useCardSessions();
   const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
@@ -279,6 +279,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list') => {
     const doing = doingOf?.(a);
     const machine = machineOf.get(machineKey(a));
+    const { layout, titles } = views.get(a.state)!;
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
@@ -437,7 +438,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
-    <nav ref={setViewport} data-agent-count={fleet.length} data-card-lines={layout?.lines.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} data-card-lines={layoutOf(cards)?.lines.length} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>

@@ -8,7 +8,7 @@ import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
 import { CardFace } from './CardFace';
-import { cardFileBytes, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
+import { cardFileBytes, cardViews, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
 import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
 
@@ -98,6 +98,38 @@ describe('agent card designs', () => {
     const custom = [null, { ...good, id: 'user-' }, { ...good, id: 'user-' + 'x'.repeat(65) },
       { ...good, name: 'x'.repeat(129) }, good, { ...good, name: 'Duplicate' }];
     expect(readCards(JSON.stringify({ custom, selected: good.id }))).toEqual({ custom: [good], selected: good.id });
+  });
+
+  it('resolves state layouts independently and drops unknown references', () => {
+    const custom = [{ id: 'user-test', name: 'Test', layout: presets.session! }];
+    const prefs = readCards(JSON.stringify({ custom, selected: 'board',
+      byState: { working: 'user-test', idle: 'classic', finished: 'git', unknown: 'toString', bogus: 'board', 'needs-you': 'user-gone' } }));
+    expect(prefs.byState).toEqual({ working: 'user-test', idle: 'classic', finished: 'git' });
+    const { views } = cardViews(prefs);
+    expect(views.get('working')?.titles).toBe(true);
+    expect(views.get('idle')?.layout).toBeUndefined();
+    expect(views.get('finished')?.layout).toBe(presets.git);
+    expect(views.get('needs-you')?.layout).toBe(presets.board);
+    expect(views.get('unknown')?.titles).toBe(false);
+  });
+
+  it('merges separate state edits, blocks conflicting assignments and clears removed designs', async () => {
+    const key = 'fleet.cardThemes.v1';
+    const before = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    const empty = readCards(null);
+    const read = () => readCards(localStorage.getItem(key));
+    try {
+      const custom = [{ id: 'user-test', name: 'Test', layout: presets.session! }];
+      await saveCards(empty, { custom, selected: 'git', byState: { working: 'user-test' } }, new Set());
+      await saveCards(empty, { ...empty, byState: { idle: 'minimal' } }, new Set());
+      expect(read()).toEqual({ custom, selected: 'git', byState: { working: 'user-test', idle: 'minimal' } });
+      expect(await saveCards(empty, { ...empty, byState: { working: 'git' } }, new Set())).toBe('cards-state-conflict');
+      await saveCards(read(), { ...read(), custom: [] }, new Set(['user-test']));
+      expect(read().byState).toEqual({ idle: 'minimal' });
+    } finally {
+      if (before === null) localStorage.removeItem(key); else localStorage.setItem(key, before);
+    }
   });
 
   it('merges stale tabs by id, guards conflicts and never commits a failed save', async () => {

@@ -80,6 +80,28 @@ try {
   assert.equal((await saved(a)).length, 4);
   console.log('ok  export, backup, import cancellation, save and reload');
   await open(a);
+  await a.locator('[data-card-states]').click();
+  await a.locator('[data-card-suggest]').click();
+  await a.locator('[data-card-confirm]').click();
+  await apply(a);
+  await a.reload();
+  await a.locator('[data-agent-row][data-state=working][data-frame=stripe]').first().waitFor({ timeout: 10000 });
+  const rows = await a.locator('[data-agent-row]').evaluateAll(list => list.map(el => [el.dataset.state, el.dataset.frame]));
+  const frames = { working: 'stripe', 'needs-you': 'stripe', idle: 'plain', finished: 'ticket', unknown: 'ticket' };
+  for (const [state, frame] of rows) assert.equal(frame, frames[state]);
+  assert.ok(new Set(rows.map(([state]) => state)).size >= 2);
+  await open(a);
+  await a.locator('[data-card-states]').click();
+  await a.locator('[data-card-clear]').click();
+  await a.keyboard.press('Escape');
+  await a.locator('[data-card-states]').click();
+  assert.equal(await a.locator('[data-card-state=idle]').inputValue(), 'minimal');
+  await a.locator('[data-card-clear]').click();
+  await a.locator('[data-card-confirm]').click();
+  await apply(a);
+  await a.locator('[data-agent-row][data-state=working][data-frame=ticket]').first().waitFor();
+  console.log('ok  state layouts after reload, cancel, reset', rows.length, 'rows');
+  await open(a);
   await a.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
   await a.locator('.card-editor [data-variant=primary]').click();
   await a.locator('.card-editor [role=alert]').waitFor();
@@ -110,6 +132,20 @@ try {
       mkdirSync(shots, { recursive: true });
       await phone.screenshot({ path: join(shots, `cards-phone-${scheme}.png`) });
     }
+    await phone.locator('[data-card-states]').click();
+    await phone.locator('[data-card-suggest]').click();
+    assert.equal(await phone.locator('.card-state-row[data-assigned=true]').count(), 4);
+    await phone.locator('[data-card-state=working]').selectOption('delivery');
+    assert.equal(await phone.locator('.card-states [data-state=working][data-frame=panel]').count(), 1);
+    assert.ok(await phone.locator('.card-states').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+      el.querySelector('[data-card-confirm]').getBoundingClientRect().bottom <= innerHeight));
+    if (shots) await phone.screenshot({ path: join(shots, `cards-states-${scheme}.png`) });
+    assert.ok(await phone.locator('.card-states').evaluate(el => {
+      const last = el.querySelector('[data-card-state=unknown]');
+      last.scrollIntoView({ block: 'end', behavior: 'instant' });
+      return last.getBoundingClientRect().bottom <= el.querySelector('[data-card-confirm]').getBoundingClientRect().top;
+    }));
+    await phone.keyboard.press('Escape');
     if (engine === 'chromium') {
       await phone.emulateMedia({ forcedColors: 'active' });
       assert.equal(await selected.evaluate(el => getComputedStyle(el).outlineStyle), 'double');

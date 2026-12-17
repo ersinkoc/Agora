@@ -22,9 +22,9 @@ interface Work { task?: string; taskId?: string; claims: number; reviews: number
 export const CardBoards = createContext<readonly BoardModel[]>([]);
 
 // Index the visible board once, only for layouts that display work. Hidden owners have no id.
-export function useCardWork(layout?: Layout) {
+export function useCardWork(...layouts: (Layout | undefined)[]) {
   const boards = useContext(CardBoards);
-  const show = layout?.lines.some(line => line.some(f => ['task', 'task-id', 'claims', 'reviews', 'leases'].includes(f)));
+  const show = layouts.some(layout => layout?.lines.some(line => line.some(f => ['task', 'task-id', 'claims', 'reviews', 'leases'].includes(f))));
   return useMemo(() => {
     if (!show) return;
     const out = new Map<string, Work>();
