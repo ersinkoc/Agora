@@ -978,4 +978,251 @@ mod tests {
         assert_eq!(tr.name("alpha/agent-1"), "shell · teal");
         assert_eq!(tr.name("nobody/agent-7"), "nobody/agent-7");
     }
+
+    fn accepted(id: &str, accepted_ms: u64, created_ms: u64) -> Notice {
+        Notice {
+            notice_id: id.into(),
+            project_id: "org/demo".into(),
+            task_id: id.into(),
+            channel: format!("#{id}"),
+            personal: false,
+            accepted_ms,
+            created_ms,
+            flow: None,
+        }
+    }
+
+    #[test]
+    fn acceptance_breaks_ties_by_creation_then_id_but_flows_use_creation() {
+        let mut notices = vec![
+            accepted("z", 9, 10),
+            accepted("b", 9, 20),
+            accepted("c", 9, 20),
+            accepted("d", 8, 30),
+        ];
+        let flows = notices
+            .iter()
+            .map(|n| Notice {
+                personal: true,
+                channel: String::new(),
+                flow: Some(FlowSays {
+                    name: "build".into(),
+                    text: n.notice_id.clone(),
+                }),
+                ..n.clone()
+            })
+            .collect::<Vec<_>>();
+        notices.extend(flows);
+        let tr = Traffic::of(&Snapshot::default(), &[], &|_| String::new(), 0, &notices);
+        let order: Vec<_> = tr
+            .notices
+            .iter()
+            .map(|n| {
+                let label = n
+                    .flow
+                    .as_ref()
+                    .map_or(n.channel.as_str(), |f| f.text.as_str());
+                (label, n.at_ms)
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("#c", 9),
+                ("#b", 9),
+                ("#z", 9),
+                ("#d", 8),
+                ("d", 30),
+                ("c", 20),
+                ("b", 20),
+                ("z", 10),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_notice_group_keeps_its_own_five_newest_rows() {
+        let mut notices = Vec::new();
+        for i in 1..=6 {
+            let channel = accepted(&format!("n{i}"), i, i);
+            let personal = Notice {
+                personal: true,
+                channel: String::new(),
+                ..channel.clone()
+            };
+            let flow = Notice {
+                flow: Some(FlowSays {
+                    name: "test".into(),
+                    text: i.to_string(),
+                }),
+                ..personal.clone()
+            };
+            notices.extend([flow, personal, channel]);
+        }
+        let tr = Traffic::of(&Snapshot::default(), &[], &|_| String::new(), 0, &notices);
+        assert_eq!(tr.notices.len(), 15);
+        for (index, group) in tr.notices.as_chunks::<5>().0.iter().enumerate() {
+            assert_eq!(
+                group.iter().map(|n| n.at_ms).collect::<Vec<_>>(),
+                [6, 5, 4, 3, 2]
+            );
+            assert!(group
+                .iter()
+                .all(|n| n.personal == (index != 0) && n.flow.is_some() == (index == 2)));
+        }
+    }
+
+    #[test]
+    fn notices_match_both_task_and_project_and_limit_displayed_characters() {
+        use agora_protocol::v1::TaskSnapshot;
+        let task = |project: &str, id: &str, title: &str| TaskSnapshot {
+            project_id: project.into(),
+            task_id: id.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        let s = Snapshot {
+            tasks: vec![
+                task("other", "t1", "other project"),
+                task("org/demo", "t2", "other task"),
+                task("org/demo", "t1", &"界".repeat(121)),
+            ],
+            ..Default::default()
+        };
+        let channel = Notice {
+            channel: format!("#{}", "a".repeat(40)),
+            ..accepted("t1", 1, 2)
+        };
+        let flow = Notice {
+            channel: String::new(),
+            personal: true,
+            flow: Some(FlowSays {
+                name: "ü".repeat(41),
+                text: "界".repeat(1025),
+            }),
+            ..channel.clone()
+        };
+        let tr = Traffic::of(&s, &[], &|_| String::new(), 0, &[channel, flow]);
+        assert_eq!(tr.notices.len(), 2);
+        for row in &tr.notices {
+            assert_eq!(row.project, "demo");
+            assert_eq!(
+                row.title.as_ref().unwrap(),
+                &format!("{}…", "界".repeat(119))
+            );
+        }
+        assert_eq!(tr.notices[0].channel, format!("#{}…", "a".repeat(38)));
+        let f = tr.notices[1].flow.as_ref().unwrap();
+        assert_eq!(f.name, format!("{}…", "ü".repeat(39)));
+        assert_eq!(f.text, format!("{}…", "界".repeat(1023)));
+    }
+
+    #[test]
+    fn the_map_orders_equal_hosts_by_id_and_agents_by_number_then_local_name() {
+        let named = |id, host: &str| NodeSnapshot {
+            hostname: host.into(),
+            ..node(id, true)
+        };
+        let s = Snapshot {
+            nodes: vec![
+                named("b", "same"),
+                named("a", "same"),
+                named("z", ""),
+                named("y", "alpha"),
+            ],
+            agents: vec![
+                agent("a", "agent-10", ""),
+                agent("a", "other-2", ""),
+                agent("a", "agent-2", ""),
+                agent("a", "plain", ""),
+            ],
+            ..Default::default()
+        };
+        let tr = Traffic::of(&s, &[], &|_| "offline".into(), 0, &[]);
+        let ids: Vec<_> = tr.map.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "",
+                "y",
+                "a",
+                "a/agent-2",
+                "a/other-2",
+                "a/agent-10",
+                "a/plain",
+                "b",
+                "z"
+            ]
+        );
+        assert_eq!(tr.map[1].name, "alpha");
+        assert_eq!(
+            tr.map[1].place,
+            Place::Machine {
+                online: true,
+                presence: String::new()
+            }
+        );
+        let last = tr.map.last().unwrap();
+        assert_eq!(last.name, "z");
+        assert_eq!(last.lead, "└─ ");
+    }
+
+    #[test]
+    fn headers_do_not_supply_agent_labels_and_traffic_counts_both_directions() {
+        let mut stopped = agent("n", "agent-1", "");
+        stopped.running = false;
+        let s = Snapshot {
+            pos: 3,
+            nodes: vec![node("n", true)],
+            agents: vec![
+                stopped,
+                agent("n", "agent-2", ""),
+                agent("n", "agent-3", ""),
+            ],
+            recent_messages: vec![
+                posted(1, "n", "agent-1", "agent-2", "one"),
+                posted(2, "n", "agent-2", "agent-1", "two"),
+                posted(3, "n", "agent-2", "agent-3", "three"),
+            ],
+            ..Default::default()
+        };
+        let row = |header, label: &str, state: &str| Row {
+            id: "n/agent-1".into(),
+            label: label.into(),
+            state: state.into(),
+            needs_you: header,
+            terminal: false,
+            header,
+            group: false,
+            request: false,
+            request_always: false,
+            approval: String::new(),
+            running: false,
+        };
+        let rows = [
+            row(true, "heading", ""),
+            row(false, "  ↳  Worker  ", "Stopped"),
+        ];
+        let tr = Traffic::of(&s, &rows, &|_| String::new(), 0, &[]);
+        assert_eq!(tr.name("n/agent-1"), "Worker");
+        assert_eq!(tr.map[2].name, "Worker");
+        assert_eq!(
+            tr.map[2].place,
+            Place::Agent {
+                needs_you: false,
+                running: false,
+                state: "Stopped".into(),
+                traffic: 2
+            }
+        );
+        let counts: Vec<_> = tr
+            .map
+            .iter()
+            .filter_map(|l| match &l.place {
+                Place::Agent { traffic, .. } => Some(*traffic),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [2, 3, 1]);
+    }
 }
