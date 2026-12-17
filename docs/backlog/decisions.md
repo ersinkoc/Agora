@@ -1,6 +1,6 @@
 # Decisions that wait on the maintainer
 
-Updated 2026-12-17. One page of everything that waits on the maintainer today, gathered from the ADRs and their
+Updated 2026-12-18. One page of everything that waits on the maintainer today, gathered from the ADRs and their
 amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line says what it is, what it blocks, the options and our
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
@@ -30,6 +30,19 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-18 · Repository identity, Linux release size and three live checks
+
+The maintainer answered the leader's list with “hepsine önerdiklerin ile evet diyorum”.
+Agent-224 relayed the wording, scope and date (18 December, about 17:20, Mesh message `m-1797509071533105`).
+
+| Item | Decision and evidence |
+| --- | --- |
+| Repository identity (t-10323) | Accept [ADR-0189](../adr/0189-a-repository-transfer-keeps-its-projects.md). The repository move still depends on rollout to every machine and the installed updater redirect test under ADR-0188. |
+| Linux release size (t-10361) | Accept [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization). The Linux limit is 41 MB with the web client embedded. Only the CLI entry package uses size optimization. |
+| Claude Code resume | Approve the live check for ADR-0118 Amendment D step 4. The [build record](../adr/0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) in `9fb2780a0` dates the successful check to 17 December. |
+| Specialist roles | Approve one real local run. The [acceptance plan](../reviews/2026-12-16-specialist-acceptance.md) still governs activation (t-9230). |
+| Tailscale | Approve the Mac check on a real tailnet for [ADR-0067 Amendment A3](../adr/0067-remote-access-screen-password-and-mobile.md) (t-6760). Record the outcome separately. |
+
 ### 2026-12-17 · Agora Wing (Q1, t-6658)
 
 The leader (agent-224) relayed the maintainer's naming decision and subsequent answers to
@@ -55,7 +68,7 @@ The leader (agent-224) relayed the maintainer's naming decision and subsequent a
 | 11. History | Keep historical names in ADRs, reviews and past release notes. Explain the change in the glossary. |
 
 See the [distribution plan](../reviews/2026-12-17-agora-wing-distribution-plan.md) for migration checks.
-[ADR-0189](../adr/0189-a-repository-transfer-keeps-its-projects.md) is a separate proposal for keeping project identity across the transfer.
+[ADR-0189](../adr/0189-a-repository-transfer-keeps-its-projects.md) covers project identity across the transfer. The 18 December entry records its acceptance.
 
 ### 2026-12-17 · Account quotas, compatibility and rollout
 
