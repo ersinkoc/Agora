@@ -93,10 +93,22 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 
 try {
   for (const scheme of ['dark', 'light']) {
-    for (const [scale, width] of [[1, 220], [1, 288], [1, 480], [1.25, 220], [1.25, 288]]) {
-      const label = `${scheme} ${Math.round(scale * 100)} % ${width} px`;
+    // The last case draws the list first in a wider fallback font and lets Inter arrive late, as a cold CI runner does (CI run
+    // 50102717141 on 833d5cd33): the counts must unfold once the font that fits them has come, though the head's box never changed.
+    for (const [scale, width, late] of [[1, 220], [1, 288], [1, 480], [1.25, 220], [1.25, 288], [1.25, 288, true]]) {
+      const label = `${scheme} ${Math.round(scale * 100)} % ${width} px${late ? ', Inter late after a wider fallback' : ''}`;
       const ctx = await browser.newContext({ viewport: { width: Math.round(1920 / scale), height: Math.round(1080 / scale) }, deviceScaleFactor: scale, colorScheme: scheme });
       const page = await ctx.newPage();
+      if (late) {
+        await page.route(/\.woff2(\?|$)/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+        await page.addInitScript(() => {
+          const s = document.createElement('style');
+          s.textContent = "@font-face { font-family: 'Wide fallback'; src: local('DejaVu Sans'), local('Liberation Sans'), local('Arial'); size-adjust: 125%; } * { font-family: 'Inter Variable', 'Wide fallback' !important; }";
+          const put = () => { if (document.head && !s.isConnected) document.head.append(s); };
+          put();
+          new MutationObserver(put).observe(document, { childList: true, subtree: true });
+        });
+      }
       await page.addInitScript((s) => {
         localStorage.setItem('agora.theme', s);
         // A project kept in the person's list with no agent, added after every agent here started.
@@ -105,6 +117,8 @@ try {
       await page.goto(`${base}?w=${width}`);
       await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
       await page.evaluate(() => document.fonts.ready);
+      // A head measures again when a font finishes loading; give that one frame to draw.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const heads = await page.$$eval('[data-project-row]', (btns) => btns.map((btn) => {
         const r = (el) => el.getBoundingClientRect();
         const name = btn.querySelector('[data-group-name]');

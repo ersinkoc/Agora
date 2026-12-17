@@ -73,10 +73,18 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
       setFold(wide.scrollWidth + (parseFloat(getComputedStyle(name).minWidth) || 0) > room + 0.5);
     };
     measure();
-    if (typeof ResizeObserver !== 'function') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(head);
-    return () => observer.disconnect();
+    // A font that arrives late (the window's own Inter after a wider fallback) changes what the counts and the name need, not the head's
+    // box, so the head's resize never fires: measure again when fonts finish loading, or the head stays folded with room to spare. The
+    // measure waits a frame, as WebKit tells of the load before its layout uses the new font.
+    let frame = 0;
+    let live = true;
+    const later = () => { if (frame) cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { if (live) measure(); }); };
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    fonts?.addEventListener?.('loadingdone', later);
+    void fonts?.ready?.then(later);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined;
+    observer?.observe(head);
+    return () => { live = false; if (frame) cancelAnimationFrame(frame); fonts?.removeEventListener?.('loadingdone', later); observer?.disconnect(); };
   }, [words]);
   return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-ink" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>
     <span className="sr-only">{words}</span>
