@@ -41,11 +41,15 @@ function device(opts: { kv?: ReturnType<typeof memory>; now?: () => number; held
     apply: (n) => { held = new Map(n); subs.forEach((s) => s()); },
     subscribe: (cb) => { subs.add(cb); return () => { subs.delete(cb); }; },
   };
-  const timers: (() => void)[] = [];
-  const sync = createAgentNamesSync({ store, kv, now: opts.now ?? (() => 1_000_000), setTimer: (f) => { timers.push(f); return f; }, clearTimer: (t) => { const i = timers.indexOf(t as () => void); if (i >= 0) timers.splice(i, 1); } });
+  const timers: { fire: () => void; ms: number }[] = [];
+  const sync = createAgentNamesSync({
+    store, kv, now: opts.now ?? (() => 1_000_000),
+    setTimer: (fire, ms) => { const timer = { fire, ms }; timers.push(timer); return timer; },
+    clearTimer: (timer) => { const i = timers.findIndex((t) => t === timer); if (i >= 0) timers.splice(i, 1); },
+  });
   const rename = (id: string, name: string, at: number) => { held = new Map(held); held.delete(id); held.set(id, { name, at }); subs.forEach((s) => s()); };
-  const flush = async () => { while (timers.length) timers.shift()?.(); await sync.settled(); };
-  return { kv, sync, names: () => held, rename, flush };
+  const flush = async () => { while (timers.length) timers.shift()?.fire(); await sync.settled(); };
+  return { kv, sync, timers, names: () => held, rename, flush };
 }
 
 describe('the value', () => {
@@ -387,5 +391,105 @@ describe('settings size and recovery', () => {
     expect(writes).toBe(1);
     expect(hub.h.calls).toEqual(['get']);
     expect(plain(d.names())).toEqual({ 'n/a': ['Second', 2] });
+  });
+});
+
+describe('pending name changes across tabs and connections', () => {
+  it('starts one fresh 1.5 second delay after the last edit, without echoing a read', async () => {
+    const d = device();
+    const hub = fakeHub(valueOf(names({ 'n/a': ['Remote', 1] })));
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(d.timers).toHaveLength(0);
+
+    d.rename('n/a', 'First', 2);
+    const first = d.timers[0];
+    expect(first?.ms).toBe(1500);
+    d.rename('n/a', 'Last', 3);
+    expect(d.timers.map((t) => t.ms)).toEqual([1500]);
+    expect(d.timers[0]).not.toBe(first);
+    d.sync.attach(hub.ask);
+    expect(d.timers).toHaveLength(1);
+    expect(hub.h.calls).toEqual(['get']);
+    await d.flush();
+    expect(hub.h.calls).toEqual(['get', 'set']);
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Last', at: 3 } });
+  });
+
+  it('cancels the pending edit when another tab switches person and resumes on a new connection', async () => {
+    const kv = memory();
+    const d = device({ kv });
+    const first = fakeHub(valueOf(new Map()));
+    d.sync.attach(first.ask);
+    await d.sync.settled();
+    d.rename('n/a', 'Pending', 1);
+    d.sync.tagChanged(); // The same person still owns the store.
+    expect(d.timers).toHaveLength(1);
+
+    const other = device({ kv });
+    const second = fakeHub(valueOf(names({ 'n/b': ['Other', 2] })));
+    other.sync.attach(second.ask);
+    await other.sync.settled();
+    d.sync.tagChanged();
+    expect(d.sync.status()).toBe('paused');
+    expect(d.timers).toHaveLength(0);
+    d.rename('n/a', 'Local', 3);
+    await d.flush();
+    await d.sync.refresh();
+    expect(first.h.calls).toEqual(['get']);
+    expect(plain(d.names())).toEqual({ 'n/a': ['Local', 3] });
+
+    d.sync.attach(undefined);
+    d.sync.attach(first.ask);
+    await d.sync.settled();
+    expect(d.sync.status()).toBe('synced');
+    expect(first.h.calls).toEqual(['get', 'get']);
+    expect(second.h.calls).toEqual(['get']);
+    expect(plain(d.names())).toEqual({});
+    expect(plain(other.names())).toEqual({ 'n/b': ['Other', 2] });
+  });
+
+  it('rechecks the stored tag when the timer fires before the storage event arrives', async () => {
+    const d = device();
+    const hub = fakeHub(valueOf(new Map()));
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    d.rename('n/a', 'Pending', 1);
+    d.kv.setItem(TAG_KEY, 'f'.repeat(32));
+    await d.flush();
+    expect(d.sync.status()).toBe('paused');
+    expect(hub.h.calls).toEqual(['get']);
+    expect(plain(d.names())).toEqual({ 'n/a': ['Pending', 1] });
+  });
+
+  it('checks for a changed tag before scheduling an edit or starting a refresh', async () => {
+    for (const action of ['edit', 'refresh']) {
+      const d = device();
+      const hub = fakeHub(valueOf(new Map()));
+      d.sync.attach(hub.ask);
+      await d.sync.settled();
+      d.kv.setItem(TAG_KEY, 'f'.repeat(32));
+      if (action === 'edit') d.rename('n/a', 'Local', 1);
+      else await d.sync.refresh();
+      expect(d.sync.status()).toBe('paused');
+      expect(d.timers).toHaveLength(0);
+      expect(hub.h.calls).toEqual(['get']);
+    }
+  });
+
+  it('cancels the timer on disconnect and merges the unsent edit on reconnect', async () => {
+    const d = device();
+    const hub = fakeHub(valueOf(new Map()));
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    d.rename('n/a', 'Pending', 1);
+    expect(d.timers).toHaveLength(1);
+    d.sync.attach(undefined);
+    expect(d.timers).toHaveLength(0);
+    expect(hub.h.calls).toEqual(['get']);
+    d.sync.attach(hub.ask);
+    await d.sync.settled();
+    expect(hub.h.calls).toEqual(['get', 'get', 'set']);
+    expect(hub.json().names).toEqual({ 'n/a': { name: 'Pending', at: 1 } });
   });
 });
