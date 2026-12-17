@@ -127,14 +127,14 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
   const needs = a.state === 'needs-you';
   const skip = !a.skipsPermissions && actsFreely(a.session);
   const render = (field: Field): ReactNode => {
-    if (field === 'context') return hasContextBar(a.session) && <span key={field} data-fact={field}><ContextBar session={a.session} compact /></span>;
+    if (field === 'context') return hasContextBar(a.session) && <span key={field} data-featured={field === layout.featured || undefined} data-fact={field}><ContextBar session={a.session} compact /></span>;
     const raw = cardValue(field, facts);
     if (!raw) return null;
     const label = visible(plain(raw, 160));
     const icon = field === 'role' && role ? roleIcons[role.role] : glyphs[field];
     const count = field === 'files' ? a.filesChanged : field === 'mail' ? a.unreadMessages
       : field === 'claims' || field === 'reviews' || field === 'leases' ? facts.work?.[field] : undefined;
-    return <span key={field} data-fact={field} title={field === 'number' ? facts.number?.full : label}>
+    return <span key={field} data-featured={field === layout.featured || undefined} data-fact={field} title={field === 'number' ? facts.number?.full : label}>
       {icon && <Icon name={icon} className="size-3" />}<bdi className="truncate">{label}</bdi>
       {count !== undefined && <span aria-hidden className="card-count">{count}</span>}
     </span>;
@@ -142,7 +142,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
   return <>
     {side && <span className="card-spine" title={visible(side)}>{visible(side)}</span>}
     {logo !== 'none' && <AgentAvatar kind={agentKind(a)} accent={a.accent} needsYou={needs} size={logo === 'large' ? 'l' : 's'} />}
-    <span className="card-copy">
+    <span className="card-copy" data-spacing={layout.spacing}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&
         <span className="card-line" data-request><span className="truncate">{visible(facts.doing || t('state-needs-you'))}</span></span>}

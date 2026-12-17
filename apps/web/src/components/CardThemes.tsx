@@ -4,7 +4,10 @@ import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
 import { CardFace, cardValue, useCardWork, type Facts } from './CardFace';
-import { fields, fills, frames, logos, rails, maxLines, placeField, presets, saveCards, useCards, type Field, type Layout, type Preferences } from './cardLayouts';
+import {
+  cardFileBytes, cardLimit, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
+  presets, saveCards, spacing, useCards, withLines, type Field, type Layout, type Preferences,
+} from './cardLayouts';
 import { Icon } from './Icon';
 import { Button } from './kit';
 
@@ -49,7 +52,7 @@ export function CardThemes(source: PreviewSource) {
   </Dialog.Root>;
 }
 
-const options = { frame: frames, fill: fills, logo: logos, rail: rails };
+const options = { frame: frames, fill: fills, logo: logos, rail: rails, spacing };
 type Draft = { name: string; layout: Layout };
 function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { width: number; close: () => void }) {
   const prefs = useCards();
@@ -58,7 +61,8 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [id, setId] = useState(prefs.selected);
-  const custom = base.custom.filter(c => !removed.has(c.id));
+  const [imports, setImports] = useState<Preferences['custom']>([]);
+  const custom = [...imports, ...base.custom.filter(c => !removed.has(c.id))];
   const [edits, setEdits] = useState(new Map<string, Draft>());
   const [slot, setSlot] = useState<{ row: number; col: number }>();
   const lastSlot = useRef<HTMLButtonElement>(null);
@@ -77,6 +81,22 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   // The picker lists board data even when the design does not use any yet.
   const work = useCardWork(presets.board);
   const live = agent && { ...factsOf(agent), work: work?.get(agent.id) };
+  const fromFile = imports.some(c => c.id === id);
+  const changes = edits.size + imports.filter(c => !edits.has(c.id)).length;
+  function addDesigns(designs: Draft[]) {
+    const stamp = crypto.getRandomValues(new Uint32Array(3)).join('-');
+    const added = designs.map((design, i) => ({ ...design, id: `user-${stamp}-${i}` }));
+    if (!added[0]) return;
+    setError(undefined);
+    setImports([...added, ...imports]);
+    setId(added[0].id);
+  }
+  function remove() {
+    reset();
+    if (fromFile) setImports(imports.filter(c => c.id !== id));
+    else setRemoved(new Set(removed).add(id));
+    setId('classic');
+  }
   function reset() {
     const remaining = new Map(edits);
     remaining.delete(id);
@@ -86,6 +106,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     if (saving) return;
     const next: Preferences = { selected: id, custom: [] };
     const pending = new Map(edits);
+    for (const design of imports) if (!pending.has(design.id)) pending.set(design.id, design);
     if (copy && draft) pending.set(id, { name, layout: draft });
     const stamp = crypto.getRandomValues(new Uint32Array(3)).join('-');
     let serial = 0;
@@ -111,19 +132,22 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
     <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}>
       <div className="flex items-center justify-between">
-        <Dialog.Title className="kit-dialog__title">{t('cards-heading')}</Dialog.Title>
+        <Dialog.Title className="kit-dialog__title me-auto">{t('cards-heading')}</Dialog.Title>
+        <CardFiles key={id} saved={base.custom} remaining={cardLimit - custom.length} onImport={addDesigns}
+          selected={draft && { layout: draft, name: name.trim() || user?.name || t(`cards-preset-${id}`) }} />
         <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
       </div>
       <div className="card-studio">
         <div className="card-gallery">
           <button type="button" aria-pressed={id === 'classic'} onClick={() => setId('classic')}>{t('cards-classic')}</button>
           {choices.map(c => <button type="button" key={c.id} data-preset={c.id} aria-pressed={id === c.id} onClick={() => setId(c.id)}>
-            <span className="flex items-center justify-between gap-2"><span className="truncate">{visible(edits.get(c.id)?.name || c.name)}{edits.has(c.id) && ' •'}</span>
+            <span className="flex items-center justify-between gap-2"><span className="truncate">{visible(edits.get(c.id)?.name || c.name)}{(edits.has(c.id) || imports.includes(c)) && ' •'}</span>
               <span className="flex-none font-normal text-muted">{t('cards-lines', { count: (edits.get(c.id)?.layout ?? c.layout).lines.length })}</span></span>
             <Preview layout={edits.get(c.id)?.layout ?? c.layout} facts={facts} />
           </button>)}
         </div>
         <div className="grid min-w-0 content-start gap-3 overflow-auto pe-1">
+          {fromFile && <p role="status" className="m-0 text-muted">{t('cards-import-pending', { count: imports.length })}</p>}
           {!draft ? <>
             <p>{t('cards-classic-hint')}</p>
             {['spine', 'board', 'full'].map(key => <button key={key} type="button" className="grid gap-1 text-start" onClick={() => setId(key)}>
@@ -150,16 +174,23 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
               onChange={e => update(draft, e.target.value)} /></label>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(options) as (keyof typeof options)[]).map(k => <label key={k}>{t(`cards-${k}`)}
-                <select value={draft[k]} onChange={e => update({ ...draft, [k]: e.target.value })}>
+                <select data-card-option={k} value={draft[k] ?? 'normal'} onChange={e => update({ ...draft, [k]: e.target.value })}>
                   {options[k].map(o => <option key={o} value={o}>{t(`cards-${o}`)}</option>)}
                 </select>
               </label>)}
+              <label>{t('cards-featured')}
+                <select data-card-option="featured" value={draft.featured ?? ''}
+                  onChange={e => update({ ...draft, featured: (e.target.value || undefined) as Field | undefined })}>
+                  <option value="">{t('cards-off')}</option>
+                  {draft.lines.flat().map(field => <option key={field} value={field}>{t(`cards-${field}`)}</option>)}
+                </select>
+              </label>
             </div>
             {draft.lines.map((line, row) => <div key={row}>
               <div className="flex items-center justify-between">{t('cards-line', { count: row + 1 })}
                 {!line.includes('name') && <button type="button" className="ide-iconbtn size-6"
                   aria-label={t('cards-remove-line', { count: row + 1 })}
-                  onClick={() => update({ ...draft, lines: draft.lines.filter((_, i) => row !== i) })}><Icon name="trash" className="size-3.5" /></button>}
+                  onClick={() => update(withLines(draft, draft.lines.filter((_, i) => row !== i)))}><Icon name="trash" className="size-3.5" /></button>}
               </div>
               <div className="grid grid-cols-3 gap-1">{[0, 1, 2].map(col => {
                 const field = line[col];
@@ -183,11 +214,11 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
         {error && <p role="alert" className="m-0 w-full text-danger">{t(error)}</p>}
-        {user && <Button variant="danger-ghost" className="me-auto" onClick={() => { reset(); setRemoved(new Set(removed).add(id)); setId('classic'); }}>{t('cards-remove')}</Button>}
+        {user && <Button variant="danger-ghost" className="me-auto" onClick={remove}>{t('cards-remove')}</Button>}
         {edit && <Button variant="ghost" onClick={reset}>{t('cards-reset')}</Button>}
         <Dialog.Close asChild><Button>{t('team-cancel')}</Button></Dialog.Close>
-        {user && edits.size <= (edit ? 1 : 0) && <Button disabled={saving} onClick={() => void apply(true)}>{t('cards-copy')}</Button>}
-        <Button variant="primary" disabled={saving} onClick={() => void apply(false)}>{edits.size > (edit ? 1 : 0) ? t('cards-save-all', { count: edits.size }) : t(edit ? 'cards-save' : 'cards-apply')}</Button>
+        {user && !fromFile && changes <= (edit ? 1 : 0) && <Button disabled={saving} onClick={() => void apply(true)}>{t('cards-copy')}</Button>}
+        <Button variant="primary" disabled={saving} onClick={() => void apply(false)}>{changes > (edit || fromFile ? 1 : 0) ? t('cards-save-all', { count: changes }) : t(changes ? 'cards-save' : 'cards-apply')}</Button>
       </div>
     </Dialog.Content>
   </Dialog.Portal>;
@@ -233,6 +264,67 @@ function FieldPicker({ layout, facts, row, col, close, choose }: {
             </span>
             <bdi className="truncate text-xs text-muted" title={value}>{value || t('session-not-reported')}</bdi>
           </button>)}
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+function CardFiles({ selected, saved, remaining, onImport }: {
+  selected?: Draft; saved: Draft[]; remaining: number; onImport: (designs: Draft[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
+  function download(designs: Draft[]) {
+    try {
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([designFile(designs)], { type: 'application/json' }));
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      link.href = url;
+      link.download = 'agent-cards.json';
+      link.click();
+      setOpen(false);
+    } catch { setError('cards-export-error'); }
+  }
+  async function read(file: File) {
+    const token = ++request.current;
+    try {
+      const designs = file.size <= cardFileBytes && parseDesignFile(await file.text());
+      if (token !== request.current) return;
+      if (!designs) { setError('cards-import-error'); return; }
+      if (designs.length > remaining) { setError('cards-limit'); return; }
+      setOpen(false);
+      onImport(designs);
+    } catch { if (token === request.current) setError('cards-import-error'); }
+  }
+  return <Dialog.Root open={open} onOpenChange={next => { request.current++; setError(undefined); setOpen(next); }}>
+    <Dialog.Trigger asChild><button type="button" className="ide-iconbtn" data-card-files="" title={t('cards-files-heading')} aria-label={t('cards-files-heading')}>
+      <Icon name="download" />
+    </button></Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-surface-0/70" />
+      <Dialog.Content className="kit-dialog z-[70]" aria-describedby={undefined}>
+        <div className="col-span-2 grid min-w-0 gap-3">
+          <div className="flex items-center justify-between">
+            <Dialog.Title className="kit-dialog__title">{t('cards-files-heading')}</Dialog.Title>
+            <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
+          </div>
+          <p className="m-0 text-sm text-muted">{t('cards-file-info')}</p>
+          <Button data-export-card="" disabled={!selected} onClick={() => selected && download([selected])}>
+            <Icon name="download" />{t('cards-export-current')}
+          </Button>
+          <Button data-export-library="" disabled={!saved.length} onClick={() => download(saved)}>
+            <Icon name="download" />{t('cards-export-saved', { count: saved.length })}
+          </Button>
+          <input ref={input} hidden type="file" accept=".json,application/json" onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void read(file);
+          }} />
+          <Button data-import-card="" variant="primary" onClick={() => input.current?.click()}><Icon name="upload" />{t('cards-import')}</Button>
+          {error && <p className="m-0 text-sm text-danger" role="alert">{t(error)}</p>}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

@@ -8,7 +8,7 @@ import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
 import { CardFace } from './CardFace';
-import { fields, layoutOf, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
+import { cardFileBytes, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
 import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
 
@@ -48,6 +48,33 @@ describe('agent card designs', () => {
     expect(placeField(card, 0, 2, 'name').lines).toEqual([['model', 'name'], ['role']]);
     expect(placeField(card, 1, 1, 'model').lines).toEqual([['name'], ['role', 'model']]);
     expect(card.lines).toEqual([['name', 'model'], ['role']]);
+  });
+
+  it('round-trips layouts and strips extra properties in both directions', () => {
+    const layout: Layout = { ...presets.dossier!, spacing: 'roomy', featured: 'model' };
+    const entry = { id: 'user-local', name: 'Team', title: 'Private title', layout: { ...layout, agent } };
+    const text = designFile([entry]);
+    expect(text).not.toContain('Private title');
+    expect(text).not.toContain('user-local');
+    expect(text).not.toContain('Nova');
+    expect(parseDesignFile(text)).toEqual([{ name: 'Team', layout }]);
+    const incoming = JSON.stringify({ format: 'agent-cards', version: 1, designs: [entry] });
+    expect(parseDesignFile(incoming)).toEqual([{ name: 'Team', layout }]);
+    expect(placeField(layout, 1, 1, 'folder').featured).toBeUndefined();
+    expect(placeField(layout, 1, 1, 'kind').featured).toBe('model');
+  });
+
+  it('rejects invalid files without importing a partial collection', () => {
+    const one = { name: 'Theme', layout: presets.minimal! };
+    const pack = (extra: object) => JSON.stringify({ format: 'agent-cards', version: 1, designs: [one, extra] });
+    expect(parseDesignFile(pack({ ...one, layout: { ...one.layout, spacing: 'bad' } }))).toBeUndefined();
+    expect(parseDesignFile(pack({ ...one, layout: { ...one.layout, featured: 'files' } }))).toBeUndefined();
+    expect(parseDesignFile(pack({ ...one, layout: { ...one.layout, lines: [['name', 'script']] } }))).toBeUndefined();
+    expect(parseDesignFile(pack({ ...one, name: '   ' }))).toBeUndefined();
+    expect(parseDesignFile(designFile(Array(101).fill(one)))).toBeUndefined();
+    expect(parseDesignFile(designFile([one]) + ' '.repeat(cardFileBytes))).toBeUndefined();
+    expect(parseDesignFile('{')).toBeUndefined();
+    expect(parseDesignFile(JSON.stringify({ format: 'agent-cards', version: 2, designs: [one] }))).toBeUndefined();
   });
 
   it('accepts six lines and rejects a seventh or a repeated field', () => {

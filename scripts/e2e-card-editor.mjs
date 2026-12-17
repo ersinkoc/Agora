@@ -1,6 +1,6 @@
 // With apps/web's dependencies installed: PW_DIR=<dir containing node_modules/playwright-core> node scripts/e2e-card-editor.mjs
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,6 +45,40 @@ try {
   await a.getByRole('button', { name: 'Save a copy' }).click();
   await a.locator('.card-editor').waitFor({ state: 'hidden' });
   assert.equal((await saved(a)).length, 3);
+  await open(a);
+  await a.locator('[data-preset=dossier]').click();
+  await a.locator('[data-preview-source]').selectOption({ index: 1 });
+  await a.locator('[data-card-option=spacing]').selectOption('roomy');
+  await a.locator('[data-card-option=featured]').selectOption('model');
+  await a.locator('.card-editor input').fill('Portable');
+  await a.locator('[data-card-files]').click();
+  const [file] = await Promise.all([a.waitForEvent('download'), a.locator('[data-export-card]').click()]);
+  const raw = readFileSync(await file.path(), 'utf8');
+  assert.equal(JSON.parse(raw).designs[0].name, 'Portable');
+  assert(!raw.includes('opus'));
+  await a.keyboard.press('Escape');
+  await open(a);
+  await a.locator('[data-card-files]').click();
+  const [backup] = await Promise.all([a.waitForEvent('download'), a.locator('[data-export-library]').click()]);
+  assert.equal(JSON.parse(readFileSync(await backup.path(), 'utf8')).designs.length, 3);
+  const importFile = async () => {
+    await a.locator('[data-card-files]').click();
+    await a.locator('input[type=file]').last().setInputFiles(await file.path());
+    await a.locator('[data-import-card]').waitFor({ state: 'hidden' });
+    assert.equal(await a.locator('.card-editor input').inputValue(), 'Portable');
+    assert.equal(await a.locator('[data-card-option=spacing]').inputValue(), 'roomy');
+    assert.equal(await a.locator('[data-card-option=featured]').inputValue(), 'model');
+  };
+  await importFile();
+  await a.keyboard.press('Escape');
+  assert.equal((await saved(a)).length, 3);
+  await open(a);
+  await importFile();
+  await apply(a);
+  await a.reload();
+  await a.locator('[data-agent-row] [data-featured][data-fact=model]').first().waitFor();
+  assert.equal((await saved(a)).length, 4);
+  console.log('ok  export, backup, import cancellation, save and reload');
   await open(a);
   await a.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
   await a.locator('.card-editor [data-variant=primary]').click();

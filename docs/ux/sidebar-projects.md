@@ -168,6 +168,15 @@ latest browser data. When another window has changed the same design, saving sto
 write leaves the editor open. The gallery holds up to 100 custom designs and skips malformed entries on load.
 On a phone only the gallery scrolls sideways. The title and actions stay in view.
 
+Line spacing can be compact, normal or relaxed. Choose a field to emphasize, such as the number, role or branch.
+The emphasis follows that field when moved and clears when the field is removed.
+
+**Import and export** in the editor header downloads the selected design including pending edits or a backup of all
+saved custom designs. The Classic layout is built in and cannot be exported. A JSON file contains only design names
+and layout settings. No agent data or session titles are read for the file. Check your design names before sharing.
+Import accepts a card design file up to 128 KiB. Each design becomes a separate draft, even when its name already
+exists. Review the drafts and save or cancel. An invalid design rejects the entire file without changing the gallery.
+
 The agent's ⋯ menu offers team roles on the same eligible boards as the leader action. Each change needs confirmation.
 Remove leadership first to give that agent a different role. A role grants no permissions.
 

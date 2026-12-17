@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { replaceHidden } from '../net/hidden';
 
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
   'title', 'mode', 'provider', 'window', 'cost', 'age', 'tool', 'path', 'step', 'reach', 'waiting', 'permissions',
@@ -8,8 +9,11 @@ export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket'] as const;
 export const logos = ['none', 'small', 'large', 'end'] as const;
 export const fills = ['base', 'raised', 'tinted', 'status'] as const;
 export const rails = ['off', 'number', 'role', 'kind', 'state'] as const;
+export const spacing = ['normal', 'tight', 'roomy'] as const;
 export const maxLines = 6;
 export interface Layout {
+  spacing?: typeof spacing[number];
+  featured?: Field;
   fill: typeof fills[number];
   rail: typeof rails[number];
   frame: typeof frames[number];
@@ -54,11 +58,51 @@ export interface Preferences { selected: string; custom: { id: string; name: str
 const key = 'fleet.cardThemes.v1';
 function valid(layout: Layout) {
   return layout && fills.includes(layout.fill) && rails.includes(layout.rail) && frames.includes(layout.frame) && logos.includes(layout.logo) &&
+    (layout.spacing === undefined || spacing.includes(layout.spacing)) &&
     Array.isArray(layout.lines) && layout.lines.length > 0 && layout.lines.length <= maxLines &&
     layout.lines.every(line => Array.isArray(line) && line.length <= 3 && line.every(field => fields.includes(field))) &&
+    (layout.featured === undefined || layout.lines.some(line => line.includes(layout.featured!))) &&
     layout.lines.flat().includes('name') && new Set(layout.lines.flat()).size === layout.lines.flat().length;
 }
-const limit = 100;
+export const cardLimit = 100;
+export const cardFileBytes = 128 * 1024;
+type Design = Pick<Preferences['custom'][number], 'name' | 'layout'>;
+
+// Copy the display settings explicitly in both directions. Never serialize preview data, storage ids,
+// file metadata or unknown properties, even if an old browser profile contains extra keys.
+function portable({ name, layout }: Design): Design {
+  const { frame, logo, fill, rail, lines, featured, spacing } = layout;
+  return {
+    name: replaceHidden(name).replace(/\s+/g, ' ').trim(),
+    layout: { frame, logo, fill, rail, lines: lines.map(line => [...line]), featured, spacing },
+  };
+}
+
+export function designFile(designs: readonly Design[]) {
+  return JSON.stringify({ format: 'agent-cards', version: 1, designs: designs.map(portable) });
+}
+
+export function parseDesignFile(text: string): Design[] | undefined {
+  if (text.length > cardFileBytes) return;
+  try {
+    const data = JSON.parse(text);
+    if (data?.format !== 'agent-cards' || data.version !== 1 || !Array.isArray(data.designs) ||
+        !data.designs.length || data.designs.length > cardLimit) return;
+    const result: Design[] = [];
+    for (const entry of data.designs) {
+      if (typeof entry?.name !== 'string' || entry.name.length > 128 || !valid(entry.layout)) return;
+      const clean = portable(entry);
+      if (!clean.name) return;
+      result.push(clean);
+    }
+    return result;
+  } catch { return; }
+}
+
+export function withLines(layout: Layout, lines: Field[][]): Layout {
+  return { ...layout, lines, featured: layout.featured && lines.some(line => line.includes(layout.featured!)) ? layout.featured : undefined };
+}
+
 export function readCards(raw: string | null): Preferences {
   const custom: Preferences['custom'] = [];
   const seen = new Set<string>();
@@ -70,7 +114,7 @@ export function readCards(raw: string | null): Preferences {
             typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 128 || !valid(entry.layout)) continue;
         seen.add(entry.id);
         custom.push(entry);
-        if (custom.length === limit) break;
+        if (custom.length === cardLimit) break;
       }
     }
     const selected = data.selected;
@@ -117,7 +161,7 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
       if (JSON.stringify(was) !== JSON.stringify(now)) return 'cards-conflict';
     }
     const custom = [...changes.custom, ...latest.custom.filter(c => !touched.has(c.id))];
-    if (custom.length > limit) return 'cards-limit';
+    if (custom.length > cardLimit) return 'cards-limit';
     const selected = changes.selected;
     if (selected !== 'classic' && !Object.hasOwn(presets, selected) && !custom.some(c => c.id === selected)) return 'cards-conflict';
     const next = { selected, custom };
@@ -150,5 +194,5 @@ export function placeField(layout: Layout, row: number, col: number, field: Fiel
     else from.splice(index, 1);
   }
   target.splice(col, 1, ...(field ? [field] : []));
-  return { ...layout, lines };
+  return withLines(layout, lines);
 }

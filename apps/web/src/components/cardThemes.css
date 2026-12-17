@@ -175,3 +175,15 @@
     outline-offset: -5px;
   }
 }
+.card-copy[data-spacing=tight] .card-line { min-height: 1rem; gap: var(--space-1); line-height: 1.15; }
+.card-copy[data-spacing=roomy] { row-gap: var(--space-1); padding-block: var(--space-1); }
+.card-copy .card-line > [data-featured] {
+  font-size: var(--text-16);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  flex-shrink: 0.4;
+  max-width: 75%;
+}
+.card-copy .card-line > [data-featured][data-fact=state] { color: var(--signal); }
+.card-copy .card-line > [data-featured][data-fact=context] { padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-xs); }
