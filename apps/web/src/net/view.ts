@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import { oneDecimal } from '../i18n';
 import { rootStepOf, type RootStep } from './rootStep';
 import type { TaskFlowRun } from '../flows/flow';
 import { applyFlowChanged, applyFlowUse, flowRunOf, type FlowChangedV } from './flowRun';
@@ -2295,5 +2296,5 @@ export function bytesLabel(n: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0, v = n;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return `${v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  return `${v >= 10 || i === 0 ? Math.round(v) : oneDecimal(v)} ${units[i]}`;
 }

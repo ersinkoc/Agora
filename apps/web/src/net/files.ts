@@ -1,5 +1,7 @@
 // Files of an agent's workspace, as the node returns them (`files.list`, `files.read`). Pure helpers only.
 
+import { oneDecimal } from '../i18n';
+
 export interface FileItem { name: string; isDir: boolean; size: number; /** ADR-0080: the node keeps this file private by its name. */ secret?: boolean }
 
 // The node refuses to read a secret file with this code (a client that lists the folder never asks; an older one may).
@@ -50,6 +52,6 @@ export function joinPath(dir: string, name: string): string {
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024) return `${oneDecimal(bytes / 1024)} KB`;
+  return `${oneDecimal(bytes / 1024 / 1024)} MB`;
 }

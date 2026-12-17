@@ -144,3 +144,14 @@ export function t(id: string, args?: Record<string, FluentVariable>): string {
   }
   return id; // a missing key is visible in the UI and caught by the test
 }
+
+// Keep one decimal even for whole values, without grouping digits in compact size and duration labels.
+const decimals = new Map<string, Intl.NumberFormat>();
+export function oneDecimal(value: number): string {
+  let format = decimals.get(language);
+  if (!format) {
+    format = new Intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
+    decimals.set(language, format);
+  }
+  return format.format(value);
+}

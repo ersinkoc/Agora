@@ -1,4 +1,4 @@
-import { getLanguage, t } from '../i18n';
+import { getLanguage, oneDecimal, t } from '../i18n';
 
 // Making an Intl formatter costs far more than formatting with it, and the agents list asks for one per row on every render: one
 // formatter per language and kind is kept (t-2952, the window at 40 agents).
@@ -52,7 +52,7 @@ export function duration(ms: number): string {
 /** "4.1 s", "0.6 s", "12 s", "2 min 5 s": a short run keeps one decimal (a step is often a second or two); longer ones use `duration`. */
 export function preciseDuration(ms: number): string {
   const v = Math.max(0, ms);
-  if (v < 10_000) return `${(Math.round(v / 100) / 10).toFixed(1)} s`;
+  if (v < 10_000) return `${oneDecimal(v / 1000)} s`;
   return duration(v);
 }
 
