@@ -13,6 +13,12 @@ see, and chooses **Add plugin**. It is kept in that browser only and marked **de
 the panel starts again with it (a capability added since needs the person's yes first); when it fails, the last version keeps running
 and the pane says why. `?safe` in the address, or Ctrl+Alt+Shift+S (⌘⌥⇧S on a Mac), opens the window without plugins.
 
+In **Plugins**, **What it can see and do** changes what a plugin may see, and **Remove** forgets it in this browser at once, without
+asking again. Loading a package whose plugin is already there replaces it and asks again what it may see. A plugin the owner of your
+Agora installed shows **Look at it**, then **Stop showing**, and has no **Remove**. The owner installs one for everyone with
+`agora hub plugin add FILE` on the machine that runs your Agora (`agora hub plugin list` and `agora hub plugin remove ID` show and
+remove them); it takes a package file, not a folder, and `agora plugin check FILE` says first whether it passes.
+
 ## The package
 
 One JSON file of at most 2 MiB: the manifest and every file, each as base64.
@@ -21,7 +27,7 @@ One JSON file of at most 2 MiB: the manifest and every file, each as base64.
 { "agora-plugin-bundle": 1, "files": { "agora-plugin.json": "BASE64", "panel.js": "BASE64" } }
 ```
 
-- File names are plain names: no folder, no `..`, no leading dot, at most 100 characters. At most 64 files.
+- File names are plain names: no folder, no `..`, no leading dot, at most 100 characters. At most 64 files besides the manifest.
 - Allowed kinds, by extension: `js`, `css`, `json`, `txt`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `woff`, `woff2`.
 - Every file but the manifest is listed in the manifest's `files` with its SHA-256 (lower-case hex). A file not listed, a listed
   file missing, or a wrong hash refuses the whole package.
