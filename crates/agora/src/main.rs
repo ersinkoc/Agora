@@ -1223,6 +1223,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("rules-list-record", _) => key!("doctor-rules-list-record"),
         ("rules-list-entry", _) => key!("doctor-rules-list-entry"),
         ("credential", _) => key!("doctor-credential"),
+        ("credential-none", Status::Ok) => key!("doctor-credential-none-open"),
         ("credential-none", _) => key!("doctor-credential-none"),
         ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
         ("credential-refused", _) => key!("doctor-credential-refused"),
@@ -2633,6 +2634,41 @@ mod doctor_sentence_tests {
             }
         }
         ids
+    }
+
+    /// A machine where agents are not confined has nothing to fix when no credential is stored: the line is `[ok]`, so it must not
+    /// open like a failure ("No credential found"); where agents are confined it is a warning and keeps the warning's words.
+    #[test]
+    fn no_stored_credential_reads_as_fine_where_agents_are_not_confined() {
+        let sentence = |status| {
+            doctor_sentence(&Check {
+                id: "credential-none",
+                status,
+                detail: String::new(),
+                args: Vec::new(),
+            })
+            .unwrap()
+        };
+        let (ok, warn) = (sentence(Status::Ok), sentence(Status::Warn));
+        assert_ne!(ok, warn);
+        for (lang, key, bad) in [
+            ("en", ok, "No credential found"),
+            ("tr", ok, "kimlik bilgisi bulunamadı"),
+        ] {
+            let all = match lang {
+                "en" => include_str!("../../../locales/en/cli.ftl"),
+                _ => include_str!("../../../locales/tr/cli.ftl"),
+            };
+            let line = all
+                .lines()
+                .find(|l| l.starts_with(&format!("{key} =")))
+                .unwrap();
+            assert!(!line.contains(bad), "{lang}: {line}");
+        }
+        let en = include_str!("../../../locales/en/cli.ftl");
+        assert!(en
+            .lines()
+            .any(|l| l.starts_with(&format!("{warn} =")) && l.contains("No credential found")));
     }
 
     #[test]

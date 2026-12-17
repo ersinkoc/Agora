@@ -1208,6 +1208,7 @@ cli-metrics-token-state-expired = {" "}· süresi doldu
 cli-metrics-token-revoked = { $name } metrik anahtarı iptal edildi. Bir sonraki kullanımda reddedilir.
 cli-metrics-token-unknown = { $name } adında geçerli bir metrik anahtarı yok.
 doctor-credential = { $detail } başlarken bu yerel hizmetten { $names } alır (saklanan bir sır, yoksa bu denetimi çalıştıran komutun ortamı; yerel hizmetin kendi ortamı farklı olabilir). Yalnızca adlar; bu denetim girişin çalışıp çalışmadığını bilmez.
+doctor-credential-none-open = { $detail } için ayrı bir kimlik bilgisi saklanmıyor: bu makinede kendi tuttuğu girişi kullanır. "Giriş yapılmadı" derse onun için bir jeton üretin ve şunu çalıştırın: agora node secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
 doctor-credential-none = { $detail } için kimlik bilgisi bulunamadı: yerel hizmetin ona verecek bir şeyi yok. "Giriş yapılmadı" derse (kapalı modda çalışan bir ajan Anahtar Zinciri'nde duran girişi göremez), onun için bir jeton üretin ve şunu çalıştırın: agora node secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
 doctor-credential-unlisted = Bu yerel hizmette { $names } için bir değer var, ama politikada { $detail } türünün onu almasına izin veren "credentials.{ $detail }" satırı yok; bu yüzden geçirilmez. Başka ajanlar da onu hiç almaz.
 doctor-credential-refused = Politika { $detail } için { $names } adlarını listeliyor, ama türün tanımı bunları bildirmiyor: geçirilmezler.

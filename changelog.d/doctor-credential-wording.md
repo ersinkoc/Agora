@@ -1,0 +1,1 @@
+- `agora doctor` no longer opens an "all fine" line with "No credential found": where agents are not confined it now says no separate credential is stored and the agent uses its own login.

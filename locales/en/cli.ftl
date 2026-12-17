@@ -1260,6 +1260,7 @@ cli-metrics-token-state-expired = {" "}· expired
 cli-metrics-token-revoked = Metrics token { $name } is revoked. It fails at its next use.
 cli-metrics-token-unknown = There is no live metrics token called { $name }.
 doctor-credential = { $detail } receives { $names } from the local service when it starts (a stored secret, else the environment of the command that ran this check; the local service’s own environment may differ). Names only; this check does not know whether that login works.
+doctor-credential-none-open = No separate credential is stored for { $detail }: it uses the login it keeps itself on this machine. If it says it is not logged in, make a token for it and run: agora node secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
 doctor-credential-none = No credential found for { $detail }: the local service has nothing to give it. If it says it is not logged in (a confined agent cannot see a login kept in a Keychain), make a token for it and run: agora node secret set { $name }, then add the line "credentials.{ $detail } = { $name }" to this machine’s policy.
 doctor-credential-unlisted = A value for { $names } exists on this machine, but no "credentials.{ $detail }" line in the policy lets { $detail } receive it, so it is not passed. Other agents never get it either.
 doctor-credential-refused = The policy lists { $names } for { $detail }, which its description does not declare: they are not passed.
