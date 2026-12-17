@@ -1,0 +1,1 @@
+- High-contrast navigation marks the current page with a line. On very narrow screens the phone tabs wrap so every tab stays reachable (t-10062).

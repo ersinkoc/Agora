@@ -81,6 +81,12 @@ html:has(.phone) body { overscroll-behavior: none; }
 .phone__nav--primary { color: var(--accent); }
 /* t-4269: the screen shown, and Needs you's count on its bell (its words are the link's name). */
 .phone__nav[aria-current='page'] { color: var(--accent); background: var(--tint-accent); }
+@media (forced-colors: active), (prefers-contrast: more) {
+  [data-phone-tab][aria-current] { position: relative; }
+  [data-phone-tab][aria-current]::after {
+    content: ''; position: absolute; inset-inline: 30%; top: 0; border-bottom: 3px solid currentColor;
+  }
+}
 .phone__badge {
   position: absolute;
   top: -6px;
@@ -318,6 +324,18 @@ html:has(.phone) body { overscroll-behavior: none; }
   .phone__top { padding-top: calc(env(safe-area-inset-top) + 2px); padding-bottom: 2px; }
   .phone__nav { flex-direction: row; gap: var(--space-2); }
   .phone-asks { max-height: 40%; }
+}
+
+/* Five minimum tap targets, four gaps and the bar's padding. Keep every place reachable at high zoom. */
+@media (width < calc(220px + 2rem)) {
+  .phone__bottom:has(> [data-phone-tab]) { display: flex; flex-wrap: wrap; }
+  .phone__bottom > [data-phone-tab] {
+    flex: 1 0 max-content;
+    min-width: var(--tap);
+    max-width: 100%;
+    flex-direction: column;
+    gap: 2px;
+  }
 }
 
 /* The pages a phone shows in the window's own frame (machines, this device, audit): Back and the bar's buttons take a finger too. */
