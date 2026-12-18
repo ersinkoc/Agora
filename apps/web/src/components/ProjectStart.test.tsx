@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { DirectoryInfo } from '../net/directory';
-import { rememberProjectStart, usualStartOf } from '../net/projectStart';
+import { rememberProjectStart, STORAGE_KEY, usualStartOf } from '../net/projectStart';
 import type { SidebarProject } from '../net/sidebarProjects';
 import type { MachineModel } from '../net/view';
 import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarter, type ProjectStarter, type ProjectStarting } from './ProjectStart';
@@ -73,6 +73,29 @@ describe('docs/ux/sidebar-projects.md: + on a project row', () => {
     const agent = { id: 'laptop/a7' } as AgentTileModel;
     act(() => root.render(<Harness s={s} r={r} fleet={[agent]} />));
     expect(card()).toBeNull();
+  });
+
+  it('starts the saved agent when an older machine still reports the repository’s former id', async () => {
+    const old = 'github.com/ersinkoc/agora#start-root';
+    const current = 'github.com/agorawing/agora#start-root';
+    rememberProjectStart(id, { node: 'laptop', kind: 'claude-code', path: '/old' });
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ...saved, [old]: { node: 'laptop', kind: 'claude-code', path: '/old', at: 1 },
+    }));
+    const s = starting({
+      known: [{ node: 'laptop', projectId: old, label: 'web-shop', path: '/new' }],
+      inspect: vi.fn(async (_node: string, path: string): Promise<DirectoryInfo> =>
+        ({ path, projectId: old, gitRoot: path, branch: 'main', portable: false })),
+    });
+
+    act(() => root.render(<Harness s={s} r={row({ key: current })} />));
+    expect(plus().dataset.projectPlus).toBe('start');
+    act(() => plus().click());
+    await flush();
+    expect(s.launch).toHaveBeenCalledWith('laptop', expect.objectContaining({ projectId: old, path: '/new' }), 'claude-code', []);
+    expect(s.openStart).not.toHaveBeenCalled();
+    expect(usualStartOf(current)?.path).toBe('/new');
   });
 
   it('opens the start window, filled in, the first time in a project', async () => {

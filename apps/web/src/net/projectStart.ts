@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react';
 import { projectIdOk, type ProjectFolderRef } from './projectList';
 import { hasHidden } from './hidden';
-import { sameProject } from '../terminal/typingGrant';
+import { foldProjectEntries, foldProjectId } from './projectIds';
 
 export const STORAGE_KEY = 'agora.project-starts.v1';
 /** The most projects remembered; the oldest go first. */
@@ -49,7 +49,7 @@ export function readStarts(text: string | null | undefined): Map<string, UsualSt
       if (s && projectIdOk(id)) out.set(id, s);
     }
   } catch { /* nothing remembered */ }
-  return out;
+  return foldProjectEntries(out);
 }
 
 let version = 0;
@@ -66,8 +66,7 @@ export function rememberProjectStart(projectId: string, start: Omit<UsualStart, 
   const s = startOf({ ...start, at: now });
   if (!s || !projectIdOk(projectId)) return;
   const all = load(kv);
-  for (const id of [...all.keys()]) if (sameProject(id, projectId)) all.delete(id);
-  all.set(projectId, s);
+  all.set(foldProjectId(projectId), s);
   const kept = [...all.entries()].sort((a, b) => a[1].at - b[1].at).slice(-MAX_REMEMBERED);
   try { kv?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept))); } catch { /* full or blocked: remembered for nothing */ }
   version++;
@@ -77,11 +76,7 @@ export function rememberProjectStart(projectId: string, start: Omit<UsualStart, 
 
 /** The usual agent of `projectId` on this device, if one was started there. */
 export const usualStartOf = (projectId: string, kv: KV | undefined = storage()): UsualStart | undefined => {
-  const all = load(kv);
-  const direct = all.get(projectId);
-  if (direct) return direct;
-  for (const [id, start] of all) if (sameProject(id, projectId)) return start;
-  return undefined;
+  return load(kv).get(foldProjectId(projectId));
 };
 
 const snapshot = () => {
@@ -104,7 +99,8 @@ export function placesOf(projectId: string, known: readonly { node: string; proj
   const add = (node: string, path: string | undefined) => {
     if (node && path && !out.some((p) => p.node === node)) out.push({ node, path });
   };
-  for (const k of known) if (sameProject(k.projectId, projectId)) add(k.node, k.path);
+  const id = foldProjectId(projectId);
+  for (const k of known) if (foldProjectId(k.projectId) === id) add(k.node, k.path);
   for (const f of added) add(f.node, f.path);
   if (usual) add(usual.node, usual.path);
   return out;

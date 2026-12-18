@@ -15,6 +15,7 @@ import { type FrameColourAt, type FrameKind, frameColourTimes, setFrameColourTim
 import { MACHINE_COLOURS, type MachineColour, byCodePoint, machineColourChoices, setMachineColourChoices, subscribeMachineColours } from './machineColour';
 import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, createKeyedSync, isObject, mergeByTime } from './settingsSync';
 import { projectColourChoices, setProjectColourChoices, subscribeProjectColours } from './projectColour';
+import { foldProjectEntries, foldProjectId } from './projectIds';
 
 export const SETTINGS_KEY = 'frame_colours';
 export const FORMAT_KEY = 'agora-frame-colours';
@@ -41,11 +42,15 @@ export interface RemoteColours { items: Map<string, FrameEntry>; extra?: Raw }
 export type ReadColours = { ok: true; remote: RemoteColours } | { ok: false; newer: true };
 const NOTHING: RemoteColours = { items: new Map() };
 
+const colourKey = (key: string) => key.startsWith(PREFIX.projects)
+  ? PREFIX.projects + foldProjectId(key.slice(PREFIX.projects.length)) : key;
+
 /** Keeps the newest `MAX_PER_KIND` of each map. */
 export function trimFrameEntries(m: Map<string, FrameEntry>): Map<string, FrameEntry> {
   const out = new Map<string, FrameEntry>();
+  const folded = [...foldProjectEntries(m, colourKey)];
   for (const kind of KINDS) {
-    const mine = [...m].filter(([id]) => id.startsWith(PREFIX[kind]));
+    const mine = folded.filter(([id]) => id.startsWith(PREFIX[kind]));
     const kept = mine.length <= MAX_PER_KIND ? mine : mine.sort((a, b) => b[1].at - a[1].at || byCodePoint(a[0], b[0])).slice(0, MAX_PER_KIND);
     for (const [id, e] of kept) out.set(id, e);
   }
@@ -96,7 +101,7 @@ export function valueOf(items: FrameEntries, extra?: Raw): Raw {
 
 /** The union of this browser's choices and the hub's: by id the later time, the hub's on a tie; every time cut back to `limit`. Pure. */
 export function mergeColours(local: FrameEntries, remote: RemoteColours, limit = Number.MAX_SAFE_INTEGER): Map<string, FrameEntry> {
-  return mergeByTime(local, { items: remote.items, ...(remote.extra ? { extra: remote.extra } : {}) }, limit, trimFrameEntries);
+  return mergeByTime(foldProjectEntries(local, colourKey), { items: foldProjectEntries(remote.items, colourKey), ...(remote.extra ? { extra: remote.extra } : {}) }, limit, trimFrameEntries);
 }
 
 const same = (a: FrameEntries, b: FrameEntries) => a.size === b.size && [...a].every(([id, e]) => { const o = b.get(id); return !!o && o.colour === e.colour && o.at === e.at; });

@@ -34,6 +34,41 @@ describe('ADR-0157 the person\'s project list', () => {
     expect(projectListSnapshot(kv).get('p-1')).toEqual({ name: 'auth', folders: [{ node: 'laptop', path: '/home/a/auth' }], pinned: false, at: 50 });
   });
 
+  it('keeps a pinned list and its Undo under the new id of a moved repository', () => {
+    const old = 'github.com/ersinkoc/Agora.git#root';
+    const current = 'github.com/agorawing/agora#root';
+    const anotherRoot = 'github.com/ersinkoc/agora#another';
+    const saved = entry(10, { name: 'Kept name', pinned: true, folders: [{ node: 'n', path: '/old' }] });
+    const text = JSON.stringify(projectListValue(new Map([[old, saved], [anotherRoot, entry(5)]])));
+    kv.setItem(STORAGE_KEY, text);
+
+    const before = projectListSnapshot(kv).get(current);
+    expect(before).toEqual(saved);
+    expect(kv.getItem(STORAGE_KEY)).toBe(text);
+    expect(projectListSnapshot(kv).get('github.com/agorawing/agora#another')).toEqual(entry(5));
+    removeProject(old, kv, 20);
+    expect(isProjectRemoved(projectListSnapshot(kv), current)).toBe(true);
+    restoreProject(current, before, kv, 30);
+    expect(projectListSnapshot(kv).get(current)).toEqual({ ...saved, at: 30 });
+    addProject(old, '', { node: 'n', path: '/new' }, undefined, kv, 40);
+    pinProject(old, false, '', kv, 50);
+    expect(projectListSnapshot(kv).get(current)).toMatchObject({
+      name: 'Kept name', folders: [{ node: 'n', path: '/new' }, { node: 'n', path: '/old' }], pinned: false, at: 50,
+    });
+    expect(Object.keys(JSON.parse(kv.getItem(STORAGE_KEY)!).projects)).not.toContain(old);
+  });
+
+  it('prefers the canonical row in one saved list and merges newer changes between devices', () => {
+    const old = 'github.com/ersinkoc/agora#root';
+    const current = 'github.com/agorawing/agora#root';
+    const kept = entry(10, { pinned: true });
+    const removed = entry(20, { removed: true });
+    const read = readProjectList(JSON.stringify(projectListValue(new Map([[current, kept], [old, removed]]))));
+    if (!read.ok) throw new Error('read');
+    expect([...read.list.projects]).toEqual([[current, kept]]);
+    expect([...mergeProjectLists(new Map([[current, kept]]), new Map([[old, removed]]))]).toEqual([[current, removed]]);
+  });
+
   it('refuses folder paths with hidden characters', () => {
     addProject('plain', 'Plain', { node: 'n', path: '/home/a/plain' }, undefined, kv, 10);
     addProject('hidden', 'Hidden', { node: 'n', path: '/home/a/\u{200b}hidden' }, undefined, kv, 20);
@@ -206,6 +241,23 @@ describe('the left list by project', () => {
     expect(isProjectRemoved(list, 'github.com/acme/repo#root')).toBe(true);
     expect(isProjectRemoved(list, 'github.com/acme/active#root')).toBe(false);
     expect(isProjectRemoved(list, 'github.com/acme/other#root')).toBe(false);
+  });
+
+  it('shows a saved pin and removal alongside agents on a machine that still uses the former id', () => {
+    const former = 'github.com/ersinkoc/agora#root';
+    const current = 'github.com/agorawing/agora#root';
+    const anotherRoot = 'github.com/ersinkoc/agora#another';
+    const live = [agent('older-machine', former, 10), agent('unrelated', anotherRoot, 20)];
+    const pinned = new Map([[current, entry(5, { name: 'Saved name', pinned: true })]]);
+    const rows = sidebarProjects(live, pinned);
+    expect(rows.pinned).toMatchObject([{ key: current, name: 'Saved name', agents: [live[0]] }]);
+    expect(rows.recent).toMatchObject([{ agents: [live[1]] }]);
+    expect(runningInProject(live)(current)).toBe(1);
+
+    const removed = new Map([[current, entry(15, { removed: true })]]);
+    const hidden = sidebarProjects(live, removed);
+    expect(hidden.other).toEqual([live[0]]);
+    expect(hidden.recent).toMatchObject([{ agents: [live[1]] }]);
   });
 
   it('merges pinned/kept list entry and hides removed project in sidebarProjects across folded remote case', () => {

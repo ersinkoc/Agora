@@ -8,7 +8,7 @@ import type { AgentTileModel } from '../model';
 import { folderNameOf, projectKeyOf } from './fleet';
 import { matchesAgentNumber } from './agentNumber';
 import type { ProjectEntry, ProjectFolderRef, ProjectList } from './projectList';
-import { foldProjectId } from '../terminal/typingGrant';
+import { foldProjectEntries, foldProjectId } from './projectIds';
 
 export interface SidebarProject {
   /** The row's key: the project id, or `local:<machine>:<folder>` for an agent whose machine gave no project id. */
@@ -54,24 +54,18 @@ export function sidebarProjects(agents: readonly AgentTileModel[], list: Project
     const g = groups.get(key);
     if (g) g.push(a); else groups.set(key, [a]);
   }
-  const foldedList = new Map<string, { id: string; entry: ProjectEntry }>();
-  for (const [id, entry] of list) {
-    const k = foldProjectId(id);
-    const prev = foldedList.get(k);
-    if (!prev || entry.at > prev.entry.at) foldedList.set(k, { id, entry });
-  }
+  const foldedList = foldProjectEntries(list);
   const other: AgentTileModel[] = [];
   const rows: { row: SidebarProject; started: number; running: boolean }[] = [];
-  const keys = new Set([...groups.keys(), ...[...foldedList].filter(([, v]) => !v.entry.removed).map(([k]) => k)]);
+  const keys = new Set([...groups.keys(), ...[...foldedList].filter(([, v]) => !v.removed).map(([k]) => k)]);
   for (const key of keys) {
-    const listed = foldedList.get(key);
-    const entry = listed?.entry;
+    const entry = foldedList.get(key);
     const all = groups.get(key) ?? [];
     if (entry?.removed) {
       other.push(...(q ? all.filter((a) => agentMatches(a, q)) : all));
       continue;
     }
-    const rowKey = listed?.id ?? (all[0] ? projectKeyOf(all[0]) : key);
+    const rowKey = entry ? key : all[0] ? projectKeyOf(all[0]) : key;
     const name = nameOf(entry, all, rowKey);
     const shown = !q || fold(name).includes(q) ? all : all.filter((a) => agentMatches(a, q));
     if (q && shown.length === 0 && !fold(name).includes(q)) continue;

@@ -19,6 +19,18 @@ describe('docs/ux/sidebar-projects.md: the project\'s usual agent', () => {
     expect(JSON.parse(kv.getItem(STORAGE_KEY)!)).toEqual({ p: { node: 'build', kind: 'codex', path: '/srv/web', at: 20 } });
   });
 
+  it('finds a usual start under the old project id and writes the next start under the new id', () => {
+    const old = 'github.com/ersinkoc/Agora.git#root';
+    const current = 'github.com/agorawing/agora#root';
+    const kept = { node: 'laptop', kind: 'codex', path: '/repo', at: 10 };
+    kv.setItem(STORAGE_KEY, JSON.stringify({ [old]: kept }));
+    expect(readStarts(kv.getItem(STORAGE_KEY)).get(current)).toEqual(kept);
+    expect(usualStartOf(current, kv)).toEqual(kept);
+    expect(usualStartOf(current.replace('#root', '#other'), kv)).toBeUndefined();
+    rememberProjectStart(old, { node: 'mac', kind: 'codex', path: '/new' }, kv, 20);
+    expect(JSON.parse(kv.getItem(STORAGE_KEY)!)).toEqual({ [current]: { node: 'mac', kind: 'codex', path: '/new', at: 20 } });
+  });
+
   it('keeps at most the newest projects', () => {
     for (let i = 0; i < MAX_REMEMBERED + 5; i++) rememberProjectStart(`p${i}`, { node: 'n', kind: 'codex', path: '/x' }, kv, i + 1);
     const all = readStarts(kv.getItem(STORAGE_KEY));

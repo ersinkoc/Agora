@@ -8,7 +8,7 @@ import type { UiState } from '../model';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
-import { putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { projectListEntry, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { ProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
 import type { AgentTileModel } from '../model';
 import type { campusOverview, campusProjects } from './overview';
@@ -224,7 +224,7 @@ export function CampusOverview({ overview, projects, removedProjects = [], fleet
                   {review > 0 && <> · {t('office-task-review')} {review}</>}</small></span><Icon name="chevron" />
               </button>
               {/* Remove from list is in the row's ⋯, as a project row's everywhere: a standing button took the row's width (t-6019). */}
-              <ProjectMenu row={{ key: id, name, pinned: !!projectList.get(id)?.pinned }} onRemove={() => removal.ask({ key: id, name })}
+              <ProjectMenu row={{ key: id, name, pinned: !!projectListEntry(projectList, id)?.pinned }} onRemove={() => removal.ask({ key: id, name })}
                 className="ide-iconbtn size-6 flex-none" />
             </div>
             {floors.length > 0 && <div className="office-project-floors">

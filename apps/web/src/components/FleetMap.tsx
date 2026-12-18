@@ -15,7 +15,7 @@ import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '..
 import { boardKey, projectBoard, visible } from '../net/view';
 import { contextMenu } from '../layout/ContextMenu';
 import { useProjectColourOf } from '../net/projectColour';
-import { isProjectRemoved, isQuietProject, pinProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { isProjectRemoved, isQuietProject, pinProject, projectListEntry, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { projectColourItems } from './ProjectMark';
 import { keepable, useProjectRemoval } from './SidebarProjects';
 import { sameProject } from '../terminal/typingGrant';
@@ -257,7 +257,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       if (grouping === 'machines') return <a key={group.id} href={`#/machines/${encodeURIComponent(group.id)}`}
         className={`fleet-map__machine${group.online ? '' : ' fleet-map__machine--off'}`} aria-label={title} onClick={onNavigate}>{contents}</a>;
       const projectMenu = group.id && keepable(group.id) ? contextMenu(t('project-actions', { name }), () => {
-        const pinned = !!list.get(group.id)?.pinned;
+        const pinned = !!projectListEntry(list, group.id)?.pinned;
         const colour = colourOf(group.id);
         return [
           { label: t(pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(group.id, !pinned, name) },

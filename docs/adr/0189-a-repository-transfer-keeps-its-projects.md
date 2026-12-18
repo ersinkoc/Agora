@@ -106,7 +106,8 @@ the fix. *Left* gives the reason.
 | hub | `task_pickup.outcome.<project>` and `task-transfer(-leader).<project>.<task>` | left: retry caches. A retry after the restart into this release is answered from the board's state now, and the rows age out |
 | hub | `quota.project.<project>` signature | left: nothing to fold. The owner's signature is checked when the setting is made, and the row keeps none |
 | hub | the audit trail | left: history, shown as recorded |
-| window | `user_settings` `frame_colours` | left: the window keys colours by id, so a project's colour may change once (changelog) |
+| window | project list, including pins and removals, and the usual start choice | fixed: values kept under a former id are found under the current id, and edits use the current id |
+| window | project frame colours, including `user_settings` `frame_colours` | fixed: chosen colours and removal marks follow the project id, with machine colours still keyed by machine id |
 | node | the local board `local-task-boards.json` | fixed: the store as it was is kept once in `local-task-boards.json.before-0189` before the first folded rewrite; `fold_moved` at open folds projects, rows, review setting, teams, flows, transfers and the configured projects; the next commit writes them so, at the same version and with the same fields. Two keys of one project: the folded one is kept; the other's cards are set aside (t-6454, reason `project`, holder told) when it holds nothing else, and otherwise it stays as stored. It is never merged or dropped, and the log and `agora doctor` (`board-project-former-id`) name it. Tests: `a_board_kept_under_a_moved_projects_old_id_opens_under_its_new_one`, `a_projects_review_setting_and_board_move_together`, `a_board_holding_both_ids_sets_the_old_ids_cards_aside_and_merges_nothing`, `an_old_id_holding_state_beside_the_new_one_is_kept_as_it_was_and_named` |
 | node | a team's specialist catalogue (in the board's store) | fixed: `agora-mesh` `specialists::restore` compared the stored id exactly, so a folded board with specialists would not have opened |
 | node | kept team statements (`hub-teams`) | fixed: kept under the folded id; a statement signed under a former id is taken (below) |
@@ -116,6 +117,10 @@ the fix. *Left* gives the reason.
 | node | GitHub action attempts | covered by the ADR-0115 audit's slice N1 (`same_project`), tested for the move: an attempt recorded under the old id is the draft's and the item's, so it is never sent twice; `an_attempt_recorded_under_a_moved_projects_old_id_is_never_sent_twice` |
 | node | a prepared GitHub action | left: its binding revision hashes the folded id, so an action prepared before the upgrade is refused once and prepared again. Nothing is sent |
 | node | the GitHub state cache | covered: the cache check compares with `same_project` (`github.rs:617`, the ADR-0115 audit's slice N1) |
+
+Browser settings follow the moves in [the JSON fixture](../../fixtures/project-moves.json). A core test checks the fixture
+against `KNOWN_MOVES`. Reading browser storage alone leaves its keys untouched. Within one saved value the current id wins
+over a former id, and changes made on different devices still merge by the stored time.
 
 ### Sites that compare a signed statement's or a record's project (decision (A))
 

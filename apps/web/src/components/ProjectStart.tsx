@@ -8,8 +8,8 @@ import { t } from '../i18n';
 import type { MenuItem } from '../layout/Menu';
 import type { DirectoryInfo } from '../net/directory';
 import { visible } from '../net/hidden';
-import { sameProject } from '../terminal/typingGrant';
 import { placesOf, plusPlan, rememberProjectStart, useUsualStarts, type PlusPlan, type UsualStart } from '../net/projectStart';
+import { foldProjectId } from '../net/projectIds';
 import type { SidebarProject } from '../net/sidebarProjects';
 import type { MachineModel, ProjectChoice } from '../net/view';
 import type { AgentTileModel } from '../model';
@@ -63,8 +63,8 @@ export function useProjectStarter(starting: ProjectStarting | undefined, fleet: 
   }, [fleet, pending]);
 
   const online = useCallback((node: string) => !!starting?.machines.find((m) => m.id === node)?.online, [starting]);
-  const placesFor = (row: SidebarProject) => placesOf(row.key, starting?.known ?? [], row.folders, usual.get(row.key));
-  const planOf = (row: SidebarProject): PlusPlan => plusPlan(placesFor(row), usual.get(row.key), online);
+  const placesFor = (row: SidebarProject) => placesOf(row.key, starting?.known ?? [], row.folders, usual.get(foldProjectId(row.key)));
+  const planOf = (row: SidebarProject): PlusPlan => plusPlan(placesFor(row), usual.get(foldProjectId(row.key)), online);
 
   const asked = useRef(new Set<string>());
   // Read while the menu draws its list (during a render), so the load starts after it: no state of this hook changes in a render.
@@ -95,7 +95,7 @@ export function useProjectStarter(starting: ProjectStarting | undefined, fleet: 
         // not trust, or a kind no longer installed opens the start window, which says why.
         info = await starting.inspect(node, path, false);
         if (!alive.current) return;
-        if (!sameProject(info.projectId, row.key)) return window();
+        if (foldProjectId(info.projectId) !== foldProjectId(row.key)) return window();
         const allKinds = await starting.loadKinds(node);
         if (!alive.current) return;
         choice = allKinds.find((k) => k.kind === kind && k.installed);
@@ -170,7 +170,7 @@ export function ProjectPlus({ row, starter, machines, className }: { row: Sideba
 export function ProjectStartNotes({ row, starter, machines }: { row: SidebarProject; starter: ProjectStarter; machines: readonly MachineModel[] }) {
   const p = starter.pending.get(row.key);
   const plan = starter.planOf(row);
-  const usual: UsualStart | undefined = starter.usual.get(row.key);
+  const usual: UsualStart | undefined = starter.usual.get(foldProjectId(row.key));
   const offline = plan.act === 'off' ? plan.offline : plan.act === 'start' && plan.instead ? plan.instead : undefined;
   return <>
     {offline && <div className="flex items-center gap-2 px-2 py-0.5 text-xs text-muted" data-project-offline={offline}>
@@ -195,7 +195,7 @@ export function ProjectStartNotes({ row, starter, machines }: { row: SidebarProj
  * dimmed), the project's machines (each opens its own kinds), and More options…. Read when the menu opens. */
 export function startMenuItems(row: SidebarProject, starter: ProjectStarter, machines: readonly MachineModel[]): MenuItem[] {
   const places = starter.placesFor(row);
-  const usual = starter.usual.get(row.key);
+  const usual = starter.usual.get(foldProjectId(row.key));
   const live = places.filter((p) => starter.online(p.node));
   const place = (usual && live.find((p) => p.node === usual.node)) ?? live[0];
   const kindItems = (at: { node: string; path: string }): MenuItem[] => {

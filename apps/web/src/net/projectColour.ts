@@ -4,7 +4,7 @@
 import { useMemo } from 'react';
 import { stampFrameColour } from './frameColourAt';
 import { assignColours, choiceStore, parseChoices, type MachineColour } from './machineColour';
-import { foldProjectId } from '../terminal/typingGrant';
+import { foldProjectEntries, foldProjectId } from './projectIds';
 
 /** The colours chosen on this device: `{ v: 1, projects: { <project id>: <colour> } }`. */
 export interface ProjectColours { v: 1; projects: Record<string, MachineColour> }
@@ -22,13 +22,11 @@ const store = choiceStore(PROJECT_COLOURS_KEY, parseProjectColours);
  * next free one (shared vectors: schema/fixtures/project-colour/vectors.json).
  */
 export function assignProjectColours(projectIds: readonly string[], colours: ProjectColours = store.get()): Map<string, MachineColour> {
+  const folded = foldProjectEntries(Object.entries(colours.projects));
   const choices = Object.create(null) as Record<string, MachineColour>;
-  for (const [id, colour] of Object.entries(colours.projects)) choices[foldProjectId(id)] = colour;
   for (const id of projectIds) {
-    const folded = foldProjectId(id);
-    if (!Object.prototype.hasOwnProperty.call(choices, id) && Object.prototype.hasOwnProperty.call(choices, folded)) {
-      choices[id] = choices[folded] as MachineColour;
-    }
+    const colour = folded.get(foldProjectId(id));
+    if (colour) choices[id] = colour;
   }
   return assignColours(projectIds, choices);
 }

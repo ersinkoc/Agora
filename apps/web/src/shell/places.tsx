@@ -30,7 +30,7 @@ import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { BoardAddTask, BoardProjectPage, BoardShowRows, Two, openBoardPage, useBoardPage, type BoardPage } from './boardProject';
 import { ProjectViews, useProjectViews } from './projectViews';
 import { boardKey, projectBoard } from '../net/view';
-import { isProjectRemoved, isQuietProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { isProjectRemoved, isQuietProject, projectListEntry, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { useProjectColourOf } from '../net/projectColour';
 import { pinnedFirst, projectRowActions, useProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
 import { Menu } from '../layout/Menu';
@@ -64,7 +64,7 @@ function Group({ label, count }: { label: string; count?: React.ReactNode }) {
 /** A project row with its ⋯ at the end (t-5494): the menu the Agents list gives a project (Pin, Colour, Plan limits…, Remove from list). */
 function ProjectRow({ id, name, colourOf, onRemove, children }: { id: string; name: string; colourOf: (id: string) => ReturnType<ReturnType<typeof useProjectColourOf>>; onRemove: (row: { key: string; name: string }) => void; children: ReactNode }) {
   const list = useProjectList();
-  const pinned = !!list.get(id)?.pinned;
+  const pinned = !!projectListEntry(list, id)?.pinned;
   const label = t('project-actions', { name: visible(name) });
   const { own, dialog } = useProjectMenu({ key: id, name, pinned }, colourOf(id), () => onRemove({ key: id, name }));
   // t-5511: a right click on the row (or the Menu key on it) opens the same items as its ⋯.

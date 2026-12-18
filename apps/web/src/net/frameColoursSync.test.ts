@@ -21,6 +21,20 @@ function memory(init: Record<string, string> = {}) {
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 const entries = (o: Record<string, [FrameEntry['colour'], number]>): Map<string, FrameEntry> => new Map(Object.entries(o).map(([id, [colour, at]]) => [id, { colour, at }]));
 const plain = (n: FrameEntries) => Object.fromEntries([...n].map(([id, e]) => [id, [e.colour, e.at]]));
+it('carries project colours and removal marks across a repository move while machine ids stay exact', () => {
+  const old = 'github.com/ersinkoc/agora#root';
+  const current = 'github.com/agorawing/agora#root';
+  const read = readColours(JSON.stringify({
+    [FORMAT_KEY]: 1,
+    machines: { [old]: { colour: 'sky', at: 15 } },
+    projects: { [current]: { colour: '', at: 10 }, [old]: { colour: 'violet', at: 25 } },
+  }));
+  if (!read.ok) throw new Error('read');
+  expect(plain(read.remote.items)).toEqual({ ['m:' + old]: ['sky', 15], ['p:' + current]: ['', 10] });
+  const local = entries({ ['p:' + old]: ['violet', 5] });
+  expect(plain(mergeColours(local, read.remote))).toEqual({ ['m:' + old]: ['sky', 15], ['p:' + current]: ['', 10] });
+});
+
 type Value = { machines: Record<string, { colour: string; at: number }>; projects: Record<string, { colour: string; at: number }> };
 
 // A hub keeping one person's `frame_colours` value with its version and tag, as `user_settings.rs` does.

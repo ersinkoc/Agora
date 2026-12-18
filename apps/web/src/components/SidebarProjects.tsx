@@ -10,7 +10,7 @@ import { Menu, type MenuItem } from '../layout/Menu';
 import { childPath, directoryReasonKey, knownFolders, type DirectoryInfo, type DirectoryListing } from '../net/directory';
 import { visible } from '../net/hidden';
 import type { MachineColour } from '../net/machineColour';
-import { addProject, pinProject, projectIdOk, projectListSnapshot, removeProject, restoreProject, type ProjectEntry, type ProjectList } from '../net/projectList';
+import { addProject, pinProject, projectIdOk, projectListEntry, projectListSnapshot, removeProject, restoreProject, type ProjectEntry, type ProjectList } from '../net/projectList';
 import { useProjectQuotaAccess } from '../net/projectQuota';
 import type { SidebarProject } from '../net/sidebarProjects';
 import { refusalCode } from '../net/startRefusal';
@@ -89,7 +89,7 @@ export function useProjectRemoval(runningIn: (key: string) => number, lineClassN
     return () => clearTimeout(timer);
   }, [removed]);
   const remove = (row: { key: string; name: string }) => {
-    const before = projectListSnapshot().get(row.key);
+    const before = projectListEntry(projectListSnapshot(), row.key);
     removeProject(row.key);
     setRemoving(undefined);
     setRemoved({ key: row.key, name: row.name, before });
@@ -113,7 +113,7 @@ export function useProjectRemoval(runningIn: (key: string) => number, lineClassN
 
 /** Pinned projects first, by name, as the Agents list puts them (t-5494); the others keep the order they came in. */
 export function pinnedFirst<T>(rows: readonly T[], list: ProjectList, key: (r: T) => string, name: (r: T) => string): T[] {
-  const isPinned = (r: T) => { const e = list.get(key(r)); return !!e?.pinned && !e.removed; };
+  const isPinned = (r: T) => { const e = projectListEntry(list, key(r)); return !!e?.pinned && !e.removed; };
   const pinned = rows.filter(isPinned)
     .sort((a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: 'base', numeric: true }) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
   return [...pinned, ...rows.filter((r) => !isPinned(r))];

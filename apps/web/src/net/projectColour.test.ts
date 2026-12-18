@@ -50,6 +50,18 @@ describe('a project\'s colour (ADR-0113 amendment, t-571)', () => {
       { projectId: 'github.com/acme/other#root' },
     ])).toEqual(['github.com/acme/repo#root', 'github.com/acme/other#root']);
   });
+  it('keeps a colour after a repository move and prefers an explicit colour at the new id', () => {
+    const old = 'github.com/ersinkoc/Agora.git#root';
+    const current = 'github.com/agorawing/agora#root';
+    expect(assignProjectColours([current], { v: 1, projects: { [old]: 'violet' } }).get(current)).toBe('violet');
+    expect(assignProjectColours([current], { v: 1, projects: { [current]: 'sky', [old]: 'violet' } }).get(current)).toBe('sky');
+    chooseProjectColour(old, 'mint');
+    const stored = JSON.parse(window.localStorage.getItem(PROJECT_COLOURS_KEY)!);
+    expect(stored.projects[current]).toBe('mint');
+    expect(stored.projects[old]).toBeUndefined();
+    window.localStorage.clear();
+  });
+
   it('applies chosen project colours across folded remote case (F517104)', () => {
     const ids = knownProjectIds([
       { projectId: 'github.com/acme/repo#root' },

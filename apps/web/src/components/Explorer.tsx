@@ -26,7 +26,8 @@ import { ContextBar, hasContextBar } from './SessionBar';
 import { plain } from './boardColumns';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
-import { useProjectList } from '../net/projectList';
+import { foldProjectId as foldStoredProjectId } from '../net/projectIds';
+import { isProjectRemoved, useProjectList } from '../net/projectList';
 import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
 import { AddProjectDialog, ProjectMenu, projectRowActions, useProjectAdding, useProjectRemoval } from './SidebarProjects';
 import { useCommands } from '../keys/registry';
@@ -224,7 +225,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // agent runs in; a project they removed shows no row and its agents are listed under Other agents.
   const kept = useProjectList();
   // t-5494: the project picker offers no project the person removed from their list, unless it is the one chosen now.
-  const pickable = useMemo(() => projects.filter(([id]) => id === project || !kept.get(id)?.removed), [projects, project, kept]);
+  const pickable = useMemo(() => projects.filter(([id]) => id === project || !isProjectRemoved(kept, id)), [projects, project, kept]);
   const rows = useMemo(() => {
     if (by !== 'project') return undefined;
     return sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter, fixedOrder);
@@ -245,7 +246,10 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     } : false,
   });
   const [addOpen, setAddOpen] = useState(false);
-  const runningIn = (key: string) => fleet.filter((a) => !a.closed && projectKeyOf(a) === key).length;
+  const runningIn = (id: string) => {
+    const key = foldStoredProjectId(id);
+    return fleet.filter((a) => !a.closed && foldStoredProjectId(projectKeyOf(a)) === key).length;
+  };
   const removal = useProjectRemoval(runningIn);
   const askRemove = removal.ask;
   const now = Date.now();

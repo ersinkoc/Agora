@@ -210,7 +210,7 @@ pub const CASE_INSENSITIVE_HOSTS: &[&str] =
 /// made before and after the move, are one project under the new location's id. Whole names only (no prefix, no sub-path). It is data
 /// here, never a node setting, since two nodes with different tables would split one project again; adding a move is one line and a
 /// test. An entry is only safe when the old owner's namespace is controlled by the same party: a repository created later at the old name
-/// with the same root commit is read as the moved one.
+/// with the same root commit is read as the moved one. The browser table in `fixtures/project-moves.json` is checked against this one.
 pub const KNOWN_MOVES: &[(&str, &str)] =
     &[("github.com/ersinkoc/agora", "github.com/agorawing/agora")];
 
@@ -335,6 +335,21 @@ mod tests {
     use super::*;
 
     const ROOT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn the_browser_and_core_have_the_same_repository_moves() -> Result<(), serde_json::Error> {
+        use std::collections::BTreeMap;
+
+        let browser: BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../../../fixtures/project-moves.json"))?;
+        let core: BTreeMap<_, _> = KNOWN_MOVES
+            .iter()
+            .map(|&(old, new)| (old.to_owned(), new.to_owned()))
+            .collect();
+        assert_eq!(browser, core);
+        assert_eq!(core.len(), KNOWN_MOVES.len());
+        Ok(())
+    }
 
     #[test]
     fn all_variants_normalize_the_same() {
