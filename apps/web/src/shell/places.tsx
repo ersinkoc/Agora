@@ -26,9 +26,10 @@ import { chatPlace } from './ChatPlace';
 import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, openBoardPage, useBoardPage } from './boardProject';
 import { boardKey, projectBoard } from '../net/view';
-import { isQuietProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { isProjectRemoved, isQuietProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { useProjectColourOf } from '../net/projectColour';
 import { pinnedFirst, projectRowActions, useProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
 import { Menu } from '../layout/Menu';
@@ -81,13 +82,17 @@ const runningIn = runningInProject;
  *  machine ("webshop", "desk-webshop"), so the Board takes this name too, and a project without an open agent keeps its board's. */
 export function projectNames(fleet: PanelState['fleet']): Map<string, string> {
   const names = new Map<string, string>();
-  for (const a of fleet) if (!a.closed && a.projectId && a.project && !names.has(a.projectId)) names.set(a.projectId, a.project);
+  for (const a of fleet) {
+    if (a.closed || !a.projectId || !a.project) continue;
+    const key = foldProjectId(a.projectId);
+    if (!names.has(key)) names.set(key, a.project);
+  }
   return names;
 }
 // The boards with the names Home gives their projects.
 function namedBoards(s: Pick<PanelState, 'fleet' | 'boards'>): PanelState['boards'] {
   const names = projectNames(s.fleet);
-  return s.boards.map((b) => { const name = names.get(b.projectId); return name && name !== b.project ? { ...b, project: name } : b; });
+  return s.boards.map((b) => { const name = names.get(foldProjectId(b.projectId)); return name && name !== b.project ? { ...b, project: name } : b; });
 }
 
 // The projects the fleet has agents in: name, agents, machines, and how many of them need you.
@@ -97,11 +102,12 @@ function useProjects(state: PanelState) {
     const m = new Map<string, { id: string; name: string; agents: number; machines: Set<string>; needs: number }>();
     for (const a of state.fleet) {
       if (a.closed || !a.projectId) continue;
-      const p = m.get(a.projectId) ?? { id: a.projectId, name: names.get(a.projectId) ?? a.projectId, agents: 0, machines: new Set<string>(), needs: 0 };
+      const key = foldProjectId(a.projectId);
+      const p = m.get(key) ?? { id: a.projectId, name: names.get(key) ?? a.projectId, agents: 0, machines: new Set<string>(), needs: 0 };
       p.agents++;
       p.machines.add(a.machine);
       if (a.state === 'needs-you') p.needs++;
-      m.set(a.projectId, p);
+      m.set(key, p);
     }
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [state.fleet]);
@@ -111,7 +117,7 @@ function HomeSecond({ state, nav, actions }: PlaceProps) {
   // t-5494: a project the person removed from their list is not listed (its agents still are, on Home and in Agents); pinned ones first.
   const list = useProjectList();
   const all = useProjects(state);
-  const projects = pinnedFirst(all.filter((p) => !list.get(p.id)?.removed), list, (p) => p.id, (p) => p.name);
+  const projects = pinnedFirst(all.filter((p) => !isProjectRemoved(list, p.id)), list, (p) => p.id, (p) => p.name);
   const colourOf = useProjectColourOf(state.fleet);
   const removal = useProjectRemoval(runningIn(state.fleet), 'm-0 mb-1.5');
   // t-5390: a machine's dot follows the link too; while it is down, none is known to be online.
@@ -235,7 +241,9 @@ export function agentsTrail({ state, nav, host }: PlaceProps): Crumb[] {
   const projectId = agent ? agent.projectId : host.project?.id || undefined;
   const out: Crumb[] = [];
   if (projectId) {
-    const name = (agent?.projectId === projectId && agent.project) || state.fleet.find((a) => a.projectId === projectId && a.project)?.project || projectId;
+    const name = (agent?.projectId && sameProject(agent.projectId, projectId) && agent.project)
+      || state.fleet.find((a) => a.projectId !== undefined && sameProject(a.projectId, projectId) && a.project)?.project
+      || projectId;
     const choose = host.project?.choose;
     out.push({ label: visible(name), ...(choose ? { go: () => choose(projectId) } : {}) });
   }
@@ -252,7 +260,7 @@ const boardLine = (tasks: readonly { status: string }[]) =>
 function BoardSecond({ state, nav }: PlaceProps) {
   const { listed: boards, quiet, removed } = useListedBoards(state);
   const shown = shownBoardOf([...boards, ...quiet], removed, nav.item);
-  const shownOne = boards.find((b) => b.projectId === shown) ?? quiet.find((b) => b.projectId === shown) ?? removed.find((b) => b.projectId === shown);
+  const shownOne = shown ? (boards.find((b) => sameProject(b.projectId, shown)) ?? quiet.find((b) => sameProject(b.projectId, shown)) ?? removed.find((b) => sameProject(b.projectId, shown))) : undefined;
   const colourOf = useProjectColourOf(state.fleet);
   const removal = useProjectRemoval(runningIn(state.fleet), 'm-0 mb-1.5');
   const allBoards = [...boards, ...quiet];
@@ -286,17 +294,18 @@ function useListedBoards(state: Pick<PanelState, 'fleet' | 'boards' | 'machines'
     const named = namedBoards(state);
     const own = named.filter((b) => projectBoard(named, b.projectId) === b);
     const onlineNodes = new Set(state.machines.filter((m) => m.online).map((m) => m.id));
-    const active = own.filter((b) => !list.get(b.projectId)?.removed);
+    const active = own.filter((b) => !isProjectRemoved(list, b.projectId));
     const listed = pinnedFirst(active.filter((b) => !isQuietProject(b.projectId, state.fleet, state.boards, onlineNodes)), list, (b) => b.projectId, (b) => b.project);
     const quiet = pinnedFirst(active.filter((b) => isQuietProject(b.projectId, state.fleet, state.boards, onlineNodes)), list, (b) => b.projectId, (b) => b.project);
-    const removed = own.filter((b) => list.get(b.projectId)?.removed);
+    const removed = own.filter((b) => isProjectRemoved(list, b.projectId));
     return { listed, quiet, removed };
   }, [state, list]);
 }
 /** The board Board shows: a removed project's board too while it is the one chosen (it was open when the person removed it), else as
  *  shownBoard. */
 function shownBoardOf(listed: readonly { projectId: string }[], removed: readonly { projectId: string }[], item: string | undefined) {
-  return item && removed.some((b) => b.projectId === item) ? item : shownBoard(listed, item);
+  const match = item ? removed.find((b) => sameProject(b.projectId, item)) : undefined;
+  return match ? match.projectId : shownBoard(listed, item);
 }
 
 /** Board's Quiet projects group (t-6019): projects with no running agent, no open card, and no workspace on a connected machine, folded at first, each with Remove. */
@@ -380,15 +389,15 @@ function BoardMain(p: PlaceProps) {
     if (item !== id) go('board', id);
   }, [id, item, go]);
   const page = useBoardPage(id);
-  const board = id ? own.find((b) => b.projectId === id) : undefined;
+  const board = id ? own.find((b) => sameProject(b.projectId, id)) : undefined;
   // All projects (or no board): every board but the ones the person removed from their list (t-5494).
-  if (!board) return <DetailsMain {...p} state={{ ...p.state, boards: boards.filter((b) => !removed.some((r) => r.projectId === b.projectId)) }} tab="board" />;
+  if (!board) return <DetailsMain {...p} state={{ ...p.state, boards: boards.filter((b) => !removed.some((r) => sameProject(r.projectId, b.projectId))) }} tab="board" />;
   return <div className="shell-scroll">
     <div className="flex min-w-0 items-baseline gap-3">
       <h2 className="shell-main__title">{board.project}</h2>
       <span className="text-sm text-muted" data-board-task-count="">{t('projects-task-count', { count: board.tasks.length })}</span>
     </div>
-    {removed.some((b) => b.projectId === board.projectId) && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
+    {removed.some((b) => sameProject(b.projectId, board.projectId)) && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
       <span>{t('shell-board-not-listed')}</span>
       <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
     </p>}
@@ -401,23 +410,26 @@ function BoardMain(p: PlaceProps) {
 // Changes: the projects with folders that changed, and how many.
 function ChangesSecond({ state, nav }: PlaceProps) {
   const by = new Map<string, { name: string; n: number }>();
-  for (const a of state.changed) { const k = a.projectId ?? ''; const e = by.get(k) ?? { name: a.project || t('fleet-no-project'), n: 0 }; e.n++; by.set(k, e); }
+  for (const a of state.changed) { const k = a.projectId ? foldProjectId(a.projectId) : ''; const e = by.get(k) ?? { name: a.project || t('fleet-no-project'), n: 0 }; e.n++; by.set(k, e); }
   return <>
     <SideTitle labelKey="ide-tab-changes" />
     <div className="shell-list">
       <ListRow current={!nav.item} onClick={() => nav.go('changes')} leading={<Icon name="diff" className="size-4 text-muted" />} label={t('shell-all-projects')} meta={<span className="shell-meta">{state.changed.length}</span>} />
-      {[...by.entries()].map(([id, e]) => <ListRow key={id} current={nav.item === id} onClick={() => nav.go('changes', id)} leading={<Icon name="folder" className="size-4 text-muted" />} label={<b>{e.name}</b>} meta={<span className="shell-meta">{e.n}</span>} />)}
+      {[...by.entries()].map(([id, e]) => <ListRow key={id} current={nav.item !== undefined && (id === '' ? nav.item === '' : sameProject(id, nav.item))} onClick={() => nav.go('changes', id)} leading={<Icon name="folder" className="size-4 text-muted" />} label={<b>{e.name}</b>} meta={<span className="shell-meta">{e.n}</span>} />)}
       {by.size === 0 && <SideCalm line={t('empty-changes-title')} hint={t('empty-changes-hint')} />}
     </div>
   </>;
 }
+export function changesForProject<T extends { projectId?: string }>(changed: readonly T[], id: string): T[] {
+  return changed.filter((a) => (id === '' ? !a.projectId : a.projectId !== undefined && sameProject(a.projectId, id)));
+}
 /** The crumb of a project chosen in Changes (t-4268): its name as the second area lists it, the projectless group by its words. */
 export function changesLabel(s: PanelState, id: string): string | undefined {
-  const a = s.changed.find((x) => (x.projectId ?? '') === id);
+  const a = changesForProject(s.changed, id)[0];
   return a ? a.project || t('fleet-no-project') : undefined;
 }
 function ChangesMain(p: PlaceProps) {
-  const changed = p.nav.item !== undefined ? p.state.changed.filter((a) => (a.projectId ?? '') === p.nav.item) : p.state.changed;
+  const changed = p.nav.item !== undefined ? changesForProject(p.state.changed, p.nav.item) : p.state.changed;
   // t-4422: "Changes · 2 agents · 5 files" (the chosen project by its name), as the other places start.
   const files = changed.reduce((n, a) => n + (a.filesChanged ?? 0), 0);
   const facts = changed.length === 0 ? undefined
@@ -437,7 +449,7 @@ export const PLACES: readonly Place[] = [
   { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
   { id: 'needs', icon: 'bell', labelKey: 'attention-title', shortKey: 'shell-place-needs-short', count: needsCount, tone: 'needs', itemLabel: (s, id) => { const x = s.approvals.find((y) => y.id === id); return x ? askTitle(x) : undefined; }, Second: NeedsSecond, empty: needsNothing, Main: NeedsMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
-  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => b.projectId === id)?.project, Second: BoardSecond, Main: BoardMain },
+  { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => sameProject(b.projectId, id))?.project, Second: BoardSecond, Main: BoardMain },
   chatPlace,
   { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', count: (s) => s.changed.length, itemLabel: changesLabel, Second: ChangesSecond, Main: ChangesMain },
   usagePlace,

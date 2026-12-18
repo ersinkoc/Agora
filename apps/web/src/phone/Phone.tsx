@@ -33,6 +33,7 @@ import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
 import { PromptBox } from '../components/PromptBox';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import type { PromptSend } from '../components/chatActions';
 import { ClosedSummary } from '../components/ClosedSummary';
 import { DiffDialog } from '../components/DiffDialog';
@@ -337,12 +338,12 @@ function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: { dock: 
 
 // ADR-0161: what an agent is doing now, in one line, as the window's Agents list and desk tags say it. Only while it runs and works
 // (`activity` is set only then, net/view.ts), and only while it holds no claimed board task: the window says the task there instead.
-function doingOf(boards: readonly BoardModel[] | undefined, max = 48): (a: AgentTileModel) => string | undefined {
-  const tasksOf = new Map((boards ?? []).filter((board) => !board.writer).map((board) => [board.projectId, board.tasks]));
+export function doingOf(boards: readonly BoardModel[] | undefined, max = 48): (a: AgentTileModel) => string | undefined {
+  const tasksOf = new Map((boards ?? []).filter((board) => !board.writer).map((board) => [foldProjectId(board.projectId), board.tasks]));
   return (a) => {
     if (!a.activity || a.closed) return undefined;
     // Without a tile, agentDoing says only the claimed task it holds.
-    if (agentDoing(a, (a.projectId && tasksOf.get(a.projectId)) || [], undefined, max)) return undefined;
+    if (agentDoing(a, (a.projectId && tasksOf.get(foldProjectId(a.projectId))) || [], undefined, max)) return undefined;
     return activityText(a.activity, max);
   };
 }
@@ -731,7 +732,7 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
     conversation: (target) => {
       if (!currentTaskTarget(boards, target, 'conversation')) return false;
       const agent = agents.find(a => a.id === target.agentId);
-      if (agent?.terminal !== false || agent.closed || agent.projectId !== target.projectId || !agent.workspaceRef) return false;
+      if (agent?.terminal !== false || agent.closed || !agent.projectId || !sameProject(agent.projectId, target.projectId) || !agent.workspaceRef) return false;
       onOpen(agent.id);
       return true;
     },
@@ -764,7 +765,7 @@ function phoneBoardId(board: BoardModel) {
 }
 function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machines: readonly MachineModel[] }) {
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
-  const board = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? boards[0];
+  const board = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? (chosen ? boards.find(b => sameProject(b.projectId, chosen)) : undefined) ?? boards[0];
   const choose = (next: BoardModel | undefined) => {
     if (!next) return;
     setChosen(phoneBoardId(next));
@@ -777,8 +778,8 @@ function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machi
   const selected = board && phoneBoardId(board);
   // The first role replaces the empty copy with a machine board for this team alone.
   // Follow that transition once, then bind the open page to the actual writer.
-  const firstWriter = detail?.page === 'team' && board?.teamOnly && board.writer && detail.project === board.projectId
-    && !boards.some(b => b !== board && b.projectId === board.projectId);
+  const firstWriter = detail?.page === 'team' && board?.teamOnly && board.writer && sameProject(detail.project, board.projectId)
+    && !boards.some(b => b !== board && sameProject(b.projectId, board.projectId));
   const page = detail && (detail.project === selected || firstWriter) && (detail.page !== 'team' || team) ? detail.page : undefined;
   const header = useRef<HTMLDivElement>(null);
   const previous = useRef(page);

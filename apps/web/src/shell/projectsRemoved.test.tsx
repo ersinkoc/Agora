@@ -158,4 +158,18 @@ describe('Home\'s Projects follow the person\'s project list (t-5494)', () => {
     click(toggle);
     expect(host.querySelector('aside [data-board-quiet] [data-shell-project="demo-quiet"]')).not.toBeNull();
   });
+
+  it('keeps a removed project board open in BoardMain when nav.item differs by case or .git suffix', () => {
+    const { Main } = placeOf('board');
+    const s = {
+      ...state(),
+      boards: [
+        { nodeId: 'hub', nodeName: 'Hub', projectId: 'github.com/other/project#1', project: 'other-repo', shared: true, folders: [], tasks: [] },
+        { nodeId: 'hub', nodeName: 'Hub', projectId: 'github.com/org/repo#1', project: 'my-repo', shared: true, folders: [], tasks: [] },
+      ] as unknown as PanelState['boards'],
+    };
+    act(() => { removeProject('github.com/org/repo#1'); });
+    act(() => root.render(<main><Main {...{ ...props('board', 'github.com/Org/Repo.git#1'), state: s }} /></main>));
+    expect(host.querySelector('h2.shell-main__title')?.textContent).toBe('my-repo');
+  });
 });
