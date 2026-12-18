@@ -1,12 +1,19 @@
 # WrongStack fixture sources
 
 The two 80×24 screens for [#1296](https://github.com/ersinkoc/Agora/issues/1296)
-were reconstructed from the reported `Ready` header. The version label in the
-examples is 1.8.8. Neither screen was captured from a running agent.
+come from a Linux PTY running WrongStack 1.8.16 on 18 December 2026.
+They replace the reconstructions based on the reported 1.8.8 header.
 
-- `idle_ready@80x24.screen` shows an empty composer.
-- `typed@80x24.screen` shows a composer with text already entered.
+With an empty temporary home and a scratch Git repository, run
+`wstack --skip --tui --provider wrongstack-setup --model no-api-key --no-models-refresh --restricted`.
+No account or model call was used.
 
-Both exercise idle detection. The second also checks that the composer is
-recognized as occupied. Keep live captures separate so their provenance and
-terminal dimensions remain clear.
+- `idle_ready@80x24.screen` keeps the three composer rows from the last empty
+  paint. Twenty blank rows put the header back on row 21.
+- `typed@80x24.screen` adds the terminal's incremental repaint after typing
+  `write the tests` without pressing Enter. The footer changes to `Enter send`.
+
+The crops retain the terminal styling and cursor movements. They omit the
+project path, side panel, status line and window title. Replaying the full
+captures and the crops gave the same result. Both are idle. Only the first
+accepts a new prompt, and the second must contain exactly the text above.

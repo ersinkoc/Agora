@@ -27,8 +27,9 @@ and `update_menu_0176`. The two `typed_wrapped` captures at 80×30 and 128×24 w
 `typed_unframed@120x24` is a live 0.174 capture (`91fba804a`). The review [of the real Codex login](2026-12-04-codex-hooks-real-login.md)
 records the 0.172 update menu and the earlier attempt that stopped at sign-in.
 
-WrongStack's `idle_ready@80x24` and `typed@80x24` are recorded as reconstructions in the
-[fixture README](../../manifests/agents/fixtures/wrongstack/README.md). Extra fixtures whose source the commit or fixture notes
+At the inventory revision, WrongStack's `idle_ready@80x24` and `typed@80x24` were reconstructions.
+On 18 December, [live 1.8.16 captures](../../manifests/agents/fixtures/wrongstack/README.md)
+from a temporary Linux home replaced them. Dedicated-account coverage remains open. Extra fixtures whose source the commit or fixture notes
 do not establish were left out of the live column. The adapted or reconstructed cases remain useful regression tests.
 
 First captures to collect with dedicated accounts are the newer WrongStack Ready states, Claude Code and Codex sign-in,
