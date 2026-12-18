@@ -89,9 +89,11 @@ try {
     await cards[i].click();
     await dialog.getByText(ownTask, { exact: true }).waitFor();
     assert.equal(await dialog.getByText(`Project ${i ? 'A' : 'B'} task`, { exact: true }).count(), 0);
-    // The first tab (Tasks) starts with focus. ArrowRight twice, past Team (ADR-0155), opens Workspaces and puts focus on its tab.
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
+    // The first tab (Tasks) starts with focus. ArrowRight past the tabs before it (Team, ADR-0155; Flow when a machine offers flows,
+    // t-6003) opens Workspaces and puts focus on its tab.
+    const before = await dialog.getByRole('tab').evaluateAll((tabs) => tabs.findIndex((tab) => tab.textContent?.trim() === 'Workspaces'));
+    assert.ok(before > 0);
+    for (let k = 0; k < before; k++) await page.keyboard.press('ArrowRight');
     const workspaces = dialog.getByRole('tab', { name: 'Workspaces' });
     assert.equal(await workspaces.getAttribute('aria-selected'), 'true');
     assert.ok(await workspaces.evaluate(el => el === document.activeElement));
@@ -101,8 +103,7 @@ try {
     if (i === 1) {
       await clients[i].tool('task_create', { title: 'Second B task', depends_on: [] });
       assert.equal(await workspaces.getAttribute('aria-selected'), 'true');
-      await page.keyboard.press('ArrowLeft');
-      await page.keyboard.press('ArrowLeft');
+      for (let k = 0; k < before; k++) await page.keyboard.press('ArrowLeft');
       await dialog.getByText('Second B task', { exact: true }).waitFor();
     }
     await page.keyboard.press('Escape');
