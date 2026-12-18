@@ -107,6 +107,12 @@ const origin = `https://127.0.0.1:${server.address().port}`;
 
 // Only the node's git trusts the stand-in's certificate: the harness hands this environment to the hub and the node.
 process.env.GIT_SSL_CAINFO = cert;
+// Git for Windows uses the system's TLS (schannel) by default, which reads no GIT_SSL_CAINFO: use OpenSSL there, which does.
+if (process.platform === 'win32') {
+  process.env.GIT_CONFIG_COUNT = '1';
+  process.env.GIT_CONFIG_KEY_0 = 'http.sslBackend';
+  process.env.GIT_CONFIG_VALUE_0 = 'openssl';
+}
 
 let stack;
 try {
@@ -180,13 +186,16 @@ try {
   await dialog.getByText(realpathSync(destination), { exact: true }).waitFor({ timeout: 60000 });
   await dialog.getByRole('button', { name: 'Change folder' }).waitFor();
   assert.equal(await dialog.getByText('Choose a folder first.').count(), 0);
-  assert.equal(readFileSync(join(parent, 'repo', 'README.md'), 'utf8'), 'served by e2e-start-clone\n');
+  // A Windows git with core.autocrlf checks the file out with CRLF.
+  assert.equal(readFileSync(join(parent, 'repo', 'README.md'), 'utf8').replace(/\r\n/g, '\n'), 'served by e2e-start-clone\n');
   assert.ok(existsSync(join(parent, 'repo', '.git')));
   console.log('clone: done, folder chosen');
 
   // The audit event is stored on the hub with the address as cloned.
   const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []);
-  const holding = (dirs, text) => dirs.flatMap(files).filter((f) => readFileSync(f).includes(text));
+  // Windows keeps a running node's `data.lock` locked to itself (EBUSY): a lock file holds no text, so only it is passed over.
+  const readable = (f) => { try { return readFileSync(f); } catch (e) { if (e.code === 'EBUSY' && f.endsWith('.lock')) return Buffer.alloc(0); throw e; } };
+  const holding = (dirs, text) => dirs.flatMap(files).filter((f) => readable(f).includes(text));
   await until('the clone in the hub store', () => holding([hubDir], `${origin}/repo.git`).length > 0);
 
   // The token is nowhere: the hub's and the node's files (store, audit, logs), their output, or anything the stand-in received.
