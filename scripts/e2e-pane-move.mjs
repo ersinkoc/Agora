@@ -165,6 +165,16 @@ try {
   };
   const group = { type: 'tabs', active: 0, children: [docked, sibling, third] };
   const savedRoot = () => page.evaluate(() => JSON.parse(localStorage.getItem('agora.workspace.v1')).layout.root);
+  // The saved layout once `done` holds of it (up to 5 s), else as it is: a drop is saved when the page has applied it, and how long that
+  // takes depends on the machine's load (t-10647: a fixed 300 ms after the release was the only wait, then the check read the old layout).
+  const savedRootWhen = async (done) => {
+    const until = Date.now() + 5000;
+    for (;;) {
+      const root = await savedRoot();
+      if (done(root) || Date.now() > until) return root;
+      await page.waitForTimeout(100);
+    }
+  };
   const edgeCases = [
     { edge: 'left', direction: 'row', before: true, x: 0.1, y: 0.5 },
     { edge: 'right', direction: 'row', before: false, x: 0.9, y: 0.5 },
@@ -236,7 +246,8 @@ try {
   };
   const screen = await box('#pane-p4 .xterm-screen');
   await checkCapture('p1', { x: screen.x + screen.width / 2, y: screen.y + screen.height * 0.9 }, 'the terminal');
-  const withTerminal = await savedRoot();
+  const dockedBelow = (root) => root.children?.[1]?.type === 'split' && root.children[1].direction === 'column' && root.children[1].children?.[1]?.id === 'p1';
+  const withTerminal = await savedRootWhen(dockedBelow);
   const terminalColumn = withTerminal.children[1];
   check(terminalColumn.type === 'split' && terminalColumn.direction === 'column' && terminalColumn.children[1]?.id === 'p1',
     'M11: the tab docks below the terminal');
@@ -256,7 +267,7 @@ try {
     await preview.frameLocator('iframe').getByRole('heading', { name: 'Preview fixture' }).waitFor({ timeout: 30000 });
     const iframe = await box('#pane-p5 iframe');
     await checkCapture('p1', { x: iframe.x + iframe.width * 0.9, y: iframe.y + iframe.height / 2 }, 'the Preview iframe');
-    const withPreview = await savedRoot();
+    const withPreview = await savedRootWhen((root) => root.type === 'split' && root.children?.[1]?.id === 'p5' && root.children[2]?.id === 'p1');
     check(withPreview.type === 'split' && withPreview.children[1]?.id === 'p5' && withPreview.children[2]?.id === 'p1',
       'M11: the tab docks to the right of the Preview iframe');
   }
