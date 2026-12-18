@@ -1,0 +1,116 @@
+# Tema dosyası yazma
+
+**Tema**, renkleri, boyutları ve önceden belirlenmiş birkaç seçeneği içeren küçük bir JSON dosyasıdır. Kod, CSS, `url()` veya ağdan alınan içerik barındıramaz.
+Web penceresi ve terminal istemcisi aynı dosyayı aynı kurallarla okur. Birinin kabul ettiği dosyayı diğeri de kabul eder.
+Yeni dosyalar için aşağıdaki 2. biçimi kullanın. 1. biçimdeki dosyalar da okunur.
+
+Ajanlar listesi için **Ayarlar → Görünüm → Ajan kartı tasarımları** bölümünü açın veya komut paletinde **Ajan kartı tasarımları** ifadesini arayın.
+**Git dalı** veya **Oturum başlığı** gibi bir alana göre arama yapabilir, satır sayısına göre süzebilir ve sık kullandığınız tasarımları en üste sabitleyebilirsiniz.
+**Karşılaştır** ile iki tasarımı aynı örnek ajanla veya çalışan bir ajanla görebilirsiniz. Bir genişlik seçip hangi alanların yalnızca bir tasarımda yer aldığına bakın.
+Kapanan ajanların çıkış kodunu ve çalışma süresini görmek için **Çalışma özeti** tasarımını seçin. **Makine kaynakları** yerel hizmetin makinedeki toplam bellek kullanımını gösterir.
+**Geciken değişiklikler** dosyaların ve commit’lerin ne kadar süredir beklediğini gösterir.
+**Uygula** ile değişikliklerinizi bu cihaza kaydedin. Bir ajanın **⋯** menüsünden o ajan, proje veya makine için de tasarım seçebilirsiniz.
+
+## Dosyanın konumu
+
+- **Terminal istemcisi** için dosyayı Agora klasörüne (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `themes/NAME.json` olarak kaydedin.
+  Doğrudan `themes` klasöründe bulunan `*.json` dosyaları ada göre listelenir (en fazla 200).
+  `agora tui` içinde ajan listesindeyken `t` tuşuna basın veya komutlardan **Tema…** seçeneğini açın. Bir dosya kullanılamıyorsa tüm nedenleri gösterilir.
+  Seçiminiz `tui-theme` dosyasında tek satırda tutulur. Değer `terminal`, `built-in ID`, `file dark NAME.json` veya `file light NAME.json` olabilir.
+  Kullanılan dosya değiştiğinde yeniden okunur.
+- **Web penceresinde** komut paletinden (Ctrl K) **Temayı düzenle** komutunu açıp **İçe aktar…** seçeneğini kullanın.
+  Pencere temaları tarayıcıda saklar. Ayarlar → Görünüm altında **Temalarım tüm cihazlarımda aynı olsun** seçeneği varsayılan olarak açıktır.
+  Bu seçenek açıkken Agora temalarınızı, paketlerinizi, tema seçiminizi ve makineler ve projeler için seçtiğiniz çerçeve renklerini diğer cihazlarınızda da aynı tutar.
+  Klasördeki tema dosyaları bu kapsama girmez. Çerçeve renkleri tema dosyasına yazılmaz.
+
+## Biçim 2
+
+```json
+{
+  "agora-theme": 2,
+  "name": "Harbour",
+  "inherits": "slate",
+  "dark": {
+    "tokens": { "accent": "#5cc8c2" },
+    "regions": { "sidebar": { "surface": "#0b1016" } },
+    "terminal": { "background": "#0b1016", "foreground": "#d8e1ea" },
+    "syntax": { "keyword": "#ff9e8f" }
+  },
+  "light": { "tokens": { "accent": "#0b6e69", "on-accent": "#ffffff" } },
+  "shape": { "radius-m": "10px" },
+  "text": { "font-mono": "'JetBrains Mono', monospace", "weight": 400, "line-height": "normal", "ligatures": true },
+  "chrome": { "pane-borders": "always", "pane-gap": 8, "tab-style": "pill", "density": "compact" }
+}
+```
+
+Hiçbir düzeyde başka alan kabul edilmez. `agora-theme`, `name` ve en az bir görünüm (`dark`, `light` veya `inherits`) zorunludur. Diğer değerler isteğe bağlıdır.
+
+- `agora-theme` değeri `2` olmalıdır. Daha büyük bir sayı dosyanın daha yeni bir sürümle oluşturulduğunu gösterir ve dosya reddedilir.
+- `name` 1–60 karakter olmalıdır.
+- `inherits` başlangıç olarak kullanılacak yerleşik temayı seçer. `dark`, `light`, `high-contrast`, `large-text`, `slate` veya `sand` kullanabilirsiniz.
+  Eksik değerler bu temadan, tema seçmediyseniz varsayılan koyu veya açık temadan alınır.
+- `dark` ve `light` ilgili görünümün renklerini belirler. İkisini de tanımlayabilirsiniz. Her birinde şu alanlar bulunabilir.
+  - `tokens` arka planı (`surface-0`), panelleri (`surface-1`), yükseltilmiş yüzeyleri (`surface-2`), `border`, `text`, `text-muted`,
+    `accent`, `on-accent` ve ajan durumlarını (`state-working`, `state-needs-you`, `state-finished`, `state-idle`, `state-unknown`) kapsar.
+  - `regions` ile pencerenin bölümlerine ayrı ayrı `surface`, `text` ve `line` renkleri verebilirsiniz. Bölüm adları
+    `sidebar`, `tab-bar`, `pane-bar`, `status-line`, `cards`, `inputs`, `buttons`, `agent-entries`, `person-entries`, `code-blocks` olabilir.
+  - `terminal` içinde `background`, `foreground`, `cursor`, `selection` ve 16 renk bulunur. Renklerin adları
+    `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `bright-black`, `bright-red`, `bright-green`,
+    `bright-yellow`, `bright-blue`, `bright-magenta`, `bright-cyan`, `bright-white` olarak belirlenmiştir.
+  - `syntax` kod renklerini belirler. Alanları `keyword`, `string`, `comment`, `number`, `function`, `type`, `attr` ve `meta` olarak adlandırılır.
+- `shape` temel yazı boyutunu (`text-16`, 16–24 px), boşluk birimini (`space-1`, 3–6 px) ve köşe yarıçaplarını belirler.
+  `radius-xs` 0–16 px, `radius-s` 0–24 px, `radius-m` 0–32 px, `radius-l` 0–40 px olabilir. Boyutu `"18px"` veya `18` olarak yazabilirsiniz.
+- `text` içinde `font-ui` ve `font-mono` için yüklü yazı tiplerinin adlarını virgülle ayırın. En fazla 200 karakter kullanın.
+  Harf, rakam, boşluk ve `_ . , ' " -` kabul edilir. `weight` için 300, 400 veya 500, `line-height` için `"normal"` veya 1.2 ile 1.8 arasında bir sayı,
+  `ligatures` için `true` veya `false` kullanın.
+- `chrome` aşağıda açıklanan pencere çerçevesini belirler.
+
+**Renk** değerini `#rgb` veya `#rrggbb` biçiminde yazın. Renk adları, `rgb()` ve saydamlık kabul edilmez.
+Diğer yazı boyutları ve boşluklar (`text-12`, `space-2` vb.) `text-16` ve `space-1` değerlerinden hesaplanır. Bunları ayrıca yazamazsınız.
+
+## Pencere çerçevesi
+
+| Anahtar | Değerler | İşlevi |
+| --- | --- | --- |
+| `pane-borders` | `auto` (varsayılan), `always`, `off` | Bölmelerin arasındaki ve çevresindeki çizgiler |
+| `pane-gap` | 0–16 px (varsayılan 0) | Bölmeler arasındaki boşluk |
+| `line-width` | 0–2 px (varsayılan 1) | Penceredeki çizgilerin kalınlığı |
+| `tab-bar` | `top` (varsayılan), `bottom` | Bölme çubuğunun yeri |
+| `tab-style` | `underline` (varsayılan), `filled`, `pill` | Öndeki sekmenin görünümü |
+| `density` | `normal` (varsayılan), `compact`, `roomy` | Çubuk, satır ve kartların yüksekliği |
+| `state-display` | `symbol` (varsayılan), `dot`, `word` | Ajan durumunun liste ve sekmelerde gösterimi |
+| `icons` | `lines` (varsayılan), `rounded` | Simge takımı |
+| `shadow` | `soft` (varsayılan), `none`, `strong` | Menü ve katmanların gölgeleri |
+| `motion` | `system` (varsayılan), `reduced`, `off` | Animasyon |
+
+Terminal istemcisi `pane-borders`, `pane-gap`, `line-width` ve `density` ayarlarını, `sidebar`, `tab-bar` ve `status-line` bölümlerini ve terminal renklerini uygular.
+Diğer tema ayarlarını “Terminal istemcisinde kullanılmayanlar” altında listeler.
+
+## Temanın değiştiremeyeceği öğeler
+
+Şu durumlardan biri bile dosyanın tamamının reddedilmesine yol açar.
+
+- Dosyada dikkatinizi gerektiren öğelere ayrılmış adlardan biri geçer (`danger`, `on-danger`, `diff-removed`, `approval-card`, `approval`, `focus-ring`, `focus`, `needs-you`, `attention`, `plugin-marker`).
+- Ad dahil herhangi bir değer `url(`, `@import`, `;`, `}`, `expression(` veya `<` içerir.
+- Dosya 256 KiB sınırını aşar. En fazla 50 sorun listelenir, kalanların sayısı gösterilir.
+- Yazı yeterince okunaklı değildir. Her yüzeyde `text`, `text-muted` ve `accent` için en az 4,5:1, her durum rengi için 3:1 karşıtlık gerekir.
+  `on-accent` ile `accent` arasında 4,5:1 gerekir. Rengi belirlenen her bölümün yazısı kendi yüzeyinde 4,5:1 sağlamalıdır.
+  Yüzeyi ayrıca tanımlanan bölümlerde `text-muted` ve `accent` için de 4,5:1, her durum için 3:1 gerekir.
+  Tema terminalde `foreground` veya `background` değerlerinden birini belirliyorsa bu ikisi arasında 4,5:1 gerekir.
+
+Bazı durumlarda tema uygulanır ve yalnızca uyarı gösterilir. Bunlar 16 terminal renginin her biriyle terminal arka planı arasındaki 3:1 karşıtlık,
+seçim renkleri ve web penceresindeki yumuşak tonlu arka planlarda kullanılan renklerle ilgili uyarılardır.
+
+## Örnek
+
+Bu küçük örnekte Arduvaz temasının vurgu rengi değişir ve sekmeler yuvarlatılır.
+
+```json agora-theme
+{
+  "agora-theme": 2,
+  "name": "Slate teal",
+  "inherits": "slate",
+  "dark": { "tokens": { "accent": "#5cc8c2" } },
+  "chrome": { "pane-borders": "always", "tab-style": "pill" }
+}
+```
