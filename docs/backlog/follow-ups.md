@@ -156,11 +156,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   median (p90 12.8, max 35). Kept: it is once per person-driven first launch in a folder or sign-in terminal, and moving it after the
   lock would weaken "recorded before the spawn returns" (agent-224's pick). Re-measure if either path becomes frequent.
   A sign-in's terminal is also recorded under the waiting agent's id, so after a crash it is ended as "the ledger holds no such agent".
-- **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, 2026-12-11). Every
+- **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, t-10623, 2026-12-18). Every
   adapter agent's start, resume, restart and stop, and a terminal agent's AgentStart, resume and restart, run their process's start
   or end without the lock since t-6088 (A, B1–B3b, B1b, B1c). A terminal agent's AgentLaunch and a terminal helper an agent starts
-  still spawn under it (about 3 ms); moving them would carry the start's picked conversation (`next_session`, `refuse_held`) to the
-  put-back, which the numbers do not call for now ([numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+  still spawn under it (about 3 ms); moving them would carry the start's picked conversation (`next_session`, `refuse_held`), a reused
+  id and a prompt's room to the put-back, which the numbers do not call for now. A launch in a separate worktree makes that worktree
+  without the lock since t-10623 (it held the lock 27–28 ms, now 4 ms;
+  [numbers](../design/performance.md#terminal-fanout-and-the-nodes-terminal-pipeline-many-panes-and-slow-windows-t-5867-2026-12-10)).
+  Re-measure if a terminal agent's launch becomes frequent (an agent starting helpers in a loop). Since t-10623 a helper in a separate
+  worktree becomes visible about 25 ms later after its asker's `MAX_HELPERS` check (made before the lock, as before), so a burst of
+  such starts from one asker may pass that limit by a little more than before (agent-42's read); count starting helpers there if it
+  shows.
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing

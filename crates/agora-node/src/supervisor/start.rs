@@ -645,18 +645,15 @@ impl Supervisor {
         now: Instant,
         checked: Option<agora_platform::HeldFolder>,
     ) -> Result<AgentId, SupervisorError> {
-        match self.prepare_selected(req, project, git_root, separate, options, now, checked)? {
-            DirectoryStep::Started(id) => Ok(id),
-            DirectoryStep::Launch(mut launch) => {
-                let spawned = launch.spawn();
-                self.put_back(launch, spawned, now)
-                    .map_err(FailedStart::undo)
-            }
-        }
+        let step =
+            self.prepare_selected(req, project, git_root, separate, options, now, checked)?;
+        self.finish_selected(step, now)
     }
 
     /// t-6088 B1b: [`Self::start_selected_with_options`] up to an adapter agent's launch, which the caller starts without the lock
-    /// ([`DirectoryStep::Launch`], then [`Self::put_back`]); a terminal agent is started here whole ([`DirectoryStep::Started`]).
+    /// ([`DirectoryStep::Launch`], then [`Self::put_back`]); a terminal agent is started here whole ([`DirectoryStep::Started`]). In a
+    /// separate worktree, up to that worktree, which the caller makes without the lock (t-10623, [`DirectoryStep::Worktree`], then
+    /// [`Self::continue_selected`]).
     #[allow(clippy::too_many_arguments)] // each is one part of the launch the caller checked
     pub(crate) fn prepare_selected(
         &mut self,
@@ -704,26 +701,118 @@ impl Supervisor {
                 )?;
             }
         }
-        let created = self.make_worktree(git_root, &target, &branch, None)?;
-        // F1012: the new worktree is made from the checkout by its path; one that moved meanwhile may have been another project's.
-        let cwd = if folder.in_place() {
-            selected_worktree_directory(&target, relative)
-                .map_err(|e| SupervisorError::Spawn(e.to_string()))
+        // t-10623: its worktree (`git worktree add`, about 25 ms) is made without the lock, as a start's is (t-5903): the caller makes
+        // it ([`SelectedWorktree::make_worktree`]) and goes on under the lock again ([`Self::continue_selected`]). What the start took
+        // for itself under this lock (its prompt, its account, a reused id) goes with it, and it keeps its place among the limits.
+        Ok(DirectoryStep::Worktree(Box::new(SelectedWorktree {
+            req: req.clone(),
+            project,
+            git_root: git_root.to_path_buf(),
+            target,
+            branch,
+            relative: relative.to_path_buf(),
+            folder,
+            options: options.clone(),
+            prompt: self.next_prompt.take(),
+            account: self.next_account.take(),
+            reuse_id: self.reuse_id.take(),
+            workspaces: self.workspaces.clone(),
+            hook: self.worktree_hook.clone(),
+            _slot: StartSlot::take(&self.pending_starts),
+        })))
+    }
+
+    /// t-10623, a separate worktree's AgentLaunch after its worktree was made without the lock ([`DirectoryStep::Worktree`]), under
+    /// the lock again: what may have changed meanwhile is judged again (the node is not stopping, the checkout is not being removed,
+    /// the kind is still known, the selected folder is where it was held), then the start goes on as in the folder, with what it took
+    /// for itself at its first step. A refusal gives the worktree back.
+    pub(crate) fn continue_selected(
+        &mut self,
+        step: Box<SelectedWorktree>,
+        made: Result<git::StartWorktree, SupervisorError>,
+        now: Instant,
+    ) -> Result<DirectoryStep, SupervisorError> {
+        let SelectedWorktree {
+            req,
+            project,
+            target,
+            relative,
+            folder,
+            options,
+            prompt,
+            account,
+            reuse_id,
+            workspaces,
+            _slot,
+            ..
+        } = *step;
+        let created = made?;
+        let refusal = if self.shut_down {
+            Some(SupervisorError::ShuttingDown(
+                self.cfg.node.as_str().to_string(),
+            ))
+        } else if let Err(e) = self.refuse_removing(&req.checkout) {
+            Some(e)
+        } else if !self.kinds.contains_key(&req.kind) {
+            Some(SupervisorError::UnknownKind(req.kind.clone()))
         } else {
-            Err(SupervisorError::FolderMoved)
+            None
+        };
+        // F1012: the new worktree is made from the checkout by its path; one that moved meanwhile may have been another project's.
+        let cwd = match refusal {
+            Some(e) => Err(e),
+            None if folder.in_place() => selected_worktree_directory(&target, &relative)
+                .map_err(|e| SupervisorError::Spawn(e.to_string())),
+            None => Err(SupervisorError::FolderMoved),
         };
         let cwd = match cwd {
             Ok(cwd) => cwd,
             Err(e) => {
-                self.give_back(created);
+                give_back_worktree(workspaces.as_deref(), created);
                 return Err(e);
             }
         };
-        let mut direct = req.clone();
+        let mut direct = req;
         direct.checkout = cwd;
+        // Under this lock from here on: the start counts itself among the limits again (no other start comes in between).
+        drop(_slot);
+        self.next_prompt = prompt;
+        self.next_account = account;
+        self.reuse_id = reuse_id;
         // The worktree goes with a start refused or failed, now or at its put-back.
-        let made = Box::new((self.workspaces.clone(), created));
-        self.prepare_directory(&direct, project, now, false, options, None, Some(made))
+        let made = Box::new((workspaces, created));
+        let step = self.prepare_directory(&direct, project, now, false, &options, None, Some(made));
+        // Taken by that step, or left by a refusal: none of them reaches another start.
+        self.next_prompt = None;
+        self.next_account = None;
+        self.reuse_id = None;
+        step
+    }
+
+    /// [`DirectoryStep`] run to its end under the caller's lock: a separate worktree made and an adapter's launch started with the
+    /// lock held, as before t-6088 B1b and t-10623 (tests and the callers that do not let it go).
+    fn finish_selected(
+        &mut self,
+        step: DirectoryStep,
+        now: Instant,
+    ) -> Result<AgentId, SupervisorError> {
+        let step = match step {
+            DirectoryStep::Worktree(w) => {
+                let made = w.make_worktree();
+                self.continue_selected(w, made, now)?
+            }
+            other => other,
+        };
+        match step {
+            DirectoryStep::Started(id) => Ok(id),
+            DirectoryStep::Launch(mut launch) => {
+                let spawned = launch.spawn();
+                self.put_back(launch, spawned, now)
+                    .map_err(FailedStart::undo)
+            }
+            // `continue_selected` goes on in the worktree's folder, never to another worktree.
+            DirectoryStep::Worktree(_) => Err(SupervisorError::Spawn("worktree twice".into())),
+        }
     }
 
     /// Start in a user-owned directory, without creating, resetting or removing Git state.
@@ -746,14 +835,8 @@ impl Supervisor {
         options: &Requested,
         folder: Option<agora_platform::HeldFolder>,
     ) -> Result<AgentId, SupervisorError> {
-        match self.prepare_directory(req, project, now, private, options, folder, None)? {
-            DirectoryStep::Started(id) => Ok(id),
-            DirectoryStep::Launch(mut launch) => {
-                let spawned = launch.spawn();
-                self.put_back(launch, spawned, now)
-                    .map_err(FailedStart::undo)
-            }
-        }
+        let step = self.prepare_directory(req, project, now, private, options, folder, None)?;
+        self.finish_selected(step, now)
     }
 
     /// t-6088 B1b: [`Self::start_directory_impl`] up to an adapter agent's launch: a terminal agent is started here whole, as before
@@ -1578,4 +1661,48 @@ pub(crate) enum DirectoryStep {
     Started(AgentId),
     /// An adapter agent's launch, to start without the lock and put back ([`LaunchStep::spawn`], [`Supervisor::put_back`]).
     Launch(Box<LaunchStep>),
+    /// t-10623: a separate worktree to make without the lock ([`SelectedWorktree::make_worktree`]), then
+    /// [`Supervisor::continue_selected`].
+    Worktree(Box<SelectedWorktree>),
+}
+
+/// t-10623: an AgentLaunch in a separate worktree, judged under the supervisor's lock ([`Supervisor::prepare_selected`]), its worktree
+/// to make without it. It keeps its place among the node's limits until it goes on ([`Supervisor::continue_selected`]); dropped on the
+/// way, it leaves nothing (the worktree is made only by [`Self::make_worktree`], and given back by whoever holds its result).
+pub(crate) struct SelectedWorktree {
+    req: StartRequest,
+    project: agora_core::ProjectId,
+    git_root: PathBuf,
+    target: PathBuf,
+    branch: String,
+    relative: PathBuf,
+    folder: agora_platform::HeldFolder,
+    options: Requested,
+    prompt: Option<String>,
+    account: Option<crate::accounts::AccountChoice>,
+    reuse_id: Option<AgentId>,
+    workspaces: Option<Arc<crate::workspaces::Workspaces>>,
+    hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    _slot: StartSlot,
+}
+
+impl SelectedWorktree {
+    /// The launch's worktree, made without the supervisor's lock (as it was made under it before: no wait for a clean checkout).
+    pub(crate) fn make_worktree(&self) -> Result<git::StartWorktree, SupervisorError> {
+        if let Some(hook) = &self.hook {
+            hook();
+        }
+        make_start_worktree(
+            self.workspaces.as_deref(),
+            &self.git_root,
+            &self.target,
+            &self.branch,
+            None,
+            Duration::ZERO,
+        )
+    }
+    /// Gives back the worktree [`Self::make_worktree`] made, for a launch its caller refuses before it goes on (without the lock).
+    pub(crate) fn give_back(self, created: git::StartWorktree) {
+        give_back_worktree(self.workspaces.as_deref(), created);
+    }
 }

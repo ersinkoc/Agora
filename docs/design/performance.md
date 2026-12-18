@@ -1695,6 +1695,30 @@ helper is marked as the grant's); a refusal ends its adapter. Through a 2 s hand
 (`agent_spawn::a_helpers_adapter_starts_without_the_lock_and_ends_when_its_parent_stopped_meanwhile`), where it was held 2 s; that test
 also closes a window older than t-6088: a parent stopped while its helper started left that helper running under nothing.
 
+**A separate worktree's AgentLaunch makes its worktree without the lock (t-10623, 2026-12-18).** A terminal agent's AgentLaunch still
+spawns under the lock (t-6088 B1b), about 3 ms; measured, the larger part of a launch in a separate worktree was its `git worktree add`,
+made under the lock in `prepare_selected`, for an adapter agent's and a helper's launch too. It now takes a start's way (t-5903):
+`prepare_selected` judges the launch and returns `DirectoryStep::Worktree` (with what the start took for itself under the lock: its
+prompt, its account, a reused id; a separate worktree never takes a picked conversation), the caller makes the worktree with the lock
+let go, and `continue_selected` judges again what may have changed (the node stopping, the checkout being removed, the kind gone, the
+selected folder moved) before the start goes on as in the folder; a refusal gives the worktree back. A helper's start also judges again
+that its node is not stopping and its asker still runs. As a start's (t-5903), the worktree cap's check and record are one step without
+the lock, so two such launches at once may pass the cap by one. Measured on gmktec
+(`split_start_tests::measure_the_lock_held_by_a_terminal_folder_launch`: 40 AgentLaunches of a `sh` agent each, 5 ms apart, a probe on
+the lock every 2 ms; debug build, own scopes, two rounds, load 3–5):
+
+| 40 terminal AgentLaunches | in the folder | separate, worktree under the lock | separate, worktree without it |
+| --- | ---: | ---: | ---: |
+| Lock held per launch, p50 | 3.2–4.0 ms | 27.1–28.5 ms | 4.2–4.3 ms |
+| Lock held per launch, p90 | 4.6–4.9 ms | 29.8–31.3 ms | 4.9–5.3 ms |
+| Probe's wait, p90 | 2.5–3.2 ms | 27.0–28.2 ms | 2.4–2.8 µs (most probes find the lock free) |
+| Probe's wait, p99 | 4.1–8.7 ms | 28.9–31.6 ms | 3.7–3.8 ms |
+| Probe's wait, max | 4.5–9.4 ms | 30.5–31.9 ms | 4.6–4.8 ms |
+| All 40 launches | 0.35–0.37 s | 1.28–1.35 s | 1.32–1.33 s |
+
+What is left under the lock is the spawn, about 3 ms of each launch, which stays there (t-10623 B, not built: it would carry a picked
+conversation, a reused id and a prompt's room to a put-back, for a person's own launch).
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

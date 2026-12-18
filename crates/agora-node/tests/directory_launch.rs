@@ -573,6 +573,56 @@ fn isolated_launch_recreates_an_untracked_selected_subdirectory() {
     e.reports(1);
 }
 
+/// t-10623: an AgentLaunch in a separate worktree lets the supervisor's lock go while that worktree is made (`git worktree add`), so
+/// the node answers other commands meanwhile, and the agent starts in it once made.
+#[test]
+fn a_separate_worktree_launch_lets_the_supervisors_lock_go_while_its_worktree_is_made() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("apart-unlocked");
+    let repo = e.root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "--allow-empty", "-qm", "initial"]);
+    let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
+    let (go, go_rx) = std::sync::mpsc::channel::<()>();
+    let (entered_tx, go_rx) = (
+        std::sync::Mutex::new(entered_tx),
+        std::sync::Mutex::new(go_rx),
+    );
+    let node = e.node.as_ref().unwrap();
+    node.supervisor
+        .lock()
+        .unwrap()
+        .set_worktree_hook(std::sync::Arc::new(move || {
+            let _ = entered_tx.lock().unwrap().send(());
+            let _ = go_rx.lock().unwrap().recv_timeout(Duration::from_secs(30));
+        }));
+    let info = inspect(&mut e.client(), &repo, false);
+    let socket = node.socket().unwrap().to_path_buf();
+    let launching = std::thread::spawn(move || {
+        launch(&mut Client::connect(&socket).unwrap(), &info, "probe", true)
+    });
+    entered
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the launch reached its worktree");
+    // The lock is taken meanwhile (the node's own tick takes it too, briefly: waited for, not tried once).
+    let (taken_tx, taken) = std::sync::mpsc::channel::<()>();
+    let sup = std::sync::Arc::clone(&node.supervisor);
+    std::thread::spawn(move || {
+        drop(sup.lock().unwrap());
+        let _ = taken_tx.send(());
+    });
+    taken
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the supervisor's lock is free while the worktree is made");
+    go.send(()).unwrap();
+    let a = launching.join().unwrap();
+    assert!(a.path.contains("worktrees"), "{}", a.path);
+    e.reports(1);
+}
+
 #[test]
 fn isolated_launch_rejects_a_head_symlink_and_never_creates_directories_through_it() {
     if !supported() {

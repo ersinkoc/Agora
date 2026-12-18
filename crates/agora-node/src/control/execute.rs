@@ -2758,8 +2758,21 @@ fn launch_checked(
             });
         }
     };
+    // t-10623: a separate worktree (`git worktree add`) is made without the lock, then the start goes on under it again. Neither a
+    // prompt launch nor a restart comes here: both are refused or built without a separate worktree.
+    let prepared = match prepared {
+        Ok(crate::supervisor::DirectoryStep::Worktree(step)) => {
+            drop(sup);
+            let made = step.make_worktree();
+            sup = ctx.sup();
+            sup.continue_selected(step, made, Instant::now())
+        }
+        other => other,
+    };
     let id = match prepared {
         Ok(crate::supervisor::DirectoryStep::Started(id)) => id,
+        // t-10623: `continue_selected` goes on in the worktree's folder, never to another worktree.
+        Ok(crate::supervisor::DirectoryStep::Worktree(_)) => return Err(invalid("agent.id")),
         // t-6088 B1b: an adapter agent's adapter and its handshake (seconds for a real agent) are started without the lock, then
         // put back under it; what a refusal leaves (the adapter, a separate worktree) is ended once the lock is let go.
         Ok(crate::supervisor::DirectoryStep::Launch(mut launch)) => {

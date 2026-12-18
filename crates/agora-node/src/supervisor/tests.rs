@@ -3736,6 +3736,151 @@ state = "idle"
         }
     }
 
+    /// t-10623, measured (`--ignored measure_the_lock_held_by_a_terminal_folder_launch --nocapture`): how long a terminal agent's
+    /// AgentLaunch (and a terminal helper, which takes the same `prepare_selected`) holds the supervisor's lock, in the folder and in a
+    /// separate worktree of it, that worktree made under the lock (as before t-10623, `start_selected_with_options`) or without it, while
+    /// a probe takes the lock every 2 ms. 40 launches of a `sh` agent each, 5 ms apart, twice.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_the_lock_held_by_a_terminal_folder_launch() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        fn percentile(sorted: &[Duration], p: f64) -> Duration {
+            if sorted.is_empty() {
+                return Duration::ZERO;
+            }
+            let at = ((sorted.len() - 1) as f64 * p).round() as usize;
+            sorted[at.min(sorted.len() - 1)]
+        }
+        let end = Instant::now() + Duration::from_secs(4);
+        while !agora_platform::own_scopes()
+            && std::path::Path::new("/proc/self/cgroup").exists()
+            && Instant::now() < end
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        eprintln!(
+            "t-10623 launches: own scopes {}",
+            agora_platform::own_scopes()
+        );
+        let n = 40;
+        for round in 0..2 {
+            for (way, separate, split) in [
+                ("in place", false, false),
+                ("separate, worktree under the lock", true, false),
+                ("separate, worktree without the lock", true, true),
+            ] {
+                let (root, repo, mut sup) = rig(&format!(
+                    "measure-tlaunch-{round}-{}{}",
+                    u8::from(separate),
+                    u8::from(split)
+                ));
+                shell(&mut sup);
+                sup.cfg.limits.max_agents = None;
+                let project = start_checkout(&repo).unwrap().project;
+                let sup = Arc::new(Mutex::new(sup));
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let probe = {
+                    let (sup, stop) = (Arc::clone(&sup), Arc::clone(&stop));
+                    std::thread::spawn(move || {
+                        let mut waits = Vec::new();
+                        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            let at = Instant::now();
+                            drop(sup.lock().unwrap());
+                            waits.push(at.elapsed());
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        waits
+                    })
+                };
+                let asked = crate::launch_options::Requested::default();
+                let began = Instant::now();
+                let (mut ids, mut held) = (Vec::new(), Vec::new());
+                for i in 0..n {
+                    let r = req(&repo, &root, "shell", &format!("t{i}"));
+                    if split {
+                        // As AgentLaunch runs it: judged under the lock, the worktree made without it, then on under it again.
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        let step = guard.prepare_selected(
+                            &r,
+                            project.clone(),
+                            &repo,
+                            true,
+                            &asked,
+                            Instant::now(),
+                            None,
+                        );
+                        let mut lock = at.elapsed();
+                        drop(guard);
+                        let Ok(DirectoryStep::Worktree(step)) = step else {
+                            panic!("a separate worktree");
+                        };
+                        let made = step.make_worktree();
+                        let mut guard = sup.lock().unwrap();
+                        let at = Instant::now();
+                        let Ok(DirectoryStep::Started(id)) =
+                            guard.continue_selected(step, made, Instant::now())
+                        else {
+                            panic!("a terminal agent started");
+                        };
+                        lock += at.elapsed();
+                        drop(guard);
+                        held.push(lock);
+                        ids.push(id);
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    let mut guard = sup.lock().unwrap();
+                    let at = Instant::now();
+                    let id = guard
+                        .start_selected_with_options(
+                            &r,
+                            project.clone(),
+                            &repo,
+                            separate,
+                            &asked,
+                            Instant::now(),
+                            None,
+                        )
+                        .unwrap();
+                    held.push(at.elapsed());
+                    drop(guard);
+                    ids.push(id);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let total = began.elapsed();
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                let mut waits = probe.join().unwrap();
+                waits.sort();
+                held.sort();
+                eprintln!(
+                    "t-10623 launches: {way} round {round}: lock held per launch p50={:?} p90={:?} max={:?}; {n} in {total:?}",
+                    percentile(&held, 0.5),
+                    percentile(&held, 0.9),
+                    held.last().copied().unwrap_or_default(),
+                );
+                eprintln!(
+                    "t-10623 launches: {way} round {round}: probe waits n={} p50={:?} p90={:?} p99={:?} max={:?}",
+                    waits.len(),
+                    percentile(&waits, 0.5),
+                    percentile(&waits, 0.9),
+                    percentile(&waits, 0.99),
+                    waits.last().copied().unwrap_or_default(),
+                );
+                {
+                    let mut sup = sup.lock().unwrap();
+                    for id in &ids {
+                        let _ = sup.stop(id);
+                    }
+                }
+                drop(sup);
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+
     /// t-6088 B1b: an adapter agent's AgentLaunch in a separate worktree, its launch refused at its put-back (the node began to stop
     /// while its 2 s handshake ran without the lock): its adapter is ended and the worktree made for it given back, once the lock is
     /// let go.
@@ -3756,6 +3901,12 @@ state = "idle"
         let r = req(&repo, &root, "slow", "separate");
         let asked = crate::launch_options::Requested::default();
         let step = sup.prepare_selected(&r, project, &repo, true, &asked, Instant::now(), None);
+        // t-10623: its worktree made without the lock first.
+        let Ok(DirectoryStep::Worktree(step)) = step else {
+            panic!("a separate worktree to make without the lock");
+        };
+        let made = step.make_worktree();
+        let step = sup.continue_selected(step, made, Instant::now());
         let Ok(DirectoryStep::Launch(mut launch)) = step else {
             panic!("an adapter's launch to start without the lock");
         };
@@ -3787,6 +3938,147 @@ state = "idle"
         assert_eq!(
             sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
             0
+        );
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-10623: an AgentLaunch in a separate worktree is judged under the lock and its worktree made without it: until it goes on
+    /// (`continue_selected`) nothing is written, it keeps its place among the limits (`max_agents = 1`: another start is refused), and
+    /// what it took for itself under the first lock (here a reused id, which the caller forgets at once, as AgentLaunch does) is the
+    /// agent's when it goes on.
+    #[test]
+    fn a_separate_launch_makes_its_worktree_without_the_lock_and_keeps_what_it_took() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup) = rig("selected-worktree");
+        shell(&mut sup);
+        let project = start_checkout(&repo).unwrap().project;
+        let asked = crate::launch_options::Requested::default();
+        let reused = AgentId::new("agent-reused");
+        sup.reuse_id_for_next_start(reused.clone());
+        let one = req(&repo, &root, "shell", "apart");
+        let step = sup.prepare_selected(
+            &one,
+            project.clone(),
+            &repo,
+            true,
+            &asked,
+            Instant::now(),
+            None,
+        );
+        sup.forget_reused_id();
+        let Ok(DirectoryStep::Worktree(step)) = step else {
+            panic!("a separate worktree to make without the lock");
+        };
+        assert!(
+            !root.join("wt/apart").exists(),
+            "nothing written under the lock"
+        );
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        let other = req(&repo, &root, "shell", "other");
+        assert!(matches!(
+            sup.start_selected(&other, project, &repo, false, Instant::now()),
+            Err(SupervisorError::ResourceLimit { .. })
+        ));
+        let made = step.make_worktree();
+        assert!(root.join("wt/apart").is_dir(), "the worktree was made");
+        let Ok(DirectoryStep::Started(id)) = sup.continue_selected(step, made, Instant::now())
+        else {
+            panic!("a terminal agent started");
+        };
+        assert_eq!(id, reused, "the id it took at its first step");
+        let view = sup.list().into_iter().find(|v| v.id == id).unwrap();
+        assert!(view.running);
+        assert!(view.worktree.ends_with("wt/apart"), "{:?}", view.worktree);
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert!(sup.reuse_id.is_none());
+        sup.stop(&id).unwrap();
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// t-10623: a separate worktree's AgentLaunch refused when it goes on, for what changed while its worktree was made without the
+    /// lock (the node began to stop, the checkout is being removed, the kind is gone), or by its caller before it goes on (a helper's
+    /// asker ended): the worktree and its branch are given back, its place is let go, and what it took for itself reaches no other
+    /// start.
+    #[test]
+    fn a_separate_launch_refused_after_its_worktree_was_made_gives_it_back() {
+        refused_after_worktree("kind", |sup, _| {
+            sup.kinds.remove("shell");
+        });
+        refused_after_worktree("shutdown", |sup, _| sup.shutdown());
+        refused_after_worktree("removing", |sup, root| {
+            let data = root.join("data");
+            let w = crate::workspaces::Workspaces::open(&data, &root.join("wt")).unwrap();
+            sup.set_workspaces(Arc::new(w));
+            std::fs::write(data.join(crate::workspaces::DIR).join("x.claim"), "?").unwrap();
+        });
+        refused_after_worktree("caller", |_, _| {});
+    }
+
+    fn refused_after_worktree(
+        name: &str,
+        meanwhile: impl FnOnce(&mut Supervisor, &std::path::Path),
+    ) {
+        let (root, repo, mut sup) = rig(&format!("selected-refused-{name}"));
+        shell(&mut sup);
+        let project = start_checkout(&repo).unwrap().project;
+        let asked = crate::launch_options::Requested::default();
+        sup.reuse_id_for_next_start(AgentId::new("agent-reused"));
+        sup.prompt_for_next_start(Some("hello".into()));
+        let one = req(&repo, &root, "shell", "apart");
+        let step = sup.prepare_selected(&one, project, &repo, true, &asked, Instant::now(), None);
+        sup.forget_reused_id();
+        sup.prompt_for_next_start(None);
+        let Ok(DirectoryStep::Worktree(step)) = step else {
+            panic!("{name}: a separate worktree to make without the lock");
+        };
+        let made = step.make_worktree();
+        assert!(
+            root.join("wt/apart").is_dir(),
+            "{name}: the worktree was made"
+        );
+        meanwhile(&mut sup, &root);
+        if name == "caller" {
+            step.give_back(made.unwrap());
+        } else {
+            let error = sup.continue_selected(step, made, Instant::now()).err();
+            assert!(
+                matches!(
+                    (name, &error),
+                    ("kind", Some(SupervisorError::UnknownKind(_)))
+                        | ("shutdown", Some(SupervisorError::ShuttingDown(_)))
+                        | ("removing", Some(SupervisorError::FolderMoved))
+                ),
+                "{name}: {error:?}"
+            );
+        }
+        assert!(
+            !root.join("wt/apart").exists(),
+            "{name}: the worktree was given back"
+        );
+        assert_eq!(
+            git(&repo, &["branch", "--list", "agent/apart"]).trim(),
+            "",
+            "{name}"
+        );
+        assert!(sup.list().is_empty(), "{name}");
+        assert_eq!(
+            sup.pending_starts.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "{name}"
+        );
+        assert!(
+            sup.reuse_id.is_none() && sup.next_prompt.is_none(),
+            "{name}: taken by no other start"
         );
         drop(sup);
         let _ = std::fs::remove_dir_all(&root);

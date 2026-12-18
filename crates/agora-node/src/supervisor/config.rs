@@ -214,30 +214,6 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Makes a start's own worktree (ADR-0003) and records it as the node's (ADR-0064): refused first when the node's worktrees hold
-    /// their cap or the disk is nearly full.
-    pub(super) fn make_worktree(
-        &self,
-        checkout: &Path,
-        worktree: &Path,
-        branch: &str,
-        base: Option<&str>,
-    ) -> Result<git::StartWorktree, SupervisorError> {
-        make_start_worktree(
-            self.workspaces.as_deref(),
-            checkout,
-            worktree,
-            branch,
-            base,
-            Duration::ZERO,
-        )
-    }
-
-    /// Gives back a start's worktree after the start failed, and its record.
-    pub(super) fn give_back(&self, created: git::StartWorktree) {
-        give_back_worktree(self.workspaces.as_deref(), created);
-    }
-
     /// What a start that got its id but no process undoes under the lock: the abort hook (its mesh registration). Its worktree is given
     /// back by the caller ([`FailedStart::undo`]).
     pub(super) fn abort_start(&self, id: &AgentId) {
@@ -2462,7 +2438,8 @@ pub(crate) fn make_start_worktree(
     branch: &str,
     base: Option<&str>,
     // ADR-0064 decision 6 (t-6763): how long a start over the cap waits for the node's clean-up pass before it is refused. Zero when
-    // the caller holds the supervisor's lock, which that pass needs.
+    // the caller holds the supervisor's lock, which that pass needs, and for a separate worktree's AgentLaunch (t-10623: made without
+    // the lock now, it keeps the answer it had under it: refused at once).
     clean_wait: Duration,
 ) -> Result<git::StartWorktree, SupervisorError> {
     if let Some(w) = workspaces {

@@ -1525,12 +1525,44 @@ impl Spawner {
                 Some(folder),
             )
             .map_err(|e| e.to_protocol())?;
+        // t-10623: a separate worktree (`git worktree add`) is made without the lock; judged again under it for what may have
+        // changed meanwhile: the node stops, the asker ended (the supervisor judges the rest in `continue_selected`).
+        let prepared = match prepared {
+            crate::supervisor::DirectoryStep::Worktree(step) => {
+                drop(sup);
+                let made = step.make_worktree();
+                sup = self.sup();
+                let refusal = if let Err(e) = self.stopping() {
+                    Some(e)
+                } else if remote.is_none()
+                    && !sup.list().iter().any(|v| v.id == r.caller && v.running)
+                {
+                    Some(not_found(r.caller.as_str()))
+                } else {
+                    None
+                };
+                if let Some(why) = refusal {
+                    drop(sup);
+                    if let Ok(created) = made {
+                        step.give_back(created);
+                    }
+                    return Err(why);
+                }
+                sup.continue_selected(step, made, Instant::now())
+                    .map_err(|e| e.to_protocol())?
+            }
+            other => other,
+        };
         // t-6088 B1c: an adapter helper's adapter and its handshake (seconds for a real agent) start without the supervisor's lock.
         // The grants' lock, when the start was granted, is held from the put-back's check until the helper is marked as the grant's
         // (lock order: grants, then supervisor, as `decide` takes them).
         let mut granted_lock = None;
         let id = match prepared {
             crate::supervisor::DirectoryStep::Started(id) => id,
+            // t-10623: `continue_selected` goes on in the worktree's folder, never to another worktree.
+            crate::supervisor::DirectoryStep::Worktree(_) => {
+                return Err(SupervisorError::Spawn("worktree twice".into()).to_protocol())
+            }
             crate::supervisor::DirectoryStep::Launch(mut launch) => {
                 let id = launch.id().clone();
                 // Recorded as starting under the lock that prepared it: its parent's stop finds it and waits for it.
