@@ -154,7 +154,8 @@ Owner/Team ─┬─ Node ── Checkout ── Worktree
 ## 4. Protocol
 
 `schema/` is the source of truth (ADR-0006). The build generates Rust and TypeScript bindings.
-Go and Python generation remain open. The L3 Python adapter example uses JSON-RPC over stdio.
+Bindings for another language (Go, Python) are generated when a consumer needs them (ADR-0006 amendment, t-6773). The L3 Python
+adapter example uses JSON-RPC over stdio, which needs none.
 
 The node-local control socket carries protobuf commands in the same binary frames used for the network links.
 See [the local socket specification](specs/protocol.md#node-local-control-socket).

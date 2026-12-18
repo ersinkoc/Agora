@@ -40,7 +40,8 @@ and is a hint, never a permission. A node's `Welcome` and an older hub's leave i
 the posts it wrote on this connection are its own).
 
 Roles: `node`, `client`, `adapter`. Capability names are lowercase dotted strings (`terminal.raw`,
-`terminal.cells`, `acp`, `mesh`, `files.watch`, `debug.json`). Unknown capabilities are ignored.
+`terminal.cells`, `acp`, `mesh`, `files.watch`). Unknown capabilities are ignored. There is no JSON framing on the network links
+(ADR-0010 amendment, t-6773): scripts get JSON from the CLI's `--json`.
 
 **A policy offer changes while a link is up (node → hub, no wire change).** A node's `Hello` says what its policy offers at that dial
 (installs, an agent's own updater, new folders, clones, `flow`, GitHub reads, a restart from the window), and the hub treats that

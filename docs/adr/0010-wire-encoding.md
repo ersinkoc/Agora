@@ -25,3 +25,11 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
 
 - The local socket carries protobuf binary frames, not JSON (`docs/specs/protocol.md`, "Node-local control socket"); scripts get JSON from the CLI's `--json`.
 - "JSON available with a debug capability": only `debug.json` is named in `docs/specs/protocol.md`; no code uses it.
+
+## Amendment (2026-12-13, decided as item 34 (b) of [decisions.md](../backlog/decisions.md), t-6773; written 2026-12-18, t-10731)
+
+- **No `debug.json`.** The client ↔ hub link carries protobuf binary frames only; there is no JSON framing behind a capability, and
+  `debug.json` is not a capability name. The table's client ↔ hub row reads "protobuf binary (generated TypeScript)".
+- **CLI and scripts.** The local socket carries the same protobuf binary frames as the network links. Scripts get JSON from the
+  CLI's `--json` output, which is the row's meaning now: "CLI/scripts | JSON from `agora … --json`".
+- The node ↔ L3 adapter row (JSON-RPC 2.0 over stdio, proto3 JSON mapping) is unchanged.
