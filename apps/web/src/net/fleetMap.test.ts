@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import { meets } from '../office/labelPlace';
 import { boards, fromSnapshot } from './view';
-import { AGENTS_PER_MACHINE, EXTENT, along, fleetMap, fromHub, mapLabels, route, taskSignals, type MapLabel } from './fleetMap';
+import { AGENTS_PER_MACHINE, EXTENT, along, fleetMap, fromHub, mapLabels, mapProjects, route, taskSignals, type MapLabel } from './fleetMap';
 
 const machine = (id: string, online = true) => ({ id, name: id, os: 'linux', online, agentsRunning: 0, lastSeenMs: 1 });
 const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel => ({
@@ -129,5 +129,17 @@ describe('the fleet map', () => {
     const board = boards(fromSnapshot(snapshot(true)))[0]!;
     expect(board.tasks[0]).toMatchObject({ id: 'p/t1', status: 'done', ownerId: 'a/1' });
     expect(taskSignals([board])).toEqual([]);
+  });
+
+  it('groups projects across folded remote case in mapProjects and fleetMap (F517106)', () => {
+    const fleet = [
+      agent('n1/a1', { machineId: 'n1', machine: 'box1', projectId: 'github.com/Acme/Repo#root', project: 'Repo' }),
+      agent('n2/a2', { machineId: 'n2', machine: 'box2', projectId: 'github.com/acme/repo#root', project: 'Repo' }),
+    ];
+    expect(mapProjects([{ id: 'github.com/acme/repo#root', name: 'Repo' }], fleet)).toHaveLength(1);
+    const map = fleetMap([], fleet, 'projects', [{ id: 'github.com/acme/repo#root', name: 'Repo' }]);
+    expect(map.groups).toHaveLength(1);
+    expect(map.groups[0]?.id).toBe('github.com/acme/repo#root');
+    expect(map.agents).toHaveLength(2);
   });
 });

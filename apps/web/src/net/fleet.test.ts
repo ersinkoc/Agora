@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import { EXIT_UNKNOWN } from '../model';
-import { INLINE_MAX, SAME_ASK_MIN, askLine, attentionList, bucketOf, collapseAttention, decidableInline, emptyKind, fleetCounts, fleetView, groupFleet, homeGroups, lastLine, rankOf, sortByUrgency, span } from './fleet';
+import { INLINE_MAX, SAME_ASK_MIN, askLine, attentionList, bucketOf, collapseAttention, decidableInline, emptyKind, fleetCounts, fleetView, groupFleet, homeGroups, lastLine, projectSpread, rankOf, sortByUrgency, span } from './fleet';
 import { demoStartApproval, demoStartSettingsApproval } from '../fixtures';
 import type { ApprovalModel, MachineModel } from './view';
 
@@ -270,5 +270,23 @@ describe('a large fleet', () => {
   it('is stable when the same list is derived again (no tile jumps)', () => {
     const fleet = big(200, 5);
     expect(sortByUrgency(fleet).map((a) => a.id)).toEqual(sortByUrgency(sortByUrgency(fleet)).map((a) => a.id));
+  });
+  it('merges machines and agent counts in projectSpread across differently-cased remote project ids', () => {
+    const fleet = [
+      agent('a1', { machine: 'laptop', machineId: 'n1', projectId: 'github.com/Acme/Repo#root', closed: false }),
+      agent('a2', { machine: 'server', machineId: 'n2', projectId: 'github.com/acme/repo#root', closed: false }),
+      agent('a3', { machine: 'mini', machineId: 'n3', projectId: 'github.com/acme/other#root', closed: false }),
+    ];
+    const spread = projectSpread(fleet);
+    expect(spread.get('github.com/acme/repo#root')).toEqual({
+      machines: ['laptop', 'server'],
+      agents: 2,
+      changing: 0,
+    });
+    expect(spread.get('github.com/acme/other#root')).toEqual({
+      machines: ['mini'],
+      agents: 1,
+      changing: 0,
+    });
   });
 });

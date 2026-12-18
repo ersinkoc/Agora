@@ -8,6 +8,7 @@ import { flowOf, flowRefusal, liveFlowSource, type LiveFlowInputs } from './flow
 import { applyFlowChanged, type FlowChangedV } from './flowRun';
 import { applyEvent, fromSnapshot } from './view';
 import { teamKey } from './team';
+import { flowKey } from '../flows/flowSource';
 import { LEAD_DEV_REVIEW_TOML } from '../flows/flowTemplate';
 import type { TaskFlowRun } from '../flows/flow';
 
@@ -353,4 +354,16 @@ it('retains the owner’s specialist choices only for the same installed flow an
   expect(read()).toBeUndefined();
   applyFlowChanged(flows, 'hub', changed(S.FLOW_STATE_ENABLED, 7, { specialistPins }), 1500);
   expect(read()).toBeUndefined();
+});
+
+it('folds shared-board projectId in flowKey and applyFlowChanged (F517102)', () => {
+  const flows = new Map<string, FlowChangedV>();
+  applyFlowChanged(flows, 'hub', {
+    projectId: 'github.com/acme/repo#root',
+    state: S.FLOW_STATE_ENABLED,
+    teamVersion: 1,
+    flowSha256: SHA,
+  }, 100);
+  const key = flowKey({ projectId: 'github.com/Acme/Repo#root' })!;
+  expect(flowOf(key, flows, [])).toBeDefined();
 });

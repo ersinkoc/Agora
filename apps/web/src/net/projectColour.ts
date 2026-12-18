@@ -4,6 +4,7 @@
 import { useMemo } from 'react';
 import { stampFrameColour } from './frameColourAt';
 import { assignColours, choiceStore, parseChoices, type MachineColour } from './machineColour';
+import { foldProjectId } from '../terminal/typingGrant';
 
 /** The colours chosen on this device: `{ v: 1, projects: { <project id>: <colour> } }`. */
 export interface ProjectColours { v: 1; projects: Record<string, MachineColour> }
@@ -21,7 +22,15 @@ const store = choiceStore(PROJECT_COLOURS_KEY, parseProjectColours);
  * next free one (shared vectors: schema/fixtures/project-colour/vectors.json).
  */
 export function assignProjectColours(projectIds: readonly string[], colours: ProjectColours = store.get()): Map<string, MachineColour> {
-  return assignColours(projectIds, colours.projects);
+  const choices = Object.create(null) as Record<string, MachineColour>;
+  for (const [id, colour] of Object.entries(colours.projects)) choices[foldProjectId(id)] = colour;
+  for (const id of projectIds) {
+    const folded = foldProjectId(id);
+    if (!Object.prototype.hasOwnProperty.call(choices, id) && Object.prototype.hasOwnProperty.call(choices, folded)) {
+      choices[id] = choices[folded] as MachineColour;
+    }
+  }
+  return assignColours(projectIds, choices);
 }
 
 /**
@@ -30,7 +39,7 @@ export function assignProjectColours(projectIds: readonly string[], colours: Pro
  */
 export function knownProjectIds(agents: readonly { projectId?: string }[]): string[] {
   const ids = new Set<string>();
-  for (const a of agents) if (a.projectId) ids.add(a.projectId);
+  for (const a of agents) if (a.projectId) ids.add(foldProjectId(a.projectId));
   return [...ids];
 }
 
@@ -45,14 +54,15 @@ export function useProjectColourOf(agents: readonly { projectId?: string }[]): (
   return useMemo(() => {
     if (ids.length < 2) return () => undefined;
     const colours = assignProjectColours(ids, chosen);
-    return (projectId: string | undefined) => (projectId ? colours.get(projectId) : undefined);
+    return (projectId: string | undefined) => (projectId ? colours.get(foldProjectId(projectId)) : undefined);
   }, [key, chosen]);
 }
 
 /** Chooses a project's colour on this device (every choice is kept, like a machine's). */
 export function chooseProjectColour(projectId: string, colour: MachineColour): void {
-  stampFrameColour('projects', projectId);
-  store.set({ v: 1, projects: { ...store.get().projects, [projectId]: colour } });
+  const id = foldProjectId(projectId);
+  stampFrameColour('projects', id);
+  store.set({ v: 1, projects: { ...store.get().projects, [id]: colour } });
 }
 
 /** The project colours chosen on this device, and what replaces them when a sync with the hub settles (frameColoursSync.ts). */

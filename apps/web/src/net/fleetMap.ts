@@ -2,6 +2,7 @@
 import type { AgentTileModel, UiState } from '../model';
 import { meets, type Box } from '../office/labelPlace';
 import type { MachineModel } from './view';
+import { foldProjectId } from '../terminal/typingGrant';
 
 export const EXTENT = 520;
 const GROUP_RING = 230;
@@ -28,10 +29,15 @@ const priority: Record<UiState, number> = { 'needs-you': 0, working: 1, idle: 2,
 
 export function mapProjects(sources: readonly MapProject[], fleet: readonly AgentTileModel[]): MapProject[] {
   const projects = new Map<string, MapProject>();
-  for (const project of sources) if (project.id && !projects.has(project.id)) projects.set(project.id, project);
+  for (const project of sources) {
+    if (!project.id) continue;
+    const key = foldProjectId(project.id);
+    if (!projects.has(key)) projects.set(key, project);
+  }
   for (const agent of fleet) {
-    if (!agent.closed && agent.projectId && !projects.has(agent.projectId)) {
-      projects.set(agent.projectId, { id: agent.projectId, name: agent.project ?? '' });
+    if (!agent.closed && agent.projectId) {
+      const key = foldProjectId(agent.projectId);
+      if (!projects.has(key)) projects.set(key, { id: agent.projectId, name: agent.project ?? '' });
     }
   }
   return [...projects.values()];
@@ -49,7 +55,7 @@ export function fleetMap(
   const members = new Map<string, AgentTileModel[]>();
   for (const agent of agents) {
     if (agent.closed) continue;
-    const id = grouping === 'projects' ? agent.projectId ?? '' : machineOf(agent)?.id;
+    const id = grouping === 'projects' ? (agent.projectId ? foldProjectId(agent.projectId) : '') : machineOf(agent)?.id;
     if (id === undefined) continue;
     const list = members.get(id) ?? [];
     list.push(agent);
@@ -66,7 +72,8 @@ export function fleetMap(
     const group: MapGroup = { id, name, online, angle, hidden: 0, ...polar(angle, GROUP_RING) };
     out.groups.push(group);
     out.edges.push({ from: hub, to: group, kind: 'link', dim: !online });
-    const mine = (members.get(id) ?? []).sort(byName);
+    const memberKey = grouping === 'projects' && id ? foldProjectId(id) : id;
+    const mine = (members.get(memberKey) ?? []).sort(byName);
     const ids = new Set(mine.map((agent) => agent.id));
     const children = new Map<string, AgentTileModel[]>();
     const roots: AgentTileModel[] = [];

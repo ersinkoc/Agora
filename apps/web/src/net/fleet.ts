@@ -3,6 +3,7 @@
 // own. Everything here is one pass over the list (plus one sort), so the console memoises it on the list and a 500-agent fleet costs
 // about as much as drawing one row.
 import { type AgentTileModel, type UiState, endedWithError, machineKey } from '../model';
+import { foldProjectId } from '../terminal/typingGrant';
 import { detailText } from './tool';
 import type { PairCard } from './pairing';
 import { type ApprovalModel, type MachineModel, visible } from './view';
@@ -199,8 +200,9 @@ export function projectSpread(fleet: readonly AgentTileModel[]): Map<string, Pro
   const out = new Map<string, ProjectSpread & { changed: Set<string>; seen: Set<string> }>();
   for (const a of fleet) {
     if (!a.projectId || a.closed) continue;
-    let e = out.get(a.projectId);
-    if (!e) { e = { machines: [], agents: 0, changing: 0, changed: new Set(), seen: new Set() }; out.set(a.projectId, e); }
+    const key = foldProjectId(a.projectId);
+    let e = out.get(key);
+    if (!e) { e = { machines: [], agents: 0, changing: 0, changed: new Set(), seen: new Set() }; out.set(key, e); }
     const m = machineKey(a);
     if (!e.seen.has(m)) { e.seen.add(m); e.machines.push(a.machine || m); }
     e.agents++;

@@ -2,6 +2,7 @@
 // `Event.team_changed`), kept per board as the board is (the hub for a shared board, a node for its own local board). A role describes an
 // agent and grants nothing; the writer checks every change. Pure.
 import { agora } from '../gen/agora.js';
+import { foldProjectId } from '../terminal/typingGrant';
 
 export const TEAM_CAPABILITY = 'team.v1';
 
@@ -67,7 +68,7 @@ export interface TeamV {
   stale?: boolean;
 }
 
-export const teamKey = (projectId: string, writer: string | undefined): string => JSON.stringify([projectId, writer ?? '']);
+export const teamKey = (projectId: string, writer: string | undefined): string => JSON.stringify([foldProjectId(projectId), writer ?? '']);
 
 /**
  * The board a Team tab and its changes address (t-2981): the writer `boards()` resolved for the hub's copy of a project (`teamWriter`),

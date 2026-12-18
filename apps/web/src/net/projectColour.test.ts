@@ -44,5 +44,21 @@ describe('a project\'s colour (ADR-0113 amendment, t-571)', () => {
   });
   it('colours the projects a window\'s agents work in, once each', () => {
     expect(knownProjectIds([{ projectId: 'a' }, {}, { projectId: 'b' }, { projectId: 'a' }, { projectId: '' }])).toEqual(['a', 'b']);
+    expect(knownProjectIds([
+      { projectId: 'github.com/Acme/Repo#root' },
+      { projectId: 'github.com/acme/repo#root' },
+      { projectId: 'github.com/acme/other#root' },
+    ])).toEqual(['github.com/acme/repo#root', 'github.com/acme/other#root']);
+  });
+  it('applies chosen project colours across folded remote case (F517104)', () => {
+    const ids = knownProjectIds([
+      { projectId: 'github.com/acme/repo#root' },
+      { projectId: 'github.com/acme/other#root' },
+    ]);
+    const assigned = assignProjectColours(ids, {
+      v: 1,
+      projects: { 'github.com/Acme/Repo#root': 'violet' },
+    });
+    expect(assigned.get('github.com/acme/repo#root')).toBe('violet');
   });
 });

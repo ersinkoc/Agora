@@ -6,6 +6,7 @@ import type { FlowBinding, TaskFlowRun } from '../flows/flow';
 import type { FlowState } from '../flows/flowSource';
 import { FLOW_BUDGET_DEFAULT, type SpecialistPin } from './flowEnable';
 import { teamKey, type TeamRoleName } from './team';
+import { foldProjectId } from '../terminal/typingGrant';
 
 const STATES: Record<number, TaskFlowRun['state']> = {
   [agora.v1.TaskFlowRunState.TASK_FLOW_RUN_STATE_RUNNING]: 'running',
@@ -64,7 +65,7 @@ const big = (v: number | { toString(): string } | null | undefined): bigint | un
   try { return v == null ? undefined : BigInt(v.toString()); } catch { return undefined; }
 };
 /** The key a writer's flow is kept under: as `flowKey` resolves a board (the project, with its machine for a machine's own board). */
-const keyOf = (projectId: string, writer: string): string => (writer ? teamKey(projectId, writer) : projectId);
+const keyOf = (projectId: string, writer: string): string => (writer ? teamKey(projectId, writer) : foldProjectId(projectId));
 
 function statementOf(s: agora.v1.FlowStatement.$Properties | null | undefined): FlowChangedV['statement'] {
   if (!s?.flow?.length) return undefined;

@@ -4,6 +4,7 @@
 import { createContext, useContext } from 'react';
 import type { SpecialistPin } from '../net/flowEnable';
 import { teamBoard, teamKey, type TeamRoleName } from '../net/team';
+import { foldProjectId } from '../terminal/typingGrant';
 import type { Flow, FlowBinding } from './flow';
 
 export type FlowState = 'enabled' | 'stopped' | 'budget_spent' | 'expired' | 'replaced';
@@ -124,7 +125,7 @@ export const FlowContext = createContext<FlowSource | undefined>(undefined);
 export function flowKey(board: { projectId: string; writer?: { id: string }; teamWriter?: string | null }): string | undefined {
   const target = teamBoard(board);
   if (!target) return undefined;
-  return target.writer ? teamKey(target.projectId, target.writer.id) : target.projectId;
+  return target.writer ? teamKey(target.projectId, target.writer.id) : foldProjectId(target.projectId);
 }
 
 /** The project and the board's writer (empty: the hub) a key names. */

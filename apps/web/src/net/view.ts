@@ -35,7 +35,7 @@ import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
-import { sameProject } from '../terminal/typingGrant';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
@@ -2018,7 +2018,7 @@ export function boardKey(board: BoardModel): string {
 }
 
 export function boardWriterKey(projectId: string, writer?: string): string {
-  return JSON.stringify([projectId, writer ?? '']);
+  return JSON.stringify([foldProjectId(projectId), writer ?? '']);
 }
 
 function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor.$Properties, workspaceIds: ReadonlyMap<string, string>): BoardTaskContext | undefined {
@@ -2031,7 +2031,7 @@ function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor
   const workspace = id ? v.workspaces.get(id) : undefined;
   const worktree = workspace || !id ? undefined : v.worktrees.get(id);
   const location = workspace ?? (worktree && v.checkouts.get(worktree.checkoutId));
-  const path = location?.nodeId === nodeId && location.projectId === projectId ? workspace?.path ?? worktree?.path ?? '' : '';
+  const path = location?.nodeId === nodeId && location.projectId !== undefined && sameProject(location.projectId, projectId) ? workspace?.path ?? worktree?.path ?? '' : '';
   const conversationId = anchor.context?.conversationId;
   const agent = v.agents.get(agentId);
   return {
@@ -2052,7 +2052,7 @@ function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor
 
 // A selected workspace is authoritative. If its record goes away, the worktree on the tile cannot stand in for it.
 function taskContext(v: View, projectId: string, owner: AgentTileModel | undefined): BoardTaskContext | undefined {
-  if (!owner || owner.projectId !== projectId || v.forgottenAgents?.has(owner.id)) return;
+  if (!owner || !owner.projectId || !sameProject(owner.projectId, projectId) || v.forgottenAgents?.has(owner.id)) return;
   const agent = v.agents.get(owner.id);
   if (!agent || agent.hidden) return;
   const node = v.nodes.get(agent.nodeId);
@@ -2064,7 +2064,7 @@ function taskContext(v: View, projectId: string, owner: AgentTileModel | undefin
   const checkout = worktree && v.checkouts.get(worktree.checkoutId);
   const location = workspace ?? checkout;
   const path = workspace?.path ?? worktree?.path;
-  if (!path || location?.nodeId !== agent.nodeId || location.projectId !== projectId) return;
+  if (!path || location?.nodeId !== agent.nodeId || !location.projectId || !sameProject(location.projectId, projectId)) return;
 
   return {
     agentId: owner.id,
@@ -2246,9 +2246,9 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
  * off), which `boards` lets stand in for an empty copy. A Review board of a machine is never the project's board (as before).
  */
 export function projectBoard<B extends Pick<BoardModel, 'projectId' | 'writer' | 'teamOnly'>>(list: readonly B[], projectId: string): B | undefined {
-  const copy = list.find((b) => b.projectId === projectId && !b.writer);
+  const copy = list.find((b) => sameProject(b.projectId, projectId) && !b.writer);
   if (copy) return copy;
-  const alone = list.filter((b) => b.projectId === projectId && b.teamOnly);
+  const alone = list.filter((b) => sameProject(b.projectId, projectId) && b.teamOnly);
   return alone.length === 1 ? alone[0] : undefined;
 }
 
@@ -2263,7 +2263,7 @@ function hubCopyTeamWriter(v: View, projectId: string, localShown: boolean): str
   if (localShown) return null;
   let only: string | undefined;
   for (const team of v.teams?.values() ?? []) {
-    if (team.projectId !== projectId || !team.writer || v.nodes.get(team.writer)?.forgotten) continue;
+    if (!sameProject(team.projectId, projectId) || !team.writer || v.nodes.get(team.writer)?.forgotten) continue;
     if (only !== undefined) return undefined;
     only = team.writer;
   }
@@ -2284,9 +2284,10 @@ export function costByProject(v: View, perAgent: ReadonlyMap<string, number>): P
     const checkout = ws ? undefined : v.checkouts.get(v.worktrees.get(a.worktreeId)?.checkoutId ?? '');
     const project = ws ? { projectId: ws.projectId, path: ws.gitRoot || ws.path } : checkout;
     if (!project) continue;
-    const row = byProject.get(project.projectId) ?? { label: lastSegment(project.path) || project.projectId, microUsd: 0 };
+    const key = foldProjectId(project.projectId);
+    const row = byProject.get(key) ?? { label: lastSegment(project.path) || project.projectId, microUsd: 0 };
     row.microUsd += micro;
-    byProject.set(project.projectId, row);
+    byProject.set(key, row);
   }
   return [...byProject.values()].sort((a, b) => b.microUsd - a.microUsd || a.label.localeCompare(b.label));
 }

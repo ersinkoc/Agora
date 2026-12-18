@@ -241,4 +241,13 @@ describe('t-5806 roles wherever an agent is named', () => {
     expect(agentRoles([{ ...one, stale: true }], agents, new Set(['m1'])).size).toBe(0);
     expect(agentRoles(undefined, agents, new Set()).size).toBe(0);
   });
+
+  it('folds projectId in teamKey so keepTeam, applyTeamChanged, and lookups match across remote case (F517101)', () => {
+    const teams = new Map<string, TeamV>();
+    keepTeam(teams, { projectId: 'github.com/Acme/Repo#root', writer: 'n1', version: '1', members: [] });
+    expect(teams.get(teamKey('github.com/acme/repo#root', 'n1'))?.version).toBe('1');
+    expect(applyTeamChanged(teams, 'n1', { projectId: 'github.com/acme/repo#root', localBoardNodeId: 'n1', teamVersion: 2 })).toBe(true);
+    expect(teams.size).toBe(1);
+    expect(teams.get(teamKey('github.com/Acme/Repo#root', 'n1'))?.version).toBe('2');
+  });
 });
