@@ -299,9 +299,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Bash since t-5183 ([the note](../reviews/2026-12-09-claude-code-hooks-windows.md), 2.1.340); both for unconfined agents only, and
   Claude Code only where the node finds Git Bash. A confined Windows agent is given its hooks file by handle since t-10581
   (ADR-0050 Amendment D; `self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`: it reads the file and
-  runs each hook), but its hooks cannot report yet: they run in Git Bash, and msys does not start under Windows confinement
-  (`0xC0000142`, ADR-0050), nor does PowerShell 7 (its HKCU policy read, `docs/reviews/2026-12-11-pwsh7-confined.md`). Still none:
-  a confined agent's reports on Windows until one of those shells starts confined, a Claude Code agent on a machine without Git Bash,
+  runs each hook), but its hooks cannot report: they run in Git Bash, and msys does not start under Windows confinement
+  (`0xC0000142`, ADR-0050), nor does PowerShell 7, and ADR-0050 Amendment E's measurement found no way to let it (2026-12-19: a
+  standard user may not open `HKCU\Software\Policies` to the run, and PowerShell 7 reads more of the hive). A limit. Still none:
+  a confined agent's reports on Windows, a Claude Code agent on a machine without Git Bash,
   and every other kind until a check of how its tool runs a hook command. For Claude Code without Git Bash the node
   has the native `"shell": "powershell"` form and its per-launch version gate (`[hooks] windows_powershell_min_version`, engine 40,
   since 0.3.78), but the shipped manifest sets no floor until delivery to a node is seen on a machine without Git Bash. Claude Code

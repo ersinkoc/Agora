@@ -290,9 +290,18 @@ The existing settings argument and hook report protocol carry it.
 
 Status: Accepted with option (b), the maintainer, 2026-12-18 ("adr ler için önerilerini onaylıyorum", relayed by agent-224,
 about 23:35); the earlier status was Proposed. Built only as the recommendation below says: after the measurement passes. Not
-built yet. The measurement is `crates/agora-platform/tests/hkcu_probe.rs` (ignored: it changes the running user's registry), run
+built: the measurement failed (2026-12-19, below). The measurement is `crates/agora-platform/tests/hkcu_probe.rs` (ignored: it changes the running user's registry), run
 only by the hand-started `.github/workflows/hkcu-probe.yml` on a disposable runner. It answers (1) with the Administrators group made
 deny-only, as a standard user, and (2) and (4) with the production token; (3) is read from PowerShell's output.
+
+**Measured, 2026-12-19 (CI run 50399821969, Windows build 26100, PowerShell 7 at the standard path): (1) fails, so neither option is
+built.** A standard user may change the permissions of `HKCU` and `HKCU\Software`, but not of `HKCU\Software\Policies` and
+`...\Microsoft` (error 5): those keys are protected and only SYSTEM and Administrators may write them, by Windows' design, so that a
+user cannot change the policies set for them. With the entries added anyway (the runner's user is an administrator), PowerShell 7
+got past its policy lookup and failed at a later registry read in its start ("A failure occurred during initialization: Requested
+registry access is not allowed"), so the list in (3) is longer than these four keys. The control and another run's SID failed as
+expected, and the keys' permissions came back unchanged. **Result: a confined Windows agent's hooks stay on its screen; a limit, not
+a to-do.** Only a hook shell that reads none of the user's hive, or a token that may, would change it.
 
 **Why.** Amendment D is built (t-10581): a confined run reads its hooks file. The hooks still cannot report. Claude Code runs a command
 hook in Git Bash, or with `"shell": "powershell"` in PowerShell, and neither starts under this token (S4,
