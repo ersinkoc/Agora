@@ -139,7 +139,7 @@ impl Board {
             target_run: agora_core::RunId::new(transfer_id(run)),
             by: "owner".into(),
             for_owner: String::new(),
-            now_ms: 10,
+            now_ms: now_ms(),
             same_checkout: false,
         };
         self.server.transfer_bound(&bound, |c: &TaskCheckpoint| {
@@ -161,17 +161,18 @@ fn a_transfer_moves_the_claim_only_with_a_current_checkpoint_no_lease_and_the_re
         code(b.transfer(1, revision, &target, 0xb1, Ok(None))),
         Some(ErrorCode::TaskCheckpointMissing)
     );
-    b.checkpoint(5);
+    b.checkpoint(now_ms());
     assert_eq!(
         code(b.transfer(1, revision + 1, &target, 0xb1, Ok(None))),
         Some(ErrorCode::ProtocolInvalidMessage)
     );
+    // The server also expires leases on a background thread using the wall clock.
     let lease = b
         .server
         .mesh
         .lock()
         .unwrap()
-        .lease_acquire(&holder, &["src/parser.rs".to_owned()], 60_000, 1)
+        .lease_acquire(&holder, &["src/parser.rs".to_owned()], 60_000, now_ms())
         .unwrap();
     assert_eq!(
         code(b.transfer(1, revision, &target, 0xb1, Ok(None))),
@@ -181,7 +182,7 @@ fn a_transfer_moves_the_claim_only_with_a_current_checkpoint_no_lease_and_the_re
         .mesh
         .lock()
         .unwrap()
-        .lease_release(&holder, &lease, 2)
+        .lease_release(&holder, &lease, now_ms())
         .unwrap();
     let unreachable = Error::new(ErrorCode::TaskCheckpointUnreachable).with("missing", COMMIT);
     assert_eq!(
