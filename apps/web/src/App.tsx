@@ -22,7 +22,7 @@ import { CommandPalette, paletteAgent, type PaletteItem } from './components/Com
 import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAccounts, demoAgents, demoApprovals, demoBoards, demoLastReply, demoList, demoMachines, demoMailbox, demoMessages, demoPreviewActions, demoPreviewState, demoProjects, demoQuota, demoSessions, demoTeamChatPost, demoTeamPost, demoFlowMessages, demoRenamed, demoRenameMachine, demoRestart, demoRestartCapabilities, demoRestartMachine, demoNoMail, withDemoReach } from './fixtures';
+import { demoData, loadedDemo, useDemo } from './demoData';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
@@ -231,10 +231,10 @@ const DEMO_KINDS: KindChoice[] = [
   { kind: 'copilot', name: 'GitHub Copilot CLI', installed: false, level: 2, program: 'copilot' }, { kind: 'kiro', name: 'Kiro CLI', installed: false, level: 2, program: 'kiro-cli' },
 ];
 // Its machines: one of each system, more than fit side by side (the list); `?demo-few-machines` has two (side by side).
-const demoStartMachines = () => (new URLSearchParams(window.location.search).has('demo-few-machines') ? demoMachines : [...demoMachines.map((m) => ({ ...m, online: true })),
+const demoStartMachines = () => (new URLSearchParams(window.location.search).has('demo-few-machines') ? loadedDemo().demoMachines : [...loadedDemo().demoMachines.map((m) => ({ ...m, online: true })),
   ...([['macbook', 'MacBook Pro', 'macos', 2], ['ubuntu', 'Ubuntu 24.04', 'linux', 5], ['studio', 'Mac Studio', 'macos', 0], ['office', 'Windows 11 (office desktop)', 'windows', 0]] as const)
     .map(([id, name, os, agentsRunning]) => ({ id, name, os, agentsRunning, online: true, lastSeenMs: Date.now() }))]);
-const demoStartProjects = [...demoProjects,
+const demoStartProjects = () => [...loadedDemo().demoProjects,
   { node: 'macbook', projectId: 'p4', label: 'ios-app', path: '/Users/dev/Projects/ios-app' }, { node: 'macbook', projectId: 'p5', label: 'design-tokens', path: '/Users/dev/Projects/design-tokens' },
   { node: 'winpc', projectId: 'p6', label: 'desktop-client', path: 'C:\\Users\\dev\\source\\desktop-client' }, { node: 'office', projectId: 'p7', label: 'reports', path: 'D:\\Work\\reports' },
   { node: 'ubuntu', projectId: 'p8', label: 'api', path: '/srv/api' }];
@@ -248,11 +248,11 @@ const demoListOn = async (node: string, path: string) => {
   const system = demoStartMachines().find((m) => m.id === node)?.os;
   const at = path || (system === 'macos' ? '/Users/dev' : system === 'windows' ? 'C:\\Users\\dev' : '');
   const names = DEMO_FOLDERS[at];
-  return names ? { path: at, parent: parentPath(at), entries: names.map((name) => ({ name, isGit: /^(api|web|website|ios-app|design-tokens|desktop-client|reports)$/.test(name) })), truncated: false } : demoList(at);
+  return names ? { path: at, parent: parentPath(at), entries: names.map((name) => ({ name, isGit: /^(api|web|website|ios-app|design-tokens|desktop-client|reports)$/.test(name) })), truncated: false } : loadedDemo().demoList(at);
 };
 const demoSessionsOf = async (kind: string) => {
   if (kind === 'aider') throw new Error('the demo machine does not answer');
-  return kind === 'goose' ? [] : demoSessions(Date.now());
+  return kind === 'goose' ? [] : loadedDemo().demoSessions(Date.now());
 };
 // Its folders: docs has changed its project identity (a second choice under the folder), Downloads and notes are not Git folders.
 const demoInspect = async (path: string) => ({ path, projectId: 'demo', gitRoot: /\/(Downloads|notes)$/.test(path) ? '' : path, branch: 'main', portable: false,
@@ -288,6 +288,8 @@ export function App() {
   const [pluginsOpen, setPluginsOpen] = useState(false);
   // With a hub token the fleet comes from the hub; without one (development) the demo data stands in.
   const [hub, setHub] = useState(hubConnection);
+  // t-10828: the demo data, loaded when this window has no session (demoData.ts).
+  const demo = useDemo(!hub);
   const activeHub = useRef(hub);
   activeHub.current = hub;
   // Whether the sign-in page follows a lock of this window (Lock, or the idle lock), so it says so (t-5395); a new sign-in clears it.
@@ -429,7 +431,7 @@ export function App() {
     return sessionsOf(ok.agentSessions?.sessions);
   } : undefined), [api, device, role]);
   // The development page's demo agents: a Codex agent on `build` runs under the demo account, named as a real window would name it.
-  useEffect(() => { if (!hub && import.meta.env.DEV) rememberAccounts('build', demoAccounts); }, [hub]);
+  useEffect(() => { if (!hub && import.meta.env.DEV && demo) rememberAccounts('build', demo.demoAccounts); }, [hub, demo]);
   const inspectDirectory = useCallback(async (node: string, path: string, createProjectId: boolean): Promise<DirectoryInfo> => {
     if (!api || !device) throw { code: 'approval.signature_invalid' };
     const authorization = await signDirectory(device, node, 'inspect', path, '', '', createProjectId);
@@ -885,7 +887,7 @@ export function App() {
   } : undefined), [api, grantReads, mineSet]);
   // ADR-0041 Amendment C (t-3922): each machine's typing report (the demo machines' with no hub) for the bar's "Never ask" sheet, kept the same while no report, link or
   // offline time changes (an online machine's last-heard time moves on every event and the sheet does not show it).
-  const typingSeenKey = JSON.stringify((live ? machines(live) : hub ? [] : demoMachines).flatMap((m) => (m.typing ? [[m.id, m.typing, m.online, m.online ? 0 : m.lastSeenMs]] : [])));
+  const typingSeenKey = JSON.stringify((live ? machines(live) : hub ? [] : demo?.demoMachines ?? []).flatMap((m) => (m.typing ? [[m.id, m.typing, m.online, m.online ? 0 : m.lastSeenMs]] : [])));
   const machineTyping = useMemo<ReadonlyMap<string, MachineTypingSeen>>(() => new Map((JSON.parse(typingSeenKey) as [string, MachineTypingSeen['typing'], boolean, number][])
     .map(([id, typing, online, lastSeenMs]) => [id, { typing, online, lastSeenMs }])), [typingSeenKey]);
   const grantAsk = grants.question;
@@ -977,10 +979,10 @@ export function App() {
   useRegisterTeamChatPost(api?.command, link === 'live' && role !== 'viewer' && hubCapabilities.includes(TEAM_CHAT_POST_CAPABILITY));
   // The demo window's composer under `?demo-team-post` or `?demo-mailbox` (screenshots): nothing is sent.
   useEffect(() => {
-    if (hub || (!demoTeamPost() && !demoMailbox())) return undefined;
-    setTeamChatPostAccess(demoTeamChatPost);
+    if (hub || !demo || (!demo.demoTeamPost() && !demo.demoMailbox())) return undefined;
+    setTeamChatPostAccess(demo.demoTeamChatPost);
     return () => setTeamChatPostAccess(undefined);
-  }, [hub]);
+  }, [hub, demo]);
   const recordInForce = live?.hubRecord;
   const recordInForceKey = recordInForce ? `${String(recordInForce.epoch ?? 0)}/${String(recordInForce.serial ?? 0)}` : '';
   useEffect(() => {
@@ -1059,7 +1061,7 @@ export function App() {
   // The phone's Preview route inherits the launch context. Resizing keeps it, navigating elsewhere replaces it.
   const previewContext = JSON.stringify([consoleProject?.id, hash === PHONE_PREVIEW ? previewFrom.current.hash : hash || '#/']);
   const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes, link === 'live' && hubCapabilities.includes(BOUND_PREVIEW_FEEDBACK), previewContext);
-  const previews = livePreviews ?? (hub ? undefined : { state: demoPreviewState, actions: demoPreviewActions, machines: demoMachines });
+  const previews = livePreviews ?? (hub || !demo ? undefined : { state: demo.demoPreviewState, actions: demo.demoPreviewActions, machines: demo.demoMachines });
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same
   // on all their devices; read again whenever the window comes back into view (another device may have changed them).
@@ -1169,8 +1171,8 @@ export function App() {
     return watchIdle(idle, lockNow, window);
   }, [hub, idle, lockNow]);
   // ADR-0091: plan limits as the machines reported them (the demo data when there is no hub).
-  const quotaList = useMemo(() => (hub ? (live ? quotaObs(live) : []) : demoQuota), [hub, live]);
-  const quotaMachines = useMemo(() => new Map((live ? machines(live) : hub ? [] : demoMachines).map((m) => [m.id, m.name] as const)), [hub, live]);
+  const quotaList = useMemo(() => (hub ? (live ? quotaObs(live) : []) : demo?.demoQuota ?? []), [hub, live, demo]);
+  const quotaMachines = useMemo(() => new Map((live ? machines(live) : hub ? [] : demo?.demoMachines ?? []).map((m) => [m.id, m.name] as const)), [hub, live, demo]);
   const readDefaultLogin = useMemo(() => api && device && role === 'owner' && link === 'live' ? async (node: string) => {
     const authorization = await signDirectory(device, node, 'default_login_kinds', '');
     const found = (await api.command(node, { agentDefaultLogin: { authorization } })).agentDefaultLogin;
@@ -1197,7 +1199,7 @@ export function App() {
   // The names the person gave agents in this window: a new one rebuilds everything named from `tiles()`.
   const agentNames = useAgentNamesVersion();
   const agents = useMemo(() => {
-    if (!hub) return withOwnNames(demoNoMail() ? withDemoReach(demoAgents) : demoAgents, agentNames);
+    if (!hub) return demo ? withOwnNames(demo.demoNoMail() ? demo.withDemoReach(demo.demoAgents) : demo.demoAgents, agentNames) : [];
     if (!live) return [];
     // ADR-0094: a kind's display name as its machine last reported it (Settings → Agents keeps that list), for "Claude Code in Shell".
     const kindOf = (node: string, kind: string) => knownKinds.get(node)?.kinds.find((k) => k.kind === kind);
@@ -1205,7 +1207,7 @@ export function App() {
       const name = kindOf(node, kind)?.name;
       return name ? plainText(name, 40) : undefined;
     }, (node, kind) => kindOf(node, kind)?.provider, (node, kind) => { const level = kindOf(node, kind)?.level; return level ? runsAs(level) : undefined; });
-  }, [hub, live, knownKinds, agentNames]);
+  }, [hub, live, knownKinds, agentNames, demo]);
   const everyone = useMemo<EveryoneAccess | undefined>(() => {
     if (!live || !api || !canMessageEveryone(role, link === 'live', hubCapabilities)) return undefined;
     return { fleet: agents, machines: liveMachines, runs: live.agents, history: live.everyone ?? [], post: everyonePost(api.command) };
@@ -1214,7 +1216,7 @@ export function App() {
   // role may read it (it is text the person could already read on screen); the machine answers whoever may watch the agent.
   const lastReplyAccess = useMemo((): LastReplyAccess | undefined => {
     // The development page's demo window: its terminal agents answer with a sample reply (nothing is sent).
-    if (!hub && import.meta.env.DEV) return { offered: (a) => a.terminal !== false && !a.closed && !!a.machineId, read: async () => ({ text: demoLastReply, cut: false }) };
+    if (!hub && import.meta.env.DEV) return { offered: (a) => a.terminal !== false && !a.closed && !!a.machineId, read: async () => ({ text: loadedDemo().demoLastReply, cut: false }) };
     if (!hub || !api || !live) return undefined;
     const caps = new Map(machines(live).map((m) => [m.id, m.capabilities]));
     return {
@@ -1264,7 +1266,7 @@ export function App() {
   }, [anchorWorkspaceKeys]);
   // The development page and #/demo show sample boards (t-3703); a hub's window shows only its own.
   // The demo's boards in the shell and on a phone (t-4361: the phone's Board place draws a project's tasks); the old frame's demo has none.
-  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub || !(shellOn || phone) ? [] : demoBoards; }, [live, hub, shellOn, phone, agentNames, anchorWorkspaces]);
+  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub || !(shellOn || phone) ? [] : demo?.demoBoards ?? []; }, [live, hub, shellOn, phone, agentNames, anchorWorkspaces, demo]);
   // ADR-0130: the owner and members read accepted-task notices from their visible Review-enabled projects.
   const noticesOwner = !!api && role === 'owner';
   const noticeList = useProjectNotices(api?.command, live, role === 'owner' || role === 'member', link === 'live');
@@ -1274,9 +1276,9 @@ export function App() {
   const noticeRowList = useMemo(
     () => [
       ...noticeRows(noticeList, boardList), ...personalRows(personalList.notices, boardList), ...flowRows(personalList.flows, boardList),
-      ...(hub ? [] : demoFlowMessages()),
+      ...(hub || !demo ? [] : demo.demoFlowMessages()),
     ].sort((a, b) => b.atMs - a.atMs),
-    [noticeList, personalList, boardList, hub],
+    [noticeList, personalList, boardList, hub, demo],
   );
   const readNotices = useMemo(() => (api && noticesOwner ? (projectId: string) => readNoticeSettings(api.command, projectId) : undefined), [api, noticesOwner, link === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
   const boardNotices = useMemo<BoardNoticesApi | undefined>(() => (api && readNotices ? {
@@ -1388,18 +1390,18 @@ export function App() {
   // Add a project to the left list (t-2306): where this window may start agents; a viewer gets none. The development page adds demo folders.
   const projectAdding = useMemo<ProjectAdding | undefined>(() => {
     if (hub && api && live && changes) return { machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, list: listDirectory, ...(role === 'owner' ? { forgetFolder } : {}) };
-    if (!hub && import.meta.env.DEV) return {
-      machines: demoMachines, known: demoProjects, list: async (_n, path) => demoList(path),
+    if (!hub && import.meta.env.DEV && demo) return {
+      machines: demo.demoMachines, known: demo.demoProjects, list: async (_n, path) => demo.demoList(path),
       inspect: async (_n, path) => ({ path, projectId: `demo-${path.split(/[\\/]/).filter(Boolean).pop() ?? 'root'}`, gitRoot: path, branch: 'main', portable: false, previousProjectId: '' }),
     };
     return undefined;
-  }, [hub, api, live, changes, inspectDirectory, listDirectory, role, forgetFolder]);
+  }, [hub, api, live, changes, inspectDirectory, listDirectory, role, forgetFolder, demo]);
   // docs/ux/sidebar-projects.md (t-2307): a project row's + and its menu's start entries, where this window may start agents. The start is
   // `launchAgent`'s with the start window's defaults; the start window opens, filled in, whenever something is not clear.
   const projectStarting = useMemo<ProjectStarting | undefined>(() => {
     // The development page: the demo machines; a start stays "Starting…" (no agent comes).
-    if (!hub && import.meta.env.DEV && projectAdding) return {
-      machines: demoMachines, known: demoProjects, inspect: projectAdding.inspect, loadKinds: async () => DEMO_KINDS,
+    if (!hub && import.meta.env.DEV && projectAdding && demo) return {
+      machines: demo.demoMachines, known: demo.demoProjects, inspect: projectAdding.inspect, loadKinds: async () => DEMO_KINDS,
       launch: async () => ({ agentId: 'demo-starting' }),
       openStart: (at) => { startedAsTerminal.current = false; setStarting({ ...at }); },
     };
@@ -1425,7 +1427,7 @@ export function App() {
   useEffect(() => { if (live) noteCapabilities(machines(live)); }, [live]);
   const giveSupport = useGiveSupport(); // machines heard not to take tasks drop out of the palette too
   const current = hash.startsWith('#/agent/') ? decodeHash(hash.slice('#/agent/'.length)) : undefined;
-  const approvalsNow = live ? approvalList(live) : hub ? [] : demoApprovals;
+  const approvalsNow = live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? [];
   // On a phone a notice's link to an approval opens the agent that asks (ADR-0046, ADR-0067); answered already, the list.
   const redirect = phone ? approvalRedirect(phoneScreen(hash), approvalsNow, !hub || live !== undefined) : undefined;
   useEffect(() => { if (redirect) window.location.replace(redirect); }, [redirect]);
@@ -1676,7 +1678,7 @@ export function App() {
   const toWindow = useCallback(() => { if (!['', '#/', '#/demo'].includes(hash)) go('#/'); }, [hash, go]);
   // The palette's searchable objects beside the commands: machines and projects by name (paletteExtras), and its three actions, which are
   // commands here (machines.allow, window.lock, go.settings) offered exactly where paletteExtras offers them.
-  const extras = paletteExtras({ machines: live ? machines(live) : hub ? [] : demoMachines, projects: projectsOf(agents), hub: !!hub, phone, passwordSet: info.passwordSet, canPair: !!pairing.ui?.onOpen, go,
+  const extras = paletteExtras({ machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], projects: projectsOf(agents), hub: !!hub, phone, passwordSet: info.passwordSet, canPair: !!pairing.ui?.onOpen, go,
     showProject: (id) => { go('#/'); requestProject(id); }, showPairing, lock: hub ? lockNow : undefined });
   const extra = (id: string): Handler | false => { const it = extras.find((x) => x.id === id); return it ? { run: it.run } : false; };
   // The window's commands this part runs (docs/ux/keybindings.md); the window, the side panel and plugins register theirs.
@@ -1811,9 +1813,9 @@ export function App() {
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   // ADR-0154: "Go to it" for an earlier conversation an agent of the machine holds: that agent, as a start opens the one it started.
   const openStartedAgent = (node: string, agentId: string) => { setStarting(false); window.location.hash = `#/agent/${encodeURIComponent(`${node}/${agentId}`)}`; };
-  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoStartProjects} machines={withFolderActions(demoStartMachines())} folders={demoFolderActions} forgetFolder={async () => undefined}
+  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoStartProjects()} machines={withFolderActions(demoStartMachines())} folders={demoFolderActions} forgetFolder={async () => undefined}
     loadKinds={async () => DEMO_KINDS}
-    loadAccounts={async (node) => { rememberAccounts(node, demoAccounts); return demoAccounts; }}
+    loadAccounts={async (node) => { const accounts = loadedDemo().demoAccounts; rememberAccounts(node, accounts); return accounts; }}
     loadSessions={async (_n, _p, kind) => demoSessionsOf(kind)} onOpenAgent={openStartedAgent}
     list={demoListOn} inspect={async (_n, path) => demoInspect(path)} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent prompts={sharedSource} initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} again={starting ? starting.again : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} folders={folderActions} forgetFolder={role === 'owner' ? forgetFolder : undefined} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
@@ -1938,33 +1940,33 @@ export function App() {
     <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage owner={!hub || ownsMachines(role)} focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoRenamed() ? demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demoRestart() ? demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demoRenamed() ? demoRenameMachine : undefined)} restart={hub && changes && ownsMachines(role) ? restartMachine : (!hub && demoRestart() ? demoRestartMachine : undefined)} hubCanPlainRestart={hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : demoRestart()} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined} agentUpdates={agentUpdates}
+      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage owner={!hub || ownsMachines(role)} focus={machineOfHash(hash)} machines={live ? machines(live) : hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined)} restart={hub && changes && ownsMachines(role) ? restartMachine : (!hub && demo?.demoRestart() ? demo.demoRestartMachine : undefined)} hubCanPlainRestart={hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : !!demo?.demoRestart()} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined} agentUpdates={agentUpdates}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={hash.split('/').slice(2).join('/')} host={settingsHost} go={go} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
-        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demoMessages} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
+        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
-          heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages}
+          heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
           // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).
           bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length} /> : undefined} />
         : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
-          fleet: agents, machines: live ? machines(live) : hub ? [] : demoMachines, approvals: approvalsNow, boards: boardList,
-          messages: live ? recentMessages(live) : hub ? [] : demoMessages, link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
+          fleet: agents, machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], approvals: approvalsNow, boards: boardList,
+          messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
         }} />
-        : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demoMachines} agents={agents} preferredNode={previewFrom.current.node} />
+        : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} agents={agents} preferredNode={previewFrom.current.node} />
         : current !== undefined && phone
-        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
+        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} />
         : current !== undefined
-        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
+        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')} />
         : phone
-        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
+        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
-        : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
-          approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : hub ? [] : demoMessages} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
+        : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demo?.demoMachines ?? []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
+          approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
@@ -1990,7 +1992,7 @@ export function App() {
           setClipboardDenied(true);
           setClipboardOpening({ owner: clipboardOwnerNow });
         }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); void sharedClipboard.refresh(); }} />}
-      {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : hub ? [] : demoMachines}
+      {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []}
         approvals={approvalsNow} close={() => setCardDesigns(false)} />}
       {palette && <CommandPalette items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
         reach: settingsHost.reach,

@@ -978,6 +978,20 @@ demo window's ready time and 93 to 140 ms off the sign-in page's at 4×, with th
 no longer generates the hub-to-hub standby's `replica.proto`, which the window never uses: 19.7 kB of the entry chunk raw and 1.7 kB
 gzip.
 
+### The demo data is a chunk of its own (t-10828, 2026-12-19)
+
+`fixtures.ts` holds the demo page's, the gallery's and the development page's sample data. A window with a session never shows it,
+but the window imported it, so every such window loaded it. Now `demoData.ts` loads it as a chunk of its own: before the first paint of
+a window without a session and of the gallery (`windowMain.prepareWindow`, beside the language), and when a window whose session ended
+(Lock, a refused token) is asked for it, drawing again once it is in. Measured with `npm run build` on f830c5e14, a clean export each:
+the window 760,245 to 754,410 gzip (−5,835), a window opened with a session 943,649 to 937,854 (−5,795), the sign-in entry 183,404
+to 183,444, the whole app as embedded 1,745,323 to 1,748,249 (the separate chunk costs its own compression context).
+
+Also tried and not taken: loading four rarely opened parts (the theme editor, the plugins dialog, the catalog, the clipboard dialog)
+on demand. The window's own figure fell 12.6 kB, but the bundler moved the modules those parts share with the window (the layout engine, the
+keyboard code, about 17 kB by source map) into the sign-in entry, which grew 9.2 kB, so a window opened with a session fell only
+3.4 kB and the whole app grew 12 kB. A part split off the window must not share much with it.
+
 ### The window encodes only what it sends (t-7222, 2026-12-15)
 
 `pbjs` writes an `encode` for every message, and tree shaking cannot drop one: each is assigned onto its class. The window sends

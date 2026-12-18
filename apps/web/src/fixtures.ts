@@ -10,6 +10,7 @@ import type { QuotaObs } from './net/quota';
 import { markMine, type TeamChatPostAccess } from './net/teamChatPost';
 import { HOLDER_CONFINED_CAPABILITY, NODE_RESTART_CAPABILITY } from './net/nodeRestart';
 import type { NoticeRowModel } from './net/notices';
+import { GALLERY_NOW } from './demoData';
 
 // Demo data for the gallery and the first Home screen until the hub connection feeds the store.
 // ADR-0134 decision 4 (M3.10): the demo machine's accounts for Codex, for the start window's Account row and an agent's pane.
@@ -286,7 +287,7 @@ export const demoQuota: QuotaObs[] = [
 // My machines in the gallery (redesign PR 9), on a fixed clock so its screenshots and the visual baselines never drift: two machines
 // online with their agents, one offline for two hours with agents still running there, one old (not seen for nine days), and a request
 // to join waiting for the owner.
-export const GALLERY_NOW = 1_700_000_000_000;
+export { GALLERY_NOW };
 const MB = 1024 * 1024;
 export const galleryMachines: MachineModel[] = [
   { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: GALLERY_NOW - 4_000, memoryBytes: 17 * MB, build: '0.3.35', terminalsOpen: 6, capabilities: ['workspaces.v1'],

@@ -32,14 +32,16 @@ const loadWindow = () => (windowChunk ??= import('./windowMain').catch((error: u
 const root = document.getElementById('root');
 if (root) {
   const view = createRoot(root);
-  const showWindow = () => void Promise.all([loadWindow(), languageReady()]).then(([w]) => {
+  const session = hubConnection() !== undefined;
+  // A window without a session also waits for the demo data it shows (t-10828; `prepareWindow`).
+  const showWindow = () => void Promise.all([loadWindow().then((w) => w.prepareWindow(session).then(() => w)), languageReady()]).then(([w]) => {
     w.startWindow();
     view.render(<StrictMode><w.App /></StrictMode>);
   }, (error: unknown) => {
     console.error('could not load the window', error);
     view.render(<StrictMode><WindowMissing /></StrictMode>);
   });
-  if (signInFirst(window.location.hash, hubConnection() !== undefined, import.meta.env.DEV)) {
+  if (signInFirst(window.location.hash, session, import.meta.env.DEV)) {
     // A prefetch that fails says nothing: the sign-in tries again, and says it then.
     void languageReady().then(() => view.render(<StrictMode><SignInRoot onSignedIn={showWindow} prefetch={() => void loadWindow().catch(() => {})} /></StrictMode>));
   } else showWindow();

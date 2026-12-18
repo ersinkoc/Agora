@@ -10,8 +10,15 @@ import { pluginStore } from './plugins/store';
 import { publishPluginCommands } from './plugins/commands';
 import { installDesktopDrop } from './net/desktopDrop';
 import { installDesktopCommands } from './net/desktopCommand';
+import { demoFirst, loadDemo } from './demoData';
 
 export { App } from './App';
+
+/** What the window's first paint needs beyond its chunk: a window without a session (the demo page, the development page) and the
+ *  gallery show the demo data, a chunk of its own (t-10828). */
+export function prepareWindow(session: boolean): Promise<unknown> {
+  return demoFirst(session, window.location.hash) ? loadDemo() : Promise.resolve();
+}
 
 /** Starts the window's own parts, once, before its first render. */
 export function startWindow(): void {

@@ -45,10 +45,9 @@ const KitGallery = lazyPart(() => import('./components/kit/KitGallery').then(m =
 const PolishGallery = lazyPart(() => import('./components/PolishGallery').then(m => ({ default: m.PolishGallery })));
 import { AgentAvatar, Button, StatusMark } from './components/kit';
 import type { ApprovalModel, MachineModel, MessageModel } from './net/view';
-import { demoSettingsDevices, demoSettingsKinds, demoSettingsMachines, demoSettingsNow, demoSettingsTrustedOn, demoSharedProjects, demoSharedSource } from './fixtures';
 import { ScreenPasswordSettings } from './components/Locks';
 import type { IdleMinutes } from './net/idle';
-import { GALLERY_NOW as MACHINES_NOW, galleryMachineAgents, galleryMachines, galleryPairing, galleryWorkspaces, demoAgents, demoAlwaysApproval, demoAlwaysOnlyApproval, demoApprovals, demoAsksLess, demoHelper, demoSkipApproval, demoRemoteStartApproval, demoStartApproval, demoStartLongApproval, demoStartSettingsApproval, demoStartNoAskApproval } from './fixtures';
+import { GALLERY_NOW as MACHINES_NOW, loadedDemo, useDemo } from './demoData';
 import { forgetSkipCapable, markSkipCapable } from './net/skipApproval';
 import { SessionBar } from './components/SessionBar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -96,15 +95,17 @@ const demoMessages: MessageModel[] = [
 const STATES: UiState[] = ['working', 'needs-you', 'finished', 'idle', 'unknown'];
 
 // ADR-0058: a chat agent that reported its modes, models, context and cost, and a conversation with a notice in it.
-const demoChatAgent: AgentTileModel = {
-  ...(demoAgents[0] as AgentTileModel), id: 'demo/chat', terminal: false, state: 'working', tokens: 78_300, startedMs: Date.now() - 754_000,
+// t-10828: the gallery's samples built on the demo data are made at their first use, once it is loaded (demoData.ts), not at import.
+const once = <T,>(make: () => T): (() => T) => { let made: { value: T } | undefined; return () => (made ??= { value: make() }).value; };
+const demoChatAgent = once((): AgentTileModel => ({
+  ...(loadedDemo().demoAgents[0] as AgentTileModel), id: 'demo/chat', terminal: false, state: 'working', tokens: 78_300, startedMs: Date.now() - 754_000,
   session: {
     modes: [{ id: 'build', name: 'Build', description: '', skipsPermissions: false }, { id: 'plan', name: 'Plan', description: 'No edits', skipsPermissions: false },
       { id: 'bypassPermissions', name: 'Bypass Permissions', description: '', skipsPermissions: true }],
     models: [{ id: 'provider/model-large', name: 'Model Large', description: '', skipsPermissions: false }, { id: 'provider/model-small', name: 'Model Small', description: '', skipsPermissions: false }],
     currentMode: 'build', currentModel: 'provider/model-large', contextTokens: 61_400, contextWindow: 200_000,
   },
-};
+}));
 const demoChat: ChatSource = {
   connect(onLines) {
     onLines(demoConversation(), true);
@@ -114,10 +115,10 @@ const demoChat: ChatSource = {
 // ADR-0090: an agent whose node offers settings and slash commands, and a conversation that has thinking, calls with a status, a plan with
 // step status, a request for permission and a prompt waiting behind the turn.
 const choice = (id: string, name: string, skips = false) => ({ id, name, description: '', skipsPermissions: skips });
-const demoRichAgent: AgentTileModel = {
-  ...demoChatAgent, id: 'demo/rich',
+const demoRichAgent = once((): AgentTileModel => ({
+  ...demoChatAgent(), id: 'demo/rich',
   session: {
-    ...(demoChatAgent.session as NonNullable<AgentTileModel['session']>), contextTokens: 62_000,
+    ...(demoChatAgent().session as NonNullable<AgentTileModel['session']>), contextTokens: 62_000,
     config: [
       { id: 'mode', name: 'Mode', description: '', category: 'mode', type: 'select', current: 'plan', skipsPermissions: false, choices: [choice('plan', 'Plan'), choice('build', 'Build'), choice('yolo', 'Bypass Permissions', true)] },
       { id: 'model', name: 'Model', description: '', category: 'model', type: 'select', current: 'large', skipsPermissions: false, choices: [choice('large', 'Opus 5.5'), choice('small', 'Haiku 5')] },
@@ -126,7 +127,7 @@ const demoRichAgent: AgentTileModel = {
     ],
     commands: [{ name: 'review', description: 'Review the changes in this folder', inputHint: '' }, { name: 'compact', description: 'Summarise the conversation to free context', inputHint: 'what to keep' }, { name: 'init', description: 'Write a project guide', inputHint: '' }],
   },
-};
+}));
 const demoRich: ChatSource = {
   connect(onLines) {
     onLines(demoRichConversation(), true);
@@ -171,10 +172,10 @@ function DemoStart({ onClose }: { onClose: () => void }) {
 
 // An agent that finished while the person was away (net/finished.ts): the mark on its tile, and the small one of a row in the agent list
 // and of a tab, until the agent is seen.
-const galleryFinished: AgentTileModel = { ...(demoAgents[1] as AgentTileModel), id: 'gallery/finished', state: 'idle', preview: '', since: undefined, skipsPermissions: false };
+const galleryFinished = once((): AgentTileModel => ({ ...(loadedDemo().demoAgents[1] as AgentTileModel), id: 'gallery/finished', state: 'idle', preview: '', since: undefined, skipsPermissions: false }));
 function FinishedUnseenDemo() {
-  useState(() => finishedMarks.apply({ finished: [galleryFinished.id] }));
-  const a = galleryFinished;
+  useState(() => finishedMarks.apply({ finished: [galleryFinished().id] }));
+  const a = galleryFinished();
   return (
     <div data-finished-gallery className="gallery__row items-start">
       <div className="fleet w-full max-w-sm"><AgentTile agent={a} /></div>
@@ -277,7 +278,7 @@ function CreatorOnMachineDemo() {
 function TaskCheckpointDemo() {
   const now = Date.now();
   const agent = (id: string, name: string, machineId = 'laptop'): AgentTileModel => ({
-    ...(demoAgents[0] as AgentTileModel), id: `${machineId}/${id}`, name, machineId, machine: machineId, projectId: 'github.com/acme/shop',
+    ...(loadedDemo().demoAgents[0] as AgentTileModel), id: `${machineId}/${id}`, name, machineId, machine: machineId, projectId: 'github.com/acme/shop',
     state: 'working', closed: false, interrupted: undefined, runId: new Uint8Array(16).fill(2), firstRunId: '01'.repeat(16),
   });
   const give: GiveApi = {
@@ -325,55 +326,55 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <h2>{t(`theme-${theme}`)}</h2>
       <PartBoundary><Suspense fallback={null}><KitGallery /></Suspense></PartBoundary>
       <div className="gallery__row">{STATES.map((s) => <StateBadge key={s} state={s} />)}</div>
-      <AttentionStrip agents={needsAttention(demoAgents)} />
-      <div className="fleet">{demoAgents.map((a) => <AgentTile key={a.id} agent={a} />)}</div>
-      <PanelGallery messages={demoMessages} fleet={demoAgents} />
-      <div className="h-[44rem] max-w-2xl"><PromptBox agent={demoChatAgent} source={demoChat} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
+      <AttentionStrip agents={needsAttention(loadedDemo().demoAgents)} />
+      <div className="fleet">{loadedDemo().demoAgents.map((a) => <AgentTile key={a.id} agent={a} />)}</div>
+      <PanelGallery messages={demoMessages} fleet={loadedDemo().demoAgents} />
+      <div className="h-[44rem] max-w-2xl"><PromptBox agent={demoChatAgent()} source={demoChat} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={loadedDemo().demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
       <ChatActionsContext.Provider value={{ setConfig: async (_a, _c, v) => (v === 'yolo' ? { approvalNeeded: 'demo/9' } : true), cancelTurn: async () => true, approvals: new Set(['demo/9']) }}>
-        <div className="h-[52rem] max-w-2xl"><PromptBox agent={demoRichAgent} source={demoRich} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
+        <div className="h-[52rem] max-w-2xl"><PromptBox agent={demoRichAgent()} source={demoRich} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={loadedDemo().demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
       </ChatActionsContext.Provider>
       <PartBoundary><Suspense fallback={null}><PolishGallery /></Suspense></PartBoundary>
-      <div className="fleet"><AgentTile agent={demoHelper} /></div>
+      <div className="fleet"><AgentTile agent={loadedDemo().demoHelper} /></div>
       <FinishedUnseenDemo />
       {/* ADR-0101: "Allow always" beside Allow and Deny, in the place of Allow when it is all the agent offers, and "Asks less". */}
       <div data-always className="grid max-w-3xl grid-cols-1 gap-3">
-        <div className="approvals"><ApprovalCard approval={demoAlwaysApproval} onResolve={() => {}} /><ApprovalCard approval={demoAlwaysOnlyApproval} onResolve={() => {}} /></div>
-        <ApprovalBanner approval={demoAlwaysApproval} onResolve={() => {}} pinned />
-        <div className="fleet"><AgentTile agent={demoAsksLess} /></div>
+        <div className="approvals"><ApprovalCard approval={loadedDemo().demoAlwaysApproval} onResolve={() => {}} /><ApprovalCard approval={loadedDemo().demoAlwaysOnlyApproval} onResolve={() => {}} /></div>
+        <ApprovalBanner approval={loadedDemo().demoAlwaysApproval} onResolve={() => {}} pinned />
+        <div className="fleet"><AgentTile agent={loadedDemo().demoAsksLess} /></div>
       </div>
       {/* Redesign PR 4: the one request component as a card, and in a pane narrower than 360 px (the row density, the buttons under the text). */}
       <div data-approval-sizes className="gallery__row items-start">
-        <div className="w-full max-w-[22rem]"><ApprovalCard approval={{ ...(demoApprovals[0] as ApprovalModel), machineName: 'laptop' }} agent={demoAgents[0]} onResolve={() => {}} onOpen={() => {}} /></div>
-        <div data-approval-narrow className="w-[12.5rem]"><ApprovalBanner approval={{ ...demoAlwaysApproval, machineName: 'laptop' }} agent={demoAsksLess} onResolve={() => {}} pinned /></div>
+        <div className="w-full max-w-[22rem]"><ApprovalCard approval={{ ...(loadedDemo().demoApprovals[0] as ApprovalModel), machineName: 'laptop' }} agent={loadedDemo().demoAgents[0]} onResolve={() => {}} onOpen={() => {}} /></div>
+        <div data-approval-narrow className="w-[12.5rem]"><ApprovalBanner approval={{ ...loadedDemo().demoAlwaysApproval, machineName: 'laptop' }} agent={loadedDemo().demoAsksLess} onResolve={() => {}} pinned /></div>
       </div>
-      <AgentAddress agent={{ ...demoHelper, machineId: 'laptop', id: 'laptop/a8' }} />
+      <AgentAddress agent={{ ...loadedDemo().demoHelper, machineId: 'laptop', id: 'laptop/a8' }} />
       {/* ADR-0090 Amendment A: the card for a switch to a mode that skips permissions (the demo machine "has been heard"), and the badge of an agent that now runs so. */}
-      <div data-skip-badge><SessionBar part="controls" agentKey="demo/rich" session={{ ...(demoRichAgent.session as NonNullable<AgentTileModel['session']>), config: (demoRichAgent.session?.config ?? []).map((o) => (o.id === 'mode' ? { ...o, current: 'yolo' } : o)) }} setConfig={async () => true} /></div>
+      <div data-skip-badge><SessionBar part="controls" agentKey="demo/rich" session={{ ...(demoRichAgent().session as NonNullable<AgentTileModel['session']>), config: (demoRichAgent().session?.config ?? []).map((o) => (o.id === 'mode' ? { ...o, current: 'yolo' } : o)) }} setConfig={async () => true} /></div>
       {/* Redesign PR 5: a start and a switch to act without asking as short cards with Review (a long prompt, settings, a start that
           would not ask, a switch, a pane narrower than 360 px), and the whole request as Review shows it. */}
       <div data-start-cards className="grid max-w-3xl grid-cols-1 gap-3">
         <div className="approvals">
-          <ApprovalCard approval={demoStartLongApproval as ApprovalModel} agent={demoAgents[0]} onResolve={() => {}} onOpen={() => {}} />
-          <ApprovalCard approval={demoStartSettingsApproval as ApprovalModel} agent={demoAgents[0]} onResolve={() => {}} onOpen={() => {}} />
-          <ApprovalCard approval={demoStartNoAskApproval as ApprovalModel} agent={demoAgents[0]} onResolve={() => {}} onOpen={() => {}} />
-          <ApprovalCard approval={demoSkipApproval as ApprovalModel} agent={demoRichAgent} onResolve={() => {}} onOpen={() => {}} />
+          <ApprovalCard approval={loadedDemo().demoStartLongApproval as ApprovalModel} agent={loadedDemo().demoAgents[0]} onResolve={() => {}} onOpen={() => {}} />
+          <ApprovalCard approval={loadedDemo().demoStartSettingsApproval as ApprovalModel} agent={loadedDemo().demoAgents[0]} onResolve={() => {}} onOpen={() => {}} />
+          <ApprovalCard approval={loadedDemo().demoStartNoAskApproval as ApprovalModel} agent={loadedDemo().demoAgents[0]} onResolve={() => {}} onOpen={() => {}} />
+          <ApprovalCard approval={loadedDemo().demoSkipApproval as ApprovalModel} agent={demoRichAgent()} onResolve={() => {}} onOpen={() => {}} />
         </div>
-        <ApprovalBanner approval={demoStartApproval as ApprovalModel} agent={demoAgents[0]} onResolve={() => {}} pinned />
-        <div data-start-narrow className="w-[12.5rem]"><ApprovalBanner approval={demoStartNoAskApproval as ApprovalModel} agent={demoAgents[0]} onResolve={() => {}} pinned /></div>
-        <div data-start-full className="max-w-xl"><StartApproval approval={demoStartLongApproval} start={demoStartLongApproval.start} density="full" onResolve={() => {}} /></div>
+        <ApprovalBanner approval={loadedDemo().demoStartApproval as ApprovalModel} agent={loadedDemo().demoAgents[0]} onResolve={() => {}} pinned />
+        <div data-start-narrow className="w-[12.5rem]"><ApprovalBanner approval={loadedDemo().demoStartNoAskApproval as ApprovalModel} agent={loadedDemo().demoAgents[0]} onResolve={() => {}} pinned /></div>
+        <div data-start-full className="max-w-xl"><StartApproval approval={loadedDemo().demoStartLongApproval} start={loadedDemo().demoStartLongApproval.start} density="full" onResolve={() => {}} /></div>
         {/* ADR-0119: a start another machine asks for, as Review shows it, with its standing-grant choice. */}
-        <div data-start-remote className="max-w-xl"><StartApproval approval={demoRemoteStartApproval} start={demoRemoteStartApproval.start} density="full" onResolve={() => {}} /></div>
-        <div data-skip-full className="max-w-xl"><SkipApproval approval={demoSkipApproval as ApprovalModel} density="full" onResolve={() => {}} /></div>
+        <div data-start-remote className="max-w-xl"><StartApproval approval={loadedDemo().demoRemoteStartApproval} start={loadedDemo().demoRemoteStartApproval.start} density="full" onResolve={() => {}} /></div>
+        <div data-skip-full className="max-w-xl"><SkipApproval approval={loadedDemo().demoSkipApproval as ApprovalModel} density="full" onResolve={() => {}} /></div>
       </div>
       {/* ADR-0106 (#1140): the same requests in a viewer's window, read-only: a plain request and a start's card with no answers, and
           the whole start and switch as Review shows them, with no answers and no grant to choose. */}
       <div data-viewer-requests className="grid max-w-3xl grid-cols-1 gap-3">
         <div className="approvals">
-          <ApprovalCard approval={{ ...(demoApprovals[0] as ApprovalModel), machineName: 'laptop' }} agent={demoAgents[0]} onOpen={() => {}} />
-          <ApprovalCard approval={demoStartLongApproval as ApprovalModel} agent={demoAgents[0]} onOpen={() => {}} />
+          <ApprovalCard approval={{ ...(loadedDemo().demoApprovals[0] as ApprovalModel), machineName: 'laptop' }} agent={loadedDemo().demoAgents[0]} onOpen={() => {}} />
+          <ApprovalCard approval={loadedDemo().demoStartLongApproval as ApprovalModel} agent={loadedDemo().demoAgents[0]} onOpen={() => {}} />
         </div>
-        <div data-start-full-readonly className="max-w-xl"><StartApproval approval={demoStartLongApproval} start={demoStartLongApproval.start} density="full" /></div>
-        <div data-skip-full-readonly className="max-w-xl"><SkipApproval approval={demoSkipApproval as ApprovalModel} density="full" /></div>
+        <div data-start-full-readonly className="max-w-xl"><StartApproval approval={loadedDemo().demoStartLongApproval} start={loadedDemo().demoStartLongApproval.start} density="full" /></div>
+        <div data-skip-full-readonly className="max-w-xl"><SkipApproval approval={loadedDemo().demoSkipApproval as ApprovalModel} density="full" /></div>
       </div>
       <div data-helper-grants><HelperGrants view="demo" list={async () => [{ id: 'ap-1', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 2 }, { id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: 'beta', machineName: 'Beta', max: 6 }]} revoke={async () => {}} refresh={0} /></div>
       <DeviceRequest inline request={{ id: 'web-3fa9c1d24e5b6a70', name: 'Firefox · Linux', fingerprint: 'f947-3cb5-e304-81be-ecf2-64cd' }}
@@ -427,10 +428,10 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       {/* My machines (redesign PR 9): a request to join, the strip, cards online and offline, Add a machine, the old ones. Forget opens
           the danger dialog; nothing is sent from the gallery. */}
       <div data-machines className="max-w-5xl">
-        <NetworkView now={MACHINES_NOW} machines={galleryMachines} agents={galleryMachineAgents} hubName="localhost:7444" pairing={galleryPairing}
-          heldGrants={async (m) => (m === galleryMachines[0]?.id ? [{ id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: m, max: 6, from: 'agent-3 on Mac' }] : [])} revokeHeld={async () => {}}
+        <NetworkView now={MACHINES_NOW} machines={loadedDemo().galleryMachines} agents={loadedDemo().galleryMachineAgents} hubName="localhost:7444" pairing={loadedDemo().galleryPairing}
+          heldGrants={async (m) => (m === loadedDemo().galleryMachines[0]?.id ? [{ id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: m, max: 6, from: 'agent-3 on Mac' }] : [])} revokeHeld={async () => {}}
           onForget={async (ids) => new Map(ids.map((id) => [id, undefined]))} onStart={() => {}} onNewTerminal={() => {}}
-          workspaces={{ list: async () => galleryWorkspaces, clean: async (_n, paths, buildOnly) => paths.map((path) => ({ path, action: buildOnly ? 'build-output-removed' : 'removed', state: '', reason: '', removed: buildOnly ? ['target'] : [], freedBytes: galleryWorkspaces.find((w) => w.path === path)?.[buildOnly ? 'buildOutputBytes' : 'sizeBytes'] ?? 0 })) }} />
+          workspaces={{ list: async () => loadedDemo().galleryWorkspaces, clean: async (_n, paths, buildOnly) => paths.map((path) => ({ path, action: buildOnly ? 'build-output-removed' : 'removed', state: '', reason: '', removed: buildOnly ? ['target'] : [], freedBytes: loadedDemo().galleryWorkspaces.find((w) => w.path === path)?.[buildOnly ? 'buildOutputBytes' : 'sizeBytes'] ?? 0 })) }} />
       </div>
       {/* ADR-0086 Amendment E (t-3558 S3b): automatic take-over off and on; Set up… and Turn off… open their dialogs (nothing is sent). */}
       <GalleryAutoTakeover />
@@ -455,7 +456,11 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
 }
 
 // Every component in every state, both themes: the review surface for UI pull requests.
+/** The gallery, once the demo data it shows is loaded (t-10828). */
 export function Gallery() {
+  return useDemo(true) ? <GalleryLoaded /> : null;
+}
+function GalleryLoaded() {
   const [starting, setStarting] = useState(false);
   // The gallery's demo machine counts as having offered `approval.skip_permissions`, only while the gallery is shown (never at import).
   useEffect(() => { markSkipCapable('demo'); return () => forgetSkipCapable('demo'); }, []);
@@ -521,23 +526,23 @@ export const demoAgentUpdates = () => { try { return new URLSearchParams(locatio
 export const withAgentUpdates = <M extends { online: boolean; capabilities?: readonly string[] }>(list: readonly M[]): M[] =>
   list.map((m) => (m.online ? { ...m, capabilities: [...(m.capabilities ?? []), SELF_UPDATE_CAPABILITY] } : m));
 // t-6441: as a real machine lists them, Antigravity and WrongStack each twice, a terminal kind and a chat kind running one program.
-const demoUpdateKinds: readonly MachineKind[] = [
-  ...demoSettingsKinds.slice(0, 2),
+const demoUpdateKinds = once((): readonly MachineKind[] => [
+  ...loadedDemo().demoSettingsKinds.slice(0, 2),
   { kind: 'antigravity', name: 'Antigravity', installed: true, level: 2, program: 'agy' },
-  { ...demoSettingsKinds[2]!, program: 'agy' },
-  { ...demoSettingsKinds[3]!, program: 'wstack' },
+  { ...loadedDemo().demoSettingsKinds[2]!, program: 'agy' },
+  { ...loadedDemo().demoSettingsKinds[3]!, program: 'wstack' },
   { kind: 'wrongstack-acp', name: 'WrongStack', installed: true, level: 3, program: 'wstack' },
-  ...demoSettingsKinds.slice(4),
-];
+  ...loadedDemo().demoSettingsKinds.slice(4),
+]);
 export function useDemoAgentUpdates(): AgentUpdates {
   const selfUpdates = useDemoSelfUpdates();
-  const loadKinds = useCallback(async (node: string) => (node === 'laptop' || node === 'blackview' ? demoUpdateKinds : demoUpdateKinds.slice(0, 4)), []);
+  const loadKinds = useCallback(async (node: string) => (node === 'laptop' || node === 'blackview' ? demoUpdateKinds() : demoUpdateKinds().slice(0, 4)), []);
   const loadVersions = useCallback<NonNullable<AgentUpdates['loadVersions']>>(async (node) => ({
     versions: (await loadKinds(node)).flatMap(({ kind, updateCheck }) => {
       const demo = demoUpdaters[kind];
       if (!demo) return [];
       return [{ kind, source: kind === 'codex' ? 1 : 2, detectedVersion: demo.from, checkSupported: !!updateCheck,
-        ...(updateCheck ? { lastCheck: { atMs: demoSettingsNow, outcome: 2, offeredVersion: demo.to }, lastUpdate: { atMs: demoSettingsNow - 86_400_000 } } : {}) }];
+        ...(updateCheck ? { lastCheck: { atMs: loadedDemo().demoSettingsNow, outcome: 2, offeredVersion: demo.to }, lastUpdate: { atMs: loadedDemo().demoSettingsNow - 86_400_000 } } : {}) }];
     }),
   }), [loadKinds]);
   return useMemo(() => ({ loadKinds, loadVersions, selfUpdates }), [loadKinds, loadVersions, selfUpdates]);
@@ -604,22 +609,26 @@ function useDemoInstalls(): { actions: InstallActions; finished: InstallFinished
 // Audit F493 follow-up, for screenshots (`?demo-removed` in the address): this browser as one its owner removed.
 const demoRemoved = () => { try { return new URLSearchParams(location.search).has('demo-removed'); } catch { return false; } };
 
-export function SettingsDemo({ path, onBack }: { path: string; onBack: () => void }) {
+/** The Settings page on demo data, once that data is loaded (t-10828). */
+export function SettingsDemo(props: { path: string; onBack: () => void }) {
+  return useDemo(true) ? <SettingsDemoLoaded {...props} /> : null;
+}
+function SettingsDemoLoaded({ path, onBack }: { path: string; onBack: () => void }) {
   const [idle, setIdle] = useState<IdleMinutes>(0);
-  const [shared] = useState(demoSharedSource);
+  const [shared] = useState(loadedDemo().demoSharedSource);
   const installs = useDemoInstalls();
   const selfUpdates = useDemoSelfUpdates();
-  const loadKinds = useCallback(async (node: string) => (node === 'mac' ? demoSettingsKinds.slice(0, 3) : demoSettingsKinds), []);
+  const loadKinds = useCallback(async (node: string) => (node === 'mac' ? loadedDemo().demoSettingsKinds.slice(0, 3) : loadedDemo().demoSettingsKinds), []);
   const draw = (only: SettingsSection) => (
-    <DevicePage only={only} version="0.3.35" shared={{ source: shared, projects: demoSharedProjects, canSign: true }} now={demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
-      machines={demoSettingsMachines} trustedOn={demoRemoved() ? [] : demoSettingsTrustedOn} others={demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
+    <DevicePage only={only} version="0.3.35" shared={{ source: shared, projects: loadedDemo().demoSharedProjects, canSign: true }} now={loadedDemo().demoSettingsNow} device={demoSettingsDevice} fingerprint="91c2-9a46-6de1-76e1-6bcf-2d47"
+      machines={loadedDemo().demoSettingsMachines} trustedOn={demoRemoved() ? [] : loadedDemo().demoSettingsTrustedOn} others={loadedDemo().demoSettingsDevices} onAsk={async () => true} onRemove={async () => true}
       removed={demoRemoved()} onStartAgain={async () => true}
       onAddPasskey={async () => ({ ok: true })} loadKinds={loadKinds} installs={installs.actions} installsFinished={installs.finished} selfUpdates={selfUpdates}
       security={<ScreenPasswordSettings passwordSet={false} idle={idle} onIdle={setIdle} onSet={async () => ({ ok: true })} />} />
   );
   const host: SettingsHost = {
     reach: { hub: true, agents: true, shared: true },
-    waiting: demoSettingsDevices.filter((d) => d.waiting && !d.removed).length,
+    waiting: loadedDemo().demoSettingsDevices.filter((d) => d.waiting && !d.removed).length,
     draw: (section) => { const to = settingsTarget(section); return to && 'section' in to ? draw(to.section) : undefined; },
   };
   return <SettingsSheet path={path} host={host} onBack={onBack} />;
