@@ -334,12 +334,29 @@ mod tests {
     }
 
     #[test]
+    fn error_ids_and_codes_keep_more_than_32_bits_in_both_directions() {
+        let message = Message::ErrorResponse {
+            id: json!(4_294_967_303_u64),
+            code: -4_294_967_301,
+            data: None,
+        };
+        let line =
+            r#"{"jsonrpc":"2.0","id":4294967303,"error":{"code":-4294967301,"message":"error"}}"#;
+        assert_eq!(parse_line(line), Ok(message.clone()));
+        let Ok(wire) = serde_json::from_str::<Value>(&to_line(&message)) else {
+            panic!("invalid JSON");
+        };
+        assert_eq!(wire["id"], json!(4_294_967_303_u64));
+        assert_eq!(wire["error"]["code"], json!(-4_294_967_301_i64));
+    }
+
+    #[test]
     fn app_errors_carry_code_and_params_in_data() {
         let m = app_error(
             json!(1),
             &Error::new(ErrorCode::FilesTooLarge)
                 .with("path", "a")
-                .with("limit", 5),
+                .with("limit", 4_294_967_301),
         );
         // The parser ignores the diagnostic, so a round trip alone cannot check this wire field.
         let Ok(wire) = serde_json::from_str::<Value>(&to_line(&m)) else {
@@ -353,7 +370,9 @@ mod tests {
         assert_eq!(code, APP_ERROR);
         assert_eq!(
             data,
-            Some(json!({"code": "files.too_large", "params": {"limit": 5, "path": "a"}}))
+            Some(
+                json!({"code": "files.too_large", "params": {"limit": 4_294_967_301_i64, "path": "a"}})
+            )
         );
     }
 

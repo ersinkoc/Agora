@@ -815,6 +815,17 @@ mod tests {
     }
 
     #[test]
+    fn restoring_votes_keeps_the_last_value_per_epoch_and_writes_oldest_first() {
+        let high = (1_u64 << 32) + 7;
+        let book = VoteBook::from_votes([(high, n("mac")), (7, n("white")), (high, n("gmk"))]);
+        assert_eq!(book.vote_at(7), Some(&n("white")));
+        assert_eq!(book.vote_at(high), Some(&n("gmk")));
+        let saved: Vec<_> = book.votes().map(|(e, c)| (e, c.clone())).collect();
+        assert_eq!(saved, [(7, n("white")), (high, n("gmk"))]);
+        assert_eq!(VoteBook::from_votes(saved), book);
+    }
+
+    #[test]
     fn the_book_keeps_the_newest_epochs_only() {
         let mut book = VoteBook::new();
         for epoch in 1..=(BOOK_EPOCHS as u64 + 3) {
@@ -823,12 +834,9 @@ mod tests {
         assert_eq!(book.votes().count(), BOOK_EPOCHS);
         assert_eq!(book.vote_at(3), None);
         assert_eq!(book.vote_at(4), Some(&n("mac")));
-        assert_eq!(
-            VoteBook::from_votes((1..=40).map(|e| (e, n("gmk"))))
-                .votes()
-                .count(),
-            BOOK_EPOCHS
-        );
+        let restored = VoteBook::from_votes((1..=40).map(|e| (e, n("gmk"))));
+        let epochs: Vec<_> = restored.votes().map(|(epoch, _)| epoch).collect();
+        assert_eq!(epochs, (25..=40).collect::<Vec<_>>());
     }
 
     fn vote(voter: &str, candidate: &str, granted: bool) -> CountedVote {

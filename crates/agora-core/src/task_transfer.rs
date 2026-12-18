@@ -460,6 +460,22 @@ mod tests {
     }
 
     #[test]
+    fn restored_receipts_distinguish_revisions_with_the_same_low_bits() {
+        let id = *b"0123456789abcdef";
+        let revision = (1_u64 << 32) + 7;
+        let original = request(revision, "agent-2");
+        let outcome = TransferOutcome {
+            claim_revision: revision + 5,
+        };
+        let restored = Receipts::from_entries(vec![(id, original.clone(), outcome)]);
+        assert_eq!(restored.lookup(&id, &original), Receipt::Replay(outcome));
+        assert_eq!(
+            restored.lookup(&id, &request(7, "agent-2")),
+            Receipt::Reused
+        );
+    }
+
+    #[test]
     fn a_checkpoint_at_all_four_limits_keeps_every_field() {
         let commits: Vec<_> = (0..16).map(|i| format!("{i:040x}")).collect();
         let paths: Vec<_> = (0..64).map(|i| format!("src/{i}")).collect();
