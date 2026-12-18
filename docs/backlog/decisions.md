@@ -62,6 +62,12 @@ The maintainer answered with “hepsine önerdiklerin ile evet” (relayed by ag
 is Accepted with the recommended answers: no `from` in the notification, host-mode reports and acknowledgements only from the started
 process, `exit_error` as plain `done`, no typed fallback for an unreached host. Build starts after the 0.3.85 tag; no schema change.
 
+### 2026-12-18 · Host protocol version 2: the provider, model and effort a host runs (ADR-0190 Amendment A, t-10413)
+
+The maintainer answered "evet" (relayed by agent-224, 18 December, about 20:15). [ADR-0190 Amendment A](../adr/0190-a-host-protocol-for-terminal-agents.md#amendment-a-version-2-the-provider-model-and-effort-a-host-runs-t-10413)
+is Accepted: three optional plain values on `agora/report_state`, carried into the existing session events, no schema change. Built by
+agent-42 after slice 6 and t-10413's launch settings land; readers agent-249 (node) and agent-272 (window).
+
 ### 2026-12-18 · Repository identity, Linux release size and three live checks
 
 The maintainer answered the leader's list with “hepsine önerdiklerin ile evet diyorum”.

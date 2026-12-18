@@ -291,15 +291,15 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
 
 ## Amendment A. Version 2: the provider, model and effort a host runs (t-10413)
 
-Status: Proposed
+Status: Accepted 2026-12-18 (the maintainer, about 20:15, relayed by agent-224: "evet")
 Date: 2026-12-18
 Task: t-10413
 
 Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224), from the maintainer's wish of 2026-12-18 ("Agora shows the
 provider, model and effort a WrongStack terminal actually runs, and can start it with them"). Decision 8 reserved version 2 for these
 values and asked for the maintainer's word and a record of their own first; this is that record. **No `schema/` or protobuf change**:
-the values travel on the local report socket and are carried into events that exist today. Nothing is built before the maintainer
-decides.
+the values travel on the local report socket and are carried into events that exist today. Built after slice 6 and t-10413's launch
+settings land (machines on 0.3.86 first): the node (a), the window with the open point (b), the docs (c).
 
 **Why.** A host's run can change its provider, model or reasoning effort inside its own screen after it started (WrongStack's TUI
 does), so the values it was started with (the launch settings, ADR-0066) stop saying what it runs. The window already shows Claude
