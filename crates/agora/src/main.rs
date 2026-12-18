@@ -511,6 +511,10 @@ pub(crate) struct Opts {
     resume: Option<String>,
     /// ADR-0066: `agora agent start KIND --setting id=value` (repeatable).
     settings: Vec<String>,
+    /// ADR-0059: `agora agent start KIND --option ID` (repeatable): a launch option the kind declares, such as `skip-permissions`.
+    launch_options: Vec<String>,
+    /// `agora agent start KIND --prompt TEXT`: the agent's first instruction, sent once it is ready.
+    first_prompt: Option<String>,
     /// ADR-0060, #1137: `agora agent resume AGENT_ID --again`, Start again (a new session in the same folder) instead of Resume.
     again: bool,
     /// `agora agent explain KIND --file SCREEN [--size COLSxROWS]`: the captured screen, and the terminal size to replay it on.
@@ -651,6 +655,8 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--ui" => o.ui = Some(it.next()?.clone()),
             "--resume" => o.resume = Some(it.next()?.clone()),
             "--setting" => o.settings.push(it.next()?.clone()),
+            "--option" => o.launch_options.push(it.next()?.clone()),
+            "--prompt" => o.first_prompt = Some(it.next()?.clone()),
             "--save" => o.save = true,
             "--wait" => o.wait = true,
             "--force" => o.force = true,
@@ -1774,6 +1780,13 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
         say.usage_error();
         return ExitCode::from(2);
     };
+    if o.first_prompt
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        say.usage_error();
+        return ExitCode::from(2);
+    }
     // ADR-0066: `id=value` each; the node checks the id and the value against its manifest.
     let Some(settings) = o
         .settings
@@ -1807,8 +1820,11 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
         separate_worktree: o.separate_worktree,
         accept_identity_change: o.accept_identity_change,
         authorization: None,
-        launch_options: Vec::new(),
-        confirmed_launch_options: Vec::new(),
+        // ADR-0059: an option named on this command line is chosen and, by being typed here, confirmed, as the window's confirmation
+        // confirms it. The node still checks each against the kind's manifest and its own `skip_permissions` policy, and refuses
+        // what either does not allow.
+        launch_options: o.launch_options.clone(),
+        confirmed_launch_options: o.launch_options.clone(),
         settings,
     });
     match call(say, &mut c, cmd) {
@@ -1817,12 +1833,67 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
         }) => {
             say.out(
                 key!("cli-agent-started"),
-                &[("agent_id", r.agent_id.into()), ("worktree", r.path.into())],
+                &[
+                    ("agent_id", r.agent_id.clone().into()),
+                    ("worktree", r.path.into()),
+                ],
             );
+            let Some(text) = o.first_prompt.clone() else {
+                return ExitCode::SUCCESS;
+            };
+            if first_prompt(say, &mut c, &r.agent_id, text) {
+                say.out(
+                    key!("cli-agent-prompted"),
+                    &[("agent_id", r.agent_id.into())],
+                );
+            } else {
+                // The agent runs, only its first instruction was not sent (the node's reason is said above): success, with one line
+                // naming the running agent, so a script never starts a second one.
+                say.err(
+                    key!("cli-agent-prompt-not-sent"),
+                    &[("agent_id", r.agent_id.into())],
+                );
+            }
             ExitCode::SUCCESS
         }
         Ok(_) => ExitCode::from(1),
         Err(code) => code,
+    }
+}
+
+/// How long `agora agent start --prompt` tries to give a terminal agent its first instruction while the agent is still starting: as
+/// long as the node waits for a helper's first prompt (ADR-0145).
+const FIRST_PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Sends a new agent its first instruction. A terminal agent whose input box is not showing yet refuses it (`agent.blocked`,
+/// `reason = not_ready`, nothing typed), so it is sent again every half second until it is taken or [`FIRST_PROMPT_WAIT`] passes.
+/// `false`, with the node's reason said, when it was not sent.
+fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool {
+    let until = std::time::Instant::now() + FIRST_PROMPT_WAIT;
+    loop {
+        let sent = c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent_id.to_string(),
+            text: text.clone(),
+        }));
+        let starting = matches!(&sent, Ok(Err(e))
+            if e.code == agora_protocol::ErrorCode::AgentBlocked.as_str()
+                && e.params.get("reason").and_then(|p| p.value.as_ref())
+                    == Some(&v1::param_value::Value::Str("not_ready".into())));
+        if starting && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            continue;
+        }
+        return match sent {
+            Ok(Ok(_)) => true,
+            Ok(Err(e)) => {
+                say.remote_error(&e);
+                false
+            }
+            Err(e) => {
+                err_line(&e.to_string());
+                false
+            }
+        };
     }
 }
 

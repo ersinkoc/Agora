@@ -1837,8 +1837,7 @@ fn a_helper_starts_with_the_settings_the_user_was_shown_and_signed() {
         "agent_start",
         json!({"kind": "probe", "settings": {"model": 5}}),
     );
-    assert_eq!(m.reply()["error"]["code"], -32602);
-    let _ = id;
+    assert_eq!(m.error_code(id), "mesh.bad_argument");
     assert!(
         e.node().approvals.waiting().is_empty(),
         "nothing was asked about"
@@ -2002,8 +2001,8 @@ fn a_helper_acts_without_asking_only_when_the_signed_decision_names_it() {
         json!({"kind": "probe", "options": ["no-such-option"]}),
     );
     assert_eq!(m.error_code(id), "agent.option_invalid");
-    let _ = m.call("agent_start", json!({"kind": "probe", "options": [5]}));
-    assert_eq!(m.reply()["error"]["code"], -32602);
+    let id = m.call("agent_start", json!({"kind": "probe", "options": [5]}));
+    assert_eq!(m.error_code(id), "mesh.bad_argument");
     e.node()
         .supervisor
         .lock()
@@ -2956,4 +2955,97 @@ fn a_helper_whose_grant_ends_while_its_adapter_starts_is_refused_and_ended() {
     }
     assert!(e.running(&parent));
     assert!(e.node().supervisor.lock().unwrap().starting().is_empty());
+}
+
+/// t-10559: a malformed `agent_start`, `agent_wait` or `agent_output` argument is a tool error `mesh.bad_argument` naming it (a bare
+/// JSON-RPC -32602 showed the calling agent only "error"), and no start request reaches the user.
+#[test]
+fn a_malformed_argument_is_refused_by_name_and_nothing_is_asked() {
+    if !supported() {
+        return;
+    }
+    let e = Env::new("badarg");
+    let parent = e.launch(&e.folder, "probe");
+    let mut m = e.mcp(&parent);
+    let cases = [
+        ("agent_start", json!({}), "kind"),
+        ("agent_start", json!({"kind": 5}), "kind"),
+        (
+            "agent_start",
+            json!({"kind": "probe", "prompt": 5}),
+            "prompt",
+        ),
+        (
+            "agent_start",
+            json!({"kind": "probe", "folder": true}),
+            "folder",
+        ),
+        ("agent_start", json!({"kind": "probe", "node": []}), "node"),
+        (
+            "agent_start",
+            json!({"kind": "probe", "worktree": "yes"}),
+            "worktree",
+        ),
+        (
+            "agent_start",
+            json!({"kind": "probe", "options": "skip-permissions"}),
+            "options",
+        ),
+        (
+            "agent_start",
+            json!({"kind": "probe", "options": [1]}),
+            "options",
+        ),
+        (
+            "agent_start",
+            json!({"kind": "probe", "settings": ["effort"]}),
+            "settings",
+        ),
+        (
+            "agent_start",
+            json!({"kind": "probe", "settings": {"effort": 1}}),
+            "settings",
+        ),
+        ("agent_wait", json!({"state": "idle"}), "agent_id"),
+        (
+            "agent_wait",
+            json!({"agent_id": "x", "state": "asleep"}),
+            "state",
+        ),
+        (
+            "agent_wait",
+            json!({"agent_id": "x", "state": "idle", "timeout_s": -1}),
+            "timeout_s",
+        ),
+        ("agent_output", json!({}), "agent_id"),
+        (
+            "agent_output",
+            json!({"agent_id": "x", "lines": "all"}),
+            "lines",
+        ),
+    ];
+    for (tool, args, name) in cases {
+        let call = m.call(tool, args.clone());
+        let (v, is_error) = m.result(call);
+        assert!(is_error, "{tool} {args}: {v}");
+        assert_eq!(
+            v["error"]["code"], "mesh.bad_argument",
+            "{tool} {args}: {v}"
+        );
+        assert_eq!(v["error"]["params"]["name"], name, "{tool} {args}: {v}");
+    }
+    assert!(
+        e.node()
+            .approvals
+            .waiting()
+            .into_iter()
+            .all(|p| p.action != START_ACTION),
+        "a malformed start asked the user"
+    );
+    // Control: a well-formed start is asked as usual.
+    let _call = m.call(
+        "agent_start",
+        json!({"kind": "probe", "options": [], "settings": {}}),
+    );
+    let _ = e.request_of(&parent);
 }

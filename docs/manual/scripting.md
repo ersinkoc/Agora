@@ -29,6 +29,7 @@ agora agent list
 ```sh
 agora agent start codex --cwd /home/me/src/app
 agora agent start claude-code --cwd /home/me/src/app --worktree --setting effort=high
+agora agent start codex --cwd /home/me/src/app --option skip-permissions --prompt "fix the failing test"
 agora agent prompt agent-1 "fix the failing test" --wait --timeout 600
 agora agent wait agent-1 --until blocked,idle --timeout 60
 agora agent stop agent-1
@@ -38,7 +39,12 @@ agora agent resume agent-1 --again
 
 - `agora agent start KIND` starts an agent in `--cwd` (default: the current folder). `--worktree` gives it a new git worktree of
   that folder. `--setting ID=VALUE` sets a launch setting the kind declares (for example `model` or `effort`); the node refuses one
-  the kind does not declare. It prints a sentence with the new agent id; `agora agent list` shows the id as data.
+  the kind does not declare. `--option ID` starts it with a launch option the kind declares, for example `skip-permissions` (the agent
+  then acts without asking); naming it on the command line is the confirmation, and the machine's `skip_permissions` policy still
+  decides: `forbid` refuses it, `confined_only` allows it only for a confined agent. `--prompt TEXT` sends the agent its first
+  instruction once it is ready. It prints a sentence with the new agent id; `agora agent list` shows the id as data. When the agent
+  started but its first instruction could not be sent, it still exits with 0 (the agent is running: do not start it again), says why
+  on stderr and names the agent; send the instruction with `agora agent prompt`.
 - `agora agent prompt AGENT_ID TEXT` sends the text as the agent's next prompt. With `--wait` it waits until the agent leaves
   `working`. An agent in `blocked` is not sent the prompt: the command exits with 6. `--force` sends it anyway (for example to type
   the answer to a terminal agent's question).

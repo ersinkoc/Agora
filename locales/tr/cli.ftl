@@ -11,7 +11,7 @@ cli-usage =
       agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo]
       agora node run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
-      agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--accept-project-id-change] [--socket YOL]
+      agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--option KİMLİK]... [--prompt METİN] [--accept-project-id-change] [--socket YOL]
       agora project init [--cwd YOL] [--socket YOL]
       agora agent stop AJAN_KİMLİĞİ [--socket YOL]
       agora agent prompt AJAN_KİMLİĞİ METİN... [--wait [--timeout SANİYE]] [--force] [--socket YOL]
@@ -118,6 +118,7 @@ cli-agent-standby-reach-waiting = { $agent_id }: şu anda diğer ajanlardan gele
 cli-agent-standby-reach-wake = { $agent_id }: beklemede; ona gönderilen bir mesaj bir tur başlatır.
 cli-agent-standby-reach-unread = { $agent_id }: ne bekliyor ne de beklemede; ona gönderilen mesajlar onları okuyana kadar bekler.
 cli-agent-prompted = İstem { $agent_id } ajanına gönderildi
+cli-agent-prompt-not-sent = { $agent_id } ajanı çalışıyor, ancak ilk istemi gönderilemedi. Şununla gönderin: agora agent prompt { $agent_id } METİN
 cli-agent-prompt-blocked-hint = Önce ajana yanıt verin ya da metni yine de yazmak için --force ekleyin.
 cli-agent-wait-bad-state = --until virgülle ayrılmış durumlar alır: working, blocked, idle, done, exited.
 cli-agent-wait-blocked = { $agent_id } ajanı sizi bekliyor: bir yanıt bekliyor.

@@ -179,6 +179,7 @@ mesh-recipient_unknown = No agent or channel named { $to }.
 mesh-recipient_remote = { $to } is not an agent on this machine; questions reach only agents here. To reach another machine, send a message.
 mesh-rate_limited = You are sending messages too fast. Try again in a moment.
 mesh-body_too_large = The message is too large (limit: { $limit }). Send a reference instead.
+mesh-bad_argument = The argument { $name } is missing or has the wrong type.
 mesh-too_many_refs = Too many references (limit: { $limit }).
 mesh-too_many_asks = Too many questions are waiting for answers (limit: { $limit }).
 mesh-remote_helpers_off = Starting agents on other machines is turned off. The owner of your Agora can turn it on.

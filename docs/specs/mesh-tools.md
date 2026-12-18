@@ -442,7 +442,8 @@ does not evict it. A replacement process under the same agent id cannot see it. 
 Tool errors are results with `isError: true` whose text is JSON `{"error": {"code", "params"}}` using the codes in
 `error-codes.md` (new: `mesh.rate_limited`, `mesh.body_too_large`, `mesh.too_many_refs`, `mesh.too_many_asks`, `mesh.timeout`,
 `task.not_found`, `task.not_open`, `task.blocked`, `task.not_owner`, `lease.not_found`, `lease.invalid_path`). Bad arguments are
-JSON-RPC `-32602`; an optional argument a tool uses that has the wrong type is a bad argument, never taken as omitted. `ask` does not block the library: the connection returns `Waiting { ask_id, deadline }` and the caller polls
+JSON-RPC `-32602` (`agent_start`, `agent_wait` and `agent_output` answer `mesh.bad_argument` instead, see
+[agents that start agents](#agents-that-start-agents-adr-0057)); an optional argument a tool uses that has the wrong type is a bad argument, never taken as omitted. `ask` does not block the library: the connection returns `Waiting { ask_id, deadline }` and the caller polls
 the broker and calls `finish_ask`. If the originating transport ends first, its runtime calls the caller-bound
 `Mesh::cancel_ask` for the asks it owns; another agent cannot cancel them.
 
@@ -677,6 +678,10 @@ the node answers them itself (`agora-node::spawn`), not the broker. The caller i
   them together); a first prompt over 16 KiB (`prompt`). Six `agent_start` calls a minute per agent (`mesh.rate_limited`), and the
   node's own agent limit (`node.resource_limit`). A refusal before asking is an `AgentStartRefused` event (rate refusals at most one a
   minute per agent; agent-written fields cut to 256 bytes).
+- **Malformed arguments**: an `agent_start`, `agent_wait` or `agent_output` argument that is missing or has the wrong type is a tool
+  error `mesh.bad_argument` whose `name` is the argument (`kind`, `prompt`, `folder`, `node`, `worktree`, `options`, `settings`,
+  `agent_id`, `state`, `timeout_s`, `lines`; `arguments` when they are not an object), not the JSON-RPC `-32602` other tools answer:
+  a client shows a JSON-RPC error's fixed `message` only, so the agent would not learn which argument to fix. Nothing is asked.
 - **Prompt rules** (`protocol.invalid_message`, `field = prompt`): no control characters other than line breaks and tabs; no
   invisible characters (the list in `crates/agora-core/src/hidden-characters.txt`: Default_Ignorable_Code_Point and every format
   character, the line and paragraph separators and the private use areas; also refused in the requested `folder` and in the folder

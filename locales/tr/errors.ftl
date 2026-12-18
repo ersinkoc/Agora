@@ -185,6 +185,7 @@ mesh-recipient_unknown = { $to } adında bir ajan veya kanal yok.
 mesh-recipient_remote = { $to } bu makinedeki bir ajan değil; sorular yalnızca buradaki ajanlara ulaşır. Başka bir makineye ulaşmak için mesaj gönderin.
 mesh-rate_limited = Çok hızlı mesaj gönderiyorsunuz. Biraz sonra yeniden deneyin.
 mesh-body_too_large = Mesaj çok büyük (sınır: { $limit }). Bunun yerine bir referans gönderin.
+mesh-bad_argument = { $name } bağımsız değişkeni eksik ya da türü yanlış.
 mesh-too_many_refs = Çok fazla referans var (sınır: { $limit }).
 mesh-too_many_asks = Yanıt bekleyen çok fazla soru var (sınır: { $limit }).
 mesh-remote_helpers_off = Başka makinelerde ajan başlatma kapalı. Agora'nızın sahibi bunu açabilir.

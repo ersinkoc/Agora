@@ -11,7 +11,7 @@ cli-usage =
       agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo]
       agora node run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
-      agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--accept-project-id-change] [--socket PATH]
+      agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--option ID]... [--prompt TEXT] [--accept-project-id-change] [--socket PATH]
       agora project init [--cwd PATH] [--socket PATH]
       agora agent stop AGENT_ID [--socket PATH]
       agora agent prompt AGENT_ID TEXT... [--wait [--timeout SECS]] [--force] [--socket PATH]
@@ -118,6 +118,7 @@ cli-agent-standby-reach-waiting = { $agent_id }: waiting for messages from other
 cli-agent-standby-reach-wake = { $agent_id }: in standby; a message sent to it starts a turn.
 cli-agent-standby-reach-unread = { $agent_id }: neither waiting nor in standby; messages sent to it wait until it reads them.
 cli-agent-prompted = Sent the prompt to agent { $agent_id }
+cli-agent-prompt-not-sent = Agent { $agent_id } is running, but its first prompt was not sent. Send it with: agora agent prompt { $agent_id } TEXT
 cli-agent-prompt-blocked-hint = Answer the agent first, or add --force to type the text into it anyway.
 cli-agent-wait-bad-state = --until takes states separated by commas: working, blocked, idle, done, exited.
 cli-agent-wait-blocked = Agent { $agent_id } needs you: it is waiting for an answer.

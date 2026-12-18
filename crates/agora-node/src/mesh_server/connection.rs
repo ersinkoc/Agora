@@ -286,15 +286,19 @@ pub(super) fn spawn_call(
         return None;
     }
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
-    let bad = || {
-        Some(Some(Message::ErrorResponse {
-            id: id.clone(),
-            code: agora_mesh::mcp::invalid_params_error(),
-            data: None,
-        }))
+    // t-10559: a malformed argument is a tool error naming it (`mesh.bad_argument`, `name`), as the tool's other refusals are. A
+    // JSON-RPC error reached the calling agent as the bare word "error": clients show its `message`, never its `data`.
+    let bad = |name: &str| {
+        Some(Some(tool_reply(
+            &id,
+            agora_mesh::mcp::protocol_error_result(
+                &agora_protocol::Error::new(agora_protocol::ErrorCode::MeshBadArgument)
+                    .with("name", name),
+            ),
+        )))
     };
     if !args.is_object() {
-        return bad();
+        return bad("arguments");
     }
     let s = |k: &str| args.get(k).and_then(Value::as_str);
     let opt = |k: &str| -> Result<Option<String>, ()> {
@@ -313,15 +317,21 @@ pub(super) fn spawn_call(
     };
     match name {
         "agent_start" => {
-            let (Some(kind), Ok(prompt), Ok(folder), Ok(node)) =
-                (s("kind"), opt("prompt"), opt("folder"), opt("node"))
+            let Some(kind) = s("kind") else {
+                return bad("kind");
+            };
+            let (Ok(prompt), Ok(folder), Ok(node)) = (opt("prompt"), opt("folder"), opt("node"))
             else {
-                return bad();
+                let field = ["prompt", "folder", "node"]
+                    .into_iter()
+                    .find(|k| opt(k).is_err())
+                    .unwrap_or("arguments");
+                return bad(field);
             };
             let worktree = match args.get("worktree") {
                 None | Some(Value::Null) => false,
                 Some(Value::Bool(b)) => *b,
-                Some(_) => return bad(),
+                Some(_) => return bad("worktree"),
             };
             // ADR-0066: `settings` is an object of setting id to value (strings only); anything else is a malformed call. Whether
             // the kind declares them, and the values, are the node's to judge against its manifest.
@@ -331,13 +341,13 @@ pub(super) fn spawn_call(
                     let mut out = Vec::with_capacity(m.len());
                     for (id, v) in m {
                         let Some(v) = v.as_str() else {
-                            return bad();
+                            return bad("settings");
                         };
                         out.push((id.clone(), v.to_string()));
                     }
                     out
                 }
-                Some(_) => return bad(),
+                Some(_) => return bad("settings"),
             };
             // ADR-0059 decision 5: `options` is a list of option ids (strings only); anything else is a malformed call.
             let options = match args.get("options") {
@@ -346,13 +356,13 @@ pub(super) fn spawn_call(
                     let mut out = Vec::with_capacity(list.len());
                     for v in list {
                         let Some(v) = v.as_str() else {
-                            return bad();
+                            return bad("options");
                         };
                         out.push(v.to_string());
                     }
                     out
                 }
-                Some(_) => return bad(),
+                Some(_) => return bad("options"),
             };
             let a = StartArgs {
                 kind: kind.to_string(),
@@ -376,17 +386,20 @@ pub(super) fn spawn_call(
             }
         }
         "agent_wait" => {
-            let (Some(helper), Some(wanted)) = (s("agent_id"), s("state")) else {
-                return bad();
+            let Some(helper) = s("agent_id") else {
+                return bad("agent_id");
+            };
+            let Some(wanted) = s("state") else {
+                return bad("state");
             };
             if !["idle", "working", "blocked", "done", "exited"].contains(&wanted) {
-                return bad();
+                return bad("state");
             }
             let timeout = match args.get("timeout_s") {
                 None | Some(Value::Null) => WAIT_DEFAULT_MS,
                 Some(v) => match v.as_f64() {
                     Some(n) if n.is_finite() && n >= 0.0 => ((n * 1000.0) as u64).min(WAIT_MAX_MS),
-                    _ => return bad(),
+                    _ => return bad("timeout_s"),
                 },
             };
             let open = waits
@@ -426,13 +439,13 @@ pub(super) fn spawn_call(
         }
         "agent_output" => {
             let Some(helper) = s("agent_id") else {
-                return bad();
+                return bad("agent_id");
             };
             let lines = match args.get("lines") {
                 None | Some(Value::Null) => 40,
                 Some(v) => match v.as_u64() {
                     Some(n) => usize::try_from(n).unwrap_or(usize::MAX).clamp(1, 200),
-                    None => return bad(),
+                    None => return bad("lines"),
                 },
             };
             // ADR-0119: a helper on another machine is asked through the hub; the call waits for the answer like `agent_wait`, so
