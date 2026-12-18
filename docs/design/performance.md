@@ -721,6 +721,47 @@ are tracked on #1150.
 Not measured yet: process start (exec) in the cold-start figure. Real-browser frame times with many panes (M1.3) are in "Many panes
 in a real browser" below.
 
+### Measured on macOS for 0.3.86 (2026-12-18, `02a01fe08`, t-10810)
+
+One real machine: Apple M4 (10 cores, 24 GB, macOS 27.2.1), the `release-lto` build of the tip (the profile the published binary uses),
+Google Chrome 1440 × 900 headless for the window steps. Not a quiet machine: load average about 2.9 from the person's own apps (a
+browser, the window server) during the run, so read the figures as an upper bound. Every budget holds.
+
+| Metric | Result | Budget |
+| --- | --- | --- |
+| Binary with the web build | 35,110,736 bytes (35.1 MB) | ≤ 40 MB on macOS |
+| Node cold start (`agora-bench footprint`, 50 terminals, 3 runs; warm 10 terminals) | 71 to 92 ms (warm 71 ms) | ≤ 200 ms |
+| Node base memory | 20.1 to 20.3 MB (warm 20.3) | ≤ 50 MB |
+| Memory per idle / busy terminal | 0.17 / 4.17 to 4.19 MB | ≤ 10 MB |
+| Idle CPU | 0.25 to 0.28 % (warm 0.12 %) | ≤ 1 % |
+| Keystroke → echo, node on the same machine (`footprint`) | 0.07 to 0.08 ms | ≤ 16 ms |
+| Hub start to its first HTTPS answer (`scripts/perf-hub-start.py`, an empty hub, 7 rounds) | new hub dir: median 97 ms (68 to 102); existing dir: median 77 ms (48 to 88) | ≤ 500 ms |
+| Frames with 1, 4 and 6 panes flooding (`perf-panes.mjs`, 4 and 8 MB per pane, 5 runs) | p95 16.7 to 16.8 ms; at most 1 frame of about 60 over 33 ms, none over 50 ms; no long task; 6 to 41 MB/s together | steady 60 fps, no task > 50 ms |
+| Key → echo drawn, 4 panes on screen, the other three quiet (`PERF_ECHO_PANES=4`, 2 runs) | p50 34 ms, p95 36 ms, max 37 ms | p95 ≤ 16 ms + headless frame pacing |
+| Same, while the other three flood | p50 29 to 31 ms, p95 36 to 37 ms, max 44 ms | same |
+| Key → echo drawn, 6 panes, the other five quiet (3 runs) | p50 34 ms, p95 36 ms, max 36 ms | same |
+| Same, while the other five flood (5 of 5 still flooding at the end, 2 runs at 8 MB per pane) | p50 30 ms, p95 40 to 44 ms, max 46 to 48 ms | same |
+| Window first load, cold (`scripts/perf-first-load.mjs`, 7 rounds, CPU ×1 / ×4) | first drawn element 110 / 350 ms; FCP 120 / 368 ms; LCP 148 / 468 ms | ≤ 1.5 s |
+| Window first load, cached, CPU ×1 / ×4 | 74 / 193 ms; FCP 80 / 204 ms; LCP 108 / 256 ms | ≤ 500 ms |
+| Page JS heap, six panes after 488 MB drawn | 49 to 68 MB | — |
+
+What the table says and does not say:
+
+- Against 2026-11-25 (`0b7295d1`): the node's base memory is 20 MB where it was 11 MB, and the cold start 71 to 92 ms where it was
+  51 ms. Both stay far inside the budgets (50 MB, 200 ms) and nothing was changed for them. The growth was not attributed to a change:
+  the two runs are three weeks of features apart. If the memory figure keeps growing at this pace, the next review should find what
+  holds it.
+- The echo of 34 ms with the other panes quiet is two headless frames (16.7 ms each) of software frame pacing, as in the Linux table
+  above (p95 36 against 35.5 ms there); the text itself is on screen in well under a frame (0.07 ms node to node). The Linux miss of the
+  echo while five panes flood in one window (p95 358 to 411 ms) is gone here: p95 40 to 44 ms with window credits (ADR-0139).
+- **Twelve panes were not measured.** The window's layouts show at most six panes at once (3 × 2); more terminals are tabs, which are not
+  drawn, so an echo against twelve flooding terminals needs a different harness than a page with twelve visible panes. Four and six are
+  measured. If the budget is to cover twelve, that needs its own step.
+- The hub start is of an empty hub. A hub with a large event log pays the replay (see "The log is over the 500 ms budget" above), which
+  is not measured here.
+- The frame figures are software frames in headless Chrome (`PERF_HEADED=1`, the GPU path, draws a window on the screen and was not
+  run: nobody was at the machine).
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)

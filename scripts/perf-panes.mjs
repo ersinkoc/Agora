@@ -2,7 +2,8 @@
 // panes on screen, every one of them flooding output at once, while the page counts the time between animation frames and the
 // long main-thread tasks. Then input against output: a key typed into one pane while the other five flood, timed until it shows.
 //
-//   PW_DIR=<dir with node_modules/playwright-core> [PERF_SCALE=1.25] node scripts/perf-panes.mjs [megabytes per pane, default 4]
+//   PW_DIR=<dir with node_modules/playwright-core> [PERF_SCALE=1.25] [PERF_ECHO_PANES=4|6] node scripts/perf-panes.mjs [megabytes per pane, default 4]
+// PERF_ECHO_PANES is how many panes the echo steps (one key against the others' output) have on screen: 6 (the default, a 3 × 2 layout) or 4.
 // PERF_SCALE is the page's device scale factor (Windows display scaling: 1.25 and 1.5); the default is 1. PERF_HEADED=1 draws in a
 // Chromium window with the GPU (browser-harness.mjs) instead of headless software frames.
 // PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
@@ -136,9 +137,12 @@ try {
 
   // Input against output: a key typed into one pane, timed from the key until its echo is on screen, first with the other five
   // panes quiet, then while they flood (enough output that they are still flooding when the last key is typed).
-  const ids = await panes(6);
+  const echoPanes = Number(process.env.PERF_ECHO_PANES ?? 6);
+  if (echoPanes === 4) await layout('Four (2 × 2)');
+  const ids = await panes(echoPanes);
   await clear(ids);
   const [mine, ...others] = ids;
+  const quiet = others.length === 5 ? 'five' : 'three';
   const echoes = (n) => page.evaluate(async ([id, count]) => {
     const input = document.querySelector(`#${id} .xterm-helper-textarea`);
     const rows = document.querySelector(`#${id} .xterm-rows`);
@@ -191,7 +195,7 @@ try {
     all[what] = rows;
     writeFileSync(file, JSON.stringify(all));
   };
-  report('the other five quiet', await echoes(60));
+  report(`the other ${quiet} quiet`, await echoes(60));
   await split('quiet');
   const big = (tag) => flood(tag, megabytes * 10_000_000);
   await page.evaluate((xs) => {
@@ -210,7 +214,7 @@ try {
   await page.waitForTimeout(300);
   const busy = await echoes(60);
   const still = await page.evaluate((xs) => xs.filter((x) => !(document.querySelector(`#${x} .xterm-rows`)?.innerText ?? '').split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
-  report(`while five flood (${still} of 5 still flooding at the end)`, busy);
+  report(`while ${quiet} flood (${still} of ${others.length} still flooding at the end)`, busy);
   await split('flooding');
   if (process.env.PERF_TRACE) console.log(JSON.stringify(await page.evaluate(() => ({ samples: window.__at.map(([t, v]) => [Math.round(t - window.__t0), Math.round(v)]), done: window.__doneAt }))));
   await done(others, 'BG');
