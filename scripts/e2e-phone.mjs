@@ -133,7 +133,7 @@ try {
     check(true, `${tag}: Back returns to the list`);
   }
 
-  // The window's other pages keep their frame on a phone, with a Back a finger can press. On a phone Settings is reached from More
+  // The window's other pages keep their own page on a phone, under the phone's bar, with a Back a finger can press. On a phone Settings is reached from More
   // (t-3703: without the shell it is still a page), so its Back leads to More.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/#/device`);
