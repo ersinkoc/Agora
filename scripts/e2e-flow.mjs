@@ -113,7 +113,7 @@ try {
   };
   // A machine's own board is shown in All projects, as its own card naming its writer (the side lists the hub's copy): its dialog has
   // the board's Tasks and its Flow tab.
-  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /One machine|machines/ });
+  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /machine/ });
   const openBoard = async () => {
     await page.goto(`${origin}/#/`);
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');

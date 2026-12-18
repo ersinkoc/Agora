@@ -289,7 +289,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const views = bound ? viewsOf(p) : []; // views only with a binding, so `bound` is set wherever a view button is drawn
     const canRestart = !!(bound && closeAgent && restart && restartPlan(a));
     const canStop = !!bound && !!closeAgent && !a.closed;
-    const shown = shownState(a);
+    // t-10753: an agent whose machine is away says so in its head, while this window is connected.
+    const shown = shownState(a, state.link === 'live' ? state.machines.find((m) => m.id === a.machineId) : undefined);
     // A conversation's composer says the agent's state once, in its session bar; so does a terminal agent's Chat view (ADR-0168).
     const conversationShowsState = !a.closed && (a.terminal === false ? p.panel === 'agent' || p.panel === 'conversation' : p.panel === 'conversation' && !!actions.transcript?.(a));
     const failed = endedWithError(a);

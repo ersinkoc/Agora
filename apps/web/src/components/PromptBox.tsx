@@ -22,7 +22,7 @@ import { AsksLessChip } from './AllowAlways';
 import { ConversationHistory } from './ConversationHistory';
 import { AgentQuotaButton } from './Quota';
 import { SessionBar } from './SessionBar';
-import { StateMark } from './StateBadge';
+import { shownState, StateMark } from './StateBadge';
 import { actsFreely, type OptionKind } from './sessionChoice';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
@@ -473,6 +473,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // The composer grows with what is typed, up to a limit, then scrolls.
   const [expanded, setExpanded] = useState(false);
   const rowCount = Math.min(8, Math.max(2, text.split('\n').length));
+  // t-10753: with its machine away the session row says so, not the last state it reported ("Idle").
+  const away = shownState(agent, machineAway ? { online: false } : undefined);
   const working = agent.state === 'working' && !agent.closed;
   // #908: the groups of calls whose turn is over: a later prompt went, or the agent is in no turn (idle or finished, not `unknown`)
   // and has been for STOP_GRACE_MS (its state and its entries come on separate streams, and a call's last update can be held 150 ms).
@@ -535,7 +537,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
       <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
         <div className="min-w-0 flex-auto">
-        <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={stale ? undefined : agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : agent.state} tokens={agent.tokens} />
+        <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={stale || machineAway ? undefined : agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : away.state} stateWord={away.short} tokens={agent.tokens} />
         </div>
         <div className="ms-auto flex items-center gap-1.5">
           <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />
@@ -546,11 +548,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
           <div className="mx-auto flex max-w-240 flex-col gap-3 [&>*]:shrink-0">
-            {lines.length === 0 && <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>}
+            {lines.length === 0 && !(machineAway && !agent.closed) && <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
             {view.hidden > 0 && <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={earlier}>{t('chat-earlier-items', { count: view.hidden })}</button>}
             {view.hidden === 0 && held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && (
-              <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={loadOlder} disabled={past === 'loading'} aria-busy={past === 'loading'} data-older>
+              <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={loadOlder} disabled={past === 'loading' || machineAway} aria-busy={past === 'loading'} data-older>
                 {t(past === 'loading' ? 'chat-older-loading' : past === 'failed' ? 'chat-older-failed' : 'chat-older')}
               </button>
             )}

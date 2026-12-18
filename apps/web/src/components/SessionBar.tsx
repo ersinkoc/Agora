@@ -58,7 +58,7 @@ export function ContextBar({ session, compact }: { session?: SessionModel; compa
   );
 }
 
-export function SessionBar({ agentKey, session, choose, setConfig, disabled, startedMs, state, tokens, approvals, launchedFree, part = 'all' }: { part?: 'all' | 'controls' | 'status'; agentKey: string; session: SessionModel; startedMs?: number; state?: UiState; tokens?: number; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>; disabled?: boolean; approvals?: ReadonlySet<string>; launchedFree?: boolean }) {
+export function SessionBar({ agentKey, session, choose, setConfig, disabled, startedMs, state, stateWord, tokens, approvals, launchedFree, part = 'all' }: { part?: 'all' | 'controls' | 'status'; agentKey: string; session: SessionModel; startedMs?: number; state?: UiState; /** The state's own words where they differ from its name (t-10753: "Machine away"). */ stateWord?: string; tokens?: number; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; setConfig?: (agentKey: string, configId: string, value: string) => Promise<ActionResult>; disabled?: boolean; approvals?: ReadonlySet<string>; launchedFree?: boolean }) {
   const [waits, setWaits] = useState<Wait[]>([]);
   // Choices this machine's own settings refuse (`agent.option_forbidden`): kept marked unavailable, with the reason, for this agent.
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
@@ -246,7 +246,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     {waits.some((w) => w.state === 'asking') && <span role="status" className="text-xs text-needs-you">{t('session-waiting-approval-note')}</span>}
     {failed && <span role="status" className="text-xs text-danger">{t(failed)}</span>}
   </>;
-  const word = state ? t(`state-${state}`) : '';
+  const word = stateWord ?? (state ? t(`state-${state}`) : '');
   const contextMeter = pct !== undefined && (
     <span className="flex items-center gap-2 text-xs text-muted" title={t('session-context-detail', { used: shortCount(session.contextTokens), size: shortCount(session.contextWindow) })}>
       <span>{said}</span>

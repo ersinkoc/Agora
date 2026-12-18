@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatLine, ChatSource } from '../net/chat';
 import { keepPosition } from '../net/follow';
@@ -203,6 +203,16 @@ describe('the composer', () => {
     expect(box.value).toBe('hello');
     await act(async () => { (host.querySelector('button[type=submit]') as HTMLElement).click(); });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+  it('says the machine is away in its session row and leaves out the invitation above the waiting line (t-10753)', () => {
+    const send = vi.fn(async () => true);
+    const intro = () => [...host.querySelectorAll('p.muted')].some((p) => p.textContent === t('prompt-intro'));
+    act(() => root.render(<PromptBox agent={agent({ machine: 'Build server', state: 'idle' })} send={send} machineAway />));
+    expect(host.querySelector('[data-state-pill]')?.textContent).toBe(t('agent-machine-away'));
+    expect(intro()).toBe(false);
+    act(() => root.render(<PromptBox agent={agent({ machine: 'Build server', state: 'idle' })} send={send} />));
+    expect(host.querySelector('[data-state-pill]')?.textContent).toBe(t('state-idle'));
+    expect(intro()).toBe(true);
   });
 });
 

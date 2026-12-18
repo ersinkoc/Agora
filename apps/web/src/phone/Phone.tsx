@@ -607,6 +607,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const mine = agent ? approvals.filter((x) => x.agentId === agent.id) : [];
   const { dock } = dockOf(mine.map((approval): NeedsItem => ({ kind: 'approval', approval, agent })));
   const stale = link !== 'live';
+  // t-10753: the agent's machine, while this window is connected: its head and Conversation say when that machine is away.
+  const awayMachine = !stale && agent ? machines.find((m) => m.id === agent.machineId) : undefined;
   const docked = dock?.kind === 'answer' ? dock.approval.id : undefined;
   const whereOf = (x: ApprovalModel) => agent?.machine || x.machineName || machineName(machines, x.node);
   // While the bar at the bottom holds a request, the cards above fold to one line each, so the terminal or the conversation keeps its
@@ -638,7 +640,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
           {/* t-5434: a live chat agent's state is its session row's, above the log (main-window.md); a terminal agent and a closed chat
               agent keep it here. */}
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{((agent.terminal !== false && !(asChat && chatSource)) || agent.closed) && <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{((agent.terminal !== false && !(asChat && chatSource)) || agent.closed) && <StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}
@@ -671,8 +673,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
-          {agent.terminal === false ? <PromptBox stale={stale} machineAway={!stale && machines.find((m) => m.id === agent.machineId)?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
-              : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} /> : asChat ? <PromptBox stale={stale} machineAway={!stale && machines.find((m) => m.id === agent.machineId)?.online === false} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
+          {agent.terminal === false ? <PromptBox stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
+              : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} away={awayMachine?.online === false ? agent.machine : undefined} /> : asChat ? <PromptBox stale={stale} machineAway={awayMachine?.online === false} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
               <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
                 <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} />
               </Suspense></PartBoundary>

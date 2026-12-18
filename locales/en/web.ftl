@@ -1651,6 +1651,9 @@ interrupted-note = It was running when its machine stopped. Resume continues its
 interrupted-note-new = It was running when its machine stopped. Its conversation cannot be continued; Start again opens a new one in the same folder.
 interrupted-note-chat = It was running when its machine stopped. Resume starts it again in the same folder and asks the agent to load its conversation; an agent that cannot starts a new one.
 interrupted-state = Stopped with its machine
+# t-10753: the agent view of a running agent whose machine is not connected: its state pill and head, instead of its last known state.
+agent-machine-away = Machine away
+agent-machine-away-seen = Machine away, last seen { $when }
 interrupted-note-running = Its process from before the machine's restart is still running. Stop it first; then it can be resumed. Or leave it running.
 action-stop-old = Stop it
 action-resume = Resume
@@ -6066,6 +6069,8 @@ self-update-only-known = Only update agents with a confirmed newer version
 terminal-past = Terminal history
 terminal-past-limit = This tool has no conversation feed. Only recent lines kept by the machine are shown. Earlier output may be missing. Select Terminal to return to live output.
 terminal-past-empty = No lines were kept. Full-screen tools may leave no history.
+# t-10753: a terminal agent's Conversation while its machine is away: its kept lines are read once the machine is back.
+terminal-past-away = Shown when { $name } is back.
 terminal-past-failed = Could not load history. Check the connection and refresh.
 terminal-past-refresh = Refresh terminal history
 terminal-past-newer = Newer

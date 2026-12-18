@@ -1586,6 +1586,9 @@ interrupted-note-new = Makinesi durduğunda çalışıyordu. Konuşması sürdü
 interrupted-note-chat = Makinesi durduğunda çalışıyordu. Devam Et, onu aynı klasörde yeniden başlatır ve ajandan konuşmasını yüklemesini ister; yükleyemeyen bir ajan yeni bir konuşma başlatır.
 # needs a native read
 interrupted-state = Makinesiyle birlikte durdu
+# t-10753: the agent view of a running agent whose machine is not connected: its state pill and head, instead of its last known state.
+agent-machine-away = Makine uzakta
+agent-machine-away-seen = Makine uzakta, son görülme: { $when }
 interrupted-note-running = Makinenin yeniden başlamasından önceki işlemi hâlâ çalışıyor. Önce durdurun; sonra devam ettirilebilir. Ya da çalışmaya bırakın.
 action-stop-old = Durdur
 action-resume = Devam Et
@@ -5719,6 +5722,8 @@ self-update-only-known = Yalnızca daha yeni bir sürümü olduğu doğrulanan a
 terminal-past = Terminal geçmişi
 terminal-past-limit = Bu araç konuşma kaydı sunmuyor. Yalnızca makinenin tuttuğu son satırlar gösteriliyor. Önceki çıktılar eksik olabilir. Canlı çıktıya dönmek için Terminal’i seçin.
 terminal-past-empty = Kayıtlı satır yok. Tam ekran araçları geçmiş bırakmayabilir.
+# t-10753: a terminal agent's Conversation while its machine is away: its kept lines are read once the machine is back.
+terminal-past-away = { $name } geri geldiğinde gösterilir.
 terminal-past-failed = Geçmiş yüklenemedi. Bağlantıyı kontrol edip yenileyin.
 terminal-past-refresh = Terminal geçmişini yenile
 terminal-past-newer = Daha yeni
