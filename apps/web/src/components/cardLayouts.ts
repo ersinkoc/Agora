@@ -6,7 +6,8 @@ import { replaceHidden } from '../net/hidden';
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
   'title', 'mode', 'provider', 'window', 'cost', 'age', 'tool', 'path', 'step', 'reach', 'waiting', 'permissions',
   'confined', 'allowed', 'held', 'commits', 'os', 'online', 'build', 'running', 'interface', 'source', 'auto', 'items', 'missing', 'task', 'task-id', 'claims', 'reviews', 'leases',
-  'exit', 'ended', 'memory', 'terminals', 'last-seen', 'files-age', 'commits-age'] as const;
+  'exit', 'ended', 'memory', 'terminals', 'last-seen', 'files-age', 'commits-age',
+  'remaining', 'activity-age', 'host', 'wake-reason', 'models', 'modes', 'commands', 'settings'] as const;
 export type Field = typeof fields[number];
 export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket'] as const;
 export const logos = ['none', 'small', 'large', 'end'] as const;
@@ -57,6 +58,10 @@ export const presets: Record<string, Layout> = {
   outcome: { ...card('ticket', 'small', ['name', 'number'], ['state'], ['age', 'exit'], ['ended'], ['branch', 'files']), rail: 'kind' },
   resources: { ...card('panel', 'none', ['machine', 'online'], ['name', 'number'], ['running', 'terminals'], ['memory'], ['last-seen']), fill: 'tinted' },
   backlog: { ...card('ledger', 'none', ['name', 'branch'], ['held', 'files-age'], ['commits', 'commits-age']), rail: 'number' },
+  stopwatch: { ...card('stripe', 'none', ['name', 'tool', 'activity-age']), fill: 'status', spacing: 'tight' },
+  headroom: { ...card('panel', 'small', ['name', 'model'], ['remaining'], ['window', 'context'], ['cost']), featured: 'remaining' },
+  choices: { ...card('ledger', 'none', ['name', 'host'], ['mode', 'model'], ['models', 'modes'], ['commands', 'settings']), rail: 'kind' },
+  pending: { ...card('ticket', 'end', ['number', 'name'], ['mail', 'waiting'], ['wake-reason'], ['reach']), fill: 'tinted' },
   full: card('ticket', 'small', ['number', 'name', 'role'], ['model', 'effort', 'context'], ['project', 'branch', 'files']),
 };
 

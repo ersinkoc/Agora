@@ -54,6 +54,7 @@ export interface Facts {
 }
 const glyphs: Partial<Record<Field, IconName>> = {
   machine: 'machine', branch: 'branch', files: 'files', project: 'folder', folder: 'folder', title: 'history',
+  'activity-age': 'clock', remaining: 'gauge', host: 'terminal',
   running: 'agents', terminals: 'terminal', held: 'files', commits: 'branch',
   claims: 'board', reviews: 'check', leases: 'lock', mail: 'chat', time: 'clock', tokens: 'gauge', confined: 'lock', parent: 'agents', step: 'step', path: 'code',
 };
@@ -63,6 +64,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
   const s = a.session;
   const activity = a.state === 'working' && !stale ? a.activity : undefined;
   const since = (ms?: number) => ms && !stale ? agoShort(ms, now) : undefined;
+  const options = (n?: number) => n ? t(`cards-count-${field}`, { count: n }) : undefined;
   const count = (n: number | undefined) => n === undefined ? undefined : `${t(`cards-${field}`)} · ${n}`;
   switch (field) {
     case 'task': return f.work?.task;
@@ -115,6 +117,22 @@ export function cardValue(field: Field, f: Facts): string | undefined {
       const mode = s?.config?.find(c => c.category === 'mode');
       return mode?.choices.find(c => c.id === mode.current)?.name || mode?.current || s?.modes.find(c => c.id === s.currentMode)?.name || s?.currentMode;
     }
+    case 'remaining': return s && s.contextWindow > 0
+      ? t('cards-room-left', { count: Math.max(0, s.contextWindow - s.contextTokens) }) : undefined;
+    case 'activity-age': return !a.closed ? since(activity?.sinceMs) : undefined;
+    case 'host': return a.hostKind ? kindWords(a.hostKind) : undefined;
+    case 'wake-reason': {
+      const reason = a.unreadWakeReason;
+      return !a.closed && !stale && (a.unreadMessages ?? 0) > 0 && reason && reason >= 1 && reason <= 5
+        ? t('agent-unread-why', { reason }) : undefined;
+    }
+    case 'models': case 'modes': {
+      const category = field === 'models' ? 'model' : 'mode';
+      const choices = s?.config?.find(c => c.category === category && c.type === 'select' && c.choices.length);
+      return options(choices?.choices.length || s?.[field].length);
+    }
+    case 'commands': return options(s?.commands?.length);
+    case 'settings': return options(s?.config?.filter(c => c.type === 'boolean' || c.choices.length).length);
     case 'window': return s?.contextWindow ? `${s.contextTokens} / ${s.contextWindow}` : undefined;
     case 'cost': return s?.currency && s.costMicros !== undefined ? `${s.costMicros / 1e6} ${s.currency}` : undefined;
     case 'tool': return activity?.tool || (activity?.kind && t(`activity-${activity.kind}-none`));

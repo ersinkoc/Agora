@@ -35,6 +35,10 @@ try {
   await access.locator('[data-design-pin=git]').click();
   assert.equal(await access.locator('.card-gallery [data-design-pin]').first().getAttribute('data-design-pin'), 'git');
   assert.equal(await access.locator('.card-choice-main[aria-pressed=true]').innerText(), 'Classic');
+  await search.fill('remaining context');
+  assert.match(await access.locator('[data-preset=headroom] [data-fact=remaining]').innerText(), /58,?000 tokens left/);
+  await search.fill('why messages');
+  assert.match(await access.locator('[data-preset=pending] [data-fact=wake-reason]').innerText(), /busy/);
   await search.fill('exit code');
   assert.equal(await access.locator('[data-preset=outcome] [data-fact=exit]').count(), 1);
   await search.fill('memory terminals');
@@ -358,6 +362,15 @@ try {
     assert.ok(await phone.locator('.card-targets').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
       el.querySelector('[data-target-confirm]').getBoundingClientRect().bottom <= innerHeight));
     await phone.keyboard.press('Escape');
+    await phone.setViewportSize({ width: 320, height: 860 });
+    await phone.locator('[data-preset=headroom]').click();
+    await phone.locator('[data-preview-source]').selectOption('');
+    const remaining = phone.locator('.card-preview-area [data-fact=remaining] bdi');
+    assert.equal(await remaining.count(), 2);
+    assert.ok(await remaining.evaluateAll(labels => labels.every(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1)));
+    if (shots) await phone.screenshot({ path: join(shots, `cards-remaining-${scheme}.png`) });
+    await phone.setViewportSize({ width: 390, height: 820 });
+    await phone.locator('[data-preset=dossier]').click();
     if (engine === 'chromium') {
       await phone.emulateMedia({ forcedColors: 'active' });
       assert.equal(await selected.evaluate(el => getComputedStyle(el).outlineStyle), 'double');

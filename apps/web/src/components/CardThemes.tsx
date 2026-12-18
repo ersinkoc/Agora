@@ -19,6 +19,7 @@ import { Button, FilterField, StatusMark } from './kit';
 import { foldName } from './startPins';
 
 function example(): Facts {
+  const choice = (id: string) => ({ id, name: id, description: '', skipsPermissions: false });
   return {
     work: { claims: 1, reviews: 2, leases: 3, taskId: 'T-41', task: t('cards-example-title') },
     now: 1000000, number: { text: '#42', full: 'studio/agent-42' }, role: { role: 'developer' },
@@ -27,10 +28,15 @@ function example(): Facts {
     agent: {
       id: 'studio/agent-42', name: 'Nova', kind: 'codex', machine: 'Studio', workspace: '~/Atlas', project: 'Atlas',
       state: 'working', since: 880000, startedMs: 400000, preview: '', accent: 'var(--agent-violet)', model: 'GPT-5', effort: 'high',
-      provider: 'OpenAI', branch: 'feat/search', filesChanged: 4, tokens: 12400, unreadMessages: 2, unreadSinceMs: 910000, shared: true,
+      provider: 'OpenAI', branch: 'feat/search', filesChanged: 4, tokens: 12400, unreadMessages: 2, unreadWakeReason: 4, unreadSinceMs: 910000, shared: true,
       heldTooLong: { files: 2, commits: 1, filesSinceMs: 360000, commitsSinceMs: 500000 },
       activity: { tool: 'Edit', path: 'search.ts', step: t('cards-example-step'), cut: false, sinceMs: 880000 },
-      session: { modes: [], models: [], currentMode: 'Auto', currentModel: '', contextTokens: 42000, contextWindow: 100000 },
+      session: {
+        modes: [choice('Auto'), choice('Plan')], models: [choice('GPT-5'), choice('GPT-5 mini')],
+        commands: [{ name: 'review', description: '', inputHint: '' }],
+        config: [{ ...choice('mode'), category: 'mode', type: 'select', current: 'Auto', choices: [choice('Auto'), choice('Plan')] }],
+        currentMode: 'Auto', currentModel: '', contextTokens: 42000, contextWindow: 100000,
+      },
       confinement: 'worktree', terminal: true, skipsPermissions: true,
     },
   };

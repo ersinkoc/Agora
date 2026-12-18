@@ -228,6 +228,8 @@
   flex-shrink: 0.4;
   max-width: 75%;
 }
+.card-copy .card-line > [data-fact=remaining]:only-child { max-width: 100%; }
+.card-line > [data-fact=remaining]:only-child > bdi { white-space: normal; overflow-wrap: anywhere; }
 .card-copy .card-line > [data-featured][data-fact=state] { color: var(--signal); }
 .card-copy .card-line > [data-featured][data-fact=context] { padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-xs); }
 

@@ -90,6 +90,41 @@ describe('agent card designs', () => {
     expect(cardValue('commits-age', { ...held, stale: true })).toBeUndefined();
   });
 
+  it('shows remaining context and session choices without double counting replacement pickers', () => {
+    const opt = { id: 'm', name: 'Model', description: '', skipsPermissions: false };
+    const session = {
+      currentMode: '', currentModel: '', contextTokens: 99, contextWindow: 100, modes: [opt], models: [opt],
+      config: [{ ...opt, type: 'select' as const, category: 'model' as const, current: 'm', choices: [opt, { ...opt, id: 'n' }] }],
+      commands: [{ name: 'review', description: '', inputHint: '' }],
+    };
+    const facts = { agent: { ...agent, session, hostKind: 'shell' }, now: 1 };
+    expect(cardValue('remaining', facts)).toBe('1 token left');
+    session.contextTokens = 103;
+    expect(cardValue('remaining', facts)).toBe('0 tokens left');
+    session.contextWindow = 0;
+    expect(cardValue('remaining', facts)).toBeUndefined();
+    expect(cardValue('host', facts)).toBe('Shell');
+    expect(cardValue('models', facts)).toBe('2 models');
+    for (const field of ['modes', 'commands', 'settings'] as const) {
+      expect(cardValue(field, facts)).toMatch(/^1 /);
+      expect(cardValue(field, { agent, now: 1 })).toBeUndefined();
+    }
+  });
+
+  it('omits stale activity and explains only known wake reasons for pending messages', () => {
+    const activity = { path: '', tool: 'Edit', step: '', sinceMs: 1000, cut: false };
+    const facts = { agent: { ...agent, state: 'working' as const, activity, unreadMessages: 1, unreadWakeReason: 2 }, now: 61000 };
+    expect(cardValue('activity-age', facts)).toBe('1 min');
+    expect(cardValue('wake-reason', facts)).toBe(t('agent-unread-why', { reason: 2 }));
+    for (const field of ['activity-age', 'wake-reason'] as const) {
+      expect(cardValue(field, { ...facts, stale: true })).toBeUndefined();
+      expect(cardValue(field, { ...facts, agent: { ...facts.agent, closed: true } })).toBeUndefined();
+    }
+    expect(cardValue('activity-age', { ...facts, agent: { ...facts.agent, state: 'idle' } })).toBeUndefined();
+    expect(cardValue('wake-reason', { ...facts, agent: { ...facts.agent, unreadMessages: 0 } })).toBeUndefined();
+    expect(cardValue('wake-reason', { ...facts, agent: { ...facts.agent, unreadWakeReason: 99 } })).toBeUndefined();
+  });
+
   it('moves and swaps fields without duplicating them or dropping the name', () => {
     const card: Layout = { frame: 'plain', fill: 'base', logo: 'small', rail: 'off', lines: [['name', 'model'], ['role']] };
     expect(placeField(card, 0, 0, '')).toBe(card);

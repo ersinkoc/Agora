@@ -6216,6 +6216,38 @@ cards-preset-cockpit = Live activity
 cards-preset-delivery = Project and tasks
 cards-preset-outcome = Run summary
 cards-preset-resources = Machine resources
+cards-preset-stopwatch = Tool timer
+cards-preset-headroom = Context budget
+cards-preset-choices = Session controls
+cards-preset-pending = Waiting messages
+cards-remaining = Remaining context tokens
+cards-room-left = { $count ->
+    [one] { $count } token left
+   *[other] { $count } tokens left
+    }
+cards-activity-age = Current activity duration
+cards-host = Host program
+cards-wake-reason = Why messages are waiting
+cards-models = Models
+cards-modes = Modes
+cards-commands = Commands
+cards-count-models = { $count ->
+    [one] { $count } model
+   *[other] { $count } models
+    }
+cards-count-modes = { $count ->
+    [one] { $count } mode
+   *[other] { $count } modes
+    }
+cards-count-commands = { $count ->
+    [one] { $count } command
+   *[other] { $count } commands
+    }
+cards-count-settings = { $count ->
+    [one] { $count } setting
+   *[other] { $count } settings
+    }
+cards-settings = Settings
 cards-preset-backlog = Overdue changes
 cards-exit = Exit code
 cards-ended = Time since exit
