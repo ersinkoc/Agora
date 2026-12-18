@@ -234,7 +234,7 @@ mod tests {
             branch,
             paths,
             7,
-            1_000,
+            1_700_000_000_123,
             agent("agent-1"),
         )
     }
@@ -264,6 +264,7 @@ mod tests {
         };
         assert_eq!(made.commits, vec![sha1('a'), "b".repeat(64)]);
         assert_eq!(made.paths, vec!["src/a.rs".to_string()]);
+        assert_eq!(made.written_at_ms, 1_700_000_000_123);
         assert!(made.is_current(7, &agent("agent-1")));
         assert!(
             !made.is_current(8, &agent("agent-1")),
@@ -453,5 +454,6 @@ mod tests {
         assert_eq!(c.paths, paths);
         assert_eq!(c.summary, summary);
         assert_eq!(c.branch, branch);
+        assert_eq!(c.written_at_ms, 0);
     }
 }

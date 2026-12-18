@@ -319,6 +319,11 @@ mod tests {
                 .with("path", "a")
                 .with("limit", 5),
         );
+        // The parser ignores the diagnostic, so a round trip alone cannot check this wire field.
+        let Ok(wire) = serde_json::from_str::<Value>(&to_line(&m)) else {
+            panic!("invalid JSON");
+        };
+        assert!(wire["error"]["message"].is_string());
         let Message::ErrorResponse { code, data, .. } = m else {
             panic!("expected an error response");
         };

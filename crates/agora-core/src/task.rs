@@ -178,6 +178,19 @@ mod tests {
     }
 
     #[test]
+    fn accepting_a_report_keeps_the_task_and_the_reporting_agent() {
+        let reporter = AgentId::new("agent-17");
+        let mut task = Task::new(TaskId::new("task-42"), "Review the release notes");
+        task.claim(&reporter).unwrap();
+        task.submit_for_review(&reporter).unwrap();
+        task.decide_review(true).unwrap();
+
+        assert_eq!(task.id, TaskId::new("task-42"));
+        assert_eq!(task.title, "Review the release notes");
+        assert_eq!(task.state(), &TaskState::Done(reporter));
+    }
+
+    #[test]
     fn returning_a_report_reopens_it_for_another_agent_and_ends_the_review() {
         let (a, b) = (AgentId::new("a"), AgentId::new("b"));
         let mut task = Task::new(TaskId::new("t"), "do it");
