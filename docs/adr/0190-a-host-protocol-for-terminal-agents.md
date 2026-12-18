@@ -253,3 +253,23 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
   manifest cannot name `lazy` (`an_mcp_section_cannot_ask_for_a_lazy_mesh_server`).
 - `args` and `probe` words must be options (start with `-`, agent-249's read): the probe runs unconfined, so a third-party manifest
   can never make it run a subcommand of the tool such as `update` or `login`.
+
+## Build note (slices 2 and 3, t-10434, t-10435)
+
+- **Launch (slice 2).** The probe asks the file the node finds for `launch[0]` (installed by Agora, the node's `PATH`, the kind's
+  install folders, as `agora doctor` finds it), so `launch[0]` must be the tool itself: a wrapper (`sh -c`) is never a host. A launch
+  never waits for a probe: the first launch after the node starts or after the program changed may run as the screen kinds do.
+  Probes are warmed at node start for every `[host]` kind not from the ACP registry; a registry kind is probed only after a launch of
+  it passed the owner's policy.
+- **Who reports (decision 6, answer 2).** The host sends `agora/report_state` and `agora/notify_ack` itself on the socket;
+  `AGORA_AGENT_BIN` is for `agora mesh stdio`. On Windows WrongStack is a native `wstack.exe` (`PATHEXT` picks it, not
+  `wrongstack.cmd`; agent-134 on WHITE), so the started process is the one that reports. Whether the tool's own process, and not a
+  worker it starts, opens the connection is for its developer to confirm.
+- **Sessions.** A host binds the first session id it reports by ADR-0118 decision 6, as any kind that learns its id, and never takes
+  another one afterwards. ADR-0118 Amendment B's switch in the middle of a run (`resume`, `clear`) needs a proof that the new id is
+  this run's, which WrongStack's session layout does not give yet (its ids are read from file contents, not chosen by the node or
+  named by the file): not taken; a follow-up.
+- **No stand for a host.** A report line asking to stand by (`stand_s`) from a host-mode run is refused `event`: standing by is the
+  wake of decision 3.
+- A taken-up host run (from the holder, after a node restart) keeps no token or mode on the new node: it is marked "host, unreachable
+  until its next launch" and never typed into (slice 4).

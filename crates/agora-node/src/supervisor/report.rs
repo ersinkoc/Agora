@@ -50,6 +50,29 @@ impl Supervisor {
         self.agents.get(id)?.terminal.as_ref()?.host_protocol()
     }
 
+    /// ADR-0190 decision 2 (slice 3): what `event` means for `id`'s run: `None` when the run is not in host mode, `Some(None)` for a
+    /// word of no meaning to the run's protocol version (a plain state report; counted, [`Self::host_unknown_events`]).
+    pub fn host_report_of(
+        &self,
+        id: &AgentId,
+        event: Option<&str>,
+    ) -> Option<Option<crate::host_events::HostEvent>> {
+        let protocol = self.host_protocol(id)?;
+        let meaning = event.and_then(|e| crate::host_events::of(e, protocol));
+        // Only a report that named an event counts: a connection's first line that is no report names none.
+        if event.is_some() && meaning.is_none() {
+            self.host_unknown_events
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Some(meaning)
+    }
+
+    /// ADR-0190 decision 2: how many host reports named no event this node knows, since it started (for `agora doctor`).
+    pub fn host_unknown_events(&self) -> u64 {
+        self.host_unknown_events
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// ADR-0118 T80: the process a terminal agent's reports must come from inside of: its terminal's process (the program, kept through
     /// a scope of its own or a confinement that runs it in place). `None` for an adapter or ACP agent, or one with no process here.
     pub fn report_root(&self, id: &AgentId) -> Option<u32> {
@@ -206,8 +229,13 @@ impl Supervisor {
                 .is_some_and(|session| self.session_held_elsewhere(id, session));
         let entry = self.agents.get_mut(id).ok_or("token")?;
         let kind = self.kinds.get(&entry.agent.kind);
-        // The token is also given for a status line reporter (ADR-0091 step 4): only a kind with `[hooks]` says its state with it.
-        if !kind.is_some_and(|k| k.manifest.hooks.is_some()) {
+        // The token is also given for a status line reporter (ADR-0091 step 4): only a kind with `[hooks]`, or a run in host mode
+        // (ADR-0190), says its state with it.
+        let host = entry
+            .terminal
+            .as_ref()
+            .is_some_and(|t| t.host_protocol().is_some());
+        if !host && !kind.is_some_and(|k| k.manifest.hooks.is_some()) {
             return Err("disabled");
         }
         let node_chooses = kind
@@ -313,10 +341,14 @@ impl Supervisor {
             return None;
         }
         let e = self.agents.get(id)?;
-        e.terminal.as_ref()?;
+        let term = e.terminal.as_ref()?;
         let manifest = &self.kinds.get(&e.agent.kind)?.manifest;
         manifest.mcp.as_ref()?;
-        let role = manifest.hooks.as_ref()?.mail_of(event)?;
+        // ADR-0190 decision 2: a run in host mode says its mail by the host's event table, never by the kind's hooks.
+        let role = match term.host_protocol() {
+            Some(protocol) => crate::host_events::of(event, protocol)?.mail?,
+            None => manifest.hooks.as_ref()?.mail_of(event)?,
+        };
         Some(HookMailFacts {
             role,
             run: e.run_id,
@@ -343,6 +375,10 @@ impl Supervisor {
         }
         let entry = self.agents.get(id).ok_or("token")?;
         let term = entry.terminal.as_ref().ok_or("token")?;
+        // ADR-0190 decision 2: a host has no stop hook to stand in; standing by is its wake.
+        if term.host_protocol().is_some() {
+            return Err("event");
+        }
         if let Some((token, session)) = check {
             let expected = term.report_token().ok_or("disabled")?;
             if !same_token(expected, token) {

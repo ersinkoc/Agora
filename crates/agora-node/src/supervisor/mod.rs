@@ -1782,6 +1782,8 @@ pub struct Supervisor {
     registry: crate::manifests::RegistryPolicy,
     /// The kinds registered from the ACP registry's converted manifests (by origin, not by name).
     registry_kinds: BTreeSet<String>,
+    /// ADR-0190 decision 2: host reports whose event this node does not know ([`Supervisor::host_unknown_events`]).
+    host_unknown_events: std::sync::atomic::AtomicU64,
     /// #1150: the folder below which a registry kind that starts through a package runner gets an empty working folder of its own
     /// (`runner_folder`); set by the node (`<data>/runner`). `None` refuses such a start.
     runner_root: Option<PathBuf>,
@@ -1886,6 +1888,7 @@ impl Supervisor {
             skip_permissions: SkipPermissions::default(),
             registry: crate::manifests::RegistryPolicy::default(),
             registry_kinds: BTreeSet::new(),
+            host_unknown_events: std::sync::atomic::AtomicU64::new(0),
             runner_root: None,
             holder: None,
             kept_launch: BTreeSet::new(),

@@ -95,6 +95,8 @@ pub struct Step {
     pub wait_ms: Option<u64>,
     /// Wait until this many wakes (unread above 0) have arrived, at most 10 s.
     pub wait_unread: Option<usize>,
+    /// Wait until this file exists, at most 60 s (a test's gate).
+    pub wait_file: Option<String>,
 }
 
 /// How the host answers a wake.
@@ -446,6 +448,11 @@ pub fn run(args: &[String]) -> ExitCode {
                 std::thread::sleep(Duration::from_millis(20));
             }
             log(serde_json::json!({"kind": "waited", "wakes": WAKES.load(Ordering::SeqCst)}));
+        } else if let Some(file) = &step.wait_file {
+            let start = Instant::now();
+            while !Path::new(file).exists() && start.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
     // A person's turns: each line on the input is one, until the input ends (a terminal agent that stays up).

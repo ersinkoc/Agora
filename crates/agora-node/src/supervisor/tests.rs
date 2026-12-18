@@ -4760,6 +4760,41 @@ mod host_launch_tests {
         let _ = repo;
     }
 
+    /// ADR-0190 decision 2 (slice 3): a host run's event words mean what the table says; only a report that names a word this node
+    /// does not know is counted (a connection's first line that is no report names none).
+    #[test]
+    fn only_a_named_unknown_event_of_a_host_run_is_counted() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, program) = rig("count", HOST);
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        assert!(matches!(
+            sup.host_probes.choice(&program, &spec),
+            crate::host_probe::Choice::Host { .. }
+        ));
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        assert_eq!(sup.host_report_of(&a, None), Some(None));
+        assert_eq!(sup.host_unknown_events(), 0);
+        let end = sup.host_report_of(&a, Some("turn_end")).unwrap().unwrap();
+        assert_eq!(end.state, Some("idle"));
+        assert_eq!(sup.host_unknown_events(), 0);
+        assert_eq!(sup.host_report_of(&a, Some("a_newer_word")), Some(None));
+        assert_eq!(sup.host_unknown_events(), 1);
+        assert_eq!(sup.host_report_of(&AgentId::new("nobody"), Some("x")), None);
+        assert_eq!(sup.host_unknown_events(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The real manifests name their program bare (`wstack`): the probe must see the file the launch finds on the `PATH`, never the bare
     /// name (which, as a path, names nothing, so the probe would say `Missing` and host mode would never start).
     #[test]

@@ -851,11 +851,24 @@ impl HookReports {
     /// (Claude Code's SessionStart): its report waits for the put-back, at most [`STARTING_REPORT_WAIT`], then is refused as one for
     /// an agent the supervisor does not hold.
     fn check_inside(&self, agent: &AgentId, peer: Option<u32>) -> Result<(), &'static str> {
+        self.check_reporter(agent, peer, None).map(|_| ())
+    }
+
+    /// [`Self::check_inside`] for a report naming `event`, which also says what the event means to a run in host mode
+    /// ([`crate::supervisor::Supervisor::host_report_of`]). ADR-0190 decision 6: a host run's report whose answer may carry mail is
+    /// taken only from the process the node started (its root itself, never one below it), so a child the host runs cannot ask for,
+    /// or block on, the run's mail; any other report keeps the rule above.
+    fn check_reporter(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        event: Option<&str>,
+    ) -> Result<Option<Option<crate::host_events::HostEvent>>, &'static str> {
         let until = Instant::now() + STARTING_REPORT_WAIT;
-        let root = loop {
+        let (root, host) = loop {
             let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
             if !sup.still_starting(agent) {
-                break sup.report_root(agent);
+                break (sup.report_root(agent), sup.host_report_of(agent, event));
             }
             drop(sup);
             if Instant::now() >= until {
@@ -863,7 +876,13 @@ impl HookReports {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        inside(root, peer).then_some(()).ok_or("process")
+        let own_only = host.is_some_and(|meaning| meaning.is_some_and(|m| m.mail.is_some()));
+        let admitted = if own_only {
+            root.is_some() && peer == root
+        } else {
+            inside(root, peer)
+        };
+        admitted.then_some(host).ok_or("process")
     }
 }
 
@@ -932,7 +951,27 @@ impl crate::mesh_server::StateReports for HookReports {
         // t-6388: the hook waits only so long; a verdict is judged, kept and given only while it still does.
         // t-6331: as long as its client waits: 1 s for a plain report, the stand's limit for one that stands by.
         let in_time = || ask.arrived.elapsed() < ask.within;
-        self.check_inside(agent, peer)?;
+        let host = self.check_reporter(agent, peer, Some(ask.event))?;
+        // ADR-0190 decision 2: a host's known event says the run's state; an unknown one is a plain report of the state it sends. A
+        // host has no stop hook that loops: its stops are judged as one already blocked, so the same items never block twice; and its
+        // `session_start` is a plain report.
+        let host_report;
+        let host_ask;
+        let (report, ask) = match host {
+            Some(meaning) => {
+                host_report = crate::supervisor::HookReport {
+                    state: meaning.and_then(|m| m.state).unwrap_or(report.state),
+                    ..*report
+                };
+                host_ask = crate::mesh_server::MailAsk {
+                    session_start: None,
+                    stop_hook_active: true,
+                    ..*ask
+                };
+                (&host_report, &host_ask)
+            }
+            None => (report, ask),
+        };
         if let Some(start) = ask.session_start {
             self.accept_session_start(agent, peer, report, start, ask.arrived + ask.within)?;
             return Ok(None);
