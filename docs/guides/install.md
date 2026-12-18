@@ -187,6 +187,19 @@ Run `agora update` on the hub machine first, then on each connected machine. Upd
 separately using the installer or the script above. For the browser trust option and terminal link panels,
 use 0.3.77 or later on both sides.
 
+### Preview releases
+
+Some releases come first as previews, tagged `vX.Y.Z-preview.N`. They are signed with the same release key, but GitHub lists them as
+pre-releases, never as the latest release. So the install scripts, `agora update` without a version and a hub's own check for new
+versions never pick one up by themselves.
+
+- **One machine, by hand.** Name the version: `agora update --version 0.3.87-preview.1`, or `install.sh --version 0.3.87-preview.1`.
+- **Machines that follow your hub.** Keep the preview on the hub with `agora hub releases add 0.3.87-preview.1 --channel preview`. A
+  machine whose policy file says `update.channel = preview` is offered it, and `update.auto = preview` takes it by itself. A machine on
+  the stable channel (the default) is never offered a preview and never applies one.
+- **Going back.** Install a stable release by its version (`agora update --version X.Y.Z`), and set `update.channel` back to `stable`
+  (or remove the line).
+
 On its first start with 0.3.77, the hub reads its full history. It saves a private copy of its state
 beside the database in `*.replay.*` files on a clean shutdown and during use, about once an hour or
 every 50,000 events. The next restart can load that copy and read only later events. If the copy is
