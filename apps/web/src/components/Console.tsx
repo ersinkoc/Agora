@@ -1,4 +1,5 @@
 import { SidebarNeeds } from '../office/sidebarNeeds';
+import { useGiveNoticeCount } from './GiveRefusedCard';
 import { LinkChip } from './LinkChip';
 import type { ActionResult } from '../net/refusal';
 import { copyOrSay } from '../net/copyRefused';
@@ -389,7 +390,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const attention = needsAttention(fleet);
   const changed = changedFolders(fleet, projectFilter);
   // An agent that is waiting and has an approval open is one thing that needs you, not two.
-  const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
+  // ADR-0155 Amendment B: a give that waits for the owner's OK to type counts too.
+  const gives = useGiveNoticeCount();
+  const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // Panel widths are what the user dragged them to; on a phone the panels stack and the widths do not apply.
   const cols = `${showAgents ? `${leftWidth}px ` : ''}minmax(0,1fr) ${showDetails ? `calc(${rightWidth}px + ${RAIL_WIDTH})` : RAIL_WIDTH}`
   const find = (id?: string) => fleet.find((a) => a.id === id);

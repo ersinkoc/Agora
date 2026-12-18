@@ -105,19 +105,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
   which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
 
-- **A refused carried give does not reach the owner's window** (t-2128 window step, agent-191, 2026-12-07; needs schema, checked by
-  agent-197 on 2026-12-08): a gated machine's `approval.grant_required` stays at the leader, which says in Team chat that the person must
-  allow typing on that machine. The hub's `carry_leader_give` (`server/node_calls.rs`) only returns the target's answer as the leader's
-  tool result and writes no row, and no event the window gets carries it (`ProjectNotice` is for accepted tasks only). The need: a new
-  `Event` arm, e.g. `TeamGiveRefused { project_id, task_id, node_id, agent_id, code }` after `AgentStartRefused` (events.proto field
-  65), written by the hub when a carried give's answer is an error and sent only to the project owner's windows, so the window offers
-  the typing grant for that machine and agent. Record the approved design and schema in ADR-0155 before the build (t-6705).
-- **Measure remaining ACP MCP chains** (ADR-0158 step 2, t-2797). Adapter and ACP agents are
-  rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux, macOS: t-5277),
-  opencode-acp (macOS), and antigravity-acp on Linux (2026-12-16, signed-in `agy 1.5.24`: `agy acp` spawns `mcpServers` as direct
-  children at `session/new`, depth 2 under `agora acp-bridge`, and exits them cleanly on terminate) were measured. Left:
-  antigravity-acp on macOS and Windows, any ACP kind on Windows (none measured there), and opencode-acp on Linux.
-
 - **`AGORA-VOTE1` and `AGORA-VOTE1A` overlap** (ADR-0086 Amendment E, t-3558 S6a; agent-224, 2026-12-11). A request is the prefix
   `AGORA-VOTE1` and then a random nonce, so one whose nonce began with `A` read as an answer (`AGORA-VOTE1A`) and every voter left it
   unanswered: 1 round in 256 got no vote. The candidate now never sends such a nonce (`vote_ask::nonce_on`), which keeps the voters

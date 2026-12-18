@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { GiveNotices, GiveRefusedCards, useGiveNoticeCount } from './GiveRefusedCard';
 import { needsPanel } from '../net/needsPanel';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -80,7 +81,9 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   // t-5470: the subject the main area already is (Needs you on its own place), left out of the tabs; the saved choice is not changed.
   without?: RailTab;
 }) {
-  const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
+  // ADR-0155 Amendment B: a give that waits for the owner's OK to type is one more thing that needs the person.
+  const gives = useGiveNoticeCount();
+  const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
   const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }).filter((x) => x.id !== without);
   const active = resolveTab(tab, items);
@@ -186,7 +189,8 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   loadChanges?: (agent: AgentTileModel) => Promise<DiffSource>;
   pairing?: PairingUi;
 }) {
-  const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
+  const gives = useGiveNoticeCount();
+  const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // While this list is on screen the attention toast is hidden: it would be a third copy of what is here.
   useEffect(() => (tab === 'needs' ? needsPanel.show() : undefined), [tab]);
   const notices = useContext(ChannelNotices);
@@ -201,8 +205,11 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   // T44 (`useAnswerGuard`, as Home's queue): the cards' answers do nothing for a short dwell after anything on this list moved or changed
   // (the rows, the notice and the machines asking to join above the cards; a card's request, agent and status), after the person came
   // back and after the link came back; a request is answered once.
+  // ADR-0155 Amendment B: the notices sit under the requests, so one appearing never moves an answer; still, a change to them restarts
+  // the dwell as any change to this list does (T44).
+  const giveKeys = useContext(GiveNotices).notices.map((n) => n.key);
   const guard = useAnswerGuard(approvals.map((a) => a.id), (status) => JSON.stringify([tab, attention.filter((a) => !carded(a.id)).map((a) => [a.id, a.name, a.state]), notice ?? '',
-    pairing?.cards.map((c) => c.id) ?? [], approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)])]), !!stale);
+    pairing?.cards.map((c) => c.id) ?? [], approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)]), giveKeys]), !!stale);
   return <>
     {tab === 'needs' && <div className="grid gap-2" data-plugin-notice-needs="">
         {needs === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
@@ -211,6 +218,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
         {pairing && <PairCards ui={pairing} />}
         {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined}
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
+        <GiveRefusedCards />
       </div>}
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0" data-changes-list="">
         {changed.map(a => <li key={a.id} className="min-w-0">

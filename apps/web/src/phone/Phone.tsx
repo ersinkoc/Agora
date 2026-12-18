@@ -1,4 +1,5 @@
 import { TerminalSurface } from '../components/TerminalSurface';
+import { GiveRefusedCards, useGiveNoticeCount } from '../components/GiveRefusedCard';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { FleetMap } from '../components/FleetMap';
 import { SegmentedControl } from '../components/kit/SegmentedControl';
@@ -484,6 +485,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
+  // ADR-0155 Amendment B: gives that wait for the owner's OK to type, listed under the requests (so one appearing never moves them).
+  const gives = useGiveNoticeCount();
   const groups = useMemo(() => byMachine(fleet, machines), [fleet, machines]);
   const empty = emptyKind(link, fleet.length + approvals.length, machines.length);
   // ADR-0136: disks running low on online machines; on Home one quiet line under the agents (t-4269, as the window's Home).
@@ -517,7 +520,7 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
         {onCommand && <button type="button" className="phone-iconbtn" onClick={onCommand} aria-label={t('phone-search')} title={t('phone-search')}><Icon name="search" className="size-5" /></button>}
         <ThemePicker />
       </>}
-      bottom={<PhoneBar current={view} needs={needs.length + pairs} />}>
+      bottom={<PhoneBar current={view} needs={needs.length + pairs + gives} />}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {/* The state of the link has a row of its own (in the title bar it pushed the buttons off a 390 px screen): one notice, what it means and Retry. */}
       {link !== 'live' && <div role="status" className="phone-link"><span className="min-w-0 flex-1">{t(link === 'offline' ? (empty ? 'link-offline' : 'fleet-offline-stale') : 'link-connecting')}</span>{link === 'offline' && onRetry && <Button size="sm" onClick={onRetry}>{t('link-retry')}</Button>}</div>}
@@ -542,7 +545,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
         </div>
         {rest > 0 && <a className="phone-more" href={PHONE_NEEDS}>{t('shell-needs-more', { count: rest })}</a>}
       </section>}
-      {view === 'needs' && needs.length === 0 && pairs === 0 && <p className="muted m-0 p-4">{t('attention-empty')}</p>}
+      {asksHere && gives > 0 && <section className="phone-section" aria-label={t('attention-title')}><div className="grid gap-2"><GiveRefusedCards /></div></section>}
+      {view === 'needs' && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4">{t('attention-empty')}</p>}
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
       {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing} /></div>}

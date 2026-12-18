@@ -37,13 +37,6 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
-### 2026-12-18 · A refused carried give reaches the owner's window (ADR-0155 Amendment B, t-10723)
-
-The maintainer answered "evet" (relayed by agent-224, 18 December, about 21:00) to the schema of the owner-only notice chosen on
-2026-12-13 (item 5 (a), t-6705): `Event` 142 `TeamGiveRefused` {`project_id` 1, `task_id` 2, `node_id` 3, `agent_id` 4, `code` 5}.
-[ADR-0155 Amendment B](../adr/0155-project-leaders-roles-and-presets.md) records the design. Card t-10723 (agent-279): schema, hub,
-window.
-
 ### 2026-12-18 · A machine says whether its confined agents get namespaces of their own (ADR-0151, t-10724)
 
 The maintainer answered "evet" (relayed by agent-224, 18 December, about 21:00) to the schema of the machine card's confinement word

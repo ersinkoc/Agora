@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora.js';
 import { declineGive, isGive, resendGive } from './give';
 import { grantFor, type GrantAsk } from './grant';
+import { grantsChanged } from '../terminal/typingGrant';
 import type { CommandBody } from './live';
 import { authorizeLocalReview } from './localReview';
 import type { Device } from './approval';
@@ -57,6 +58,14 @@ export function useGrantFlow(deps: GrantDeps) {
     setQuestion({ id: ++seq.current, node, body: body.agentPromptBound ? undefined : body, ask, busy: false, failed: false });
   }, []);
 
+  /** The owner asks for a grant themself, with no refused command to send again (ADR-0155 Amendment B: Allow typing on a refused carried
+   *  give sends the grant only; the leader gives again). Nothing happens while another question is open. */
+  const ask = useCallback((node: string, grant: GrantAsk) => {
+    if (open.current) return;
+    open.current = true;
+    setQuestion({ id: ++seq.current, node, ask: grant, busy: false, failed: false });
+  }, []);
+
   const allow = useCallback(async () => {
     const g = question;
     const { command, sign, device } = latest.current;
@@ -68,6 +77,8 @@ export function useGrantFlow(deps: GrantDeps) {
     try {
       const grant = await sign(g.node, g.ask);
       await command(g.node, { grantCreate: grant });
+      // The machine's listed grants changed: what reads them (the typing chip, a refused give's notice) reads them again.
+      grantsChanged(g.node);
       if (body?.localTaskReviewDecide) {
         if (!device) throw new Error('client.sign');
         const renewed = await authorizeLocalReview(device, g.node, body.localTaskReviewDecide);
@@ -104,5 +115,5 @@ export function useGrantFlow(deps: GrantDeps) {
     setQuestion(undefined);
   }, [question]);
 
-  return { question, request, allow, dismiss };
+  return { question, request, ask, allow, dismiss };
 }

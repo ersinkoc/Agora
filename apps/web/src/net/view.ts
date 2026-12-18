@@ -46,6 +46,7 @@ import type { InstallFinished } from './agentInstall';
 import type { SelfUpdateFinished, SelfUpdateLine } from './agentSelfUpdate';
 import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
 import { applyTeamStatementRefused, keepRefusedBy, refusedOnMachine, type TeamRefusals, type TeamRefusalV } from './teamRefused';
+import { applyTeamGiveRefused, type GiveRefusals } from './giveRefused';
 import { certEnded, certEnding } from './certLapse';
 export { HIDDEN_RANGES, visible } from './hidden';
 
@@ -534,6 +535,8 @@ export interface View {
   teams?: Map<string, TeamV>;
   /** ADR-0174: the machines refusing a shared project's team (the owner's full window only), by project id then machine id. */
   teamRefusals?: TeamRefusals;
+  /** ADR-0155 Amendment B: the hub's notices of gives carried for a leader that wait for the owner's grant (owner's full window only). */
+  giveRefusals?: GiveRefusals;
   /** t-6005 S5b (ADR-0169): each board's flow as its writer last changed it since this window opened, by the board's flow key. No
    * snapshot carries it: a window that opens later learns only that a flow runs, from the cards' runs (`flowOf`). */
   flows?: Map<string, FlowChangedV>;
@@ -1144,6 +1147,10 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     // ADR-0174: a machine refusing the hub's shared team, or no longer; only the hub writes it, to the owner's full window only.
     case 'teamStatementRefused':
       applyTeamStatementRefused(v.teamRefusals ??= new Map(), producer, e.teamStatementRefused, at);
+      break;
+    // ADR-0155 Amendment B: a give carried for a leader that the target machine refused until the owner allows typing there.
+    case 'teamGiveRefused':
+      applyTeamGiveRefused(v.giveRefusals ??= new Map(), producer, e.teamGiveRefused, at);
       break;
     // ADR-0169: a board's flow, from its writer: a machine for its own board (once handed over, the hub's board has its own), the hub
     // for the shared one. Only the owner's windows get it.

@@ -129,6 +129,9 @@ import { BoardNoticeContext, BoardRecoverContext } from './components/BoardRecov
 import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
+import { GiveNotices, type GiveNoticesUi } from './components/GiveRefusedCard';
+import { useGiveNotices } from './components/useGiveNotices';
+import { dismissGiveRefusal } from './net/giveRefused';
 import { catalogAskFor, setCatalogSource } from './themes/catalog';
 import { promptLaunch, sharedSourceFor, type PromptSelection } from './net/share';
 import { useKnownKinds } from './app/useKnownKinds';
@@ -1588,6 +1591,16 @@ export function App() {
     if (n) open(n.id);
   }, [agents, current, open]);
 
+  // ADR-0155 Amendment B (t-10723): gives the leader made that wait for the owner's OK to type into their agent (the owner's full window is
+  // the only one sent them). Allow typing asks the grant question with nothing to send again: the leader gives again.
+  const giveMachineName = useCallback((node: string) => live?.nodes.get(node)?.hostname || node, [live]);
+  const giveNoticeList = useGiveNotices({ view: live, refusals: live?.giveRefusals, agents, boards: boardList, machineName: giveMachineName, grantReads });
+  const giveNoticesUi = useMemo<GiveNoticesUi>(() => ({
+    notices: giveNoticeList,
+    ...(api && signHere && owner && link === 'live'
+      ? { onAllow: (n) => grants.ask(n.refusal.node, { scope: `agent:${n.refusal.agentId}`, commands: ['terminal.input'], kind: 'typing' }) } : {}),
+    onDismiss: (n) => dismissGiveRefusal(n.refusal),
+  }), [giveNoticeList, api, signHere, owner, link, grants.ask]);
   // What needs the person (the one list the console, the panel and the phone bar show), for the attention layer's card, banner and notice.
   const attention = useMemo(() => attentionList(approvalsNow, agents, pairing.ui?.cards ?? []), [approvalsNow, agents, pairing.ui?.cards]);
   // The full-size view and the phone's agent screen show one agent: it is the one on screen (the window's panes say theirs in Console).
@@ -1918,6 +1931,7 @@ export function App() {
     <ApprovalTrustProvider value={approvalTrustMap}>
     <Everyone.Provider value={everyone}>
     <ChannelNotices.Provider value={noticeRowList}>
+    <GiveNotices.Provider value={giveNoticesUi}>
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
@@ -1931,7 +1945,7 @@ export function App() {
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
           heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demoMessages}
           // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).
-          bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0)} /> : undefined} />
+          bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length} /> : undefined} />
         : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : hub ? [] : demoMachines, approvals: approvalsNow, boards: boardList,
           messages: live ? recentMessages(live) : hub ? [] : demoMessages, link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
@@ -2010,6 +2024,7 @@ export function App() {
     </CardSessionSource.Provider></CardBoards.Provider>
     </OpenCardDesigns.Provider>
     </GiveContext.Provider>
+    </GiveNotices.Provider>
     </ChannelNotices.Provider>
     </Everyone.Provider>
     </ApprovalTrustProvider>

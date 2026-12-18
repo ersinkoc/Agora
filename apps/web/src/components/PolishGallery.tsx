@@ -1,4 +1,5 @@
 import { useEffect, useId } from 'react';
+import { GiveNotices, GiveRefusedCards, type GiveNoticesUi } from './GiveRefusedCard';
 import { PartUpdated, UpdatedToast } from './UpdatedNotice';
 import { t } from '../i18n';
 import { drafts } from '../plugins/drafts';
@@ -297,6 +298,16 @@ const askedAt = Date.now();
 const waitedAsk: ApprovalModel = { ...ask, id: 'polish/2', localId: '2', machineName: 'laptop', requestedAtMs: askedAt - 4 * 60_000, expiresAtMs: askedAt + 2 * 60_000 };
 const lastMinuteAsk: ApprovalModel = { ...ask, id: 'polish/3', localId: '3', agentName: 'codex · teal', action: 'write_file', detail: 'src/login.rs', machineName: 'build-box', requestedAtMs: askedAt - 9 * 60_000, expiresAtMs: askedAt + 45_000 };
 
+const giveRefusal = (taskId: string, code: string, atMs: number) => ({ projectId: 'github.com/acme/shop', node: 'build', agentId: 'a-3', taskId, code, atMs });
+const giveRefusedSample: GiveNoticesUi = {
+  notices: [
+    { key: 'give-1', refusal: giveRefusal('t-42', 'approval.grant_required', AT), agent: 'claude · amber', machine: 'build', task: 'Write the release notes' },
+    { key: 'give-2', refusal: giveRefusal('t-43', 'agent.busy', AT - 60_000), agent: 'claude · amber', machine: 'build' },
+  ],
+  onAllow: () => {},
+  onDismiss: () => {},
+};
+
 export function PolishGallery() {
   return (
     <div data-polish className="grid grid-cols-1 gap-4">
@@ -343,6 +354,11 @@ export function PolishGallery() {
             <ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} />
           </TeamContext.Provider>
         </div>
+      </div>
+      {/* ADR-0155 Amendment B: a give the leader made waits for the owner's OK to type into the agent, in Needs you; and one refused for
+          a reason the window does not know, said plainly with nothing offered. */}
+      <div data-polish-give-refused className="grid max-w-md gap-2">
+        <GiveNotices.Provider value={giveRefusedSample}><GiveRefusedCards /></GiveNotices.Provider>
       </div>
       <div data-polish-clipboard className="max-w-sm rounded-l border border-line bg-surface-1 p-3">
         <ClipboardPanel now={AT} store={clipboardSample} shared={clipboardShared} fixedTargets={clipboardTargets} />

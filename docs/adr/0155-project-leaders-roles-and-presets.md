@@ -367,3 +367,14 @@ a flood says no more until they age); `carry_leader_give` calls it off the runti
 goes. The two-machine acceptance test `a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_the_hub` gates
 typing on the target: the leader's give is refused, the owner's window gets one `TeamGiveRefused`, the owner signs a grant for that
 agent on that machine, and the leader's next give is taken. Threat-model row T157.
+
+Build note (step (d), t-10723): the window keeps the hub's event as a notice (`apps/web/src/net/giveRefused.ts`, one per project,
+machine, agent and task, the newest kept) and Needs you lists it under the requests, in the side panel, the Needs you place and on the
+phone, counted with them (`GiveRefusedCard.tsx`, `useGiveNotices.ts`). Names come from the view: the agent's tile, the machine's name
+and the shared board's task title ("a task" when the board does not have it); an agent the window does not know is not shown. **Allow
+typing** opens the grant question for `agent:<agent>` and `terminal.input` (the typing class, ADR-0041 Amendment A) on that machine with
+nothing to send again (`useGrantFlow`'s `ask`); a refusal of another code says only that the machine did not take it. A dismissal
+hides the refusal dismissed and every replay of it for the window's life, but not a later refusal of the same give (the leader gave it
+again after the hub's ten minutes; agent-249's review), which point 5's "a key dismissed stays dismissed" read narrowly. Besides
+dismissal, a listed covering grant and a reload, a notice also goes after an hour (a grant lasts an hour, and a backlog the window is
+sent after a night away is not raised again).

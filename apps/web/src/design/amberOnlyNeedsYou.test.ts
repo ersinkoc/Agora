@@ -25,6 +25,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'design/app.css': { uses: 33, why: 'the utility and its Tailwind colour, its tint and hairline, the kit tone, the state mark, the needs-you tile, a new request\'s arrival flash (ADR-0024 Amendment B), the rail alert badge, the avatar dot, the map\'s ring of an agent that needs you (ADR-0129), a disk running low (ADR-0136), the terminal bell, the muted syntax colours mixed from the theme (content, like the diff), and the theme floor that keeps "needs you" out of a theme\'s state display, regions and fonts (ADR-0113)' },
   'components/kit/KitGallery.tsx': { uses: 4, why: 'the gallery shows the Needs you stat tile and request callout' },
   'components/FleetConsole.tsx': { uses: 2, why: 'the Needs you stat tile and the Needs you count (its request cards are ApprovalRequest)' },
+  'components/GiveRefusedCard.tsx': { uses: 1, why: 'the Needs you notice of a give that waits for the owner\'s OK to type (ADR-0155 Amendment B)' },
   'components/AttentionLayer.tsx': { uses: 1, why: 'the attention toast (the dialog is ApprovalRequest)' },
   'components/AskTimes.tsx': { uses: 1, why: 'the last minute a request waiting on the person has left, under its card\'s title and at its Needs you row\'s end (t-4156)' },
   'shell/NeedsRequest.tsx': { uses: 1, why: 'the last minute a request waiting on the person has left, beside its title on Needs you\'s page (t-4418)' },

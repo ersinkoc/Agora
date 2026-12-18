@@ -2,6 +2,7 @@
 // subject: Home is the fleet console, Needs you / Board / Team chat / Changes the side panel's views, Agents the window's panes, Office
 // the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
 import { SideHead } from './sideHead';
+import { useGiveNoticeCount } from '../components/GiveRefusedCard';
 import { MainHead } from './mainHead';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
@@ -197,7 +198,8 @@ function NeedsMain(p: PlaceProps) {
   const list = needsOrder(p.state);
   const one = list.find((x) => x.id === item) ?? list[0];
   useEffect(() => { if (one && item !== one.id) go('needs', one.id); }, [one, item, go]);
-  if (!one && (p.state.attention.length || p.actions.pairing?.cards.length || p.state.notice)) return <DetailsMain {...p} tab="needs" />;
+  const gives = useGiveNoticeCount();
+  if (!one && (p.state.attention.length || p.actions.pairing?.cards.length || p.state.notice || gives)) return <DetailsMain {...p} tab="needs" />;
   if (!one) return <div className="shell-scroll" data-plugin-notice-needs="">
     <EmptyState icon="check" title={t('attention-empty')} hint={t('shell-calm-needs-hint')} />
   </div>;

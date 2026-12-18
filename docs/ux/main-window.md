@@ -735,6 +735,12 @@ A blocked agent is never invisible. The Needs you tab, the fleet console, the st
 bottom always show it; nothing below can hide them. On top of that, **This device** chooses how loud the window is (kept in this browser
 only, default **A card over the window**): a card, a small banner only, or nothing extra.
 
+A give the project's leader made that the agent's machine refused until the owner allows typing there (ADR-0155 Amendment B) is listed
+in Needs you under the requests, as a notice the person opens, never a card over the window: "The leader could not give "…" to … on
+…", with **Allow typing** (the usual one-hour question for that agent) and **Dismiss**. It goes once a grant covering the agent is
+listed, after an hour, or when dismissed; the leader gives again. Screens: `docs/ux/screens/give-refused-{dark,light}{,-narrow}.png`
+(`scripts/screenshots-give-refused.mjs`).
+
 - **The card** (`AttentionLayer`) opens for a request: for a plain yes or no that is shown whole (the fleet console's `decidableInline`) it has
   **Allow** and **Deny**; for anything else (a request to start an agent, settings, long, several-line or structured text, a hidden
   character, a machine asking to join) it says what and has only **Review**, which goes to the full card; for a start or a switch to act
