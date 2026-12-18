@@ -250,6 +250,7 @@ tui-resume-still-running = Yeniden başlamadan önceki işlemi hâlâ çalışı
 
 # ADR-0059: launch options (manifest `[[launch.option]]` labels)
 option-skip-permissions = Sormadan
+setting-provider = Sağlayıcı
 setting-model = Model
 setting-effort = Efor
 tui-start-setting = { $name }: { $value }

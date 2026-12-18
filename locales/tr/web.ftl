@@ -1603,6 +1603,7 @@ resume-failed-role = Rolünüz bu ajanı yeniden başlatmanıza izin vermiyor. S
 
 # ADR-0059: launch options (manifest `[[launch.option]]` labels)
 option-skip-permissions = Sormadan
+setting-provider = Sağlayıcı
 setting-model = Model
 setting-effort = Efor
 option-ask = Önce sorsun

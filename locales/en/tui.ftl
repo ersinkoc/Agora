@@ -262,6 +262,7 @@ tui-resume-still-running = Its process from before the restart is still running.
 
 # ADR-0059: launch options (manifest `[[launch.option]]` labels)
 option-skip-permissions = Don't ask
+setting-provider = Provider
 setting-model = Model
 setting-effort = Effort
 tui-start-setting = { $name }: { $value }

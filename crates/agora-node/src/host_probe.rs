@@ -530,6 +530,49 @@ mod tests {
         );
     }
 
+    /// t-10413: the shipped WrongStack kind's launch settings are the ones WrongStack 1.8.16 itself lists in its probe answer
+    /// (`hostProtocol.launch.settings`): the same flag for provider, model and effort, and exactly its effort levels.
+    #[test]
+    fn the_shipped_wrongstack_settings_are_the_ones_its_1_8_16_answer_lists() {
+        let manifest = agora_adapters::manifest::Manifest::parse(include_str!(
+            "../../../manifests/agents/wrongstack.toml"
+        ))
+        .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../manifests/agents/fixtures/wrongstack/host_probe_1_8_16.json"
+        ))
+        .unwrap();
+        let listed = &answer["hostProtocol"]["launch"]["settings"];
+        for id in ["provider", "model", "effort"] {
+            let setting = manifest
+                .launch
+                .setting
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                setting.args,
+                [listed[id]["flag"].as_str().unwrap(), "{value}"],
+                "{id}"
+            );
+            assert_eq!(listed[id]["appliesOnResume"], true, "{id}");
+        }
+        let effort = manifest
+            .launch
+            .setting
+            .iter()
+            .find(|s| s.id == "effort")
+            .unwrap();
+        let levels: Vec<&str> = listed["effort"]["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(effort.values, levels);
+        assert!(manifest.sessions.as_ref().is_some_and(|s| s.launch_args));
+    }
+
     #[test]
     fn the_doctor_line_says_the_mode_the_version_and_why() {
         let c = check_of(

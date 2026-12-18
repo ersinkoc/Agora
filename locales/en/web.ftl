@@ -1668,6 +1668,7 @@ resume-failed-role = Your role does not let you start this agent again. Ask the 
 
 # ADR-0059: launch options (manifest `[[launch.option]]` labels)
 option-skip-permissions = Don't ask
+setting-provider = Provider
 setting-model = Model
 setting-effort = Effort
 option-ask = Ask before acting

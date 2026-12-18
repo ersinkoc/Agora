@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.18.1"
+version = "2026.12.18.2"
 # Engine 42: `[host]` (ADR-0190).
 min_engine = 42
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
@@ -24,6 +24,26 @@ id = "skip-permissions"
 label = "option-skip-permissions"
 args = ["--yolo"]
 skips_permissions = true
+
+# ADR-0066 (t-10413): the provider, model and reasoning effort a run starts with, as WrongStack 1.8.16 lists them itself in
+# `wstack --version --json` (`hostProtocol.launch.settings`: `--provider`, `--model`, `--effort` with these levels, "unknown levels are
+# ignored; a model may advertise only some", each `appliesOnResume`). A provider or model is the tool's own name for it, checked by the
+# tool; the node holds each to a plain value.
+[[launch.setting]]
+id = "provider"
+label = "setting-provider"
+args = ["--provider", "{value}"]
+
+[[launch.setting]]
+id = "model"
+label = "setting-model"
+args = ["--model", "{value}"]
+
+[[launch.setting]]
+id = "effort"
+label = "setting-effort"
+args = ["--effort", "{value}"]
+values = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 [mcp]
 # `wstack --mcp-config <file|json>` takes extra MCP servers for the run and accepts a `.mcp.json` (WrongStack 1.5.3 `--help`). Given
@@ -74,8 +94,7 @@ argv = ["wstack", "--resume", "{session_id}"]
 # `{"type":"session_start","ts":...,"id":"<day>/sess_<id>","checkout":"<folder>",...}`. `wstack --resume` takes that id whole and also
 # without its day (`sess_<id>`; a scratch WRONGSTACK_HOME in setup mode: either one appended a `session_resumed` line to the same file
 # and made no new one), and the node puts only ids of letters, digits, `.`, `_` and `-` on a command line, so `id_after = "/"` lists
-# `sess_<id>`. The title is the person's first message by `[reply]` (origin `user_input`). Not `launch_args`: whether `--yolo` and the
-# other options of a new launch go with `--resume` was not checked.
+# `sess_<id>`. The title is the person's first message by `[reply]` (origin `user_input`).
 [sessions]
 glob = "{config_dir}/projects/*/sessions/*/sess_*.jsonl"
 config_dir = "{home}/.wrongstack"
@@ -85,6 +104,12 @@ id_after = "/"
 cwd = "checkout"
 time = "ts"
 title = true
+# ADR-0179 (t-10413): a resume of a picked session gets the provider, model and effort it was started with: each applies on resume,
+# as WrongStack 1.8.16 says in its own probe answer (`appliesOnResume`). `wstack --help` (1.8.16, gmktec, 2026-12-18) lists `--resume`,
+# `--yolo`, `--provider`, `--model` and `--effort` as options of the same command, so they go on one command line. A permission option
+# (`--yolo`) on a resume still needs the person's fresh confirmation (ADR-0179); whether WrongStack keeps auto-approve across a resume
+# was not checked.
+launch_args = true
 
 [usage]
 # WrongStack appends one `llm_response` line per model call to ~/.wrongstack/projects/<project>/sessions/<day>/sess_*.jsonl (checked

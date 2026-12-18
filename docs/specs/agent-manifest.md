@@ -458,7 +458,8 @@ Validation: at most 8 settings; ids follow the option id rules and never repeat 
 shipped manifests' labels must be in `locales/en/web.ftl` and `tui.ftl`, checked by `shipped_manifests.rs`); `args` from one to eight
 non-empty arguments without NUL, at least one with `{value}`, none a known "do not ask" spelling; at most 32 `values`, each a plain
 value and none repeated; `default` one a start could choose; unknown keys are an error. The shipped Claude Code and Codex manifests
-declare `model` and `effort`, checked against those tools' own `--help`.
+declare `model` and `effort`, checked against those tools' own `--help`; WrongStack's declares `provider`, `model` and `effort`, as
+its own `--version --json` lists them (t-10413).
 
 The session ledger records launch settings. On a terminal conversation resume after a node restart, a kind with
 `[sessions] launch_args = true` gets its saved model and effort if each still passes the current manifest's checks
