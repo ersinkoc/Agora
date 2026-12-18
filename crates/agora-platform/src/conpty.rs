@@ -2262,9 +2262,6 @@ mod tests {
         assert!(seen.contains("found-on-child-path"), "{seen:?}");
     }
 
-    /// W2 (t-582 review): a terminal's process is in its job before it runs, so what it starts at once is in the job too (its limits,
-    /// and a kill that ends the whole job). Before, it ran first and joined the job after: a grandchild started in that moment stayed
-    /// outside. The test widens that moment to 1.5 s.
     /// How many processes are in `job` now.
     fn in_job(job: &Handle) -> u32 {
         use windows_sys::Win32::System::JobObjects::{
@@ -2314,6 +2311,9 @@ mod tests {
         assert_eq!(left, 0, "the kill left {left} process(es) in the job");
     }
 
+    /// W2 (t-582 review): a terminal's process is in its job before it runs, so what it starts at once is in the job too (its limits,
+    /// and a kill that ends the whole job). Before, it ran first and joined the job after: a grandchild started in that moment stayed
+    /// outside. The test widens that moment to 1.5 s.
     #[test]
     fn what_a_terminals_process_starts_at_once_is_in_its_job() {
         JOB_DELAY.with(|d| d.set(Duration::from_millis(1500)));
