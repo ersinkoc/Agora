@@ -142,6 +142,10 @@ to say where the namespace applies.
   the acceptance on the step's socket. Landlock grants the private `/dev/pts` and `/dev/ptmx`; the machine's `/dev/pts` is hidden and
   never granted. The node's probe also makes a terminal there, so a kernel where `/dev/ptmx` does not reach the private instance gets
   no namespaces rather than agents without a terminal.
+- t-10805 (2026-12-18, gmktec-ubuntu: kernel 7.0.0-48, glibc 2.43, the root-installed 0.3.86): F2423's residual above is gone. With
+  `sandbox.write = /dev/pts`, a program that opens a new terminal by its name (`posix_openpt`, `grantpt`, `unlockpt`, `ptsname`, then
+  `open`) gets `/dev/pts/1` of the agent's own `devpts`, which Landlock grants. Without a terminal grant the same `open` is refused
+  (`EACCES`, a pty of the machine's). `scripts/e2e-confined-namespaces.sh` checks it (14/14).
 
 ## Amendment A (Accepted, 2026-12-11): the window says when one root step is left after an update
 

@@ -32,6 +32,8 @@ out="$PWD/out-$$.txt"
   tty; echo "TTY-RC=$?"
   if [ -n "${E2E_OTHER:-}" ]; then (exec 3<>"$E2E_OTHER") 2>/dev/null && echo OPENED-OTHER || echo OTHER-REFUSED; fi
   python3 -c 'import os; m, s = os.openpty(); print("NEW-TTY" if os.isatty(s) else "NEW-NOT-A-TTY")' 2>&1 | tail -1
+  # A new terminal opened by its name (posix_openpt, ptsname, open), as programs without openpty do: True when it is of its /dev/pts.
+  python3 -c 'import os; m = os.posix_openpt(os.O_RDWR | os.O_NOCTTY); os.grantpt(m); os.unlockpt(m); n = os.ptsname(m); s = os.open(n, os.O_RDWR | os.O_NOCTTY); print("BYNAME-TTY", n, os.fstat(s).st_dev == os.stat("/dev/pts").st_dev)' 2>&1 | tail -1
   echo DONE
 } > "$out.part" 2>&1
 mv "$out.part" "$out"
@@ -107,6 +109,9 @@ if [ "$EXPECT" = expect-yes ]; then
     || bad "private devpts" "$(grep -E 'SHM|PTS' "$C")"
   grep -q OTHER-REFUSED "$C" && ok "another terminal of the machine refused ($E2E_OTHER)" || bad "other pty" "$(grep OTHER "$C")"
   grep -q NEW-TTY "$C" && ok "a new terminal made" || bad "new pty" "$(tail -3 "$C")"
+  # t-10805: since t-4050 the name glibc gives points into its own devpts, which it may open (F2423's residual is gone).
+  grep -q "^BYNAME-TTY /dev/pts/[0-9]* True" "$C" && ok "a new terminal opened by its name, in its own devpts" \
+    || bad "new pty by name" "$(grep -E 'BYNAME|Error' "$C" | tail -1)"
 else
   grep -q DONE "$C" && ok "fallback: an agent with a terminal grant starts" || bad "fallback terminals" "$(cat "$C")"
 fi

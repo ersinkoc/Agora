@@ -449,12 +449,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Per-agent namespaces for confined agents, what is left** (ADR-0151, built 2026-12-04/05 by gmktec/agent-2: 487e1e776, 99232c354,
   da23c54b1, 6e9da580b): on a system that refuses unprivileged user namespaces (stock Ubuntu 24.04 and later without
   `sudo agora confinement enable-namespaces`, a kernel switch, a zero limit) confined agents still share `/dev/shm`, and
-  `sandbox.write = /dev/pts` still opens every terminal of the user (`agora doctor` says which applies). Where namespaces apply, a program
-  that opens a new pty's slave by its name is refused (F2423's residual). The machine's card says so, with why and the fix
-  (t-10724). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
+  `sandbox.write = /dev/pts` still opens every terminal of the user (`agora doctor` says which applies). The machine's card says so,
+  with why and the fix (t-10724). Measured on gmktec without the root step (the person's own copy of 0.3.86, 2026-12-18,
+  `scripts/e2e-confined-namespaces.sh ~/.local/bin/agora expect-fallback`, 3/3): `userns_restricted`, the machine's `/dev/shm`, and an
+  agent with a terminal grant starts. Where namespaces apply, a program that opens a new pty's slave by its name now gets one of its own
+  devpts (F2423's residual, gone since t-4050; t-10805). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
   `scripts/e2e-confined-namespaces.sh` passed but a new terminal (fixed by t-4050). t-4050's own red/green ran its test binaries under
   the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` (13/13) and `crates/agora/tests/node_start_step.rs` (10/10) passed
-  under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`).
+  under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`); the same script, with t-10805's by-name check, 14/14 under the root-installed 0.3.86 (2026-12-18).
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
