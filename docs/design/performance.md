@@ -762,6 +762,31 @@ What the table says and does not say:
 - The frame figures are software frames in headless Chrome (`PERF_HEADED=1`, the GPU path, draws a window on the screen and was not
   run: nobody was at the machine).
 
+### Windows 11 again, on 0.3.86 (t-10809, 2026-12-18)
+
+WHITE (Windows 11 Pro build 26300, 32 CPUs), release `agora-bench` built from `v0.3.86`, Git Bash `sh` on `PATH`. The machine was
+not idle: Defender (`MsMpEng`) used about one core during the runs.
+
+| Row | Result | Budget | Note |
+| --- | --- | --- | --- |
+| Keystroke → echo, same machine (p95) | 9.03–9.37 ms (5 runs of `footprint --terminals 10`) | ≤ 16 ms | **met** (17.45–18.21 ms on 2026-11-25). The ConPTY probe alone (`cargo test --release -p agora-platform --lib -- --ignored conpty_echo_latency --nocapture`, `cmd`): p50 0.08, p95 2.71, max 9.47 ms, where conhost's paint throttle held an echo up to ~13 ms on 2026-12-04. The change is not Agora's (the reader is the same); not attributed further |
+| Node cold start, warm machine | 111–204 ms, median 140 (12 runs, 10 and 2 terminals) | ≤ 200 ms | met in 11 of 12, above the 65–79 ms of 2026-11-30 |
+| Node cold start, first after a boot | not measured | ≤ 200 ms | it needs a reboot of the machine; 2 760 ms on 2026-11-25 |
+
+Where a warm start goes, timed inside `Node::start` (a scratch probe, 7 runs each): with the project 87–126 ms (median 103), without
+it 46–68 ms (median 55).
+- **Git, about 45 ms:** `discover_checkout`'s three `git.exe` runs go side by side, so they cost one launch. A `git rev-parse` takes
+  34–63 ms here (median 38), `cmd /c exit` 12–24 ms.
+- **The built-in manifests, 15–30 ms:** 48 kinds. Parsing them takes about 10 ms; `claude-code.toml` (5 ms), `codex.toml` (3 ms),
+  `antigravity.toml` and `wrongstack.toml` (1 ms each) are almost all of it. **The other half was a second parse of all of them**
+  in `manifests::shadowing`, made only to learn their kinds and needed only when the folder holds a file. It is skipped now when the
+  folder holds none: the step went from 15–30 ms (median about 16) to 7–17 ms (median about 9), and the node's own part from a
+  median of 55 to 44 ms. Parsing the 48 in parallel threads saved only 2–7 ms (two heavy files in one share) and was not kept.
+- **The rest, about 20 ms:** the ledger and event store (3–8 ms), the mesh server (5–7 ms), the update settings (about 7 ms).
+
+The first start after a boot is the row still missed. What it spends is not known until it is measured after a reboot. The warm split
+suggests where to look: the first `git.exe` launches and Defender's first scan of each program.
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)

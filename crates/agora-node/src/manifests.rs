@@ -457,6 +457,11 @@ fn covered_registry_kinds(by_kind: &mut BTreeMap<String, Loaded>) {
 /// The folder files that replace a built-in kind, as `(kind, file)`: the node says so once at start, because a stale copy of a shipped
 /// manifest in the folder silently hides what a newer build brings (a missing `[quota]` among them).
 pub fn shadowing(loaded: &[Loaded]) -> Vec<(String, PathBuf)> {
+    // t-10809: with no folder file there is nothing to name, so the built-in manifests are not parsed a second time (on a Windows 11
+    // machine that second parse was about 10 ms of every node start).
+    if !loaded.iter().any(|l| matches!(l.source, Source::Folder(_))) {
+        return Vec::new();
+    }
     let built_in: Vec<String> = BUILT_IN
         .iter()
         .filter_map(|(_, text)| Manifest::parse(text).ok())
