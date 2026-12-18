@@ -85,8 +85,15 @@ step test-check-prices sh scripts/test-check-prices-catalog.sh
 # snapshot with scripts/update-prices.sh, before the release is tagged); exit 2 (models.dev not reachable from here) is only said.
 step_prices() { s=0; sh scripts/check-prices-catalog.sh || s=$?; if [ "$s" = 2 ]; then echo "skipped: models.dev not reachable"; return 0; fi; return "$s"; }
 step check-prices-catalog step_prices
+step test-check-agent-list-sizes sh scripts/test-check-agent-list-sizes.sh
+# t-6182: every archive of the reviewed agent list still fits under the node's download cap (a one-byte range request each); close ones
+# are named. Exit 2 (registry not reachable from here) is only said.
+step_list_sizes() { s=0; bash scripts/check-agent-list-sizes.sh || s=$?; if [ "$s" = 2 ]; then echo "skipped: the registry is not reachable"; return 0; fi; return "$s"; }
+step check-agent-list-sizes step_list_sizes
 if command -v shellcheck >/dev/null 2>&1; then
-  step shellcheck shellcheck -s sh install.sh scripts/test-install.sh scripts/check-release-install.sh scripts/test-check-prices-catalog.sh
+  step shellcheck shellcheck -s sh install.sh scripts/test-install.sh scripts/check-release-install.sh scripts/test-check-prices-catalog.sh \
+    scripts/test-check-agent-list-sizes.sh
+  step shellcheck-bash shellcheck -s bash scripts/check-agent-list-sizes.sh
 else
   skip shellcheck "not installed"
 fi

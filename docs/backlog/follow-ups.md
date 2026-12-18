@@ -64,8 +64,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     proof, and either a macOS holder path for adapters or a count that says adapters ended (the word is per machine and does not
     tell the two apart).
   - **Left:** Windows (not decided).
-- **Claude Code's archive leaves little room under the 200 MiB download cap** (t-6182, 2026-12-11). The 2.1.332 platform archives are
-  174 to 187 MB; a release past the cap would make the reviewed entry fail at download, so the next review checks the size first.
 - **A shared flow's give carries no step note** (t-6269 S3d-3b, ADR-0169 Amendment A, 2026-12-12). On a machine's own board the node
   puts the give step's `note` (and a check's tail when the edge keeps it) into the agent's prompt; `TaskDispatch` has no field for it,
   so the hub's give of a shared card goes without it. The build uses the approved fields in ADR-0169 Amendment C (t-6624).

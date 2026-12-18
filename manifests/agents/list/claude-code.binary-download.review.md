@@ -28,6 +28,11 @@ GitHub release assets of other vendors redirect, which ADR-0087 rung 3 refuses; 
 | `windows-x86_64` | 186,724,863 | `69362d15b1d9817a1b346b65be57e901ce581a1119a2cf1cf9ca448b62ed1f66` | `e6652f9170a07df45f1db3e0520f1df0f7b385181ff74f70f49398a67b5fd320` |
 | `windows-aarch64` | 183,524,980 | `570f78856f4c3dc5479ef1259c0028c808496901004b7f6d70872902b9be185a` | `3e5f5a60279364592f2be7b35a7812f8474e5c8ac809203ceb0a4b12bcd02f32` |
 
+**Size (t-6182, 2026-12-18).** `scripts/check-agent-list-sizes.sh` asks each archive's size and fails one over the node's 200 MiB
+download cap. The table's archives are 83.2% (`darwin-aarch64`) to 89.0% (`windows-x86_64`) of it: they fit, close. Newer versions
+are smaller (npm's `stable` 2.1.345 at most 76.6%, `latest` 2.1.352 at most 79.5%), and the download streams to disk, so the cap
+bounds size, not memory. A later review of this entry runs the script first and writes its figures here.
+
 **verify.** `claude --version` with the regex `^2\.1\.332 \(Claude Code\)`, Claude Code's published version line. The downloaded
 programs were not run during review (the review machine's policy refused it); rung 3 runs this check on the installing machine before
 the launcher moves.

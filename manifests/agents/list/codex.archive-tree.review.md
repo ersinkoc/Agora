@@ -31,6 +31,10 @@ are outside the root and are not written.
 
 The Linux programs are static musl builds, so one archive serves both the glibc and the musl keys.
 
+**Size (t-6182, 2026-12-18).** `scripts/check-agent-list-sizes.sh`: the archives are 67.4% (`darwin-aarch64`) to 79.1%
+(`windows-x86_64`) of the node's 200 MiB download cap, and the largest tree inflates to 469 MiB of the 800 MiB inflate bound. A later
+review of this entry runs the script first and writes its figures here.
+
 **exec.** A file is a program (`exec`) when the archive marks it executable and it is not a library or data file: `bin/codex`,
 `bin/codex-code-mode-host`, `codex-path/rg`, `codex-resources/voice/bin/codex-voice-host`, and `codex-resources/bwrap` on Linux; on
 Windows, where the archive marks only the `.exe` files, those six. The archive also marks its shared libraries (`.dylib`, `.so`) and
