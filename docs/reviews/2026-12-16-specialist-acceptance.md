@@ -90,6 +90,37 @@ English. The test used the published `team.specialists.v1` catalogue.
 The Mac run captured the retained draft, the saved role, the project switch and both sides
 of the writer switch in each theme. The picker matrix and pinned-flow cases have their own acceptance runs.
 
+## Shared board with a pinned Developer (t-10342)
+
+Run the shared flow check on a disposable activation candidate with the same prerequisites
+as the picker check. Leave `AGORA_REMOTE_ORIGIN` unset. The switch chooses the test case only.
+
+```sh
+AGORA_E2E_SPECIALISTS=1 node scripts/e2e-flow-shared.mjs
+```
+
+The owner creates a Developer specialty, assigns it to the only eligible running agent,
+turns on Review, chooses the badge and checks the instructions before signing. Require
+the work on lap, its check there, a separate reviewer on desk, acceptance and Stop.
+Run again without the switch to cover the ordinary flow.
+
+On 2026-12-18 two private Linux builds from `20aa9fed7` used the same production web
+build, Chromium, a loopback hub, two project nodes and fake agents. Both candidates enabled
+the node and hub specialist flow writers, offered `FLOW_SPECIALISTS_V1` on the team writer
+nodes, included it in `HUB_CAPABILITIES` and advertised it in the unscoped owner's Welcome.
+
+- Without the word in the hub's `projection::PUBLISHED_CAPABILITIES`, the badge and brief
+  appeared, but confirming showed “This board does not take flows.” The window checks the
+  pinned machine's capabilities in `flowLive.ts` before signing. It never sent the enable.
+- Adding only that entry let the signed enable succeed. The worker on lap claimed the
+  task and reported. The check passed and a different agent on desk took the review.
+  The owner accepted the task and stopped the flow.
+
+At activation, move `flow.specialists.v1` out of `NOT_OFFERED_YET` in
+`publishedCapabilities.test.ts` together with the projection change. Keep the machine
+capability check in place. These runs cover the shared flow with fakes. The real-machine
+checks below remain outstanding.
+
 ## Pinned runs on two real machines (t-9195)
 
 Owner walk of the engine, not of the picker. Needs a hub and two machines on an activation candidate

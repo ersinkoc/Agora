@@ -11,6 +11,7 @@
 // - Stop from the window: the flow is stopped.
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
+// AGORA_E2E_SPECIALISTS=1 also pins the Developer to a specialty on an activation candidate (ADR-0185).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the shared Flow page in both themes.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -21,6 +22,9 @@ import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 import { goPlace, shellShown } from './e2e-frame.mjs';
 
+const specialist = process.env.AGORA_E2E_SPECIALISTS === '1';
+if (specialist && process.env.AGORA_REMOTE_ORIGIN) throw new Error('Use only the disposable local stack');
+const brief = 'Review the sample file.';
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -136,6 +140,21 @@ try {
     return page.locator('[data-flow-page]').first();
   };
 
+  if (specialist) {
+    await openBoard();
+    await page.locator('[data-project-tab="team"]').click();
+    const panel = page.locator('[data-project-team]');
+    await panel.getByRole('button', { name: 'New specialist', exact: true }).click();
+    const form = panel.locator('form').filter({ has: page.locator('textarea') });
+    await form.locator('input[required]').fill('Fixture expert');
+    await form.locator('textarea').fill(brief);
+    await form.locator('button[type=submit]').click();
+    const choice = panel.getByRole('combobox', { name: 'Assign to a running agent' });
+    await choice.locator('option[value="0"]').waitFor({ state: 'attached' });
+    check(await choice.locator('option').count() === 2, 'placeholder and one eligible Developer');
+    await choice.selectOption('0');
+    await panel.getByRole('button', { name: 'Remove assignment' }).waitFor();
+  }
   let flowPage = await openFlow();
   check(await flowPage.getAttribute('data-flow-page') === 'none', 'the shared board offers a flow (the hub runs it) and has none yet');
   // Review is off on the shared board yet: the template, which waits for the owner's Review decision, cannot start, and says why.
@@ -161,6 +180,11 @@ try {
   await setup.waitFor();
   const choices = await setup.locator('[data-flow-machine]').evaluateAll((m) => m.map((x) => x.dataset.flowMachine));
   check(choices.length === 2 && choices.every((c) => c === 'give_and_check'), `Set up a flow shows both machines' choice, give and check (${choices})`);
+  if (specialist) {
+    const badge = setup.locator('[data-flow-part="developer"] [aria-pressed]').filter({ hasText: 'Fixture expert' });
+    await badge.click();
+    check(await badge.getAttribute('aria-pressed') === 'true', 'specialist selected');
+  }
   // The template, its check changed in the steps editor.
   await setup.locator('[data-flow-edit-step="3"]').click();
   const command = setup.locator('[data-flow-edit-field="argv"]');
@@ -176,10 +200,12 @@ try {
   await setup.locator('[data-flow-start]').click();
   const signConfirm = page.locator('[data-flow-sign-confirm]');
   await signConfirm.waitFor({ timeout: 15000 });
+  if (specialist) check((await signConfirm.innerText()).includes(brief), 'the owner sees the specialist instructions before signing');
   await signConfirm.locator('[data-flow-sign-go]').click();
   await setup.waitFor({ state: 'detached', timeout: 30000 }).catch(() => {});
   const startAlert = await setup.locator('[role=alert]').innerText().catch(() => '');
   check(!startAlert, `the owner's signed flow is taken by the hub (${flat(startAlert) || 'no refusal'})`);
+  if (specialist && startAlert) throw new Error('Specialist activation refused');
   const enabled = await until(async () => (await page.locator('[data-flow-page]').first().getAttribute('data-flow-page').catch(() => null)) === 'enabled', 30000);
   check(!!enabled, 'the Flow page shows the shared flow running');
   await shoot('running', page.locator('[data-flow-page]').first());
@@ -191,6 +217,7 @@ try {
   const t1 = (await ml.tool('task_create', { title: 'e2e shared flow: first', labels: ['flow'] }))?.task_id;
   const given1 = await until(async () => isD(await holder(t1)), 60000);
   check(!!t1 && !!given1, `the hub's flow gives task 1 to D on lap (${said(await task(ml, t1))})`);
+  if (specialist && !given1) throw new Error('Missing pinned give');
   const done1 = await md.tool('task_complete', { task_id: t1, summary: 'done' });
   check(!done1?.error, `D reports task 1 (${said(done1)})`);
   const review = await until(async () => {
