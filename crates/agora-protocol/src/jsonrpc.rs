@@ -254,23 +254,28 @@ mod tests {
         );
     }
 
+    fn assert_invalid(line: &str, field: &str) {
+        assert_eq!(
+            parse_line(line),
+            Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)),
+            "{line}"
+        );
+    }
+
     #[test]
     fn rejects_malformed_lines_with_invalid_message() {
-        for bad in [
-            "",
-            "not json",
-            "[]",
-            r#"{"id":1,"method":"x"}"#,
-            r#"{"jsonrpc":"1.0","method":"x"}"#,
-            r#"{"jsonrpc":"2.0","id":null,"method":"x"}"#,
-            r#"{"jsonrpc":"2.0","id":1}"#,
-            r#"{"jsonrpc":"2.0","method":5}"#,
+        for (bad, field) in [
+            ("", "json"),
+            ("not json", "json"),
+            ("[]", "message"),
+            (r#"{"id":1,"method":"x"}"#, "jsonrpc"),
+            (r#"{"jsonrpc":"1.0","method":"x"}"#, "jsonrpc"),
+            (r#"{"jsonrpc":"2.0","id":null,"method":"x"}"#, "id"),
+            (r#"{"jsonrpc":"2.0","result":null}"#, "id"),
+            (r#"{"jsonrpc":"2.0","id":1}"#, "result"),
+            (r#"{"jsonrpc":"2.0","method":5}"#, "method"),
         ] {
-            assert_eq!(
-                parse_line(bad).map_err(|e| e.code),
-                Err(ErrorCode::ProtocolInvalidMessage),
-                "{bad}"
-            );
+            assert_invalid(bad, field);
         }
     }
 
@@ -326,12 +331,13 @@ mod tests {
 
     #[test]
     fn rejects_invalid_response_and_error_id_types() {
-        assert!(parse_line(r#"{"jsonrpc":"2.0","id":{"bad":1},"result":{}}"#).is_err());
-        assert!(parse_line(r#"{"jsonrpc":"2.0","id":null,"result":{}}"#).is_err());
-        assert!(parse_line(
-            r#"{"jsonrpc":"2.0","id":[1],"error":{"code":-32600,"message":"bad"}}"#
-        )
-        .is_err());
+        for bad in [
+            r#"{"jsonrpc":"2.0","id":{"bad":1},"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":[1],"error":{"code":-32600,"message":"bad"}}"#,
+        ] {
+            assert_invalid(bad, "id");
+        }
         assert!(parse_line(
             r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"bad"}}"#
         )
@@ -376,17 +382,13 @@ mod tests {
         };
         assert_eq!(parse_line(&to_line(&err_msg)), Ok(err_msg));
 
+        assert_invalid(r#"{"jsonrpc":"2.0","id":true,"method":"log"}"#, "id");
         for bad in [
-            r#"{"jsonrpc":"2.0","id":true,"method":"log"}"#,
             r#"{"jsonrpc":"2.0","id":1,"error":null}"#,
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600.5,"message":"m"}}"#,
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":"-32600","message":"m"}}"#,
         ] {
-            assert_eq!(
-                parse_line(bad).map_err(|e| e.code),
-                Err(ErrorCode::ProtocolInvalidMessage),
-                "{bad}"
-            );
+            assert_invalid(bad, "error.code");
         }
     }
 }

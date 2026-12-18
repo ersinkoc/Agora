@@ -172,8 +172,34 @@ mod tests {
         assert_eq!(t.complete(&a), Err(TaskError::NotClaimedByAgent));
         t.reopen().unwrap();
         assert_eq!(t.finish_by_person(false), Ok(()));
+        assert!(matches!(t.state(), TaskState::Done(_)));
         assert_eq!(t.state().agent(), None);
         assert_eq!(t.claim(&a), Err(TaskError::NotOpen));
+    }
+
+    #[test]
+    fn returning_a_report_reopens_it_for_another_agent_and_ends_the_review() {
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let mut task = Task::new(TaskId::new("t"), "do it");
+        task.claim(&a).unwrap();
+        task.submit_for_review(&a).unwrap();
+        task.decide_review(false).unwrap();
+        assert_eq!(task.state(), &TaskState::Open);
+        assert_eq!(task.state().agent(), None);
+
+        // A late decision must not undo the return or the next claim.
+        let open = task.clone();
+        task.claim(&b).unwrap();
+        for start in [open, task] {
+            for accept in [true, false] {
+                let mut current = start.clone();
+                assert_eq!(
+                    current.decide_review(accept),
+                    Err(TaskError::NotClaimedByAgent)
+                );
+                assert_eq!(current, start);
+            }
+        }
     }
 
     #[test]
