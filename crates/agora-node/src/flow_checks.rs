@@ -1041,11 +1041,11 @@ mod tests {
         let marker = d.join("late");
         let line = if cfg!(windows) {
             format!(
-                "ping -n 4 127.0.0.1 >NUL & echo late > \"{}\"",
+                "ping -n 7 127.0.0.1 >NUL & echo late > \"{}\"",
                 marker.display()
             )
         } else {
-            format!("(sleep 3; echo late > '{}') & sleep 3", marker.display())
+            format!("(sleep 6; echo late > '{}') & sleep 6", marker.display())
         };
         let mut c = check(sh(&line));
         c.timeout = Duration::from_secs(1);
@@ -1054,8 +1054,9 @@ mod tests {
             run(&c, &here(&d), &plain, &no),
             Ended::Timeout { limit_s: 1 }
         );
-        assert!(started.elapsed() < Duration::from_secs(3));
-        std::thread::sleep(Duration::from_secs(3));
+        // The check would run 6 s by itself: ended well before that, with room for a loaded or cold machine (a hosted Windows runner).
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(7));
         assert!(!marker.exists(), "what the check started was ended with it");
         let _ = std::fs::remove_dir_all(&d);
     }
