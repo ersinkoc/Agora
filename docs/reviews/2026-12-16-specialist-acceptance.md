@@ -121,6 +121,27 @@ At activation, move `flow.specialists.v1` out of `NOT_OFFERED_YET` in
 capability check in place. These runs cover the shared flow with fakes. The real-machine
 checks below remain outstanding.
 
+## Synthetic checks before the owner walk (t-9195)
+
+On 2026-12-18 the Linux candidate above passed two additional Chromium runs. Both used
+the fake adapter and disposable Git projects. The counts include setup and UI checks.
+To repeat the probes in a private copy, use the candidate with the projection entry and
+the opt-in scenario from `dbb15b112`.
+
+| Probe | Result |
+| --- | --- |
+| Apply the same Team setup, Developer badge selection and confirmation check to `scripts/e2e-flow.mjs` on desk's own board | 34/34. The Developer claimed the task. The passing check led to a different reviewer and owner acceptance. A failed check on the next task paused it without creating a review. Stopping that task let the flow take a third task. |
+| In the specialist run of `scripts/e2e-flow-shared.mjs`, call `await stack.stopHub()` and `stack.startHub()` after the Developer claims the task and before reporting. Wait for the shared board to return and reopen Flow. | 25/25. The task still belonged to the Developer on lap and the flow was enabled. The report led to a passing check, review on desk and owner acceptance. |
+
+On unmodified `20aa9fed7`, the library test filters `pinned` and `specialist` matched
+10 hub tests and 23 node tests, all passing. The matches include unrelated uses of pins.
+The relevant tests cover signature domains, a stale assignment while waiting, ending a
+running check on the node when its pins expire, and refusing a carried give for another run.
+
+The browser probes observed claims and subsequent steps. They did not compare the run
+in a live agent's delivery log, interrupt a claim in flight, restart the node, or inspect
+the restored signed pins. All six real-machine checks below remain open.
+
 ## Pinned runs on two real machines (t-9195)
 
 Owner walk of the engine, not of the picker. Needs a hub and two machines on an activation candidate
