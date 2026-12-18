@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import { childPath } from './directory';
 import type { FileItem } from './files';
-import { filterEntries, folderChoices, folderKey, kindOf, nextSort, parentOf, soleTarget, sortEntries, toolTarget } from './paneTools';
+import { changedFolders, filterEntries, folderChoices, folderKey, kindOf, nextSort, parentOf, soleTarget, sortEntries, toolTarget } from './paneTools';
 
 const agent = (over: Partial<AgentTileModel>): AgentTileModel => ({ id: 'n1/a', name: 'claude · amber', accent: '#fff', machine: 'laptop', workspace: 'app', project: 'app', state: 'idle', preview: '', workspaceRef: { node: 'n1', id: 'w1' }, ...over });
 const f = (name: string, size = 0, isDir = false, secret = false): FileItem => ({ name, size, isDir, ...(secret ? { secret } : {}) });
@@ -111,5 +111,11 @@ describe('the folders a tool pane can show', () => {
     expect(soleTarget('terminal', [agent({}), agent({ id: 'n1/old', closed: true }), agent({ id: 'n1/chat', terminal: false })])).toBe('n1/a');
     expect(soleTarget('terminal', [agent({}), agent({ id: 'n1/b' })])).toBeUndefined();
     expect(soleTarget('changes', [])).toBeUndefined();
+  });
+
+  it('changedFolders folds projectId when filtering by project (F517040)', () => {
+    const match = agent({ id: 'n1/a', projectId: 'github.com/Acme/Repo.git#main', filesChanged: 3, workspaceRef: { node: 'n1', id: 'w1' } });
+    const other = agent({ id: 'n1/b', projectId: 'github.com/other/repo#main', filesChanged: 5, workspaceRef: { node: 'n1', id: 'w2' } });
+    expect(changedFolders([match, other], 'github.com/acme/repo#main').map((a) => a.id)).toEqual(['n1/a']);
   });
 });

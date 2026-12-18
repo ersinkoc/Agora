@@ -7,6 +7,7 @@ import { helperTree, type AgentTileModel } from '../model';
 import type { CommandBody } from './live';
 import { refusalKey } from './refusal';
 import { actsFreely } from '../components/sessionChoice';
+import { sameProject } from '../terminal/typingGrant';
 
 /** The task a "Give to an agent" is about. `key` is the board's own key (`<project>/<task>`), `taskId` the id the node knows. */
 export interface GiveTask { key: string; projectId: string; taskId: string; project: string; title: string; writer?: string; replacement?: { ownerId: string; revision: NonNullable<agora.v1.TaskDispatch.$Properties['replaceClaimRevision']> } }
@@ -85,14 +86,14 @@ export function giveCandidates(agents: readonly AgentTileModel[], projectId: str
 /** Whether this agent may be given a task of `projectId` now. By its lifecycle, not its state word: a running agent whose last turn is
  *  Finished is between turns and takes it; a closed or interrupted one does not. */
 export function canTake(a: AgentTileModel, projectId: string, online?: ReadonlySet<string>, writer?: string): boolean {
-  return !!projectId && a.projectId === projectId && !a.closed && !a.interrupted && !!a.machineId && (a.hostKind ?? a.kind) !== 'shell'
+  return !!projectId && a.projectId !== undefined && sameProject(a.projectId, projectId) && !a.closed && !a.interrupted && !!a.machineId && (a.hostKind ?? a.kind) !== 'shell'
     && (!writer || writer === a.machineId) && (!online || online.has(a.machineId)) && offersGive(a.machineId);
 }
 
 /** Whether a new agent for a task of `projectId` can be started here (ADR-0095 step 3): the project has a folder on a connected machine
  *  that was not heard to lack `task.dispatch`, so the agent started there could be given the task. */
 export function canStartFor(projects: readonly { node: string; projectId: string }[], machines: readonly { id: string; online: boolean }[], projectId: string, writer?: string): boolean {
-  return !!projectId && projects.some((p) => p.projectId === projectId && (!writer || writer === p.node) && offersGive(p.node) && machines.some((m) => m.id === p.node && m.online));
+  return !!projectId && projects.some((p) => sameProject(p.projectId, projectId) && (!writer || writer === p.node) && offersGive(p.node) && machines.some((m) => m.id === p.node && m.online));
 }
 
 /** Why an agent cannot be given a task of `projectId` now, as the locale key the dialog shows: its machine is not connected, or was heard

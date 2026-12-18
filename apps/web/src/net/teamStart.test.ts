@@ -62,4 +62,20 @@ describe('a started agent waits for its role', () => {
     forgetRoleStart('m2/agent-8');
     expect(keys(shared)).toEqual([]);
   });
+
+  it('folds projectId in teamStartChoices and roleStartRows (F517042)', () => {
+    const projects = [
+      { node: 'm1', projectId: 'github.com/Acme/Repo.git#main' },
+      { node: 'm2', projectId: 'github.com/other/repo#main' },
+    ];
+    const machines = [{ id: 'm1', online: true }, { id: 'm2', online: true }];
+    const board = { projectId: 'github.com/acme/repo#main' };
+    const choices = teamStartChoices(projects, machines, board);
+    expect(choices.projects.map((p) => p.node)).toEqual(['m1']);
+    expect(choices.machines.map((m) => m.id)).toEqual(['m1']);
+
+    noteRoleStart('m1/agent-7', { projectId: 'github.com/Acme/Repo.git#main' }, 'leader', 1000);
+    const rows = roleStartRows(board, [agent('m1/agent-7', { projectId: 'github.com/Acme/Repo.git#main' })], new Set(['m1']), new Set(), 2000);
+    expect(rows.map((r) => [r.start.agentKey, r.state])).toEqual([['m1/agent-7', 'ready']]);
+  });
 });

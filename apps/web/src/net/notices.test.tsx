@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BoardNotices, BoardNoticesContext, type BoardNoticesApi } from '../components/BoardNotices';
 import { merged, TeamChat } from '../components/TeamChat';
 import { CommandError } from './live';
-import { noticeRows, readNotices, useProjectNotices, type NoticeSettings, type ProjectNoticeModel } from './notices';
+import { flowRows, noticeRows, personalRows, readNotices, useProjectNotices, type NoticeSettings, type ProjectNoticeModel } from './notices';
 import { applyEvent, emptyView, projectChannels, type BoardModel, type MessageModel, type View } from './view';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -308,5 +308,46 @@ describe('the channel setting on the board card', () => {
     act(() => root.render(<BoardNoticesContext.Provider value={{ ...api, save: undefined }}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
     act(() => root.render(<BoardNoticesContext.Provider value={api}><BoardNotices projectId="p" /></BoardNoticesContext.Provider>));
     expect(chk().disabled).toBe(false);
+  });
+
+  it('folds projectId when filtering readNotices and matching board metadata (F517038)', async () => {
+    const command = async () => ({
+      projectNoticesPage: {
+        notices: [
+          wire('n1', 'github.com/acme/repo#main', 100, 't1'),
+          wire('n2', 'github.com/other/repo#main', 101, 't2'),
+        ],
+        more: false,
+      },
+    });
+    const got = await readNotices(command, 'github.com/Acme/Repo.git#main');
+    expect(got.map((r) => r.id)).toEqual(['n1']);
+
+    const boards: BoardModel[] = [{
+      projectId: 'github.com/Acme/Repo.git#main',
+      project: 'Repo',
+      tasks: [{ taskId: 't1', title: 'Ship fix' }] as unknown as BoardModel['tasks'],
+    } as unknown as BoardModel];
+
+    const pRows = personalRows([
+      { id: 'p1', projectId: 'github.com/acme/repo#main', taskId: 't1', revision: 1, acceptedMs: 100, createdMs: 100 },
+      { id: 'p2', projectId: 'github.com/other/repo#main', taskId: 't1', revision: 1, acceptedMs: 99, createdMs: 99 },
+    ], boards);
+    expect(pRows[0]?.project).toBe('Repo');
+    expect(pRows[0]?.title).toBe('Ship fix');
+    expect(pRows[1]?.project).toBe('github.com/other/repo#main');
+    expect(pRows[1]?.title).toBeUndefined();
+
+    const fRows = flowRows([
+      { id: 'f1', projectId: 'github.com/acme/repo#main', taskId: 't1', flowName: 'ci', text: 'ok', createdMs: 100 },
+    ], boards);
+    expect(fRows[0]?.project).toBe('Repo');
+    expect(fRows[0]?.title).toBe('Ship fix');
+
+    const nRows = noticeRows([
+      { id: 'n1', projectId: 'github.com/acme/repo#main', taskId: 't1', revision: 1, acceptedMs: 100, channel: '#eng', createdMs: 100 },
+    ], boards);
+    expect(nRows[0]?.project).toBe('Repo');
+    expect(nRows[0]?.title).toBe('Ship fix');
   });
 });

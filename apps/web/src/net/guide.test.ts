@@ -38,4 +38,9 @@ describe('the Agora guide', () => {
     }
     setLanguage('en');
   });
+
+  it('matches agentsWithoutGuide when agent.projectId differs by case or .git suffix', () => {
+    const item = { name: GUIDE_NAME, code: TAKES_NO_SKILLS };
+    expect(agentsWithoutGuide([{ projectId: 'github.com/Org/Repo.git#1', notGivenItems: [item] }], 'github.com/org/repo#1')).toHaveLength(1);
+  });
 });

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import {
-  MAX_FOLDERS, MAX_PROJECTS, STORAGE_KEY, addProject, mergeProjectLists, pinProject, projectIdOk, projectListSnapshot, projectListValue, readProjectList,
-  putBackProject, removeProject, resetProjectList, restoreProject, type ProjectEntry,
+  MAX_FOLDERS, MAX_PROJECTS, STORAGE_KEY, addProject, isProjectRemoved, isQuietProject, mergeProjectLists, pinProject, projectIdOk, projectListSnapshot, projectListValue, readProjectList,
+  putBackProject, removeProject, resetProjectList, restoreProject, runningInProject, type ProjectEntry, type ProjectList,
 } from './projectList';
 import { sidebarProjects } from './sidebarProjects';
 
@@ -185,5 +185,74 @@ describe('the left list by project', () => {
     // A project kept by a name of its own: the name finds it with all its agents.
     const named = new Map([['auth', entry(1, { name: 'auth-service' })]]);
     expect(sidebarProjects(fleet, named, 'service').recent.map((p) => [p.key, p.agents.map((a) => a.name)])).toEqual([['auth', ['alpha', 'beta']]]);
+  });
+
+  it('counts running agents and detects non-quiet boards/agents across case/.git variants', () => {
+    expect(runningInProject([{ projectId: 'github.com/Org/Repo.git#1', closed: false }])('github.com/org/repo#1')).toBe(1);
+    expect(isQuietProject('github.com/org/repo#1', [{ projectId: 'github.com/Org/Repo.git#1', closed: false }], [], new Set())).toBe(false);
+    expect(isQuietProject(
+      'github.com/org/repo#1',
+      [],
+      [{ projectId: 'github.com/Org/Repo.git#1', tasks: [{ status: 'open' }], folders: [] }],
+      new Set(),
+    )).toBe(false);
+  });
+
+  it('detects removed projects across folded remote case in isProjectRemoved', () => {
+    const list: ProjectList = new Map([
+      ['github.com/Acme/Repo#root', { name: 'repo', folders: [], pinned: false, at: 1, removed: true }],
+      ['github.com/Acme/Active#root', { name: 'active', folders: [], pinned: false, at: 1, removed: false }],
+    ]);
+    expect(isProjectRemoved(list, 'github.com/acme/repo#root')).toBe(true);
+    expect(isProjectRemoved(list, 'github.com/acme/active#root')).toBe(false);
+    expect(isProjectRemoved(list, 'github.com/acme/other#root')).toBe(false);
+  });
+
+  it('merges pinned/kept list entry and hides removed project in sidebarProjects across folded remote case', () => {
+    const agents = [
+      agent('n1/a1', 'github.com/acme/repo#root', 10, { name: 'a1', machine: 'box', workspace: '/work/repo', closed: false }),
+    ];
+    const pinnedList: ProjectList = new Map([
+      ['github.com/Acme/Repo#root', { name: 'Custom Name', folders: [], pinned: true, at: 5 }],
+    ]);
+    const pinnedRes = sidebarProjects(agents, pinnedList);
+    expect(pinnedRes.pinned).toHaveLength(1);
+    expect(pinnedRes.pinned[0]?.name).toBe('Custom Name');
+    expect(pinnedRes.pinned[0]?.agents).toHaveLength(1);
+    expect(pinnedRes.recent).toHaveLength(0);
+
+    const removedList: ProjectList = new Map([
+      ['github.com/Acme/Repo#root', { name: '', folders: [], pinned: false, at: 5, removed: true }],
+    ]);
+    const removedRes = sidebarProjects(agents, removedList);
+    expect(removedRes.pinned).toHaveLength(0);
+    expect(removedRes.recent).toHaveLength(0);
+    expect(removedRes.other).toHaveLength(1);
+  });
+
+  it('deduplicates folded-case project ids across mutations and mergeProjectLists', () => {
+    resetProjectList();
+    const kv = new Memory();
+    addProject('github.com/Acme/Repo#root', 'Repo', { node: 'n1', path: '/w1' }, false, kv, 100);
+    pinProject('github.com/acme/repo#root', true, 'Repo', kv, 200);
+    expect(projectListSnapshot(kv).size).toBe(1);
+
+    removeProject('github.com/acme/repo#root', kv, 300);
+    expect(projectListSnapshot(kv).size).toBe(1);
+    expect([...projectListSnapshot(kv).values()][0]?.removed).toBe(true);
+
+    putBackProject('github.com/Acme/Repo#root', 'Repo', kv, 400);
+    expect(projectListSnapshot(kv).size).toBe(1);
+    expect([...projectListSnapshot(kv).values()][0]?.removed).toBeFalsy();
+
+    const local: ProjectList = new Map([
+      ['github.com/Acme/Repo#root', { name: 'Repo', folders: [], pinned: true, at: 100 }],
+    ]);
+    const remote: ProjectList = new Map([
+      ['github.com/acme/repo#root', { name: '', folders: [], pinned: false, at: 200, removed: true }],
+    ]);
+    const merged = mergeProjectLists(local, remote);
+    expect(merged.size).toBe(1);
+    expect([...merged.values()][0]?.removed).toBe(true);
   });
 });

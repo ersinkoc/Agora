@@ -5,6 +5,7 @@
 import guideFile from '../../../../docs/skills/agora-mesh/SKILL.md?raw';
 import type { AgentTileModel } from '../model';
 import type { ShareItemDef, SharedItem } from './share';
+import { sameProject } from '../terminal/typingGrant';
 
 /** The guide's name as a shared skill, as its own header names it. */
 export const GUIDE_NAME = 'agora-mesh';
@@ -47,5 +48,5 @@ export const TAKES_NO_SKILLS = 'kind_takes_no_skills';
 
 /** The agents of `projectId` whose machine said, at their last start, that their kind does not take the guide. */
 export function agentsWithoutGuide<A extends Pick<AgentTileModel, 'projectId' | 'notGivenItems'>>(agents: readonly A[], projectId: string): A[] {
-  return agents.filter((a) => a.projectId === projectId && (a.notGivenItems ?? []).some((i) => i.name === GUIDE_NAME && i.code === TAKES_NO_SKILLS));
+  return agents.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectId) && (a.notGivenItems ?? []).some((i) => i.name === GUIDE_NAME && i.code === TAKES_NO_SKILLS));
 }

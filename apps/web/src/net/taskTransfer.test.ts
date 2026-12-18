@@ -38,6 +38,15 @@ describe('handing a task on at its checkpoint', () => {
     expect(handOnTargets(agents, 'p', 'lap', 'lap/a').map((a) => a.id)).toEqual(['lap/b']);
   });
 
+  it('matches unfolded remote project ids with the board folded project id', () => {
+    const agents = [
+      agent('lap/holder', { projectId: 'github.com/acme/repo#main' }),
+      agent('lap/target', { projectId: 'github.com/Acme/Repo.git#main' }),
+      agent('lap/other', { projectId: 'github.com/acme/other#main' }),
+    ];
+    expect(handOnTargets(agents, 'github.com/acme/repo#main', 'lap', 'lap/holder').map((a) => a.id)).toEqual(['lap/target']);
+  });
+
   it('names the checkpoint claim, the target identity and its live run', () => {
     const id = newTransferId();
     const t = transferRequest('p', 't-1', 'lap', checkpoint, agent('lap/b'), id)!;

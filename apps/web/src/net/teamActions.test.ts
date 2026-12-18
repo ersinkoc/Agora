@@ -116,4 +116,24 @@ describe('what each role does', () => {
     expect(readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort()).toEqual([...TEAM_ROLES].sort());
     for (const role of TEAM_ROLES) expect(t(`team-role-${role}-about`), role).toBe(readFileSync(`${dir}/${role}.md`, 'utf8').trim().replace(/\s+/g, ' '));
   });
+
+  it('folds projectId in ineligibleReason and teamCandidates (F517041)', () => {
+    const match = agent({ id: 'm1/agent-1', projectId: 'github.com/Acme/Repo.git#main' });
+    const other = agent({ id: 'm1/agent-2', projectId: 'github.com/other/repo#main' });
+    const board = { projectId: 'github.com/acme/repo#main' };
+    const online = new Set(['m1']);
+    expect(ineligibleReason(match, board, online)).toBeUndefined();
+    expect(ineligibleReason(other, board, online)?.key).toBe('team-reason-other-project');
+    expect(teamCandidates([match, other], board, online).map((c) => c.agent.id)).toEqual(['m1/agent-1']);
+  });
+
+  it('resolves projectNames across folded remote case in ineligibleReason (F517097)', () => {
+    const other = agent({ id: 'm1/agent-2', projectId: 'github.com/Acme/Other#main' });
+    const board = { projectId: 'github.com/acme/repo#main' };
+    const names = new Map([['github.com/acme/other#main', 'Other Repo']]);
+    expect(ineligibleReason(other, board, new Set(['m1']), names)).toEqual({
+      key: 'team-reason-other-project',
+      project: 'Other Repo',
+    });
+  });
 });

@@ -172,3 +172,11 @@ it('a private prompt edit cannot authorize publication to the shared library', a
   expect(await verify(publicBytes)).toBe(false);
   expect(await verify(Uint8Array.from([...new TextEncoder().encode('private-prompt-v1\0'), ...publicBytes]))).toBe(true);
 });
+
+it('accepts system_prompt scoped to a projectId differing by case or .git suffix', async () => {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const content = { name: 'prompt-a', kind: 'system_prompt', systemPrompt: { description: 'Desc', text: 'Be helpful' } } as const;
+  const item = { ...content, scope: { projectId: 'github.com/org/repo#1', kinds: [] }, hash: await itemHash(content), signer: 'owner', issuedMs: 1, refused: [] };
+  const { prompt } = await promptLaunch({ id: 'owner', keys } as never, { item }, 'github.com/Org/Repo.git#1', 'claude-code', [], [], [], '', false);
+  expect(prompt.name).toBe('prompt-a');
+});

@@ -3,6 +3,7 @@
 // `agora-share-item-v1` on a name (a publish, or a removal with an empty hash). The node verifies every word with its own trust.
 import { signedList, signedPairs, toHex, type Device } from './approval';
 import { hasHidden, visible } from './hidden';
+import { sameProject } from '../terminal/typingGrant';
 
 export type ShareKind = 'mcp_server' | 'skill' | 'system_prompt';
 export interface ShareValue { name: string; value: string }
@@ -226,7 +227,7 @@ export interface PromptSelection { item: SharedItem; edit?: string }
 export async function promptLaunch(device: Device, selection: PromptSelection, projectId: string, kind: string,
   ids: string[], confirmed: string[], settings: [string,string][], account: string, identityChange: boolean) {
   const x = selection.item;
-  if (!x.systemPrompt || x.kind !== 'system_prompt' || (x.scope.projectId && x.scope.projectId !== projectId)
+  if (!x.systemPrompt || x.kind !== 'system_prompt' || (x.scope.projectId && !sameProject(x.scope.projectId, projectId))
       || (x.scope.kinds.length && !x.scope.kinds.includes(kind))) throw new Error('share.scope');
   const content = { name: x.name, kind: x.kind, systemPrompt: x.systemPrompt } as const;
   if (await itemHash(content) !== x.hash) throw new Error('share.digest');

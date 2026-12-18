@@ -3,6 +3,7 @@
 // board) at the exact team version the window holds; the writer checks it and answers with the team or a refusal. Pure.
 import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import type { CommandBody } from './live';
 import { boardFullKey, refusalKey } from './refusal';
 import { runBytes, runHex, WIRE_ROLE, type TeamIdentity, type TeamRoleName, type TeamV } from './team';
@@ -28,6 +29,14 @@ export function candidateOf(agent: AgentTileModel): TeamCandidate | undefined {
   return { agent, identity: { node, agent: agent.id.slice(slash + 1), firstRun: agent.firstRunId }, run };
 }
 
+function lookupProjectName(projectNames: ReadonlyMap<string, string> | undefined, projectId: string): string | undefined {
+  if (!projectNames) return undefined;
+  const direct = projectNames.get(projectId) ?? projectNames.get(foldProjectId(projectId));
+  if (direct !== undefined) return direct;
+  for (const [id, name] of projectNames) if (sameProject(id, projectId)) return name;
+  return undefined;
+}
+
 /** Why an agent cannot be chosen for this board's team, or undefined when eligible. */
 export function ineligibleReason(
   agent: AgentTileModel,
@@ -38,8 +47,8 @@ export function ineligibleReason(
   if (agent.closed) return { key: 'team-reason-ended' };
   if (!agent.kind || agent.kind === 'shell') return { key: 'team-reason-terminal' };
   if (!agent.machineId || !online.has(agent.machineId)) return { key: 'team-reason-offline' };
-  if (agent.projectId !== board.projectId) {
-    const project = agent.project || (agent.projectId ? projectNames?.get(agent.projectId) : undefined) || agent.projectId || '—';
+  if (!agent.projectId || !sameProject(agent.projectId, board.projectId)) {
+    const project = agent.project || (agent.projectId ? lookupProjectName(projectNames, agent.projectId) : undefined) || agent.projectId || '—';
     return { key: 'team-reason-other-project', project };
   }
   if (board.writer && agent.machineId !== board.writer.id) {
@@ -55,7 +64,7 @@ export function ineligibleReason(
  */
 export function teamCandidates(agents: readonly AgentTileModel[], board: { projectId: string; writer?: { id: string } }, online: ReadonlySet<string>): TeamCandidate[] {
   return agents.flatMap((a) => {
-    if (a.projectId !== board.projectId || !a.kind || a.kind === 'shell' || (board.writer && a.machineId !== board.writer.id)) return [];
+    if (!a.projectId || !sameProject(a.projectId, board.projectId) || !a.kind || a.kind === 'shell' || (board.writer && a.machineId !== board.writer.id)) return [];
     const c = candidateOf(a);
     return c && online.has(c.identity.node) ? [c] : [];
   });

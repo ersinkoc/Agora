@@ -4,6 +4,7 @@
 // channel. A refusal stops reads until the next connection, so an older hub gets at most one denied request per connection.
 import { useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora.js';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { CommandError, type CommandBody } from './live';
 import type { BoardModel, View } from './view';
 import { num } from './view';
@@ -34,7 +35,7 @@ export async function readNotices(command: Command, projectId: string): Promise<
   let afterNoticeId = '';
   for (let page = 0; page < NOTICE_PAGES; page++) {
     const r = await command('', { projectNoticesPage: { projectId, afterCreatedMs, afterNoticeId, limit: NOTICE_PAGE } });
-    const got = (r.projectNoticesPage?.notices ?? []).map(noticeOf).filter((n) => n.projectId === projectId && n.id);
+    const got = (r.projectNoticesPage?.notices ?? []).map(noticeOf).filter((n) => sameProject(n.projectId, projectId) && n.id);
     rows.push(...got);
     const last = got[got.length - 1];
     if (!r.projectNoticesPage?.more || !last) break;
@@ -224,12 +225,12 @@ export function usePersonalNotices(command: Command | undefined, view: View | un
 
 /** The newest `limit` personal notices as Team chat rows, with titles from the boards (a task the window cannot see has none). */
 export function personalRows(notices: readonly PersonalNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
-  const byProject = new Map(boards.map((b) => [b.projectId, b]));
+  const byProject = new Map(boards.map((b) => [foldProjectId(b.projectId), b]));
   return [...notices]
     .sort((a, b) => b.acceptedMs - a.acceptedMs || b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
     .slice(0, limit)
     .map((n) => {
-      const board = byProject.get(n.projectId);
+      const board = byProject.get(foldProjectId(n.projectId));
       const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
       return {
         id: `personal-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.acceptedMs, personal: true as const,
@@ -240,12 +241,12 @@ export function personalRows(notices: readonly PersonalNoticeModel[], boards: re
 
 /** ADR-0169 Amendment B: the newest `limit` flow messages to this person as Team chat rows, with the task's title from the boards. */
 export function flowRows(flows: readonly FlowNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
-  const byProject = new Map(boards.map((b) => [b.projectId, b]));
+  const byProject = new Map(boards.map((b) => [foldProjectId(b.projectId), b]));
   return [...flows]
     .sort((a, b) => b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
     .slice(0, limit)
     .map((n) => {
-      const board = byProject.get(n.projectId);
+      const board = byProject.get(foldProjectId(n.projectId));
       const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
       return {
         id: `flow-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.createdMs, flow: { name: n.flowName, text: n.text },
@@ -256,12 +257,12 @@ export function flowRows(flows: readonly FlowNoticeModel[], boards: readonly Boa
 
 /** The newest `limit` notices, with titles from the boards; a task the window has not seen yet has none (the row says so). */
 export function noticeRows(notices: readonly ProjectNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
-  const byProject = new Map(boards.map((b) => [b.projectId, b]));
+  const byProject = new Map(boards.map((b) => [foldProjectId(b.projectId), b]));
   return [...notices]
     .sort((a, b) => b.acceptedMs - a.acceptedMs || b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
     .slice(0, limit)
     .map((n) => {
-      const board = byProject.get(n.projectId);
+      const board = byProject.get(foldProjectId(n.projectId));
       const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
       return { id: n.id, channel: n.channel, project: board?.project ?? n.projectId, atMs: n.acceptedMs, ...(title ? { title } : {}) };
     });

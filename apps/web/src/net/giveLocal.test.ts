@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { CommandBody } from './live';
-import { forgetGiveSupport, givableTasks, giveRequest, giveTask, LOCAL_WRITER, noteCapabilities, offersLocalGive, resendGive, type GiveTask } from './give';
+import { canStartFor, canTake, forgetGiveSupport, givableTasks, giveCandidates, giveRequest, giveTask, LOCAL_WRITER, noteCapabilities, offersLocalGive, resendGive, type GiveTask } from './give';
 
 afterEach(() => forgetGiveSupport());
 
@@ -78,5 +78,18 @@ describe('giving a local card', () => {
     expect(givableTasks(boards, agents).map((t) => t.writer)).toEqual(['laptop']);
     // An agent of the project on another machine does not make it givable.
     expect(givableTasks(boards, [agent('a2', 'desk')])).toEqual([]);
+  });
+
+  it('folds projectId in canTake, giveCandidates, and canStartFor (F517039)', () => {
+    const match = { ...agent('a1', 'laptop'), projectId: 'github.com/Acme/Repo.git#main' };
+    const other = { ...agent('a2', 'laptop'), projectId: 'github.com/other/repo#main' };
+    expect(canTake(match, 'github.com/acme/repo#main')).toBe(true);
+    expect(canTake(other, 'github.com/acme/repo#main')).toBe(false);
+    expect(giveCandidates([match, other], 'github.com/acme/repo#main').map((c) => c.agent.id)).toEqual(['laptop/a1']);
+
+    const projects = [{ node: 'laptop', projectId: 'github.com/Acme/Repo.git#main' }];
+    const machines = [{ id: 'laptop', online: true }];
+    expect(canStartFor(projects, machines, 'github.com/acme/repo#main')).toBe(true);
+    expect(canStartFor(projects, machines, 'github.com/other/repo#main')).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import { t } from '../i18n';
 import type { PaletteItem } from '../components/CommandPalette';
 import type { AgentTileModel } from '../model';
 import { visible } from './hidden';
+import { foldProjectId } from '../terminal/typingGrant';
 
 // The route of the machines page, and of one machine on it.
 export const machinesHash = (id?: string) => (id ? `#/machines/${encodeURIComponent(id)}` : '#/machines');
@@ -13,9 +14,13 @@ export const machineOfHash = (hash: string): string | undefined => (hash.startsW
 
 // The projects the fleet has agents in, once each, by name.
 export function projectsOf(agents: readonly AgentTileModel[]): { id: string; name: string }[] {
-  const out = new Map<string, string>();
-  for (const a of agents) if (a.projectId && !out.has(a.projectId)) out.set(a.projectId, a.project || a.projectId);
-  return [...out].map(([id, name]) => ({ id, name }));
+  const out = new Map<string, { id: string; name: string }>();
+  for (const a of agents) {
+    if (!a.projectId) continue;
+    const key = foldProjectId(a.projectId);
+    if (!out.has(key)) out.set(key, { id: a.projectId, name: a.project || a.projectId });
+  }
+  return [...out.values()];
 }
 
 // A part of the address hash decoded for the window to use. The hash is untrusted input (a link from anywhere), and a

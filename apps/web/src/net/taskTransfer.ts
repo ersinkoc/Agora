@@ -7,6 +7,7 @@ import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { fromHex } from './devices';
 import { refusalKey } from './refusal';
+import { sameProject } from '../terminal/typingGrant';
 
 export const TASK_TRANSFER_CAPABILITY = 'task.transfer.v1';
 /** The hub takes a hand-on of a task on the shared board (S8b). */
@@ -52,7 +53,7 @@ const runHexOk = (hex: string | undefined): hex is string => !!hex && /^[0-9a-f]
  *  on a machine in `machines` (connected and offering [`TRANSFER_TARGET_CAPABILITIES`]). */
 export function handOnTargets(agents: readonly AgentTileModel[], projectId: string, writer: string | undefined, holderId: string | undefined,
   machines?: ReadonlySet<string>): AgentTileModel[] {
-  return agents.filter((a) => a.projectId === projectId && a.id !== holderId && !a.closed && !a.interrupted
+  return agents.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectId) && a.id !== holderId && !a.closed && !a.interrupted
     && (writer ? a.machineId === writer : !!a.machineId && !!machines?.has(a.machineId))
     && isRun(a.runId) && runHexOk(a.firstRunId));
 }

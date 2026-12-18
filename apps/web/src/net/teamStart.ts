@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { bundledPreset, cleanInstruction, type ReadyPreset } from '../readyAgent/presets';
+import { sameProject } from '../terminal/typingGrant';
 import type { TeamRoleName } from './team';
 import { candidateOf, type TeamCandidate } from './teamActions';
 
@@ -27,7 +28,7 @@ export function teamStartChoices<P extends { node: string; projectId: string }, 
 ): { projects: P[]; machines: M[] } {
   const writer = board.writer?.id;
   const online = machines.filter((m) => m.online && (!writer || m.id === writer));
-  const kept = projects.filter((p) => !!board.projectId && p.projectId === board.projectId && online.some((m) => m.id === p.node));
+  const kept = projects.filter((p) => !!board.projectId && sameProject(p.projectId, board.projectId) && online.some((m) => m.id === p.node));
   return { projects: kept, machines: online.filter((m) => kept.some((p) => p.node === m.id)) };
 }
 
@@ -82,11 +83,11 @@ export function roleStartRows(board: { projectId: string; writer?: { id: string 
   const writer = board.writer?.id ?? '';
   const rows: RoleStartRow[] = [];
   for (const start of [...starts.values()]) {
-    if (start.projectId !== board.projectId || start.writer !== writer) continue;
+    if (!sameProject(start.projectId, board.projectId) || start.writer !== writer) continue;
     const agent = agents.find((a) => a.id === start.agentKey);
     const candidate = agent && candidateOf(agent);
     if (now >= start.untilMs || agent?.closed || (candidate && held.has(JSON.stringify(candidate.identity)))) continue;
-    const ready = !!candidate && online.has(candidate.identity.node) && agent?.projectId === board.projectId;
+    const ready = !!candidate && online.has(candidate.identity.node) && agent?.projectId !== undefined && sameProject(agent.projectId, board.projectId);
     rows.push({ start, state: !agent ? 'starting' : ready ? 'ready' : 'waiting', ...(agent ? { agent } : {}), ...(ready ? { candidate } : {}) });
   }
   return rows;

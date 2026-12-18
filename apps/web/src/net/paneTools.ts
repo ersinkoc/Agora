@@ -3,6 +3,7 @@
 import type { AgentTileModel } from '../model';
 import type { FileItem } from './files';
 import type { ToolPanel } from '../layout/panels';
+import { sameProject } from '../terminal/typingGrant';
 
 // One collator for every name comparison: building one per comparison is what made sorting thousands of names slow.
 const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -18,7 +19,7 @@ export const folderKey = (a: AgentTileModel): string => (a.workspaceRef ? `${a.w
 // belong to the folder, not to one of them: ADR-0052), only the chosen project's when one is chosen, the most changed first.
 export function changedFolders(fleet: readonly AgentTileModel[], projectId?: string): AgentTileModel[] {
   const byKey = new Map<string, AgentTileModel>();
-  for (const a of fleet) if ((a.filesChanged ?? 0) > 0 && (!projectId || a.projectId === projectId)) byKey.set(folderKey(a), a);
+  for (const a of fleet) if ((a.filesChanged ?? 0) > 0 && (!projectId || (a.projectId !== undefined && sameProject(a.projectId, projectId)))) byKey.set(folderKey(a), a);
   return [...byKey.values()].sort((a, b) => (b.filesChanged ?? 0) - (a.filesChanged ?? 0));
 }
 

@@ -88,4 +88,27 @@ describe('docs/ux/sidebar-projects.md: what + does', () => {
     expect(plusPlan(places, usual('build'), up())).toEqual({ act: 'off', offline: 'build' });
     expect(plusPlan(places, undefined, up('mac'))).toEqual({ act: 'off', offline: 'laptop' });
   });
+
+  it('includes known places whose projectId differs by case or .git suffix', () => {
+    expect(placesOf(
+      'github.com/org/repo#1',
+      [{ node: 'n1', projectId: 'github.com/Org/Repo.git#1', path: '/repo' }],
+      [],
+    )).toEqual([{ node: 'n1', path: '/repo' }]);
+  });
+
+  it('reads and replaces usualStartOf across folded remote case', () => {
+    const kv = new Memory();
+    rememberProjectStart('github.com/Acme/Repo#root', { node: 'n1', kind: 'codex', path: '/work/repo' }, kv, 10);
+    expect(usualStartOf('github.com/acme/repo#root', kv)).toEqual({
+      node: 'n1',
+      kind: 'codex',
+      path: '/work/repo',
+      at: 10,
+    });
+    expect(usualStartOf('github.com/acme/other#root', kv)).toBeUndefined();
+    rememberProjectStart('github.com/acme/repo#root', { node: 'n2', kind: 'claude-code', path: '/srv/repo' }, kv, 20);
+    expect(readStarts(kv.getItem(STORAGE_KEY)).size).toBe(1);
+    expect(usualStartOf('github.com/Acme/Repo#root', kv)?.node).toBe('n2');
+  });
 });

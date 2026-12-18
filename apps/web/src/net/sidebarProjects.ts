@@ -8,6 +8,7 @@ import type { AgentTileModel } from '../model';
 import { folderNameOf, projectKeyOf } from './fleet';
 import { matchesAgentNumber } from './agentNumber';
 import type { ProjectEntry, ProjectFolderRef, ProjectList } from './projectList';
+import { foldProjectId } from '../terminal/typingGrant';
 
 export interface SidebarProject {
   /** The row's key: the project id, or `local:<machine>:<folder>` for an agent whose machine gave no project id. */
@@ -49,26 +50,34 @@ export function sidebarProjects(agents: readonly AgentTileModel[], list: Project
   const ordered = fixed ? [...agents].sort((a, b) => (a.startedMs ?? 0) - (b.startedMs ?? 0)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) : agents;
   for (const a of ordered) {
-    const key = projectKeyOf(a);
+    const key = foldProjectId(projectKeyOf(a));
     const g = groups.get(key);
     if (g) g.push(a); else groups.set(key, [a]);
   }
+  const foldedList = new Map<string, { id: string; entry: ProjectEntry }>();
+  for (const [id, entry] of list) {
+    const k = foldProjectId(id);
+    const prev = foldedList.get(k);
+    if (!prev || entry.at > prev.entry.at) foldedList.set(k, { id, entry });
+  }
   const other: AgentTileModel[] = [];
   const rows: { row: SidebarProject; started: number; running: boolean }[] = [];
-  const keys = new Set([...groups.keys(), ...[...list].filter(([, e]) => !e.removed).map(([id]) => id)]);
+  const keys = new Set([...groups.keys(), ...[...foldedList].filter(([, v]) => !v.entry.removed).map(([k]) => k)]);
   for (const key of keys) {
-    const entry = list.get(key);
+    const listed = foldedList.get(key);
+    const entry = listed?.entry;
     const all = groups.get(key) ?? [];
     if (entry?.removed) {
       other.push(...(q ? all.filter((a) => agentMatches(a, q)) : all));
       continue;
     }
-    const name = nameOf(entry, all, key);
+    const rowKey = listed?.id ?? (all[0] ? projectKeyOf(all[0]) : key);
+    const name = nameOf(entry, all, rowKey);
     const shown = !q || fold(name).includes(q) ? all : all.filter((a) => agentMatches(a, q));
     if (q && shown.length === 0 && !fold(name).includes(q)) continue;
     const started = Math.max(entry?.at ?? 0, ...all.map((a) => a.startedMs ?? 0));
     const running = all.some((a) => !a.closed);
-    rows.push({ row: { key, name, agents: shown, pinned: !!entry?.pinned, kept: !!entry, folders: entry?.folders ?? [] }, started, running });
+    rows.push({ row: { key: rowKey, name, agents: shown, pinned: !!entry?.pinned, kept: !!entry, folders: entry?.folders ?? [] }, started, running });
   }
   const pinned = rows.filter((r) => r.row.pinned).map((r) => r.row).sort(compareNames);
   const recent = rows.filter((r) => !r.row.pinned)

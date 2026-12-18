@@ -11,6 +11,7 @@
 import { useSyncExternalStore } from 'react';
 import { plainText } from './agentKinds';
 import { hasHidden } from './hidden';
+import { sameProject } from '../terminal/typingGrant';
 
 export const STORAGE_KEY = 'agora.projects.v1';
 export const FORMAT_KEY = 'agora-projects';
@@ -117,15 +118,32 @@ export function trimProjectList(m: Map<string, ProjectEntry>): Map<string, Proje
   return new Map([...m].filter(([id]) => !drop.has(id)));
 }
 
+function findProjectEntry(projects: ProjectList, projectId: string): [string, ProjectEntry] | undefined {
+  const direct = projects.get(projectId);
+  if (direct) return [projectId, direct];
+  for (const pair of projects) if (sameProject(pair[0], projectId)) return pair;
+  return undefined;
+}
+
 /** The union of this browser's list and the hub's: by project the later time, the hub's on a tie; every time cut back to `limit`. Pure. */
 export function mergeProjectLists(local: ProjectList, remote: ProjectList, limit = Number.MAX_SAFE_INTEGER): Map<string, ProjectEntry> {
   const cut = (e: ProjectEntry): ProjectEntry => (e.at > limit ? { ...e, at: limit } : e);
   const out = new Map<string, ProjectEntry>();
-  for (const [id, e] of local) out.set(id, cut(e));
+  for (const [id, e] of local) {
+    const mine = cut(e);
+    const existing = findProjectEntry(out, id);
+    if (!existing || mine.at >= existing[1].at) {
+      if (existing && existing[0] !== id) out.delete(existing[0]);
+      out.set(id, mine);
+    }
+  }
   for (const [id, r] of remote) {
     const theirs = cut(r);
-    const mine = out.get(id);
-    if (!mine || theirs.at >= mine.at) out.set(id, theirs);
+    const mine = findProjectEntry(out, id);
+    if (!mine || theirs.at >= mine[1].at) {
+      if (mine && mine[0] !== id) out.delete(mine[0]);
+      out.set(id, theirs);
+    }
   }
   return trimProjectList(out);
 }
@@ -173,10 +191,13 @@ export const projectListSnapshot = (kv?: Pick<Storage, 'getItem'>): ProjectList 
  */
 export function addProject(id: string, name: string, folder: ProjectFolderRef, pin?: boolean, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id) || !pathOk(folder.path) || !folder.node) return;
-  const had = load(kv).projects.get(id);
+  const projects = load(kv).projects;
+  const found = findProjectEntry(projects, id);
+  const had = found?.[1];
   const kept = had && !had.removed ? had : undefined;
   const folders = [folder, ...(kept?.folders ?? []).filter((f) => f.node !== folder.node || f.path !== folder.path)].slice(0, MAX_FOLDERS);
-  const next = new Map(load(kv).projects);
+  const next = new Map(projects);
+  if (found) next.delete(found[0]);
   next.delete(id);
   next.set(id, { name: cleanProjectName(name) || kept?.name || '', folders, pinned: pin ?? kept?.pinned ?? false, at: now, ...(had?.extra ? { extra: had.extra } : {}) });
   save(next, kv);
@@ -185,9 +206,12 @@ export function addProject(id: string, name: string, folder: ProjectFolderRef, p
 /** Takes a project out of the person's list: a mark, so their other devices take it out too. Files, agents and the board stay. */
 export function removeProject(id: string, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
-  const had = load(kv).projects.get(id);
+  const projects = load(kv).projects;
+  const found = findProjectEntry(projects, id);
+  const had = found?.[1];
   if (had?.removed) return;
-  const next = new Map(load(kv).projects);
+  const next = new Map(projects);
+  if (found) next.delete(found[0]);
   next.delete(id);
   next.set(id, { name: '', folders: [], pinned: false, at: now, removed: true, ...(had?.extra ? { extra: had.extra } : {}) });
   save(next, kv);
@@ -196,10 +220,13 @@ export function removeProject(id: string, kv: KV | undefined = storage(), now = 
 /** Pins or unpins a project, adding it to the list when it was shown only because an agent runs in it. */
 export function pinProject(id: string, pinned: boolean, name = '', kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
-  const had = load(kv).projects.get(id);
+  const projects = load(kv).projects;
+  const found = findProjectEntry(projects, id);
+  const had = found?.[1];
   if (had && !had.removed && had.pinned === pinned) return;
   const kept = had && !had.removed ? had : undefined;
-  const next = new Map(load(kv).projects);
+  const next = new Map(projects);
+  if (found) next.delete(found[0]);
   next.delete(id);
   next.set(id, { name: kept?.name || cleanProjectName(name), folders: kept?.folders ?? [], pinned, at: now, ...(had?.extra ? { extra: had.extra } : {}) });
   save(next, kv);
@@ -208,7 +235,10 @@ export function pinProject(id: string, pinned: boolean, name = '', kv: KV | unde
 /** Puts back an entry as it was before a removal (Undo), as a new change. */
 export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
-  const next = new Map(load(kv).projects);
+  const projects = load(kv).projects;
+  const found = findProjectEntry(projects, id);
+  const next = new Map(projects);
+  if (found) next.delete(found[0]);
   next.delete(id);
   if (entry && !entry.removed) next.set(id, { ...entry, at: now });
   // An Undo of a project that was only shown because an agent runs in it puts it in the list (t-5494): an entry newer than the mark.
@@ -225,9 +255,12 @@ export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: 
  */
 export function putBackProject(id: string, name: string, kv: KV | undefined = storage(), now = Date.now()) {
   if (!idOk(id)) return;
-  const had = load(kv).projects.get(id);
+  const projects = load(kv).projects;
+  const found = findProjectEntry(projects, id);
+  const had = found?.[1];
   if (had && !had.removed) return;
-  const next = new Map(load(kv).projects);
+  const next = new Map(projects);
+  if (found) next.delete(found[0]);
   next.delete(id);
   next.set(id, { name: cleanProjectName(name), folders: [], pinned: false, at: now, ...(had?.extra ? { extra: had.extra } : {}) });
   save(next, kv);
@@ -248,10 +281,14 @@ const EMPTY: ProjectList = new Map();
 // For tests: forget what this visit held.
 export const resetProjectList = () => { current = undefined; frozen = false; };
 
+/** True when the project is marked removed in `list`. */
+export const isProjectRemoved = (list: ProjectList, projectId: string): boolean =>
+  !!findProjectEntry(list, projectId)?.[1].removed;
+
 /** How many running agents belong to a project (supports both id: and local: keys). */
 export const runningInProject = (
   fleet: readonly { closed?: boolean; projectId?: string; machineId?: string; machine?: string; workspace?: string }[],
-) => (id: string) => fleet.filter((a) => !a.closed && a.projectId === id).length;
+) => (id: string) => fleet.filter((a) => !a.closed && a.projectId !== undefined && sameProject(a.projectId, id)).length;
 
 /** True when a project has no running agent, no open/claimed/review task, and no workspace on a connected machine. */
 export function isQuietProject(
@@ -260,9 +297,9 @@ export function isQuietProject(
   boards: readonly { projectId: string; tasks: readonly { status: string }[]; folders: readonly { nodeId: string }[] }[],
   onlineNodes: ReadonlySet<string>,
 ): boolean {
-  if (fleet.some((a) => !a.closed && a.projectId === projectId)) return false;
+  if (fleet.some((a) => !a.closed && a.projectId !== undefined && sameProject(a.projectId, projectId))) return false;
   for (const b of boards) {
-    if (b.projectId !== projectId) continue;
+    if (!sameProject(b.projectId, projectId)) continue;
     if (b.tasks.some((t) => t.status !== 'done')) return false;
     if (b.folders.some((f) => onlineNodes.has(f.nodeId))) return false;
   }
