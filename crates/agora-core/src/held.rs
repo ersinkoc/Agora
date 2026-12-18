@@ -653,8 +653,12 @@ mod tests {
         assert_eq!(parse_threshold("2h"), Some(T));
         assert_eq!(parse_threshold(" 30m "), Some(30 * MIN));
         assert_eq!(parse_threshold("24h"), Some(24 * H));
+        assert_eq!(parse_threshold("1440m"), Some(24 * H));
         for bad in [
             "29m",
+            "1441m",
+            "+30m",
+            "+1h",
             "25h",
             "2",
             "h",
@@ -662,6 +666,8 @@ mod tests {
             "1.5h",
             "2H",
             "",
+            // Fits in u64, but multiplying (2^57 + 1) by milliseconds per hour would wrap to one hour.
+            "144115188075855873h",
             "99999999999999999999h",
         ] {
             assert_eq!(parse_threshold(bad), None, "{bad}");
