@@ -487,6 +487,17 @@ mod tests {
                 s.tasks[1].reviews = Some("t-9".into());
                 s
             },
+            // t-6162 follow-up: the same for a parent or a dependency the join does not bring (the node leaves such links out).
+            {
+                let mut s = snapshot.clone();
+                s.tasks[1].parent_task_id = Some("t-9".into());
+                s
+            },
+            {
+                let mut s = snapshot.clone();
+                s.tasks[1].depends_on = vec!["t-0".into()];
+                s
+            },
             {
                 let mut s = snapshot.clone();
                 s.team.as_mut().unwrap().team_version = 0;

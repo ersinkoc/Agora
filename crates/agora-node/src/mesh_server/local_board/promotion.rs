@@ -284,10 +284,11 @@ impl LocalBoards {
         if rows.len() > MAX_HANDOVER_TASKS {
             return Err(invalid());
         }
-        let tasks = rows
-            .into_iter()
-            .map(|row| task(row, &active_run, &redact, limits))
-            .collect::<io::Result<_>>()?;
+        let tasks = without_gone_links(
+            rows.into_iter()
+                .map(|row| task(row, &active_run, &redact, limits))
+                .collect::<io::Result<_>>()?,
+        );
         let leases = grants
             .into_iter()
             .map(|grant| {
@@ -627,6 +628,32 @@ fn lease_id(id: &str) -> bool {
     id.strip_prefix("l-")
         .and_then(|n| n.parse::<u64>().ok())
         .is_some_and(|n| n != 0 && id == format!("l-{n}"))
+}
+
+/// t-6162 follow-up: a done card's links to cards the join does not bring are left out. Retention removes a done card only when no
+/// card that is not done links to it, so only a done card can hold such a link: the done child of a trimmed parent, or a done card
+/// whose dependency or reviewed card was trimmed. Nothing waits on a done card, and the hub refuses a join whole for one link it cannot
+/// map. A card that is not done keeps its links as they are: one that pointed at a missing card is not a state retention makes, and the
+/// hub's refusal then says so.
+pub(super) fn without_gone_links(mut tasks: Vec<BoardJoinTaskV2>) -> Vec<BoardJoinTaskV2> {
+    let ids: BTreeSet<String> = tasks.iter().map(|t| t.task_id.clone()).collect();
+    for task in tasks
+        .iter_mut()
+        .filter(|t| t.state == BoardJoinTaskState::Done as i32)
+    {
+        if task
+            .parent_task_id
+            .as_ref()
+            .is_some_and(|p| !ids.contains(p))
+        {
+            task.parent_task_id = None;
+        }
+        task.depends_on.retain(|d| ids.contains(d));
+        if task.reviews.as_ref().is_some_and(|r| !ids.contains(r)) {
+            task.reviews = None;
+        }
+    }
+    tasks
 }
 
 pub(super) fn task(

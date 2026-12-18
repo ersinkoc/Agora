@@ -4029,6 +4029,83 @@ mod tests {
         check(&mesh, "after a restart");
     }
 
+    /// t-6162 follow-up: a promotion never sends a link to a card it does not bring, which the hub refuses the whole join for. A done
+    /// card whose parent and dependency retention removed (gone from the store, as the trim leaves it) goes without those links; a
+    /// card's links to cards the join brings stay.
+    #[test]
+    fn a_promotion_leaves_out_a_done_cards_links_to_cards_retention_removed() {
+        let dir = fresh_dir("promotion-gone-links");
+        // The card that will be done is the one claimed, so it has its holder as a finished card does.
+        let ids = board_of(
+            &dir,
+            &[
+                ("kept", None),
+                ("trimmed parent", None),
+                ("trimmed dependency", None),
+                ("after it", Some(0)),
+                ("done", None),
+            ],
+            4,
+        );
+        spoil(&dir, &ids[4], |row| {
+            row["state"] = json!("done");
+            row["parents"] = json!(ids[1].as_str());
+            row["dependencies"] = json!([ids[2].as_str(), ids[0].as_str()]);
+        });
+        // As retention leaves the store: the parent's and the dependency's rows are gone.
+        let file = dir.join(FILE);
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        stored["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["id"] != ids[1].as_str() && row["id"] != ids[2].as_str());
+        std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let (mut board, mesh) = reopen(&dir);
+        let request = agora_protocol::v1::BoardJoinV2 {
+            project_id: "p".into(),
+            transfer_id: vec![7; 16],
+        };
+        let snapshot = board
+            .prepare_transfer(&request, [9; 32], true, &mesh, |_| Ok(None), |_, _| {}, 1)
+            .unwrap();
+        let sent = |id: &TaskId| {
+            snapshot
+                .tasks
+                .iter()
+                .find(|t| t.task_id == id.as_str())
+                .unwrap()
+                .clone()
+        };
+        let done = sent(&ids[4]);
+        assert_eq!(
+            done.parent_task_id, None,
+            "a trimmed parent's id is left out"
+        );
+        assert_eq!(
+            done.depends_on,
+            [ids[0].as_str()],
+            "only the dependency the join brings"
+        );
+        assert_eq!(
+            sent(&ids[3]).depends_on,
+            [ids[0].as_str()],
+            "an open card's link stays"
+        );
+        let all: std::collections::BTreeSet<&str> =
+            snapshot.tasks.iter().map(|t| t.task_id.as_str()).collect();
+        for task in &snapshot.tasks {
+            for link in task
+                .parent_task_id
+                .iter()
+                .chain(&task.depends_on)
+                .chain(&task.reviews)
+            {
+                assert!(all.contains(link.as_str()), "{} links {link}", task.task_id);
+            }
+        }
+    }
+
     /// t-6718 (review card): the same for a dependency. A done card waits on nothing, so the trim may take a done card a newer done card
     /// depended on; that newer card must still be on the board after a restart, as it was before it.
     #[test]

@@ -233,8 +233,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     stops). No `Provides` is needed (nothing depends on the name; there are no maintainer scripts). Test it on a Linux machine: `dpkg -i`
     the old `.deb`, then the new one, and `apt install ./new.deb`.
   - **Today:** left as is (agent-191), since the condition has not happened.
-- **A removed card's done children keep a parent id that no longer resolves** (t-6162, t-6718). Retention removes a done card whose
-  done children stay; both are done, so nothing waits on it, and no reader fails on the dangling id. Clear it only if a reader needs it.
 - **Co-owners and the hub record** (ADR-0086 step 3; kept as it is by K21, 2026-12-03). Only the hub owner's own devices (the person `owner`) sign a hub
   record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
