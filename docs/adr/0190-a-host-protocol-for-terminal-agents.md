@@ -285,3 +285,66 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
   acknowledges is not asked once a minute; an accepted one ends the hold, and the `mesh-host-unreached` doctor line, at once.
 - **Budget.** The hourly standby budget (ADR-0167) counts a wake that reached the host whether it took it or not; one that found no
   connection costs nothing.
+
+## Amendment A. Version 2: the provider, model and effort a host runs (t-10413)
+
+Status: Proposed
+Date: 2026-12-18
+Task: t-10413
+
+Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224), from the maintainer's wish of 2026-12-18 ("Agora shows the
+provider, model and effort a WrongStack terminal actually runs, and can start it with them"). Decision 8 reserved version 2 for these
+values and asked for the maintainer's word and a record of their own first; this is that record. **No `schema/` or protobuf change**:
+the values travel on the local report socket and are carried into events that exist today. Nothing is built before the maintainer
+decides.
+
+**Why.** A host's run can change its provider, model or reasoning effort inside its own screen after it started (WrongStack's TUI
+does), so the values it was started with (the launch settings, ADR-0066) stop saying what it runs. The window already shows Claude
+Code's "model · effort" line; a WrongStack tile should read the same and stay current.
+
+**1. What version 2 adds.** Three optional parameters of `agora/report_state`: `provider`, `model` and `effort`, each a string. A host
+sends them on `session_start` and on any later report once one of them changed, `route_changed` among them (the event decision 2's
+table already names, version 2 only). It sends them only when `AGORA_HOST_PROTOCOL` is 2 or more; below that it sends none, as the
+table says for `route_changed`. An empty string says the value is not known now. Nothing else changes: version 2 is version 1 plus these
+three parameters and `route_changed`.
+
+**2. How the node takes them.** The node speaks versions 1 and 2 (`host_probe::HOST_PROTOCOL` = 2) and sets the highest one both lists
+hold, as decision 8 says (WrongStack 1.8.16 lists `[1, 2]`, so 2). It reads the three parameters only from a run in host mode at
+version 2, and only from the process it started (`peer == report_root`, the rule decision 6 set for mail and acknowledgements); from a
+process the agent started in turn, a report keeps its state and its three values are dropped. Each value must be a plain value, the
+rule of a launch setting (`agora_adapters::manifest::valid_setting_value`: an ASCII letter or digit first, then letters, digits and
+`. _ : / @ + -`, at most 128 characters), and must not contain `://`; a value that fails is dropped alone (the report still counts).
+The values are never logged or audited. A reported value never becomes part of a command line: a resume uses the launch settings the
+run was started with (`[sessions] launch_args`, ADR-0179), never what the run reported later.
+
+**3. Where the values go (existing events).** The window's "model · effort" line already reads, in order, `AgentSessionOptions.
+current_model`, the `AgentSessionConfig` option of category `THOUGHT_LEVEL`, the launch settings and `AgentUsageReported.model`
+(`apps/web/src/net/view.ts`, `modelAndEffort`), and the hub keeps both session events per agent. So when a value changes, the node
+sends, at most once a second per agent (the latest values win):
+
+- `AgentSessionOptions { agent_id, current_model: <model> }`, with no modes and no models listed;
+- `AgentSessionConfig { agent_id, options }` with `{ id: "effort", category: THOUGHT_LEVEL, type: SELECT, current: <effort>, choices: [] }`
+  and `{ id: "provider", category: MODEL_CONFIG, type: SELECT, current: <provider>, choices: [] }`. The option names stay empty: the
+  window labels them from their category and id (no text from Rust).
+
+A version 1 run, a screen-mode run and every other kind send none of these, as before.
+
+**4. Old and new.** An old node never sets 2, so a version 2 tool sends no values and the line comes from the launch settings. A new
+node and a tool that lists only `[1]`: the same. A new node and a version 2 tool: the line follows the run.
+
+**5. Open point, checked before the window step is built.** The window must not offer a picker for a terminal agent whose session
+options have no choices: `SessionBar` and the prompt box render model and option pickers from these events, and `AgentSetModel` and
+`AgentSetConfigOption` are refused for a terminal agent. If they would show, the fix is in the window (no picker without choices, or
+none for a terminal agent), never in the schema.
+
+**6. Security.** The values are the host's own words, untrusted text shown to the person as written, never a sender's or another
+agent's (T4 holds: nothing from the mesh rides here). They are bounded and plain (point 2), taken only from the run's own process, and
+never put on a command line. A child tool holding the token cannot change what the window shows. T156 gains this half sentence.
+
+**7. Build slices, after the maintainer's word.** (a) Node: version 2 negotiation, the three parameters with their rules, the events,
+the per-second limit; tests with the fake host (`report = "session_start"` with values, a later `route_changed`, a child's values
+dropped, a bad value dropped alone, a version 1 run that never sends them). (b) Window: the open point, and the WrongStack tile's line;
+a test with the events as the hub sends them. (c) Docs: mesh-tools.md (the host-mode section), this record's build note, T156.
+
+**Question for the maintainer.** Version 2 as above (three optional plain values on the existing report, carried into the existing
+session events, no schema change): yes or no?
