@@ -1,0 +1,1 @@
+- On a phone the 3D Office keeps its buildings' tags apart: Time and Labels fold behind one **Time and labels** button, each choice is one field, and the opened legend takes the whole stage instead of sliding under the controls.

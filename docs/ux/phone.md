@@ -115,7 +115,9 @@ pinch zoom stays on.
    bar: Back is an icon named where it leads, then the title and the theme, as on every other phone screen. **Edit theme** (palette or This
    device) opens the theme editor ([themes.md](themes.md)) as a screen of its own (`#/theme`) with Back.
    **3D Office** (`#/office`, the maintainer's option (b), 2026-12-06) opens the Office as a screen of its own with Back, in its narrow
-   layout (the stage over Campus, Places and Traffic): where agents work, who needs you, what they wrote to each other. It answers
+   layout (the stage over Campus, Places and Traffic): where agents work, who needs you, what they wrote to each other. Under the scene
+   are the touch hint and two buttons, **Time and labels** (the two choices, each one field, shown over the buttons while open) and
+   **Camera views**, so the buildings' tags keep the stage's room; the opened **?** legend takes the whole stage and scrolls (t-10688). It answers
    nothing itself: its **Answer** (a Needs you row on Campus, or an agent's close-up) opens that agent's own screen, whose cards and bar
    answer with the phone's guard. A close-up keeps its Answer, with how long the request has waited, in a bar at the bottom of the screen
    while the agent asks, as the agent screen's own Allow and Deny bar is (t-3326,

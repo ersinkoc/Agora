@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAgentMenu, useAgentMenuAt } from '../components/agentMenu';
 import { SidebarNeeds } from './sidebarNeeds';
 import { useTouch } from '../terminal/KeyBar';
@@ -196,6 +196,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const engine = useRef<OfficeScene | null>(null);
   const topBar = useRef<HTMLDivElement>(null);
   const hud = useRef<HTMLDivElement>(null);
+  // t-10688: on a narrow stage the Time and Labels fields fold behind one button, so the controls leave the campus its room.
+  const [fieldsOpen, setFieldsOpen] = useState(false);
+  const fieldsId = useId();
   const previous = useRef(new Set<string>());
   const booted = useRef(false);
 
@@ -764,6 +767,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
               <button type="button" className="kit-btn kit-btn--sm" onClick={showPlaces}>{t('office-more-show')}</button></p>
               : <p>{t(walking ? 'office-walk-help' : touch ? 'office-controls-touch' : 'office-controls')}</p>}
             <div className="office-actions">
+              <div className="office-fields" id={fieldsId} data-open={fieldsOpen || undefined}>
               {!walking && !route && <label className="office-label-mode">
                 <span>{t('office-time-label')}</span>
                 <select aria-label={t('office-time-label')} value={timeMode} onChange={(event) => chooseTimeMode(event.target.value as TimeOfDayMode)}>
@@ -790,6 +794,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   <option value="none">{t('office-labels-none')}</option>
                 </select>
               </label>}
+              </div>
+              {!walking && !route && <button type="button" className="kit-btn kit-btn--sm office-button office-narrow-only" aria-expanded={fieldsOpen}
+                aria-controls={fieldsId} onClick={() => setFieldsOpen((open) => !open)}>{t('office-fields')}</button>}
               {viewActions.map((action) => <button key={action.key} type="button" className={`kit-btn kit-btn--sm office-button office-wide-only${action.key === 'motion' ? ' office-motion' : ''}`}
                 aria-pressed={action.pressed} onClick={action.run}>{action.label}</button>)}
               {/* t-3145: a narrow stage folds the camera's buttons into one menu, so they leave the campus room. */}

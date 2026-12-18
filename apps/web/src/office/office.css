@@ -320,7 +320,8 @@
   .office-tag, .office-row, .office-button, .office-nav select { min-height: var(--tap); }
   /* t-3145: the rest of what a finger presses in the Office: the legend's summary, the Labels choice and the "+N" tag. */
   .office-legend summary { display: flex; align-items: center; min-height: var(--tap); }
-  .office-actions .office-label-mode select, .office-actions .office-label-mode > span { min-height: var(--tap); }
+  .office-actions .office-label-mode { min-height: var(--tap); }
+  .office-actions .office-label-mode select { min-height: calc(var(--tap) - 2px); }
   .office-label-more { min-width: var(--tap); justify-content: center; }
 }
 
@@ -587,6 +588,18 @@
   .office-legend summary::before { margin-inline-end: 0; }
   .office-legend:not([open]) .office-legend-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .office-wide-only, .office-building-tag .office-project-chips, .office-building-tag .office-change-note { display: none; }
+  /* t-10688: Time and Labels fold behind their button; opened, they stand over the buttons, each the row's width, so a long choice
+     ("Yerel saatime uygun") is never cut. */
+  .office-actions .office-fields { display: none; }
+  .office-actions .office-fields[data-open] { order: -1; display: flex; flex-direction: column; gap: var(--space-1); width: 100%; }
+  .office-fields .office-label-mode { width: 100%; }
+  .office-fields .office-label-mode select { flex: 1; }
+  /* The legend opened: the card takes the stage's width over the controls and scrolls inside the stage; the controls step aside. */
+  .office-top:has(.office-legend[open]) { z-index: 3; bottom: var(--space-3); }
+  .office-title:has(.office-legend[open]) { flex: 1; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
+  .office-legend[open] { flex-basis: 100%; }
+  .office-legend[open] dl { max-width: none; }
+  .office-stage:has(.office-legend[open]) :is(.office-hud, .office-labels) { visibility: hidden; }
 }
 .office-tally { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
 .office-tally .state { gap: 0.2rem; font-size: var(--text-12); font-weight: 650; }
@@ -651,21 +664,27 @@
 .office-label-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .office-label-lines path { fill: none; stroke: color-mix(in srgb, var(--text-muted) 55%, var(--border)); stroke-width: 1.5; stroke-linecap: round; }
 .office-label-lines path.office-label-anchors { fill: var(--surface-1); stroke: var(--accent); stroke-width: 2; }
-.office-label-mode { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
-/* t-6313 O8: the caption sits over the scene, so it gets the hint's backing; over a light floor in the dark theme it was nearly gone. */
-.office-label-mode > span {
-  display: inline-flex; align-items: center; box-sizing: border-box; min-height: 2rem; padding: 0 var(--space-2);
-  border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1);
+/* One field: its caption and its choice inside one box (t-10688: a caption boxed on its own read as a button beside the field). The box
+   has the hint's backing (t-6313 O8: over a light floor in the dark theme the caption was nearly gone). */
+.office-label-mode {
+  display: inline-flex; align-items: center; gap: var(--space-1); box-sizing: border-box; min-height: 2rem; padding-inline-start: var(--space-2);
+  border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12);
 }
+.office-label-mode:focus-within { border-color: var(--accent); }
+.office-label-mode > span { flex: none; }
 .office-label-mode select {
-  min-height: 2rem;
+  min-width: 0;
+  min-height: calc(2rem - 2px);
   padding: 0 var(--space-1);
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-s);
-  background: var(--surface-1);
+  background: transparent;
   color: var(--text);
   font-size: var(--text-12);
 }
+.office-label-mode select:focus-visible { outline: none; }
+/* The fields sit in the controls' row as they are; on a narrow stage they fold (below). */
+.office-fields { display: contents; }
 /* t-4667: opaque like every tag (the model showed through its words); dashed edge and muted words say offline. */
 .office-building-tag[data-online='false'] { border-style: dashed; color: var(--text-muted); }
 /* A change just landed here: a short ring on the tag (never amber: a change is not a state), and the last-change line under it. */

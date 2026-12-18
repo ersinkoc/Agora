@@ -4022,6 +4022,7 @@ office-all-floors = All floors
 office-reset = Reset camera
 # t-3145: on a narrow stage the camera controls are one menu.
 office-view-menu = Camera views
+office-fields = Time and labels
 office-fullscreen = Full screen
 office-exit-fullscreen = Exit full screen
 office-loading = Opening the office…
