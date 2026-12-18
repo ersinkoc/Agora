@@ -286,9 +286,11 @@ The existing settings argument and hook report protocol carry it.
 - **A fresh name per launch (for the node step).** While a grant holds the file, without delete sharing, nothing can be renamed over it;
   a launch of the same agent whose earlier grant is still held writes its settings under a new name.
 
-## Amendment E (Proposed, 2026-12-18, t-10808) — A hook shell that starts under confinement
+## Amendment E (Accepted, 2026-12-18, t-10808) — A hook shell that starts under confinement
 
-Status: Proposed. Not built; nothing below changes the token until the maintainer decides.
+Status: Accepted with option (b), the maintainer, 2026-12-18 ("adr ler için önerilerini onaylıyorum", relayed by agent-224,
+about 23:35); the earlier status was Proposed. Built only as the recommendation below says: after the measurement passes. Not
+built yet.
 
 **Why.** Amendment D is built (t-10581): a confined run reads its hooks file. The hooks still cannot report. Claude Code runs a command
 hook in Git Bash, or with `"shell": "powershell"` in PowerShell, and neither starts under this token (S4,

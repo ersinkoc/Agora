@@ -37,6 +37,15 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-18 · A hook shell that starts under Windows confinement (ADR-0050 Amendment E, t-10808)
+
+The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
+[ADR-0050 Amendment E](../adr/0050-windows-agent-confinement.md#amendment-e-accepted-2026-12-18-t-10808--a-hook-shell-that-starts-under-confinement)
+is Accepted with option (b): per-run entries for the run's own SID on the `HKCU` keys down to PowerShell 7's policy key, as the window
+station entries are made; not the msys object directory. It is built only after a measurement in Windows CI or a disposable virtual
+machine shows the person can add those entries without elevation and PowerShell 7 runs a hook to the end with them; if not, neither is
+built. Built by agent-134 on WHITE (never on its live registry); reader agent-249.
+
 ### 2026-12-18 · A keystroke is not held behind a preview on a slow link (ADR-0193, t-10803)
 
 The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
