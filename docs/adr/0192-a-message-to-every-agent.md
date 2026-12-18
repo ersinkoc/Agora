@@ -185,7 +185,8 @@ other Proposed records may take them first.
    the fake host (ADR-0190).
    Build note (t-10595): the node keeps the ids it filed in memory (per agent, a day, at most 4096), not on disk, so a copy that comes
    again after a node restart is filed again; the mark itself is kept with the inbox item. A broadcast never resumes a dormant run and
-   never makes its sender a "waiting sender". The fake host's test comes with ADR-0190's host steps.
+   never makes its sender a "waiting sender". With ADR-0190's host, a wake reaches a host-mode run as a counts-only
+   `notifications/agora/unread` its host acknowledges, never typed (`crates/agora-node/tests/host_broadcast.rs`, t-10741).
 5. Window: the Everyone room, the composer, the palette entry, en/tr, visuals in both themes, phone frame.
 6. CLI and TUI; docs (`mesh-tools.md`, `protocol.md`, threat-model row), changelog.
 
