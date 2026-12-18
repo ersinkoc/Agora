@@ -977,6 +977,10 @@
   .ide-iconbtn, .menu-tile { min-width: var(--tap); }
   /* A colour swatch beside its hex field (the theme editor) is as wide as it is tall. */
   input[type='color'] { min-width: var(--tap); }
+  /* A machine's frame colours: larger dots, spaced so each one's invisible --tap target meets the next one's without covering it. */
+  .machine-colour { column-gap: calc(var(--tap) - 1.75rem); }
+  .machine-colour__swatch { position: relative; width: 1.75rem; height: 1.75rem; }
+  .machine-colour__swatch::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.75rem) / -2); }
   /* The widget kit's controls; the switch keeps its look and grows an invisible target around it. */
   .kit-btn, .kit-row, .kit-seg__item, button.kit-stat, a.kit-stat { min-height: var(--tap); }
   /* The start window's own controls. */

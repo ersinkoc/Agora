@@ -1,0 +1,1 @@
+- In a narrow Team chat reading pane, Reply, Mark unread and Archive wrap onto a second line instead of running off the edge, and a thread's messages show their subject under the sender instead of a few letters. On a touch screen a machine's frame colours are larger and easier to tap.
