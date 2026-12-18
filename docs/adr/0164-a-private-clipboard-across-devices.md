@@ -60,3 +60,64 @@ enrolled devices by default. The checks were run after the fact and are recorded
   including that a switch of panes, a refused paste and a missing typing grant send no terminal bytes.
 - Not checked: reconnect, sign-out and an older window with no capability, and a clipboard command that names a node, have no test of
   their own (the review's "Gaps"); WebKit does not launch on the Linux test machine.
+
+## Amendment B. Remove takes a shared item off every device, and the item names the device it came from (2026-12-18, t-10571)
+
+Status: Accepted 2026-12-13 in substance (the maintainer, seventh round item 26 (a), t-6693: "an ADR-0164 amendment and the additive
+clipboard delete command and sending-device label"); this text gives the exact schema it approved, and is built after the leader
+confirms that it is what item 26 (a) covers.
+
+**Why.** The Clipboard tab's **Remove** on an item from another device hides it in this window only (`sharedClipboard.ts` `hide`, held
+in memory): the hub keeps it for its 15 minutes, every other device still lists it, and this window shows it again after a reload. The
+protocol has `clear` (every item) but nothing for one item. A person who sent a copy by mistake (a token the password check did not
+catch) has to clear everything or wait.
+
+### Decisions
+
+1. **A per-item remove.** A new operation `ClipboardRemove { bytes item_id = 1; }` in `ClipboardCommand.operation` as `remove = 11`.
+   It is signed like every operation (the proof's tag is 11, then the item id with its length), so only an enrolled device of the
+   signed-in person can send it, under the same proof age, nonce, rate and size checks. The hub takes the item out of that person's
+   buffer; every device's next `list` no longer has it, and a `take` of it is refused as for an expired item. Any enrolled device may
+   remove any of the person's items (as any may `clear` them all): the clipboard is one person's, and the sender's own device is not
+   special.
+2. **A removed item cannot come back.** The hub keeps the item id in its recently-seen ledger (as it already does for an evicted,
+   expired or cleared item), so a retried `put` of the same id is answered with its original expiry and is **not** put back. Remove
+   does not advance the clear generation: other devices' puts in flight are not refused because of it.
+3. **The answer.** `ClipboardResult.remove = 6`, `ClipboardRemoveResult { bool removed = 1; }`: `true` when the item was there,
+   `false` when it was already gone (expired, removed by another device, cleared). Both are success: a remove is idempotent, so a
+   window that retries after a lost answer is never told it failed.
+4. **Capability.** A hub that handles it advertises `clipboard.remove.v1` beside `clipboard.v1`. A window that does not see it keeps
+   today's behaviour (Remove hides the item in this window only) and says so in the item's menu; it never sends `remove` to a hub
+   without the capability.
+5. **The sending device's label.** When the window seals a put, its preview's `source` gains `device`: the name the person gave this
+   device (the device-trust label), as `ClipboardSource` already allows (`device`, `machine`, `agent`). It is encrypted with the
+   preview, so the hub never sees it, and it survives a reload because it comes from the item, not from the receiving window's memory.
+   No schema change for it. A window that cannot open the preview shows no label, as today.
+
+### Approved schema
+
+| Item | Where | Checked free on `main` (2026-12-18) |
+|---|---|---|
+| `ClipboardCommand.remove = 11` (`ClipboardRemove`, 1 field) | `clipboard.proto` | the `operation` oneof ends at `challenge = 10` |
+| `ClipboardResult.remove = 6` (`ClipboardRemoveResult`, 1 field) | `clipboard.proto` | the `result` oneof ends at `challenge = 5` |
+| capability `clipboard.remove.v1` | hub `Welcome` | not used |
+
+Append-only, with golden fixtures for a remove and its two answers. `docs/specs/protocol.md` "Cross-device clipboard" gains the
+operation and its signed bytes; the threat-model row T139 gains: "a remove is one of the person's enrolled devices' signed operations;
+the removed id stays in the recently-seen ledger, so no retry renews it".
+
+### Tests (build)
+
+- Hub: a remove by an enrolled device takes the item off every device's list; `removed: false` for a missing, expired or removed id;
+  a retried put of a removed id is not listed again; another person's device, an unenrolled or revoked device, a stale or replayed
+  proof are refused and the item stays; remove leaves the clear generation as it was.
+- Window: Remove sends `remove` where the hub advertises it and the item is gone after a reload; without the capability it hides the item
+  locally and the menu says "only on this device"; a put carries `source.device`, and a receiving window shows it after a reload.
+
+### Alternatives considered
+
+- **A per-device hidden list on the hub.** Keeps an item that one device no longer wants on the others; the person asked for Remove,
+  and the item is theirs on every device.
+- **Clear only.** Takes every item; a person who sent one wrong copy loses the others.
+- **The device label in plain text on the hub.** The hub would learn which device sent each item; the sealed preview already has a place
+  for it.
