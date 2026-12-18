@@ -1269,6 +1269,8 @@ mod tests {
         let (home, scratch) = (base.join("home"), base.join("scratch"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&scratch).unwrap();
+        // A link to the folder exists only where links are made here (Unix); every use of it below is Unix-only too.
+        #[cfg(unix)]
         let linked = base.join("linked");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&home, &linked).unwrap();
