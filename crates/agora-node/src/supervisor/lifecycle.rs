@@ -33,6 +33,75 @@ impl Supervisor {
         crate::doctor::start_program_with(&agora_adapters::package::agora_home(), program, &dirs)
     }
 
+    /// ADR-0190 decision 1 (slice 2): whether a launch of `kind` runs in host mode: the kind has `[host]`, this run has its own mesh socket
+    /// and self reporting is on, and the tool's program says it speaks a protocol version the node does. Never waits: a program whose probe
+    /// has no answer yet is [`HostPlan::Unasked`], probed on a thread of its own once the launch is planned, and this launch runs as the
+    /// screen kinds do (the next one has the answer).
+    fn host_launch(&self, kind: &str, program: Option<&str>, extras: &Extras) -> HostPlan {
+        let Some(spec) = self.kinds.get(kind).and_then(|k| k.manifest.host.as_ref()) else {
+            return HostPlan::Screen;
+        };
+        let (Some(socket), Some(program)) = (extras.socket.as_deref(), program) else {
+            return HostPlan::Screen;
+        };
+        if self.self_report_off {
+            return HostPlan::Screen;
+        }
+        let Some(program) = self.host_program(kind, program) else {
+            return HostPlan::Screen;
+        };
+        match self.host_probes.cached(&program, spec) {
+            Some(crate::host_probe::Choice::Host { protocol, .. }) => {
+                match super::host_launch::prepare(
+                    socket,
+                    protocol,
+                    || new_report_token().ok(),
+                    || agora_platform::own_program().ok(),
+                ) {
+                    Some((token, vars)) => HostPlan::Host(HostLaunch {
+                        args: spec.args.clone(),
+                        protocol,
+                        token,
+                        vars,
+                    }),
+                    None => HostPlan::Screen,
+                }
+            }
+            Some(_) => HostPlan::Screen,
+            None => HostPlan::Unasked(program),
+        }
+    }
+
+    /// The file a `[host]` kind's program is, as the probe must see it: the launch's program found as `agora doctor` finds it (installed
+    /// by Agora, the node's `PATH`, the kind's install folders). A bare name the launch would find on the `PATH` is the found file here.
+    pub(super) fn host_program(&self, kind: &str, program: &str) -> Option<std::path::PathBuf> {
+        let dirs = self
+            .kinds
+            .get(kind)
+            .map(|k| crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()))
+            .unwrap_or_default();
+        crate::doctor::locate_with(&agora_adapters::package::agora_home(), program, &dirs)
+            .map(|found| found.path().to_path_buf())
+    }
+
+    /// ADR-0190 decision 1: starts the probe of every kind with `[host]` on a thread of its own, so the first launch after the node
+    /// starts finds the answer (a launch never waits for a probe). Never for a kind from the ACP registry (ADR-0190 Security: never for
+    /// a kind the owner may have turned off; such a kind is probed after a launch of it was planned). Harmless to call again.
+    pub fn warm_host_probes(&self) {
+        for (kind, entry) in &self.kinds {
+            if self.registry_kinds.contains(kind) {
+                continue;
+            }
+            if let (Some(spec), Some(first)) =
+                (&entry.manifest.host, entry.manifest.process.launch.first())
+            {
+                if let Some(program) = self.host_program(kind, &self.launch_program(kind, first)) {
+                    self.host_probes.warm(&program, spec);
+                }
+            }
+        }
+    }
+
     /// t-3447: the refusals of [`Self::refuse_reachable`] for the profile a terminal agent of `kind` will get in `worktree` (which
     /// need not exist yet), checked before the start writes anything (its worktree, its injected files). A node home the start cannot
     /// write (a full /tmp) then still gets its refusal, not a write's failure. The launch adds grants (its account, its files, its
@@ -122,6 +191,17 @@ impl Supervisor {
         if let Some(first) = argv.first_mut() {
             *first = self.launch_program(kind, first);
         }
+        // ADR-0190 decision 1: a kind with `[host]` whose tool says it speaks the protocol is started in host mode: the manifest's flag
+        // right after the program, and the host variables below. Anything else (an older tool, a probe not answered yet) is the screen.
+        let (host, unasked) = match self.host_launch(kind, argv.first().map(String::as_str), extras)
+        {
+            HostPlan::Host(h) => (Some(h), None),
+            HostPlan::Screen => (None, None),
+            HostPlan::Unasked(program) => (None, Some(program)),
+        };
+        if let Some(h) = &host {
+            argv.splice(1..1, h.args.iter().cloned());
+        }
         argv.extend(extras.options.iter().cloned());
         if let Some(text) = &extras.prompt {
             if !self.accepts_prompt(kind) {
@@ -147,7 +227,7 @@ impl Supervisor {
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.
         cfg.env_remove
-            .extend([REPORT_SOCKET_ENV, REPORT_TOKEN_ENV].map(String::from));
+            .extend(super::host_launch::HOST_ENV.map(String::from));
         // Memory pressure ends this agent alone, never the node and the others (its own scope where the system offers one). Not for a
         // confined agent: its confinement would keep the scope's helper from the user manager it needs.
         if cfg.sandbox.is_none() {
@@ -240,6 +320,14 @@ impl Supervisor {
             .get(kind)
             .is_some_and(|k| k.manifest.hooks.is_some() || k.manifest.status_line.is_some());
         let report_token = match extras.socket.as_deref() {
+            // ADR-0190 decision 5: a host-mode run gets the four host variables (a new token for this process, the protocol version
+            // spoken, the node's own program), the socket as the host connects to it.
+            _ if host.is_some() => host.as_ref().map(|h| {
+                cfg.env
+                    .retain(|(k, _)| !super::host_launch::HOST_ENV.contains(&k.as_str()));
+                cfg.env.extend(h.vars.iter().cloned());
+                h.token.clone()
+            }),
             Some(socket) if hooks && !self.self_report_off => {
                 new_report_token().ok().inspect(|token| {
                     cfg.env
@@ -274,6 +362,13 @@ impl Supervisor {
         // t-4575: whether this start gives the agent namespaces of its own (ADR-0151), what an update under the running node can break.
         let namespaced = cfg.sandbox.is_some()
             && agora_platform::agent_namespaces() == agora_platform::NamespaceSupport::Yes;
+        // ADR-0190 decision 1: the probe of a `[host]` kind's program with no answer yet, once its launch passed every check above.
+        if let (Some(program), Some(spec)) = (
+            unasked,
+            self.kinds.get(kind).and_then(|k| k.manifest.host.as_ref()),
+        ) {
+            self.host_probes.warm(&program, spec);
+        }
         Ok(super::spawn_plan::Planned {
             id: id.clone(),
             kind: kind.to_string(),
@@ -285,6 +380,7 @@ impl Supervisor {
             launch_file,
             scoped,
             report_token,
+            host_protocol: host.as_ref().map(|h| h.protocol),
             native_claude_hooks: (!self.self_report_off && sb.level == crate::sandbox::Level::Off)
                 .then(|| extras.native_claude_hooks.clone())
                 .flatten(),

@@ -628,6 +628,9 @@ pub struct TerminalHandle {
     line: Arc<InputLine>,
     /// ADR-0118 decision 2: the token this process was given to report its own state with (`AGORA_REPORT_TOKEN`), when it was.
     report_token: Option<String>,
+    /// ADR-0190: the host protocol version this process was started to speak, when it was started in host mode (decided at the launch,
+    /// never worked out again from a cache that may have changed since).
+    host_protocol: Option<u32>,
     /// Commands installed on this process through the native Claude hooks, if selected.
     native_session_hooks: Option<Box<NativeSessionHooks>>,
     /// t-5867: where this terminal is listed for its input and size ([`Self::list_in`]); taken out of the list first when dropped.
@@ -1016,6 +1019,7 @@ impl TerminalHandle {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            host_protocol: None,
             native_session_hooks: None,
             listed: None,
         })
@@ -1053,6 +1057,20 @@ impl TerminalHandle {
     pub(crate) fn with_report_token(mut self, token: Option<String>) -> Self {
         self.report_token = token;
         self
+    }
+
+    /// ADR-0190: records that this process was started in host mode speaking `protocol`.
+    #[must_use]
+    pub(crate) fn with_host_protocol(mut self, protocol: Option<u32>) -> Self {
+        self.host_protocol = protocol;
+        self
+    }
+
+    /// ADR-0190: the host protocol version this process speaks, as its launch here decided; `None` for a process started as the screen
+    /// kinds are. A process taken up from the holder after a node restart is `None` here even when it was started in host mode: what
+    /// such a run is (and how it is woken) is decided by the wake's slice (S4), not here.
+    pub fn host_protocol(&self) -> Option<u32> {
+        self.host_protocol
     }
 
     /// ADR-0118: the token this process may report its state with; `None` when it was given none (no hooks, policy off, or a process
@@ -2286,6 +2304,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            host_protocol: None,
             native_session_hooks: None,
             listed: None,
         };
@@ -2331,6 +2350,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            host_protocol: None,
             native_session_hooks: None,
             listed: None,
         };

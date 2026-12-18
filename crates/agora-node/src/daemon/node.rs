@@ -240,6 +240,8 @@ impl Node {
         for l in found {
             sup.register_loaded(l);
         }
+        // ADR-0190: a kind with `[host]` is probed ahead, so its first launch can run in host mode.
+        sup.warm_host_probes();
 
         let mut projects = Vec::new();
         let mut missing_projects = Vec::new();

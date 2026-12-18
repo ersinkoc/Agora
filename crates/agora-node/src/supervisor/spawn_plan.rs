@@ -148,6 +148,8 @@ pub(super) struct Planned {
     pub(super) launch_file: Option<crate::gitconfig::LaunchFile>,
     pub(super) scoped: bool,
     pub(super) report_token: Option<String>,
+    /// ADR-0190: the protocol version this launch speaks as a host.
+    pub(super) host_protocol: Option<u32>,
     pub(super) native_claude_hooks: Option<NativeClaudeHooks>,
     pub(super) namespaced: bool,
     /// The kind's program and where it may be installed, for a start that failed (`agent.program_missing`).
@@ -186,6 +188,15 @@ impl SpawnPlan {
             planned: Some(Box::new(planned)),
             temp,
         }
+    }
+
+    /// The environment names the launch takes out of what the node inherited (a test reads them).
+    #[cfg(all(test, unix))]
+    pub(super) fn env_removed(&self) -> Vec<String> {
+        self.planned
+            .as_ref()
+            .map(|p| p.cfg.env_remove.clone())
+            .unwrap_or_default()
     }
 
     /// The terminal records when its process started ([`TerminalHandle::started_after`], taken right before the spawn).
@@ -266,6 +277,7 @@ fn spawn_planned(
         launch_file,
         scoped,
         report_token,
+        host_protocol,
         native_claude_hooks: _,
         namespaced,
         program,
@@ -277,7 +289,11 @@ fn spawn_planned(
         if let Some(started) =
             Supervisor::launch_held(hub, terminal, &id, terminal_agent, &cfg, folder)
         {
-            return started.map(|t| t.scoped(scoped).with_report_token(report_token));
+            return started.map(|t| {
+                t.scoped(scoped)
+                    .with_report_token(report_token)
+                    .with_host_protocol(host_protocol)
+            });
         }
     }
     // ADR-0160 Amendment A: a confined terminal agent asks the holder to run its step first; the holder keeps it (it outlives the
@@ -294,7 +310,8 @@ fn spawn_planned(
                     .confined_in_holder(agora_platform::namespaces_planned(&cfg))
                     .with_launch_file(launch_file)
                     .scoped(scoped)
-                    .with_report_token(report_token));
+                    .with_report_token(report_token)
+                    .with_host_protocol(host_protocol));
             }
             super::lifecycle::HeldConfined::Here(started) => here = Some(started),
             super::lifecycle::HeldConfined::NotTried => {}
@@ -334,6 +351,7 @@ fn spawn_planned(
             t.with_launch_file(launch_file)
                 .scoped(scoped)
                 .with_report_token(report_token)
+                .with_host_protocol(host_protocol)
         })
         .map_err(|e| SupervisorError::Spawn(e.to_string()))
 }

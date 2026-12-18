@@ -44,6 +44,12 @@ impl Supervisor {
             .map(str::to_string)
     }
 
+    /// ADR-0190: the host protocol version the agent's current process was started to speak, `None` when it was not started in host
+    /// mode. Fixed at the launch: the wake of a run reads the mode of that run, not the probe's cache as it is by then.
+    pub fn host_protocol(&self, id: &AgentId) -> Option<u32> {
+        self.agents.get(id)?.terminal.as_ref()?.host_protocol()
+    }
+
     /// ADR-0118 T80: the process a terminal agent's reports must come from inside of: its terminal's process (the program, kept through
     /// a scope of its own or a confinement that runs it in place). `None` for an adapter or ACP agent, or one with no process here.
     pub fn report_root(&self, id: &AgentId) -> Option<u32> {

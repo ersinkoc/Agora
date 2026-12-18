@@ -32,6 +32,9 @@ mod adapter;
 mod bound_input;
 mod config;
 mod helpers;
+mod host_launch;
+use host_launch::{HostLaunch, HostPlan};
+pub use host_launch::{AGENT_BIN_ENV, HOST_ENV, HOST_PROTOCOL_ENV};
 mod launch;
 mod lifecycle;
 pub use lifecycle::Ending;
@@ -1826,6 +1829,9 @@ pub struct Supervisor {
     shut_down: bool,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
     self_report_off: bool,
+    /// ADR-0190 slice 2: the host protocol probes' answers, kept per program file ([`crate::host_probe::Probes`]); warmed on a thread of its
+    /// own, never run under this supervisor's lock.
+    host_probes: Arc<crate::host_probe::Probes>,
     /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
     hooks_root: Option<PathBuf>,
     /// ADR-0091 step 4: plan windows the agents' status line reporters said, with each agent's kind, waiting for the node's tick
@@ -1901,6 +1907,7 @@ impl Supervisor {
             restarts_due: Vec::new(),
             shut_down: false,
             self_report_off: false,
+            host_probes: Arc::default(),
             hooks_root: None,
             quota_reports: Vec::new(),
         }

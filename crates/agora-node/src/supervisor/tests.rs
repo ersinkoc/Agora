@@ -4229,3 +4229,329 @@ mod self_update_kind_tests {
         assert!(sup.self_update_view("reg").is_none());
     }
 }
+
+/// ADR-0190 slice 2 (t-10434): the launch of a kind with `[host]`.
+#[cfg(unix)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod host_launch_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A program that answers the probe (`--version --json`) with `probe_json` and otherwise writes its arguments and environment to
+    /// `out` (moved into place whole) and waits.
+    fn tool(root: &std::path::Path, probe_json: &str) -> std::path::PathBuf {
+        let path = root.join("host-tool.sh");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '{probe_json}'; exit 0; fi\n{{ echo \"ARGS $*\"; env; }} > '{out}.tmp'; mv '{out}.tmp' '{out}'; sleep 60\n",
+            out = root.join("out").display()
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn rig(
+        name: &str,
+        probe_json: &str,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        Supervisor,
+        std::path::PathBuf,
+    ) {
+        let root =
+            std::env::temp_dir().join(format!("agora-host-launch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "x").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+        let program = tool(&root, probe_json);
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits {
+                max_agents: Some(1),
+                ..Default::default()
+            },
+        });
+        sup.set_launch_hook(Box::new(|launch| {
+            Some(agora_adapters::inject::Endpoint {
+                command: launch.worktree.join("agora"),
+                socket: launch.worktree.join("mesh.sock"),
+            })
+        }));
+        let kind = Manifest::parse(&format!(
+            "kind = \"hosty\"\ndisplay_name = \"Hosty\"\nversion = \"1\"\nmin_engine = {}\n[process]\nlaunch = [\"{}\"]\n[host]\nargs = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\nversion_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n",
+            agora_adapters::manifest::ENGINE_VERSION,
+            program.display()
+        ))
+        .unwrap();
+        sup.register(kind);
+        (root, repo, sup, program)
+    }
+
+    fn start_request(repo: &std::path::Path, root: &std::path::Path) -> StartRequest {
+        StartRequest {
+            kind: "hosty".into(),
+            checkout: repo.to_path_buf(),
+            worktree_root: root.join("wt"),
+            name: "one".into(),
+            base: None,
+        }
+    }
+
+    /// What the started tool wrote: `ARGS ...` then its environment.
+    fn wrote(root: &std::path::Path) -> String {
+        let out = root.join("out");
+        let end = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if let Ok(t) = std::fs::read_to_string(&out) {
+                return t;
+            }
+            assert!(Instant::now() < end, "the tool never wrote its environment");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn var<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name).and_then(|r| r.strip_prefix('=')))
+    }
+
+    const HOST: &str = r#"{"hostProtocol":{"version":1,"agoraVersions":[1,2]}}"#;
+
+    #[test]
+    fn a_tool_that_speaks_the_protocol_is_started_with_the_flag_and_the_four_variables() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, program) = rig("host", HOST);
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        // The probe has answered (it is warmed on a thread of its own in the node).
+        assert!(matches!(
+            sup.host_probes.choice(&program, &spec),
+            crate::host_probe::Choice::Host { protocol: 1, .. }
+        ));
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        let text = wrote(&root);
+        assert!(
+            text.starts_with("ARGS --from-agora"),
+            "{}",
+            text.lines().next().unwrap_or("")
+        );
+        assert_eq!(var(&text, "AGORA_HOST_PROTOCOL"), Some("1"));
+        let own = agora_platform::own_program().unwrap();
+        assert_eq!(var(&text, "AGORA_AGENT_BIN"), Some(own.to_str().unwrap()));
+        let socket = sup
+            .report_token(&a)
+            .map(|_| ())
+            .and(var(&text, "AGORA_AGENT_SOCKET"));
+        assert!(
+            socket.is_some_and(|s| s.ends_with("mesh.sock")),
+            "{socket:?}"
+        );
+        // The token the tool holds is this process's own, the one the report socket checks.
+        assert_eq!(
+            var(&text, "AGORA_REPORT_TOKEN").map(str::to_string),
+            sup.report_token(&a)
+        );
+        assert_eq!(sup.host_protocol(&a), Some(1));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_older_tool_is_started_as_before_with_no_flag_and_none_of_the_variables() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        // No `hostProtocol` in its answer: the screen rules and the typed wake stay.
+        let (root, repo, mut sup, program) = rig("older", r#"{"version":"1.0"}"#);
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        assert!(matches!(
+            sup.host_probes.choice(&program, &spec),
+            crate::host_probe::Choice::Screen { .. }
+        ));
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        let text = wrote(&root);
+        assert_eq!(text.lines().next().map(str::trim_end), Some("ARGS"));
+        for name in crate::supervisor::HOST_ENV {
+            assert_eq!(var(&text, name), None, "{name}");
+        }
+        assert_eq!(sup.report_token(&a), None);
+        assert_eq!(sup.host_protocol(&a), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What the node itself inherited is never handed on (ADR-0118, ADR-0190 decision 5): every launch, host mode or not, takes the four
+    /// names out of the inherited environment.
+    #[test]
+    fn every_launch_takes_the_four_host_variables_out_of_the_inherited_environment() {
+        let (root, repo, mut sup, _program) = rig("inherited", r#"{"version":"1.0"}"#);
+        let id = AgentId::new("agent-1");
+        let extras = Extras {
+            socket: Some(root.join("mesh.sock")),
+            ..Default::default()
+        };
+        let plan = sup
+            .plan_terminal(&id, "p", "hosty", &["x".to_string()], &repo, &extras)
+            .unwrap();
+        let removed = plan.env_removed();
+        for name in crate::supervisor::HOST_ENV {
+            assert!(removed.iter().any(|n| n == name), "{name} in {removed:?}");
+        }
+        let _ = (&mut sup, std::fs::remove_dir_all(&root));
+    }
+
+    /// A kind whose launch starts a wrapper (`npx tool`, `env tool`, `sh -c ...`) is probed as the wrapper: it cannot be a host, so it
+    /// keeps the screen rules; the manifest's first launch word must be the tool itself.
+    #[test]
+    fn a_kind_whose_launch_starts_a_wrapper_is_never_a_host() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, _program) = rig("wrapper", HOST);
+        let manifest = Manifest::parse(&format!(
+            "kind = \"wrapped\"\ndisplay_name = \"W\"\nversion = \"1\"\nmin_engine = {}\n[process]\nlaunch = [\"sh\", \"-c\", \"sleep 60\"]\n[host]\nargs = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\nversion_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n",
+            agora_adapters::manifest::ENGINE_VERSION
+        ))
+        .unwrap();
+        sup.register(manifest);
+        let spec = sup
+            .kinds
+            .get("wrapped")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        let sh = std::path::Path::new("/bin/sh");
+        assert!(matches!(
+            sup.host_probes.choice(sh, &spec),
+            crate::host_probe::Choice::Screen { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = repo;
+    }
+
+    /// The real manifests name their program bare (`wstack`): the probe must see the file the launch finds on the `PATH`, never the bare
+    /// name (which, as a path, names nothing, so the probe would say `Missing` and host mode would never start).
+    #[test]
+    fn a_bare_program_name_is_probed_as_the_file_the_path_finds() {
+        let (root, _repo, sup, _program) = rig("bare", HOST);
+        let found = sup.host_program("hosty", "sh").expect("sh is on the PATH");
+        assert!(found.is_absolute(), "{found:?}");
+        assert!(found.is_file(), "{found:?}");
+        assert_eq!(
+            sup.host_program("hosty", "no-such-program-agora-test"),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_launch_before_the_probe_has_answered_does_not_wait_for_it_and_is_the_screen_launch() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, _program) = rig("cold", HOST);
+        let started = Instant::now();
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        let text = wrote(&root);
+        // The probe was started on its own thread; this launch did not use its answer.
+        assert_eq!(text.lines().next().map(str::trim_end), Some("ARGS"));
+        assert_eq!(var(&text, "AGORA_HOST_PROTOCOL"), None);
+        assert_eq!(sup.report_token(&a), None);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "the launch waited for the probe"
+        );
+        // The planned launch started the probe on its own thread: its answer comes, for the next launch.
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        let program = root.join("host-tool.sh");
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        while sup.host_probes.cached(&program, &spec).is_none() {
+            assert!(
+                Instant::now() < until,
+                "no probe was started after the launch"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_second_launch_of_a_process_is_given_a_token_of_its_own() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, program) = rig("tokens", HOST);
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        sup.host_probes.choice(&program, &spec);
+        sup.cfg.limits.max_agents = Some(2);
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        let first = var(&wrote(&root), "AGORA_REPORT_TOKEN").map(str::to_string);
+        std::fs::remove_file(root.join("out")).unwrap();
+        let mut second = start_request(&repo, &root);
+        second.name = "two".into();
+        let b = sup.start(&second, Instant::now()).unwrap();
+        let other = var(&wrote(&root), "AGORA_REPORT_TOKEN").map(str::to_string);
+        assert!(first.is_some() && other.is_some());
+        assert_ne!(first, other);
+        assert_eq!(first, sup.report_token(&a));
+        assert_eq!(other, sup.report_token(&b));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
