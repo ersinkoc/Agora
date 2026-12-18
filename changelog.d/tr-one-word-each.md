@@ -1,0 +1,1 @@
+- In Turkish, the clipboard tab is now called "Kopyalar", so it is no longer named like the Board ("Pano"), and an agent's effort is called "Efor" everywhere.

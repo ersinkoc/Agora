@@ -39,6 +39,9 @@ Compact control names follow the neutral convention for Turkish interfaces. Keep
 “Kapat”, “Göster”, “Aç” and “Vazgeç”, including menu items and key names. A button can say “Seç” while its hint
 says “Bir klasör seçin.”
 
+One Turkish word names one thing. The Board is **Pano**, so the right sidebar's clipboard tab is **Kopyalar** and the clipboard
+shared between devices is **Paylaşılan pano**. An agent's effort is **Efor** wherever it is shown.
+
 ### Complexity budget
 - At most **one primary action** per screen.
 - At most **two visible side panels** at once; others are reached through tabs or the command palette.
