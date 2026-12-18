@@ -515,6 +515,77 @@ mod tests {
     }
 
     #[test]
+    fn each_folder_stays_shared_for_two_hours_after_its_last_group() {
+        let mut s = SharedFolders::new();
+        assert!(s.note(0, "a", 2));
+        assert!(s.note(0, "b", 2));
+        assert!(s.note(H, "a", 3));
+        assert!(!s.note(2 * H + 1, "b", 1));
+        s.forget_old(2 * H + 1);
+        assert!(s.note(3 * H, "a", 0));
+        assert!(!s.note(3 * H + 1, "a", 0));
+    }
+
+    #[test]
+    fn clearing_and_forgetting_folders_only_reset_their_own_notices() {
+        let mut n = NoticeTracker::new();
+        let held = Held {
+            held_paths: 1,
+            ..Held::default()
+        };
+        assert!(n.notice(0, "a", &held, T));
+        assert!(n.notice(0, "b", &held, T));
+        assert!(!n.notice(MIN, "a", &Held::default(), T));
+        assert!(!n.notice(MIN, "b", &held, T));
+        assert!(n.notice(2 * MIN, "a", &held, T));
+
+        n.keep_only(&std::collections::BTreeSet::from(["b".to_string()]));
+        assert!(!n.notice(3 * MIN, "b", &held, T));
+        assert!(n.notice(3 * MIN, "a", &held, T));
+    }
+
+    #[test]
+    fn quiet_checks_do_not_move_the_next_notice_or_expire_it_on_clock_rollback() {
+        let mut n = NoticeTracker::new();
+        let held = Held {
+            ahead_commits: 1,
+            ..Held::default()
+        };
+        let threshold = 30 * MIN;
+        assert!(n.notice(H, "a", &held, threshold));
+        assert!(!n.notice(H - 1, "a", &held, threshold));
+        assert!(!n.notice(H + threshold - 1, "a", &held, threshold));
+        assert!(n.notice(H + threshold, "a", &held, threshold));
+    }
+
+    #[test]
+    fn fewer_commits_do_not_lower_the_last_announced_count() {
+        let mut n = NoticeTracker::new();
+        let commits = |ahead_commits| Held {
+            ahead_commits,
+            ..Held::default()
+        };
+        assert!(n.notice(0, "a", &commits(4), T));
+        assert!(!n.notice(MIN, "a", &commits(1), T));
+        assert!(!n.notice(2 * MIN, "a", &commits(4), T));
+        assert!(n.notice(3 * MIN, "a", &commits(7), T));
+        assert!(!n.notice(4 * MIN, "a", &commits(7), T));
+    }
+
+    #[test]
+    fn a_jump_of_more_than_ten_paths_starts_a_new_notice_interval() {
+        let mut n = NoticeTracker::new();
+        let paths = |held_paths| Held {
+            held_paths,
+            ..Held::default()
+        };
+        assert!(n.notice(0, "a", &paths(2), T));
+        assert!(n.notice(MIN, "a", &paths(15), T));
+        assert!(!n.notice(T, "a", &paths(24), T));
+        assert!(n.notice(T + MIN, "a", &paths(24), T));
+    }
+
+    #[test]
     fn a_folder_that_only_holds_commits_is_said_again_each_threshold() {
         let mut c = FolderClocks::new();
         c.look(0, [], none, 1);
