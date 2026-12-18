@@ -50,10 +50,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A line of `device-revocations-ahead` that does not parse is dropped when the file is rewritten** (t-10553, 2026-12-18): `read_ahead` skips
   it and `confirm`/`revoke` write back only the lines they read, as `device-revocations` and the owners file did before t-10553. Keep
   such a line as it was (the `split_rows`/`kept_lines` pair in `device_trust.rs`), with a red test first.
-- **A machine-board card read's history keeps its rows' `text` for a scoped window** (t-6485, 2026-12-12; latent): `scope.rs`
-  `confine_answer` clears a `TaskRead` history row's actors but not its `text`. A machine sends only flow-step lines since t-6661, whose
-  text (step, why, loop count) names no one; before it sends any other kind, clear the text of a row whose actor the window may not see,
-  as the hub's own read does.
 - **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
   start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
   after resumes keeps the bounds.

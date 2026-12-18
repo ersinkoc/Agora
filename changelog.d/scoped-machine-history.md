@@ -1,0 +1,1 @@
+- On a machine’s board, readers with limited access can still see flow steps and reopens. History hides notes tied to people or agents and the text of checkpoints and transfers.

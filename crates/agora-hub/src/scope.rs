@@ -1030,15 +1030,28 @@ impl Scope {
                 self.confine_grants(node, l, signers);
                 true
             }),
-            // ADR-0163 (t-6381): a card read from a machine's own board: no claim revision, as the hub's own read sends a scoped
-            // window none (`Hub::task_read`; Take back is the owner's), and no person or agent behind a history line (a machine's
-            // board sends only flow-step lines since t-6661, whose text is the step, why and loop count: it names no one). The answer names no project: the caller checks the read's own project against the scope as it
-            // is when the answer arrives (t-6622, `Confined::still_held`).
+            // ADR-0163: only the owner gets the claim revision. The answer names no project, so the caller
+            // checks the read's project again when the answer arrives (Confined::still_held).
             Some(R::Ok(v1::CommandOk {
                 result: Some(Ok_::TaskRead(r)),
             })) => {
                 r.claim_revision = 0;
                 for entry in &mut r.history {
+                    use v1::TaskHistoryKind as Kind;
+                    // The machine records steps and reopens under a synthetic flow name. Keep their
+                    // explanations, but hide notes tied to people or agents and all checkpoint and transfer text.
+                    let flow_event = matches!(entry.kind(), Kind::FlowStep | Kind::Reopened)
+                        && entry
+                            .actor_agent_id
+                            .strip_prefix("flow:")
+                            .is_some_and(agora_core::flow::name_ok);
+                    if matches!(entry.kind(), Kind::Checkpoint | Kind::Transferred)
+                        || !entry.actor_user_id.is_empty()
+                        || !entry.assignee_agent_id.is_empty()
+                        || (!entry.actor_agent_id.is_empty() && !flow_event)
+                    {
+                        entry.text.clear();
+                    }
                     entry.actor_user_id.clear();
                     entry.actor_agent_id.clear();
                     entry.assignee_agent_id.clear();
@@ -2799,19 +2812,41 @@ mod tests {
             "the shared board's, the hub's own"
         );
         assert!(Scope::answers_confined(&read("p")));
+        use v1::TaskHistoryKind as Kind;
+        let cases = [
+            (Kind::Edited, "u", "", "", ""),
+            (Kind::Edited, "", "n1/a", "", ""),
+            (Kind::Edited, "", "", "n1/b", ""),
+            (Kind::Edited, "", "", "", "note"),
+            (Kind::Checkpoint, "", "", "", ""),
+            (Kind::Transferred, "", "", "", ""),
+            (Kind::FlowStep, "", "flow:triage", "", "note"),
+            (Kind::Reopened, "", "flow:triage", "", "note"),
+            (Kind::Edited, "", "flow:triage", "", ""),
+            (Kind::FlowStep, "", "n1/a", "", ""),
+            (Kind::FlowStep, "", "flow:", "", ""),
+            (Kind::Reopened, "", "flow:n1/a", "", ""),
+            (Kind::FlowStep, "u", "flow:triage", "", ""),
+            (Kind::Reopened, "", "flow:triage", "n1/b", ""),
+        ];
         let mut resp = v1::CommandResponse {
             request_id: "c".into(),
             result: Some(v1::command_response::Result::Ok(v1::CommandOk {
                 result: Some(v1::command_ok::Result::TaskRead(v1::TaskReadResult {
                     detail: "Fix it".into(),
                     depends_on: vec!["t-0".into()],
-                    history: vec![v1::TaskHistoryEntry {
-                        actor_user_id: "u".into(),
-                        actor_agent_id: "n1/a".into(),
-                        assignee_agent_id: "n1/b".into(),
-                        text: "done".into(),
-                        ..Default::default()
-                    }],
+                    history: cases
+                        .into_iter()
+                        .map(|(kind, user, actor, assignee, _)| v1::TaskHistoryEntry {
+                            kind: kind as i32,
+                            at_ms: 42,
+                            actor_user_id: user.into(),
+                            actor_agent_id: actor.into(),
+                            assignee_agent_id: assignee.into(),
+                            text: "note".into(),
+                            ..Default::default()
+                        })
+                        .collect(),
                     claim_revision: 4,
                 })),
             })),
@@ -2827,12 +2862,16 @@ mod tests {
             (r.detail.as_str(), r.depends_on.len(), r.claim_revision),
             ("Fix it", 1, 0)
         );
-        let entry = &r.history[0];
-        assert!(
-            entry.actor_user_id.is_empty()
-                && entry.actor_agent_id.is_empty()
-                && entry.assignee_agent_id.is_empty()
-        );
+        assert_eq!(r.history.len(), cases.len());
+        for (entry, (kind, user, actor, assignee, expected)) in r.history.iter().zip(cases) {
+            assert!(
+                entry.actor_user_id.is_empty()
+                    && entry.actor_agent_id.is_empty()
+                    && entry.assignee_agent_id.is_empty()
+            );
+            assert_eq!((entry.kind(), entry.at_ms), (kind, 42));
+            assert_eq!(entry.text, expected, "{kind:?} {user}/{actor}/{assignee}");
+        }
     }
 
     #[test]

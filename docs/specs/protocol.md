@@ -3769,15 +3769,17 @@ A node that writes its own board (ADR-0095 Amendment A) offers `board.stage.v1` 
 project. It takes `create`, `change`, `place` and `reopen`; it refuses `archive`, and `finish` unless it offers `board.finish.v1`
 (below) (`protocol.invalid_message`, `field: edit`), and an edit whose card its own store could not read back. The hub publishes the
 word to windows (`PUBLISHED_CAPABILITIES`), so the owner's window offers To do, Reopen, Add inside To do and Move up or down on that
-machine's board, and sends those edits to it. That board has no Archive or history.
+machine's board, and sends those edits to it. That board has no Archive.
 
 Such a node also offers `task.read.local.v1` (t-6381): it answers a `TaskRead` for a card on that board, sent by the hub to the node
 named as `target_node`, under the grant's project. The answer is the card's detail as plain text (at most 16 KiB, the node's secrets
-taken out), its dependencies, no history, and while the card is claimed its claim revision (else 0); an unknown card is
+taken out), its dependencies, its flow steps and reopens, and while the card is claimed its claim revision (else 0). An unknown card is
 `task.not_found`, a project the board does not hold `board.unavailable`. The hub forwards it for the unscoped owner or a reader whose
 grant holds the project on that node, only to a node that writes that project's board (else `protocol.invalid_message`, `field:
 target_node`) and offers the word (else `protocol.capability_missing`); a scoped window's answer carries claim revision 0 and no actor
-in its history, and reaches it only while the person still holds that project on that node when the answer arrives (a grant revoked
+or assignee in its history. The hub clears checkpoint and transfer text and any note tied to a person, agent or assignee. It keeps
+step and reopen explanations when the only actor is the system marker `flow:<name>` with a valid flow name. The answer reaches
+the window only while the person still holds that project on that node when the answer arrives (a grant revoked
 while the read was in flight: `auth.forbidden`, t-6622). The hub publishes the word, and the window opens such a card's details, read-only, only then. A `TaskRead` naming no
 node is the hub's shared board's, as before.
 
