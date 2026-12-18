@@ -309,7 +309,8 @@ function LaneHead({ lane, id, colours, onAdd }: { lane: Lane; id: string; colour
 }
 
 /** docs/ux/phone.md (t-4141): on a phone-narrow window the columns are tabs, each saying its count, and one column shows at a time. One tab
- *  stop; the arrow keys (and Home, End) move and choose, as the Agents list's tabs do. */
+ *  stop; the arrow keys (and Home, End) move and choose, as the Agents list's tabs do. The row scrolls when the names do not fit (a
+ *  narrow phone, a longer language): the chosen tab is brought whole into view, since focus alone leaves a half-shown tab where it is. */
 function LaneTabs({ lanes, chosen, idOf, panel, onChoose }: {
   lanes: readonly Lane[];
   chosen: string;
@@ -317,6 +318,10 @@ function LaneTabs({ lanes, chosen, idOf, panel, onChoose }: {
   panel: string;
   onChoose: (id: string) => void;
 }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    row.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [chosen]);
   const key = (e: ReactKeyboardEvent<HTMLElement>) => {
     const i = lanes.findIndex(lane => lane.id === chosen);
     const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
@@ -328,7 +333,7 @@ function LaneTabs({ lanes, chosen, idOf, panel, onChoose }: {
     onChoose(next.id);
     document.getElementById(idOf(next))?.focus();
   };
-  return <div role="tablist" aria-label={t('board-lane-tabs')} className="board-lane-tabs">
+  return <div ref={row} role="tablist" aria-label={t('board-lane-tabs')} className="board-lane-tabs">
     {lanes.map(lane => lane.by === 'column' && <button key={lane.id} id={idOf(lane)} type="button" role="tab" data-lane-tab={lane.column}
       aria-selected={lane.id === chosen} aria-controls={lane.id === chosen ? panel : undefined} tabIndex={lane.id === chosen ? 0 : -1}
       onClick={() => onChoose(lane.id)} onKeyDown={key}>

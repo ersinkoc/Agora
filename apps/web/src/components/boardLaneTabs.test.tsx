@@ -76,6 +76,24 @@ describe('the Board on a phone', () => {
     expect(chosen()?.textContent).toBe('Backlog 2');
   });
 
+  it('brings the chosen tab whole into view when the row scrolls, by key and by click', () => {
+    const into: string[] = [];
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, o?: boolean | ScrollIntoViewOptions) {
+      into.push(`${this.textContent} ${JSON.stringify(o)}`);
+    };
+    try {
+      act(() => root.render(<BoardColumns board={board} />));
+      into.length = 0;
+      act(() => { chosen()!.focus(); chosen()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); });
+      expect(into).toEqual(['Done 1 {"block":"nearest","inline":"nearest"}']);
+      act(() => tabs()[1]!.click());
+      expect(into.at(-1)).toBe('Doing 2 {"block":"nearest","inline":"nearest"}');
+    } finally {
+      Element.prototype.scrollIntoView = was;
+    }
+  });
+
   it('opens on the first column that holds a task, and keeps the chosen one while a filter empties it', () => {
     act(() => root.render(<BoardColumns board={{ ...board, tasks: tasks.filter((t) => t.status !== 'open') }} />));
     expect(chosen()?.textContent).toBe('Doing 2');
