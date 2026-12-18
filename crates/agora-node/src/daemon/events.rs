@@ -1421,6 +1421,8 @@ impl EventSink {
             .clone();
         // ADR-0151 Amendment A (t-6046): the step left as administrator, read again at each start and resync (a few bytes from the
         // home folder, never on a hot path).
+        // ADR-0151 (t-10724): whether confined agents get namespaces of their own here, and the fix when the node knows one.
+        let (agent_namespaces, agent_namespaces_fix) = crate::agent_namespaces::now();
         let (root_step_build, root_step_command) = self
             .root_step
             .lock()
@@ -1461,8 +1463,8 @@ impl EventSink {
                 .clone(),
             root_step_build,
             root_step_command,
-            agent_namespaces: String::new(),
-            agent_namespaces_fix: String::new(),
+            agent_namespaces,
+            agent_namespaces_fix,
         }));
     }
 

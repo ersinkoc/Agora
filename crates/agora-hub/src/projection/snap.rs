@@ -276,6 +276,7 @@ snap_struct!(NodeView {
     capabilities,
     missing_projects,
     root_step,
+    agent_namespaces,
     typing,
     cert_ends_at_ms
 });

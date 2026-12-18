@@ -1513,6 +1513,8 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
     // start alone says only `userns_restricted`).
     if let Some(m) = confinementcmd::ProfileMoved::here() {
         agora_node::log_line!("{}", m.log_line());
+        // ADR-0151 (t-10724): and each `NodeOnline` says so, with the command, for the machine's card.
+        agora_node::agent_namespaces::configure_profile_moved(m.command());
     }
     // ADR-0151 Amendment A (t-6046): each `NodeOnline` says the step left as administrator after an update, from the note that update
     // left in this home, while the command installs over the program the namespaces profile names.

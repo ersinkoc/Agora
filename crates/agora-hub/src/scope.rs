@@ -625,6 +625,8 @@ impl Scope {
                 n.missing_projects.clear();
                 // ADR-0151 Amendment A (t-6046): so is the root step, whose command names the machine's folders.
                 n.root_step = None;
+                // ADR-0151 (t-10724): and the fix for its agents' namespaces; the code stays.
+                n.agent_namespaces.1.clear();
                 // ADR-0041 Amendment C (t-3922): the same for the reason a machine gives for gating typing; its mode stays.
                 if let Some(t) = n.typing.as_mut() {
                     t.reason.clear();

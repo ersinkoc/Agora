@@ -218,7 +218,7 @@ impl ProfileMoved {
     }
 
     /// The exact command that gives confined agents their namespaces again.
-    fn command(&self) -> String {
+    pub(crate) fn command(&self) -> String {
         let (named, program) = (self.named.display(), self.program.display());
         if self.root_owned {
             format!("sudo {program} confinement enable-namespaces {program}")

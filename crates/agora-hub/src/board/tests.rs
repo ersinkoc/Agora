@@ -509,6 +509,7 @@ mod board_tests {
                     capabilities: None,
                     missing_projects: Vec::new(),
                     root_step: None,
+                    agent_namespaces: Default::default(),
                     typing: None,
                     cert_ends_at_ms: 0,
                 },

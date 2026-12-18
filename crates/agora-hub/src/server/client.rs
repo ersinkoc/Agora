@@ -546,9 +546,14 @@ fn fitted_window_snapshot(
                     Some((_, command)) if owner => command.clone(),
                     _ => String::new(),
                 },
-                // ADR-0151 (t-10724): filled at the hub's build step; empty until then (not known).
-                agent_namespaces: String::new(),
-                agent_namespaces_fix: String::new(),
+                // ADR-0151 (t-10724): the code to every window that sees the machine, its fix to the owner's full window only (a
+                // scoped window's cut never holds it: `Scope::filter_view`).
+                agent_namespaces: n.agent_namespaces.0.clone(),
+                agent_namespaces_fix: if owner {
+                    n.agent_namespaces.1.clone()
+                } else {
+                    String::new()
+                },
                 // ADR-0041 Amendment C (t-3922): the newest report, its reason to the owner's full window only (a scoped window's cut
                 // never holds it: `Scope::filter_view`).
                 typing: n.typing.as_ref().map(|t| v1::NodeTyping {
@@ -3383,6 +3388,70 @@ mod standby_snapshot_tests {
         view.apply(&start(4, "0.3.66", COMMAND));
         view.apply(&start(5, "", ""));
         assert_eq!(step(&view, true), none, "the next start replaces it");
+    }
+
+    /// ADR-0151 (t-10724): a machine's word on its agents' namespaces is in every snapshot that shows the machine, and its fix in the
+    /// owner's full snapshot only; both only as kept, replaced at each start.
+    #[test]
+    fn the_namespaces_word_is_in_every_snapshot_and_its_fix_in_the_owners_full_one_only() {
+        const FIX: &str =
+            "sudo /usr/libexec/agora-step/agora confinement enable-namespaces /usr/libexec/agora-step/agora";
+        let start = |seq: u64, code: &str, fix: &str| v1::Event {
+            producer_id: "laptop".into(),
+            seq,
+            at_ms: seq,
+            body: Some(Body::NodeOnline(v1::NodeOnline {
+                node_id: "laptop".into(),
+                agent_namespaces: code.into(),
+                agent_namespaces_fix: fix.into(),
+                ..Default::default()
+            })),
+        };
+        let mut view = View::default();
+        view.apply(&start(1, "userns_restricted", FIX));
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 2,
+            at_ms: 2,
+            body: Some(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                checkout_id: "c1".into(),
+                node_id: "laptop".into(),
+                project_id: "p".into(),
+                path: "/home/eda/p".into(),
+            })),
+        });
+        let word = |view: &View, owner: bool| {
+            let n = snapshot_for_client(view, 0, owner)
+                .nodes
+                .into_iter()
+                .find(|n| n.node_id == "laptop")
+                .unwrap();
+            (n.agent_namespaces, n.agent_namespaces_fix)
+        };
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(word(&view, true), s("userns_restricted", FIX));
+        assert_eq!(
+            word(&view, false),
+            s("userns_restricted", ""),
+            "a member or viewer"
+        );
+        let scoped =
+            crate::scope::Scope::from_view(["laptop/p".into()].into(), &view).filter_view(&view);
+        assert_eq!(
+            word(&scoped, true),
+            s("userns_restricted", ""),
+            "a scoped window"
+        );
+        view.apply(&start(3, "userns_restricted", &format!("{FIX}; rm -rf ~")));
+        assert_eq!(
+            word(&view, true),
+            s("userns_restricted", ""),
+            "not kept, never shown"
+        );
+        view.apply(&start(4, "on", ""));
+        assert_eq!(word(&view, true), s("on", ""), "the next start replaces it");
+        view.apply(&start(5, "", ""));
+        assert_eq!(word(&view, true), s("", ""), "an older node says nothing");
     }
 
     /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when, is in the owner's snapshot only; one recorded as

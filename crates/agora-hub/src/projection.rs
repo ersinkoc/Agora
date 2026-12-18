@@ -72,6 +72,10 @@ pub struct NodeView {
     /// `root_step_command`, only as [`agora_protocol::root_step_kept`] keeps them); replaced at each start. `None`: no step left, or not
     /// known. Shown to the owner's full window only.
     pub root_step: Option<(String, String)>,
+    /// ADR-0151 (t-10724): whether the machine's confined agents get namespaces of their own (`NodeOnline.agent_namespaces`) and the
+    /// fix it knows (`agent_namespaces_fix`), only as [`agora_protocol::agent_namespaces_kept`] keeps them; replaced at each start.
+    /// Empty: not known. The code is shown to every window that sees the machine, the fix to the owner's full window only.
+    pub agent_namespaces: (String, String),
     /// ADR-0041 Amendment C (t-3922): how the machine last said it gates typing (its newest `NodeTyping`, through [`typing_kept`]),
     /// kept while it is offline as the last known; `None`: not known. `reason` is shown to the owner's full window only.
     pub typing: Option<agora_protocol::v1::NodeTyping>,
@@ -257,6 +261,7 @@ impl NodeView {
             capabilities: None,
             missing_projects: Vec::new(),
             root_step: None,
+            agent_namespaces: Default::default(),
             typing: None,
             cert_ends_at_ms: 0,
         }
@@ -1913,6 +1918,9 @@ impl View {
                 n.missing_projects = agora_protocol::missing_projects_kept(&e.missing_projects);
                 // ADR-0151 Amendment A (t-6046): the same, and only a step the pattern keeps.
                 n.root_step = agora_protocol::root_step_kept(&e.root_step_build, &e.root_step_command);
+                // ADR-0151 (t-10724): the same, as kept.
+                n.agent_namespaces =
+                    agora_protocol::agent_namespaces_kept(&e.agent_namespaces, &e.agent_namespaces_fix);
                 n.online = true;
                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
             }
