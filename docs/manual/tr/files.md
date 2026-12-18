@@ -1,0 +1,158 @@
+# Dosyaların konumları ve okunma biçimleri
+
+Agora her makinenin dosyalarını **Agora klasöründe** tutar. `$AGORA_HOME` tanımlıysa bu konum, değilse kullanıcı klasörünüzdeki `.agora` kullanılır
+(`~/.agora`, Windows’ta `%USERPROFILE%\.agora`). Aşağıdaki yollar bu klasöre göredir.
+
+## Sizin veya sizin adınıza bir ajanın yazabileceği dosyalar
+
+| Yol | İçerik | Nasıl okunur |
+| --- | --- | --- |
+| `themes/NAME.json` | Terminal istemcisi teması (`agora manual themes`) | Doğrudan klasördeki `*.json` dosyaları ada göre listelenir (en fazla 200). 256 KiB üzerindekiler okunmadan reddedilir. Kullanılan dosya değişirse yeniden okunur. |
+| `layouts/NAME.json` | Terminal istemcisinde kayıtlı yerleşim (`agora manual layouts`) | En fazla 50 yerleşim listelenir. Ad en fazla 60 karakterdir. 256 KiB üzerindeki dosyalar okunmadan reddedilir. |
+| `keybindings.json` | Terminal istemcisinin tuşları (`agora manual keys`) | `agora tui` başlarken okunur. 64 KiB üzerindeki dosyalar okunmadan reddedilir. Sorun çıkarsa varsayılan tuşlar geçerli kalır. |
+| `manifests/NAME.toml` | Bu makineye eklenen ajan türünün nasıl başlatılacağı ve durumunun nasıl okunacağı | Yerel hizmet başlarken okur. Türleri listelemeden veya ajan başlatmadan önce yeni ve değişen dosyaları okur. Ayrıştıramadığı dosyayı atlar. `agora agent kinds` okunan türleri listeler, `agora doctor` atlanan dosyayı belirtir, `agora agent explain` ekran kuralını sınar. |
+
+Tema veya yerleşim yazdıktan sonra kullanacak kişiye nasıl seçeceğini anlatın. Tema için `agora tui` içinde `t` tuşuna basın.
+Yerleşim için komutlardan **“NAME” yerleşimini kullan** seçeneğini seçin. Kısayol dosyası `agora tui` bir sonraki kez başladığında uygulanır.
+
+## Terminal istemcisinin tuttuğu dosyalar
+
+| Yol | İçerik |
+| --- | --- |
+| `tui-theme` | Kullanılan temayı belirten tek satır. `terminal`, `built-in ID`, `file dark NAME.json` veya `file light NAME.json` olabilir. |
+| `tui-layout.json` | Kullanılan düzen (`{ "version": 1, "layout", "focus", "zoom" }`) |
+
+İstemci bu dosyaları siz seçim yaptığınızda yazar. `tui-theme` başka bir değer içeriyorsa tema kullanılmaz.
+
+## Makine sahibinin dosyaları
+
+Makine sahibi istemedikçe bu dosyaları değiştirmeyin. Önce değişikliği kendisine gösterin.
+
+| Yol | İçerik |
+| --- | --- |
+| `machine.toml` | Makinenin rolleri, açılacak arayüz, Agora adresi ve klasörü. İlk çalışmada `agora` tarafından yazılır. Gizli bilgi içermez. |
+| `data/policy` | Makine sahibinin izinlerini `key = value` satırlarıyla belirtir. Yorumlar için `#` kullanın. Agora bu izinleri genişletemez. Çoğu ayar başlangıçta okunur. Yerel hizmet çalışırken `signed_commands` ve `flow` değişikliklerini izler. Anlaşılmayan bir satır varsa izinleri atlayan başlangıç seçenekleri reddedilir. Dosya okunamıyorsa, `signed_commands` satırında `=` yoksa veya değer virgülle ayrılmış komut adlarından oluşmuyorsa değişiklik yapan her komut için izin gerekir. `agora doctor` dosyanın nasıl yorumlandığını gösterir. |
+| `data/trusted-devices` | Makinenin imzalarını kabul ettiği cihazlardır. Yalnızca `agora node trust --from-hub` ve `agora node untrust DEVICE_ID` ile değiştirin. Bunların arasından sahibine ait olanlar `data/trusted-devices.owners` içinde listelenir. Bu cihazlar Agora’daki sahip listesinden onayla veya elle eklenir. Yalnızca bu cihazlar Agora adres kaydını doğrulayabilir (ADR-0086). `agora node trust --from-hub` daha önce güvenilen veya başka bir cihazdan onaylanan cihazları işaretlemenizi önerir. |
+
+## Yalnızca Agora’nın yazdığı dosyalar
+
+Bunları hiçbir zaman düzenlemeyin. Anahtarları, sertifikaları ve yerel hizmetin kendi durumunu içerirler.
+
+| Yol | İçerik |
+| --- | --- |
+| `node.sock` | Yerel hizmetin denetim soketi (`agora manual scripting`) |
+| `data/` | Yerel hizmetin ajan kayıtları, sohbet geçmişi, gizli değerleri ve Mesh kimlikleri. Saklanan gizli değerlerin adlarını `agora node secret list` ile görebilirsiniz. |
+| `link/` | Makinenin `agora join` veya `agora node enroll` ile aldığı Agora bağlantı sertifikası |
+| `hub/` | Agora’nın çalıştığı makinedeki veritabanı ve anahtarların varsayılan klasörü |
+| `hub/ca.pem` | Agora’nızın sertifika yetkilisinin herkese açık sertifikası. Konumunu `agora hub ca path` ile bulun. `hub/ca.key` özel anahtarını bu makinede tutun. |
+| `hub/backups/` | `agora hub backup` veritabanı kopyasını burada saklar. Varsayılan olarak son yedi kopya tutulur. Ayrı anahtar dosyaları kopyaya girmez. Hedefi `agora hub backup FILE` ile seçin. |
+| `logs/hub.log`, `logs/node.log` | Günlükler. Başlangıçta 5 MiB’ı aşan dosyanın adına `.1` eklenir. |
+| `worktrees/` | Ajanlar için oluşturulan Git çalışma ağaçları (`agora agent start KIND --worktree`) |
+| `agents/` | `agora agent install NAME --list FILE --root-key KEY` ile kurulan programlar |
+| `adapters/` | `agora adapter install NAME` ile kurulan bağdaştırıcılar |
+| `m/` | Her ajanın kendi Mesh soketi (`agora manual mesh`) |
+| `run/` | Yerel hizmetin ve ajanları çalışır tutan sürecin çalışma sırasında kullandığı kilit, soket, anahtar ve süreç dosyaları |
+| `tui-device.p8` | Bu makinede terminal istemcisinde onayladığınız işlemleri imzalayan cihaz anahtarı. Gizli tutun. |
+
+`agora node run --data DIR` yerel hizmetin veri klasörünü seçer. Agora bağlantısı yine Agora klasöründeki `link/` üzerinden kurulur.
+Kayıtlı bir yerel hizmet `--data` ile başlatıldığında bağlantı klasörünü yazdırır. Ayrı bir yerel hizmet çalıştırmak için farklı bir `AGORA_HOME` belirleyin.
+Agora’ya bağlanması gerekiyorsa farklı bir hizmet kimliğiyle kaydedin.
+
+Gizli değerleri yazdığınız dosyalara koymayın. `agora node secret set NAME` değeri standart girdiden okur ve bu makinede saklar.
+
+## Agora bu makinenin güncellemesini reddettiğinde
+
+`agora doctor` bir güncellemenin kaydedilemediğini bildiriyorsa (`hub-event-refused`) Agora’da aynı numarayla farklı bir güncelleme vardır.
+Makine ajanları çalıştırmaya devam eder ama tekrar denese de güncellemeleri Agora’ya ulaşmaz.
+Bu makinede yeniden başlamak için sırayla `agora down`, `agora node reset-buffer` ve `agora` komutlarını çalıştırın.
+Bekleyen güncellemeler destek incelemesi için `data/events/events.refused.<time>.log` dosyasına ayrılır.
+Agora bu dosyayı silmez. `agora doctor` dosyanın adını gösterir. Makine o anda çalıştırdıklarını Agora’ya bildirir. Bekleyen güncellemeler gönderilmez.
+Yerel hizmet çalışırken veya reddedilen güncelleme yoksa sıfırlama komutu hiçbir işlem yapmaz. Reddi numarasıyla birlikte hata olarak da bildirin.
+
+## Masaüstü uygulamasını bağlama
+
+Uygulamada **Hub adresi** alanına adresi ve bağlantı noktasını girin. **Bu adresten al** seçeneğini kullanın veya Agora’nın çalıştığı makinedeki
+`agora hub ca` çıktısının tamamını **CA sertifikası** alanına yapıştırın. Aynı makinede `agora hub fingerprint` çalıştırın.
+SHA-256 parmak izinin tamamını uygulamadakiyle karşılaştırın. Fark varsa durun ve adresle sertifikayı kontrol edin.
+Eşleşiyorlarsa varsa **Parmak izleri eşleşiyor** kutusunu işaretleyin ve **Bağlan** düğmesini kullanın. Sertifika değiştiğinde kontrolü yineleyin.
+
+## Web penceresinin tarayıcıda sakladıkları
+
+Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda açıklanan biçimde dosyaya aktarabilir ve tekrar içe alabilirsiniz.
+
+| İçerik | Dışa aktarılan dosya | Konu |
+| --- | --- | --- |
+| Temalar | `theme.json` | `agora manual themes` |
+| Yerleşimler | `layout.json` | `agora manual layouts` |
+| Kısayollar | `keybindings.json` | `agora manual keys` |
+| Eklentiler | Paket dosyası | `agora manual plugins` |
+
+## Örnek
+
+Terminal istemcisine bir tema ekleyip kontrol edin.
+
+```sh
+mkdir -p "${AGORA_HOME:-$HOME/.agora}/themes"
+cp slate-teal.json "${AGORA_HOME:-$HOME/.agora}/themes/"
+agora tui
+```
+
+`agora tui` içinde `t` tuşuyla temayı listede görebilirsiniz. Kullanılamayan dosyanın yanında “kullanılamıyor”, altında tüm nedenleri görünür.
+
+## Nesne deposunu paylaşan Git çalışma kopyaları
+
+`git clone --reference` veya `git clone --shared` ile oluşturulan bazı çalışma kopyaları başka bir yerel Git dizinindeki nesneleri kullanır.
+Bu kopyada değişiklikleri görüntülemek ve çalışma ağacı oluşturmak için yerel hizmetin çalıştığı makinede aşağıdaki komutu kullanın.
+
+```sh
+agora node trust-alternates /path/to/checkout
+```
+
+Başvuru depolarını doğruladıktan sonra, o konumda ajan başlatmadan veya sürdürmeden önce komutu çalıştırın.
+Bitene kadar çalışma kopyasını ve başvuru depolarını kullanmayın. Yerel hizmet çalışmalıdır.
+Özel yollar kullanıyorsa aynı `--data` ve `--socket` değerlerini belirtin.
+Hizmet çalışma kopyasında, ilişkili çalışma ağacında veya başvuru deposunda bir ajan olduğunu biliyorsa kayıt reddedilir.
+Komut doğrudan yerel nesne depolarının mutlak yollarını destekler. HTTP, zincirleme alternatifler ve yönlendirilmiş nesne dizinleri reddedilir.
+
+Yerel hizmet kaydı makinede özel olarak saklar. Dosyalar veya başvuru dizinleri değişirse Git bu çalışma kopyası ve ondan türeyen çalışma ağaçları için yanıt vermeyi bırakır.
+Yeniden kaydetmeden önce yeni ayarları doğrulayın. Kaydı kaldırmak için `agora node trust-alternates /path/to/checkout --untrust` çalıştırın.
+Kayıtlı çalışma kopyalarını `agora doctor` ile görebilirsiniz.
+
+Bu koruma ajan sınırlamasına dayanır. Sınırsız çalışan bir ajan sizin hesabınızı kullanır ve bu kayıtlar dahil hesabınızın dosyalarını değiştirebilir.
+
+## İzinleri geri yükleme ilkesi
+
+Yerel hizmet kesintiye uğramış bir ajanı sürdürmek için yeni süreç başlattığında varsayılan olarak sahibinin başlangıçta açıkça seçtiği izin ayarını geri yüklemeye çalışır.
+Ajanın çalışırken bildirdiği sonraki ayar başlangıç seçimi sayılmaz. Güncel ajan tanımı, makine ilkesi ve sınırlamalar geçerliliğini korur.
+Ajan oturum kimliği vermediyse sahip **Yeniden başlat** ile aynı izin kontrollerinden geçen yeni bir konuşma başlatabilir.
+Kayıtlı oturum kimliği varken yeni konuşma başlatırsanız olağan başlangıç kuralları uygulanır.
+
+Makine sahibi geri yüklemeyi kapatmak için `data/policy` dosyasına aşağıdaki satırı ekleyebilir.
+
+```text
+resume.restore_permissions = false
+```
+
+Yerel hizmet başlangıç seçimini geri yüklemeden önce dosyayı yeniden okur. Varsayılana dönmek için satırı kaldırın veya `resume.restore_permissions = true` yazın.
+Bu ayar çalışmakta olan ajanı etkilemez.
+
+Kayıtlı seçim sormadan çalışmak olduğu halde ajan onay isteyerek başlarsa penceredeki kilit nedenini açıklar.
+
+- “Bu makinede ajanların işlem yapmadan önce onay istemesi gerekiyor” geçerli makine kurallarının onay gerektirdiğini belirtir.
+- “Bu makinede önceki izin ayarını geri yükleme seçeneği kapalı” yerel ayarın geri yüklemeyi kapattığını belirtir.
+- “Kayıtlı izin ayarı artık uygulanamıyor” seçimin artık kullanılamadığını belirtir. Örneğin ajan bu seçeneği kaldırmış olabilir.
+
+## Akış izni
+
+Makinede yerel hizmeti çalıştıran kullanıcı olarak `agora node flow status` komutunu çalıştırın.
+İzni `agora node flow off`, `agora node flow give` veya `agora node flow give_and_check` ile belirleyin.
+Son iki seçenek ajanların akış görevi almasını sağlar. `give_and_check` denetimlere de izin verir.
+Hizmet `--data DIR` ile başladıysa komutlarda aynı değeri kullanın. Hizmet ayarı Agora’ya bildirdiğinde pencerede görürsünüz.
+Diğer izinlerin ilke kayıtları korunur. `docs/guides/flow-permission.md` kılavuzu penceredeki **Akış izni** bölümünü açıklar.
+
+## Windows’ta sınırlı ajanlar
+
+Windows’ta makine etkinleştirmedikçe sınırlama kapalıdır. Sınırlı ajan hesabınızın kayıt defterini (`HKCU`) okuyamaz.
+Profilinizdeki dosyalar gibi ayarlarınız, kurulu program adlarınız ve ilkeleriniz de erişime kapalıdır.
+Windows PowerShell 5.1 ve PowerShell 7 her başlangıçta `HKCU` içinden bir ilke değeri okudukları için sınırlı ajanda başlamaz.
+Ajanın kabuğu `cmd` olur. `agora doctor` nedenini açıklar. Bu davranış kayıt defterinizi koruyan kuralın sonucudur. Hata bildirmeniz gerekmez.
