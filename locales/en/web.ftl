@@ -5300,6 +5300,8 @@ shell-settings-about-line = Agora's version in this window, in your Agora and on
 about-window = This window
 about-hub = Your Agora
 about-hub-on = runs on { $machine }
+about-manual = Manual
+about-manual-open = Open the manual for this version
 about-desktop = Desktop app
 about-desktop-update = { $version } is out
 about-machines-desc = Each machine runs its own version. Open one to update it.
@@ -6341,6 +6343,7 @@ cards-compare-pick = Choose this design
 # ADR-0192
 everyone-room = Everyone
 everyone-command = Message every agent…
+help-manual-command = Open the manual
 everyone-kinds = Agent kinds
 everyone-count = This reaches { $count ->
         [one] { $count } agent

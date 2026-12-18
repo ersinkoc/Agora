@@ -5019,6 +5019,8 @@ shell-settings-about-line = Bu penceredeki, Agora'nızdaki ve her makinedeki Ago
 about-window = Bu pencere
 about-hub = Agora'nız
 about-hub-on = { $machine } üzerinde çalışır
+about-manual = Kılavuz
+about-manual-open = Bu sürümün kılavuzunu aç
 about-desktop = Masaüstü uygulaması
 about-desktop-update = { $version } yayımlandı
 about-machines-desc = Her makine kendi sürümünü çalıştırır. Güncellemek için birini açın.
@@ -5974,6 +5976,7 @@ cards-compare-pick = Bu tasarımı seç
 # ADR-0192
 everyone-room = Herkes
 everyone-command = Tüm ajanlara mesaj gönder…
+help-manual-command = Kılavuzu aç
 everyone-kinds = Ajan türleri
 everyone-count = Bu mesaj { $machines } makinedeki { $count } ajana ulaşacak.
 everyone-wake = Boştaki ajanlara şimdi bildir

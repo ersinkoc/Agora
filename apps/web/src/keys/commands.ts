@@ -65,6 +65,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'link.reconnect', label: 'palette-reconnect', group: 'actions', icon: 'restore', context: 'anywhere', keys: [] },
   { id: 'go.settings', label: 'palette-settings', group: 'go', icon: 'settings', context: 'anywhere', keys: [] },
   { id: 'chat.everyone', label: 'everyone-command', group: 'go', icon: 'globe', context: 'anywhere', keys: [], movesFocus: true },
+  { id: 'help.manual', label: 'help-manual-command', group: 'actions', icon: 'info', context: 'anywhere', keys: [] },
   { id: 'go.keyboard', label: 'palette-keyboard', group: 'go', icon: 'keyboard', context: 'anywhere', keys: [] },
   { id: 'go.audit', label: 'audit-link', group: 'go', icon: 'history', context: 'anywhere', keys: [] },
   ...(['system', 'en', 'tr'] as const).map((l): CommandDef => ({ id: `language.${l}`, label: 'palette-language', args: { name: `language-${l}` }, group: 'appearance', icon: 'globe', context: 'anywhere', keys: [] })),

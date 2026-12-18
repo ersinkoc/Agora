@@ -8,6 +8,7 @@ import { AGORA_VERSION } from '../plugins/store';
 import { CheckNow, ReleaseRows } from '../components/ReleaseNotice';
 import { desktopRelease, desktopUpdate, type DesktopRelease } from '../net/desktopRelease';
 import { useHubRelease } from '../net/hubRelease';
+import { manualAddress } from '../net/manualLink';
 import type { MachineModel } from '../net/view';
 
 export function AboutSettings({ machines, version = AGORA_VERSION, owner = false }: {
@@ -55,6 +56,16 @@ export function AboutSettings({ machines, version = AGORA_VERSION, owner = false
             </span>
           </span>
         </li>}
+        <li className="set-item" data-about="manual">
+          <span className="set-item__main">
+            <span className="set-item__name">{t('about-manual')}</span>
+            <span className="set-item__meta">
+              <a className="link" href={manualAddress(hub?.build || version)} target="_blank" rel="noopener noreferrer" data-about-manual-link>
+                {t('about-manual-open')}
+              </a>
+            </span>
+          </span>
+        </li>
         <ReleaseRows machines={machines} />
       </ul>
       {sorted.length > 0 && <SettingsBlock><p className="muted m-0">{t('about-machines-desc')}</p></SettingsBlock>}

@@ -1,0 +1,1 @@
+- **Settings → About and updates** has a **Manual** row, and the command palette has **Open the manual**: both open the release page of your Agora's version, where that release's manual is attached as `manual-<version>.zip` (t-10730).

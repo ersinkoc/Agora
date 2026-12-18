@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setHubRelease, viewOf } from '../net/hubRelease';
 import { setLanguage } from '../i18n';
+import { manualAddress } from '../net/manualLink';
 import type { MachineModel } from '../net/view';
 import { AboutSettings } from './AboutSettings';
 
@@ -40,6 +41,16 @@ describe('About and updates', () => {
     const rows = [...host.querySelectorAll<HTMLAnchorElement>('[data-about-machine]')];
     expect(rows.map((r) => r.textContent)).toEqual(['blackview0.3.61', 'gmktecVersion not known', 'white0.3.60Offline']);
     expect(rows.map((r) => r.getAttribute('href'))).toEqual(['#/machines/b', '#/machines/g', '#/machines/w']);
+  });
+
+  it('opens the manual of the hub version, or of the window when no machine runs the hub', () => {
+    act(() => root.render(<AboutSettings version="0.3.61" machines={[machine({ id: 'b', name: 'blackview', build: '0.3.60', hubLocal: true })]} />));
+    const link = () => host.querySelector<HTMLAnchorElement>('[data-about-manual-link]');
+    expect(link()?.textContent).toBe('Open the manual for this version');
+    expect(link()?.getAttribute('href')).toBe(manualAddress('0.3.60'));
+    expect(link()?.target).toBe('_blank');
+    act(() => root.render(<AboutSettings version="0.3.61" machines={[]} />));
+    expect(link()?.getAttribute('href')).toBe(manualAddress('0.3.61'));
   });
 
   it('leaves out the hub when no machine of this window runs it, and the machines when there are none', () => {

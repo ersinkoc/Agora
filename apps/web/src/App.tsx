@@ -2,6 +2,7 @@ import { TaskAnchorAccess } from './components/TaskAnchor';
 import type { AgentUpdates } from './components/MachineAgentUpdates';
 import { BoardReviewContext } from './components/BoardReview';
 import { authorizeLocalReview } from './net/localReview';
+import { manualAddress } from './net/manualLink';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { GitHubConnectDemo } from './components/GitHubConnectDemo';
 import { ShowAcceptedTasks } from './components/SharedBoards';
@@ -173,7 +174,7 @@ import { ariaKey, commandLabel, shownKey, useKeymap } from './keys/view';
 import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
 import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
-import { pluginStore } from './plugins/store';
+import { AGORA_VERSION, pluginStore } from './plugins/store';
 import { FlowContext, type FlowSource } from './flows/flowSource';
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
@@ -1708,6 +1709,8 @@ export function App() {
       else { toWindow(); requestPlace('chat', 'everyone'); }
     } } : false,
     'cards.editor': { run: openCardDesigns },
+    // t-10730: the manual of the hub's release, on its release page, in a new tab.
+    'help.manual': { run: () => { window.open(manualAddress(signInMachines.find((m) => m.hubLocal)?.build || AGORA_VERSION), '_blank', 'noopener,noreferrer'); } },
     // Plugins loaded from a local file, and safe mode (ADR-0114): the safe-mode key itself is heard before anything else (plugins/safe.ts),
     // so its command is here for the palette and its keys are fixed.
     'plugins.open': { run: () => setPluginsOpen(true) },
