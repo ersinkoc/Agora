@@ -1,0 +1,1 @@
+- On a narrow phone the Board's column tabs keep their names whole and the row scrolls, instead of squeezing the names into each other.
