@@ -42,7 +42,7 @@ if (process.env.AGORA_E2E_SPECIALISTS !== '1') {
             await page.locator('[data-phone-tab="board"]').click();
           }
           // No editor mounted by the test. A missing phone route must fail acceptance.
-          const board = page.locator(phone ? '.phone' : '[data-board-project-rows]');
+          const board = page.locator(phone ? '.phone' : '[data-project-views]');
           const team = board.getByRole('button', { name: lang === 'en' ? /^Team\b/ : /^Ekip\b/ });
           await team.click();
           const panel = page.locator('[data-project-team]');

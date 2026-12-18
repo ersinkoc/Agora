@@ -152,7 +152,7 @@ async function smoke() {
     assert.fail('task did not reach Done');
   });
   await check('05-team', async () => {
-    await page.locator('[data-phone-team-open]').click();
+    await page.locator('[data-phone-board] [data-project-view="team"]').click();
     await page.locator('[data-phone-team] [data-project-team]').waitFor();
   });
   await check('06-phone-home', async () => {

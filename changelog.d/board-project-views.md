@@ -1,0 +1,1 @@
+- The Board shows a project's Tasks, Team, Flow and Workspaces as views under its title, with GitHub and Board settings in More, instead of rows at the bottom of the side list; GitHub and Board settings open in the window for the first time (t-10507).

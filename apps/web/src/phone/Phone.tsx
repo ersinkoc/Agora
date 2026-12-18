@@ -76,9 +76,8 @@ import { typingPlaces } from '../terminal/typingChoice';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
-import { FlowPage } from '../flows/FlowPage';
-import { flowKey, useProjectFlow } from '../flows/flowSource';
-import { ProjectTeam, useTeamTab } from '../components/ProjectTeam';
+import { BoardProjectPage, type BoardPage } from '../shell/boardProject';
+import { ProjectViews, useProjectViews } from '../shell/projectViews';
 import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
@@ -772,35 +771,22 @@ function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machi
     setChosen(phoneBoardId(next));
     try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
   };
-  const [detail, setDetail] = useState<{ project: string; page: 'team' | 'flow' }>();
-  const team = useTeamTab(board ?? {});
-  const fKey = board && flowKey(board);
-  const { source: flowSource } = useProjectFlow(fKey);
+  const [detail, setDetail] = useState<{ project: string; page: Exclude<BoardPage, 'columns'> }>();
+  const views = useProjectViews(board ?? PHONE_NO_BOARD);
   const selected = board && phoneBoardId(board);
   // The first role replaces the empty copy with a machine board for this team alone.
   // Follow that transition once, then bind the open page to the actual writer.
   const firstWriter = detail?.page === 'team' && board?.teamOnly && board.writer && sameProject(detail.project, board.projectId)
     && !boards.some(b => b !== board && sameProject(b.projectId, board.projectId));
-  const page = detail && (detail.project === selected || firstWriter) && (detail.page !== 'team' || team) ? detail.page : undefined;
-  const header = useRef<HTMLDivElement>(null);
-  const previous = useRef(page);
+  const page = detail && (detail.project === selected || firstWriter) && views.includes(detail.page) ? detail.page : undefined;
   useEffect(() => {
     if (detail && !page) setDetail(undefined);
     else if (page && selected && detail?.project !== selected) setDetail({ project: selected, page });
-    if (!page && previous.current) header.current?.querySelector<HTMLButtonElement>(`[data-phone-${previous.current}-open]`)?.focus();
-    previous.current = page;
   }, [detail, page, selected]);
   if (!board) return null;
-  const open = (page: 'team' | 'flow') => setDetail({ project: phoneBoardId(board), page });
-  if (page) return <div className="phone-board phone-board--page"
-    data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}>
-    <Button autoFocus variant="ghost" size="sm" className="self-start max-w-full" onClick={() => setDetail(undefined)}>
-      <Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /><span className="truncate">{visible(board.project)}</span>
-    </Button>
-    {page === 'team' ? <ProjectTeam board={board} machines={machines} /> : <FlowPage board={board} phone />}
-  </div>;
+  // t-10507: the project's views under its name, as in the window; a page replaces the columns under them, and Tasks brings them back.
   return <div className="phone-board" data-phone-board>
-    <div ref={header} className="phone-board__head">
+    <div className="phone-board__head">
       {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
         <select value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
           {boards.map((b) => <option key={phoneBoardId(b)} value={phoneBoardId(b)}>
@@ -809,18 +795,16 @@ function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machi
         </select>
       </label>}
       {boards.length === 1 && <h2 className="phone-section__title"><span className="truncate">{visible(board.project)}</span></h2>}
-      {team && <Button variant="ghost" size="sm" data-phone-team-open="" onClick={() => open('team')}>
-        <Icon name="agents" className="size-4" />{t('projects-tab-team')}
-      </Button>}
-      {flowSource && fKey !== undefined && (
-        <Button variant="ghost" size="sm" data-phone-flow-open="" onClick={() => open('flow')}>
-          <Icon name="flow" className="size-4" />{t('flow-row')}
-        </Button>
-      )}
     </div>
-    <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => open('flow')} />
+    <ProjectViews board={board} view={page ?? 'columns'} onPick={(v) => setDetail(v === 'columns' ? undefined : { project: phoneBoardId(board), page: v })} />
+    {page ? <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
+      data-phone-page={page}>
+      <BoardProjectPage board={board} page={page} machines={machines} phone />
+    </div>
+      : <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => setDetail({ project: phoneBoardId(board), page: 'flow' })} />}
   </div>;
 }
+const PHONE_NO_BOARD: BoardModel = { projectId: '', project: '', folders: [], tasks: [], leases: [] };
 
 const Office = lazyPart(() => import('../office/Office'));
 

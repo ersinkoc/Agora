@@ -108,7 +108,7 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   In the window shell (t-4304, t-4357) the order, the grouping and the agent, machine, role, label and priority filters are the Board's
   second area's **Show** group (folded at first, its head counting the filters in force; open or folded is kept in this browser),
   **Add task** is the second area's head, and the main bar keeps only the search. They hold for the shown board while it stays shown,
-  also across its Team and Workspaces pages.
+  also across its other pages (the views under its title, t-10507).
 - **Moving a card** (ADR-0163, t-5512): drag its body with a mouse or pen. Hover over another column's tab to open that column, and
   near the side of the row it scrolls. The outline shows where a drop is available, and Escape cancels the drag. Moving to Doing opens
   Give. Backlog ↔ To do moves the task between them, and so does moving a Blocked task to the one it is not in (it stays in Blocked
@@ -251,8 +251,8 @@ agent closes, or as soon as the agent has a role.
 project only, or shared with another release's text, **Share the Agora guide** (**Update the Agora guide**) shares this release's text
 through Settings → Shared with agents' signed publish: for every project, or for the projects an older text was shared for.
 
-**Flow** (ADR-0169 decision 7, t-6005; [flows.md](flows.md)): where the board's writer runs a flow, the project's list has a **Flow** row
-beside Team and Workspaces that opens the flow's page; the columns have the flow's line over them (its state, what of its limits is used,
+**Flow** (ADR-0169 decision 7, t-6005; [flows.md](flows.md)): where the board's writer runs a flow, the views under the project's title
+have **Flow** beside Team and Workspaces, which opens the flow's page; the columns have the flow's line over them (its state, what of its limits is used,
 **Open** and **Stop**), and a card in a run says where it is in a short line under its chips, with its **Flow** section in the details.
 
 On the project's **Board** (ADR-0155 point 10), a card held by an agent with a role shows the role next to its holder, and the filters

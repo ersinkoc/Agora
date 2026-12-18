@@ -27,7 +27,8 @@ import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
-import { BoardAddTask, BoardProjectPage, BoardProjectRows, BoardShowRows, Two, openBoardPage, useBoardPage } from './boardProject';
+import { BoardAddTask, BoardProjectPage, BoardShowRows, Two, openBoardPage, useBoardPage, type BoardPage } from './boardProject';
+import { ProjectViews, useProjectViews } from './projectViews';
 import { boardKey, projectBoard } from '../net/view';
 import { isProjectRemoved, isQuietProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { useProjectColourOf } from '../net/projectColour';
@@ -280,9 +281,9 @@ function BoardSecond({ state, nav }: PlaceProps) {
     <BoardQuietRows boards={quiet} shown={shown} colourOf={colourOf} onOpen={(id) => { openBoardPage(id, 'columns'); nav.go('board', id); }} onRemove={removal.ask} />
     <BoardRemovedRows boards={removed} />
     {removal.dialog}
-    {/* t-4304: the shown board's filters (Show, folded at first), then the project's Team and Workspaces, which open in the main area. */}
+    {/* t-4304: the shown board's filters (Show, folded at first). Its Team, Flow, Workspaces, GitHub and settings are views under its title
+        in the main area (t-10507). */}
     {shownOne && <BoardShowRows board={shownOne} />}
-    {shownOne && <BoardProjectRows board={shownOne} group={(label) => <Group label={label} />} />}
   </>;
 }
 /** The person's boards (not the ones others write), as Board lists them (t-5494, t-6019): active ones first (pinned first), quiet ones
@@ -392,15 +393,24 @@ function BoardMain(p: PlaceProps) {
   const board = id ? own.find((b) => sameProject(b.projectId, id)) : undefined;
   // All projects (or no board): every board but the ones the person removed from their list (t-5494).
   if (!board) return <DetailsMain {...p} state={{ ...p.state, boards: boards.filter((b) => !removed.some((r) => sameProject(r.projectId, b.projectId))) }} tab="board" />;
+  return <BoardShown {...p} board={board} page={page} removed={removed.some((b) => sameProject(b.projectId, board.projectId))} />;
+}
+/** One project's Board in the main area: its title, its views (t-10507), and the page chosen there; a page the project no longer
+ *  offers (its Flow was turned off, the person lost Board settings) shows the columns. */
+function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page: BoardPage; removed: boolean }) {
+  const { board } = p;
+  const views = useProjectViews(board);
+  const page = views.includes(p.page) ? p.page : 'columns';
   return <div className="shell-scroll">
     <div className="flex min-w-0 items-baseline gap-3">
       <h2 className="shell-main__title">{board.project}</h2>
       <span className="text-sm text-muted" data-board-task-count="">{t('projects-task-count', { count: board.tasks.length })}</span>
     </div>
-    {removed.some((b) => sameProject(b.projectId, board.projectId)) && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
+    {p.removed && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
       <span>{t('shell-board-not-listed')}</span>
       <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
     </p>}
+    <ProjectViews board={board} view={page} onPick={(v) => openBoardPage(board.projectId, v)} />
     {page === 'columns' && <BoardRecovery board={board} />}
     {page === 'columns' ? <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openBoardPage(board.projectId, 'flow')} />
       : <BoardProjectPage board={board} page={page} machines={p.state.machines} />}

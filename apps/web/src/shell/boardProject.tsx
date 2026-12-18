@@ -1,15 +1,16 @@
-// The Board place's project rows (t-4304, UI round 3, the frame's notes-199 "Board"): under the projects, the shown project's Team and
-// Workspaces, which the old frame kept as tabs of the project dialog. A row opens its page in the main area in place of the columns; a
-// click on the project's own row goes back to the columns. Which page is open is kept for this visit only, per project.
+// The Board place's project pages (t-4304, t-10507): the shown project's Team, Flow, Workspaces, GitHub and Board settings, which the old
+// frame kept as tabs of the project dialog, open in the main area in place of the columns from the views under the project's title
+// (projectViews.tsx); a click on the project's own row goes back to the columns. Which page is open is kept for this visit only.
 import { useContext, useId, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
-import { ListRow } from '../components/kit';
 import { FlowPage } from '../flows/FlowPage';
-import { useProjectFlow, flowKey } from '../flows/flowSource';
-import { ProjectTeam, TeamContext, useTeamTab } from '../components/ProjectTeam';
+import { ProjectTeam } from '../components/ProjectTeam';
+import { ProjectGitHub } from '../components/ProjectGitHub';
+import { BoardReviewSwitch } from '../components/BoardReviewSwitch';
+import { BoardNotices } from '../components/BoardNotices';
+import { BoardPickup } from '../components/BoardPickup';
 import { ProjectWorkspaces } from '../components/ProjectBoard';
-import { leaderOf, teamBoard, teamKey, teamRows } from '../net/team';
 import { boardKey, type BoardModel } from '../net/view';
 import { boardGroups, useBoardCards } from '../components/BoardView';
 import { BoardEditContext } from '../components/BoardTaskDetails';
@@ -20,7 +21,7 @@ import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import type { IconName } from '../components/Icon';
 import { visible } from '../net/hidden';
 
-export type BoardPage = 'columns' | 'team' | 'flow' | 'workspaces';
+export type BoardPage = 'columns' | 'team' | 'flow' | 'workspaces' | 'github' | 'settings';
 
 let open: { project: string; page: BoardPage } | undefined;
 const listeners = new Set<() => void>();
@@ -36,45 +37,20 @@ export function useBoardPage(project: string | undefined): BoardPage {
   return useSyncExternalStore(subscribe, () => (project !== undefined && open?.project === project ? open.page : 'columns'), () => 'columns');
 }
 
-/** The Team row's line: who leads and how many hold a role, or that no one does yet. */
-function useTeamLine(board: BoardModel): string {
-  const source = useContext(TeamContext);
-  const target = teamBoard(board) ?? { projectId: board.projectId };
-  const team = source?.teams?.get(teamKey(target.projectId, target.writer?.id));
-  if (!team || team.members.length === 0) return t('shell-board-team-none');
-  const leader = leaderOf(team);
-  const row = leader && teamRows({ ...team, members: [leader] }, source?.agents ?? [], source?.online ?? new Set())[0];
-  const name = row?.agent?.name ?? leader?.identity.agent;
-  return name ? t('shell-board-team-line', { agent: visible(name), count: team.members.length }) : t('shell-board-team-roles', { count: team.members.length });
-}
-
 export function Two({ name, line, strong }: { name: string; line: string; strong?: boolean }) {
   return <span className="grid min-w-0"><span className={`truncate ${strong ? 'font-semibold' : ''}`}>{name}</span><span className="truncate text-caption font-normal text-muted">{line}</span></span>;
 }
 
-/** The second area's Project group for the shown board: Team where the project dialog offered it, and Workspaces. */
-export function BoardProjectRows({ board, group }: { board: BoardModel; group: (label: string) => React.ReactNode }) {
-  const team = useTeamTab(board);
-  const page = useBoardPage(board.projectId);
-  const teamLine = useTeamLine(board);
-  const flow = useProjectFlow(flowKey(board));
-  const machines = new Set(board.folders.map((f) => f.nodeId)).size;
-  return <>
-    {group(t('shell-board-project'))}
-    <div className="shell-list" data-board-project-rows="">
-      {team && <ListRow current={page === 'team'} onClick={() => openBoardPage(board.projectId, 'team')} leading={<Icon name="agents" className="size-4 text-muted" />}
-        label={<Two name={t('projects-tab-team')} line={teamLine} />} />}
-      {flow.offered && <ListRow current={page === 'flow'} onClick={() => openBoardPage(board.projectId, 'flow')} leading={<Icon name="flow" className="size-4 text-muted" />}
-        label={<Two name={t('flow-row')} line={flow.flow && flow.flow.state !== 'replaced' ? t(`flow-row-line-${flow.flow.state.replace('_', '-')}`, { name: flow.flow.name }) : t('flow-row-none')} />} />}
-      <ListRow current={page === 'workspaces'} onClick={() => openBoardPage(board.projectId, 'workspaces')} leading={<Icon name="files" className="size-4 text-muted" />}
-        label={<Two name={t('projects-tab-workspaces')} line={t('shell-board-workspaces-line', { count: board.folders.length, machines })} />} />
-    </div>
-  </>;
-}
-
-/** The main area's Team or Workspaces page for the shown board, under its name. */
-export function BoardProjectPage({ board, page, machines }: { board: BoardModel; page: 'team' | 'flow' | 'workspaces'; machines: readonly { id: string; name: string }[] }) {
-  if (page === 'flow') return <FlowPage board={board} />;
+/** The main area's page for the shown board other than its columns, under its name and views (t-10507: GitHub and Board settings were
+ *  the old frame's project dialog's alone). GitHub's Investigate goes back to the columns, where the new task is. */
+export function BoardProjectPage({ board, page, machines, phone }: { board: BoardModel; page: Exclude<BoardPage, 'columns'>; machines: readonly { id: string; name: string }[]; phone?: boolean }) {
+  if (page === 'flow') return <FlowPage board={board} phone={phone} />;
+  if (page === 'github') return <ProjectGitHub projectId={board.projectId} showDrafts folderNodes={board.folders.map((f) => f.nodeId)} onInvestigated={() => openBoardPage(board.projectId, 'columns')} />;
+  if (page === 'settings') return <div className="grid max-w-3xl content-start gap-4">
+    <BoardReviewSwitch projectId={board.projectId} enabled={!!board.reviewEnabled} />
+    {board.reviewEnabled && <BoardNotices projectId={board.projectId} />}
+    {board.reviewEnabled && <BoardPickup projectId={board.projectId} />}
+  </div>;
   return page === 'team' ? <ProjectTeam board={board} machines={machines} /> : <ProjectWorkspaces board={board} machines={machines} />;
 }
 

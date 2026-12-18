@@ -14,9 +14,9 @@ each part** (a role slot), **Limits** (the budget). Never "runner", "statement",
 
 ## Where it lives
 
-The Board place's **Project** group (beside **Team** and **Workspaces**) has a **Flow** row once the board's writer offers `flow.v1`.
-Its line says the flow and its state ("lead-dev-review · running", "· paused", "No flow"). The row opens the **Flow page** in the main
-area, as Team does; a click on the project's row goes back to the columns. A machine's own board (Review on that machine, ADR-0163) is
+The views under a project's title on the Board (beside **Team** and **Workspaces**, t-10507) have **Flow** once the board's writer offers
+`flow.v1`. It opens the **Flow page** in the main area, as Team does; **Tasks** or a click on the project's row goes back to the columns,
+and the columns' flow line says the flow and its state. A machine's own board (Review on that machine, ADR-0163) is
 not in that list: it opens from **All projects** as its own card, and its dialog has a **Flow** tab after **Team** (t-6003 S3b-3c-3),
 which the board's flow line's **Open** also selects.
 

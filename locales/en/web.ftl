@@ -398,6 +398,8 @@ projects-tabs = Project views
 projects-tab-tasks = Tasks
 projects-tab-workspaces = Workspaces
 projects-tab-settings = Board settings
+projects-tab-more = More
+projects-tab-more-on = More: { $name }
 projects-tab-team = Team
 team-intro = A role says what an agent is for in this project. It gives the agent nothing it could not do before.
 team-leader-heading = Leader
@@ -5116,22 +5118,6 @@ shell-board-project-line = { $count ->
     [one] 1 task
    *[other] { $count } tasks
 } · { $doing } doing
-shell-board-team-line = Leader { $agent } · { $count ->
-    [one] 1 role
-   *[other] { $count } roles
-}
-shell-board-team-roles = { $count ->
-    [one] 1 role
-   *[other] { $count } roles
-}
-shell-board-team-none = No roles yet
-shell-board-workspaces-line = { $count ->
-    [one] 1 copy
-   *[other] { $count } copies
-} on { $machines ->
-    [one] 1 machine
-   *[other] { $machines } machines
-}
 shell-board-show = Show
 # t-5494: Board's group of the projects the person removed from their list; folded at first.
 shell-board-quiet = Quiet projects
@@ -5665,11 +5651,6 @@ flow-steps-unread = This window cannot read this flow’s steps.
 flow-tasks-title = Tasks in the flow
 flow-tasks-none = No task is in the flow right now.
 flow-row = Flow
-flow-row-none = No flow
-flow-row-line-enabled = { $name } · running
-flow-row-line-stopped = { $name } · stopped
-flow-row-line-budget-spent = { $name } · paused
-flow-row-line-expired = { $name } · ended
 flow-setup-open = Set up a flow…
 flow-setup-change-open = Change…
 flow-setup-again = Set up again…

@@ -168,13 +168,13 @@ describe("the phone's Board", () => {
     expect(host.querySelector('button[aria-label="Back to the list"]')).toBeNull();
   });
 
-  it('opens the selected Team, restores focus on Back and drops it when the team is no longer available', () => {
+  it('opens the selected Team from the views under the name, goes back from Tasks and drops it when the team is no longer available (t-10507)', () => {
     const drawBoard = (speaks: boolean, boards = demoBoards) => act(() => root.render(
       <TeamContext.Provider value={{ speaks: () => speaks, agents: fleet, online: new Set<string>() }}>
         <PhoneDetails tab="board" agents={fleet} machines={machines} boards={boards} messages={[]} onOpen={() => undefined} onBack={() => undefined} />
       </TeamContext.Provider>,
     ));
-    const open = () => host.querySelector<HTMLButtonElement>('[data-phone-team-open]');
+    const open = () => host.querySelector<HTMLButtonElement>('[data-phone-board] [data-project-views] [data-project-view="team"]');
     const page = () => host.querySelector('[data-project-team]');
     drawBoard(false);
     expect(open()).toBeNull();
@@ -187,10 +187,11 @@ describe("the phone's Board", () => {
     act(() => open()!.click());
     expect(page()?.getAttribute('data-project-team')).toBe('demo-api-tests');
     expect(host.textContent).not.toContain('Project specialists');
-    const back = host.querySelector<HTMLButtonElement>('[data-phone-team] > button')!;
-    expect(document.activeElement).toBe(back);
+    expect(open()?.getAttribute('aria-pressed')).toBe('true');
+    const back = host.querySelector<HTMLButtonElement>('[data-phone-board] [data-project-view="columns"]')!;
     act(() => back.click());
-    expect(document.activeElement).toBe(open());
+    expect(page()).toBeNull();
+    expect(back.getAttribute('aria-pressed')).toBe('true');
     expect(host.textContent).toContain('Run the API suite against the new schema');
     act(() => open()!.click());
     drawBoard(false);
@@ -224,7 +225,7 @@ describe("the phone's Board", () => {
     expect(page()).toBeNull();
   });
 
-  it('offers a Flow button on PhoneBoard even when no flow is running yet (t-6971)', () => {
+  it('offers Flow among the views on PhoneBoard even when no flow is running yet (t-6971, t-10507)', () => {
     const emptySource = { ...fixedFlowSource('other', Date.now()), enable: async () => {} };
     act(() => root.render(
       <FlowContext.Provider value={emptySource}>
@@ -232,7 +233,7 @@ describe("the phone's Board", () => {
           bottom={<span data-bar />} />
       </FlowContext.Provider>,
     ));
-    const btn = host.querySelector<HTMLButtonElement>('[data-phone-flow-open]');
+    const btn = host.querySelector<HTMLButtonElement>('[data-phone-board] [data-project-view="flow"]');
     expect(btn).not.toBeNull();
     act(() => btn!.click());
     expect(host.querySelector('[data-phone-flow]')).not.toBeNull();

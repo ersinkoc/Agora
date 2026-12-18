@@ -51,10 +51,11 @@ try {
     await page.locator('[data-phone-tab="board"]').click();
     const pick = page.locator('[data-phone-board-project]');
     await pick.selectOption(`id:${id}`);
-    assert.equal(await page.locator('[data-phone-team-open]').count(), 0);
+    assert.equal(await page.locator('[data-phone-board] [data-project-view="team"]').count(), 0);
     await pick.selectOption({ label: 'release · desk' });
-    const team = page.locator('[data-phone-team-open]');
-    const back = page.locator('[data-phone-team] > button');
+    // t-10507: Team is one of the views under the project's name; Tasks, beside it, brings the columns back.
+    const team = page.locator('[data-phone-board] [data-project-view="team"]');
+    const back = page.locator('[data-phone-board] [data-project-view="columns"]');
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       for (const colorScheme of ['light', 'dark']) {
@@ -77,13 +78,15 @@ try {
           name: language === 'en' ? 'New specialist' : 'Yeni uzmanlık', exact: true,
         }).click({ trial: true });
         assert(await back.evaluate(fits), tag);
-        assert(await back.evaluate(el => el === document.activeElement), tag);
+        assert.equal(await team.getAttribute('aria-pressed'), 'true', tag);
+        assert(await team.evaluate(el => el === document.activeElement), tag);
         assert(await page.locator('[data-phone-team]').evaluate(el => el.scrollWidth <= el.clientWidth + 1), tag);
         if (shots) await page.screenshot({ path: join(shots, tag + '.png'), animations: 'disabled' });
+        await back.focus();
         await page.keyboard.press('Space');
-        await team.waitFor();
         await page.getByText('Review the release notes', { exact: true }).first().waitFor();
-        await page.waitForSelector('[data-phone-team-open]:focus');
+        assert.equal(await back.getAttribute('aria-pressed'), 'true', tag);
+        assert(await back.evaluate(el => el === document.activeElement), tag);
         console.log('ok', tag);
       }
     }
