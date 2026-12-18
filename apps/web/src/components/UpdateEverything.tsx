@@ -5,6 +5,7 @@ import { alreadyThere, follow, type FleetStep } from '../net/fleetUpdate';
 import { keepFailureKey } from '../net/hubRelease';
 import { offerFor, updatable, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { HUB_TIMING, hubVerdict, othersOffered, type HubTiming } from '../net/updateEverything';
+import { NODE_BACK_WITHIN_MS } from '../net/nodeRestart';
 import type { AgentTileModel } from '../model';
 import { confinedStopping, updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
@@ -98,7 +99,17 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
         return;
       }
       if (verdict === 'gone') { fail(setHub, t('everything-hub-gone')); return; }
-      setHub({ state: 'done', text: t('everything-hub-done', { version }) });
+      // t-10673: your Agora answers before its machine's Agora has connected to it again; the row is done only once the machine is
+      // listed again, and after a while says, calmly, that it has not connected yet (its agents keep running).
+      const hubAt = Date.now();
+      let machineLate = false;
+      while (homeNow()?.online === false) {
+        if (Date.now() - hubAt > (timing.machineMs ?? NODE_BACK_WITHIN_MS)) { machineLate = true; break; }
+        setHub({ state: 'updating', text: t('everything-hub-waiting-machine', { version, name: home.name }) });
+        await new Promise((r) => setTimeout(r, timing.pollMs));
+        if (!mounted.current) return;
+      }
+      setHub({ state: 'done', text: t(machineLate ? 'everything-hub-done-machine-late' : 'everything-hub-done', { version, name: home.name }) });
       const entries = listed ? await othersOffered(liveRef.current, listed.releases, listed.hubVersion, home.id) : [];
       if (!mounted.current) return;
       if (entries.length > 0) { onMachines(entries, listed?.hubVersion ?? version); return; }

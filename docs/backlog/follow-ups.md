@@ -451,13 +451,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The desktop tunnel's own copy of the dial (`crates/agora-desktop-tunnel/src/lib.rs` `dial`, kept so the desktop shell does not
   link `agora-protocol`) is unchanged: a loopback name one address after the other, IPv4 first, with no bound and no race.
 
-- **After a hub restart the window says the machine is back before its node is** (agent-134 on WHITE, Edge, 2026-12-18). In
-  `e2e-hub-restart.mjs` the dialog says "Restarted. The machine is back." as soon as the new hub answers; a prompt sent at once is
-  refused ("It did not go through", 8 of 13 runs) because the hub machine's node is still dialling the new hub (about 2 s on WHITE),
-  and a send a second later goes through. On the agent's page the helper permissions line also shows "Could not read or change the
-  helper permissions." from a read made in that gap, and it stays until the page is opened again (`HelperGrants` reads again only on
-  a change of view, helpers or link). The script now sends again for up to 60 s (6 of 6 pass). Decide whether "back" should wait
-  for the machine's node, and whether a failed helpers read should be read again once the node returns.
 - **Per-agent namespaces for confined agents, what is left** (ADR-0151, built 2026-12-04/05 by gmktec/agent-2: 487e1e776, 99232c354,
   da23c54b1, 6e9da580b): on a system that refuses unprivileged user namespaces (stock Ubuntu 24.04 and later without
   `sudo agora confinement enable-namespaces`, a kernel switch, a zero limit) confined agents still share `/dev/shm`, and

@@ -2665,6 +2665,8 @@ machine-restart-agents-windows = { $count ->
 }
 machine-restart-waiting = İstendi. Agora makinede yeniden başlıyor…
 machine-restart-back = Yeniden başladı. Makine geri geldi.
+machine-restart-connecting = Agora yeniden başladı. { $name } makinesinin yeniden bağlanması bekleniyor…
+machine-restart-connecting-late = Agora yeniden başladı, ama { $name } henüz yeniden bağlanmadı. Ajanları çalışmaya devam eder; bağlanabildiğinde kendiliğinden bağlanır.
 machine-restart-late = { $name } henüz geri gelmedi. O makineye bakın: `agora status` orada Agora'nın çalışıp çalışmadığını, hizmetinin günlüğü de nedenini söyler.
 machine-restart-stale = Bu pencere açıldığından beri makine değişti (çevrimdışı ya da artık buradan yeniden başlatılmıyor). Bunu kapatıp makinenin menüsünden yeniden açın.
 machine-restart-cancel = Vazgeç
@@ -5015,6 +5017,8 @@ everything-row-hub = Agora'nız
 everything-row-hub-detail = Yeni sürümle yeniden başlar; bu pencere kendiliğinden yeniden bağlanır. Yeni sürüm bir dakika içinde başlamazsa Agora'nız ve makinesi şu an çalıştırdıkları sürüme döner.
 everything-hub-restarting = Yeniden başlıyor… bu pencere kendiliğinden yeniden bağlanır.
 everything-hub-done = Agora'nız artık { $version } çalıştırıyor.
+everything-hub-waiting-machine = Agora'nız artık { $version } çalıştırıyor. { $name } makinesinin yeniden bağlanması bekleniyor…
+everything-hub-done-machine-late = Agora'nız artık { $version } çalıştırıyor, ama { $name } henüz yeniden bağlanmadı. Ajanları çalışmaya devam eder; bağlanabildiğinde kendiliğinden bağlanır.
 everything-hub-put-back = { $version } başlamadı, bu yüzden Agora'nız { $old } sürümüne döndü; makinesi de döndü.
 everything-home-went-back = Agora'nızla birlikte { $old } sürümüne döndü.
 everything-hub-gone = Agora'nız yeniden başladığından beri yanıt vermedi. Çalıştığı makineye bakın.

@@ -386,7 +386,10 @@ and the machine checks it itself. The dialog then follows the machine: "Restarti
 "Restarted"; after 2 minutes, "not back yet" with where to look on that machine. A refusal is said in words (a restart within 2 minutes
 of its start says how long to wait). The same version runs again; nothing is downloaded. On the hub's own machine (`t-6340`), when the
 hub offers `hub.restart.plain.v1` in its Welcome, the dialog notes that both the hub and that machine's Agora restart together while
-agents keep running, sends `HubRestartPlain`, and follows the hub link back.
+agents keep running, sends `HubRestartPlain`, and follows the hub link back. The window's link comes back with the new hub before that machine's
+Agora has connected to it, so the dialog says it waits for the machine ("Waiting for <machine> to connect again…") and says "Restarted"
+only once the hub lists the machine again; after a minute without it, it says calmly that the machine has not connected yet and that
+its agents keep running (`t-10673`).
 
 ![The restart confirm (dark)](screens/machine-restart-dialog-dark.png)
 ![The restart confirm (light)](screens/machine-restart-dialog-light.png)

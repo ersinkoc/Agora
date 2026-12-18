@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { CommandError } from '../net/live';
-import { NODE_RESTART_CAPABILITY, RESTART_BACK_WITHIN_MS, restartable } from '../net/nodeRestart';
+import { NODE_BACK_WITHIN_MS, NODE_RESTART_CAPABILITY, RESTART_BACK_WITHIN_MS, restartable } from '../net/nodeRestart';
 import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
 import { machineMoreItems } from './NetworkView';
@@ -70,6 +70,53 @@ it('says the machine is not back after two minutes, and back once a newer link i
   expect(restartStage({ online: true, linkGen: 5 }, sent, RESTART_BACK_WITHIN_MS + 1)).toBe('back');
   // Seen away, then online again: back, even where the window missed the new link's generation.
   expect(restartStage({ online: true, linkGen: 4 }, { ...sent, away: true }, 1000)).toBe('back');
+});
+
+it('on the hub\'s own machine, says it waits for the machine until the new hub lists it again (t-10673)', async () => {
+  const hubMachine: MachineModel = { ...machine, hubLocal: true, capabilities: [] };
+  const render = (m: MachineModel, linkLive: boolean) =>
+    act(() => root.render(<RestartMachine machine={m} hubCanPlainRestart linkLive={linkLive} onRestart={async () => {}} onClose={() => {}} />));
+  const stage = () => document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage');
+  render(hubMachine, true);
+  await act(async () => { button('Restart')?.click(); });
+  render({ ...hubMachine, online: false }, false);
+  expect(stage()).toBe('waiting');
+  // The window's link is back with the new hub, but the machine's node is not connected to it yet: not "back".
+  render({ ...hubMachine, online: false }, true);
+  expect(stage()).toBe('connecting');
+  expect(text()).toContain(t('machine-restart-connecting', { name: '\u2068Laptop\u2069' }));
+  expect(text()).not.toContain(t('machine-restart-back'));
+  render(hubMachine, true);
+  expect(stage()).toBe('back');
+});
+
+it('says calmly that the hub\'s machine has not connected again after a minute', () => {
+  const m = { online: false, linkGen: 4, hubLocal: true };
+  const sent = { gen: 4, atMs: 0, away: true, hubBackAt: 10_000 };
+  expect(restartStage(m, sent, 10_000 + NODE_BACK_WITHIN_MS)).toBe('connecting');
+  expect(restartStage(m, sent, 10_000 + NODE_BACK_WITHIN_MS + 1)).toBe('connecting-late');
+  expect(restartStage({ ...m, online: true }, sent, 10_000 + NODE_BACK_WITHIN_MS + 1)).toBe('back');
+  // Before the new hub answers it is the hub restart itself that is waited for.
+  expect(restartStage(m, sent, 1000, false)).toBe('waiting');
+});
+
+it('after a minute without the hub\'s machine, the dialog says so as news, not as an alarm', async () => {
+  vi.useFakeTimers();
+  try {
+    const hubMachine: MachineModel = { ...machine, hubLocal: true, capabilities: [] };
+    const render = (m: MachineModel, linkLive: boolean) =>
+      act(() => root.render(<RestartMachine machine={m} hubCanPlainRestart linkLive={linkLive} onRestart={async () => {}} onClose={() => {}} />));
+    render(hubMachine, true);
+    await act(async () => { button('Restart')?.click(); });
+    render({ ...hubMachine, online: false }, false);
+    render({ ...hubMachine, online: false }, true);
+    act(() => { vi.advanceTimersByTime(NODE_BACK_WITHIN_MS + 6000); });
+    expect(document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage')).toBe('connecting-late');
+    expect(document.querySelector('[data-restart-stage]')?.getAttribute('role')).toBe('status');
+    expect(text()).toContain(t('machine-restart-connecting-late', { name: '\u2068Laptop\u2069' }));
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('is in the machine\'s menu only where the window can restart it', () => {

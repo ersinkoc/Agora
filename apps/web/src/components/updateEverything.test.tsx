@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
 import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
@@ -20,6 +20,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerH
 const settle = async (rounds = 5) => { for (let i = 0; i < rounds; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); }); };
 const text = () => document.body.textContent?.replace(/[⁨⁩]/g, '') ?? '';
 const button = (name: RegExp) => [...document.querySelectorAll('button')].find((b) => name.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+const said = (key: string, args: Record<string, string>) => t(key, args).replace(/[\u2068\u2069]/g, '');
 const state = (key: string) => document.querySelector(`[data-everything="${key}"]`)?.getAttribute('data-state');
 const m = (id: string, over: Partial<MachineModel> = {}): MachineModel => ({
   id, name: id, os: 'linux', online: true, agentsRunning: 2, lastSeenMs: 0, build: '0.3.50', takesUpdates: true, releaseTarget: 't',
@@ -99,6 +100,37 @@ describe('updating everything', () => {
     const [entries, version] = onMachines.mock.calls[0] as [{ machine: MachineModel; offer: UpdateOffer }[], string];
     expect(entries.map((e) => [e.machine.id, e.offer.version])).toEqual([['a', '0.3.51']]);
     expect(version).toBe('0.3.51');
+  });
+
+  it('marks your Agora done only once its machine has connected to it again, and says so calmly after a while (t-10673)', async () => {
+    const { actions } = hub();
+    const onMachines = vi.fn();
+    const away = { ...home, build: '0.3.51', online: false };
+    show([{ ...home, build: '0.3.51' }], actions, { kept: true, onMachines });
+    await act(async () => { button(/^Update everything$/)!.click(); });
+    // Your Agora restarts; its machine's Agora is not connected to the new one yet.
+    show([away], actions, { kept: true, onMachines });
+    await settle(20);
+    expect(actions.restartHub).toHaveBeenCalledTimes(1);
+    expect(state('hub')).toBe('updating');
+    expect(text()).toContain(said('everything-hub-waiting-machine', { version: '0.3.51', name: 'h' }));
+    expect(text()).not.toContain('Everything runs 0.3.51 now.');
+    show([{ ...home, build: '0.3.51' }], actions, { kept: true, onMachines });
+    await settle(20);
+    expect(state('hub')).toBe('done');
+    expect(text()).toContain(said('everything-hub-done', { version: '0.3.51' }));
+  });
+
+  it('says calmly that your Agora\'s machine has not connected yet when it stays away', async () => {
+    const { actions } = hub();
+    act(() => root.render(<UpdateEverything version="0.3.51" kept hubVersion="0.3.50" home={home} machines={[{ ...home, build: '0.3.51' }]}
+      live actions={actions} onMachines={() => {}} onClose={() => {}} timing={{ ...timing, machineMs: 5 }} />));
+    await act(async () => { button(/^Update everything$/)!.click(); });
+    act(() => root.render(<UpdateEverything version="0.3.51" kept hubVersion="0.3.50" home={home} machines={[{ ...home, build: '0.3.51', online: false }]}
+      live actions={actions} onMachines={() => {}} onClose={() => {}} timing={{ ...timing, machineMs: 5 }} />));
+    await settle(40);
+    expect(state('hub')).toBe('done');
+    expect(text()).toContain(said('everything-hub-done-machine-late', { version: '0.3.51', name: 'h' }));
   });
 
   it("skips what is done already: a kept release, the hub's machine on the version", async () => {

@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { RESTART_BACK_WITHIN_MS, restartAgentsLines, restartErrorKey, restartable } from '../net/nodeRestart';
+import { NODE_BACK_WITHIN_MS, RESTART_BACK_WITHIN_MS, restartAgentsLines, restartErrorKey, restartable } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -10,21 +10,29 @@ import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { isolated } from './pairChoice';
 
 /** Where a restart from the window stands, from what the window sees of the machine after it was sent: its link went away, then a newer
- *  one came up. `waiting` until then, `late` once that took longer than [`RESTART_BACK_WITHIN_MS`]. */
+ *  one came up. `waiting` until then, `late` once that took longer than [`RESTART_BACK_WITHIN_MS`]. The hub's own machine (t-10673): the
+ *  window's link comes back with the new hub before that machine's node is connected to it, so it is `connecting` until the hub lists the
+ *  machine online again (a prompt sent before would not go through), and `connecting-late` after [`NODE_BACK_WITHIN_MS`] of that. */
 export function restartStage(
   m: Pick<MachineModel, 'online' | 'linkGen' | 'hubLocal'>,
-  sent: { gen: number; atMs: number; away: boolean },
+  sent: { gen: number; atMs: number; away: boolean; hubBackAt?: number },
   now: number,
   linkLive = true,
-): 'back' | 'waiting' | 'late' {
-  if (m.hubLocal ? linkLive && sent.away : m.online && ((m.linkGen ?? 0) > sent.gen || sent.away)) return 'back';
+): 'back' | 'waiting' | 'late' | 'connecting' | 'connecting-late' {
+  if (m.hubLocal) {
+    if (linkLive && sent.away) {
+      if (m.online) return 'back';
+      return now - (sent.hubBackAt ?? now) > NODE_BACK_WITHIN_MS ? 'connecting-late' : 'connecting';
+    }
+  } else if (m.online && ((m.linkGen ?? 0) > sent.gen || sent.away)) return 'back';
   return now - sent.atMs > RESTART_BACK_WITHIN_MS ? 'late' : 'waiting';
 }
 
 // ADR-0019 Amendment D (t-6297 D5, t-6340): the owner restarts a machine's Agora (or the hub's own machine via HubRestartPlain)
 // from its card, without an update. Before anything is sent the dialog says what happens to its agents (D4: kept on Linux and macOS
 // but the confined ones, F2662; ended and resumed on Windows); Cancel is the focused answer. Once sent, the dialog follows the machine or hub link going away and
-// coming back ("Restarted"), or says after 2 minutes that it is not back yet and where to look.
+// coming back ("Restarted"), or says after 2 minutes that it is not back yet and where to look. For the hub's own machine it says it waits
+// for that machine until the new hub lists it again, and after a minute, calmly, that it has not connected yet (t-10673).
 export function RestartMachine({ machine, agents = [], hubCanPlainRestart = false, linkLive = true, onRestart, onClose, returnFocus, fallbackFocus }: {
   machine: MachineModel;
   /** The window's agents, for those of this machine that stop (F2662: confined ones). */
@@ -36,7 +44,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
 } & DialogReturnFocus) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ code: string; retry?: number }>();
-  const [sent, setSent] = useState<{ gen: number; atMs: number; away: boolean }>();
+  const [sent, setSent] = useState<{ gen: number; atMs: number; away: boolean; hubBackAt?: number }>();
   const [now, setNow] = useState(() => Date.now());
   const busyRef = useRef(false);
   const genRef = useRef(0);
@@ -52,6 +60,8 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
   useEffect(() => {
     const down = machine.hubLocal ? !linkLive || !machine.online : !machine.online;
     if (sent && !sent.away && down) setSent({ ...sent, away: true });
+    // t-10673: when the new hub answers, from when the window waits for the machine's node.
+    if (sent && sent.away && machine.hubLocal && linkLive && sent.hubBackAt === undefined) { setNow(Date.now()); setSent({ ...sent, hubBackAt: Date.now() }); }
   }, [sent, machine.online, machine.hubLocal, linkLive]);
   const stage = sent ? restartStage(machine, sent, now, linkLive) : undefined;
   useEffect(() => {
@@ -81,7 +91,10 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
       }
     }
   };
-  const stageText = stage === 'back' ? t('machine-restart-back') : stage === 'late' ? t('machine-restart-late', { name: isolated(machine.name) }) : t('machine-restart-waiting');
+  const name = isolated(machine.name);
+  const stageText = stage === 'back' ? t('machine-restart-back') : stage === 'late' ? t('machine-restart-late', { name })
+    : stage === 'connecting' ? t('machine-restart-connecting', { name }) : stage === 'connecting-late' ? t('machine-restart-connecting-late', { name })
+      : t('machine-restart-waiting');
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <Dialog.Portal>

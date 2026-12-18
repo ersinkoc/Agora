@@ -2759,6 +2759,8 @@ machine-restart-agents-windows = { $count ->
 }
 machine-restart-waiting = Asked. Agora is restarting on the machine…
 machine-restart-back = Restarted. The machine is back.
+machine-restart-connecting = Agora restarted. Waiting for { $name } to connect again…
+machine-restart-connecting-late = Agora restarted, but { $name } has not connected again yet. Its agents keep running, and it connects by itself when it can.
 machine-restart-late = { $name } is not back yet. Look on that machine: `agora status` says whether Agora runs there, and its service's log says why not.
 machine-restart-stale = The machine has changed since this was opened (it is offline, or no longer takes a restart from here). Close this and open it again from its menu.
 machine-restart-cancel = Cancel
@@ -5277,6 +5279,8 @@ everything-row-hub = Your Agora
 everything-row-hub-detail = Restarts with the new version, and this window reconnects by itself. If the new version does not start within a minute, your Agora and its machine go back to the version they run now.
 everything-hub-restarting = Restarting… this window reconnects by itself.
 everything-hub-done = Your Agora runs { $version } now.
+everything-hub-waiting-machine = Your Agora runs { $version } now. Waiting for { $name } to connect again…
+everything-hub-done-machine-late = Your Agora runs { $version } now, but { $name } has not connected again yet. Its agents keep running, and it connects by itself when it can.
 everything-hub-put-back = { $version } did not start, so your Agora went back to { $old }, and so did its machine.
 everything-home-went-back = Went back to { $old } with your Agora.
 everything-hub-gone = Your Agora has not answered since it restarted. Check the machine it runs on.

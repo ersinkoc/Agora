@@ -20,6 +20,9 @@ export const RESTART_DECISION_MS = 2 * 60_000;
 
 /** How long the window waits for a restarted machine's link before it says it is not back yet. */
 export const RESTART_BACK_WITHIN_MS = 2 * 60_000;
+/** t-10673: after a restart of the hub's own machine, how long the window waits for that machine's node to connect to the new hub
+ *  before it says, calmly, that it has not yet (its agents keep running). */
+export const NODE_BACK_WITHIN_MS = 60_000;
 
 /** The signed bytes: `agora-node-restart-v1`, NUL, then F(node_id) F(expires_at_ms) F(nonce), F(x) the decimal byte length, `:`, x. */
 export function nodeRestartMessage(nodeId: string, expiresAtMs: number, nonce: string): Uint8Array {

@@ -138,6 +138,7 @@ try {
   await page.waitForURL(/#\/agent\//, { timeout: 90000 });
   const agent = decodeURIComponent(new URL(page.url()).hash.slice('#/agent/'.length));
   let said = 0;
+  let tries = 0;
   const answers = async () => {
     said += 1;
     const word = `ping-${said}`;
@@ -150,6 +151,7 @@ try {
     const end = Date.now() + 60000;
     for (let attempt = 1; Date.now() < end; attempt++) {
       const sent = `${word}-${attempt}`;
+      tries = attempt;
       await box.fill(sent);
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       const answered = await page
@@ -176,6 +178,7 @@ try {
     return dlg;
   };
 
+  let stages = [];
   if (SHOTS) {
     for (const scheme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme: scheme });
@@ -188,9 +191,18 @@ try {
 
   const restartHubFromWindow = async (done) => {
     const dialog = await openDialog();
+    // Every stage the dialog shows, in order (t-10673: "back" only once the machine's node is connected to the new hub).
+    await page.evaluate(() => {
+      const seen = (window.__restartStages = []);
+      new MutationObserver(() => {
+        const s = document.querySelector('[data-restart-stage]')?.getAttribute('data-restart-stage');
+        if (s && seen[seen.length - 1] !== s) seen.push(s);
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-restart-stage'] });
+    });
     await dialog.getByRole('button', { name: 'Restart', exact: true }).click();
     await dialog.getByText(done).waitFor({ timeout: 120000 });
     const text = (await dialog.innerText()).replace(/\s+/g, ' ');
+    stages = await page.evaluate(() => window.__restartStages);
     await dialog.getByRole('button', { name: /^(Close|Cancel)$/ }).click();
     return text;
   };
@@ -204,9 +216,12 @@ try {
   await sleep(Math.max(0, hubStartedAt + AFTER_START_MS + 2000 - Date.now()));
   const back = await restartHubFromWindow('Restarted. The machine is back.');
   check(back.includes('Restarted. The machine is back.'), 'window says hub is back');
+  console.log(`  stages: ${stages.join(' -> ')}`);
+  check(!stages.includes('back') || stages.indexOf('connecting') < 0 || stages.indexOf('connecting') < stages.indexOf('back'), 'window waits for the machine before it says it is back');
   const secondHubPid = hubPid();
   check(secondHubPid !== firstHubPid, `new hub process runs (${firstHubPid} -> ${secondHubPid})`);
   check(await answers(), 'agent on hub machine survived hub restart');
+  console.log(`  answered at try ${tries} after "back"`);
 
   console.log(`\nALL PASSED (${results.length} checks)`);
 } catch (e) {

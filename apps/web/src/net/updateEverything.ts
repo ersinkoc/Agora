@@ -12,7 +12,9 @@ export const HUB_RESTART_CAPABILITY = 'hub.restart.v1';
 
 /** How the window follows the restart: how often it asks your Agora's version again, how long after the restart's answer an older
  *  version is read as put back even without a seen drop (the supervisor's 60 s and a start), and when it stops waiting at all. */
-export interface HubTiming { pollMs: number; verdictMs: number; giveUpMs: number }
+/** `machineMs` (t-10673): once your Agora answers on the new version, how long its row waits for its machine to connect again before it
+ *  says, calmly, that it has not yet (default [`NODE_BACK_WITHIN_MS`]). */
+export interface HubTiming { pollMs: number; verdictMs: number; giveUpMs: number; machineMs?: number }
 export const HUB_TIMING: HubTiming = { pollMs: 3_000, verdictMs: 120_000, giveUpMs: 300_000 };
 
 /** The machine "Update everything" updates first: the hub's own (`hubLocal`), online and taking updates. */
