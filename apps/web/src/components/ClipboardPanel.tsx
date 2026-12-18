@@ -40,6 +40,8 @@ interface Row {
   readonly sent?: boolean;
   readonly text: () => Promise<string | undefined>;
   readonly remove: () => void;
+  /** ADR-0164 Amendment B: an item of the shared clipboard a hub without per-item remove keeps: Remove hides it in this window only. */
+  readonly removesHereOnly?: boolean;
   readonly send?: () => void;
 }
 
@@ -103,6 +105,7 @@ export function ClipboardPanel({ now = Date.now(), store = copyHistory, shared =
     where: sourceOf(entry),
     text: () => shared.take(entry),
     remove: () => shared.hide(entry.id),
+    removesHereOnly: !net.removes,
   }));
   const row = (r: Row) => <ClipboardRow key={r.key} row={r} now={now} targets={targets} said={said?.row === r.key ? said : undefined} say={setSaid} />;
   return <div className="clipboard-panel grid gap-3">
@@ -204,7 +207,7 @@ function ClipboardRow({ row, now, targets, said, say }: { row: Row; now: number;
     ...targets.filter((x) => x !== target).map((x): MenuItem => ({ label: t('clipboard-paste-into', { name: name(x) }), hint: x.machine && visible(x.machine), icon: x.kind === 'terminal' ? 'terminal' : 'chat', run: () => paste(x) })),
     { label: t('clipboard-copy-here'), icon: 'copy', divider: targets.length > (target ? 1 : 0), run: copyHere },
     ...(row.send ? [{ label: t('clipboard-send-one'), icon: 'upload', run: row.send } satisfies MenuItem] : []),
-    { label: t('clipboard-remove'), icon: 'close', danger: true, run: () => { row.remove(); say(undefined); } },
+    { label: t(row.removesHereOnly ? 'clipboard-remove-here' : 'clipboard-remove'), icon: 'close', danger: true, run: () => { row.remove(); say(undefined); } },
   ];
   return <li className="clipboard-row grid gap-1.5 rounded-s border border-line p-2" data-clipboard-item={row.key}>
     <div className="clipboard-row__text line-clamp-2 whitespace-pre-wrap break-words font-mono text-xs" dir="auto" tabIndex={row.secret ? 0 : undefined}

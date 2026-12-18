@@ -28,6 +28,11 @@ function hub(devices: { id: string; key: ClipboardDeviceKey; enrolled: boolean }
       items.unshift({ itemId: put.itemId!, at: NOW, preview: put.sealedPreview!, body: put.sealedBody!, keys: new Map((put.recipients ?? []).map((r) => [r.deviceId!, r.sealedKey!])) });
       return { put: {} };
     }
+    if (command.remove) {
+      const at = items.findIndex((x) => toHex(x.itemId) === toHex(command.remove!.itemId!));
+      if (at >= 0) items.splice(at, 1);
+      return { remove: { removed: at >= 0 } };
+    }
     if (command.take) {
       const item = items.find((x) => toHex(x.itemId) === toHex(command.take!.itemId!));
       if (!item) throw new Error('clipboard.not_found');
@@ -45,19 +50,19 @@ beforeEach(async () => {
   phone = await generateClipboardDeviceKey();
 });
 
-async function setUp({ pinned = true, enrolled = true, haveKey = true } = {}) {
+async function setUp({ pinned = true, enrolled = true, haveKey = true, removes = false } = {}) {
   const net = hub([{ id: 'mac', key: mac, enrolled }, { id: 'phone', key: phone, enrolled: true }]);
   const pins = new Map(pinned ? [['phone', await keyFingerprint(phone.publicKeySpki)]] : []);
   const history = createCopyHistory(() => NOW);
   const memory = new Map<string, string>();
   const storage = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v); }, removeItem: (k: string) => { memory.delete(k); } };
-  const shared = createSharedClipboard({ readKey: async () => haveKey ? mac : undefined, pin: async (_me, peer) => pins.get(peer), now: () => NOW, storage, history });
+  const shared = createSharedClipboard({ readKey: async () => haveKey ? mac : undefined, pin: async (_me, peer) => pins.get(peer), now: () => NOW, storage, history, name: () => 'Safari · macOS' });
   const send = net.transport('mac') as unknown as Parameters<typeof shared.attach>[0];
-  shared.attach(send, 'mac');
+  shared.attach(send, 'mac', undefined, removes);
   await shared.refresh();
   // The phone's own view of the same hub, to read what the mac sent.
-  const fromPhone = createSharedClipboard({ readKey: async () => phone, pin: async () => await keyFingerprint(mac.publicKeySpki), now: () => NOW, storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, history: createCopyHistory() });
-  fromPhone.attach(net.transport('phone') as unknown as Parameters<typeof shared.attach>[0], 'phone');
+  const fromPhone = createSharedClipboard({ readKey: async () => phone, pin: async () => await keyFingerprint(mac.publicKeySpki), now: () => NOW, storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, history: createCopyHistory(), name: () => 'Chrome · Android' });
+  fromPhone.attach(net.transport('phone') as unknown as Parameters<typeof shared.attach>[0], 'phone', undefined, removes);
   return { net, history, shared, fromPhone, storage, memory };
 }
 
@@ -80,7 +85,8 @@ describe('the shared clipboard of the Clipboard tab', () => {
     await fromPhone.refresh();
     const [entry] = fromPhone.state().entries;
     expect(entry?.preview).toBe('cargo test -p agora-node');
-    expect(entry?.source).toEqual({ machine: 'laptop', agent: 'claude · amber' });
+    // ADR-0164 Amendment B: the sending device's name travels sealed with the preview.
+    expect(entry?.source).toEqual({ device: 'Safari · macOS · mac', machine: 'laptop', agent: 'claude · amber' });
     expect(await fromPhone.take(entry!)).toBe('cargo test -p agora-node');
   });
 
@@ -141,6 +147,23 @@ describe('the shared clipboard of the Clipboard tab', () => {
     expect(net.items).toHaveLength(2);
     shared.attach(undefined, undefined);
     expect(shared.state()).toMatchObject({ status: 'off', entries: [] });
+  });
+
+  it('takes a removed item off every device where the hub offers it, and names the device it came from', async () => {
+    const { shared, fromPhone, net } = await setUp({ removes: true });
+    expect(shared.state().removes).toBe(true);
+    await fromPhone.refresh();
+    expect(await fromPhone.share('one')).toBe('sent');
+    expect(await fromPhone.share('two')).toBe('sent');
+    await shared.refresh();
+    // The name and the last four characters of the device's id (`deviceLabel`), as the device list shows it.
+    expect(shared.state().entries.map((e) => e.source?.device)).toEqual(['Chrome · Android · hone', 'Chrome · Android · hone']);
+    const gone = shared.state().entries[0]!;
+    shared.hide(gone.id);
+    expect(shared.state().entries.map((e) => e.id)).not.toContain(gone.id);
+    await until(() => net.commands.includes('mac:remove'));
+    expect(net.items.map((x) => toHex(x.itemId))).not.toContain(gone.id);
+    expect(net.items).toHaveLength(1);
   });
 
   it('refuses a send against a changed device set and asks the hub again', async () => {

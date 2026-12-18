@@ -5428,6 +5428,8 @@ clipboard-no-target = Click into a terminal first
 clipboard-more = More for this copy
 clipboard-copy-here = Copy to this device
 clipboard-remove = Remove
+# ADR-0164 Amendment B: on a hub that cannot take an item off every device, Remove hides it in this window only.
+clipboard-remove-here = Remove from this window
 clipboard-pasted = Pasted into { $name }.
 clipboard-paste-refused = { $name } did not take the paste.
 clipboard-paste-gone = { $name } can no longer take a paste. Pick another.

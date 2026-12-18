@@ -82,6 +82,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::CLIPBOARD_V1.to_owned());
+    // ADR-0164 Amendment B (t-10571): a window's Remove takes an item off every device.
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::CLIPBOARD_REMOVE_V1.to_owned());
     // ADR-0039 Amendment F (t-6750): every window may ask whether a board of a project it holds could not be read (`BoardRecover`
     // STATUS, existence only); the recovery itself stays the unscoped owner's (`board.recover.v1`, below).
     welcome

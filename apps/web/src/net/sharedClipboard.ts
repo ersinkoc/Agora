@@ -10,6 +10,7 @@ import { openClipboardBody, openClipboardPreview, sealClipboardItem, type Clipbo
 import { clipboardPin, readClipboardDeviceKey, type StoredClipboardDeviceKey } from './clipboardDevice';
 import type { clipboardTransport } from './clipboardTransport';
 import { copyHistory as windowHistory, type CopyHistory, type CopyItem } from './copyHistory';
+import { browserName, deviceLabel } from './devices';
 import { hubNow } from './hubClock';
 import { fitsClipboardText } from '../components/clipboardShare';
 
@@ -62,6 +63,8 @@ export interface SharedState {
   readonly send: boolean;
   /** The texts of this window's copies that went to the other devices. */
   readonly sent: ReadonlySet<string>;
+  /** ADR-0164 Amendment B: the hub takes a removed item off every device (`clipboard.remove.v1`); else Remove hides it here only. */
+  readonly removes?: boolean;
 }
 
 export type SendResult = 'sent' | 'not-ready' | 'too-large' | 'failed';
@@ -74,6 +77,8 @@ export interface SharedClipboardDeps {
   now?: () => number;
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
   history?: CopyHistory;
+  /** How this device names itself on the items it sends (ADR-0164 Amendment B); the browser and system by default. */
+  name?: () => string;
 }
 
 function storageOf(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
@@ -86,9 +91,10 @@ export function createSharedClipboard(deps: SharedClipboardDeps = {}) {
   const now = deps.now ?? hubNow;
   const storage = deps.storage ?? storageOf();
   const history = deps.history ?? windowHistory;
+  const nameOf = deps.name ?? browserName;
   const sendStored = () => { try { return storage?.getItem(SEND_KEY) !== 'off'; } catch { return true; } };
 
-  let state: SharedState = { status: 'off', entries: [], send: sendStored(), sent: new Set() };
+  let state: SharedState = { status: 'off', entries: [], send: sendStored(), sent: new Set(), removes: false };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<SharedState>) => { state = { ...state, ...patch }; for (const listener of [...listeners]) listener(); };
 
@@ -184,10 +190,11 @@ export function createSharedClipboard(deps: SharedClipboardDeps = {}) {
       if (!checked) { set({ status: 'check' }); return 'not-ready'; }
       const itemId = crypto.getRandomValues(new Uint8Array(16));
       const id = toHex(itemId);
-      const source: { machine?: string; agent?: string } = {};
+      // ADR-0164 Amendment B: the device it came from travels sealed in the preview, so a receiving window names it after a reload too.
+      const source: { device?: string; machine?: string; agent?: string } = { device: deviceLabel(nameOf(), deviceId) };
       if (item?.machine) source.machine = item.machine;
       if (item?.source) source.agent = item.source;
-      const sealed = await sealClipboardItem(id, Object.keys(source).length ? { text, source } : { text }, recipientsOf(directory));
+      const sealed = await sealClipboardItem(id, { text, source }, recipientsOf(directory));
       if (!current(turn) || !owner) return 'not-ready';
       await owner({ put: {
         itemId, expectedMembershipRevision: directory.membershipRevision, expectedClearGeneration: clearGeneration,
@@ -217,8 +224,9 @@ export function createSharedClipboard(deps: SharedClipboardDeps = {}) {
      * The window's shared clipboard, or none: a sign-out, a lock, a lost link or another device starts over (nothing of the previous one
      * is kept). `open` shows the shared clipboard's own window, where this device joins and checks the others.
      */
-    attach(transport: Transport | undefined, device: string | undefined, open?: () => void): void {
+    attach(transport: Transport | undefined, device: string | undefined, open?: () => void, removes = false): void {
       opener = open;
+      if (removes !== state.removes) set({ removes });
       if (transport === owner && device === deviceId) return;
       generation++;
       owner = transport && device ? transport : undefined;
@@ -252,10 +260,16 @@ export function createSharedClipboard(deps: SharedClipboardDeps = {}) {
         return undefined;
       }
     },
-    /** Removes an item from this window's list only: the hub keeps it until it expires or is cleared (ADR-0164 has no per-item delete). */
+    /**
+     * Remove: off this window's list at once; where the hub offers it (ADR-0164 Amendment B), off every device's too. A hub without it, or
+     * a remove that fails, leaves the item hidden in this window only (the hub keeps it until it expires or is cleared).
+     */
     hide(id: string): void {
       hidden.add(id);
       set({ entries: state.entries.filter((entry) => entry.id !== id) });
+      const turn = generation;
+      if (!state.removes || !owner) return;
+      void owner({ remove: { itemId: hexBytes(id) } }).then(() => { if (current(turn)) void refresh(); }, () => { /* hidden here only */ });
     },
     /** Expired items leave the list without asking the hub. */
     expire(): void {

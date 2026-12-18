@@ -1,7 +1,7 @@
 // t-6188 step 5: the Clipboard tab across two devices of one person (two independent browser profiles, the production hub). A copy made
 // in one window (the agent draft's right-click Copy) goes on its own, sealed, to the other device, where one click pastes it into the
 // terminal used last, through that terminal's own paste; a copy that looks like a secret stays until its own Send; Remove on the other
-// device hides an item there only (the hub keeps it until it expires or is cleared).
+// device takes an item off every device (ADR-0164 Amendment B).
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/e2e-clipboard-tab.mjs
 import assert from 'node:assert/strict';
@@ -140,12 +140,20 @@ try {
   await until(async () => await shared.count() === 2, 'the sent secret reaches the other device', 15_000);
   assert.equal(await shared.first().locator('[data-masked]').count(), 1, 'it stays masked there too');
 
-  // Remove on the receiver hides the item there only: the shared clipboard's own window still lists it.
+  // Remove on the receiver takes the item off every device (ADR-0164 Amendment B, `clipboard.remove.v1`): gone from this tab at once,
+  // and from the hub, so the shared clipboard's own window, which lists what the hub holds, no longer shows it either.
   await item.getByRole('button', { name: 'More for this copy', exact: true }).click();
   await receiver.getByRole('menu').getByRole('menuitem', { name: 'Remove', exact: true }).click();
-  await until(async () => await shared.filter({ hasText: plain }).count() === 0, 'Remove hides it on this device');
+  await until(async () => await shared.filter({ hasText: plain }).count() === 0, 'Remove takes it off this device');
   await openDialog(receiver);
-  await dialog(receiver).getByText(plain, { exact: false }).waitFor();
+  // Only the sent secret is left there (one row once the list has loaded; none before), and not the removed copy.
+  // (A list read before the remove reached the hub still has both: asked again.)
+  await until(async () => {
+    const rows = await dialog(receiver).locator('li').count();
+    if (rows === 2) await dialogButton(receiver, 'Refresh').click();
+    return rows === 1;
+  }, 'the hub lists the one item left', 15_000);
+  assert.equal(await dialog(receiver).getByText(plain, { exact: false }).count(), 0, 'Remove takes it off the hub too');
   await dialogButton(receiver, 'Close').click();
 
   // Sending turned off: an ordinary copy stays in the window.
@@ -158,7 +166,7 @@ try {
   assert.equal(await senderRow(kept).locator('[data-clipboard-sent]').count(), 0);
 
   assert.deepEqual(errors, []);
-  console.log('PASS: a copy goes to the other device on its own and pastes into its terminal; a secret only by its Send; Remove is local; sending off keeps copies here.');
+  console.log('PASS: a copy goes to the other device on its own and pastes into its terminal; a secret only by its Send; Remove takes it off every device; sending off keeps copies here.');
 } catch (error) {
   if (process.env.E2E_FAIL_SHOT) {
     await stack?.page.screenshot({ path: `${process.env.E2E_FAIL_SHOT}-sender.png` }).catch(() => {});

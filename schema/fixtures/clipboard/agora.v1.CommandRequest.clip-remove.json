@@ -1,0 +1,14 @@
+{
+  "requestId": "clip-2",
+  "clipboard": {
+    "proof": {
+      "deviceId": "web-laptop",
+      "issuedAtMs": "1700000000000",
+      "nonce": "IiIiIiIiIiIiIiIiIiIiIg==",
+      "audience": "ERERERERERERERERERERERERERERERERERERERERERE="
+    },
+    "remove": {
+      "itemId": "MzMzMzMzMzMzMzMzMzMzMw=="
+    }
+  }
+}

@@ -334,8 +334,8 @@ export function App() {
       clipboardTarget.current = undefined;
       setClipboardDenied(false);
       setClipboardOpening({ owner: clipboardOwnerNow });
-    } : undefined);
-  }, [clipboardOwnerNow, device?.id]);
+    } : undefined, hubCapabilities.includes('clipboard.remove.v1'));
+  }, [clipboardOwnerNow, device?.id, hubCapabilities]);
   const offerClipboard = useCallback((draft: ClipboardText) => {
     const owner = clipboardOwner.current;
     if (!owner || clipboardEnrollment?.owner !== owner || !draft.text || !fitsClipboardText(draft.text)) return false;

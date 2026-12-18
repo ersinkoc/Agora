@@ -69,6 +69,11 @@ pub fn signed_bytes(command: &ClipboardCommand) -> Option<Vec<u8>> {
             out.push(9);
             field(&mut out, revoke.device_id.as_bytes())?;
         }
+        // ADR-0164 Amendment B.
+        Operation::Remove(remove) => {
+            out.push(11);
+            field(&mut out, &remove.item_id)?;
+        }
     }
     Some(out)
 }

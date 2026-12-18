@@ -5153,6 +5153,7 @@ clipboard-no-target = Önce bir terminale tıklayın
 clipboard-more = Bu kopya için diğer seçenekler
 clipboard-copy-here = Bu cihaza kopyala
 clipboard-remove = Kaldır
+clipboard-remove-here = Bu pencereden kaldır
 clipboard-pasted = { $name } içine yapıştırıldı.
 clipboard-paste-refused = { $name } yapıştırmayı almadı.
 clipboard-paste-gone = { $name } artık yapıştırma alamıyor. Başka birini seçin.

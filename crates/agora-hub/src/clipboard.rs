@@ -347,6 +347,10 @@ impl Clipboard {
                 .clear(user, now_ms)
                 .map(|()| None)
                 .map_err(shelf_error),
+            // ADR-0164 Amendment B: one item off every device; idempotent, so a retry after a lost answer is never a failure.
+            Operation::Remove(remove) => Ok(Some(Reply::Remove(v1::ClipboardRemoveResult {
+                removed: live.shelf.remove(user, &remove.item_id, now_ms),
+            }))),
             Operation::Challenge(_) | Operation::Devices(_) | Operation::Enroll(_) => {
                 Err(forbidden())
             }
@@ -431,6 +435,19 @@ impl Shelf {
         account.items.clear();
         account.generation = generation;
         Ok(())
+    }
+
+    /// ADR-0164 Amendment B: takes `id` out of `user`'s items, `true` when it was there. The id stays in `recent_ids` (a put of it is
+    /// answered with its first expiry and never listed again), and the clear generation stays as it is (other devices' puts in flight are
+    /// not refused because of it).
+    pub(crate) fn remove(&mut self, user: &str, id: &[u8], now_ms: u64) -> bool {
+        self.expire(now_ms);
+        let Some(account) = self.accounts.get_mut(user) else {
+            return false;
+        };
+        let before = account.items.len();
+        account.items.retain(|item| item.id != id);
+        account.items.len() != before
     }
 
     pub(crate) fn put(
@@ -1038,6 +1055,139 @@ mod tests {
             NOW,
         )
         .unwrap();
+    }
+
+    /// ADR-0164 Amendment B (t-10571): an enrolled device of the person takes one item off every device; nobody else can, a retried put
+    /// of the removed id never lists it again, the clear generation stays, and a second remove says the item was already gone.
+    #[test]
+    fn a_remove_takes_one_item_off_every_device_and_only_the_persons_enrolled_devices_may() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let clipboard = Clipboard::default();
+        let (first, second, third, other) = (Key::new(), Key::new(), Key::new(), Key::new());
+        let devices = Devices::new(&store);
+        for (person, id, key) in [
+            ("alice", "first", &first),
+            ("alice", "second", &second),
+            ("alice", "third", &third),
+            ("bob", "other", &other),
+        ] {
+            devices
+                .register(person, &key.register(id, id, NOW), NOW)
+                .unwrap();
+        }
+        let challenge = v1::ClipboardCommand {
+            operation: Some(Operation::Challenge(v1::ClipboardChallenge {})),
+            proof: None,
+        };
+        let Some(Reply::Challenge(challenge)) =
+            clipboard.command(&store, "alice", &challenge, NOW).unwrap()
+        else {
+            panic!("challenge")
+        };
+        let call = |user, key, id, nonce, operation| {
+            clipboard.command(
+                &store,
+                user,
+                &signed(key, id, &challenge.audience, nonce, operation),
+                NOW,
+            )
+        };
+        let enroll = |byte| {
+            Operation::Enroll(v1::ClipboardEnroll {
+                encryption_public_key: vec![byte; 422],
+            })
+        };
+        let list = || Operation::List(v1::ClipboardList {});
+        call("alice", &first, "first", 1, enroll(1)).unwrap();
+        call("alice", &second, "second", 1, enroll(2)).unwrap();
+        // `third` asks to join and is never let in.
+        call("alice", &third, "third", 1, enroll(4)).unwrap();
+        let Some(Reply::Devices(approved)) = call(
+            "alice",
+            &first,
+            "first",
+            2,
+            Operation::Approve(v1::ClipboardApprove {
+                device_id: "second".into(),
+                encryption_public_key: vec![2; 422],
+            }),
+        )
+        .unwrap() else {
+            panic!("directory")
+        };
+        call("bob", &other, "other", 1, enroll(3)).unwrap();
+        let Some(Reply::List(empty)) = call("alice", &first, "first", 3, list()).unwrap() else {
+            panic!("list")
+        };
+        let put = envelope(
+            approved.membership_revision,
+            empty.clear_generation,
+            &["first", "second"],
+        );
+        call("alice", &first, "first", 4, Operation::Put(put.clone())).unwrap();
+        let remove = || {
+            Operation::Remove(v1::ClipboardRemove {
+                item_id: put.item_id.clone(),
+            })
+        };
+        let listed = |key, id, nonce| {
+            let Some(Reply::List(l)) = call("alice", key, id, nonce, list()).unwrap() else {
+                panic!("list")
+            };
+            l
+        };
+
+        // Another person's device removes nothing of hers (its own buffer has no such item), and a device of hers that is not
+        // enrolled is refused.
+        let Some(Reply::Remove(theirs)) = call("bob", &other, "other", 2, remove()).unwrap() else {
+            panic!("remove")
+        };
+        assert!(!theirs.removed);
+        assert!(call("alice", &third, "third", 2, remove()).is_err());
+        assert_eq!(listed(&second, "second", 2).items.len(), 1);
+
+        // The second device removes the first device's item: gone for both.
+        let Some(Reply::Remove(done)) = call("alice", &second, "second", 3, remove()).unwrap()
+        else {
+            panic!("remove")
+        };
+        assert!(done.removed);
+        let after = listed(&first, "first", 5);
+        assert!(after.items.is_empty());
+        assert!(listed(&second, "second", 4).items.is_empty());
+        assert_eq!(after.clear_generation, empty.clear_generation);
+        assert!(call(
+            "alice",
+            &second,
+            "second",
+            5,
+            Operation::Take(v1::ClipboardTake {
+                item_id: put.item_id.clone()
+            })
+        )
+        .is_err());
+
+        // A retry of the put (a fresh proof, the same item) is answered and not listed again; a second remove finds nothing.
+        call("alice", &first, "first", 6, Operation::Put(put.clone())).unwrap();
+        assert!(listed(&first, "first", 7).items.is_empty());
+        let Some(Reply::Remove(again)) = call("alice", &first, "first", 8, remove()).unwrap()
+        else {
+            panic!("remove")
+        };
+        assert!(!again.removed);
+
+        // A revoked device can no longer remove.
+        call(
+            "alice",
+            &first,
+            "first",
+            9,
+            Operation::Revoke(v1::ClipboardRevoke {
+                device_id: "second".into(),
+            }),
+        )
+        .unwrap();
+        assert!(call("alice", &second, "second", 6, remove()).is_err());
     }
 
     #[test]

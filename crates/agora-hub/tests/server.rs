@@ -2709,6 +2709,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::TERMINAL_REPAINT_V1,
         // ADR-0164 (t-5567): every window may use the encrypted clipboard of its signed-in devices.
         agora_protocol::handshake::CLIPBOARD_V1,
+        // ADR-0164 Amendment B (t-10571): every window may take one clipboard item off every device.
+        agora_protocol::handshake::CLIPBOARD_REMOVE_V1,
         // ADR-0039 Amendment F (t-6750): every window may ask whether a board of a project it holds could not be read.
         agora_protocol::handshake::BOARD_RECOVER_NOTICE_V1,
     ];

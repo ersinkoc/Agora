@@ -66,6 +66,10 @@ export function clipboardSignedBytes(command: agora.v1.IClipboardCommand): Uint8
   } else if (command.revoke) {
     tag(9);
     field(command.revoke.deviceId);
+  } else if (command.remove) {
+    // ADR-0164 Amendment B: one item off every device.
+    tag(11);
+    field(command.remove.itemId);
   } else {
     throw new TypeError('clipboard operation');
   }

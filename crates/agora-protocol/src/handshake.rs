@@ -137,6 +137,9 @@ pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
 pub const TEAM_CHAT_POST_V1: &str = "team_chat.post.v1";
 /// The hub supports the encrypted clipboard for signed-in devices (ADR-0164).
 pub const CLIPBOARD_V1: &str = "clipboard.v1";
+/// ADR-0164 Amendment B (t-10571): the hub takes one clipboard item off every device (`ClipboardCommand.remove`). A window without it
+/// hides an item in that window only.
+pub const CLIPBOARD_REMOVE_V1: &str = "clipboard.remove.v1";
 /// ADR-0166 (t-5518): a node runs an agent kind's own updater (`AgentSelfUpdatePlan`, `AgentSelfUpdate`, `AgentSelfUpdateFinished`,
 /// the memory-only `AgentSelfUpdateOutput` frames, kind `AGENT_SELF_UPDATE_OUTPUT`). Named in the schema step; offered by nobody until
 /// the node and hub steps.
@@ -358,6 +361,7 @@ pub const NAMED: &[&str] = &[
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,
     CLIPBOARD_V1,
+    CLIPBOARD_REMOVE_V1,
     AGENT_SELF_UPDATE_V1,
     AGENT_VERSIONS_V1,
     REMOTE_ACCESS_V1,

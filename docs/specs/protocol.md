@@ -2550,6 +2550,12 @@ without payloads, so evicted, expired or cleared entries cannot be renewed by a 
 sealed body for one entry. Recipient envelopes authorize decryption, not membership or output into a terminal. `clear` removes
 the account's entries and advances its generation. No command carries plaintext, and none is exposed to the mesh or replicas.
 
+`remove` (ADR-0164 Amendment B, capability `clipboard.remove.v1`, operation tag 11 followed by the item id) takes one of the person's
+entries off the buffer for every device. Any enrolled device of the person may send it, as for `clear`. Its answer `removed` is false
+when the entry was already gone (expired, removed or cleared): a remove is idempotent. The id stays in the recently-seen ledger, so a
+retried `put` of it is answered with its first expiry and never listed again, and the clear generation is not advanced. A window that
+is not offered `clipboard.remove.v1` hides an entry in that window only.
+
 ### Per-person settings (ADR-0113)
 
 ADR-0113 decision 6, build step 4: the hub keeps each person's own settings value so their devices agree; today one key, `themes` (the

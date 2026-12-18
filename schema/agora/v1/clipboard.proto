@@ -16,6 +16,8 @@ message ClipboardCommand {
     ClipboardClear clear = 8;
     ClipboardRevoke revoke = 9;
     ClipboardChallenge challenge = 10;
+    // ADR-0164 Amendment B (capability clipboard.remove.v1): one item off every device.
+    ClipboardRemove remove = 11;
   }
 }
 
@@ -91,6 +93,17 @@ message ClipboardTake {
 
 message ClipboardClear {}
 
+// ADR-0164 Amendment B: takes one of the person's items off the hub's buffer, for every device. The id stays in the hub's ledger of
+// recently seen ids, so a retried put of it is not listed again. The clear generation is not advanced.
+message ClipboardRemove {
+  bytes item_id = 1;
+}
+
+// `removed` is false when the item was already gone (expired, removed, cleared): a remove is idempotent.
+message ClipboardRemoveResult {
+  bool removed = 1;
+}
+
 message ClipboardEntry {
   bytes item_id = 1;
   uint64 created_at_ms = 2;
@@ -119,5 +132,6 @@ message ClipboardResult {
     ClipboardListResult list = 3;
     ClipboardEntry take = 4;
     ClipboardChallengeResult challenge = 5;
+    ClipboardRemoveResult remove = 6;
   }
 }

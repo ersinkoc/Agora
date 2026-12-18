@@ -241,6 +241,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0164 (t-5567): the hub keeps the signed-in devices' encrypted clipboard; only windows use it (every window is offered it in
     // `agora_hub::server::client::client_welcome`, which the server test checks), no node offers it.
     agora_protocol::handshake::CLIPBOARD_V1,
+    // ADR-0164 Amendment B (t-10571): every window may take one clipboard item off every device (`client_welcome` too).
+    agora_protocol::handshake::CLIPBOARD_REMOVE_V1,
     // ADR-0039 Amendment F (t-6750): every window is offered it in `client_welcome` (the existence-only STATUS of a refused board); no node
     // offers it.
     agora_protocol::handshake::BOARD_RECOVER_NOTICE_V1,
