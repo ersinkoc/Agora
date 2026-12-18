@@ -428,7 +428,9 @@ impl Supervisor {
             .map(|t| match started {
                 Some(bound) => t.started_after(bound),
                 None => t,
-            });
+            })
+            // ADR-0190 decision 3: how it was started (host mode or not) is not known here.
+            .map(TerminalHandle::into_taken_up);
         let terminal = match made {
             Ok(t) => t,
             Err(e) => {
@@ -1160,6 +1162,29 @@ impl Supervisor {
     /// and `input_box` rules; a structured agent as a prompt between turns. `None` for any other agent, or one not running.
     pub fn notice_route(&self, id: &AgentId) -> Option<(crate::mesh_notice::Route, bool)> {
         if let Some(e) = self.agents.get(id).filter(|e| e.terminal.is_some()) {
+            let starting = e.startup_prompt
+                || e.startup
+                    .is_some_and(|since| since.elapsed() < crate::spawn::PROMPT_WAIT);
+            let mcp = self
+                .kinds
+                .get(&e.agent.kind)
+                .is_some_and(|k| k.manifest.mcp.is_some());
+            // ADR-0190 decision 3 (slice 4): a run started in host mode is told through its host (a notification it acknowledges),
+            // never typed into.
+            if self.host_protocol(id).is_some() {
+                return mcp.then_some((crate::mesh_notice::Route::Host, starting));
+            }
+            // A `[host]` kind's run taken up from the holder after a node restart: whether it was started in host mode is not known
+            // (the node keeps no mode for it, and the probe's answer now says nothing of how it was launched), so it is never typed
+            // into and its host is unreachable until its next launch. A run this node launched keeps the mode of its launch: one
+            // started as the screen kinds are (before the probe answered, or from an older program) is still typed into.
+            let hosted_kind = self
+                .kinds
+                .get(&e.agent.kind)
+                .is_some_and(|k| k.manifest.host.is_some());
+            if hosted_kind && e.terminal.as_ref().is_some_and(TerminalHandle::taken_up) {
+                return None;
+            }
             // Only a kind that is given the mesh tools (`[mcp]`) can read what the notice is about; another would be told every 5
             // minutes forever. An adapter agent always gets them, in `session/start`.
             let ruled = self.kinds.get(&e.agent.kind).is_some_and(|k| {
@@ -1168,9 +1193,6 @@ impl Supervisor {
                     && !k.manifest.typed.is_empty()
                     && k.manifest.input_box.is_some()
             });
-            let starting = e.startup_prompt
-                || e.startup
-                    .is_some_and(|since| since.elapsed() < crate::spawn::PROMPT_WAIT);
             return ruled.then_some((crate::mesh_notice::Route::Terminal, starting));
         }
         self.adapters

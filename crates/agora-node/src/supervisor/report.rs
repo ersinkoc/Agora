@@ -67,6 +67,23 @@ impl Supervisor {
         Some(meaning)
     }
 
+    /// ADR-0190 decision 3 (slice 4): whether `token` is the token of `id`'s run in host mode, and that run's id (the key its wakes are
+    /// kept under). `disabled`: not a run in host mode now; `token`: not this run's token.
+    pub fn host_ack_check(
+        &self,
+        id: &AgentId,
+        token: &str,
+    ) -> Result<Option<[u8; 16]>, &'static str> {
+        if self.host_protocol(id).is_none() {
+            return Err("disabled");
+        }
+        let expected = self.report_token(id).ok_or("disabled")?;
+        if !same_token(&expected, token) {
+            return Err("token");
+        }
+        Ok(self.live_run_id(id))
+    }
+
     /// ADR-0190 decision 2: how many host reports named no event this node knows, since it started (for `agora doctor`).
     pub fn host_unknown_events(&self) -> u64 {
         self.host_unknown_events
@@ -307,6 +324,18 @@ impl Supervisor {
         }
         if let Some(ms) = trust {
             entry.agent.set_hook_trust_ms(ms);
+        }
+        // ADR-0190 decision 3 (slice 4): a run in host mode is never typed into, so its own `working` report is how its first turn
+        // begins: the turn ADR-0147 Amendment C waits for before the run is ever woken. It also closes the startup window
+        // (ADR-0145), as an entered first prompt does ([`Self::startup_done`]); a startup prompt being typed is left as it is.
+        if state == AgentState::Working
+            && entry
+                .terminal
+                .as_ref()
+                .is_some_and(|t| t.host_protocol().is_some())
+        {
+            entry.entered = true;
+            entry.startup = None;
         }
         set_state(entry, state, Origin::Hook, &mut events);
         Ok(events)

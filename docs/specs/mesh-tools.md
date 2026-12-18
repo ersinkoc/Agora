@@ -132,6 +132,19 @@ identities, bodies, subjects, references and paths stay in the inbox.
   WrongStack's) gets it only when the notice fits on the box's
   line: the columns from the cursor in the empty box to the right edge, less the border drawn there and one column; in a narrower pane
   nothing is typed (`skipped reason=narrow`), since a wrapped notice would never be seen whole and would stay in the box unsent.
+- A **run in host mode** (ADR-0190: its kind has `[host]` and the tool answered the probe, so the node launched it with the host's
+  options) is never typed into. Its wake is one line on the mesh connection the host opened with `agora mesh stdio`, once that
+  connection is initialized:
+  `{"jsonrpc":"2.0","method":"notifications/agora/unread","params":{"unread":<n>,"direct":<n>,"kinds":[…],"notice_id":"<hex>"}}`, counts
+  and item kind words only, never a sender, a title or a body. The host answers on the report socket (below, `agora/notify_ack`) within
+  5 s; with no answer the same `notice_id` is sent once more, and with none again the wake is `unreached` (`agora doctor` names the
+  agent, `mesh-host-unreached`, until its host takes a later wake). A host that declines (`busy`, `approval_pending`, `disabled`,
+  `rate_limited`), or one never reached, is not woken again for the repeat time. A wake that reached the host counts in a standby run's
+  hourly budget (ADR-0167) whether it took it or not; one that found no connection does not. When its unread count drops to 0 the host
+  is told `"unread":0` once, outside that budget. A host-mode run's own first `working` report is its first turn (it is never typed
+  into, so Amendment C's first turn comes from it). Any run of a `[host]` kind taken up from the holder after a node restart, one
+  started as the screen kinds are included, keeps no token or mode (how it was launched is not known): it is neither typed into nor
+  woken until its next launch.
 - While a notice is being typed into a terminal agent (from the rule's first look to its Enter), a person's `AgentPrompt` waits for it
   (at most 3 s, then `agent.blocked` with `reason = not_ready`, nothing typed) and a held dispatch prompt is not pasted, so neither
   shares the input box with it; a write the rule queued and then gave up on before it began is never made later. The other way round,
@@ -157,6 +170,10 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 | `fault` | The delivery's thread did not start or stopped on an error. |
 | `no_leader` | Direct items wait under the leader rule and no bound leader is known. Recorded for both local and shared projects, once per newest item. |
 | `first_turn` | A standby run needs a first turn before a notice can be sent. Recorded once per newest item. |
+
+A wake of a run in host mode is recorded as `<ms> host_notice <agent> count=<n> <outcome>` instead (ADR-0190): `accepted` (the host
+took it), the host's reason word (`busy`, `approval_pending`, `disabled`, `rate_limited`), or `unreached` (no acknowledgement after the
+retry, or no initialized mesh connection to send it on). The `"unread":0` line is not recorded.
 
 A box that shows something other than the kind's empty box is `not_ready`. Claude Code (2.1.346) draws a suggested next prompt dimmed in
 an empty box after a turn, which reads as a person's draft on the screen, so the node starts Claude Code with
@@ -1049,6 +1066,21 @@ statusline`, which reports the plan windows the tool gave its status line the sa
   `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. While the run's `Stop`
   report stands by (ADR-0175), a reading of `working` agrees with a reported `idle` or `done` (the tool shows its hook running, not a
   turn); a question still replaces it. It never approves, types or dispatches anything.
+
+ADR-0190 decision 3: a host (a run in host mode, above) acknowledges each wake with one line of its own on the same socket, on the
+same terms (the run's token, a connection of its own, its first line):
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"agora/notify_ack","params":{"token":"…","notice_id":"0f1e…","accepted":true,"turn_started":true,"reason":"ok"}}
+```
+
+- `notice_id` is the wake's (1 to 64 letters, digits or `-`); `accepted` and `turn_started` are booleans; `reason` is `ok`, `busy`,
+  `approval_pending`, `disabled` or `rate_limited`. A line missing one, or of another shape, is refused whole (`ack`). At most 5
+  acknowledgements a second per agent are taken, counted only for lines that passed the process and token checks below (a line from
+  another process never spends the host's own); more are refused `rate`.
+- It is taken only from the process the node started (decision 6: not from a process it started in turn), only while the run is in
+  host mode (`disabled` otherwise), and only for the wake waiting for an answer now: an old `notice_id`, another run's, or one already
+  answered is `stale`. The answer is as for `agora/report_state`. It changes no state: the host's own reports do.
 
 ## Plan limits (ADR-0156 slice 2)
 

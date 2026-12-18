@@ -38,7 +38,13 @@ enum Mode {
     Chatty,
     /// ADR-0158: a node that does not take this process as the agent's own: one refusal to the first line, then the connection ends.
     Outside,
+    /// ADR-0190 decision 3: a node that sends a host's wake ([`WAKE_LINE`]) once the client said it is initialized.
+    Wake,
 }
+
+/// ADR-0190 decision 3: a host's wake as the node writes it, with an unusual key order and spacing, so only a line passed on
+/// untouched matches it.
+const WAKE_LINE: &str = r#"{"method":"notifications/agora/unread", "jsonrpc":"2.0","params":{"unread":3,"direct":2,"kinds":["ask","message"],"notice_id":"0f1e"}}"#;
 
 /// A node's agent endpoint for the test.
 struct FakeNode {
@@ -152,6 +158,9 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
             }
             ("notifications/initialized", None) => {
                 seen.initialized_notes.fetch_add(1, Ordering::SeqCst);
+                if mode == Mode::Wake && writeln!(out, "{WAKE_LINE}").is_err() {
+                    return;
+                }
                 continue;
             }
             ("tools/call", Some(id)) if initialized => {
@@ -176,7 +185,7 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
 struct Client {
     child: Child,
     stdin: Option<ChildStdin>,
-    lines: Receiver<Value>,
+    lines: Receiver<String>,
     next: u64,
 }
 
@@ -210,7 +219,7 @@ impl Client {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { return };
-                if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                if tx.send(line).is_err() {
                     return;
                 }
             }
@@ -238,6 +247,12 @@ impl Client {
     }
 
     fn answer(&self, wait: Duration) -> Option<Value> {
+        self.raw(wait)
+            .map(|line| serde_json::from_str(&line).unwrap())
+    }
+
+    /// The next line the bridge wrote, as its bytes.
+    fn raw(&self, wait: Duration) -> Option<String> {
         self.lines.recv_timeout(wait).ok()
     }
 
@@ -531,6 +546,20 @@ fn bytes_the_node_sends_behind_the_handshake_answer_reach_the_client() {
         .answer(Duration::from_secs(8))
         .expect("the node's own line");
     assert_eq!(a["method"], "notifications/chatty", "{a}");
+}
+
+/// ADR-0190 decision 3: a host's wake the node writes on the run's connection reaches the host's MCP client byte for byte (the
+/// bridge never reads or rewrites a line from the node).
+#[test]
+fn a_hosts_wake_reaches_the_client_byte_for_byte() {
+    let path = socket("wake");
+    let _node = FakeNode::start(&path, Mode::Wake);
+    let mut client = Client::start(&path);
+    client.initialize();
+    assert_eq!(
+        client.raw(Duration::from_secs(8)).as_deref(),
+        Some(WAKE_LINE)
+    );
 }
 
 #[test]

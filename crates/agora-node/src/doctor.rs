@@ -904,6 +904,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             c.args = vec![("limit", crate::mesh_notice::STANDBY_BUDGET.to_string())];
             out.push(c);
         }
+        // ADR-0190 (the maintainer's answer 4): host-mode runs whose last wake reached no host: their mail waits, never typed.
+        let unreached = crate::mesh_notice::host_unreached(data_dir, now_ms);
+        if !unreached.is_empty() {
+            out.push(check(
+                "mesh-host-unreached",
+                Status::Warn,
+                unreached.join(", "),
+            ));
+        }
     }
     // t-6322 (ADR-0167 Amendment B): whether an agent whose session ended by itself is resumed for mail here, the latest one, and the
     // ones a bound holds back.

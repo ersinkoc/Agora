@@ -359,6 +359,120 @@ mod server_tests {
         .is_none());
     }
 
+    /// ADR-0190 decision 3 (slice 4): `agora/notify_ack` is the first line of a connection of its own on the report socket, as a report
+    /// is. Its parts are read as they are and given to the taker, `{"accepted": true}` when it took them; a line missing a part, with a
+    /// `notice_id` of another shape, or over the line's limit is refused `ack` unread; the taker's word is the refusal's reason; a taker
+    /// that follows no host runs refuses it `disabled`.
+    #[test]
+    fn a_hosts_acknowledgement_is_read_and_given_to_its_taker() {
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Host(Mutex<Vec<String>>);
+        impl StateReports for Host {
+            fn report(
+                &self,
+                _: &AgentId,
+                _: Option<u32>,
+                _: &str,
+                _: &str,
+                _: u64,
+                _: Option<&str>,
+            ) -> Result<(), &'static str> {
+                Ok(())
+            }
+            fn notify_ack(
+                &self,
+                _: &AgentId,
+                peer: Option<u32>,
+                ack: &NotifyAck<'_>,
+            ) -> Result<(), &'static str> {
+                if ack.token != "t" {
+                    return Err("token");
+                }
+                if ack.notice_id == "old" {
+                    return Err("stale");
+                }
+                self.0.lock().unwrap().push(format!(
+                    "{peer:?} {} {} {} {}",
+                    ack.notice_id, ack.accepted, ack.turn_started, ack.reason
+                ));
+                Ok(())
+            }
+        }
+        let host = Host::default();
+        let agent = AgentId::new("agent-1");
+        let answer = |reports: Option<&dyn StateReports>, params: &str| {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"agora/notify_ack","params":{params}}}"#
+            );
+            report_reply(&line, &agent, Some(77), reports, Instant::now())
+                .map(|m| {
+                    serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
+                })
+                .unwrap()
+        };
+        let good = r#"{"token":"t","notice_id":"0f1e","accepted":true,"turn_started":false,"reason":"ok"}"#;
+        let taken = answer(Some(&host), good);
+        assert_eq!(
+            (taken["id"].clone(), taken["result"].clone()),
+            (json!(3), json!({"accepted": true}))
+        );
+        assert_eq!(*host.0.lock().unwrap(), ["Some(77) 0f1e true false ok"]);
+        let reason = |reports: Option<&dyn StateReports>, params: &str| {
+            answer(reports, params)["error"]["data"]["reason"].clone()
+        };
+        for bad in [
+            r#"{"token":"t","accepted":true,"turn_started":true,"reason":"ok"}"#,
+            r#"{"token":"t","notice_id":"","accepted":true,"turn_started":true,"reason":"ok"}"#,
+            r#"{"token":"t","notice_id":"a b","accepted":true,"turn_started":true,"reason":"ok"}"#,
+            r#"{"token":"t","notice_id":"0f1e","accepted":"yes","turn_started":true,"reason":"ok"}"#,
+            r#"{"token":"t","notice_id":"0f1e","accepted":true,"reason":"ok"}"#,
+            r#"{"token":"t","notice_id":"0f1e","accepted":true,"turn_started":true}"#,
+        ] {
+            assert_eq!(reason(Some(&host), bad), "ack", "{bad}");
+        }
+        let long = format!(
+            r#"{{"token":"t","notice_id":"{}","accepted":true,"turn_started":true,"reason":"ok"}}"#,
+            "a".repeat(65)
+        );
+        assert_eq!(reason(Some(&host), &long), "ack");
+        let over = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"agora/notify_ack","params":{{"pad":"{}"}}}}"#,
+            "x".repeat(MAX_REPORT_LINE)
+        );
+        let refused = report_reply(&over, &agent, Some(77), Some(&host), Instant::now()).unwrap();
+        let refused =
+            serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&refused)).unwrap();
+        assert_eq!(refused["error"]["data"]["reason"], "ack");
+        assert_eq!(
+            reason(Some(&host), &good.replace("\"t\"", "\"x\"")),
+            "token"
+        );
+        assert_eq!(reason(Some(&host), &good.replace("0f1e", "old")), "stale");
+        assert_eq!(reason(None, good), "disabled");
+        // A taker that follows no host runs.
+        struct Plain;
+        impl StateReports for Plain {
+            fn report(
+                &self,
+                _: &AgentId,
+                _: Option<u32>,
+                _: &str,
+                _: &str,
+                _: u64,
+                _: Option<&str>,
+            ) -> Result<(), &'static str> {
+                Ok(())
+            }
+        }
+        assert_eq!(reason(Some(&Plain), good), "disabled");
+        assert_eq!(
+            host.0.lock().unwrap().len(),
+            1,
+            "nothing refused reached the taker"
+        );
+    }
+
     /// ADR-0175 decision 1 (t-6330): a report that names its hook event asks the taker of the run's mail too; the answer carries only
     /// the word and the count, and only for a report the taker took. A report without an event (an older command) is the plain one,
     /// and an event that is not a plain word is not asked about.

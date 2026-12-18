@@ -102,6 +102,7 @@ impl MeshServer {
             ids_file,
             dispatches: Arc::default(),
             failed_dispatches: Arc::default(),
+            host_notices: Arc::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
             flow_checks: std::sync::OnceLock::new(),
             aside_claims: Mutex::new(Vec::new()),
@@ -1570,6 +1571,11 @@ impl MeshServer {
         &self.dispatches
     }
 
+    /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes waiting to be written and answered.
+    pub fn host_notices(&self) -> &Arc<crate::host_notice::HostNotices> {
+        &self.host_notices
+    }
+
     /// ADR-0147: the rule that tells an idle agent that messages wait for it (its policy, its sizes and its audit file).
     pub fn notices(&self) -> &Arc<crate::mesh_notice::Notices> {
         &self.notices
@@ -2976,6 +2982,7 @@ impl MeshServer {
             let statements_slot = Arc::clone(&self.hub_statements);
             let team_writer = Arc::clone(&self.team_writer);
             let dispatches = Arc::clone(&self.dispatches);
+            let host_notices = Arc::clone(&self.host_notices);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
                 Arc::clone(&stop),
@@ -3056,6 +3063,7 @@ impl MeshServer {
                                     .clone();
                                 let team_writer = Arc::clone(&team_writer);
                                 let dispatches = Arc::clone(&dispatches);
+                                let host_notices = Arc::clone(&host_notices);
                                 let hub_statements = statements_slot.get().cloned();
                                 let leader_gives = gives_slot
                                     .lock()
@@ -3092,6 +3100,7 @@ impl MeshServer {
                                                 leader_gives,
                                                 hub_statements,
                                                 dispatches: &dispatches,
+                                                host_notices: &host_notices,
                                             },
                                             &stop,
                                         )

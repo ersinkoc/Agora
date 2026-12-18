@@ -175,6 +175,8 @@ pub(super) struct Links<'a> {
     pub(super) hub_statements: Option<Arc<super::hub_team::HubTeams>>,
     /// ADR-0147 Amendment C point 2: a dispatched task the agent completes, releases or hands on is no longer one it runs.
     pub(super) dispatches: &'a crate::task_dispatch::Dispatches,
+    /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, which this connection writes once each when it is past `initialize`.
+    pub(super) host_notices: &'a crate::host_notice::HostNotices,
 }
 
 impl Links<'_> {
@@ -628,6 +630,8 @@ pub(super) fn poll_spawn(
 /// What a connection keeps between lines: the MCP conversation and the calls still waiting for their answer.
 pub(super) struct Session<'a> {
     pub(super) conn: McpConnection,
+    /// ADR-0190 decision 3 (slice 4): the last host notice this connection wrote ([`crate::host_notice::HostNotices::unwritten`]).
+    pub(super) host_seen: u64,
     /// Agent endpoints survive automatic restarts. An existing MCP connection remains tied to its first run.
     pub(super) github_reporting_run: Option<[u8; 16]>,
     /// (request id, ask id, deadline) of asks still waiting for an answer.
@@ -1451,6 +1455,7 @@ pub(super) fn serve(
             outputs: HashSet::new(),
         },
         batches: Vec::new(),
+        host_seen: 0,
         launches: LaunchesHeld {
             launcher: links.launch.clone(),
             agent: agent.clone(),
@@ -1552,6 +1557,21 @@ pub(super) fn serve(
                     if writeln!(writer, "{notice}").is_err() {
                         return;
                     }
+                }
+            }
+        }
+        // ADR-0190 decision 3 (slice 4): a host-mode run's wake, written once by each of its connections that is past `initialize`
+        // (the one `agora mesh stdio` holds), never by a report connection (it ends after its first line). The bridge passes it on
+        // to the host's MCP client as it is.
+        if s.conn.initialized() {
+            if let Some(line) = links.host_notices.unwritten(
+                agent,
+                s.github_reporting_run,
+                &mut s.host_seen,
+                std::time::Instant::now(),
+            ) {
+                if writeln!(writer, "{line}").is_err() {
+                    return;
                 }
             }
         }

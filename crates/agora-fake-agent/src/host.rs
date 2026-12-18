@@ -317,6 +317,12 @@ fn bridge_command(mcp_config: Option<&str>) -> Option<Command> {
 /// Starts the mesh bridge as this host's MCP client and answers its wakes on a thread of its own. The child is returned so its input
 /// stays open (closing it ends the bridge) for as long as the host runs.
 fn start_mesh(mcp_config: Option<&str>, ack: Ack) -> Option<Child> {
+    // A test of the node with no `agora` program at hand: the host speaks MCP on its own socket itself (the bridge's own test shows it
+    // passes the node's lines on as they are).
+    if std::env::var("AGORA_FAKE_HOST_MESH").as_deref() == Ok("direct") {
+        start_direct_mesh(ack);
+        return None;
+    }
     let Some(mut command) = bridge_command(mcp_config) else {
         log(serde_json::json!({"kind": "mesh", "error": "no bridge to start"}));
         return None;
@@ -386,6 +392,65 @@ fn start_mesh(mcp_config: Option<&str>, ack: Ack) -> Option<Child> {
         drop(input);
     });
     Some(child)
+}
+
+/// [`start_mesh`] over a connection of this process's own to `$AGORA_AGENT_SOCKET` (`AGORA_FAKE_HOST_MESH=direct`).
+fn start_direct_mesh(ack: Ack) {
+    let Some(socket) = std::env::var_os("AGORA_AGENT_SOCKET") else {
+        log(serde_json::json!({"kind": "mesh", "error": "no socket"}));
+        return;
+    };
+    let (mut input, output) = match agora_platform::local_connect(Path::new(&socket))
+        .and_then(|stream| Ok((stream.try_clone()?, stream)))
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            log(serde_json::json!({"kind": "mesh", "error": e.to_string()}));
+            return;
+        }
+    };
+    let initialize = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "agora-fake-host", "version": "1"}},
+    });
+    if input
+        .write_all(format!("{initialize}\n").as_bytes())
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut initialized = false;
+        for line in BufReader::new(output).lines() {
+            let Ok(line) = line else { break };
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if !initialized && message["id"] == 1 && message.get("result").is_some() {
+                initialized = true;
+                let done =
+                    serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+                let _ = input.write_all(format!("{done}\n").as_bytes());
+                log(serde_json::json!({"kind": "mesh", "initialized": true}));
+                continue;
+            }
+            if message["method"] != "notifications/agora/unread" {
+                continue;
+            }
+            let params = message["params"].clone();
+            log(serde_json::json!({"kind": "unread", "params": params}));
+            if params["unread"].as_u64().unwrap_or(0) == 0 {
+                continue;
+            }
+            WAKES.fetch_add(1, Ordering::SeqCst);
+            let notice_id = params["notice_id"].as_str().unwrap_or_default().to_string();
+            let ack = ack.clone();
+            std::thread::spawn(move || acknowledge(&ack, &notice_id));
+        }
+        drop(input);
+    });
 }
 
 /// The host mode (`--from-agora`): the script's steps, then a person's turn for each input line until the input ends.

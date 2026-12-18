@@ -135,6 +135,17 @@ pub enum Route {
     Structured,
     /// A terminal agent of a kind with `[[ready]]` and `[[typed]]` rules: typed by ADR-0145's startup rule.
     Terminal,
+    /// ADR-0190 decision 3 (slice 4): a terminal agent started in host mode: told by a `notifications/agora/unread` its host
+    /// acknowledges, never typed into. The owner's consent, the quiet time and the budget are a terminal agent's.
+    Host,
+}
+
+impl Route {
+    /// Whether the route reaches a terminal agent (typed, or through its host): the consent, quiet time and leader rules of a
+    /// terminal agent hold for it.
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Terminal | Self::Host)
+    }
 }
 
 /// What became of a notice, as the audit records it.
@@ -157,6 +168,35 @@ pub enum Outcome {
     Stand(Option<(crate::hook_mail::StandEnd, u64)>),
     /// t-6331: a stand the run's own hook asked for was refused before it parked, and why.
     StandRefused(&'static str),
+    /// ADR-0190 decision 3 (slice 4): what became of a host-mode run's wake (audited as `host_notice`).
+    Host(HostOutcome),
+}
+
+/// ADR-0190 decision 3 (slice 4): what became of a host-mode run's wake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOutcome {
+    /// The host took it (`accepted: true`), and whether it started a turn for it.
+    Accepted { turn_started: bool },
+    /// The host answered without taking it, and why (`busy`, `approval_pending`, `disabled`, `rate_limited`).
+    Declined(crate::host_notice::Reason),
+    /// A connection of the run wrote it, and neither it nor its one retry was acknowledged in time.
+    Unanswered,
+    /// No connection of the run took it: nothing reached the host.
+    NoReader,
+    /// `unread: 0` after the run read its mail: not a wake, never acknowledged, never counted.
+    Cleared,
+}
+
+impl HostOutcome {
+    /// The word of the `host_notice` audit line: `accepted`, the host's reason, `unreached` or `cleared`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Accepted { .. } => "accepted",
+            Self::Declined(reason) => reason.word(),
+            Self::Unanswered | Self::NoReader => "unreached",
+            Self::Cleared => "cleared",
+        }
+    }
 }
 
 /// Why a notice was not delivered, as the audit records it (`skipped reason=<word>`, t-2311). The screen's part is the rule's last look
@@ -235,6 +275,7 @@ fn route_word(route: Option<Route>) -> &'static str {
     match route {
         Some(Route::Terminal) => "typed",
         Some(Route::Structured) => "prompt",
+        Some(Route::Host) => "host",
         None => "none",
     }
 }
@@ -271,6 +312,7 @@ impl Outcome {
                 return format!("stand ended={} secs={secs}", end.word())
             }
             Self::StandRefused(word) => return format!("stand refused={word}"),
+            Self::Host(host) => return host.word().into(),
             Self::Skipped(Skip::Busy) => ("busy", None),
             Self::Skipped(Skip::NotReady(c)) => (
                 "not_ready",
@@ -387,6 +429,9 @@ impl Default for Timing {
 #[derive(Debug, Clone, Default)]
 struct PerRun {
     run: Option<[u8; 16]>,
+    /// ADR-0190 decision 3: a host's `busy`, `approval_pending`, `disabled` or `rate_limited`, or no answer at all: no try before
+    /// this (the 5 minute gap), not the next idle moment.
+    held_until: Option<Instant>,
     /// Since when something has been unread without a break.
     unread_since: Option<Instant>,
     /// Since when a message newer than the last notice's newest has been unread.
@@ -682,7 +727,7 @@ impl Notices {
     /// terminal run the machine's line covers and the owner did not decline. Checked right before the notice goes.
     pub fn standby_consents(&self, id: &AgentId, run: Option<[u8; 16]>, route: Route) -> bool {
         self.standby_enrolled(id, run)
-            || (route == Route::Terminal
+            || (route.is_terminal()
                 && self.wake_terminal() != WakeTerminal::Off
                 && !self.standby_declined(id, run))
     }
@@ -979,12 +1024,12 @@ impl Notices {
             let standby = !told_by_policy
                 && match v.route {
                     Some(Route::Structured) => v.enrolled,
-                    Some(Route::Terminal) => v.enrolled || v.machine,
+                    Some(Route::Terminal | Route::Host) => v.enrolled || v.machine,
                     None => false,
                 };
             // Amendment A: a terminal is woken only when no input reached it for `quiet` (none since the node took it up: counted
             // from the rule's first look at the run).
-            let quiet = v.route != Some(Route::Terminal)
+            let quiet = !v.route.is_some_and(Route::is_terminal)
                 || !standby
                 || now.saturating_duration_since(v.input_at.unwrap_or(seen_at)) >= timing.quiet;
             r.waiting_for_quiet = !quiet;
@@ -1011,9 +1056,25 @@ impl Notices {
             }
             // What is unread is followed whatever the agent does, so the grace counts while it works too.
             let Some(unread) = unread.as_ref().filter(|u| u.count > 0) else {
+                // ADR-0190 decision 3: a host told of mail it has now read is told once that nothing waits (`unread: 0`), so it can
+                // drop what it showed. Not a wake: no budget, no answer waited for.
+                if v.route == Some(Route::Host) && r.told.is_some() && !r.in_flight {
+                    r.in_flight = true;
+                    out.push(Attempt {
+                        standby: false,
+                        before_first_turn: false,
+                        agent: v.id.clone(),
+                        run: v.run,
+                        text: String::new(),
+                        count: 0,
+                        newest: 0,
+                        route: Route::Host,
+                    });
+                }
                 r.unread_since = None;
                 r.newer_since = None;
                 r.told = None;
+                r.held_until = None;
                 continue;
             };
             r.unread_since.get_or_insert(now);
@@ -1033,7 +1094,7 @@ impl Notices {
                 && v.continued_leader
                 && v.machine
                 && !v.enrolled
-                && route == Route::Terminal
+                && route.is_terminal()
                 && v.run.is_some()
                 && v.state == AgentState::Idle;
             if standby
@@ -1058,6 +1119,7 @@ impl Notices {
                 || v.waiting
                 || !quiet
                 || r.in_flight
+                || r.held_until.is_some_and(|t| now < t)
                 || r.last_try
                     .is_some_and(|t| now.duration_since(t) < timing.retry)
             {
@@ -1231,7 +1293,7 @@ impl Notices {
     fn needs_leader(&self, attempt: &Attempt) -> bool {
         attempt.before_first_turn
             || (attempt.standby
-                && attempt.route == Route::Terminal
+                && attempt.route.is_terminal()
                 && self.wake_terminal() == WakeTerminal::Leader
                 && !self.standby_enrolled(&attempt.agent, attempt.run))
     }
@@ -1266,8 +1328,12 @@ impl Notices {
 
     /// A notice [`Self::tick`] gave is over: recorded in the audit, and a delivered one starts the repeat time.
     pub fn finished(&self, attempt: &Attempt, outcome: Outcome, now: Instant) {
+        // ADR-0190 decision 3: a host's `unread: 0` is not a wake: it says nothing to senders (`tried` stays as it was) and is never
+        // audited, however it ended.
+        let clearing = attempt.count == 0 && attempt.route == Route::Host;
         {
             let mut s = self.s();
+            let repeat = s.timing.repeat;
             if let Some(r) = s
                 .runs
                 .get_mut(&attempt.agent)
@@ -1278,41 +1344,85 @@ impl Notices {
                 {
                     r.leader_claim = None;
                 }
-                r.tried = Some((
-                    route_word(Some(attempt.route)),
-                    match outcome {
-                        Outcome::Skipped(skip) => skip.word(),
-                        // Reached it: what still waits was not read. (`Hook` and a stand's lines are only audited, never a
-                        // finished try.)
-                        Outcome::Typed
-                        | Outcome::Confirmed
-                        | Outcome::Sent
-                        | Outcome::Hook(_)
-                        | Outcome::Stand(_)
-                        | Outcome::StandRefused(_) => "not_read",
-                    },
-                ));
-                if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
+                if !clearing {
+                    r.tried = Some((
+                        route_word(Some(attempt.route)),
+                        match outcome {
+                            Outcome::Skipped(skip) => skip.word(),
+                            // Reached it: what still waits was not read. (`Hook` and a stand's lines are only audited, never a
+                            // finished try.)
+                            Outcome::Typed
+                            | Outcome::Confirmed
+                            | Outcome::Sent
+                            | Outcome::Hook(_)
+                            | Outcome::Stand(_)
+                            | Outcome::StandRefused(_)
+                            | Outcome::Host(HostOutcome::Accepted { .. } | HostOutcome::Cleared) => {
+                                "not_read"
+                            }
+                            Outcome::Host(host) => host.word(),
+                        },
+                    ));
+                }
+                if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent)
+                    || matches!(outcome, Outcome::Host(HostOutcome::Accepted { .. }))
+                {
                     r.told = Some((now, attempt.newest));
                     r.newer_since = None;
-                    if attempt.standby {
-                        r.wakes.push_back(now);
-                    }
+                    r.held_until = None;
+                }
+                // ADR-0190 decision 3: a host wake that reached the host counts in the budget whether it took it or not; one that
+                // reached no connection does not.
+                let sent = matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent)
+                    || matches!(
+                        outcome,
+                        Outcome::Host(
+                            HostOutcome::Accepted { .. }
+                                | HostOutcome::Declined(_)
+                                | HostOutcome::Unanswered
+                        )
+                    );
+                if sent && attempt.standby {
+                    r.wakes.push_back(now);
+                }
+                // A host that is busy, waits for an approval, is off or rate-limited, or did not answer: the 5 minute gap, not the
+                // next idle moment (never typed instead).
+                if matches!(
+                    outcome,
+                    Outcome::Host(
+                        HostOutcome::Declined(_) | HostOutcome::Unanswered | HostOutcome::NoReader
+                    )
+                ) {
+                    r.held_until = Some(now + repeat);
                 }
             }
         }
-        if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
+        if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent)
+            || matches!(outcome, Outcome::Host(HostOutcome::Accepted { .. }))
+        {
             self.left().clear(&attempt.agent);
         }
         let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(path) = path {
-            audit(
-                &path,
-                crate::daemon::now_ms(),
-                &attempt.agent,
-                attempt.count,
-                outcome,
-            );
+        if let Some(path) = path.filter(|_| !clearing) {
+            match outcome {
+                // ADR-0190 decision 3: `host_notice <agent> count=<n> <accepted|reason|unreached>`; `unread: 0` is not a wake.
+                Outcome::Host(HostOutcome::Cleared) => {}
+                Outcome::Host(host) => audit_line(
+                    &path,
+                    crate::daemon::now_ms(),
+                    "host_notice",
+                    &attempt.agent,
+                    attempt.count,
+                    host.word(),
+                ),
+                outcome => audit(
+                    &path,
+                    crate::daemon::now_ms(),
+                    &attempt.agent,
+                    attempt.count,
+                    outcome,
+                ),
+            }
         }
     }
 }
@@ -1361,20 +1471,50 @@ pub fn over_budget(data_dir: &Path, now_ms: u64) -> Vec<String> {
     let mut held = std::collections::BTreeSet::new();
     for line in text.lines() {
         let mut words = line.split(' ');
-        let (Some(at), Some("mesh_notice"), Some(id)) = (words.next(), words.next(), words.next())
+        let (Some(at), Some(tag @ ("mesh_notice" | "host_notice")), Some(id)) =
+            (words.next(), words.next(), words.next())
         else {
             continue;
         };
         if at.parse::<u64>().map_or(true, |at| at < since) {
             continue;
         }
-        if line.ends_with(" skipped reason=budget") {
+        if tag == "mesh_notice" && line.ends_with(" skipped reason=budget") {
             held.insert(id.to_string());
-        } else if line.ends_with(" sent") || line.ends_with(" confirmed") {
+        } else if line.ends_with(" sent")
+            || line.ends_with(" confirmed")
+            // ADR-0190: a host-mode run's wake its host took.
+            || (tag == "host_notice" && line.ends_with(" accepted"))
+        {
             held.remove(id);
         }
     }
     held.into_iter().collect()
+}
+
+/// ADR-0190 (the maintainer's answer 4), for `agora doctor`: the host-mode runs whose last wake within [`STANDBY_WINDOW`] before
+/// `now_ms` reached no host (`host_notice … unreached`: no connection took it, or the host never answered), read from the audit file
+/// in `data_dir`, sorted. Their mail is never typed into them instead; a later wake the host takes clears it.
+pub fn host_unreached(data_dir: &Path, now_ms: u64) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(data_dir.join(AUDIT_FILE)) else {
+        return Vec::new();
+    };
+    let since =
+        now_ms.saturating_sub(u64::try_from(STANDBY_WINDOW.as_millis()).unwrap_or(u64::MAX));
+    let mut last = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let mut words = line.split(' ');
+        let (Some(at), Some("host_notice"), Some(id)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        if at.parse::<u64>().is_ok_and(|at| at >= since) {
+            last.insert(id.to_string(), line.ends_with(" unreached"));
+        }
+    }
+    last.into_iter()
+        .filter_map(|(id, unreached)| unreached.then_some(id))
+        .collect()
 }
 
 /// Recently observed occupied composers whose latest recorded wake attempt still found the box occupied.
@@ -1543,6 +1683,13 @@ pub fn deliver(
                     match attempt.route {
                         Route::Terminal => terminal(&sup, &attempt, &done, leader_checked),
                         Route::Structured => structured(&sup, &chat, &done, &attempt),
+                        Route::Host => host(
+                            &sup,
+                            mesh.upgrade().as_deref(),
+                            &attempt,
+                            &done,
+                            leader_checked,
+                        ),
                     }
                 }))
                 .unwrap_or(Outcome::Skipped(Skip::Fault));
@@ -1552,6 +1699,131 @@ pub fn deliver(
     if spawned.is_err() {
         notices.finished(&attempt, Outcome::Skipped(Skip::Fault), Instant::now());
     }
+}
+
+/// ADR-0190 decision 3 (slice 4): the host path. The wake is posted for every connection of the run past `initialize` to write
+/// (counts and words only, never text), and its acknowledgement is waited for: 5 s from the first write, then once more under the
+/// same `notice_id`, then unreached. A run whose mode is no longer host mode (it ended, or was started again in screen mode) is gone.
+/// `unread: 0` is posted and not waited for. Right before it is posted the checks a typed wake makes are made again (agent-249's S4
+/// read): the run is still the one the attempt was made for, and a standby wake still has the owner's consent, the leader rule's
+/// answer and the quiet time (a person's key in the host's own screen is input).
+fn host(
+    sup: &Mutex<Supervisor>,
+    mesh: Option<&crate::mesh_server::MeshServer>,
+    attempt: &Attempt,
+    notices: &Notices,
+    leader_checked: bool,
+) -> Outcome {
+    use crate::host_notice::{self, Waited};
+    let Some(mesh) = mesh else {
+        return Outcome::Skipped(Skip::Gone);
+    };
+    let refused = {
+        let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+        host_refusal(
+            attempt,
+            notices,
+            leader_checked,
+            HostRun {
+                host_mode: s.host_protocol(&attempt.agent).is_some(),
+                run: s.live_run_id(&attempt.agent),
+                last_input: s.terminal_last_input(&attempt.agent),
+            },
+        )
+    };
+    if let Some(skip) = refused {
+        return Outcome::Skipped(skip);
+    }
+    let notices = mesh.host_notices();
+    let notice_id = host_notice::new_notice_id();
+    if attempt.count == 0 {
+        let line = host_notice::unread_line(0, 0, &[], &notice_id);
+        notices.post(
+            &attempt.agent,
+            attempt.run,
+            &notice_id,
+            line,
+            false,
+            Instant::now(),
+        );
+        return Outcome::Host(HostOutcome::Cleared);
+    }
+    let unread = mesh
+        .unread_of(std::slice::from_ref(&attempt.agent))
+        .pop()
+        .and_then(|(_, unread)| unread)
+        .unwrap_or_default();
+    // The count is the attempt's (what the audit and the budget name); `direct` and `kinds` are from the look right before, so
+    // `direct` is held to the count: the line never says more direct items than items.
+    let line = host_notice::unread_line(
+        attempt.count,
+        unread.direct.min(attempt.count),
+        &unread.kinds,
+        &notice_id,
+    );
+    for _ in 0..2 {
+        let generation = notices.post(
+            &attempt.agent,
+            attempt.run,
+            &notice_id,
+            line.clone(),
+            true,
+            Instant::now(),
+        );
+        let waited = notices.wait(
+            &attempt.agent,
+            generation,
+            host_notice::WRITE_WAIT,
+            host_notice::ACK_WAIT,
+        );
+        let outcome = match waited {
+            Waited::Unanswered => continue,
+            Waited::Acked(ack) if ack.accepted => HostOutcome::Accepted {
+                turn_started: ack.turn_started,
+            },
+            Waited::Acked(ack) => HostOutcome::Declined(ack.reason),
+            Waited::NoReader => HostOutcome::NoReader,
+            Waited::Replaced => return Outcome::Skipped(Skip::Gone),
+        };
+        notices.clear(&attempt.agent, Some(generation));
+        return Outcome::Host(outcome);
+    }
+    notices.clear(&attempt.agent, None);
+    Outcome::Host(HostOutcome::Unanswered)
+}
+
+/// What [`host`] reads of the run under the supervisor's lock right before a wake is posted.
+struct HostRun {
+    host_mode: bool,
+    run: Option<[u8; 16]>,
+    last_input: Option<Instant>,
+}
+
+/// Why a host wake is not posted now, as a typed wake is not typed: the run is not the attempt's any more, or not in host mode
+/// (`Gone`: another run's acknowledgement could only be stale); a standby wake lost the owner's consent or the leader rule's answer
+/// (`Consent`: an owner's off between the tick and now holds), or input reached the run within the quiet time (`Input`). An
+/// `unread: 0` needs no consent.
+fn host_refusal(
+    attempt: &Attempt,
+    notices: &Notices,
+    leader_checked: bool,
+    now: HostRun,
+) -> Option<Skip> {
+    if !now.host_mode || now.run != attempt.run {
+        return Some(Skip::Gone);
+    }
+    if !attempt.standby || attempt.count == 0 {
+        return None;
+    }
+    if !notices.standby_consents(&attempt.agent, attempt.run, Route::Host)
+        || leader_checked != notices.needs_leader(attempt)
+        || (leader_checked && !notices.claim_leader(attempt))
+    {
+        return Some(Skip::Consent);
+    }
+    now.last_input
+        .is_some_and(|at| at.elapsed() < notices.quiet())
+        .then_some(Skip::Input)
 }
 
 /// Runs its closure when dropped: at the end of its scope, or while a panic unwinds through it.
@@ -1862,6 +2134,203 @@ mod tests {
         assert_eq!(n.tick(&[restarted], t0 + 101 * SEC, 101_000).len(), 1);
     }
 
+    /// ADR-0190 decision 3 (slice 4): a host-mode run is told through its host. A host that declines (or does not answer) is tried
+    /// again only after the 5 minute gap, never at the next idle moment; one that took the notice is told `unread: 0` once, when the
+    /// run has read its mail. The audit says `host_notice <agent> count=<n> <accepted|reason|unreached>`, and `unread: 0` writes none.
+    #[test]
+    fn a_host_wake_is_not_posted_to_another_run_a_declined_standby_run_or_one_a_person_types_in() {
+        let n = Notices::default();
+        n.set_standby(true, None);
+        n.set_wake_terminal(WakeTerminal::Any);
+        let id = AgentId::new("agent-1");
+        let attempt = Attempt {
+            standby: true,
+            before_first_turn: false,
+            agent: id.clone(),
+            run: Some([1; 16]),
+            text: String::new(),
+            count: 2,
+            newest: 4,
+            route: Route::Host,
+        };
+        let run = |run: Option<[u8; 16]>, last_input: Option<Instant>| HostRun {
+            host_mode: true,
+            run,
+            last_input,
+        };
+        assert_eq!(
+            host_refusal(&attempt, &n, false, run(Some([1; 16]), None)),
+            None
+        );
+        assert_eq!(
+            host_refusal(&attempt, &n, false, run(Some([2; 16]), None)),
+            Some(Skip::Gone),
+            "the agent was started again: another run"
+        );
+        let screen = HostRun {
+            host_mode: false,
+            ..run(Some([1; 16]), None)
+        };
+        assert_eq!(host_refusal(&attempt, &n, false, screen), Some(Skip::Gone));
+        assert_eq!(
+            host_refusal(
+                &attempt,
+                &n,
+                false,
+                run(Some([1; 16]), Some(Instant::now()))
+            ),
+            Some(Skip::Input),
+            "a person's key in the host's screen"
+        );
+        assert_eq!(
+            host_refusal(&attempt, &n, true, run(Some([1; 16]), None)),
+            Some(Skip::Consent),
+            "the leader rule's answer changed since the tick"
+        );
+        // The owner turns standby off for this run between the tick and the delivery: nothing is posted.
+        let live = std::collections::BTreeMap::from([(
+            id.clone(),
+            crate::mesh_standby::Live {
+                run: [1; 16],
+                structured: false,
+                terminal: true,
+            },
+        )]);
+        n.standby().1.decide(
+            true,
+            &live,
+            &id,
+            Some(crate::mesh_standby::Request::Off(0)),
+            0,
+        );
+        assert_eq!(
+            host_refusal(&attempt, &n, false, run(Some([1; 16]), None)),
+            Some(Skip::Consent)
+        );
+        // `unread: 0` needs no consent, and a wake by `mesh.tell_idle` is not a standby one.
+        let cleared = Attempt {
+            count: 0,
+            ..attempt.clone()
+        };
+        assert_eq!(
+            host_refusal(&cleared, &n, false, run(Some([1; 16]), None)),
+            None
+        );
+        let told = Attempt {
+            standby: false,
+            ..attempt
+        };
+        assert_eq!(
+            host_refusal(&told, &n, false, run(Some([1; 16]), None)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_host_run_is_told_through_its_host_held_after_a_refusal_and_cleared_once() {
+        let dir = std::env::temp_dir().join(format!("agora-host-notice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = on();
+        n.set_audit_dir(&dir);
+        let t0 = Instant::now();
+        let mut agent = seen(AgentState::Idle, unread(2, 4, 0));
+        agent.route = Some(Route::Host);
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        let got = n.tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].route, Route::Host);
+        let busy = t0 + 31 * SEC;
+        n.finished(
+            &got[0],
+            Outcome::Host(HostOutcome::Declined(crate::host_notice::Reason::Busy)),
+            busy,
+        );
+        assert_eq!(n.tried(&agent.id), Some(("host", "busy")));
+        // Past the retry, not past the gap: nothing; past the gap: tried again.
+        let at = busy + RETRY + SEC;
+        assert!(n.tick(std::slice::from_ref(&agent), at, 0).is_empty());
+        let at = busy + REPEAT + SEC;
+        let got = n.tick(std::slice::from_ref(&agent), at, 400_000);
+        assert_eq!(got.len(), 1);
+        n.finished(
+            &got[0],
+            Outcome::Host(HostOutcome::Accepted { turn_started: true }),
+            at,
+        );
+        assert_eq!(n.tried(&agent.id), Some(("host", "not_read")));
+        // The run read its mail: one `unread: 0`, then nothing.
+        agent.unread = None;
+        let cleared = n.tick(std::slice::from_ref(&agent), at + SEC, 401_000);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!((cleared[0].count, cleared[0].route), (0, Route::Host));
+        n.finished(&cleared[0], Outcome::Host(HostOutcome::Cleared), at + SEC);
+        assert!(n
+            .tick(std::slice::from_ref(&agent), at + 2 * SEC, 402_000)
+            .is_empty());
+        let audit = std::fs::read_to_string(dir.join(AUDIT_FILE)).unwrap();
+        let lines: Vec<&str> = audit
+            .lines()
+            .map(|l| l.split_once(' ').unwrap().1)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "host_notice agent-1 count=2 busy",
+                "host_notice agent-1 count=2 accepted"
+            ]
+        );
+        // A run that is not in host mode is never told so: the other routes are untouched.
+        assert!(Route::Host.is_terminal() && Route::Terminal.is_terminal());
+        assert!(!Route::Structured.is_terminal());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0190 (the maintainer's answer 4): the doctor names a host run whose last wake in the hour was unreached, until a later one
+    /// is taken; a host wake its host took also lets a run held at the budget go.
+    #[test]
+    fn an_unreached_host_run_is_named_until_its_host_takes_a_wake() {
+        let dir = std::env::temp_dir().join(format!("agora-host-unreached-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |text: &str| std::fs::write(dir.join(AUDIT_FILE), text).unwrap();
+        write(
+            "1000 host_notice agent-2 count=1 unreached\n1000 host_notice agent-3 count=1 busy\n",
+        );
+        assert_eq!(host_unreached(&dir, 2_000), ["agent-2"]);
+        write("1000 host_notice agent-2 count=1 unreached\n1500 host_notice agent-2 count=2 accepted\n");
+        assert!(host_unreached(&dir, 2_000).is_empty());
+        // Older than the window: no longer named.
+        write("1000 host_notice agent-2 count=1 unreached\n");
+        let later = 1000 + u64::try_from(STANDBY_WINDOW.as_millis()).unwrap() + 1;
+        assert!(host_unreached(&dir, later).is_empty());
+        write("1000 mesh_notice agent-4 count=3 skipped reason=budget\n1200 host_notice agent-4 count=3 accepted\n");
+        assert!(over_budget(&dir, 2_000).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0190 decision 3: a host wake that reached no connection costs no budget and is held for the gap; the words are the ADR's.
+    #[test]
+    fn a_host_wake_without_a_reader_is_unreached_and_held() {
+        assert_eq!(HostOutcome::NoReader.word(), "unreached");
+        assert_eq!(HostOutcome::Unanswered.word(), "unreached");
+        assert_eq!(
+            HostOutcome::Declined(crate::host_notice::Reason::RateLimited).word(),
+            "rate_limited"
+        );
+        let n = on();
+        let t0 = Instant::now();
+        let mut agent = seen(AgentState::Idle, unread(1, 4, 0));
+        agent.route = Some(Route::Host);
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        let got = n.tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000);
+        n.finished(&got[0], Outcome::Host(HostOutcome::NoReader), t0 + 31 * SEC);
+        assert_eq!(n.tried(&agent.id), Some(("host", "unreached")));
+        assert!(n
+            .tick(std::slice::from_ref(&agent), t0 + 31 * SEC + RETRY + SEC, 0)
+            .is_empty());
+    }
+
     /// ADR-0175 decision 6 (t-6332): the rule keeps how it last tried a run, in the words a sender is told: the route and the skip's
     /// word, or `not_read` once it reached it; each skip's word is the one its audit line says.
     #[test]
@@ -1881,6 +2350,7 @@ mod tests {
         let route = match got[0].route {
             Route::Terminal => "typed",
             Route::Structured => "prompt",
+            Route::Host => "host",
         };
         assert_eq!(n.tried(&agent.id), Some((route, "not_ready")));
         n.finished(&got[0], Outcome::Sent, t0 + 32 * SEC);

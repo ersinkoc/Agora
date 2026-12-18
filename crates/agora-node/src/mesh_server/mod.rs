@@ -680,6 +680,20 @@ pub const MAX_REPORT_LINE: usize = 4096;
 /// length in minutes, share used and reset time.
 pub const REPORT_QUOTA_METHOD: &str = "agora/report_quota";
 
+/// ADR-0190 decision 3 (slice 4): a host's acknowledgement of a wake, the first line of a connection of its own on the report socket
+/// (token first, no `initialize`), as a report is.
+pub const REPORT_NOTIFY_ACK_METHOD: &str = "agora/notify_ack";
+
+/// An [`REPORT_NOTIFY_ACK_METHOD`] line as it was read: the run's token, the wake's `notice_id`, and what the host did with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotifyAck<'a> {
+    pub token: &'a str,
+    pub notice_id: &'a str,
+    pub accepted: bool,
+    pub turn_started: bool,
+    pub reason: &'a str,
+}
+
 /// Who takes [`REPORT_STATE_METHOD`] (the node's supervisor). `Err` is the stable reason of `agent.report_refused`. `peer` is the
 /// process that connected (the system's word, `None` when it could not be read): T80 takes a report only from inside the agent's own
 /// process tree.
@@ -750,6 +764,17 @@ pub trait StateReports: Send + Sync {
         _peer: Option<u32>,
         _token: &str,
         _windows: &[agora_adapters::usage::QuotaRaw],
+    ) -> Result<(), &'static str> {
+        Err("disabled")
+    }
+
+    /// ADR-0190 decision 3 (slice 4): a host's acknowledgement of a wake ([`REPORT_NOTIFY_ACK_METHOD`]). `Err` is the stable reason of
+    /// `agent.report_refused`. A taker that does not follow host runs refuses it as `disabled`.
+    fn notify_ack(
+        &self,
+        _agent: &AgentId,
+        _peer: Option<u32>,
+        _ack: &NotifyAck<'_>,
     ) -> Result<(), &'static str> {
         Err("disabled")
     }
@@ -1141,6 +1166,27 @@ fn report_reply(
     )
 }
 
+/// The parts of an [`REPORT_NOTIFY_ACK_METHOD`] line: a `notice_id` of 1 to 64 letters, digits or `-`, both flags, and a reason word;
+/// `None` when one is missing or of another shape.
+fn notify_ack_of(p: Option<&Value>) -> Option<NotifyAck<'_>> {
+    let p = p?;
+    let notice_id = p.get("notice_id")?.as_str()?;
+    if !(1..=64).contains(&notice_id.len())
+        || !notice_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    Some(NotifyAck {
+        token: p.get("token").and_then(Value::as_str).unwrap_or(""),
+        notice_id,
+        accepted: p.get("accepted")?.as_bool()?,
+        turn_started: p.get("turn_started")?.as_bool()?,
+        reason: p.get("reason")?.as_str()?,
+    })
+}
+
 /// [`report_reply`] for a client that waits `within` after `arrived` (t-6331: a report that stands by waits its stand's limit).
 fn report_reply_within(
     text: &str,
@@ -1154,20 +1200,26 @@ fn report_reply_within(
     if text.len() > MAX_REPORT_LINE {
         let reason = if text.contains(REPORT_QUOTA_METHOD) {
             "quota"
+        } else if text.contains(REPORT_NOTIFY_ACK_METHOD) {
+            "ack"
         } else {
             "state"
         };
-        return (text.contains(REPORT_STATE_METHOD) || text.contains(REPORT_QUOTA_METHOD)).then(
-            || Message::ErrorResponse {
-                id: Value::Null,
-                code: -32001,
-                data: Some(json!({"code": "agent.report_refused", "reason": reason})),
-            },
-        );
+        return (text.contains(REPORT_STATE_METHOD)
+            || text.contains(REPORT_QUOTA_METHOD)
+            || text.contains(REPORT_NOTIFY_ACK_METHOD))
+        .then(|| Message::ErrorResponse {
+            id: Value::Null,
+            code: -32001,
+            data: Some(json!({"code": "agent.report_refused", "reason": reason})),
+        });
     }
     let v: Value = serde_json::from_str(text).ok()?;
     let method = v.get("method").and_then(Value::as_str);
-    if method != Some(REPORT_STATE_METHOD) && method != Some(REPORT_QUOTA_METHOD) {
+    if method != Some(REPORT_STATE_METHOD)
+        && method != Some(REPORT_QUOTA_METHOD)
+        && method != Some(REPORT_NOTIFY_ACK_METHOD)
+    {
         return None;
     }
     let id = v.get("id").cloned().unwrap_or(Value::Null);
@@ -1176,6 +1228,11 @@ fn report_reply_within(
     let outcome = match reports {
         None => Err("disabled"),
         // ADR-0091 step 4: numbers only; the tool they belong to is the agent's kind, the taker's to know.
+        // ADR-0190 decision 3: `{"accepted": true}` once taken; a stale `notice_id`, another run's or one already answered is `stale`.
+        Some(r) if method == Some(REPORT_NOTIFY_ACK_METHOD) => match notify_ack_of(p) {
+            None => Err("ack"),
+            Some(ack) => r.notify_ack(agent, peer, &ack).map(|()| None),
+        },
         Some(r) if method == Some(REPORT_QUOTA_METHOD) => match quota_windows(p) {
             None => Err("quota"),
             Some(windows) => r
@@ -1945,6 +2002,8 @@ pub struct MeshServer {
     /// ADR-0095: the dispatches that have not reached their agent yet.
     dispatches: Arc<crate::task_dispatch::Dispatches>,
     failed_dispatches: Arc<Mutex<Vec<FailedDispatch>>>,
+    /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, written by their connections and answered on the report socket.
+    host_notices: Arc<crate::host_notice::HostNotices>,
     /// ADR-0147: when an idle agent is told that messages wait for it.
     notices: Arc<crate::mesh_notice::Notices>,
     /// ADR-0169 decision 4 (t-6004 S4b-2): this machine's flow checks, set once by the node; the broker's runner and the hub's

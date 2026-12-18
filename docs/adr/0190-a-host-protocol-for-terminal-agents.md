@@ -273,3 +273,15 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
   wake of decision 3.
 - A taken-up host run (from the holder, after a node restart) keeps no token or mode on the new node: it is marked "host, unreachable
   until its next launch" and never typed into (slice 4).
+
+## Build note (slice 4, t-10436)
+
+- **Where the wake goes.** The line is written on the run's own mesh connection once it is initialized (the node holds it until then,
+  at most 2 s, and then records `unreached`): `agora mesh stdio` passes it on byte for byte. The node does not choose among several
+  connections of the run: each initialized one gets it once.
+- **First turn.** A host-mode run is never typed into, so its first `working` report is its first turn for Amendment C of ADR-0147, and
+  it closes the run's startup window as an entered first prompt does.
+- **Hold.** A wake declined, unanswered or with no connection to send it on holds the run for the repeat time, so a host that never
+  acknowledges is not asked once a minute; an accepted one ends the hold, and the `mesh-host-unreached` doctor line, at once.
+- **Budget.** The hourly standby budget (ADR-0167) counts a wake that reached the host whether it took it or not; one that found no
+  connection costs nothing.

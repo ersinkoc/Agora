@@ -631,6 +631,9 @@ pub struct TerminalHandle {
     /// ADR-0190: the host protocol version this process was started to speak, when it was started in host mode (decided at the launch,
     /// never worked out again from a cache that may have changed since).
     host_protocol: Option<u32>,
+    /// ADR-0190 decision 3 (slice 4): this process was taken up from the holder after a node restart, so how it was started (host mode
+    /// or not) is not known here.
+    taken_up: bool,
     /// Commands installed on this process through the native Claude hooks, if selected.
     native_session_hooks: Option<Box<NativeSessionHooks>>,
     /// t-5867: where this terminal is listed for its input and size ([`Self::list_in`]); taken out of the list first when dropped.
@@ -1020,6 +1023,7 @@ impl TerminalHandle {
             line: Arc::default(),
             report_token: None,
             host_protocol: None,
+            taken_up: false,
             native_session_hooks: None,
             listed: None,
         })
@@ -1064,6 +1068,19 @@ impl TerminalHandle {
     pub(crate) fn with_host_protocol(mut self, protocol: Option<u32>) -> Self {
         self.host_protocol = protocol;
         self
+    }
+
+    /// ADR-0190 decision 3 (slice 4): marks this process as taken up from the holder after a node restart ([`Self::taken_up`]).
+    #[must_use]
+    pub(crate) fn into_taken_up(mut self) -> Self {
+        self.taken_up = true;
+        self
+    }
+
+    /// ADR-0190 decision 3 (slice 4): this process was taken up from the holder after a node restart: whether it was started in host
+    /// mode is not known (its [`Self::host_protocol`] is `None` either way). A process this node launched, restarts included, is not.
+    pub fn taken_up(&self) -> bool {
+        self.taken_up
     }
 
     /// ADR-0190: the host protocol version this process speaks, as its launch here decided; `None` for a process started as the screen
@@ -2305,6 +2322,7 @@ mod tests {
             line: Arc::default(),
             report_token: None,
             host_protocol: None,
+            taken_up: false,
             native_session_hooks: None,
             listed: None,
         };
@@ -2351,6 +2369,7 @@ mod tests {
             line: Arc::default(),
             report_token: None,
             host_protocol: None,
+            taken_up: false,
             native_session_hooks: None,
             listed: None,
         };

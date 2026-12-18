@@ -951,7 +951,7 @@ pub(super) fn look_for_notices(
                 crate::mesh_standby::Live {
                     run: v.run_id?,
                     structured: matches!(route, Some((crate::mesh_notice::Route::Structured, _))),
-                    terminal: matches!(route, Some((crate::mesh_notice::Route::Terminal, _))),
+                    terminal: matches!(route, Some((route, _)) if route.is_terminal()),
                 },
             ))
         })
@@ -974,7 +974,7 @@ pub(super) fn look_for_notices(
                 .iter()
                 .zip(&routes)
                 .filter(|(v, (route, _, _))| {
-                    matches!(route, Some((crate::mesh_notice::Route::Terminal, _)))
+                    matches!(route, Some((route, _)) if route.is_terminal())
                         && !notices.standby_declined(&v.id, v.run_id)
                 })
                 .map(|(v, _)| v.id.clone())

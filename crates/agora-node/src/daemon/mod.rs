@@ -864,6 +864,18 @@ impl HookReports {
         peer: Option<u32>,
         event: Option<&str>,
     ) -> Result<Option<Option<crate::host_events::HostEvent>>, &'static str> {
+        self.check_reporter_as(agent, peer, event, false)
+    }
+
+    /// [`Self::check_reporter`]; with `own_only`, any line (a host's acknowledgement, ADR-0190 decision 6) is taken only from the process
+    /// the node started.
+    fn check_reporter_as(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        event: Option<&str>,
+        own_only: bool,
+    ) -> Result<Option<Option<crate::host_events::HostEvent>>, &'static str> {
         let until = Instant::now() + STARTING_REPORT_WAIT;
         let (root, host) = loop {
             let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
@@ -876,7 +888,8 @@ impl HookReports {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let own_only = host.is_some_and(|meaning| meaning.is_some_and(|m| m.mail.is_some()));
+        let own_only =
+            own_only || host.is_some_and(|meaning| meaning.is_some_and(|m| m.mail.is_some()));
         let admitted = if own_only {
             root.is_some() && peer == root
         } else {
@@ -898,6 +911,42 @@ fn inside(root: Option<u32>, peer: Option<u32>) -> bool {
 }
 
 impl crate::mesh_server::StateReports for HookReports {
+    /// ADR-0190 decisions 3 and 6 (slice 4): a host's acknowledgement of a wake, taken only from the process the node started (checked
+    /// before the token, as a report's process is), with the run's token, at most [`crate::host_notice::ACKS_PER_SECOND`] a second
+    /// (counted after those checks), for the wake waiting now (another run's, an old one, or one already answered is `stale`).
+    fn notify_ack(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        ack: &crate::mesh_server::NotifyAck<'_>,
+    ) -> Result<(), &'static str> {
+        let mesh = self.mesh.upgrade().ok_or("disabled")?;
+        self.check_reporter_as(agent, peer, None, true)?;
+        let run = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .host_ack_check(agent, ack.token)?;
+        // Counted only once the line came from the run's own process with its token (agent-249's read): a foreign process that can
+        // reach the socket never spends the host's own budget, as a state report's rate is counted after its token.
+        if !mesh.host_notices().admit_ack(agent, Instant::now()) {
+            return Err("rate");
+        }
+        let reason = crate::host_notice::Reason::parse(ack.reason).ok_or("ack")?;
+        mesh.host_notices()
+            .ack(
+                agent,
+                run,
+                ack.notice_id,
+                crate::host_notice::Ack {
+                    accepted: ack.accepted,
+                    turn_started: ack.turn_started,
+                    reason,
+                },
+            )
+            .map_err(|_| "stale")
+    }
+
     /// ADR-0158: the rule of the reports, asked without waiting on the supervisor (a launch holds it while the agent's bridge
     /// connects): busy, `None`, and the connection asks again.
     fn admits(&self, agent: &AgentId, peer: Option<u32>) -> Option<bool> {

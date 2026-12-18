@@ -598,6 +598,9 @@ pub struct Unread {
     pub direct: usize,
     pub direct_newest: u64,
     pub direct_oldest_at_ms: u64,
+    /// ADR-0190 decision 3: the kinds of the unread items (`message`, `ask`, `reply`, `handoff`, `task_accepted`), each once, for a
+    /// host's wake (words only, never text).
+    pub kinds: Vec<&'static str>,
 }
 
 /// ADR-0147 Amendment B: what an unread item's key is made from: its inbox number, and the hub's post id when it is a copy of a
@@ -3028,7 +3031,13 @@ impl Mesh {
         }
         items.sort_unstable_by_key(|(n, _)| *n);
         let direct: Vec<&(u64, &Message)> = items.iter().filter(|(_, m)| wakes(m)).collect();
+        let kinds = UNREAD_KINDS
+            .iter()
+            .copied()
+            .filter(|kind| items.iter().any(|(_, m)| m.kind == *kind))
+            .collect();
         Some(Unread {
+            kinds,
             direct: direct.len(),
             direct_newest: direct.last().map_or(0, |(n, _)| *n),
             direct_oldest_at_ms: direct.first().map_or(0, |(_, m)| m.at_ms),

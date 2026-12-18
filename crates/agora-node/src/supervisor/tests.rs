@@ -4551,6 +4551,35 @@ mod host_launch_tests {
         Supervisor,
         std::path::PathBuf,
     ) {
+        rig_with(name, probe_json, "")
+    }
+
+    /// [`rig`] with `extra` added to the kind's manifest (another section).
+    fn rig_with(
+        name: &str,
+        probe_json: &str,
+        extra: &str,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        Supervisor,
+        std::path::PathBuf,
+    ) {
+        rig_full(name, probe_json, "", extra)
+    }
+
+    /// [`rig_with`], with `top` (keys of the manifest's top level) before its tables.
+    fn rig_full(
+        name: &str,
+        probe_json: &str,
+        top: &str,
+        extra: &str,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        Supervisor,
+        std::path::PathBuf,
+    ) {
         let root =
             std::env::temp_dir().join(format!("agora-host-launch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -4590,7 +4619,7 @@ mod host_launch_tests {
             })
         }));
         let kind = Manifest::parse(&format!(
-            "kind = \"hosty\"\ndisplay_name = \"Hosty\"\nversion = \"1\"\nmin_engine = {}\n[process]\nlaunch = [\"{}\"]\n[host]\nargs = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\nversion_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n",
+            "kind = \"hosty\"\ndisplay_name = \"Hosty\"\nversion = \"1\"\nmin_engine = {}\n{top}[process]\nlaunch = [\"{}\"]\n[host]\nargs = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\nversion_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n{extra}",
             agora_adapters::manifest::ENGINE_VERSION,
             program.display()
         ))
@@ -4674,6 +4703,105 @@ mod host_launch_tests {
             sup.report_token(&a)
         );
         assert_eq!(sup.host_protocol(&a), Some(1));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-0190 decision 3 (slice 4): a run started in host mode is told through its host; the same kind's run that is not in host mode
+    /// while its program is a host (one taken up from the holder after a node restart) is not told at all: never typed into.
+    #[test]
+    fn a_host_run_is_told_through_its_host_and_a_taken_up_one_not_at_all() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let mcp = "[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nformat = \"json\"\n";
+        let (root, repo, mut sup, program) = rig_with("route", HOST, mcp);
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        assert!(matches!(
+            sup.host_probes.choice(&program, &spec),
+            crate::host_probe::Choice::Host { .. }
+        ));
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        wrote(&root);
+        assert_eq!(
+            sup.notice_route(&a).map(|(route, _)| route),
+            Some(crate::mesh_notice::Route::Host)
+        );
+        // As a node restart leaves a run it takes up from the holder (`adopt_held`): the mode is not known any more.
+        let entry = sup.agents.get_mut(&a).unwrap();
+        let terminal = entry.terminal.take().unwrap();
+        entry.terminal = Some(terminal.with_host_protocol(None).into_taken_up());
+        assert_eq!(sup.host_protocol(&a), None);
+        assert_eq!(sup.notice_route(&a), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The screen rules a kind needs for the typed wake, and its `[mcp]` (for [`rig_full`]).
+    const TYPED_TOP: &str = "input_box = '^>[^\\S\\n]*((?s:.*))$'\n";
+    const TYPED_TABLES: &str = "[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nformat = \"json\"\n\
+        [[rules]]\nid = \"idle\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^>'\n\
+        [[ready]]\nid = \"empty\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^>[^\\S\\n]*$'\n\
+        [[typed]]\nid = \"typed\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^> \\S'\n";
+
+    /// agent-249's S4 read, must-fix 1: the route follows how the run was started, never the probe's answer now. A run started as the
+    /// screen kinds are (an older program, or before the probe answered) stays typed into when the program later answers as a host;
+    /// a taken-up run of a `[host]` kind is never typed into, even with no answer kept at all (after a node restart).
+    #[test]
+    fn a_runs_route_follows_its_launch_not_the_probes_answer_now() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, program) = rig_full(
+            "launchmode",
+            r#"{"version":"1.0"}"#,
+            TYPED_TOP,
+            TYPED_TABLES,
+        );
+        let spec = sup
+            .kinds
+            .get("hosty")
+            .unwrap()
+            .manifest
+            .host
+            .clone()
+            .unwrap();
+        assert!(matches!(
+            sup.host_probes.choice(&program, &spec),
+            crate::host_probe::Choice::Screen { .. }
+        ));
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        wrote(&root);
+        assert_eq!(sup.host_protocol(&a), None);
+        let typed = Some(crate::mesh_notice::Route::Terminal);
+        assert_eq!(sup.notice_route(&a).map(|(route, _)| route), typed);
+        // The program is upgraded to a host version while the run goes on: the probe says so now.
+        let _ = std::fs::remove_file(&program);
+        tool(&root, HOST);
+        assert!(matches!(
+            sup.host_probes.choice(&program, &spec),
+            crate::host_probe::Choice::Host { .. }
+        ));
+        assert_eq!(
+            sup.notice_route(&a).map(|(route, _)| route),
+            typed,
+            "a run keeps the mode it was launched in"
+        );
+        // Taken up from the holder after a node restart, with no probe answer kept: never typed into.
+        let entry = sup.agents.get_mut(&a).unwrap();
+        let terminal = entry.terminal.take().unwrap();
+        entry.terminal = Some(terminal.into_taken_up());
+        sup.host_probes = std::sync::Arc::default();
+        assert_eq!(sup.notice_route(&a), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
