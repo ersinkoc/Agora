@@ -355,6 +355,58 @@ in Windows CI or a disposable virtual machine (never a person's live registry) s
 4. the run cannot read a key below them, and another confined run cannot read them at all.
 If (1) fails, neither option is built and a confined Windows agent's hooks stay on the screen: a limit, documented as one.
 
+## Amendment F (Proposed, 2026-12-19, t-10840) — One lasting SID that reads the agents' programs
+
+Status: Proposed. Not built; nothing below changes the token until the maintainer decides.
+
+**Why.** A confined agent named by a bare name reads its program's folder, and an npm shim's one package as a tree (agent-113's option
+A, 1852b787d). The tree is granted to the run's own SID: Windows writes an inherited entry on every file at the start and takes it
+away at the end. Measured on WHITE (t-10840, release build, a confined `cmd /c exit` with one synthetic package in its read list):
+
+| Files in the package | Start | End |
+| --- | --- | --- |
+| 2,000 | 0.2–0.3 s | 0.3 s |
+| 20,000 | 2.1–2.8 s | 2.1–2.3 s |
+| 150,000 | 21 s | 21–30 s |
+
+About 0.14 ms per file each way. WHITE's global npm packages hold 2,000–20,000 files each, and one holds 152,000. A new SID per start
+means the walk cannot be skipped: every start writes entries for a SID no file names yet, and every end removes them.
+
+**Proposed: a program readers SID.**
+1. **One SID per machine.** The node makes a random SID of the agents' form once, keeps it in an owner-only file in its home, and adds it
+   to every confined token's restricting list beside the agent's SID, `Everyone` and `Users` (decision 1, Amendment C). Nothing
+   else in Windows grants it anything.
+2. **Granted once, kept.** When a confined start needs a program folder or npm package as a tree, the node grants that SID read (an
+   inherited entry, as today) unless the folder already carries it, records the folder in an owner-only list, and does not take it
+   back at the end. The first start pays the walk; later starts pay nothing. Files an update adds inherit the entry from the folder.
+   Files that need writing or listing stay as today. The per-run entries and labels for the worktree, the temp folder and the ancestor
+   traverse entries do not change.
+3. **What it grants.** Every confined agent may read every folder on the list, not only its own tool's: one agent can read another
+   kind's installed program. These are installed programs, not data: a program folder the node refuses today (a root, the home or a
+   folder above it, its secret folders, the node's own paths; `program_folder_opened`) is refused for this grant too. A tool that keeps
+   a secret in its install folder would expose it to every confined agent; the doctor names each folder on the list, so the owner
+   can see what is open.
+4. **How it is taken back.** `agora confinement forget-programs` removes the entry from every listed folder (by handle, the folder
+   checked to be the one recorded, as Amendment D's recovery does) and empties the list. Uninstalling the node runs it. A folder that
+   is gone is dropped from the list. Changing the SID (a new machine identity) takes every grant back first.
+5. **The refusal before start** (Amendment B, 4) is unchanged: it never applies to read grants.
+
+**Risk.** The new SID is one more restricting SID in every token. An object that grants it something grants that to every confined
+agent, which is the point for program folders and must never happen elsewhere: only the node writes entries for it, only for folders it
+resolved as a kind's program, and only read. A process of the user that is not confined can already read all of these folders.
+
+**Size.** The token gains a SID (`winconfine::restricted_token`); the grant path gains a kept kind of entry beside the per-run ones (a
+list file, the check that a folder already carries it, the `forget-programs` command, a doctor line); tests on WHITE for the first and a
+later start, an update adding files, forget, and another agent's read. About the size of Amendment D's platform step.
+
+**Alternatives.** Keep option A as is and say the cost (a big npm tool starts confined in seconds). Install tools where `Users` may read
+(a machine-wide npm prefix): the user's choice, no grant at all; the doctor could suggest it. Grant per kind instead of per machine (one
+SID per kind): narrower, but a kind's SID must reach every start of that kind, which needs the same kept list per kind.
+
+**Recommendation: build it before Windows confinement is on by default, not now.** While confinement stays off in every build, no
+person pays the walk; when it is turned on, a confined npm tool must not take seconds to start. Until then the measurement stands in the
+follow-up.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision
