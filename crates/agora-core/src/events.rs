@@ -297,4 +297,77 @@ mod tests {
         assert!(applied.is_empty());
         assert_eq!(c.acked(&p("n")), 0);
     }
+
+    #[test]
+    fn a_future_ack_discards_only_events_already_produced() {
+        let mut log = EventLog::new();
+        for event in ["a", "b", "c"] {
+            log.append(event);
+        }
+        log.ack(2);
+        log.ack(u64::MAX);
+        assert_eq!(
+            (log.acked(), log.oldest_retained(), log.next_seq()),
+            (3, 4, 4)
+        );
+        assert_eq!(log.replay_from(3), None);
+        assert_eq!(log.replay_from(4), Some(vec![]));
+        assert_eq!(log.append("d"), 4);
+        assert_eq!(log.replay_from(4), Some(vec![(4, "d")]));
+    }
+
+    #[test]
+    fn a_delayed_ack_preserves_the_tail_and_replay_can_start_inside_it() {
+        let mut log = EventLog::new();
+        for event in ["a", "b", "c", "d"] {
+            log.append(event);
+        }
+        log.ack(2);
+        assert_eq!(log.append("e"), 5);
+        log.ack(1);
+        assert_eq!(log.acked(), 2);
+        assert_eq!(log.replay_from(4), Some(vec![(4, "d"), (5, "e")]));
+        assert_eq!(log.replay_from(5), Some(vec![(5, "e")]));
+        // A replay does not consume any part of the unacknowledged tail.
+        assert_eq!(log.replay_from(3), Some(vec![(3, "c"), (4, "d"), (5, "e")]));
+    }
+
+    #[test]
+    fn an_old_duplicate_keeps_the_highest_ack_across_interleaved_producers() {
+        let (mut c, mut applied) = (Consumer::new(), Vec::new());
+        let (a, b) = (p("a"), p("b"));
+        deliver(&mut c, &a, 1, &mut applied);
+        deliver(&mut c, &a, 2, &mut applied);
+        deliver(&mut c, &b, 1, &mut applied);
+        assert_eq!(
+            deliver(&mut c, &a, 1, &mut applied),
+            Receive::Duplicate { acked: 2 }
+        );
+        assert_eq!((c.acked(&a), c.acked(&b)), (2, 1));
+        assert_eq!(
+            deliver(&mut c, &a, 3, &mut applied),
+            Receive::Applied { acked: 3 }
+        );
+        assert_eq!(c.acked(&b), 1);
+        assert_eq!(applied, [1, 2, 1, 3]);
+    }
+
+    #[test]
+    fn a_long_gap_requests_the_first_missing_event_without_losing_progress() {
+        let (mut c, who, mut applied) = (Consumer::new(), p("n"), Vec::new());
+        deliver(&mut c, &who, 1, &mut applied);
+        assert_eq!(
+            deliver(&mut c, &who, 4, &mut applied),
+            Receive::Gap { expected: 2 }
+        );
+        assert_eq!(c.acked(&who), 1);
+        assert_eq!(applied, [1]);
+        for seq in 2..=4 {
+            assert_eq!(
+                deliver(&mut c, &who, seq, &mut applied),
+                Receive::Applied { acked: seq }
+            );
+        }
+        assert_eq!(applied, [1, 2, 3, 4]);
+    }
 }
