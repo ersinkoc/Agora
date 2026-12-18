@@ -1,0 +1,1 @@
+- A tab in a narrow pane no longer cuts its agent's name while it still shows the agent's number: the number now really gives way first.
