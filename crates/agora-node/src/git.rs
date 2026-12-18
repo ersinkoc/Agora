@@ -5042,7 +5042,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 _ => {
                     init_lib();
                     let main = lib.join(".git/refs/heads/main");
-                    if agora_platform::symlink(&token, &main).is_err() {
+                    if agora_platform::symlink_file(&token, &main).is_err() {
                         // Windows without the right to make links: nothing to show.
                         continue;
                     }
@@ -5169,7 +5169,8 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         // As long as this repository's object names: git reads a ref of another length as broken.
         let secret = "7052e07874482a68812d7f492afa9386ae988e6e";
         fs::write(&token, format!("{secret}\n")).expect("token");
-        let linked = agora_platform::symlink(&token, &r.dir.join(".git/refs/heads/leak")).is_ok();
+        let linked =
+            agora_platform::symlink_file(&token, &r.dir.join(".git/refs/heads/leak")).is_ok();
         if linked {
             let plain = raw_git()
                 .arg("-C")
