@@ -1,4 +1,5 @@
 import { agora } from '../gen/agora.js';
+import { sameProject } from '../terminal/typingGrant';
 
 export type RepositoryResult = agora.v1.ProjectGitHubResult.$Properties;
 type Item = agora.v1.GitHubItem.$Properties;
@@ -11,7 +12,10 @@ export function repositoryDeliveries(previous: RepositoryResult | undefined, cur
   const repository = after.repositoryId?.toString();
   const priorTime = Number(before.checkedAtMs?.toString());
   const newTime = Number(after.checkedAtMs?.toString());
-  if (!repository || repository === '0' || before.repositoryId?.toString() !== repository || before.projectId !== after.projectId ||
+  const sameProj = before.projectId && after.projectId
+    ? sameProject(before.projectId, after.projectId)
+    : before.projectId === after.projectId;
+  if (!repository || repository === '0' || before.repositoryId?.toString() !== repository || !sameProj ||
     after.state !== agora.v1.GitHubPollState.GIT_HUB_POLL_STATE_CURRENT || !(priorTime > 0) || !(newTime > priorTime)) return [];
 
   function diff(kind: RepositoryDelivery['kind'], old: Item[], next: Item[], previousPartial: boolean) {

@@ -87,4 +87,25 @@ describe('campus overview', () => {
       { from: 'North', to: 'South', count: 1 },
     ]);
   });
+
+  it('campusProjects folds projectId across boards and building floors (F517043)', () => {
+    const foldedBoards = [{
+      projectId: 'github.com/acme/repo#main',
+      project: 'Repo',
+      tasks: [],
+    }] as unknown as BoardModel[];
+    const foldedBuildings = [{
+      id: 'm1',
+      name: 'm1',
+      floors: [
+        { projectId: 'github.com/Acme/Repo.git#main', name: 'Repo', rooms: [] },
+        { projectId: 'github.com/other/repo#main', name: 'Other', rooms: [] },
+      ],
+    }] as unknown as typeof buildings;
+
+    expect(campusProjects(foldedBuildings, foldedBoards).map((p) => [p.id, p.board, p.buildings.length])).toEqual([
+      ['github.com/other/repo#main', false, 1],
+      ['github.com/acme/repo#main', true, 1],
+    ]);
+  });
 });

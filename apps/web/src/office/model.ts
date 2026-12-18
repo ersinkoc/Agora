@@ -1,4 +1,5 @@
 import { machineKey, type AgentTileModel, type UiState } from '../model';
+import { foldProjectId } from '../terminal/typingGrant';
 import { taskSignals } from '../net/fleetMap';
 import { clipText } from './changes';
 import { activityText } from '../net/activityText';
@@ -55,15 +56,18 @@ function indexAgents(buildings: readonly OfficeBuilding[], onlyOnline: boolean) 
   for (const building of buildings) {
     if (onlyOnline && !building.online) continue;
     for (const floor of building.floors) {
+      const projectKey = floor.projectId ? foldProjectId(floor.projectId) : undefined;
       for (const agent of floor.agents) {
-        agents.set(agent.id, { agent, machine: building.id, project: floor.projectId });
-        const key = JSON.stringify([floor.projectId, agent.id.split('/').at(-1)]);
+        agents.set(agent.id, { agent, machine: building.id, project: projectKey });
+        const key = JSON.stringify([projectKey, agent.id.split('/').at(-1)]);
         local.set(key, local.has(key) ? undefined : agent.id);
       }
     }
   }
-  const inProject = (project: string, id: string) =>
-    agents.get(id)?.project === project ? id : local.get(JSON.stringify([project, id]));
+  const inProject = (project: string, id: string) => {
+    const projectKey = foldProjectId(project);
+    return agents.get(id)?.project === projectKey ? id : local.get(JSON.stringify([projectKey, id]));
+  };
   return { agents, inProject };
 }
 
@@ -92,12 +96,13 @@ export function officePlan(
     return floor;
   };
 
+  const projectFloorId = (projectId: string) => `project:${foldProjectId(projectId)}`;
   for (const agent of fleet) {
     if (agent.closed) continue;
     const enrolledId = agent.machineId ?? agent.workspaceRef?.node;
     const building = enrolledId ? byId.get(enrolledId) : byId.get(agent.id.split('/')[0] ?? '') ?? byLabel.get(machineKey(agent));
     if (!building) continue;
-    const id = agent.projectId ? `project:${agent.projectId}` : `workspace:${agent.workspace}`;
+    const id = agent.projectId ? projectFloorId(agent.projectId) : `workspace:${agent.workspace}`;
     const board = agent.projectId ? boardFor(agent.projectId, building.id) : undefined;
     addFloor(building, id, agent.project || board?.project || agent.workspace, agent.projectId).agents.push({
       id: agent.id, name: agent.name, kind: agent.kind, terminal: agent.terminal, parentId: agent.parentId,
@@ -106,17 +111,17 @@ export function officePlan(
   }
   for (const location of locations) {
     const building = byId.get(location.node);
-    if (building) addFloor(building, `project:${location.projectId}`, location.name, location.projectId);
+    if (building) addFloor(building, projectFloorId(location.projectId), location.name, location.projectId);
   }
   for (const board of boards) {
     if (board.writer) {
       const building = byId.get(board.writer.id);
-      if (building) addFloor(building, `project:${board.projectId}`, board.project, board.projectId);
+      if (building) addFloor(building, projectFloorId(board.projectId), board.project, board.projectId);
       continue;
     }
     for (const folder of board.folders) {
       const building = byId.get(folder.nodeId);
-      if (building) addFloor(building, `project:${board.projectId}`, board.project, board.projectId);
+      if (building) addFloor(building, projectFloorId(board.projectId), board.project, board.projectId);
     }
   }
   for (const building of buildings) {
@@ -278,9 +283,10 @@ export function buildingProjects(building: OfficeBuilding): BuildingProject[] {
   const byId = new Map<string, BuildingProject>();
   for (const floor of building.floors) {
     if (!floor.projectId) continue;
-    const project = byId.get(floor.projectId) ?? { id: floor.projectId, name: floor.name, agents: 0 };
+    const key = foldProjectId(floor.projectId);
+    const project = byId.get(key) ?? { id: floor.projectId, name: floor.name, agents: 0 };
     project.agents += floor.agents.length;
-    byId.set(floor.projectId, project);
+    byId.set(key, project);
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }

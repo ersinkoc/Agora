@@ -35,4 +35,40 @@ describe('GitHub deliveries in the Office', () => {
     expect(repositoryDeliveries(previous, { ...next({ issues }), nodeId: 'studio' })).toEqual([]);
     expect(repositoryDeliveries(previous, { ...next({ issues }), online: false })).toEqual([]);
   });
+
+  it('delivers diffs when previous and current projectId differ only by folded remote case', () => {
+    const prev: RepositoryResult = {
+      nodeId: 'n1',
+      online: true,
+      conflictingBindings: false,
+      summary: {
+        projectId: 'github.com/Acme/Repo#root',
+        repositoryId: 14,
+        checkedAtMs: 100,
+        state: State.GIT_HUB_POLL_STATE_CURRENT,
+        issues: [],
+      },
+    };
+    const curr: RepositoryResult = {
+      nodeId: 'n1',
+      online: true,
+      conflictingBindings: false,
+      summary: {
+        projectId: 'github.com/acme/repo#root',
+        repositoryId: 14,
+        checkedAtMs: 200,
+        state: State.GIT_HUB_POLL_STATE_CURRENT,
+        issues: [{ number: 7, title: 'Fix' }],
+      },
+    };
+    expect(repositoryDeliveries(prev, curr)).toEqual([
+      { kind: 'issue', number: 7, title: 'Fix', updated: false },
+    ]);
+    expect(
+      repositoryDeliveries(prev, {
+        ...curr,
+        summary: { ...curr.summary, projectId: 'github.com/acme/other#root' },
+      }),
+    ).toEqual([]);
+  });
 });

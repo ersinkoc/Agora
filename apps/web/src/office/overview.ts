@@ -1,17 +1,19 @@
 import type { BoardModel, MessageModel } from '../net/view';
+import { foldProjectId } from '../terminal/typingGrant';
 import { agentDoing, officeMessageKey, onBreak, stalled, type OfficeActivity, type OfficeBuilding, type OfficeSelection } from './model';
 
 export function campusProjects(buildings: readonly OfficeBuilding[], boards: readonly BoardModel[]) {
-  const projects = new Map(boards.map((board) => [board.projectId, {
+  const projects = new Map(boards.map((board) => [foldProjectId(board.projectId), {
     id: board.projectId, name: board.project, board: true, buildings: [] as OfficeBuilding[],
   }]));
   for (const building of buildings) {
     for (const floor of building.floors) {
       if (!floor.projectId) continue;
-      let project = projects.get(floor.projectId);
+      const key = foldProjectId(floor.projectId);
+      let project = projects.get(key);
       if (!project) {
         project = { id: floor.projectId, name: floor.name, board: false, buildings: [] };
-        projects.set(floor.projectId, project);
+        projects.set(key, project);
       }
       project.buildings.push({ ...building, floors: [floor] });
     }
@@ -85,10 +87,11 @@ export function campusOverview(
   for (const building of buildings) {
     for (const floor of building.floors) {
       if (!floor.projectId) continue;
-      const list = floorsByProject.get(floor.projectId) ?? [];
+      const key = foldProjectId(floor.projectId);
+      const list = floorsByProject.get(key) ?? [];
       list.push({ machine: building.id, machineName: building.name, floor: floor.id, floorName: floor.name,
         agents: floor.agents.length, online: building.online });
-      floorsByProject.set(floor.projectId, list);
+      floorsByProject.set(key, list);
     }
   }
   for (const list of floorsByProject.values()) list.sort((a, b) => a.machineName.localeCompare(b.machineName) || a.floorName.localeCompare(b.floorName));
@@ -97,15 +100,16 @@ export function campusOverview(
   const tasks = { open: 0, claimed: 0, review: 0 };
   const byProject = new Map<string, { id: string; name: string; count: number; review: number; floors: ProjectFloor[] }>();
   for (const board of boards) {
-    const row = byProject.get(board.projectId) ?? { id: board.projectId, name: board.project, count: 0, review: 0,
-      floors: floorsByProject.get(board.projectId) ?? [] };
+    const key = foldProjectId(board.projectId);
+    const row = byProject.get(key) ?? { id: board.projectId, name: board.project, count: 0, review: 0,
+      floors: floorsByProject.get(key) ?? [] };
     for (const task of board.tasks) {
       if (task.status === 'done') continue;
       tasks[task.status]++;
       row.count++;
       if (task.status === 'review') row.review++;
     }
-    if (row.count) byProject.set(row.id, row);
+    if (row.count) byProject.set(key, row);
   }
   const work = [...byProject.values()].sort((a, b) => b.review - a.review || b.count - a.count || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 

@@ -12,6 +12,7 @@ import { Mark, StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import type { UiState } from '../model';
@@ -33,7 +34,7 @@ import { CampusOverview } from './CampusOverview';
 import { RepositoryOffice } from './RepositoryOffice';
 import type { RepositoryDelivery } from './repository';
 import { campusOverview, campusProjects } from './overview';
-import { useProjectList } from '../net/projectList';
+import { isProjectRemoved, useProjectList } from '../net/projectList';
 import { boardCounts, boardWords } from './boardTag';
 import { buildingUnread, officeUnread } from './unread';
 import type { RecallCue } from './recall';
@@ -145,17 +146,17 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const agents = useMemo(() => new Map(places.flatMap((place) => place.location.agent ? [[place.location.agent, place] as const] : [])), [places]);
   const routes = useMemo(() => new Map(activity.filter((item) => item.kind !== 'task').map((item) => [item.key, item])), [activity]);
   const projectList = useProjectList();
-  const visibleBoards = useMemo(() => boards.filter((b) => !projectList.get(b.projectId)?.removed), [boards, projectList]);
+  const visibleBoards = useMemo(() => boards.filter((b) => !isProjectRemoved(projectList, b.projectId)), [boards, projectList]);
   const allCampusProjects = useMemo(() => campusProjects(buildings, boards), [buildings, boards]);
-  const projects = useMemo(() => allCampusProjects.filter((p) => !projectList.get(p.id)?.removed), [allCampusProjects, projectList]);
-  const removedProjects = useMemo(() => allCampusProjects.filter((p) => projectList.get(p.id)?.removed), [allCampusProjects, projectList]);
+  const projects = useMemo(() => allCampusProjects.filter((p) => !isProjectRemoved(projectList, p.id)), [allCampusProjects, projectList]);
+  const removedProjects = useMemo(() => allCampusProjects.filter((p) => isProjectRemoved(projectList, p.id)), [allCampusProjects, projectList]);
   const [pane, setPane] = useState<'campus' | 'places' | 'traffic' | 'github'>('campus');
   const [projectId, setProjectId] = useState('');
   const [repository, setRepository] = useState<{ projectId: string; node?: string }>();
   const [investigation, setInvestigation] = useState<{ projectId: string; point: string; machine: string }>();
   const project = projects.find((entry) => entry.id === projectId);
   const overview = useMemo(() => campusOverview(project?.buildings ?? buildings,
-    project ? visibleBoards.filter((board) => board.projectId === project.id) : visibleBoards, messages, routes),
+    project ? visibleBoards.filter((board) => sameProject(board.projectId, project.id)) : visibleBoards, messages, routes),
     [project, buildings, visibleBoards, messages, routes]);
   const [routeKey, setRouteKey] = useState<string>();
   const [openedBoard, setOpenedBoard] = useState<{ id: string; trigger: HTMLElement }>();
@@ -246,8 +247,8 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const route = routeKey ? routes.get(routeKey) : undefined;
   const scopedCampus = (pane === 'campus' || pane === 'github') && !!project && !route;
   const sceneBuildings = scopedCampus ? project.buildings : buildings;
-  const repositoryBoard = pane === 'github' ? boards.find((entry) => !entry.writer && entry.projectId === project?.id) : undefined;
-  const investigationTarget = pane === 'github' && investigation?.projectId === project?.id ? investigation : undefined;
+  const repositoryBoard = pane === 'github' && project ? boards.find((entry) => !entry.writer && sameProject(entry.projectId, project.id)) : undefined;
+  const investigationTarget = pane === 'github' && project && investigation && sameProject(investigation.projectId, project.id) ? investigation : undefined;
   const investigationPoint = investigationTarget?.point;
   const investigationMachine = sceneBuildings.find(({ id }) => id === investigationTarget?.machine);
   const board = boards.find((entry) => projectBoardKey(entry) === openedBoard?.id);
@@ -430,12 +431,12 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     setOpenedBoard({ id, trigger });
   }, []);
   const openProjectBoard = (id: string, trigger: HTMLElement) => {
-    const board = boards.find((entry) => !entry.writer && entry.projectId === id)
-      ?? boards.find((entry) => entry.projectId === id);
+    const board = boards.find((entry) => !entry.writer && sameProject(entry.projectId, id))
+      ?? boards.find((entry) => sameProject(entry.projectId, id));
     if (board) void openBoard(projectBoardKey(board), trigger);
   };
   const followInvestigation = (id: string, node?: string) => {
-    if (!project || project.id !== id) return;
+    if (!project || !sameProject(project.id, id)) return;
     const destinations = shownBuildings(project.buildings).filter((entry) => entry.floors[0]?.hasBoard);
     const destination = destinations.find((entry) => entry.id === node && entry.online)
       ?? destinations.find((entry) => entry.online) ?? destinations[0];
@@ -573,7 +574,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     scene.setPlan(plan);
     scene.setPaused(paused || link !== 'live');
     scene.update(sceneBuildings, sceneSelection, route);
-    scene.setRepositoryNode(pane === 'github' && repository?.projectId === project?.id ? repository?.node : undefined, investigationPoint);
+    scene.setRepositoryNode(activeRepositoryNode(pane, repository, project?.id), investigationPoint);
     scene.setWalk(walking);
     const keys = new Set(activity.map((event) => event.key));
     if (booted.current && !paused && link === 'live') {
@@ -1038,4 +1039,12 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
       </div>
     </div>
   );
+}
+
+export function activeRepositoryNode(
+  pane: string,
+  repository: { projectId: string; node?: string } | undefined,
+  projectId: string | undefined,
+): string | undefined {
+  return pane === 'github' && repository && projectId && sameProject(repository.projectId, projectId) ? repository.node : undefined;
 }

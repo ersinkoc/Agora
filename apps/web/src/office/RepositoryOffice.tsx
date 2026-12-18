@@ -6,6 +6,7 @@ import { agora } from '../gen/agora.js';
 import type { PanelSources } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import type { CommitItem } from '../net/history';
 import type { BoardModel } from '../net/view';
 import type { campusProjects } from './overview';
@@ -67,7 +68,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
     if (!sameRepository) setUpdates([]);
     prior.current = result;
     if (next.length) setUpdates((old) => [...next, ...old].slice(0, 5));
-    const node = result?.online && scope?.projectId === project.id ? result.nodeId ?? undefined : undefined;
+    const node = result?.online && scope?.projectId && sameProject(scope.projectId, project.id) ? result.nodeId ?? undefined : undefined;
     onReport(project.id, node, next);
   }, [onReport, project.id]);
 
@@ -86,7 +87,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
     device,
     command: async (node, body) => {
       const current = generation.current;
-      const reading = body.projectGithubGet?.projectId === project.id && !body.projectGithubGet.refresh;
+      const reading = !!body.projectGithubGet?.projectId && sameProject(body.projectGithubGet.projectId, project.id) && !body.projectGithubGet.refresh;
       const request = body.projectGithubInvestigate;
       if (request) confirmed.current = undefined;
       try {
@@ -94,7 +95,7 @@ function RepositoryProject({ project, fleet, live, loadHistory, board, onReport,
         if (connected && current === generation.current) {
           if (reading) report(response.projectGithub ?? undefined);
           const task = response.projectGithubInvestigation?.taskId;
-          if (request?.projectId === project.id && task && request.number) {
+          if (request?.projectId && sameProject(request.projectId, project.id) && task && request.number) {
             confirmed.current = { task, number: request.number, pull: request.kind === agora.v1.GitHubItemKind.GIT_HUB_ITEM_KIND_PULL_REQUEST };
           }
         }
@@ -159,7 +160,7 @@ function LocalHistory({ project, fleet, live, loadHistory }: {
   const workspaces = new Map<string, { agent: AgentTileModel; name: string }>();
   for (const agent of fleet) {
     const reference = agent.workspaceRef;
-    if (agent.projectId !== project.id || agent.git === false || !reference || agent.closed) continue;
+    if (!agent.projectId || !sameProject(agent.projectId, project.id) || agent.git === false || !reference || agent.closed) continue;
     const building = project.buildings.find(({ id }) => reference.node === id);
     if (!building?.online) continue;
     const key = JSON.stringify([reference.node, reference.id]);
