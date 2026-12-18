@@ -1118,8 +1118,19 @@ impl Drop for Listener {
 /// How long a client waits for a free pipe instance while every one is busy (#974).
 const CONNECT_BUSY_LIMIT: Duration = Duration::from_secs(5);
 
+/// A ready pipe name of Agora's own (`\\.\pipe\agora-...`, as [`pipe_name`] forms it; any case of the prefix): ADR-0190 decision 5
+/// hands a host the name the node serves, and the host, `agora mesh stdio --socket` and `agora agent report` connect to it as it is
+/// (t-10710). Anything else, another program's pipe name included, is hashed as a socket path, so a `--socket` from a repository's
+/// own config never points Agora's relay outside Agora's pipes.
+fn ready_pipe_name(path: &Path) -> Option<Vec<u16>> {
+    const PREFIX: &str = r"\\.\pipe\agora-";
+    let text = path.to_str()?;
+    let head = text.get(..PREFIX.len())?;
+    (head.eq_ignore_ascii_case(PREFIX) && text.len() > PREFIX.len()).then(|| wide(text))
+}
+
 pub fn connect(path: &Path) -> io::Result<Stream> {
-    let name = pipe_name(path);
+    let name = ready_pipe_name(path).unwrap_or_else(|| pipe_name(path));
     let end = std::time::Instant::now() + CONNECT_BUSY_LIMIT;
     loop {
         // SAFETY: valid NUL-terminated name; no attributes or template. The server may only identify this process, never act as it:
@@ -3172,6 +3183,38 @@ mod tests {
         drop(l);
         let _ = std::fs::remove_file(&path);
         assert!(!taken, "the pipe's name was free after a failed connect");
+    }
+
+    /// t-10710 (ADR-0190 decision 5): a host is handed the ready pipe name (`\\.\pipe\...`) and connects to it as it is, and so do
+    /// `agora mesh stdio --socket` and `agora agent report`, which it runs with that name: never hashed into a pipe nobody serves.
+    #[test]
+    fn a_ready_pipe_name_is_connected_to_as_it_is() {
+        let path = std::env::temp_dir().join(format!("agora-t10710-{}.sock", std::process::id()));
+        let l = listen(&path).unwrap();
+        let ready = pipe_name_text(&path);
+        let client = std::thread::spawn(move || {
+            let mut c = connect(Path::new(&ready))?;
+            std::io::Write::write_all(&mut c, b"ok")?;
+            Ok::<_, io::Error>(c)
+        });
+        let mut s = l
+            .accept_timeout(Duration::from_secs(10))
+            .unwrap()
+            .expect("nobody connected by the ready name");
+        let mut got = [0u8; 2];
+        std::io::Read::read_exact(&mut s, &mut got).unwrap();
+        assert_eq!(&got, b"ok");
+        drop(client.join().unwrap().unwrap());
+        drop(l);
+        let _ = std::fs::remove_file(&path);
+        // Any case of the prefix, as Windows takes it; a socket path, or another program's pipe, is never taken for a ready name.
+        let ready = pipe_name_text(&path);
+        let upper = ready.replacen(r"\\.\pipe\", r"\\.\PIPE\", 1);
+        assert_eq!(ready_pipe_name(Path::new(&upper)), Some(wide(&upper)));
+        assert_eq!(ready_pipe_name(Path::new(r"\\.\pipe\agora-")), None);
+        assert_eq!(ready_pipe_name(Path::new(r"\\.\pipe\other")), None);
+        assert!(connect(Path::new(r"\\.\pipe\other")).is_err());
+        assert_eq!(ready_pipe_name(&path), None);
     }
 
     #[test]

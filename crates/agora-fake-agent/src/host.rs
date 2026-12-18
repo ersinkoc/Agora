@@ -178,8 +178,8 @@ fn token() -> String {
 /// One line on a new connection to the report socket, and the node's answer line (`None`: no socket, refused, or no answer).
 fn send_line(line: &str) -> Option<String> {
     let socket = std::env::var_os("AGORA_AGENT_SOCKET")?;
-    // The socket path, as `agora_platform::local_connect` takes it. Windows' ready pipe name of decision 5 (`\\.\pipe\…`, used as it
-    // is) needs slice 2's platform call; until it lands, a Windows host run connects only through a path the node also listens on.
+    // The socket path on Linux and macOS; on Windows the ready pipe name of decision 5 (`\\.\pipe\…`), which
+    // `agora_platform::local_connect` connects to as it is (t-10710).
     let mut stream = agora_platform::local_connect(Path::new(&socket)).ok()?;
     stream.set_read_timeout(Some(ANSWER_WAIT)).ok()?;
     stream.write_all(format!("{line}\n").as_bytes()).ok()?;

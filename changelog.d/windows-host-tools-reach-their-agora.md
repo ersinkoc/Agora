@@ -1,0 +1,1 @@
+- On Windows, a tool that runs in host mode now reaches Agora: its state reports and its mesh connection used to fail to find Agora's pipe, so its state stayed unknown and it got no messages.
