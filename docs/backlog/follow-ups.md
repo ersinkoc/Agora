@@ -473,7 +473,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Measured on WHITE (2026-12-04, `cargo test -p agora-platform --lib -- --ignored w5_inheritable_window --nocapture`, 93b0192e7):
   with detached starts back to back, 90% of the std children started meanwhile inherited the log (control without a start: 0 of
   5120). Inheritable copies made only around `CreateProcessW` gave 91%: the window is the call itself (1-20 ms per detached start),
-  so only a process-wide start lock or a broker parent (ADR-level) would close it.
+  so only a process-wide start lock or a broker parent (ADR-level) would close it. Re-checked on the current code (t-10831,
+  2026-12-19): the W1-W4 and W6 tests pass on WHITE, and W5 is unchanged (10 s: 1,000 of 1,112 std children inherited the log).
 
 - **A confined Windows agent's npm package on a big tree** (agora-86's nit on the bare-program grant, 2026-12-01; option A, agent-113):
   a bare-named program's folder is now read on itself and its direct files only (no walk), and an npm shim's one package as a tree.
@@ -502,13 +503,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   menu is read as Idle (a screen rule). Signed-in agents and the real tool homes remain unmeasured.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
-- **Performance budgets missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
-  200 ms (warm it is 65–79 ms since 2026-11-30, `docs/design/performance.md`; the first start after a boot needs a reboot to measure
-  again); keystroke → echo p95 18.21 / 17.45 ms against 16 ms: conhost's own paint throttle (measured alone on WHITE 2026-12-04,
-  `cargo test -p agora-platform --lib -- --ignored conpty_echo_latency --nocapture`, a90fa4273). An echo takes 0.1 ms unless conhost
-  painted within the last ~15.6 ms; with a fixed gap of 2/8/14/40 ms between keys it waits 13.0/7.0/1.2/0.1 ms (p50). Agora's reader
-  adds ~0.1 ms, and timeBeginPeriod(1) in the node changes nothing (per-process resolution; conhost is another process). Option, not
-  a task: a bundled conhost (OpenConsole.exe) would need its own measurement and an ADR.
+- **Performance budget missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
+  200 ms on 2026-11-25. It needs a reboot to measure again, with the person's yes. Warm, the start is 111–204 ms on 0.3.86 (median 140;
+  [the split](../design/performance.md#windows-11-again-on-0386-t-10809-2026-12-18): git about 45 ms, built-in manifests 7–17 ms after
+  t-10809). Keystroke → echo is met there since (p95 9.0–9.4 ms; conhost's paint throttle no longer shows). Option, not a task: a
+  bundled conhost (OpenConsole.exe) would need its own measurement and an ADR.
 
 ## Previews (ADR-0088)
 
