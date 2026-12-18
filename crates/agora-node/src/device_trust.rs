@@ -218,10 +218,16 @@ const MAX_TRUST_FILE: u64 = 4 * 1024 * 1024;
 fn read_text_for_write(path: &Path) -> std::io::Result<String> {
     let refuse = |why: String| {
         crate::log_line!("trusted devices: {} not rewritten ({why})", path.display());
-        std::io::Error::other(format!(
-            "{} cannot be read whole ({why}); nothing was changed",
-            path.display()
-        ))
+        std::io::Error::other(Unreadable {
+            file: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            text: format!(
+                "{} cannot be read whole ({why}); nothing was changed",
+                path.display()
+            ),
+        })
     };
     match agora_platform::read_small_regular_file_no_follow(path, MAX_TRUST_FILE) {
         Ok(bytes) => String::from_utf8(bytes).map_err(|_| refuse("not text".into())),
@@ -229,6 +235,22 @@ fn read_text_for_write(path: &Path) -> std::io::Result<String> {
         Err(e) => Err(refuse(e.to_string())),
     }
 }
+
+/// t-10555: what [`read_text_for_write`] refuses with, so an answer to the hub can say which file (by its name: never its path, which
+/// names the person's folders) instead of a bare `internal`.
+#[derive(Debug)]
+struct Unreadable {
+    file: String,
+    text: String,
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Unreadable {}
 
 fn read_text(path: &Path) -> Option<String> {
     match agora_platform::read_small_regular_file_no_follow(path, MAX_TRUST_FILE) {
@@ -972,8 +994,15 @@ impl DeviceTrust {
         Ok(e.clone())
     }
 
-    fn io(_: std::io::Error) -> Error {
-        Error::new(ErrorCode::Internal).with("incident_id", "trusted-devices")
+    /// A trust file that cannot be read whole is named (`device.trust_file_unreadable`); any other failure (the lock, a full disk) is
+    /// `internal`.
+    fn io(&self, e: std::io::Error) -> Error {
+        match e.get_ref().and_then(|r| r.downcast_ref::<Unreadable>()) {
+            Some(u) => Error::new(ErrorCode::DeviceTrustFileUnreadable)
+                .with("node_id", self.node_id.as_str())
+                .with("file", u.file.as_str()),
+            None => Error::new(ErrorCode::Internal).with("incident_id", "trusted-devices"),
+        }
     }
 
     /// ADR-0086 step 2: the key of `id` when it may sign a hub record now: trusted here and alive, one of the owner's own devices (marked
@@ -1060,7 +1089,7 @@ impl DeviceTrust {
         if !valid_device_id(&e.endorser_device_id) || e.endorser_device_id == e.device_id {
             return Err(invalid("endorser_device_id"));
         }
-        let _lock = FileLock::take(&self.file).map_err(Self::io)?;
+        let _lock = FileLock::take(&self.file).map_err(|e| self.io(e))?;
         let (entries, _) = read_entries(&self.file);
         let endorser = self.signer(
             &entries,
@@ -1094,7 +1123,7 @@ impl DeviceTrust {
             return Err(Error::new(ErrorCode::DeviceEndorsementExpired)
                 .with("device_id", e.device_id.as_str()));
         }
-        let revocations = read_revocations(&self.revocations()).map_err(Self::io)?;
+        let revocations = read_revocations(&self.revocations()).map_err(|e| self.io(e))?;
         if revocations
             .iter()
             .any(|(d, at)| *d == e.device_id && *at >= began)
@@ -1206,7 +1235,7 @@ impl DeviceTrust {
             .cloned()
             .collect();
         all.push(entry);
-        write_entries(&self.file, &all).map_err(Self::io)?;
+        write_entries(&self.file, &all).map_err(|e| self.io(e))?;
         Ok(match existing {
             Some(_) => Endorsed::Already(Some(expires)),
             None => Endorsed::Trusted(expires),
@@ -1246,7 +1275,7 @@ impl DeviceTrust {
         if r.issued_at_ms > now_ms.saturating_add(SKEW_MS) {
             return Err(invalid("issued_at_ms"));
         }
-        let _lock = FileLock::take(&self.file).map_err(Self::io)?;
+        let _lock = FileLock::take(&self.file).map_err(|e| self.io(e))?;
         let (entries, _) = read_entries(&self.file);
         self.signer(
             &entries,
@@ -1271,7 +1300,7 @@ impl DeviceTrust {
             }
         }
         remember_revocation(&self.revocations(), &r.device_id, r.issued_at_ms, now_ms)
-            .map_err(Self::io)?;
+            .map_err(|e| self.io(e))?;
         // ADR-0081: one dated ahead of this clock is kept by what its revoker signed; a confirmation by the owner made after it arrived
         // can begin before its date, and overrides it. Best effort: a line not written only means that confirmation cannot override it
         // (fails closed, as before).
@@ -1303,7 +1332,7 @@ impl DeviceTrust {
             apply_revocation(&self.file, &r.device_id, &entries, |file, id| {
                 set_owner(file, id, &[], false)
             })
-            .map_err(Self::io)?;
+            .map_err(|e| self.io(e))?;
             return Ok(Revoked::Applied);
         }
         Ok(Revoked::Remembered)
@@ -2386,6 +2415,71 @@ mod tests {
         assert!(trust.owner_signer("dev-owner", t0 + 2).is_err());
         assert!(untrust(&file, "dev-other", t0 + 2).is_err());
         assert_eq!(std::fs::read(&rev_path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // t-10555: a trust file that cannot be read whole is named in the answer the window gets (`device.trust_file_unreadable`, the
+    // machine and the file's name, never its path), instead of a bare `internal`.
+    #[test]
+    fn an_unreadable_trust_file_is_named_in_the_answer() {
+        use std::io::Write;
+        let d = dir("unreadable-named");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (owner, old, other) = (Key::new(), Key::new(), Key::new());
+        confirm(&file, "dev-owner", &owner.public(), true).unwrap();
+        confirm(&file, "dev-other", &other.public(), true).unwrap();
+        let trust = DeviceTrust::new("node-a", &file);
+        let t0 = crate::grants::now_ms() + 1_000;
+        let mut e = DeviceEndorsement {
+            device_id: "dev-old".into(),
+            public_key: old.public(),
+            endorser_device_id: "dev-owner".into(),
+            issued_at_ms: t0,
+            expires_at_ms: t0 + DAY,
+            ..Default::default()
+        };
+        e.signature = owner.sign(&endorse_message(&e));
+        let named = |r: Result<(), Error>, name: &str| {
+            let err = r.unwrap_err();
+            assert_eq!(err.code.as_str(), "device.trust_file_unreadable", "{err:?}");
+            assert_eq!(
+                err.params.get("file"),
+                Some(&agora_protocol::ParamValue::Str(name.into())),
+                "{err:?}"
+            );
+            assert_eq!(
+                err.params.get("node_id"),
+                Some(&agora_protocol::ParamValue::Str("node-a".into())),
+                "{err:?}"
+            );
+        };
+
+        // The revocations file: endorsing and revoking both read it whole.
+        let rev_path = d.join(REVOCATIONS_FILE);
+        std::fs::write(&rev_path, b"dev-gone 1\n\xff\xfe\n").unwrap();
+        named(trust.endorse(&e, t0).map(|_| ()), REVOCATIONS_FILE);
+        named(
+            trust
+                .revoke(&owner.revoke("dev-owner", "dev-other", t0), t0)
+                .map(|_| ()),
+            REVOCATIONS_FILE,
+        );
+        std::fs::remove_file(&rev_path).unwrap();
+
+        // The owners file: a revocation that applies rewrites it.
+        let owners = owners_path(&file);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&owners)
+            .unwrap()
+            .write_all(b"\xff\xfe\n")
+            .unwrap();
+        named(
+            trust
+                .revoke(&owner.revoke("dev-owner", "dev-other", t0), t0)
+                .map(|_| ()),
+            OWNERS_FILE,
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

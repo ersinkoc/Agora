@@ -159,6 +159,7 @@ device-signature_invalid = The signature for the device { $device_id } does not 
 device-endorsement_expired = Permission to trust device { $device_id } has expired or lasts too long.
 device-not_in_scope = Permission to trust device { $device_id } does not cover machine { $node_id }.
 device-revoked = The device { $device_id } was removed after it was approved.
+device-trust_file_unreadable = The machine { $node_id } cannot read its { $file } file, so it cannot approve or remove a device until the file is fixed; a device you removed may still be trusted there. On that machine, fix or delete the damaged line in the file (keep the others), or restore the file from a backup.
 lease-held = { $path } is locked by { $holder_agent_id } until { $expires_at }.
 board-unavailable = The shared board for { $project_id } is not reachable right now. Your work continues locally.
 board-full = { $limit ->

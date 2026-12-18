@@ -165,6 +165,7 @@ device-signature_invalid = { $device_id } cihazı için imza doğrulanamadı.
 device-endorsement_expired = { $device_id } cihazına güvenme izninin süresi dolmuş ya da izin çok uzun süreli.
 device-not_in_scope = { $device_id } cihazına güvenme izni { $node_id } makinesini kapsamıyor.
 device-revoked = { $device_id } cihazı onaylandıktan sonra kaldırıldı.
+device-trust_file_unreadable = { $node_id } makinesi { $file } dosyasını okuyamıyor, bu yüzden dosya düzelene kadar cihaz onaylayamıyor ya da kaldıramıyor; kaldırdığınız bir cihaz orada hâlâ güvenilir olabilir. O makinede dosyadaki bozuk satırı düzeltin ya da silin (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin.
 lease-held = { $path } dosyasını { $holder_agent_id }, { $expires_at } zamanına kadar kilitledi.
 board-unavailable = { $project_id } için ortak panoya şu anda ulaşılamıyor. Çalışmanız bu makinede devam ediyor.
 board-full = { $limit ->
