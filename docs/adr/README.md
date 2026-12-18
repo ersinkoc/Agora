@@ -209,3 +209,4 @@ Date: YYYY-MM-DD
 | 0190 | A host protocol for terminal agents | Accepted |
 | 0191 | A paused flow run ends its running check | Proposed |
 | 0192 | A message to every agent | Accepted |
+| 0193 | A link keeps little unsent in the kernel, so a keystroke is not held behind a preview | Proposed |

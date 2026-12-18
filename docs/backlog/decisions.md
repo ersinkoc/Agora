@@ -28,6 +28,14 @@ A pin cleared or edited with no restart pauses a shared flow's run on the hub an
 recommended), B reuse `FlowStop` with `task_id` (no: it means the owner's Stop), C do nothing (the loss is bounded). Needs the maintainer's
 schema OK for A. See [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md).
 
+### 2026-12-18 · A keystroke is not held behind a preview on a slow link (ADR-0193, t-10803)
+
+Over a 10 Mbit/s link a command waits behind one 256 KiB credit window per open preview connection (p95 244 ms with one, 1.47 s with
+six; 42.6 ms alone), because the kernel holds what the credit allows. Capping the unsent bytes (`TCP_NOTSENT_LOWAT`, 16 KiB) makes it a
+constant 123 ms at the same preview rate. Options: **1** the cap on both ends, with a new crate edge `agora-hub` → `agora-platform`
+(recommended), 2 the same through a hook the binary passes (no edge), 3 pace preview frames in user space, 4 the node's side only for
+now. See [ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md).
+
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
