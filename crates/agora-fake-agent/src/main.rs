@@ -20,6 +20,19 @@ fn main() -> ExitCode {
     if let Some(code) = agora_fake_agent::fake_git::run(&rest) {
         return code;
     }
+    // ADR-0190 slice 5: the host protocol's probe, a host run (`--from-agora`), a host's child, and a stand-in mesh bridge.
+    if agora_fake_agent::host::probe_asked(&rest) {
+        return agora_fake_agent::host::probe();
+    }
+    if agora_fake_agent::host::child_asked(&rest) {
+        return agora_fake_agent::host::child_send(&rest);
+    }
+    if rest.first().is_some_and(|a| a == "--host-mesh-stand-in") {
+        return agora_fake_agent::host::mesh_stand_in(&rest);
+    }
+    if agora_fake_agent::host::asked(&rest) {
+        return agora_fake_agent::host::run(&rest);
+    }
     if agora_fake_agent::codex_app_server::asked(&rest) {
         let program = std::env::args().next().unwrap_or_default();
         return match agora_fake_agent::codex_app_server::run(&program, &rest) {
