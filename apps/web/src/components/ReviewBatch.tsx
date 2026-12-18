@@ -159,7 +159,7 @@ export function useReviewBatch(board: BoardModel, shown: readonly string[]): {
                   ? <span className="text-finished">{t('board-batch-row-accepted')}</span>
                   : outcome ? <span className="text-risk">{t('board-batch-row-not')}</span> : t('board-batch-row-next')}</span>}
               </div>
-              {phase === 'result' && <span className="text-caption text-risk">{why(outcome)}</span>}
+              {phase === 'result' && <span className={`text-caption ${outcome === 'failed' || outcome === 'refused' ? 'text-risk' : 'text-muted'}`}>{why(outcome)}</span>}
               {phase === 'confirm' && <BoardReview projectId={board.projectId} taskId={choice.taskId} writer={writer} frozen inline
                 review={{ revision: Number(choice.revision), reportRevision: choice.revision, state: 'pending' }} />}
             </li>;

@@ -87,7 +87,7 @@ try {
     }
     await page.emulateMedia({ colorScheme: null });
   };
-  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /One machine|machines/ });
+  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /machine/ });
   const openBoard = async () => {
     await page.goto(`${origin}/#/`);
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');

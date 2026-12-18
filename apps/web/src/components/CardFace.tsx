@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
 import { agentKind, endedWithError, shownExitCode, type AgentTileModel } from '../model';
 import type { AgentNumberLabel } from '../net/agentNumber';
 import type { AgentRoleV } from '../net/team';
@@ -17,6 +17,9 @@ import { actsFreely, contextLabel } from './sessionChoice';
 import { LimitChip } from './Quota';
 import { FinishedMark } from './FinishedMark';
 import './cardThemes.css';
+
+// The window's own way to write a token count (42,000 in English, 42.000 in Turkish), as the remaining count beside it is written.
+const tokenCount = (n: number) => new Intl.NumberFormat(getLanguage()).format(n);
 
 interface Work { task?: string; taskId?: string; claims: number; reviews: number; leases: number }
 export const CardBoards = createContext<readonly BoardModel[]>([]);
@@ -133,7 +136,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     }
     case 'commands': return options(s?.commands?.length);
     case 'settings': return options(s?.config?.filter(c => c.type === 'boolean' || c.choices.length).length);
-    case 'window': return s?.contextWindow ? `${s.contextTokens} / ${s.contextWindow}` : undefined;
+    case 'window': return s?.contextWindow ? `${tokenCount(s.contextTokens)} / ${tokenCount(s.contextWindow)}` : undefined;
     case 'cost': return s?.currency && s.costMicros !== undefined ? `${s.costMicros / 1e6} ${s.currency}` : undefined;
     case 'tool': return activity?.tool || (activity?.kind && t(`activity-${activity.kind}-none`));
     case 'path': return activity?.path;

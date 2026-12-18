@@ -1,0 +1,1 @@
+- Small wording and display fixes on 0.3.86's new screens: a project row says "1 machine" (not "One machine") as it says "2 machines"; the Everyone room says "Keep for offline machines"; an agent card writes its context figures as 42,000 / 100,000; Accept several shows a changed report's reason in calm text, keeping red for a decision that failed.

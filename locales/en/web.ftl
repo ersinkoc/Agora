@@ -386,7 +386,7 @@ device-passkey-failed = Could not add the passkey.
 board-title = Projects
 projects-machines =
     { $count ->
-       [one] One machine
+       [one] { $count } machine
       *[other] { $count } machines
     }
 projects-task-count =
@@ -6354,7 +6354,7 @@ everyone-count = This reaches { $count ->
     }.
 everyone-wake = Tell idle agents now
 everyone-consent = Only machines that allow it can notify idle agents.
-everyone-keep = Keep for machines that come back for
+everyone-keep = Keep for offline machines
 everyone-bytes = { $count } / 4096 bytes
 everyone-history = Previous messages
 everyone-empty = Messages to everyone will appear here.
