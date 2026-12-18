@@ -72,6 +72,13 @@ fn board(tag: &str) -> Board {
     }
 }
 
+// Keep the bytes distinct so the disk round trip also checks their order.
+fn transfer_id(id: u8) -> [u8; 16] {
+    let mut bytes = *b"0123456789abcdef";
+    bytes[0] = id;
+    bytes
+}
+
 impl Board {
     fn revision(&self) -> u64 {
         let boards = self.server.local_boards.lock().unwrap();
@@ -125,11 +132,11 @@ impl Board {
         let bound = BoundTransfer {
             project: "p",
             task: &self.task,
-            id: [id; 16],
+            id: transfer_id(id),
             claim_revision: revision,
             target,
             target_identity: identity(target.as_str(), 2),
-            target_run: agora_core::RunId::new([run; 16]),
+            target_run: agora_core::RunId::new(transfer_id(run)),
             by: "owner".into(),
             for_owner: String::new(),
             now_ms: 10,
@@ -292,14 +299,17 @@ fn a_transfer_id_replays_its_first_result_and_refuses_other_content() {
         .unwrap()
         .unwrap();
     let view = reopened.transfer_view("p", &task).unwrap();
+    assert_eq!(view.holder, Some(target));
+    assert_eq!(view.claim_revision, Some(first.claim_revision));
+    assert!(view.checkpoint.is_none());
     let request = agora_core::task_transfer::TransferRequest {
         task_id: task.clone(),
         claim_revision: revision,
         target: identity("b", 2),
-        target_run: agora_core::RunId::new([0xb1; 16]),
+        target_run: agora_core::RunId::new(transfer_id(0xb1)),
     };
     assert_eq!(
-        view.receipts.lookup(&[7; 16], &request),
+        view.receipts.lookup(&transfer_id(7), &request),
         agora_core::task_transfer::Receipt::Replay(agora_core::task_transfer::TransferOutcome {
             claim_revision: first.claim_revision
         })
@@ -344,10 +354,10 @@ fn a_transfer_whose_prompt_is_not_delivered_leaves_the_task_open_with_its_record
         task_id: b.task.clone(),
         claim_revision: revision,
         target: identity("b", 2),
-        target_run: agora_core::RunId::new([0xb1; 16]),
+        target_run: agora_core::RunId::new(transfer_id(0xb1)),
     };
     assert_eq!(
-        view.receipts.lookup(&[3; 16], &request),
+        view.receipts.lookup(&transfer_id(3), &request),
         agora_core::task_transfer::Receipt::New
     );
     let record = boards
@@ -479,10 +489,10 @@ fn a_take_back_ends_the_claim_at_its_revision_only() {
         task_id: b.task.clone(),
         claim_revision: given_at,
         target: identity("b", 2),
-        target_run: agora_core::RunId::new([0xb1; 16]),
+        target_run: agora_core::RunId::new(transfer_id(0xb1)),
     };
     assert_eq!(
-        view.receipts.lookup(&[6; 16], &request),
+        view.receipts.lookup(&transfer_id(6), &request),
         agora_core::task_transfer::Receipt::Replay(agora_core::task_transfer::TransferOutcome {
             claim_revision: moved.claim_revision
         })

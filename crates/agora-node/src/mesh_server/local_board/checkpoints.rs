@@ -335,6 +335,7 @@ mod tests {
         assert_eq!(refused.code, ErrorCode::MeshRateLimited);
         let later = CheckpointWrite {
             summary: "parser and tests done",
+            paths: &["src/z.rs".into(), "src/a.rs".into()],
             now_ms: 1_007,
             ..write(&task, &a, &commits)
         };
@@ -348,11 +349,14 @@ mod tests {
             (
                 sent.holder_agent_id.as_str(),
                 sent.claim_revision,
-                sent.commits,
+                sent.commits.clone(),
                 sent.branch.as_str()
             ),
             ("n/a", revision, commits.to_vec(), "feature/parser")
         );
+        assert_eq!(sent.summary, later.summary);
+        assert_eq!(sent.paths, ["src/z.rs", "src/a.rs"]);
+        assert_eq!(sent.written_at_ms, later.now_ms);
         assert!(sent.leases_released && sent.check.is_none());
         drop((board, mesh));
         let (mut board, _mesh) = open(&dir).unwrap();
@@ -360,7 +364,7 @@ mod tests {
             .into_iter()
             .find(|r| r.task_id == task)
             .unwrap();
-        assert_eq!(row.checkpoint.unwrap().claim_revision, revision);
+        assert_eq!(row.checkpoint, Some(sent));
     }
 
     /// t-3205 S3: a checkpoint is pinned to its claim. Released and claimed by another agent, the task has none, the store goes back to
