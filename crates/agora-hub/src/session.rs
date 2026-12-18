@@ -815,6 +815,40 @@ pub(crate) mod tests {
         assert_eq!(store.acked("n1").unwrap(), 0);
     }
 
+    /// ADR-0155 Amendment B (t-10723): a refused carried give is the hub's own word; a node that sends one is refused and nothing is
+    /// stored, so no machine can make the owner's window offer a grant.
+    #[test]
+    fn a_node_cannot_say_a_carried_give_waits_for_a_grant() {
+        use agora_protocol::v1::TeamGiveRefused;
+        let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());
+        let mut s = ready(&store, &sup, "n1");
+        for node in ["n1", "n2"] {
+            let body = Body::TeamGiveRefused(TeamGiveRefused {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                node_id: node.into(),
+                agent_id: "a-1".into(),
+                code: "approval.grant_required".into(),
+            });
+            let ev = Event {
+                producer_id: "n1".into(),
+                seq: 1,
+                at_ms: 1,
+                body: Some(body.clone()),
+            }
+            .encode_to_vec();
+            match s.event(&ev) {
+                Err(SessionError::Protocol(e)) => assert_eq!(
+                    e,
+                    Error::new(ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "team_give_refused")
+                ),
+                got => panic!("{body:?}: {got:?}"),
+            }
+        }
+        assert_eq!(store.acked("n1").unwrap(), 0);
+    }
+
     #[test]
     fn events_before_the_handshake_are_refused() {
         let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());

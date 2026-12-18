@@ -154,6 +154,9 @@ message Event {
     // ADR-0192, hub only: the owner's message to every agent, shown to the owner's windows (Team chat's Everyone room). A node never
     // writes it.
     BroadcastRecord broadcast_posted = 141;
+    // ADR-0155 Amendment B (team.proto): a give the hub carried for a project's leader was refused by its target machine until the owner
+    // allows typing there. Hub only (producer `hub`), the owner's full window only.
+    TeamGiveRefused team_give_refused = 142;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).

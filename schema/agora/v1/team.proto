@@ -63,6 +63,18 @@ message TeamStatementRefused {
   bool cleared = 5;
 }
 
+// ADR-0155 Amendment B (t-10723), `Event` 142, hub only: the hub carried a give of `project_id`'s leader (`task_id` to `agent_id` on
+// `node_id`, the agent as its machine names it) and that machine refused it with `code`, today only `approval.grant_required` (typing
+// there needs the owner's grant). A notice for the owner's full window, which offers the grant; never in an agent's answer, never kept
+// in the view. At most one per project, machine, agent and task in ten minutes. A node that sends one is refused.
+message TeamGiveRefused {
+  string project_id = 1;
+  string task_id = 2;
+  string node_id = 3;
+  string agent_id = 4;
+  string code = 5;
+}
+
 message TeamRoleSet {
   string project_id = 1;
   uint64 expected_team_version = 2; // Exact current version; zero before the first change.

@@ -1,0 +1,12 @@
+{
+  "producerId": "hub",
+  "seq": "57",
+  "atMs": "1797620000000",
+  "teamGiveRefused": {
+    "projectId": "github.com/acme/shop",
+    "taskId": "t-42",
+    "nodeId": "laptop",
+    "agentId": "a-3",
+    "code": "approval.grant_required"
+  }
+}

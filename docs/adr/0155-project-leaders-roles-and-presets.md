@@ -314,3 +314,49 @@ Both use `DispatchFailureReason` with 0 unspecified, 1 leader changed, 2 flow st
 The reason is advisory. It never authorizes a release. Retrying a failed delivery preserves the original reason.
 Old peers may omit or ignore the field. Missing or unknown values retain the generic history line.
 The window and terminal client translate the code without interpreting the free text.
+
+## Amendment B (Accepted 2026-12-18, t-10723) — A refused carried give reaches the owner's window
+
+The maintainer chose this in [the decision record](../backlog/decisions.md) (2026-12-13, item 5 (a), t-6705): the owner-only
+`TeamGiveRefused` notice, its schema approved for this alternative and checked against main when built. On 2026-12-18 he said "evet"
+to Event 142 and the message below (relayed by the leader, agent-224).
+
+**Problem.** On a machine whose `signed_commands` gates typing, a give the hub carries for the leader also needs a live person grant
+covering its target (slice 2, `a_carried_give_needs_a_person_grant_where_typing_is_gated`). Without one the target answers
+`approval.grant_required`; the hub's `carry_leader_give` (`crates/agora-hub/src/server/node_calls.rs`) returns that only as the leader's
+tool result, the leader says in Team chat that the person must allow typing there, and no event the owner's window gets carries it.
+
+**Decision.**
+
+1. **The event.** `Event.team_give_refused = 142`, `TeamGiveRefused` in `team.proto` beside `TeamStatementRefused`: `project_id` 1,
+   `task_id` 2, `node_id` 3 (the target machine), `agent_id` 4 (the target agent as its machine names it), `code` 5 (the refusal's
+   error code).
+2. **Hub only, and only for a grant.** The hub writes it when the target machine's own answer to a carried `TaskDispatch` is
+   `approval.grant_required`, the one refusal the owner can fix from the window. The router's refusal and the carry's deadline
+   (`node.offline`) and every other code write nothing; the leader's tool result says them as before. A node that sends this event is
+   refused, as for `TeamStatementRefused`.
+3. **Bounded.** At most one per project, machine, agent and task in ten minutes, kept in the hub's memory (a restart may say it once
+   more): a leader that gives again and again writes no more. The write leaves the carry's task for a blocking one, as the store's
+   writes do; a standby carries no gives and writes none.
+4. **The owner's windows only.** Like ADR-0174's event: no member's scope takes it and only the owner's full windows are sent it, never
+   an agent's answer. It is a notice, not state: the view keeps nothing, so a window that connects anew does not get it (the leader's
+   Team chat line still says it); a window that resubscribes from its last position is sent the backlog and may get it again. Older
+   windows and the terminal client ignore the arm they do not know. The event is its own record; there is no audit row.
+5. **The window.** A notice the owner opens, never a dialog by itself (an agent's act raises it): Needs you lists "The leader could not
+   give <task> to <agent> on <machine>: typing there needs your OK", with Allow typing, which opens the grant question the window
+   already asks (`GrantDialog`) for scope `agent:<agent>` and the typing class, signed by this device as today. Allow sends the grant
+   only and gives nothing; the leader gives again. The window keys notices by project, machine, agent and task: a key dismissed stays
+   dismissed for the window's life, and one (replayed or new) whose agent the machine lists a live grant for is not shown; a notice
+   goes when dismissed, when such a grant is listed, or when the window reloads. Names come from the view, never from the event; an
+   unknown code is shown plainly with nothing offered.
+6. **Threat model.** A row: a leader agent can make the owner's window show this notice, and through it only the person's own grant
+   question, which signs nothing until Allow; the event carries ids and a code, never text.
+
+**Build.** (a) this amendment; (b) schema, the golden fixture and `check-schema.sh`, after the maintainer's OK; (c) the hub's write,
+its bound and the owner-only send, with a hub test (one event for a refused carried give, none for a member, a node's refused); (d)
+the window's notice and its grant, en/tr, a vitest and visuals in both themes; the follow-ups line is removed with (d).
+
+Build note (step (b), t-10723): the schema, the fixture `schema/fixtures/team-give-refused/` and its test
+(`crates/agora-protocol/tests/team_give_refused.rs`); the hub refuses the event from a node
+(`a_node_cannot_say_a_carried_give_waits_for_a_grant`), no member's scope takes it, only the owner's full window is sent it, and the
+view keeps nothing. No hub write yet.

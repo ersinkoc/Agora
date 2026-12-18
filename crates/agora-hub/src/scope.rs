@@ -978,6 +978,8 @@ impl Scope {
             Body::FlowPersonMessage(_) => false,
             // ADR-0174 decision 3: a machine refusing the hub's team is the owner's to fix; a member's or scoped window never gets it.
             Body::TeamStatementRefused(_) => false,
+            // ADR-0155 Amendment B (t-10723): a carried give that waits for a grant is the owner's to allow; never a member's window.
+            Body::TeamGiveRefused(_) => false,
             // ADR-0157 Amendment B: forgetting a machine's folder is the owner's; its path is not a member's to learn (a scoped window
             // drops the folder at its next snapshot).
             Body::KnownFolderForgotten(_) => false,

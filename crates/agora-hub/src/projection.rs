@@ -971,6 +971,9 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::BroadcastPosted(_) => return Err("broadcast_posted"),
         // ADR-0174: the hub's word on a machine that refuses its team; a node never writes it.
         Body::TeamStatementRefused(_) => return Err("team_statement_refused"),
+        // ADR-0155 Amendment B (t-10723): the hub's word that a give it carried for a leader waits for the owner's grant; a node never
+        // writes it.
+        Body::TeamGiveRefused(_) => return Err("team_give_refused"),
         // ADR-0157 Amendment B: the owner's forgetting of a machine's folder is the hub's word; a node never writes it.
         Body::KnownFolderForgotten(_) => return Err("known_folder_forgotten"),
         // ADR-0155: a team change names its board, not a machine. The session takes it only from that board's writer and, until
@@ -2671,6 +2674,8 @@ impl View {
             Body::PersonMessagePosted(_) => {}
             // ADR-0192 (schema step): nothing is kept from the owner's message to every agent in the view until the hub step.
             Body::BroadcastPosted(_) => {}
+            // ADR-0155 Amendment B (t-10723): a notice for the owner's open windows; the view keeps nothing of it.
+            Body::TeamGiveRefused(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),
