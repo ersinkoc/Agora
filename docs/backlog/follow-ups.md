@@ -165,10 +165,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
   `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
   it.
-- **The macOS session walk's reused-pid window is bounded, not reachable** (t-6236, t-6715; measured 2026-12-18). `macos::kill_session_members` has no pidfd, so a pid that ends and is
-  reused between its second start-time read and `kill()` would be signalled. macOS hands out pids in sequence (wrap at 99999): on the Mac the first reuse of any pid
-  came after 98,446 other process starts (62 s at 1,580 starts/s), against a window of microseconds, and an ended session member stays a zombie, keeping its pid, until
-  its parent collects it. No code change; a job that calls `setsid` leaves the session on either system and would need separate containment.
+- **macOS session cleanup can fall back to PID-based signaling** (t-6236, t-6715). Where macOS allows audit-token signaling,
+  the kernel verifies the process identity when it delivers the signal. If the API is unavailable or refuses the signal, the walk
+  checks start time before and after the membership lookup. A small race remains in that fallback. In the 2026-12-18
+  measurement, the first PID reuse followed 98,446 process starts (62 s at 1,580 starts/s). An ended process also keeps
+  its PID until its parent collects it. A job that calls `setsid` leaves the session and would need separate containment.
 - **A process a node killed mid-start may outlive it unrecorded, in one instant** (t-6088, narrowed by t-6465, 2026-12-12). Every
   terminal spawn is now written down before it returns (`spawn_record`), and the next start adopts or ends what it names. Only a kill
   between `SpawnPlan::spawn` getting the process back and that write (the pid is not known before the spawn) leaves one unrecorded.

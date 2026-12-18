@@ -3385,11 +3385,57 @@ mod desktop_app_version_tests {
     }
 }
 
-/// F1805: `SIGKILL` to every process in session `sid` (see `unixhold::kill_rest_of_session`), found by listing every pid
-/// (`proc_listallpids`) and reading each one's session (`getsid`). Without pidfds a pid could end and be reused between the read
-/// and the signal, so the start time is read before and after the session read and the signal goes only when both are the same
-/// (a reused pid has a later start time). The leader itself (`pid == sid`) is the caller's to collect.
+type AuditToken = [libc::natural_t; 8];
+type SignalWithAuditToken = unsafe extern "C" fn(*mut AuditToken, libc::c_int) -> libc::c_int;
+
+fn process_audit_token(pid: libc::pid_t) -> Option<AuditToken> {
+    // From mach/task_info.h. libproc uses the same audit_token_t layout.
+    const TASK_AUDIT_TOKEN: libc::task_flavor_t = 15;
+    unsafe extern "C" {
+        fn task_name_for_pid(
+            caller: libc::mach_port_t,
+            pid: libc::pid_t,
+            task: *mut libc::mach_port_t,
+        ) -> libc::kern_return_t;
+        fn mach_port_deallocate(
+            caller: libc::mach_port_t,
+            name: libc::mach_port_t,
+        ) -> libc::kern_return_t;
+    }
+
+    let mut name = 0;
+    let mut token: AuditToken = [0; 8];
+    let mut count = token.len() as libc::mach_msg_type_number_t;
+    // SAFETY: the name lookup writes one port name. On success we own its send right and release it after
+    // task_info, which receives a buffer sized for TASK_AUDIT_TOKEN and a valid in/out count.
+    #[allow(deprecated)] // Avoid a new dependency for the current task's port.
+    unsafe {
+        let caller = libc::mach_task_self();
+        if task_name_for_pid(caller, pid, &mut name) != libc::KERN_SUCCESS {
+            return None;
+        }
+        let result = libc::task_info(
+            name,
+            TASK_AUDIT_TOKEN,
+            token.as_mut_ptr().cast(),
+            &mut count,
+        );
+        mach_port_deallocate(caller, name);
+        (result == libc::KERN_SUCCESS && count as usize == token.len()).then_some(token)
+    }
+}
+
+/// F1805: send `SIGKILL` to the members of session `sid`. The caller collects the leader.
+/// With audit-token signaling, the kernel checks the process identity again when delivering the signal.
+/// If the OS cannot signal by audit token, check start times on either side of the session lookup.
 pub(crate) fn kill_session_members(sid: libc::pid_t) {
+    // SAFETY: the non-null symbol's type matches the libproc declaration. Resolve it at runtime so an
+    // older system without the symbol can still load the binary.
+    let signal_by_token: Option<SignalWithAuditToken> = unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr());
+        (!symbol.is_null())
+            .then(|| std::mem::transmute::<*mut libc::c_void, SignalWithAuditToken>(symbol))
+    };
     let mut pids = vec![0i32; 4096];
     let count = loop {
         let bytes = (pids.len() * std::mem::size_of::<i32>()) as i32;
@@ -3408,6 +3454,24 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
         if pid <= 1 || pid == sid {
             continue;
         }
+        if let Some(signal) = signal_by_token {
+            // SAFETY: getsid takes an integer PID. The first call filters candidates before opening a task port.
+            if unsafe { libc::getsid(pid) } != sid {
+                continue;
+            }
+            if let Some(mut token) = process_audit_token(pid) {
+                // SAFETY: takes an integer PID. This membership check follows capture of the identity.
+                if unsafe { libc::getsid(pid) } != sid {
+                    continue;
+                }
+                // SAFETY: the buffer holds the token returned by the kernel. If the PID now refers to a different
+                // process, its identity cannot match this token.
+                let result = unsafe { signal(&mut token, libc::SIGKILL) };
+                if result == 0 || result == libc::ESRCH {
+                    continue;
+                }
+            }
+        }
         let Some(before) = start_time(pid as u32) else {
             continue;
         };
@@ -3416,7 +3480,7 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
             continue;
         }
         if start_time(pid as u32) == Some(before) {
-            // SAFETY: plain system call; the process read twice with one start time is the one whose session was read.
+            // SAFETY: plain system call. On this fallback a PID can still be reused after the last read.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
     }
