@@ -13,6 +13,7 @@ use crate::usage::Usage;
 pub struct Panels {
     /// The team chat and the map.
     pub traffic: Option<Traffic>,
+    pub message_everyone: bool,
     pub usage: Option<Usage>,
     /// Each project's board that has tasks, by project name.
     pub tasks: Option<Vec<crate::board::Board>>,
@@ -121,6 +122,7 @@ impl Panels {
                     })
                 }));
         Panels {
+            message_everyone: false,
             traffic: (on(Draws::Messages) || on(Draws::Map)).then(|| {
                 Traffic::of(
                     s,

@@ -124,6 +124,10 @@ fn writer_target(_team: Option<&v1::ProjectTeam>) -> String {
 
 /// The running hub, as its owner (the hub folder's owner token, as `agora pair` reads it).
 pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
+    connect_for(say, o, key!("cli-team-no-hub"))
+}
+
+pub(crate) fn connect_for(say: &Say, o: &Opts, missing: &str) -> Result<Session, ExitCode> {
     let dir = hub_dir(o);
     let file = |name: &str, max: u64| {
         agora_platform::read_small_regular_file_no_follow(&dir.join(name), max)
@@ -131,10 +135,7 @@ pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
             .and_then(|b| String::from_utf8(b).ok())
     };
     let (Some(token), Some(ca_pem)) = (file("token", 4096), file("ca.pem", 64 * 1024)) else {
-        say.err(
-            key!("cli-team-no-hub"),
-            &[("dir", dir.display().to_string().into())],
-        );
+        say.err(missing, &[("dir", dir.display().to_string().into())]);
         return Err(ExitCode::from(1));
     };
     let addr = own_hub_addr(&dir).unwrap_or_else(|| DEFAULT_LISTEN.to_string());

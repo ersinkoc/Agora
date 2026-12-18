@@ -1305,11 +1305,22 @@ impl Session {
         command: command_request::Command,
         wait: Duration,
     ) -> Result<CommandOk, ErrorInfo> {
+        self.command_with_key(node, command, String::new(), wait)
+    }
+
+    /// Sends one command with the caller's retry key. The same logical submission uses the same key.
+    pub fn command_with_key(
+        &mut self,
+        node: &str,
+        command: command_request::Command,
+        idempotency_key: String,
+        wait: Duration,
+    ) -> Result<CommandOk, ErrorInfo> {
         self.requests += 1;
         let id = format!("t{}", self.requests);
         let req = CommandRequest {
             request_id: id.clone(),
-            idempotency_key: String::new(),
+            idempotency_key,
             target_node: node.to_string(),
             command: Some(command),
         };

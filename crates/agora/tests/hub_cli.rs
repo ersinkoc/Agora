@@ -2518,3 +2518,71 @@ fn a_metrics_token_is_made_listed_and_revoked_from_the_command_line() {
         .contains("revoked"));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn broadcast_from_stdin_reports_counts_on_an_empty_private_hub() {
+    use std::io::Write;
+    let root = tmp("broadcast");
+    let (dir, home) = (root.join("hub"), root.join("home"));
+    std::fs::create_dir_all(&home).unwrap();
+    let (hub, _) = start_hub(&home, &dir, "127.0.0.1:0");
+    let _hub = Proc(hub);
+    let mut child = agora(
+        &home,
+        &[
+            "hub",
+            "broadcast",
+            "--machine",
+            "n1",
+            "--machine",
+            "n2",
+            "--kind",
+            "codex",
+            "--keep",
+            "5m",
+            "--hub-dir",
+        ],
+    )
+    .arg(&dir)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all("Örnek mesaj\n".as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let line = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        line.contains("0 agents") && line.contains("0 machines"),
+        "{line}"
+    );
+    assert!(!line.contains("Örnek mesaj"));
+}
+
+#[test]
+fn broadcast_rejects_bad_input_before_connecting() {
+    let root = tmp("broadcast-invalid");
+    for args in [
+        vec!["--keep", "4m", "hello"],
+        vec!["--machine", "--wake", "hello"],
+        vec!["   "],
+        vec!["--kind", "k", "a", "b"],
+    ] {
+        let out = agora(&root, &["hub", "broadcast"])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+    }
+}

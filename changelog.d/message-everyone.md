@@ -1,0 +1,1 @@
+- The owner can message running agents across projects from the command line or the terminal’s Team chat panel and filter by project, machine or agent kind.

@@ -876,6 +876,28 @@ tui-bell-on = The bell rings when an agent finishes or needs you.
 tui-bell-off = The bell is off. The list still marks agents that finish or need you.
 tui-settings-not-kept = It could not be kept in { $file }, so it holds until you quit.
 tui-finished-unseen = ✓ Finished while you were away. Open it to clear this mark.
+# ADR-0192: the owner can message everyone from Team chat.
+tui-everyone-open = B  Message everyone
+tui-everyone-title = Message everyone · Separate IDs with spaces
+tui-everyone-all = All
+tui-everyone-projects = Projects  { $value }
+tui-everyone-machines = Machines  { $value }
+tui-everyone-kinds = Agent kinds  { $value }
+tui-everyone-keep = Keep for offline machines  { $value }
+tui-everyone-text = Message  { $value }
+tui-everyone-wake = Tell idle agents now  { $value }
+tui-everyone-on = On
+tui-everyone-off = Off
+tui-everyone-preview = Online now · { $agents ->
+    [one] one running agent
+   *[other] { $agents } running agents
+    } on { $machines ->
+    [one] one machine
+   *[other] { $machines } machines
+    }
+tui-everyone-invalid = Check the filters and duration (5m to 24h).
+tui-everyone-keys = ↑↓ Field · Space Toggle · Enter on message to review · Esc Cancel
+tui-everyone-confirm = Space Next · b Back · y Send on last page · Esc Edit
 # M8.9: the team chat and the map panels in the terminal client.
 tui-messages-none = No messages yet. When agents write to each other, you can follow it here.
 tui-messages-from-to = { $from } → { $to }

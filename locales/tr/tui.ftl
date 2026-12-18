@@ -831,6 +831,22 @@ tui-bell-on = Bir ajan bitirdiğinde ya da sizi beklediğinde zil çalar.
 tui-bell-off = Zil kapalı. Liste, biten ya da sizi bekleyen ajanları yine işaretler.
 tui-settings-not-kept = { $file } dosyasına kaydedilemedi; çıkana kadar geçerli.
 tui-finished-unseen = ✓ Siz bakmıyorken bitti. Açınca bu işaret kalkar.
+# ADR-0192: the owner can message everyone from Team chat.
+tui-everyone-open = B  Herkese mesaj gönder
+tui-everyone-title = Herkese mesaj gönder · Kimlikleri boşlukla ayırın
+tui-everyone-all = Tümü
+tui-everyone-projects = Projeler  { $value }
+tui-everyone-machines = Makineler  { $value }
+tui-everyone-kinds = Ajan türleri  { $value }
+tui-everyone-keep = Çevrimdışı makineler için saklama süresi  { $value }
+tui-everyone-text = Mesaj  { $value }
+tui-everyone-wake = Boştaki ajanlara şimdi bildir  { $value }
+tui-everyone-on = Açık
+tui-everyone-off = Kapalı
+tui-everyone-preview = Şu anda çevrimiçi · { $machines } makinede { $agents } çalışan ajan
+tui-everyone-invalid = Filtreleri ve süreyi (5m ile 24h arası) kontrol edin.
+tui-everyone-keys = ↑↓ Alan · Boşluk Aç/kapat · Mesajda Enter Gözden geçir · Esc İptal
+tui-everyone-confirm = Boşluk İleri · b Geri · Son sayfada y Gönder · Esc Düzenle
 # M8.9: the team chat and the map panels in the terminal client.
 tui-messages-none = Henüz mesaj yok. Ajanlar birbirine yazdığında buradan izleyebilirsiniz.
 tui-messages-from-to = { $from } → { $to }

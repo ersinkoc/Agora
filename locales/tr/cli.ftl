@@ -32,6 +32,7 @@ cli-usage =
       agora hub token list | rotate [--hub-dir DIR]
       agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]
       agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]
+      agora hub broadcast [--project ID]… [--machine ID]… [--kind KIND]… [--wake] [--keep 1h] [--hub-dir DIR] [TEXT]
       agora hub fleet on|off|status [--hub-dir DIR]
       agora hub remote-helpers on|off|status [--hub-dir DIR]
       agora hub task-review enable PROJECT_ID [--hub-dir DIR]
@@ -543,6 +544,10 @@ cli-hub-import-running = Bu klasörden bir Agora çalışıyor ({ $addr } adresi
 cli-hub-import-too-large = { $path }, bir aktarmanın aldığından büyük ({ $max } GiB); hiçbir şey değişmedi.
 cli-hub-import-invalid = { $path } bir Agora Agora veritabanı değil ya da bozuk; hiçbir şey değişmedi.
 cli-hub-import-newer = { $path } daha yeni bir Agora'dan geliyor (veritabanı sürümü { $version }, bu programın bildiğinden yeni). Önce bu makinenin Agora'sını güncelleyin; hiçbir şey değişmedi.
+cli-everyone-body = Mesajı tek bir argüman olarak verin veya standart girdiden iletin. NUL içermeyen, 1 ile 4096 bayt arasında UTF-8 metni kullanın.
+cli-everyone-unavailable = Yalnızca sahibi herkese mesaj gönderebilir. Agora sürümünüzün bu komutu desteklediğini kontrol edin.
+cli-everyone-unconfirmed = Gönderim doğrulanamadı. Yeniden göndermeden önce ekip sohbetini kontrol edin.
+cli-everyone-counts = { $agents } ajana gönderildi. { $machines } makinenin yeniden bağlanması bekleniyor.
 cli-hub-failed = Komut başarısız oldu: { $reason }
 # ADR-0086 Ek B: `agora hub audit verify`, denetim karma zinciri.
 cli-audit-chain-whole = Denetim zinciri bütün: { $links } halka, sonuncusu { $head }. Bu satırı başka bir yerde saklayın: daha sonra onunla yapılan bir denetim, ondan öncesinin yeniden yazılıp yazılmadığını söyler.

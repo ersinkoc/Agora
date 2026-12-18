@@ -24,6 +24,12 @@ pub(super) fn command(
         return false;
     }
     match k {
+        'B' if crate::broadcastcmd::available(session) && everyone::visible(&c.app, area) => {
+            c.notice = over_console(say, c, session, None, rx, |session, ask| {
+                everyone::compose(say, session, &s, ask)
+            });
+            true
+        }
         'y' | 'n' | ALLOW_ALWAYS => {
             let reply = match k {
                 'y' => Answer::Allow,

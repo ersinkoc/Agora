@@ -171,6 +171,7 @@ mod accountcmd;
 mod adaptercmd;
 mod agentcmd;
 mod alternatescmd;
+mod broadcastcmd;
 mod certs;
 mod confinementcmd;
 mod explaincmd;
@@ -401,6 +402,7 @@ pub(crate) fn private_home(dir: &std::path::Path) {
 /// Options shared by the subcommands, plus leftover positional arguments.
 #[derive(Default)]
 pub(crate) struct Opts {
+    broadcast: Option<broadcastcmd::input::Draft>,
     socket: Option<PathBuf>,
     manifests: Option<PathBuf>,
     data: Option<PathBuf>,
@@ -799,6 +801,17 @@ pub(crate) fn split(args: &[String]) -> Option<(Vec<&str>, Opts)> {
         .take_while(|w| !w.starts_with("--"))
         .collect();
     let rest = args.get(words.len()..).unwrap_or(&[]);
+    if words == ["hub", "broadcast"] {
+        let (draft, hub_dir) = broadcastcmd::input::parse(rest)?;
+        return Some((
+            words,
+            Opts {
+                broadcast: Some(draft),
+                hub_dir,
+                ..Opts::default()
+            },
+        ));
+    }
     parse(rest).map(|opts| (words, opts))
 }
 
@@ -909,6 +922,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["password", op @ ("set" | "clear" | "status")] => {
             Box::new(move |say, o| hubcli::password(say, o, op))
         }
+        ["hub", "broadcast"] => Box::new(broadcastcmd::run),
         ["hub", "run"] => Box::new(hubcli::hub_run),
         // ADR-0086 step 4: the standby runs on a machine that does not run the hub (it follows the hub its node follows).
         ["hub", "standby"] if opts.positional.first().map(String::as_str) == Some("run") => {

@@ -3641,6 +3641,9 @@ the copies to the machines linked now; the waiting list for machines that are of
 - **Capability `mesh.broadcast.v1`** (`handshake::MESH_BROADCAST_V1`), on both links and in the hub's `Welcome` to the windows of the
   owner of the whole hub. The hub agrees it with a node from its hub step; a node offers it from its node step. The hub publishes it and
   `team_chat.post.v1` among a machine's words (`NodeSnapshot.capabilities`), so the window counts who a message reaches before it sends.
+- **Terminal clients.** The CLI and TUI send to the hub with an empty target and a fresh idempotency key per submission.
+  For an explicit duration they add it to the client's Unix time in milliseconds. Otherwise they send zero.
+  The terminal preview counts running agents on online machines in its snapshot. The final counts come from `BroadcastPosted`.
 
 ### Project GitHub tracking (ADR-0141)
 

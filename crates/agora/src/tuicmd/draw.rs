@@ -139,7 +139,7 @@ pub(super) fn draw_console(
         let board_session =
             session.filter(|_| c.app.shows(|d| d == agora_tui::layout::view::Draws::Tasks));
         let snapshot = board_session.map(|session| session.with_overflow(s));
-        agora_tui::panels::Panels::of(
+        let mut panels = agora_tui::panels::Panels::of(
             snapshot.as_deref().unwrap_or(s),
             rows,
             agora_tui::panels::Asked {
@@ -154,7 +154,9 @@ pub(super) fn draw_console(
             &|d| c.app.shows(|x| x == d),
             now_ms(),
             &text,
-        )
+        );
+        panels.message_everyone = session.is_some_and(crate::broadcastcmd::available);
+        panels
     });
     // A chat agent's conversation as it fits the pane: what it runs with first, then its lines, a note, and the line being typed.
     let pane = c.app.areas(area).terminal;

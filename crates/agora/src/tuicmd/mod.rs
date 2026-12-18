@@ -40,6 +40,7 @@ mod commands;
 mod console;
 mod console_loop;
 mod draw;
+mod everyone;
 mod keys;
 mod plain;
 mod start;

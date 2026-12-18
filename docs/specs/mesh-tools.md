@@ -908,6 +908,10 @@ messages an idle agent may be told about (ADR-0147), like any other.
 
 ### A person's message from a window (t-3741)
 
+Only the owner can message running agents across projects from the terminal console or the CLI
+([ADR-0192](../adr/0192-a-message-to-every-agent.md), [terminal instructions](../manual/team.md#message-everyone)).
+There is no agent tool for it. The message is information and grants no permissions.
+
 A person may write in a project's Team chat from a window, to everyone in it or to one agent (`team_chat.post.v1`,
 [protocol.md](protocol.md), "A person's Team chat message"). The node puts it in the agent's inbox as an item of kind `message`, so it
 counts as unread and wakes `inbox_wait` like any message. Only its `provenance` differs: `kind` is `person`, `agent` is

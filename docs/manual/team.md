@@ -44,6 +44,30 @@ role whose agent is not running under the run it was given (`not_running`, `not_
 chip, and its tooltip says why. On a narrow window, on the phone's Home, and in the sidebar's list where it is narrow, the chip is one
 letter; its tooltip and a screen reader say the whole word. An agent with no role has no chip.
 
+## Message everyone
+
+The owner can reach running agents across projects. In a terminal layout showing Team chat, press **B** from the list.
+Use the up and down arrows to move between fields. Separate IDs with spaces and leave a filter blank for all.
+Press Space on the idle-agent option to change it.
+Press Enter in the message field to review, Space for the next page, **b** to go back and **y** on the last page to send.
+Escape returns to editing, then cancels.
+
+On the machine running the service, the owner can also use its local session. For example, to reach only the agents of
+one kind on either of two machines, run
+
+```sh
+agora hub broadcast --machine laptop --machine desktop --kind codex "The build is ready."
+```
+
+Repeat `--project`, `--machine` and `--kind` as needed. An agent must match every filter you supply. With no filters,
+even agents outside a project are included. Give the message as one argument or pipe UTF-8 text into the command.
+The limit is 4096 bytes after trimming. The result counts agents the service sent to now and machines still waiting
+to reconnect. It cannot tell you whether an agent has read the message.
+
+Use `--keep` to request a waiting time for offline machines, from `5m` to `24h` (default `1h`). Only machines
+counted as waiting can receive the message later. Add `--wake` only if you want to notify idle agents now.
+Each machine still applies its own rules for waking agents. A message grants no permissions.
+
 ## Change it
 
 ```

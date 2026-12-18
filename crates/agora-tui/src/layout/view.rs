@@ -630,16 +630,26 @@ pub fn draw(
                 }
             }
             Draws::Messages => {
-                let lines = tiles
+                let mut lines = tiles
                     .panels
                     .and_then(|p| p.traffic.as_ref())
                     .map(|tr| team_chat(tr, body.width, t, &st))
                     .unwrap_or_default();
-                if lines.is_empty() {
-                    say(buf, t(key!("tui-messages-none"), &[]), st.dim);
-                } else {
-                    Paragraph::new(lines).render(body, buf);
+                let empty = lines.is_empty();
+                if empty {
+                    lines.push(Line::styled(t(key!("tui-messages-none"), &[]), st.dim));
                 }
+                if tiles.panels.is_some_and(|p| p.message_everyone) {
+                    lines.insert(
+                        0,
+                        Line::styled(t(key!("tui-everyone-open"), &[]), st.strong),
+                    );
+                }
+                let mut paragraph = Paragraph::new(lines);
+                if empty {
+                    paragraph = paragraph.wrap(Wrap { trim: true });
+                }
+                paragraph.render(body, buf);
             }
             Draws::Map => {
                 let lines = tiles

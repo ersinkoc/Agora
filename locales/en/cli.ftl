@@ -32,6 +32,7 @@ cli-usage =
       agora hub token list | rotate [--hub-dir DIR]
       agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]
       agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]
+      agora hub broadcast [--project ID]… [--machine ID]… [--kind KIND]… [--wake] [--keep 1h] [--hub-dir DIR] [TEXT]
       agora hub fleet on|off|status [--hub-dir DIR]
       agora hub remote-helpers on|off|status [--hub-dir DIR]
       agora hub task-review enable PROJECT_ID [--hub-dir DIR]
@@ -586,6 +587,16 @@ cli-hub-import-running = An Agora is running from this folder (it answers at { $
 cli-hub-import-too-large = { $path } is larger than an import takes ({ $max } GiB); nothing was changed.
 cli-hub-import-invalid = { $path } is not an Agora database, or it is damaged; nothing was changed.
 cli-hub-import-newer = { $path } comes from a newer Agora (its database version { $version } is newer than this program knows). Update this machine's Agora first; nothing was changed.
+cli-everyone-body = Give the message as one argument or pipe it in. Use 1 to 4096 bytes of UTF-8 text without NUL.
+cli-everyone-unavailable = Only the owner can message everyone. Check that your Agora supports this command.
+cli-everyone-unconfirmed = Delivery is unconfirmed. Check Team chat before sending again.
+cli-everyone-counts = Sent to { $agents ->
+    [one] one agent
+   *[other] { $agents } agents
+    }. Waiting for { $machines ->
+    [one] one machine
+   *[other] { $machines } machines
+    } to reconnect.
 cli-hub-failed = The command failed: { $reason }
 # ADR-0086 Amendment B: `agora hub audit verify`, the audit hash chain.
 cli-audit-chain-whole = The audit chain is whole: { $links } links, the last one { $head }. Keep that line somewhere else: a later check with it says whether anything before it was written again.
