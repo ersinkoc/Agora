@@ -1,0 +1,1 @@
+- The Office's camera tour caption has rounded corners again, like the window's other floating labels (ADR-0024 Amendment B).
