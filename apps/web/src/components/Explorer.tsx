@@ -39,6 +39,7 @@ import { CardFace, useCardWork } from './CardFace';
 import { cardViews, layoutOf, useCards } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
+import { onFontsLoaded } from '../design/fontsLoaded';
 
 const LARGE_FLEET = 120;
 
@@ -79,17 +80,11 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
     };
     measure();
     // A font that arrives late (the window's own Inter after a wider fallback) changes what the counts and the name need, not the head's
-    // box, so the head's resize never fires: measure again when fonts finish loading, or the head stays folded with room to spare. The
-    // measure waits a frame, as WebKit tells of the load before its layout uses the new font.
-    let frame = 0;
-    let live = true;
-    const later = () => { if (frame) cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { if (live) measure(); }); };
-    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
-    fonts?.addEventListener?.('loadingdone', later);
-    void fonts?.ready?.then(later);
+    // box, so the head's resize never fires: measure again when fonts finish loading, or the head stays folded with room to spare.
+    const stopFonts = onFontsLoaded(measure);
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined;
     observer?.observe(head);
-    return () => { live = false; if (frame) cancelAnimationFrame(frame); fonts?.removeEventListener?.('loadingdone', later); observer?.disconnect(); };
+    return () => { stopFonts(); observer?.disconnect(); };
   }, [words]);
   return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-ink" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>
     <span className="sr-only">{words}</span>

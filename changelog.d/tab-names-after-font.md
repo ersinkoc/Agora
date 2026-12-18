@@ -1,0 +1,1 @@
+- A pane's tab in a narrow window no longer cuts the agent's name while still showing its number: the tabs measure again once the window's font has loaded.

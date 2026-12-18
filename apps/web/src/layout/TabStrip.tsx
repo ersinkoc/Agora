@@ -5,6 +5,7 @@ import { Menu, type MenuItem } from './Menu';
 import { StateMark } from '../components/StateBadge';
 import type { UiState } from '../model';
 import { squeezeLevel, stripOverflow, tabSignal } from './overflow';
+import { onFontsLoaded } from '../design/fontsLoaded';
 
 // `word`: the state's own words where they differ from its name (an agent stopped with its machine, `shownState`).
 export interface StripTab { id: string; label: string; active: boolean; state?: UiState; word?: string; failed?: boolean }
@@ -55,7 +56,10 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
     // A strip that got narrower keeps the tab in front in view, so the others (cut off, drawn in the "more" menu) are what leave.
     const ro = new ResizeObserver(() => { measure(); document.getElementById(`tab-${frontRef.current}`)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' }); });
     ro.observe(el);
-    return () => ro.disconnect();
+    // A font that arrives late (the window's own Inter) widens or narrows the names but not the strip, so no resize fires: without this
+    // a tab kept the give-way it chose in the fallback font and its name was cut with its number still shown (t-5159; 3a23d378d).
+    const stopFonts = onFontsLoaded(measure);
+    return () => { stopFonts(); ro.disconnect(); };
   }, [measure]);
   useEffect(() => { if (front) document.getElementById(`tab-${front}`)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' }); }, [front, tabs.length]);
 
