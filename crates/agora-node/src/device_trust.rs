@@ -441,33 +441,59 @@ fn read_owners(file: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn parse_owners(text: &str) -> Vec<(String, Vec<u8>)> {
-    text.lines()
-        .filter_map(|l| {
-            let (id, key) = l.trim().split_once(' ')?;
-            let key = from_hex(key.trim()).filter(|k| valid_device_id(id) && valid_key(k))?;
-            Some((id.to_string(), key))
-        })
-        .collect()
+    text.lines().filter_map(parse_owner).collect()
+}
+
+fn parse_owner(l: &str) -> Option<(String, Vec<u8>)> {
+    let (id, key) = l.trim().split_once(' ')?;
+    let key = from_hex(key.trim()).filter(|k| valid_device_id(id) && valid_key(k))?;
+    Some((id.to_string(), key))
+}
+
+/// t-10553: the rows of a file this program rewrites whole that `parse` reads, and every other non-blank line as it was (a hand edit, a
+/// damaged row, a comment): a rewrite keeps those after its own rows, so nothing the person wrote there is lost; they are never read.
+fn split_rows<T>(text: &str, parse: impl Fn(&str) -> Option<T>) -> (Vec<T>, Vec<String>) {
+    let mut rows = Vec::new();
+    let mut kept = Vec::new();
+    for l in text.lines() {
+        match parse(l) {
+            Some(r) => rows.push(r),
+            None if !l.trim().is_empty() => kept.push(l.to_string()),
+            None => {}
+        }
+    }
+    (rows, kept)
+}
+
+/// The lines [`split_rows`] kept, to be written after a file's own rows; the node's log says how many.
+fn kept_lines(path: &Path, kept: &[String]) -> String {
+    if !kept.is_empty() {
+        crate::log_line!(
+            "trusted devices: {} keeps {} line(s) it cannot read, unchanged",
+            path.display(),
+            kept.len()
+        );
+    }
+    kept.iter().map(|l| format!("{l}\n")).collect()
 }
 
 /// Marks (`owner`) or unmarks `id` with `key` in the owners file, written whole and owner-only. The caller holds the file's lock.
 fn set_owner(file: &Path, id: &str, key: &[u8], owner: bool) -> std::io::Result<()> {
     // Rewritten whole, so read whole first: an owners file that cannot be read is never replaced by one holding a single mark.
     let path = owners_path(file);
-    let mut list: Vec<(String, Vec<u8>)> = parse_owners(&read_text_for_write(&path)?)
-        .into_iter()
-        .filter(|(i, _)| i != id)
-        .collect();
+    let (list, kept) = split_rows(&read_text_for_write(&path)?, parse_owner);
+    let mut list: Vec<(String, Vec<u8>)> = list.into_iter().filter(|(i, _)| i != id).collect();
     if owner {
         list.push((id.to_string(), key.to_vec()));
     }
     if list.is_empty() && !path.exists() {
         return Ok(());
     }
-    let text: String = list
+    let mut text: String = list
         .iter()
         .map(|(i, k)| format!("{i} {}\n", hex(k)))
         .collect();
+    text.push_str(&kept_lines(&path, &kept));
     agora_platform::write_private(&path, text.as_bytes())
 }
 
@@ -600,18 +626,26 @@ fn apply_revocation(
 }
 
 fn read_revocations(path: &Path) -> std::io::Result<Vec<(String, u64)>> {
-    Ok(read_text_for_write(path)?
-        .lines()
-        .filter_map(|l| {
-            let (id, at) = l.trim().split_once(' ')?;
-            valid_device_id(id).then_some(())?;
-            Some((id.to_string(), at.trim().parse().ok()?))
-        })
-        .collect())
+    Ok(read_revocations_whole(path)?.0)
 }
 
-fn write_revocations(path: &Path, list: &[(String, u64)]) -> std::io::Result<()> {
-    let text: String = list.iter().map(|(id, at)| format!("{id} {at}\n")).collect();
+/// The revocations (device id, revoked at) and, apart, the non-blank lines that are none (kept when the file is rewritten, t-10553).
+type RevocationsWhole = (Vec<(String, u64)>, Vec<String>);
+
+/// The revocations file read whole, as [`RevocationsWhole`].
+fn read_revocations_whole(path: &Path) -> std::io::Result<RevocationsWhole> {
+    Ok(split_rows(&read_text_for_write(path)?, parse_revocation))
+}
+
+fn parse_revocation(l: &str) -> Option<(String, u64)> {
+    let (id, at) = l.trim().split_once(' ')?;
+    valid_device_id(id).then_some(())?;
+    Some((id.to_string(), at.trim().parse().ok()?))
+}
+
+fn write_revocations(path: &Path, list: &[(String, u64)], kept: &[String]) -> std::io::Result<()> {
+    let mut text: String = list.iter().map(|(id, at)| format!("{id} {at}\n")).collect();
+    text.push_str(&kept_lines(path, kept));
     agora_platform::write_private(path, text.as_bytes())
 }
 
@@ -619,7 +653,7 @@ fn write_revocations(path: &Path, list: &[(String, u64)]) -> std::io::Result<()>
 /// before them has expired, so forgetting them cannot bring a device back), then, beyond [`MAX_REVOCATIONS`], the oldest of those older
 /// than any endorsement can last.
 fn remember_revocation(path: &Path, id: &str, at_ms: u64, now_ms: u64) -> std::io::Result<()> {
-    let mut list = read_revocations(path)?;
+    let (mut list, kept) = read_revocations_whole(path)?;
     let latest = list
         .iter()
         .filter(|(d, _)| d == id)
@@ -643,7 +677,7 @@ fn remember_revocation(path: &Path, id: &str, at_ms: u64, now_ms: u64) -> std::i
             }
         });
     }
-    write_revocations(path, &list)
+    write_revocations(path, &list, &kept)
 }
 
 /// One line of [`REVOCATIONS_AHEAD_FILE`]: a revocation identified by the fields its revoker signed (never by its signature, which can be
@@ -2383,6 +2417,111 @@ mod tests {
         let (done, _) = read_entries(&file);
         assert!(!done.iter().any(|x| x.id == "dev-a"));
         assert!(!is_owner(&file, &entry_a));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // t-10553: a row of the revocations file that does not parse (a hand edit, a damaged line) is kept as it was when the file is
+    // rewritten, never dropped: it is the person's to fix, and it may be the one that stops an old endorsement coming back.
+    #[test]
+    fn a_revocations_row_that_does_not_parse_survives_a_rewrite() {
+        let d = dir("rev-keep-rows");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let k = Key::new();
+        confirm(&file, "dev-a", &k.public(), false).unwrap();
+        let now = crate::grants::now_ms();
+        let path = d.join(REVOCATIONS_FILE);
+        let rows = format!(
+            "dev-old {}\ndev-typo 17x0\n# kept by hand\nnot a row at all\n",
+            now - DAY
+        );
+        std::fs::write(&path, &rows).unwrap();
+
+        assert!(untrust(&file, "dev-a", now).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        for row in ["dev-typo 17x0", "# kept by hand", "not a row at all"] {
+            assert!(
+                text.lines().any(|l| l == row),
+                "{row:?} was dropped:\n{text}"
+            );
+        }
+        let list = read_revocations(&path).unwrap();
+        assert!(list.iter().any(|(id, _)| id == "dev-old"), "{list:?}");
+        assert!(
+            list.iter().any(|(id, at)| id == "dev-a" && *at == now),
+            "{list:?}"
+        );
+        // Kept, not read: a row that does not parse revokes nothing.
+        assert!(!list.iter().any(|(id, _)| id == "dev-typo"), "{list:?}");
+        // A second rewrite keeps each of them once.
+        remember_revocation(&path, "dev-b", now, now).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for row in ["dev-typo 17x0", "# kept by hand", "not a row at all"] {
+            assert_eq!(text.lines().filter(|l| *l == row).count(), 1, "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // t-10553: the same for the owners file: a row that does not parse stays as it was, and never makes a device an owner's.
+    #[test]
+    fn an_owners_row_that_does_not_parse_survives_a_rewrite() {
+        let d = dir("owners-keep-rows");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (a, b, c) = (Key::new(), Key::new(), Key::new());
+        confirm(&file, "dev-a", &a.public(), true).unwrap();
+        let owners = owners_path(&file);
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&owners)
+            .unwrap();
+        std::io::Write::write_all(&mut f, b"dev-bad 04zz\n# the old laptop\n").unwrap();
+        drop(f);
+
+        confirm(&file, "dev-b", &b.public(), true).unwrap();
+        confirm(&file, "dev-c", &c.public(), false).unwrap();
+        assert!(untrust(&file, "dev-a", crate::grants::now_ms()).unwrap());
+        let text = std::fs::read_to_string(&owners).unwrap();
+        for row in ["dev-bad 04zz", "# the old laptop"] {
+            assert!(
+                text.lines().any(|l| l == row),
+                "{row:?} was dropped:\n{text}"
+            );
+        }
+        let (entries, _) = read_entries(&file);
+        let b_entry = entries.iter().find(|e| e.id == "dev-b").unwrap();
+        let c_entry = entries.iter().find(|e| e.id == "dev-c").unwrap();
+        assert!(is_owner(&file, b_entry));
+        assert!(!is_owner(&file, c_entry));
+        assert!(!text.lines().any(|l| l.starts_with("dev-a ")), "{text}");
+        // A second rewrite keeps each of them once.
+        confirm(&file, "dev-c", &c.public(), true).unwrap();
+        let text = std::fs::read_to_string(&owners).unwrap();
+        for row in ["dev-bad 04zz", "# the old laptop"] {
+            assert_eq!(text.lines().filter(|l| *l == row).count(), 1, "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // t-10553: the trusted-devices file already keeps a line it skipped when it is rewritten (write_entries); held here so it stays so.
+    #[test]
+    fn a_trusted_devices_line_that_does_not_parse_survives_a_rewrite() {
+        let d = dir("entries-keep-rows");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (a, b) = (Key::new(), Key::new());
+        confirm(&file, "dev-a", &a.public(), false).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        std::io::Write::write_all(&mut f, b"dev-broken nothex\n").unwrap();
+        drop(f);
+
+        confirm(&file, "dev-b", &b.public(), false).unwrap();
+        assert!(untrust(&file, "dev-a", crate::grants::now_ms()).unwrap());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.lines().any(|l| l == "dev-broken nothex"),
+            "dropped:\n{text}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }
