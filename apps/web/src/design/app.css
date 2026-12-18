@@ -1444,7 +1444,9 @@
      inside this clip, so the separator that starts a wrapped line is not seen. */
   .approval-req__wants { @apply m-0 min-w-0 overflow-hidden text-ink; font-size: var(--text-body); --wants-sep: 0.75rem; }
   .approval-req__wants-line { @apply flex flex-wrap items-baseline; margin-inline-start: calc(-1 * var(--wants-sep)); }
-  .approval-req__wants-what { @apply min-w-0 truncate; flex: 0 1 auto; margin-inline-start: var(--wants-sep); max-width: calc(100% - var(--wants-sep)); }
+  /* t-10494: an ask wider than the whole line (a Turkish ask in the narrowest sidebar, 3 px short at 287 px) wraps to a second line
+     rather than being cut; past two lines it is cut at its end (whole in the tooltip). */
+  .approval-req__wants-what { @apply min-w-0 overflow-hidden; flex: 0 1 auto; margin-inline-start: var(--wants-sep); max-width: calc(100% - var(--wants-sep)); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .approval-req__wants-where { @apply text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
   .approval-req__wants-when { @apply flex-none whitespace-nowrap; }
   .approval-req__wants-machine { @apply min-w-0 truncate; flex: 1 1 3rem; }
