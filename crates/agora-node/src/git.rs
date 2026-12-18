@@ -3848,8 +3848,10 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         fs::write(&target, "kept\n").expect("write");
         let logs = r.dir.join(".git/logs/refs/heads/agent");
         fs::create_dir_all(&logs).expect("mkdir");
-        if agora_platform::symlink(&target, &logs.join("one")).is_err() {
-            return; // No file links here (Windows without the privilege): the folder case below covers this system.
+        if let Err(e) = agora_platform::symlink_file(&target, &logs.join("one")) {
+            // Windows without Developer Mode or elevation: the folder case below covers this system.
+            eprintln!("skipped: no file symlink here ({e})");
+            return;
         }
         let made = create_worktree(&r.dir, &r.wt("w1"), "agent/one", None);
         assert_eq!(fs::read_to_string(&target).expect("read"), "kept\n");
@@ -3907,7 +3909,8 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let packed = r.dir.join(".git/packed-refs");
         fs::rename(&packed, &target).expect("move");
         let kept = fs::read(&target).expect("read");
-        if agora_platform::symlink(&target, &packed).is_err() {
+        if let Err(e) = agora_platform::symlink_file(&target, &packed) {
+            eprintln!("skipped: no file symlink here ({e})");
             return;
         }
         let rolled = start.rollback();

@@ -2211,6 +2211,24 @@ pub fn symlink(target: &std::path::Path, link: &std::path::Path) -> io::Result<(
     }
 }
 
+/// Creates a symbolic link at `link` to the file `target`. Unlike [`symlink`] this works on Windows too, where creating one needs
+/// Developer Mode or an elevated process: without either it fails, and a test that needs such a link skips itself (t-6703).
+pub fn symlink_file(target: &std::path::Path, link: &std::path::Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+    }
+    #[cfg(windows)]
+    {
+        windows::symlink_file(target, link)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        Err(unsupported_io("symbolic links"))
+    }
+}
+
 /// Whether `m` (from `symlink_metadata`) is a reparse point: a Windows junction or symbolic link. Always false on other systems, where
 /// [`std::fs::FileType::is_symlink`] says it.
 pub fn is_reparse_point(m: &std::fs::Metadata) -> bool {

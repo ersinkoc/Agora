@@ -85,11 +85,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that comes while it starts `sleep` (about 1 run in 15 there), so `a_clear_the_node_applied_…` moved to polling `stty size`. `probe()`
   and the wrap test in `crates/agora-tui/tests/history_replay.rs` still trap WINCH around `sleep 0.1`; none has failed yet. If one
   flakes, move it to the same poll.
-- **win: the node's refusal of a file symlink in a Git folder's logs and refs is untested on Windows** (t-5315/t-4618, 2026-12-09).
-  `git::ref_paths::refuse_linked` refuses a symlinked or hard-linked log or ref file, but its symlink tests use
-  `agora_platform::symlink`, which is Unix-only, so they never run on Windows; WHITE measured (agent-85) that git there follows a
-  symlinked reflog and `packed-refs` with Developer Mode on. Needed: a test with a Windows symlink helper, run with Developer Mode on
-  WHITE.
 - **A shared skill's header lines that only a lenient reader takes as keys** (t-5148, 2026-12-09). `skill_header_ok` gives a header
   that holds, after a key, an indented line shaped like `allowed-tools: Bash`, or `description:b`. PyYAML cannot parse such a header, so
   a strict reader sees no key. Claude Code retries a header that fails to parse ("changed its line endings and quoted values"), and

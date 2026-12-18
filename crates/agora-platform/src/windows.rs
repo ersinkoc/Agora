@@ -1700,6 +1700,12 @@ mod alias_tests {
     }
 }
 
+/// A symbolic link at `link` to the file `target` ([`crate::symlink_file`]). Windows creates one without elevation only in
+/// Developer Mode (`SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE`, which std asks for); otherwise it fails with the privilege error.
+pub(crate) fn symlink_file(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
 /// See [`crate::link_dir`]: a junction, made by `cmd`'s own `mklink /J` (no privilege needed, unlike a symbolic link). Both paths
 /// are spelled with `\\`: `mklink` reads a `/` inside one (`h/link`) as a switch. `cmd` also parses `&`, `^` and `%…%` in its
 /// arguments, so this serves test folders only; a real path would need `FSCTL_SET_REPARSE_POINT` instead.
