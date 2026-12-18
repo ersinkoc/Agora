@@ -140,7 +140,8 @@ fn a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail() {
              [[step]]\nwait_file = {g6}\n[[step]]\nreport = \"turn_end\"\n\
              [[step]]\nwait_file = {g7}\n[[step]]\nreport = \"turn_end\"\n\
              [[step]]\nreport = \"session_start\"\nsession_id = \"sess_host1\"\n\
-             [[step]]\nreport = \"session_start\"\nsession_id = \"sess_other\"\n",
+             [[step]]\nreport = \"session_start\"\nsession_id = \"sess_other\"\n\
+             [[step]]\nreport = \"a_newer_tool_s_event\"\nstate = \"working\"\n",
             g1 = serde_json::to_string(&gate(1)).unwrap(),
             g2 = serde_json::to_string(&gate(2)).unwrap(),
             g3 = serde_json::to_string(&gate(3)).unwrap(),
@@ -238,14 +239,21 @@ fn a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail() {
         std::fs::write(gate(g), "").unwrap();
         log_lines(&log, answered);
     }
-    let lines = log_lines(&log, 13);
+    let lines = log_lines(&log, 14);
     let session = n.supervisor.lock().unwrap().session_of(&agent);
     let got = answers(&lines);
+    // ADR-0190 slice 6: the unknown word is audited once for the run, however often it comes, for `agora doctor`.
+    let audit: Vec<String> = std::fs::read_to_string(dir.join("data/mesh-notices.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(" host_event "))
+        .map(|l| l.split_once(' ').unwrap().1.to_string())
+        .collect();
     drop(c);
     drop(n);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(state, Some(AgentState::Blocked), "{lines:?}");
-    assert_eq!(got.len(), 13, "{got:?}");
+    assert_eq!(got.len(), 14, "{got:?}");
     assert_eq!(got[0].0, "child_report:turn_end");
     assert_eq!(
         got[0].1["error"]["data"]["reason"], "process",
@@ -289,4 +297,14 @@ fn a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail() {
     assert_eq!(got[11].1["result"]["accepted"], true, "{got:?}");
     assert_eq!(got[12].1["error"]["data"]["reason"], "session", "{got:?}");
     assert_eq!(session.as_deref(), Some("sess_host1"));
+    assert_eq!(got[13].0, "report:a_newer_tool_s_event");
+    assert_eq!(got[13].1["result"]["accepted"], true, "{got:?}");
+    assert_eq!(
+        audit,
+        [format!(
+            "host_event {} count=1 unknown event=a_newer_tool_s_event",
+            agent.as_str()
+        )],
+        "once per run and word"
+    );
 }

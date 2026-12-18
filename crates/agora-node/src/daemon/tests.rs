@@ -2776,3 +2776,30 @@ fn a_machine_says_its_host_name_now_beside_its_first_id() {
     );
     assert_eq!(host_name(sys(" "), sys("ci-7"), "pc"), "ci-7");
 }
+
+/// ADR-0190 slice 6 (agent-249's read, F1): one run's unknown host event words are audited once each and at most
+/// `HOST_WORDS_PER_RUN` of them, whatever a process inside the agent sends; another run, or the same word again, is judged apart.
+#[test]
+fn a_runs_unknown_host_event_words_are_audited_at_most_a_few() {
+    let mut seen = std::collections::HashSet::new();
+    let agent = AgentId::new("agent-1");
+    let run = Some([1; 16]);
+    let word = |w: &str| (agent.clone(), run, w.to_string());
+    let admitted = (0..20)
+        .filter(|i| super::admit_host_word(&mut seen, word(&format!("w{i}"))))
+        .count();
+    assert_eq!(admitted, super::HOST_WORDS_PER_RUN);
+    assert!(
+        !super::admit_host_word(&mut seen, word("w0")),
+        "a word audited already"
+    );
+    // The agent's next run, and another agent, each have their own few.
+    assert!(super::admit_host_word(
+        &mut seen,
+        (agent.clone(), Some([2; 16]), "w0".to_string())
+    ));
+    assert!(super::admit_host_word(
+        &mut seen,
+        (AgentId::new("agent-2"), run, "w0".to_string())
+    ));
+}

@@ -1517,6 +1517,59 @@ pub fn host_unreached(data_dir: &Path, now_ms: u64) -> Vec<String> {
         .collect()
 }
 
+/// ADR-0190 slice 6: the longest unknown host event word kept in the audit; a longer one is cut.
+pub const HOST_EVENT_WORD_MAX: usize = 32;
+
+/// ADR-0190 slice 6: `event` as the audit keeps it: lowercase letters, digits, `_`, `.` and `-` only (anything else becomes `?`), at most
+/// [`HOST_EVENT_WORD_MAX`] characters. The word is the host's own, untrusted: it never brings a space, a line break or a control
+/// character into the file, and stays short.
+pub fn host_event_word(event: &str) -> String {
+    event
+        .chars()
+        .take(HOST_EVENT_WORD_MAX)
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+/// ADR-0190 slice 6: one line for an event word a host reported that this node does not know, `<ms> host_event <agent> count=1
+/// unknown event=<word>` ([`host_event_word`]), in the same file and under the same rules as [`audit`]. The caller writes it once per
+/// run and word, and only for a report the node took.
+pub fn audit_host_event(path: &Path, now_ms: u64, agent: &AgentId, event: &str) {
+    let outcome = format!("unknown event={}", host_event_word(event));
+    audit_line(path, now_ms, "host_event", agent, 1, &outcome);
+}
+
+/// ADR-0190 slice 6, for `agora doctor`: how many unknown host event lines ([`audit_host_event`]) the audit file in `data_dir` holds
+/// within [`STANDBY_WINDOW`] before `now_ms`, and the newest word. `None` when there are none.
+pub fn host_unknown_events(data_dir: &Path, now_ms: u64) -> Option<(usize, String)> {
+    let text = std::fs::read_to_string(data_dir.join(AUDIT_FILE)).ok()?;
+    let since =
+        now_ms.saturating_sub(u64::try_from(STANDBY_WINDOW.as_millis()).unwrap_or(u64::MAX));
+    let mut found = None;
+    let mut count = 0;
+    for line in text.lines() {
+        let mut words = line.split(' ');
+        let (Some(at), Some("host_event"), Some(_id)) = (words.next(), words.next(), words.next())
+        else {
+            continue;
+        };
+        let Some(word) = line.rsplit_once(" unknown event=").map(|(_, w)| w) else {
+            continue;
+        };
+        if at.parse::<u64>().is_ok_and(|at| at >= since) {
+            count += 1;
+            found = Some(word.to_string());
+        }
+    }
+    found.map(|word| (count, word))
+}
+
 /// Recently observed occupied composers whose latest recorded wake attempt still found the box occupied.
 pub(crate) fn recent_occupied_boxes(data_dir: &Path, now_ms: u64) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(data_dir.join(AUDIT_FILE)) else {
@@ -2224,6 +2277,32 @@ mod tests {
             host_refusal(&told, &n, false, run(Some([1; 16]), None)),
             None
         );
+    }
+
+    /// ADR-0190 slice 6: an unknown host event word is kept bounded (charset and length), and `agora doctor` counts the lines of the
+    /// last hour and names the newest word.
+    #[test]
+    fn unknown_host_event_words_are_bounded_and_counted_for_the_doctor() {
+        assert_eq!(host_event_word("route_changed"), "route_changed");
+        assert_eq!(host_event_word("Bad Word\n\u{1b}x"), "?ad??ord??x");
+        assert_eq!(host_event_word(&"a".repeat(100)).len(), HOST_EVENT_WORD_MAX);
+        let dir = std::env::temp_dir().join(format!("agora-host-word-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(AUDIT_FILE);
+        let hour = u64::try_from(STANDBY_WINDOW.as_millis()).unwrap();
+        let now = 10 * hour;
+        assert_eq!(host_unknown_events(&dir, now), None);
+        let a = AgentId::new("agent-1");
+        audit_host_event(&path, now - hour - 1, &a, "too_old");
+        assert_eq!(host_unknown_events(&dir, now), None, "older than the hour");
+        audit_host_event(&path, now - 5, &a, "first");
+        audit_host_event(&path, now - 1, &AgentId::new("agent-2"), "Second word");
+        assert_eq!(
+            host_unknown_events(&dir, now),
+            Some((2, "?econd?word".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

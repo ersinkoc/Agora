@@ -667,6 +667,39 @@ struct HookReports {
     events: Arc<EventSink>,
     /// ADR-0175 decision 1 (t-6330): the node's mesh, for the mail step of a hook's report.
     mesh: std::sync::Weak<crate::mesh_server::MeshServer>,
+    /// ADR-0190 slice 6: the unknown host event words already audited, per agent and run (at most [`HOST_WORDS_MAX`]).
+    host_words: Mutex<std::collections::HashSet<HostWord>>,
+}
+
+/// ADR-0190 slice 6: one unknown host event word already audited: the agent, its run and the word as the audit keeps it.
+type HostWord = (AgentId, Option<[u8; 16]>, String);
+
+/// ADR-0190 slice 6: the most unknown host event words kept as audited at once; past it the set starts again (a word may then be
+/// audited once more, never more than once per run and word while it holds).
+const HOST_WORDS_MAX: usize = 1024;
+
+/// ADR-0190 slice 6 (agent-249's read, F1): the most unknown event words audited for one run. A report of one is admitted from any
+/// process inside the agent (it carries no mail), so a child tool holding the token could otherwise write a line per new word, 20 a
+/// second, and push the node's own notice lines out of the audit file; past this, a run's further unknown words are not written.
+const HOST_WORDS_PER_RUN: usize = 8;
+
+/// ADR-0190 slice 6: whether `word` (an agent, its run and the word as the audit keeps it) is to be audited now: not yet audited for
+/// that run, and fewer than [`HOST_WORDS_PER_RUN`] audited for it so far. Kept in `seen` when it is.
+fn admit_host_word(seen: &mut std::collections::HashSet<HostWord>, word: HostWord) -> bool {
+    if seen.contains(&word) {
+        return false;
+    }
+    let of_run = seen
+        .iter()
+        .filter(|(agent, run, _)| *agent == word.0 && *run == word.1)
+        .count();
+    if of_run >= HOST_WORDS_PER_RUN {
+        return false;
+    }
+    if seen.len() >= HOST_WORDS_MAX {
+        seen.clear();
+    }
+    seen.insert(word)
 }
 
 /// ADR-0175 decision 1 (t-6330): what the mail rule sees of `agent` when its hook reports ([`crate::hook_mail::Seen`]), with the
@@ -718,6 +751,30 @@ fn mail_seen(
 }
 
 impl HookReports {
+    /// ADR-0190 slice 6: audits an event word a host reported and this node does not know, once per run and word, for `agora doctor`.
+    /// Called only for a report the node took (its process and token).
+    fn note_unknown_host_event(&self, agent: &AgentId, event: &str) {
+        let run = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live_run_id(agent);
+        let word = crate::mesh_notice::host_event_word(event);
+        let admitted = admit_host_word(
+            &mut self.host_words.lock().unwrap_or_else(|e| e.into_inner()),
+            (agent.clone(), run, word),
+        );
+        if !admitted {
+            return;
+        }
+        crate::mesh_notice::audit_host_event(
+            &self.data_dir.join(crate::mesh_notice::AUDIT_FILE),
+            now_ms(),
+            agent,
+            event,
+        );
+    }
+
     fn note_mismatch(&self, agent: &AgentId, run: Option<[u8; 16]>) {
         if let (Some(run), Some(ledger)) = (run, self.events.ledger.get()) {
             if ledger.note_session_mismatch(agent.as_str(), run) {
@@ -1068,6 +1125,9 @@ impl crate::mesh_server::StateReports for HookReports {
             ..*report
         };
         self.accept_report(agent, &report, now)?;
+        if host == Some(None) {
+            self.note_unknown_host_event(agent, ask.event);
+        }
         if !mail_blocks && in_time() && progress(true, remind) {
             return Ok(Some(crate::hook_mail::Verdict {
                 say: crate::hook_mail::Say::Progress,

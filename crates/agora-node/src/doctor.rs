@@ -931,6 +931,13 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
                 unreached.join(", "),
             ));
         }
+        // ADR-0190 slice 6: event words hosts here reported that this node does not know (a newer tool, or a misspelling): each changed
+        // nothing. Shown, not a fault.
+        if let Some((count, word)) = crate::mesh_notice::host_unknown_events(data_dir, now_ms) {
+            let mut c = check("host-events-unknown", Status::Ok, word);
+            c.args = vec![("count", count.to_string())];
+            out.push(c);
+        }
     }
     // t-6322 (ADR-0167 Amendment B): whether an agent whose session ended by itself is resumed for mail here, the latest one, and the
     // ones a bound holds back.

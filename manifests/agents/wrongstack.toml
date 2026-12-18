@@ -1,7 +1,8 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.14.1"
-min_engine = 39
+version = "2026.12.18.1"
+# Engine 42: `[host]` (ADR-0190).
+min_engine = 42
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -38,6 +39,18 @@ path = ".agora-mcp.json"
 format = "json"
 flag = ["--mcp-config", "{config_file}"]
 shared_in_config = true
+
+[host]
+# ADR-0190: started with `--from-agora`, WrongStack is a host: it reports its own state on the agent's report socket, takes its mail in
+# the reports' answers and its wake as an MCP notification it acknowledges, and the node does not read its screen for those. Checked on
+# 1.8.16 on gmktec, 2026-12-18: `wstack --version --json` answers `hostProtocol` `{"name":"agora","version":1,"agoraVersions":[1,2],
+# "features":["host-mode","state","mail","wake.mcp","notify-ack"], ...}`, launch flag `--from-agora`. An older WrongStack (no
+# `hostProtocol` in that answer) runs on the screen rules and the typed wake as before.
+args = ["--from-agora"]
+probe = ["--version", "--json"]
+version_path = "hostProtocol.version"
+versions_path = "hostProtocol.agoraVersions"
+min = 1
 
 [skills]
 # ADR-0122 (M8.4, t-2398): the owner's shared skills, written by the node to a folder of its own (`skills/<name>/<files>` and nothing

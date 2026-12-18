@@ -1007,6 +1007,10 @@ doctor-root-update-status = The Linux root updater status is unavailable ({ $det
 cli-root-update-watcher-inactive = The root updater is paused or its watcher failed (root_update.watcher_inactive).
 doctor-root-update-watcher = The root updater watcher is inactive ({ $detail }). Check agora-root-step.path before retrying.
 doctor-root-update-service-folder = The Agora folder the login services run cannot be read from their registration ({ $detail }), so agora update does not hand releases to the root updater. Reinstall them with agora service install.
+doctor-host-events-unknown = In the last hour, agents in host mode here reported { $count ->
+        [one] an event name
+       *[other] { $count } event names
+    } Agora does not know, counted once per agent run (the newest: { $detail }); each changed nothing. A newer version of the agent may use names this version of Agora does not know yet.
 doctor-host-protocol = { $mode ->
     [host] { $detail } runs in host mode: its program reports its own state and takes its wake as a notification (protocol { $protocol }; the tool says { $version }).
    *[screen] { $detail } runs on its screen rules and the typed wake: its program { $why ->

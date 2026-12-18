@@ -1082,6 +1082,32 @@ same terms (the run's token, a connection of its own, its first line):
   host mode (`disabled` otherwise), and only for the wake waiting for an answer now: an old `notice_id`, another run's, or one already
   answered is `stale`. The answer is as for `agora/report_state`. It changes no state: the host's own reports do.
 
+## A host-mode agent (ADR-0190)
+
+A terminal agent whose kind has `[host]` (`docs/specs/agent-manifest.md`) and whose program answers the probe with a protocol version
+the node speaks is started in host mode: its `[host] args` are added to the launch, and the process (only it, never from the node's own
+environment) gets `AGORA_AGENT_SOCKET` and `AGORA_REPORT_TOKEN` (the report socket and this run's token, as ADR-0118), `AGORA_HOST_PROTOCOL`
+(the version to speak) and `AGORA_AGENT_BIN` (the `agora` program, for `agora mesh stdio`). A launch never waits for the probe: one
+before its answer, or of a program that answers no version, runs as the screen kinds do.
+
+- **Its state** comes from its own `agora/report_state` lines, which name an event (above, on the same terms): `session_start` and
+  `turn_end` are `idle`, `turn_start` and `tool_end` `working`, `approval_request` and `input_request` `blocked`, their `*_resolved`
+  `working`, `exit` and `exit_error` `done`, whatever state the line claims; a word the node does not know changes nothing. It needs no
+  `[hooks]`. A line asking to stand by (`stand_s`) is refused `event`: its wake is below.
+- **Its mail** rides on the answers of `turn_start` and `tool_end` (as a context hook's) and `turn_end` (as a `Stop` hook's), under the
+  rules of ADR-0175, counts and words only. Those events, and `agora/notify_ack`, are taken only from the process the node started,
+  never from one it started in turn (`process`).
+- **Its session** is the first one it reports; another id in the same run is refused `session`.
+- **Its wake** is a notification on its own mesh connection, which it acknowledges (above, "A run in host mode", and
+  `agora/notify_ack`); it is never typed into. A run of a `[host]` kind taken up from the holder after a node restart is neither typed
+  into nor woken until its next launch.
+- `agora doctor` says, per `[host]` kind, which mode a launch would use and why (`host-protocol`), names runs whose last wake did
+  not reach them (`mesh-host-unreached`), and counts, per run, the event words hosts reported in the last hour that this node does
+  not know, naming the newest (`host-events-unknown`): the same word in two runs counts twice. Each such word is recorded once per run
+  and word, at most 8 per run (a report naming one is taken from any process inside the agent, so a child tool cannot fill the file),
+  only for a report the node took, as `<ms> host_event <agent> count=1 unknown event=<word>` in `<data>/mesh-notices.log`; the word
+  is cut to 32 characters, and any character other than lowercase letters, digits, `_`, `.` and `-` becomes `?`.
+
 ## Plan limits (ADR-0156 slice 2)
 
 - A node lists `quota_status` and `task_route_advice` while its hub's last `Welcome` agreed `usage.quota_view.v1` and its messages may

@@ -509,6 +509,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0190 slice 6: the shipped WrongStack kind's `[host]` against WrongStack 1.8.16's own answer to the probe (`wstack --version
+    /// --json`, saved as it printed it): hosted, speaking version 1 (the tool lists 1 and 2; this node speaks 1).
+    #[test]
+    fn the_shipped_wrongstack_kind_is_hosted_by_its_1_8_16_answer() {
+        let manifest = agora_adapters::manifest::Manifest::parse(include_str!(
+            "../../../manifests/agents/wrongstack.toml"
+        ))
+        .unwrap();
+        let spec = manifest.host.unwrap();
+        assert_eq!(spec.args, ["--from-agora"]);
+        let answer =
+            include_bytes!("../../../manifests/agents/fixtures/wrongstack/host_probe_1_8_16.json");
+        assert_eq!(
+            choose(&spec, Ok(answer)),
+            Choice::Host {
+                reported: 1,
+                protocol: 1
+            }
+        );
+    }
+
     #[test]
     fn the_doctor_line_says_the_mode_the_version_and_why() {
         let c = check_of(

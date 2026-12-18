@@ -342,12 +342,12 @@ none for a terminal agent), never in the schema.
 
 **6. Security.** The values are the host's own words, untrusted text shown to the person as written, never a sender's or another
 agent's (T4 holds: nothing from the mesh rides here). They are bounded and plain (point 2), taken only from the run's own process, and
-never put on a command line. A child tool holding the token cannot change what the window shows. T156 gains this half sentence.
+never put on a command line. A child tool holding the token cannot change what the window shows. T158 (the host-mode row) gains this half sentence.
 
 **7. Build slices, after the maintainer's word.** (a) Node: version 2 negotiation, the three parameters with their rules, the events,
 the per-second limit; tests with the fake host (`report = "session_start"` with values, a later `route_changed`, a child's values
 dropped, a bad value dropped alone, a version 1 run that never sends them). (b) Window: the open point, and the WrongStack tile's line;
-a test with the events as the hub sends them. (c) Docs: mesh-tools.md (the host-mode section), this record's build note, T156.
+a test with the events as the hub sends them. (c) Docs: mesh-tools.md (the host-mode section), this record's build note, T158.
 
 **Question for the maintainer.** Version 2 as above (three optional plain values on the existing report, carried into the existing
 session events, no schema change): yes or no?
