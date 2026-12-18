@@ -2182,6 +2182,69 @@ fn a_host_without_the_files_or_with_a_wrong_signature_hands_over_to_the_next() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(s.updated());
+    // t-10451: A answers a clean "not found" (a repository's new address before its transfer): passed by without a word, since B gave it.
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("Not taken from"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    // t-10451: neither address has published it: then each is named, as not having it (yet), and nothing changes.
+    fresh_copy(&s.program);
+    let a = serve_moved(HashMap::new(), "9.9.9", "/none", "/a");
+    let b = serve_moved(HashMap::new(), "9.9.9", "/none", "/b");
+    let out = s.update(
+        &format!("{} {}", url(a, "/a"), url(b, "/b")),
+        &["--version", "9.9.9"],
+    );
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{said}");
+    for host in ["/a/releases/download", "/b/releases/download"] {
+        assert!(
+            said.contains(&format!(
+                "{host}, release 9.9.9: it has not published it (yet)."
+            )),
+            "{host}: {said}"
+        );
+    }
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("No address has published this release yet."),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(s.untouched());
+
+    // t-10451: only a clean "not found" is quiet: an address whose signed list fails otherwise (here a 503) is still named, while B gives it.
+    fresh_copy(&s.program);
+    let a = serve_with_unavailable_once(
+        HashMap::new(),
+        "9.9.9",
+        Some("/releases/download/v9.9.9/agora-manifest.json".into()),
+    );
+    let good = host_files(
+        &s.dir,
+        &s.key,
+        "/b",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let b = serve_moved(good, "9.9.9", "/none", "/b");
+    let a_url = format!("http://127.0.0.1:{a}/releases/download");
+    let out = s.update(
+        &format!("{a_url} {}", url(b, "/b")),
+        &["--version", "9.9.9"],
+    );
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "Not taken from {a_url}, release 9.9.9: it could not be fetched whole."
+        )),
+        "{said}"
+    );
+    assert!(s.updated());
 
     // A names a HIGHER release (9.9.99) under a manifest another key signed: refused, left out, and B's 9.9.9 is installed (said once).
     fresh_copy(&s.program);

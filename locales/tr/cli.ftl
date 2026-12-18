@@ -952,6 +952,7 @@ cli-update-check-failed = Güncellemeler denetlenemedi. En yeni sürüm bulunama
 cli-update-release-not-found = Güncelleme yapılamadı: En yeni sürüm bulunamadı.
 cli-update-checksum = İndirilen dosya yayımlanan sağlama toplamıyla uyuşmuyor. Hiçbir şey değişmedi.
 cli-update-signature = İndirilen dosyanın imzası, sabitlenmiş yayın anahtarıyla doğrulanamadı. Hiçbir şey değişmedi.
+cli-update-not-published = Bu sürümü henüz hiçbir adres yayımlamamış. Hiçbir şey değişmedi.
 cli-update-manifest = Sürümün imzalı listesi bu indirmeyle uyuşmuyor. Hiçbir şey değiştirilmedi.
 cli-update-manifest-version = Sürümün imzalı listesi bu indirmeden farklı bir sürüm için. Hiçbir şey değiştirilmedi.
 cli-update-manifest-channel = Sürümün imzalı listesi bu indirmeden farklı bir tür sürüm (kararlı ya da beta) için. Hiçbir şey değiştirilmedi.
@@ -964,6 +965,7 @@ cli-update-host-refused = { $host } adresinden alınmadı, { $version } sürüm�
     [signature] imzası doğrulanamadı.
     [checksum] bir dosya sağlama toplamıyla uyuşmadı.
     [manifest] imzalı listesi reddedildi.
+    [absent] bu sürümü (henüz) yayımlamamış.
    *[fetch] eksiksiz alınamadı.
 }
 cli-update-host-skipped = { $version } sürümü, onu bildiren hiçbir adresten eksiksiz ve doğrulanmış olarak alınamadı; bunun yerine { $next } sürümü deneniyor.

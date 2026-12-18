@@ -537,7 +537,13 @@ fn listed(
         release::MANIFEST_FILE
     );
     // Both bounded (a hostile or broken host could send an endless file): the manifest to its cap, the signature to the SSHSIG cap.
-    let bytes = fetch_small(&manifest_url, release::MAX_MANIFEST_BYTES).map_err(fail)?;
+    // t-10451: an address that answers a clean "not found" for the signed list has not published this release (yet: a repository's new
+    // address before its transfer): told apart from one that serves something, which is checked and refused as it is.
+    let bytes =
+        match fetch_optional_small(&manifest_url, release::MAX_MANIFEST_BYTES).map_err(fail)? {
+            Some(bytes) => bytes,
+            None => return Err((key!("cli-update-not-published"), String::new())),
+        };
     let sig = fetch_small(
         &format!("{manifest_url}.sig"),
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
@@ -808,6 +814,8 @@ fn why_not(id: &str) -> &'static str {
         "checksum"
     } else if id.starts_with("cli-update-manifest") {
         "manifest"
+    } else if id == key!("cli-update-not-published") {
+        "absent"
     } else {
         "fetch"
     }
@@ -897,8 +905,13 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     // release it does not serve, or one that is not the project's, never keeps the others from updating). Every host's files are
     // checked under the same pinned key, so no host is trusted by being asked.
     let mut first_error = None;
+    // t-10451: an address that has not published the release, kept for the error only when no other address answers better.
+    let mut not_published = None;
     let fetched = loop {
         let mut got = None;
+        // t-10451: the addresses passed by because they have not published the release (a clean "not found"): said only when no address
+        // gives it, so a repository's new address that does not exist yet does not read like a failure on every update.
+        let mut unpublished = Vec::new();
         for &i in &order {
             // `--check` asks only for the host's signed list (a release below the first with one has none: its claim stands as it is).
             let attempt = if o.check {
@@ -911,6 +924,10 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                     base = hosts.bases[i].clone();
                     got = Some(Ok(download));
                     break;
+                }
+                Err(e) if e.0 == key!("cli-update-not-published") => {
+                    unpublished.push(i);
+                    not_published.get_or_insert(e);
                 }
                 Err(e) => {
                     // Said at once (never silent): which address was passed by, and why.
@@ -928,6 +945,16 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         }
         if let Some(done) = got {
             break done;
+        }
+        for i in unpublished {
+            say.out(
+                key!("cli-update-host-refused"),
+                &[
+                    ("host", hosts.bases[i].clone().into()),
+                    ("version", wanted.clone().into()),
+                    ("why", "absent".into()),
+                ],
+            );
         }
         if o.version.is_none() {
             for &i in &order {
@@ -966,6 +993,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         }
         break Err(first_error
             .take()
+            .or_else(|| not_published.take())
             .unwrap_or((key!("cli-update-failed"), String::new())));
     };
     if o.check && fetched.is_ok() {

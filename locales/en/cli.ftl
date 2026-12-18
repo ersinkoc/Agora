@@ -995,6 +995,7 @@ cli-update-check-failed = Could not check for updates. The newest release could 
 cli-update-release-not-found = The update did not happen: could not find the newest release.
 cli-update-checksum = The download does not match its published checksum. Nothing was changed.
 cli-update-signature = The download's signature is not valid for the pinned release key. Nothing was changed.
+cli-update-not-published = No address has published this release yet. Nothing was changed.
 cli-update-manifest = The release's signed list does not match this download. Nothing was changed.
 cli-update-manifest-version = The release's signed list is for a different version than this download. Nothing was changed.
 cli-update-manifest-channel = The release's signed list is for a different kind of release (stable or beta) than this download. Nothing was changed.
@@ -1007,6 +1008,7 @@ cli-update-host-refused = Not taken from { $host }, release { $version }: { $why
     [signature] its signature did not check out.
     [checksum] a file did not match its checksum.
     [manifest] its signed list was refused.
+    [absent] it has not published it (yet).
    *[fetch] it could not be fetched whole.
 }
 cli-update-host-skipped = Release { $version } could not be had whole and checked at any address that names it, so release { $next } is tried instead.
