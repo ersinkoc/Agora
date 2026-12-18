@@ -1491,6 +1491,234 @@ mod server_tests {
         node
     }
 
+    /// t-10672: a handoff's record is written and synced with no lock held. While its write is held, the node's other mesh calls go
+    /// on (another agent's message is filed, the inbox is read); the receiver is handed nothing numbered above the handoff and counts
+    /// nothing above it as unread, so it can never read past it; a retry of the same delivery is asked to come back. Once written, the
+    /// handoff and the message come in number order. A write that fails, or panics, ends the hold and leaves nothing reserved: the
+    /// message is handed out and the same delivery is taken afterwards.
+    #[test]
+    fn a_handoffs_record_is_written_outside_the_locks_and_holds_back_only_its_agents_newer_items() {
+        use crate::handoff_store::gate::{hold, Then};
+        let guard = TempDir::new("write-off-lock");
+        let dir = guard.0.clone();
+        let node = Arc::new(MeshServer::new(&dir, Limits::default()).unwrap());
+        node.open_handoffs(&dir).unwrap();
+        node.mesh.lock().unwrap().reserve_ids(100, 10_000);
+        let receiver = AgentId::new("receiver");
+        for id in ["receiver", "peer"] {
+            node.mesh.lock().unwrap().register(AgentInfo {
+                id: AgentId::new(id),
+                kind: "fixture".into(),
+                node: "local".into(),
+                project: "shared".into(),
+                label: String::new(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        }
+        node.bind_handoff_run(&receiver, "shared", Some([2; 16]));
+        let bodies = |node: &MeshServer| -> Vec<String> {
+            let mesh = node.mesh.lock().unwrap();
+            mesh.inbox(&receiver, None, 10)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind != "presence")
+                .map(|m| m.body)
+                .collect()
+        };
+        let send = |node: &MeshServer, body: &str| {
+            node.mesh
+                .lock()
+                .unwrap()
+                .send_message(&AgentId::new("peer"), "receiver", body, &[], None, now_ms())
+                .unwrap();
+        };
+        let until = now_ms() + 60_000;
+        let deliver = |id: u8| {
+            let node = Arc::clone(&node);
+            std::thread::spawn(move || {
+                node.deliver_handoff(handoff(id, "receiver", 2, until), now_ms())
+            })
+        };
+        let unread = |node: &MeshServer| {
+            node.mesh
+                .lock()
+                .unwrap()
+                .unread(&receiver)
+                .map_or(0, |u| u.count)
+        };
+        // Held: the other calls go on; nothing above the handoff is handed out or counted.
+        let (began, then) = hold(&dir);
+        let first = deliver(1);
+        began.recv().unwrap();
+        // On a helper thread with a bound: a write under the broker's lock would fail here, not hang.
+        let (sent, done) = std::sync::mpsc::channel();
+        let other = Arc::clone(&node);
+        std::thread::spawn(move || {
+            other
+                .mesh
+                .lock()
+                .unwrap()
+                .send_message(
+                    &AgentId::new("peer"),
+                    "receiver",
+                    "while it is written",
+                    &[],
+                    None,
+                    now_ms(),
+                )
+                .unwrap();
+            sent.send(()).unwrap();
+        });
+        assert!(
+            done.recv_timeout(std::time::Duration::from_secs(30))
+                .is_ok(),
+            "other mesh calls go on while the record is written"
+        );
+        assert!(bodies(&node).is_empty(), "{:?}", bodies(&node));
+        assert_eq!(unread(&node), 0);
+        // A retry while it is written waits for that write and gets the same receipt.
+        let retry = deliver(1);
+        then.send(Then::Write).unwrap();
+        assert_eq!(
+            first.join().unwrap().unwrap(),
+            retry.join().unwrap().unwrap()
+        );
+        assert_eq!(bodies(&node), ["s", "while it is written"]);
+        assert_eq!(unread(&node), 2);
+        // A failed write and a panicking one each end the hold and reserve nothing.
+        for (n, end) in [(3u8, Then::Fail), (4u8, Then::Panic)] {
+            let (began, then) = hold(&dir);
+            let held = deliver(n);
+            began.recv().unwrap();
+            send(&node, &format!("after {n}"));
+            then.send(end).unwrap();
+            let outcome = held.join();
+            if let Ok(answer) = outcome {
+                assert_eq!(
+                    answer.unwrap_err().code,
+                    agora_protocol::ErrorCode::MeshUnavailable
+                );
+            }
+            assert_eq!(bodies(&node).last().unwrap(), &format!("after {n}"));
+            assert_eq!(
+                record_files(&dir).len(),
+                usize::from(n - 2),
+                "nothing stored by the write that did not end well"
+            );
+            node.deliver_handoff(handoff(n, "receiver", 2, until), now_ms())
+                .unwrap();
+        }
+        assert_eq!(record_files(&dir).len(), 3);
+        assert!(node
+            .mesh
+            .lock()
+            .unwrap()
+            .slow_durable_holds(u64::MAX, 0)
+            .is_empty());
+    }
+
+    /// t-10672: the records a delivery's prune takes out are removed whatever its answer: a delivery refused after the prune (its
+    /// sender over the rate) leaves the expired record neither on disk nor counted.
+    #[test]
+    fn a_refused_delivery_still_removes_what_its_prune_took_out() {
+        let guard = TempDir::new("prune-refused");
+        let dir = guard.0.clone();
+        let limits = Limits {
+            messages_per_window: 1,
+            ..Limits::default()
+        };
+        let node = MeshServer::new(&dir, limits).unwrap();
+        node.open_handoffs(&dir).unwrap();
+        node.mesh.lock().unwrap().reserve_ids(100, 10_000);
+        for (id, run) in [("receiver", 2u8), ("other", 5u8)] {
+            let agent = AgentId::new(id);
+            node.mesh.lock().unwrap().register(AgentInfo {
+                id: agent.clone(),
+                kind: "fixture".into(),
+                node: "local".into(),
+                project: "shared".into(),
+                label: String::new(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+            node.bind_handoff_run(&agent, "shared", Some([run; 16]));
+        }
+        node.deliver_handoff(handoff(1, "receiver", 2, 1_000), 10)
+            .unwrap();
+        assert_eq!(record_files(&dir).len(), 1);
+        // Its run ends: past its deadline the record is the prune's.
+        node.bind_handoff_run(&AgentId::new("receiver"), "", None);
+        let refused = node
+            .deliver_handoff(handoff(2, "other", 5, 100_000), 2_000)
+            .unwrap_err();
+        assert_eq!(refused.code, agora_protocol::ErrorCode::MeshRateLimited);
+        assert!(record_files(&dir).is_empty(), "{:?}", record_files(&dir));
+        let held = node.handoffs.lock().unwrap();
+        assert_eq!(held.as_ref().unwrap().store.counted(), (0, 0));
+    }
+
+    /// t-10672, a measurement, not a check (run with `--ignored --nocapture`): while 300 handoffs of 12 KiB are delivered one after
+    /// another (each record written and synced), a second thread takes the broker's lock every millisecond, as any mesh call does,
+    /// and the time it waits for it is reported.
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_the_brokers_lock_wait_while_handoffs_are_written() {
+        let guard = TempDir::new("lock-wait");
+        let dir = guard.0.clone();
+        let limits = Limits {
+            messages_per_window: 1_000_000,
+            ..Limits::default()
+        };
+        let node = Arc::new(MeshServer::new(&dir, limits).unwrap());
+        node.open_handoffs(&dir).unwrap();
+        node.mesh.lock().unwrap().reserve_ids(100, 1_000_000);
+        let receiver = AgentId::new("receiver");
+        node.mesh.lock().unwrap().register(AgentInfo {
+            id: receiver.clone(),
+            kind: "fixture".into(),
+            node: "local".into(),
+            project: "shared".into(),
+            label: String::new(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        node.bind_handoff_run(&receiver, "shared", Some([2; 16]));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let probe = {
+            let (node, stop) = (Arc::clone(&node), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut waits = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let t = std::time::Instant::now();
+                    drop(node.mesh.lock().unwrap());
+                    waits.push(t.elapsed());
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                waits
+            })
+        };
+        let t = std::time::Instant::now();
+        for n in 0..300u32 {
+            let mut delivery = handoff(0, "receiver", 2, now_ms() + 600_000);
+            delivery.delivery_id = [n.to_le_bytes().as_slice(), &[7; 12]].concat();
+            delivery.summary = "x".repeat(12 * 1024);
+            node.deliver_handoff(delivery, now_ms()).unwrap();
+        }
+        let total = t.elapsed();
+        stop.store(true, Ordering::Relaxed);
+        let mut waits = probe.join().unwrap();
+        waits.sort();
+        let at = |q: f64| waits[((waits.len() - 1) as f64 * q) as usize];
+        eprintln!(
+            "300 handoffs in {total:?}; broker lock wait over {} probes: p50 {:?} p99 {:?} worst {:?}",
+            waits.len(),
+            at(0.5),
+            at(0.99),
+            waits[waits.len() - 1]
+        );
+    }
+
     fn handoff(
         id: u8,
         agent: &str,

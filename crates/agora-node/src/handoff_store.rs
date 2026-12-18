@@ -127,7 +127,125 @@ pub(crate) enum InsertError {
 pub(crate) struct Store<D = DeliverTaskHandoff> {
     root: PathBuf,
     records: BTreeMap<Id, (Record<D>, usize)>,
+    /// t-10672: records being written outside the store's lock ([`Self::reserve`]), with their size: they count toward the limits
+    /// and a delivery of one of their ids is refused as present, until [`Self::commit`] or [`Self::abandon`].
+    pending: BTreeMap<Id, usize>,
+    /// t-10672: records taken out by a prune whose file is being removed outside the store's lock ([`Self::take_expired`]), with
+    /// their size, which still counts until [`Self::removed`] says the file is gone. Their ids are refused as present meanwhile.
+    removing: BTreeMap<Id, usize>,
+    /// t-10672: records whose file could not be removed: they still count, and the next prune tries again under the lock.
+    unremoved: BTreeMap<Id, usize>,
     bytes: usize,
+}
+
+/// t-10672: a record [`Store::reserve`] made room for, to be written with [`Reservation::write`] outside the store's lock and then
+/// committed or abandoned.
+pub(crate) struct Reservation<D = DeliverTaskHandoff> {
+    id: Id,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    record: Record<D>,
+}
+
+impl<D> Reservation<D> {
+    pub fn id(&self) -> Id {
+        self.id
+    }
+
+    pub fn record(&self) -> &Record<D> {
+        &self.record
+    }
+
+    /// Writes the record's file and makes it durable (the file and its folder synced). Takes no lock: call it with none held.
+    pub fn write(&self) -> io::Result<()> {
+        #[cfg(test)]
+        gate::wait(&self.path)?;
+        agora_platform::write_private(&self.path, &self.bytes)
+    }
+}
+
+/// t-10672: a test holds a record's write under a folder until it says how it ends.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+pub(crate) mod gate {
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::Mutex;
+
+    /// How a held write ends.
+    pub(crate) enum Then {
+        Write,
+        Fail,
+        Panic,
+    }
+
+    type Gate = (PathBuf, Sender<()>, Receiver<Then>);
+    static GATES: Mutex<Vec<Gate>> = Mutex::new(Vec::new());
+
+    /// Holds the next write under `root`: the first receiver says it began, the sender says how it ends.
+    pub(crate) fn hold(root: &Path) -> (Receiver<()>, Sender<Then>) {
+        let (began, began_rx) = channel();
+        let (then_tx, then) = channel();
+        GATES
+            .lock()
+            .unwrap()
+            .push((root.to_path_buf(), began, then));
+        (began_rx, then_tx)
+    }
+
+    pub(super) fn wait(path: &Path) -> std::io::Result<()> {
+        let gate = {
+            let mut gates = GATES.lock().unwrap();
+            let at = gates.iter().position(|(root, ..)| path.starts_with(root));
+            at.map(|at| gates.remove(at))
+        };
+        let Some((_, began, then)) = gate else {
+            return Ok(());
+        };
+        began.send(()).unwrap();
+        match then.recv().unwrap() {
+            Then::Write => Ok(()),
+            Then::Fail => Err(std::io::Error::other("held write failed")),
+            Then::Panic => panic!("held write panicked"),
+        }
+    }
+}
+
+impl<D> Store<D> {
+    /// What counts toward the limits: records (also those being written or removed) and bytes.
+    #[cfg(test)]
+    pub fn counted(&self) -> (usize, usize) {
+        let n =
+            self.records.len() + self.pending.len() + self.removing.len() + self.unremoved.len();
+        (n, self.bytes)
+    }
+
+    /// t-10672: the files [`remove_files`] removed no longer count; one it could not remove still does, and the next prune tries again.
+    pub fn removed(&mut self, gone: &[(Id, bool)]) {
+        for (id, gone) in gone {
+            if let Some(bytes) = self.removing.remove(id) {
+                if *gone {
+                    self.bytes -= bytes;
+                } else {
+                    self.unremoved.insert(*id, bytes);
+                }
+            }
+        }
+    }
+}
+
+/// t-10672: removes the files of the records [`Store::take_expired`] took out, outside the store's lock; each id with whether its file
+/// is gone (a file that was not there counts as gone), for [`Store::removed`].
+pub(crate) fn remove_files(root: &Path, ids: &[Id]) -> Vec<(Id, bool)> {
+    ids.iter()
+        .map(|id| {
+            let gone = match std::fs::remove_file(root.join(filename(*id))) {
+                Ok(()) => true,
+                Err(e) => e.kind() == io::ErrorKind::NotFound,
+            };
+            (*id, gone)
+        })
+        .collect()
 }
 
 fn filename(id: Id) -> String {
@@ -209,6 +327,9 @@ impl<D: Delivery> Store<D> {
         let mut store = Self {
             root: root.to_path_buf(),
             records: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            removing: BTreeMap::new(),
+            unremoved: BTreeMap::new(),
             bytes: 0,
         };
         let mut found = Vec::new();
@@ -288,7 +409,9 @@ impl<D: Delivery> Store<D> {
     /// Whether one more record holding `delivery` fits the limits. A record's size does not
     /// depend on its number, so this is answered before a number is taken.
     pub fn room_for(&self, delivery: &D) -> Result<(), InsertError> {
-        if self.records.len() >= MAX_RECORDS {
+        if self.records.len() + self.pending.len() + self.removing.len() + self.unremoved.len()
+            >= MAX_RECORDS
+        {
             return Err(InsertError::Full {
                 resource: D::RECORD_LIMIT,
                 limit: MAX_RECORDS,
@@ -307,7 +430,11 @@ impl<D: Delivery> Store<D> {
     /// read then): that file stays for the next start, so a retry is refused for now (F1640), never written over it as a second
     /// entry. Only a proven absence passes. Like [`Self::room_for`], answered before a number is taken (review of #1221).
     pub fn present(&self, id: &Id) -> Result<(), InsertError> {
-        if self.records.contains_key(id) {
+        if self.records.contains_key(id)
+            || self.pending.contains_key(id)
+            || self.removing.contains_key(id)
+            || self.unremoved.contains_key(id)
+        {
             return Err(InsertError::Storage(io::ErrorKind::AlreadyExists.into()));
         }
         match std::fs::symlink_metadata(self.root.join(filename(*id))) {
@@ -317,16 +444,56 @@ impl<D: Delivery> Store<D> {
         }
     }
 
+    /// [`Self::reserve`], [`Reservation::write`] and [`Self::commit`] (or [`Self::abandon`]) at once (the tests' way to fill a store).
+    #[cfg(test)]
     pub fn insert(&mut self, record: Record<D>) -> Result<(), InsertError> {
+        let reservation = self.reserve(record)?;
+        if let Err(e) = reservation.write() {
+            self.abandon(&reservation.id);
+            return Err(InsertError::Storage(e));
+        }
+        self.commit(reservation);
+        Ok(())
+    }
+
+    /// t-10672: makes room for `record` (its id not present, within the limits) and counts it, so its file can be written without the
+    /// store's lock. Commit it once written ([`Self::commit`]), or abandon it ([`Self::abandon`]); until then a delivery of its id is
+    /// refused as present, as one whose file is on disk but not loaded is.
+    pub fn reserve(&mut self, record: Record<D>) -> Result<Reservation<D>, InsertError> {
         let id = record.id().map_err(InsertError::Storage)?;
         self.present(&id)?;
         self.room_for(&record.delivery)?;
-        let path = self.root.join(filename(id));
         let bytes = record.bytes().map_err(InsertError::Storage)?;
-        agora_platform::write_private(&path, &bytes).map_err(InsertError::Storage)?;
-        self.records.insert(id, (record, bytes.len()));
+        self.pending.insert(id, bytes.len());
         self.bytes += bytes.len();
-        Ok(())
+        Ok(Reservation {
+            id,
+            path: self.root.join(filename(id)),
+            bytes,
+            record,
+        })
+    }
+
+    /// t-10672: whether a record of `id` is being written now ([`Self::reserve`]).
+    pub fn is_pending(&self, id: &Id) -> bool {
+        self.pending.contains_key(id)
+    }
+
+    /// t-10672: the reserved record is written: it is one of the store's.
+    pub fn commit(&mut self, reservation: Reservation<D>) {
+        let Reservation {
+            id, bytes, record, ..
+        } = reservation;
+        self.pending.remove(&id);
+        self.records.insert(id, (record, bytes.len()));
+    }
+
+    /// t-10672: the reserved record `id` was not written (or its write failed): it no longer counts. A file a failed write left is the
+    /// platform's temporary, which the next start removes.
+    pub fn abandon(&mut self, id: &Id) {
+        if let Some(bytes) = self.pending.remove(id) {
+            self.bytes -= bytes;
+        }
     }
 
     /// A receipt remains until its deadline. Payloads for live runs remain available to the
@@ -338,18 +505,59 @@ impl<D: Delivery> Store<D> {
     /// [`Self::prune`] with the whole record to judge (t-6322: a carried run's record is kept no longer than its acceptance and
     /// [`MAX_VALIDITY_MS`]).
     pub fn prune_records(&mut self, now: u64, live: impl Fn(&Record<D>) -> bool) {
+        let ids = self.take_expired(now, live);
+        let gone = remove_files(&self.root, &ids);
+        self.removed(&gone);
+    }
+
+    /// t-10672: takes out the records [`Self::prune_records`] would drop, and returns their ids for [`remove_files`] outside the
+    /// store's lock; their sizes count until [`Self::removed`]. The files an earlier prune could not remove are tried again here, under
+    /// the lock (rare), so no two prunes ever remove the same file and none removes a file of a record that came back under its id.
+    pub fn take_expired(&mut self, now: u64, live: impl Fn(&Record<D>) -> bool) -> Vec<Id> {
+        let again: Vec<Id> = self.unremoved.keys().copied().collect();
+        let gone = remove_files(&self.root, &again);
+        for (id, gone) in gone {
+            if gone {
+                if let Some(bytes) = self.unremoved.remove(&id) {
+                    self.bytes -= bytes;
+                }
+            }
+        }
+        let mut taken = Vec::new();
         self.records.retain(|id, (record, bytes)| {
             if record.deadline() > now || live(record) {
                 return true;
             }
-            if std::fs::remove_file(self.root.join(filename(*id)))
-                .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
-            {
-                return true;
-            }
-            self.bytes -= *bytes;
+            taken.push((*id, *bytes));
             false
         });
+        let ids = taken.iter().map(|(id, _)| *id).collect();
+        self.removing.extend(taken);
+        ids
+    }
+
+    /// t-10672: [`Self::room_for`], removing first the files of what a prune just took out ([`Self::take_expired`], `doomed`) when
+    /// there is no room without them: a store full of expired records takes the new one, as when a prune removed its files at once.
+    /// Otherwise the files are left to the caller, which removes them with no lock held.
+    pub fn room_for_pruned(
+        &mut self,
+        delivery: &D,
+        doomed: &mut Vec<Id>,
+    ) -> Result<(), InsertError> {
+        match self.room_for(delivery) {
+            Err(InsertError::Full { .. }) if !doomed.is_empty() => {
+                let gone = remove_files(&self.root, doomed);
+                self.removed(&gone);
+                doomed.clear();
+                self.room_for(delivery)
+            }
+            result => result,
+        }
+    }
+
+    /// The folder this store keeps its files in.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 }
 
@@ -470,6 +678,80 @@ mod tests {
             times[times.len() - 1],
             prune
         );
+    }
+
+    /// t-10672: a reserved record counts toward the limits and its id is present until it is committed (then it is a record, read
+    /// back after a restart) or abandoned (then nothing is left, also after a restart). A prune's files are removed apart from it: one
+    /// that could not be removed still counts and is tried again.
+    #[test]
+    fn a_reserved_record_counts_until_it_is_committed_or_abandoned() {
+        let dir = TempDir::new("reserve");
+        let mut store = Store::open(&dir.0).unwrap();
+        let Ok(kept) = store.reserve(record(1, "kept".into())) else {
+            panic!("reserved")
+        };
+        let Ok(dropped) = store.reserve(record(2, "dropped".into())) else {
+            panic!("reserved")
+        };
+        let reserved = store.bytes;
+        assert!(reserved > 0);
+        assert!(store.is_pending(&kept.id()));
+        assert!(store.present(&kept.id()).is_err());
+        assert_eq!(store.records.len(), 0);
+        kept.write().unwrap();
+        let kept_id = kept.id();
+        store.commit(kept);
+        store.abandon(&dropped.id());
+        assert!(!store.is_pending(&kept_id));
+        assert!(store.get(&kept_id).is_some());
+        assert!(store.present(&dropped.id()).is_ok());
+        assert_eq!(store.bytes, size_on_disk(&dir.0));
+        assert!(reserved > store.bytes);
+        drop(store);
+        let mut store = Store::<DeliverTaskHandoff>::open(&dir.0).unwrap();
+        assert_eq!(store.records.len(), 1);
+        assert_eq!(store.bytes, size_on_disk(&dir.0));
+        // A prune: the file comes out apart from the store; one that cannot be removed (a folder in its place) still counts.
+        let ids = store.take_expired(u64::MAX, |_| false);
+        assert_eq!(ids, [kept_id]);
+        assert_eq!(store.records.len(), 0);
+        let path = dir.0.join(filename(kept_id));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let gone = remove_files(&dir.0, &ids);
+        store.removed(&gone);
+        assert_eq!(gone, [(kept_id, false)]);
+        assert!(store.bytes > 0, "still counted");
+        assert!(store.present(&kept_id).is_err());
+        std::fs::remove_dir(&path).unwrap();
+        let ids = store.take_expired(u64::MAX, |_| false);
+        assert!(ids.is_empty(), "tried again by the prune itself");
+        assert_eq!(store.bytes, 0);
+        assert!(store.present(&kept_id).is_ok());
+    }
+
+    /// t-10672: a store full of expired records takes a new one: the prune's files are removed at once when there is no room without
+    /// them (and left to the caller otherwise); a full store of live records still refuses.
+    #[test]
+    fn a_store_full_of_expired_records_makes_room_at_once() {
+        let dir = TempDir::new("full-expired");
+        let mut store = Store::open(&dir.0).unwrap();
+        for n in 1..=MAX_RECORDS as u64 {
+            store.records.insert(id_of(n), (record(n, "x".into()), 10));
+            store.bytes += 10;
+        }
+        let next = record(MAX_RECORDS as u64 + 1, "new".into());
+        let mut doomed = store.take_expired(0, |_| false);
+        assert!(doomed.is_empty());
+        assert!(matches!(
+            store.room_for_pruned(&next.delivery, &mut doomed),
+            Err(InsertError::Full { .. })
+        ));
+        let mut doomed = store.take_expired(u64::MAX, |_| false);
+        assert_eq!(doomed.len(), MAX_RECORDS);
+        assert!(store.room_for_pruned(&next.delivery, &mut doomed).is_ok());
+        assert!(doomed.is_empty(), "removed at once");
+        assert_eq!(store.bytes, 0);
     }
 
     #[test]

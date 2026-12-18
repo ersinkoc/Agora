@@ -1792,6 +1792,104 @@ struct Handoffs<D = agora_protocol::v1::DeliverTaskHandoff> {
     runs: HashMap<AgentId, (String, crate::handoff_store::Id)>,
 }
 
+/// t-10672: how many durable record writes ended ([`MeshServer::write_durable`]), told to whoever waits for one. Its lock is taken
+/// with no other held.
+#[derive(Default)]
+struct DurableWrites {
+    ended: Mutex<u64>,
+    told: Condvar,
+}
+
+impl DurableWrites {
+    fn seen(&self) -> u64 {
+        *self.ended.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A write ended (stored, failed or given up). Called with no lock held.
+    fn done(&self) {
+        *self.ended.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.told.notify_all();
+    }
+
+    /// Waits until a write ended after `seen` was read; `false` when none did before `deadline` (a stuck disk: the retry is
+    /// answered as unavailable, and the hub tries again later).
+    fn wait_past(&self, seen: u64, deadline: Instant) -> bool {
+        let ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (ended, _) = self
+            .told
+            .wait_timeout_while(ended, left, |ended| *ended == seen)
+            .unwrap_or_else(|e| e.into_inner());
+        *ended != seen
+    }
+}
+
+/// t-10672: how long a retry of a delivery being written waits for that write (all its attempts together).
+const DURABLE_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// t-10672: the records a delivery's prune took out of a store ([`crate::handoff_store::Store::take_expired`]). Made before the
+/// delivery takes its locks, so it is dropped after them on every way out (a refusal, a stored record, a panic): it removes their
+/// files with no lock held, then tells the store which are gone. Without it a refused delivery would leave them counted for good.
+struct Pruned<'a, D> {
+    slot: &'a Mutex<Option<Handoffs<D>>>,
+    root: PathBuf,
+    ids: Vec<crate::handoff_store::Id>,
+}
+
+impl<'a, D> Pruned<'a, D> {
+    fn new(slot: &'a Mutex<Option<Handoffs<D>>>) -> Self {
+        Self {
+            slot,
+            root: PathBuf::new(),
+            ids: Vec::new(),
+        }
+    }
+
+    fn take(&mut self, root: &Path, ids: Vec<crate::handoff_store::Id>) {
+        self.root = root.to_path_buf();
+        self.ids = ids;
+    }
+}
+
+impl<D> Drop for Pruned<'_, D> {
+    fn drop(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let gone = crate::handoff_store::remove_files(&self.root, &self.ids);
+        if let Some(held) = self.slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            held.store.removed(&gone);
+        }
+    }
+}
+
+/// t-10672: a durable record being written outside the locks ([`MeshServer::write_durable`]). Dropped while still armed (a panic on
+/// the way), it abandons the reservation and ends the broker's hold on the record's number, so one agent's inbox is never held back
+/// for longer than the write.
+struct DurableWrite<'a, D: crate::handoff_store::Delivery> {
+    server: &'a MeshServer,
+    slot: &'a Mutex<Option<Handoffs<D>>>,
+    agent: &'a AgentId,
+    number: u64,
+    id: crate::handoff_store::Id,
+    armed: bool,
+}
+
+impl<D: crate::handoff_store::Delivery> Drop for DurableWrite<'_, D> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut mesh = self.server.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = self.slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            held.store.abandon(&self.id);
+        }
+        mesh.release_durable(self.agent, self.number);
+        drop(mesh);
+        self.server.durable_writes.done();
+    }
+}
+
 fn handoff_message(record: &crate::handoff_store::Record) -> agora_mesh::broker::Message {
     use agora_mesh::broker::{Message, Provenance};
     let d = &record.delivery;
@@ -1962,10 +2060,13 @@ pub struct MeshServer {
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.
     local_board_events: Mutex<Option<Instant>>,
     dir: PathBuf,
-    // When both locks are needed, take the broker before the handoff store. This orders
-    // a durable write and publication with MCP cursors and with the next run of an agent.
+    // When both locks are needed, take the broker before the handoff store. A durable record is written with neither held
+    // (t-10672): the broker holds back its agent's newer items until it is published ([`agora_mesh::broker::Mesh::hold_durable`]),
+    // which keeps it in order with MCP cursors; the commit rechecks the agent's run under both locks.
     handoffs: Mutex<Option<Handoffs>>,
     acceptance_notices: Mutex<Option<Handoffs<AcceptanceNotice>>>,
+    /// t-10672: counts the durable record writes that ended, for a retry of a delivery being written to wait on.
+    durable_writes: DurableWrites,
     /// t-6322 (step 2b-2b): the runs whose ADR-0109 records still belong to an agent besides its current one ([`CarriedRuns`]). Taken
     /// after the handoff stores when both are held.
     carried: Mutex<CarriedRuns>,

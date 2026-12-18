@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// t-10672: how long a durable record's write may hold its agent's newer items back before the node's log says so.
+const SLOW_DURABLE_WRITE_MS: u64 = 10_000;
+
 impl MeshServer {
     /// `dir` holds the per-agent sockets. Keep its path short: Unix socket paths are limited to about 100 bytes.
     pub fn new(dir: &Path, limits: Limits) -> io::Result<Self> {
@@ -84,6 +87,7 @@ impl MeshServer {
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
             acceptance_notices: Mutex::new(None),
+            durable_writes: DurableWrites::default(),
             carried: Mutex::new(CarriedRuns::default()),
             inbox_store: Arc::new(Mutex::new(None)),
             inbox_writer: Mutex::new(None),
@@ -1056,6 +1060,25 @@ impl MeshServer {
         delivery: AcceptanceNotice,
         now: u64,
     ) -> Result<AcceptanceReceipt, agora_protocol::Error> {
+        // t-10672: as [`Self::deliver_handoff`], a retry of a notice being written waits for that write.
+        let deadline = Instant::now() + DURABLE_RETRY_WAIT;
+        loop {
+            let seen = self.durable_writes.seen();
+            let mut written_now = false;
+            let answer =
+                self.deliver_acceptance_notice_once(delivery.clone(), now, &mut written_now);
+            if !written_now || !self.durable_writes.wait_past(seen, deadline) {
+                return answer;
+            }
+        }
+    }
+
+    fn deliver_acceptance_notice_once(
+        &self,
+        delivery: AcceptanceNotice,
+        now: u64,
+        written_now: &mut bool,
+    ) -> Result<AcceptanceReceipt, agora_protocol::Error> {
         use crate::handoff_store::{Id, InsertError, Record};
         use agora_protocol::{Error, ErrorCode};
         let invalid =
@@ -1070,6 +1093,8 @@ impl MeshServer {
             receiver_run_id: run.to_vec(),
         };
         let agent = AgentId::new(&delivery.agent_id);
+        // Before the locks: dropped after them, it removes what the prune below takes out on every way out (t-10672).
+        let mut pruned = Pruned::new(&self.acceptance_notices);
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         let mut notices = self
             .acceptance_notices
@@ -1131,7 +1156,10 @@ impl MeshServer {
         {
             return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", agent.as_str()));
         }
-        inbox.store.prune(now, |_| false);
+        // t-10672: the files of what this takes out are removed after the locks are let go, whatever the answer (`pruned`), or at once
+        // when the store has no room without them.
+        let doomed = inbox.store.take_expired(now, |_| false);
+        pruned.take(inbox.store.root(), doomed);
         mesh.retain_task_acceptances(&inbox.store.records().map(|record| record.number).collect());
         let refused = |error| match error {
             InsertError::Full { resource, limit } => Error::new(ErrorCode::NodeResourceLimit)
@@ -1144,20 +1172,51 @@ impl MeshServer {
                 unavailable()
             }
         };
+        // t-10672: the same delivery being written now: the caller waits for it.
+        if inbox.store.is_pending(&id) {
+            *written_now = true;
+            return Err(unavailable());
+        }
         inbox.store.present(&id).map_err(refused)?;
-        inbox.store.room_for(&delivery).map_err(refused)?;
+        inbox
+            .store
+            .room_for_pruned(&delivery, &mut pruned.ids)
+            .map_err(refused)?;
         let number = mesh
             .next_handoff_number(&AgentId::new("hub/board"), now)
             .map_err(|error| error.to_error(&mesh.limits()))?;
+        let project = delivery.project_id.clone();
         let record = Record {
             number,
             accepted_at_ms: now,
             delivery,
         };
-        let message = acceptance_message(&record);
-        inbox.store.insert(record).map_err(refused)?;
-        mesh.publish_task_acceptance(&agent, number, message);
-        Ok(receipt)
+        mesh.hold_durable(&agent, number, now);
+        let reservation = match inbox.store.reserve(record) {
+            Ok(reservation) => reservation,
+            Err(e) => {
+                mesh.release_durable(&agent, number);
+                return Err(refused(e));
+            }
+        };
+        drop(notices);
+        drop(mesh);
+        let stored = self.write_durable(
+            &self.acceptance_notices,
+            &agent,
+            (&project, run),
+            reservation,
+            |mesh, record| {
+                mesh.publish_task_acceptance(&agent, record.number, acceptance_message(record))
+            },
+            "task acceptance notice",
+        );
+        self.durable_writes.done();
+        if stored {
+            Ok(receipt)
+        } else {
+            Err(unavailable())
+        }
     }
 
     /// ADR-0109 decisions 3 and 4: the receipt of a delivery this node already stored, for an identical retry (the same delivery id
@@ -1198,6 +1257,25 @@ impl MeshServer {
         delivery: agora_protocol::v1::DeliverTaskHandoff,
         now: u64,
     ) -> Result<agora_protocol::v1::TaskHandoffReceipt, agora_protocol::Error> {
+        // t-10672: the same delivery being written by another call (the hub's retry) waits for that write and is then answered as
+        // the stored one is.
+        let deadline = Instant::now() + DURABLE_RETRY_WAIT;
+        loop {
+            let seen = self.durable_writes.seen();
+            let mut written_now = false;
+            let answer = self.deliver_handoff_once(delivery.clone(), now, &mut written_now);
+            if !written_now || !self.durable_writes.wait_past(seen, deadline) {
+                return answer;
+            }
+        }
+    }
+
+    fn deliver_handoff_once(
+        &self,
+        delivery: agora_protocol::v1::DeliverTaskHandoff,
+        now: u64,
+        written_now: &mut bool,
+    ) -> Result<agora_protocol::v1::TaskHandoffReceipt, agora_protocol::Error> {
         use crate::handoff_store::{Id, Record};
         use agora_protocol::{v1::TaskHandoffReceipt, Error, ErrorCode};
 
@@ -1219,9 +1297,11 @@ impl MeshServer {
             receiver_run_id: run.to_vec(),
         };
         let agent = AgentId::new(&delivery.agent_id);
+        // Before the locks: dropped after them, it removes what the prune below takes out on every way out (t-10672).
+        let mut pruned = Pruned::new(&self.handoffs);
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
-        let handoffs = handoffs.as_mut().ok_or_else(unavailable)?;
+        let mut held = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
+        let handoffs = held.as_mut().ok_or_else(unavailable)?;
         if let Some(stored) = handoffs.store.get(&id) {
             return if stored.delivery == delivery {
                 Ok(receipt)
@@ -1272,7 +1352,9 @@ impl MeshServer {
         }
         let runs = &handoffs.runs;
         let carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
-        handoffs.store.prune_records(now, |record| {
+        // t-10672: the files of what this takes out are removed after the locks are let go, whatever the answer (`pruned`), or at once
+        // when the store has no room without them.
+        let doomed = handoffs.store.take_expired(now, |record| {
             let d = &record.delivery;
             let agent = AgentId::new(&d.agent_id);
             // A run's records stay while it is the agent's (its current run, or the run that ended while it is dormant: at most the
@@ -1286,6 +1368,7 @@ impl MeshServer {
                         .accepted_at_ms
                         .saturating_add(crate::handoff_store::MAX_VALIDITY_MS))
         });
+        pruned.take(handoffs.store.root(), doomed);
         drop(carried);
         let refused = |e| match e {
             crate::handoff_store::InsertError::Full { resource, limit } => {
@@ -1298,9 +1381,17 @@ impl MeshServer {
                 unavailable()
             }
         };
+        // t-10672: the same delivery being written now: the caller waits for it.
+        if handoffs.store.is_pending(&id) {
+            *written_now = true;
+            return Err(unavailable());
+        }
         // A full store, or a record of this delivery on disk that was not loaded, refuses before a number or a rate slot is used up.
         handoffs.store.present(&id).map_err(refused)?;
-        handoffs.store.room_for(&delivery).map_err(refused)?;
+        handoffs
+            .store
+            .room_for_pruned(&delivery, &mut pruned.ids)
+            .map_err(refused)?;
         let sender = AgentId::new(format!(
             "{}/{}",
             delivery.sender_node, delivery.sender_agent_id
@@ -1308,15 +1399,89 @@ impl MeshServer {
         let number = mesh
             .next_handoff_number(&sender, now)
             .map_err(|e| e.to_error(&limits))?;
+        let project = delivery.project_id.clone();
         let record = Record {
             number,
             accepted_at_ms: now,
             delivery,
         };
-        let message = handoff_message(&record);
-        handoffs.store.insert(record).map_err(refused)?;
-        mesh.publish_handoff(&agent, number, message);
-        Ok(receipt)
+        mesh.hold_durable(&agent, number, now);
+        let reservation = match handoffs.store.reserve(record) {
+            Ok(reservation) => reservation,
+            Err(e) => {
+                mesh.release_durable(&agent, number);
+                return Err(refused(e));
+            }
+        };
+        drop(held);
+        drop(mesh);
+        let stored = self.write_durable(
+            &self.handoffs,
+            &agent,
+            (&project, run),
+            reservation,
+            |mesh, record| mesh.publish_handoff(&agent, record.number, handoff_message(record)),
+            "handoff",
+        );
+        self.durable_writes.done();
+        if stored {
+            Ok(receipt)
+        } else {
+            Err(unavailable())
+        }
+    }
+
+    /// t-10672 (ADR-0109's durable records): the second half of a delivery, with no lock held while the record's file is written and
+    /// synced; then, under the broker's lock and the store's (in that order, then the carried runs'), the record is committed, or
+    /// abandoned when the write failed or the store was closed meanwhile. It is shown to `agent` when its run (or a run it carries) is
+    /// still the one the record names. When the run changed during the write it is stored but not shown, and no dormant arrival is
+    /// noted: as for a delivery just before the run changed, whose record the new run does not take up either. The broker's hold on
+    /// its number ([`agora_mesh::broker::Mesh::hold_durable`]) ends in every case, also when this panics (the guard). Whether it was
+    /// stored.
+    #[allow(clippy::too_many_arguments)]
+    fn write_durable<D: crate::handoff_store::Delivery>(
+        &self,
+        slot: &Mutex<Option<Handoffs<D>>>,
+        agent: &AgentId,
+        (project, run): (&str, crate::handoff_store::Id),
+        reservation: crate::handoff_store::Reservation<D>,
+        publish: impl FnOnce(&mut agora_mesh::broker::Mesh, &crate::handoff_store::Record<D>),
+        what: &str,
+    ) -> bool {
+        let number = reservation.record().number;
+        let mut guard = DurableWrite {
+            server: self,
+            slot,
+            agent,
+            number,
+            id: reservation.id(),
+            armed: true,
+        };
+        let written = reservation.write();
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let carried = self.carried.lock().unwrap_or_else(|e| e.into_inner());
+        guard.armed = false;
+        let Some(store) = held.as_mut() else {
+            mesh.release_durable(agent, number);
+            return false;
+        };
+        if let Err(error) = written {
+            crate::log_line!("mesh: durable {what} could not be written: {error}");
+            store.store.abandon(&reservation.id());
+            mesh.release_durable(agent, number);
+            return false;
+        }
+        let shown = store.runs.get(agent).is_some_and(|(p, r)| {
+            agora_core::same_project(p, project) && (*r == run || carried.holds(agent, &run))
+        });
+        if shown {
+            publish(&mut mesh, reservation.record());
+        } else {
+            mesh.release_durable(agent, number);
+        }
+        store.store.commit(reservation);
+        true
     }
 
     /// A message from an agent on another node, as the hub vouched for it (ADR-0031), saying nothing about itself (an older node).
@@ -1959,6 +2124,23 @@ impl MeshServer {
 
     /// ADR-0192: of `agent`'s unread items, the person's messages to every agent that asked to wake: what `leader` mode counts when no
     /// leader is known (the owner's own message outranks the leader's).
+    /// t-10672: says once in the node's log each durable record write that has held its agent's newer items back for 10 s or more (a
+    /// slow or stuck disk); the items wait for the write, nothing is lost. Called from the node's notice tick.
+    pub fn log_slow_durable_writes(&self) {
+        let slow = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .slow_durable_holds(now_ms(), SLOW_DURABLE_WRITE_MS);
+        for (agent, number, age) in slow {
+            crate::log_line!(
+                "mesh: durable record {number} for {} still being written after {} ms; its newer items wait for it",
+                agent.as_str(),
+                age
+            );
+        }
+    }
+
     pub fn unread_wake_broadcasts(&self, agent: &AgentId) -> (usize, u64, u64) {
         let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         m.unread_direct_from(agent, |_| false)

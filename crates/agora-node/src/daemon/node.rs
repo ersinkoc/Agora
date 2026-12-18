@@ -1711,6 +1711,8 @@ impl Node {
                             forget_started(&ev, &mut unread_feed, &mut reach_feed);
                             look_for_unread(&mut unread_feed, &mesh, &ev, &views, notices_looked);
                             look_for_reach(&mut reach_feed, &mesh, &ev, &views, notices_looked);
+                            // t-10672: a durable record write that holds its agent's newer items back for long is said in the log.
+                            mesh.log_slow_durable_writes();
                         }
                         // ADR-0175 decision 6 (t-6332): a sender whose direct items wait unread ten minutes is told once.
                         if overdue_looked.elapsed() >= OVERDUE_LOOK_EVERY {

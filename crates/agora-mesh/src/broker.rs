@@ -758,6 +758,10 @@ pub struct Mesh {
     agents: BTreeMap<AgentId, AgentInfo>,
     inboxes: BTreeMap<AgentId, VecDeque<Message>>,
     handoff_inboxes: BTreeMap<AgentId, BTreeMap<u64, Arc<Message>>>,
+    /// t-10672: the numbers of durable items the node is writing for each agent outside the broker's lock, each with when its write
+    /// began (and whether that write was already said to be slow). Nothing numbered above an agent's lowest one is handed out or
+    /// counted as unread until it is published or let go ([`Self::hold_durable`]).
+    durable_holds: BTreeMap<AgentId, BTreeMap<u64, (u64, bool)>>,
     sent: BTreeMap<AgentId, VecDeque<u64>>,
     /// F2530: when each other machine's posts were delivered here, for [`MACHINE_POSTS_IN_AGENTS`].
     sent_by_machine: BTreeMap<String, VecDeque<u64>>,
@@ -829,6 +833,7 @@ impl Mesh {
             agents: BTreeMap::new(),
             inboxes: BTreeMap::new(),
             handoff_inboxes: BTreeMap::new(),
+            durable_holds: BTreeMap::new(),
             sent: BTreeMap::new(),
             sent_by_machine: BTreeMap::new(),
             rates_swept_ms: 0,
@@ -2363,6 +2368,56 @@ impl Mesh {
         }
     }
 
+    /// t-10672: the node took `number` for a durable item to `agent` and writes it outside the broker's lock. Until it is published
+    /// ([`Self::publish_handoff`], [`Self::publish_task_acceptance`]) or let go ([`Self::release_durable`]), `agent` is handed nothing
+    /// numbered above it and nothing above it counts as unread: an item filed meanwhile (a higher number) can never be read past it,
+    /// which would leave it below the agent's cursor and read mark for good. Other agents are not held. In memory only.
+    pub fn hold_durable(&mut self, agent: &AgentId, number: u64, now_ms: u64) {
+        self.durable_holds
+            .entry(agent.clone())
+            .or_default()
+            .insert(number, (now_ms, false));
+    }
+
+    /// t-10672: the durable item `number` for `agent` is not coming (its write failed or was given up), or it was stored without
+    /// being shown (its run changed meanwhile): the hold ends.
+    pub fn release_durable(&mut self, agent: &AgentId, number: u64) {
+        if let Some(holds) = self.durable_holds.get_mut(agent) {
+            holds.remove(&number);
+            if holds.is_empty() {
+                self.durable_holds.remove(agent);
+            }
+        }
+    }
+
+    /// t-10672: the highest number `agent` may be handed or counted now (every number when nothing is held for it).
+    fn handed_ceiling(&self, agent: &AgentId) -> u64 {
+        self.durable_holds
+            .get(agent)
+            .and_then(|holds| holds.keys().next())
+            .map_or(u64::MAX, |lowest| lowest.saturating_sub(1))
+    }
+
+    /// t-10672: the holds whose write began `older_than_ms` or more before `now_ms` and was not said to be slow yet, as (agent,
+    /// number, how long); each is returned once.
+    pub fn slow_durable_holds(
+        &mut self,
+        now_ms: u64,
+        older_than_ms: u64,
+    ) -> Vec<(AgentId, u64, u64)> {
+        let mut slow = Vec::new();
+        for (agent, holds) in &mut self.durable_holds {
+            for (number, (since, told)) in holds.iter_mut() {
+                let age = now_ms.saturating_sub(*since);
+                if !*told && age >= older_than_ms {
+                    *told = true;
+                    slow.push((agent.clone(), *number, age));
+                }
+            }
+        }
+        slow
+    }
+
     /// The node persisted a new handoff. It stays outside the ordinary inbox ring.
     /// t-6322: an item for dormant `agent` (numbered `n`) is noted for the node, which may resume it. Nothing for any other agent.
     fn note_dormant_arrival(&mut self, agent: &AgentId, n: u64, m: &Message) {
@@ -2382,6 +2437,7 @@ impl Mesh {
     }
 
     pub fn publish_handoff(&mut self, agent: &AgentId, number: u64, m: Message) {
+        self.release_durable(agent, number);
         // t-6322 (step 2b-2b): a cross-machine handoff for a dormant agent resumes it as other mail does.
         self.note_dormant_arrival(agent, number, &m);
         self.events.push(Body::MessagePosted(MessagePosted {
@@ -2397,6 +2453,7 @@ impl Mesh {
     }
 
     pub fn publish_task_acceptance(&mut self, agent: &AgentId, number: u64, message: Message) {
+        self.release_durable(agent, number);
         self.note_dormant_arrival(agent, number, &message);
         self.handoff_inboxes
             .entry(agent.clone())
@@ -2431,7 +2488,8 @@ impl Mesh {
             .get(agent)
             .and_then(|d| d.keys().next_back().copied())
             .unwrap_or(0);
-        Some(ordinary.max(durable))
+        // t-10672: never past a durable item still being written (a cursor taken from this would skip it).
+        Some(ordinary.max(durable).min(self.handed_ceiling(agent)))
     }
 
     pub fn inbox(
@@ -2442,16 +2500,19 @@ impl Mesh {
     ) -> Result<Vec<Message>, MeshError> {
         self.caller(agent)?;
         let after = since.and_then(inbox_message_number).unwrap_or(0);
+        // t-10672: nothing above a durable item still being written.
+        let ceiling = self.handed_ceiling(agent);
         let ordinary = self.inboxes.get(agent).into_iter().flatten();
         let ordinary = ordinary
             .filter_map(|m| Some((inbox_message_number(&m.id)?, m)))
-            .filter(|(n, _)| *n > after)
+            .filter(|(n, _)| *n > after && *n <= ceiling)
             .take(limit);
         let Some(durable) = self.handoff_inboxes.get(agent) else {
             return Ok(ordinary.map(|(_, m)| m.clone()).collect());
         };
         let durable = durable
             .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+            .take_while(|(n, _)| **n <= ceiling)
             .take(limit)
             .map(|(n, m)| (*n, m.as_ref()));
         let mut page: Vec<_> = ordinary.chain(durable).collect();
@@ -2967,6 +3028,7 @@ impl Mesh {
         }
         let mark = self.read_marks.get(agent);
         let upto = mark.map_or(0, |m| m.upto);
+        let ceiling = self.handed_ceiling(agent);
         let ordinary = self
             .inboxes
             .get(agent)
@@ -2983,6 +3045,7 @@ impl Mesh {
             .chain(durable)
             .filter(|(n, m)| {
                 *n > upto
+                    && *n <= ceiling
                     && !mark.is_some_and(|k| k.also.contains(n))
                     && UNREAD_KINDS.contains(&m.kind)
                     && m.provenance.from != *agent
@@ -3005,6 +3068,7 @@ impl Mesh {
         self.caller(agent).ok()?;
         let mark = self.read_marks.get(agent);
         let upto = mark.map_or(0, |m| m.upto);
+        let ceiling = self.handed_ceiling(agent);
         let ordinary = self
             .inboxes
             .get(agent)
@@ -3021,6 +3085,7 @@ impl Mesh {
             .chain(durable)
             .filter(|(n, m)| {
                 *n > upto
+                    && *n <= ceiling
                     && !mark.is_some_and(|k| k.also.contains(n))
                     && UNREAD_KINDS.contains(&m.kind)
                     && m.provenance.from != *agent
@@ -7890,6 +7955,71 @@ mod tests {
         let arrivals = m.take_dormant_arrivals();
         assert_eq!(arrivals.len(), 1);
         assert_eq!(arrivals[0].1.count, 1);
+    }
+
+    /// t-10672: while the node writes a durable item numbered `n` for `a` outside the lock, `a` is handed and counted nothing above
+    /// `n` (an item filed meanwhile is held back, so its cursor and read mark never pass `n`); other agents are not held. Published,
+    /// both come in number order; let go instead, the held item is handed out. A slow hold is said once.
+    #[test]
+    fn a_durable_item_being_written_holds_back_only_its_agents_newer_items() {
+        let mut m = mesh();
+        let message = |m: &mut Mesh, from: &str, to: &str, body: &str| {
+            m.send_message(&id(from), to, body, &[], None, 5).unwrap();
+        };
+        let bodies = |m: &Mesh, who: &str| -> Vec<String> {
+            m.inbox(&id(who), None, 10)
+                .unwrap()
+                .into_iter()
+                .filter(|i| i.kind != "presence")
+                .map(|i| i.body)
+                .collect()
+        };
+        let n = m.next_handoff_number(&id("remote/x"), 1).unwrap();
+        m.hold_durable(&id("a"), n, 1_000);
+        message(&mut m, "b", "a", "after it");
+        assert!(bodies(&m, "a").is_empty());
+        assert!(
+            m.inbox_newest(&id("a")).unwrap() < n,
+            "a cursor from it never passes the held item"
+        );
+        assert_eq!(m.unread(&id("a")), None);
+        assert_eq!(m.unread_direct_from(&id("a"), |_| true).0, 0);
+        // Another agent is not held.
+        message(&mut m, "a", "b", "to b");
+        assert_eq!(bodies(&m, "b"), ["to b"]);
+        assert_eq!(m.slow_durable_holds(10_999, 10_000), []);
+        assert_eq!(m.slow_durable_holds(11_000, 10_000), [(id("a"), n, 10_000)]);
+        assert_eq!(m.slow_durable_holds(99_000, 10_000), [], "said once");
+        let durable = Message {
+            id: format!("m-{n}"),
+            provenance: Provenance {
+                from: id("remote/x"),
+                kind: String::new(),
+                node: "remote".into(),
+                project: "p".into(),
+                name: String::new(),
+            },
+            to: "a".into(),
+            body: "handed on".into(),
+            refs: Vec::new(),
+            at_ms: 1,
+            reply_to: None,
+            kind: "message",
+            task_acceptance: None,
+            remote: None,
+            post_id: None,
+            broadcast: None,
+        };
+        m.publish_handoff(&id("a"), n, durable);
+        assert_eq!(bodies(&m, "a"), ["handed on", "after it"]);
+        assert_eq!(m.unread(&id("a")).unwrap().count, 2);
+        // Let go (its write failed): the held item is handed out.
+        let k = m.next_handoff_number(&id("remote/x"), 2).unwrap();
+        m.hold_durable(&id("a"), k, 2);
+        message(&mut m, "b", "a", "after the failed one");
+        assert_eq!(bodies(&m, "a").len(), 2);
+        m.release_durable(&id("a"), k);
+        assert_eq!(bodies(&m, "a").last().unwrap(), "after the failed one");
     }
 
     #[test]
