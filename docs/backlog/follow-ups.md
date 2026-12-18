@@ -39,8 +39,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   cut), and the node's own read of its duplicate (`into_file`) is a fourth reader the change does not cover. No machine of ours runs
   an older ConPTY (2026-12-18, agent-134): WHITE is 10.0.26300, the CI `windows-latest` runner is Windows Server 2025 (26100, image
   `windows-2025-vs2026`), and no Windows 10 / pre-24H2 VM is available. The reachable proof is a by-hand CI run on GitHub's
-  `windows-2022` image (Server 2022, build 20348, pre-24H2 ConPTY): the `agora-platform` tests plus a drain-stall test (a consumer that
-  stops reading while the agent ends), which is still to be written.
+  `windows-2022` image (Server 2022, build 20348, pre-24H2 ConPTY): `conpty-older-windows.yml` (started by hand) runs the
+  `agora-platform` tests and the terminal-end tests at 200 rounds, with the drain-stall test
+  `a_terminal_ends_whole_though_its_reader_stalls_while_it_ends` (a consumer that stops reading while the agent ends; 3 of 3 on WHITE).
+  Remove this line once that run is green, or keep it with what it shows.
 - **Returning work reopens its flow-created review card** (t-6675, 2026-12-13, **decision**). The person's Return also returns the
   pending linked review report. Its card becomes Open and unclaimed and keeps the original title and link. Another agent can take
   that stale review card. Decide whether to finish it as Done by the person or archive it, and keep the person's decision in its history.

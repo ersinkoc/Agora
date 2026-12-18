@@ -2779,6 +2779,56 @@ mod held_tests {
         }
     }
 
+    /// t-6965: a consumer that stops reading while the agent ends. The agent writes more than the output queue and the pipe hold,
+    /// nothing is read for a while (the reader thread blocks on the full queue, conhost on the full pipe), then reading goes on: the
+    /// agent ends, the end is seen and the last line is there. On Windows before 11 24H2 `ClosePseudoConsole` can wait for an undrained
+    /// pipe; this is the test to run there (a by-hand CI run on the `windows-2022` image).
+    #[test]
+    fn a_terminal_ends_whole_though_its_reader_stalls_while_it_ends() {
+        let lines = std::env::var("AGORA_STALL_LINES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30_000u32);
+        for stall_ms in [500u64, 3000] {
+            let mut pty = spawn(&config(&[
+                "cmd.exe",
+                "/c",
+                &format!("for /l %i in (1,1,{lines}) do @echo stall-line-%i"),
+            ]))
+            .unwrap();
+            // Nothing read: the agent may end meanwhile or wait on the full pipe; both are fine.
+            std::thread::sleep(Duration::from_millis(stall_ms));
+            let resumed = Instant::now();
+            let mut text = Vec::new();
+            loop {
+                match pty.output().recv_timeout(Duration::from_secs(30)) {
+                    Ok(bytes) => text.extend(bytes),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let _ = pty.kill();
+                        panic!("stall {stall_ms} ms: no end 30 s after reading went on")
+                    }
+                }
+            }
+            let to_end = resumed.elapsed();
+            let exited = pty.try_wait().unwrap();
+            let text = String::from_utf8_lossy(&text).into_owned();
+            assert!(
+                exited.is_some(),
+                "stall {stall_ms} ms: the output ended but the agent runs on"
+            );
+            assert!(
+                text.contains(&format!("stall-line-{lines}")),
+                "stall {stall_ms} ms: the last line is missing ({} bytes read, end {to_end:?} after reading went on)",
+                text.len()
+            );
+            eprintln!(
+                "stall {stall_ms} ms: {} bytes, end {to_end:?} after reading went on",
+                text.len()
+            );
+        }
+    }
+
     /// t-6640: `drain` (the holder with no reader running) takes the same end.
     #[test]
     fn drain_sees_the_end_though_another_thread_starts_children() {

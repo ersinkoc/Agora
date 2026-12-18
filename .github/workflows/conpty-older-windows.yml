@@ -1,0 +1,51 @@
+name: conpty-older-windows
+
+on:
+  # Started by hand only (the maintainer, 2026-12-01: CI minutes are spent only when a run is needed). t-6965: the Windows
+  # terminal-end fix (5081c7d6a) is measured only on Windows 11 24H2 and later (WHITE, and `windows-latest`, which is Windows
+  # Server 2025). Before 24H2 `ClosePseudoConsole` can wait for an undrained pipe. This runs the terminal tests on Windows Server
+  # 2022 (build 20348, the older ConPTY): `gh workflow run conpty-older-windows.yml --ref main`.
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Tail rounds of the terminal-end tests (AGORA_TAIL_ROUNDS)
+        required: false
+        default: "200"
+
+concurrency:
+  group: conpty-older-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  platform:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      # Toolchain version comes from rust-toolchain.toml (single source of truth).
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+      - name: The runner's Windows build
+        shell: pwsh
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild
+      - name: agora-platform tests
+        run: cargo test -p agora-platform --no-fail-fast
+      - name: The terminal-end tests, more rounds, with a stalled reader
+        env:
+          AGORA_TAIL_ROUNDS: ${{ inputs.rounds }}
+        run: >-
+          cargo test -p agora-platform --lib -- --nocapture --test-threads=1
+          a_terminals_last_line_is_read_in_every_round
+          a_spawned_terminals_end_and_last_line_come_though_another_thread_starts_children
+          drain_sees_the_end_though_another_thread_starts_children
+          a_terminal_ends_whole_though_its_reader_stalls_while_it_ends
+      - name: Processes left running (after a failure or a hang)
+        if: failure()
+        shell: pwsh
+        run: Get-Process | Sort-Object StartTime -ErrorAction SilentlyContinue | Select-Object -Last 40 Id, ProcessName, StartTime
