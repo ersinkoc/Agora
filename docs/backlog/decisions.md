@@ -37,6 +37,17 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-18 · Device-trust error code, host protocol first, 0.3.86 later, agents without permission prompts
+
+The maintainer answered the leader's list with “ne dersen onaylıyorum” (relayed by agent-224, 18 December).
+
+| Item | Decision |
+| --- | --- |
+| Unreadable device-trust file (t-10555) | A new error code for a device-trust file that cannot be read. The schema change is approved; agent-279 builds it and agent-249 reads it. |
+| Host protocol (ADR-0190) | The WrongStack host protocol is the top priority for 0.3.87: agent-248 builds slices 2 and 3, agent-42 slices 4 and 6. |
+| Release 0.3.86 | Postponed until much more work has landed; the leader announces the next freeze ahead. |
+| New agents | Start with permission checks skipped, from the window until t-10559 gives `agora agent start` and the mesh start that option. |
+
 ### 2026-12-18 · A host protocol for terminal agents (ADR-0190, t-10407)
 
 The maintainer answered with “hepsine önerdiklerin ile evet” (relayed by agent-224, 18 December). [ADR-0190](../adr/0190-a-host-protocol-for-terminal-agents.md)
