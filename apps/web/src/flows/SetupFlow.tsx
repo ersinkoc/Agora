@@ -23,7 +23,7 @@ import { confirmedSpecialist } from './SpecialistFlow';
 import type { SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
-import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from './flowSource';
+import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type ProjectFlow } from './flowSource';
 import './flows.css';
 
 export const FLOW_HOURS: readonly number[] = [1, 2, 4, 8, 12, 24];
@@ -139,12 +139,12 @@ function partHolders(binding: FlowBinding | undefined, team: FlowTeam | undefine
   return [{ who: t('flow-part-who', { agent: visible(binding.agent.name), machine: visible(agent?.machine ?? '') }), running: !!agent?.running }];
 }
 
-/** Machines hosting a bound part's running agents. Match by node id; use the display name only when no id is available. */
+/** Online machines hosting a bound part's running agents. Match by node id or fall back to the display name when no id is available. */
 function boundRunningMachines(
   binding: FlowBinding | undefined,
   team: FlowTeam | undefined,
-  machines: readonly { id: string; name: string; choice: MachineFlowChoice }[],
-): { id: string; name: string; choice: MachineFlowChoice }[] {
+  machines: readonly FlowMachine[],
+): FlowMachine[] {
   if (!binding) return [];
   const refs: { node?: string; machine: string }[] = 'role' in binding
     ? (team?.roles ?? [])
@@ -155,10 +155,10 @@ function boundRunningMachines(
         return a?.running ? [{ node: a.node, machine: a.machine }] : [];
       })();
   const seen = new Set<string>();
-  const out: { id: string; name: string; choice: MachineFlowChoice }[] = [];
+  const out: FlowMachine[] = [];
   for (const ref of refs) {
     const m = machines.find((x) => ref.node === undefined ? x.name === ref.machine : x.id === ref.node);
-    if (m && !seen.has(m.id)) { seen.add(m.id); out.push(m); }
+    if (m && m.online !== false && !seen.has(m.id)) { seen.add(m.id); out.push(m); }
   }
   return out;
 }
@@ -168,7 +168,7 @@ function computeMachineWarnings(
   flow: Flow | undefined,
   bindings: readonly FlowBinding[],
   team: FlowTeam | undefined,
-  machines: readonly { id: string; name: string; choice: MachineFlowChoice }[],
+  machines: readonly FlowMachine[],
 ): FlowMachineWarning[] {
   const checks = flow ? flow.steps.flatMap((s, i) => (s.kind === 'check' ? [i + 1] : [])) : [];
   const soleMachine = machines.length === 1 ? [machines[0]!.id] : [];
@@ -210,6 +210,8 @@ function computeMachineWarnings(
     }
   }
   if (off.length > 0 || noChecks.length > 0) return [...off, ...noChecks];
+  // An offline machine's row already says its permission is unavailable. A project-wide claim needs every machine's status.
+  if (machines.some((m) => m.online === false)) return [];
   if (machines.every((m) => m.choice === 'off')) {
     return [{ kind: 'off', targets: soleMachine, text: t('flow-setup-warn-no-machines') }];
   }

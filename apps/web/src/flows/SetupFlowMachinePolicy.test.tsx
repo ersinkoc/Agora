@@ -11,8 +11,9 @@ it.each([
   { scenario: 'name-only holder', firstName: 'Other server', actual: 'off', other: 'give_and_check', node: undefined, warning: true },
   { scenario: 'same name, actual host off', firstName: 'Server', actual: 'off', other: 'give_and_check', node: 'work', warning: true },
   { scenario: 'same name, actual host enabled', firstName: 'Server', actual: 'give_and_check', other: 'off', node: 'work', warning: false },
-] satisfies { scenario: string; firstName: string; actual: MachineFlowChoice; other: MachineFlowChoice; node?: string; warning: boolean }[])(
-  'shows the bound machine’s policy in setup and confirmation: $scenario', async ({ firstName, actual, other, node, warning }) => {
+  { scenario: 'same name, actual host offline', firstName: 'Server', actual: 'off', other: 'give_and_check', node: 'work', online: false, warning: false },
+] satisfies { scenario: string; firstName: string; actual: MachineFlowChoice; other: MachineFlowChoice; node?: string; online?: boolean; warning: boolean }[])(
+  'shows the bound machine’s policy in setup and confirmation: $scenario', async ({ firstName, actual, other, node, online, warning }) => {
     const team: FlowTeam = { roles: [
       { role: 'developer', agent: { node, name: 'Dev', machine: 'Server', running: true } },
       { role: 'reviewer', agent: { node: 'review', name: 'Rev', machine: 'Review PC', running: true } },
@@ -22,7 +23,7 @@ it.each([
       team: () => team,
       machines: () => [
         { id: 'other', name: firstName, choice: other },
-        { id: 'work', name: 'Server', choice: actual },
+        { id: 'work', name: 'Server', choice: actual, online },
         { id: 'review', name: 'Review PC', choice: 'give' as const },
         { id: 'offline', name: 'Offline PC', choice: 'off' as const, online: false },
       ],
@@ -43,6 +44,7 @@ it.each([
       const permissions = document.querySelector('[data-flow-sign-machines]')?.textContent;
       expect(permissions).toContain('Review PC (Receive tasks)');
       expect(permissions).toContain('Offline PC (Status unavailable)');
+      if (online === false) expect(permissions).toContain('Server (Status unavailable)');
       const confirmation = document.querySelector('[data-flow-sign-warn]');
       expect([setup?.getAttribute('data-flow-machine-warn') ?? null, confirmation?.getAttribute('data-flow-sign-warn') ?? null],
         'both dialogs must use the policy of the Developer’s host, not another machine with the same name').toEqual(warning ? ['off', 'off'] : [null, null]);

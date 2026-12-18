@@ -422,6 +422,20 @@ describe('Set up a flow (t-6005)', () => {
     expect([...document.querySelectorAll('[data-flow-sign-warn]')].map((w) => w.textContent)).toEqual(messages);
   });
 
+  it('shows an offline machine’s status without a project-wide policy warning', async () => {
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((role) => role.agent ? { ...role, agent: { ...role.agent, running: true } } : role) };
+    mount({
+      ...fixedFlowSource('p', AT),
+      team: () => team,
+      machines: () => [{ id: 'offline', name: 'Offline PC', choice: 'off', online: false }],
+    });
+    expect(q('[data-flow-machine="off"]')?.textContent).toContain('Status unavailable');
+    expect(q('[data-flow-machine-warn]')).toBeNull();
+    await openConfirm();
+    expect(q('[data-flow-sign-machine="off"]')?.textContent).toContain('Offline PC (Status unavailable)');
+    expect(q('[data-flow-sign-warn]')).toBeNull();
+  });
+
   it('points to a give-only machine even when the same role can run checks elsewhere', async () => {
     const team = {
       ...DEMO_TEAM,

@@ -1,0 +1,1 @@
+- Flow setup shows **Status unavailable** for an offline machine and waits until all machine permissions are known before showing project-wide warnings.

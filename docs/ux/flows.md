@@ -103,7 +103,8 @@ Owner only, with this device's key; a wide dialog.
   identifies a machine offers its **Manage** shortcut in setup. The setup and signing confirmation show the warnings for each affected
   part together. Check permission warnings follow the possible assignments on each path through the flow and name the affected check
   steps. When a role can receive work on several machines, the warning names the ones that can receive the work and still need check
-  permission. Opening or closing the controls keeps the draft intact.
+  permission. Warnings use the reported permissions of online machines. When a machine is offline, its row shows **Status unavailable**
+  and project-wide warnings wait until every machine's permission is known. Opening or closing the controls keeps the draft intact.
   ADR-0169 decision 6 and ADR-0178 apply to how the permission is set.
 - **Limits:** **Tasks** (10), **Steps a task** (50), **Checks an hour** (20), **For** (4 hours, 1 to 24). **Also give tasks to agents
   that act without asking** is off unless ticked.
