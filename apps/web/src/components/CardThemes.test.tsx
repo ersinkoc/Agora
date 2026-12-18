@@ -7,7 +7,7 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
-import { CardThemes, designMatches } from './CardThemes';
+import { CardThemes, designMatches, recordDraft } from './CardThemes';
 import { CardFace, cardValue } from './CardFace';
 import { cardFileBytes, cardViews, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
 import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
@@ -27,6 +27,18 @@ const agent: AgentTileModel = {
 };
 
 describe('agent card designs', () => {
+  it('bounds each design history, coalesces typing and clears redo after a new edit', () => {
+    const draft = { name: 'New', layout: presets.dossier! };
+    let history = recordDraft({ past: [], future: [draft] }, undefined);
+    expect(history).toEqual({ past: [undefined], future: [] });
+    history = recordDraft(history, draft, true);
+    expect(history.past).toEqual([undefined]);
+    for (let i = 0; i < 60; i++) history = recordDraft(history, { ...draft, name: String(i) });
+    expect(history.past).toHaveLength(50);
+    expect(history.past[0]?.name).toBe('10');
+    expect(history.past.at(-1)?.name).toBe('59');
+  });
+
   it('finds designs by name, fields, rail and appearance without searching agent data', () => {
     expect(designMatches('git files', 'Team', presets.git)).toBe(true);
     expect(designMatches('Team title', 'Team', presets.git)).toBe(false);

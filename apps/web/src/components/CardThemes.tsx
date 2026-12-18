@@ -95,6 +95,14 @@ export function CardThemes({ designFor, closeDesign, ...source }: PreviewSource 
 
 const options = { frame: frames, fill: fills, logo: logos, rail: rails, spacing };
 type Draft = { name: string; layout: Layout };
+type Revision = Draft | undefined;
+type CardHistory = { past: Revision[]; future: Revision[] };
+
+// An undefined revision restores the original without creating a copy of a preset on Apply.
+export function recordDraft(history: CardHistory, current: Revision, mergeTyping = false): CardHistory {
+  return { past: mergeTyping ? history.past : [...history.past.slice(-49), current], future: [] };
+}
+
 // Search the design, never the values supplied by the preview agent.
 export function designMatches(query: string, name: string, layout?: Layout) {
   const words = foldName(query).trim().split(/\s+/);
@@ -133,6 +141,9 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   const [imports, setImports] = useState<Preferences['custom']>([]);
   const custom = [...imports, ...base.custom.filter(c => !removed.has(c.id))];
   const [edits, setEdits] = useState(new Map<string, Draft>());
+  const [histories, setHistories] = useState(new Map<string, CardHistory>());
+  const history = histories.get(id) ?? { past: [], future: [] };
+  const typing = useRef(false);
   const [slot, setSlot] = useState<{ row: number; col: number }>();
   const lastSlot = useRef<HTMLButtonElement>(null);
   function closePicker() {
@@ -167,7 +178,10 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     setId(added[0].id);
   }
   function remove() {
-    reset();
+    setRevision(undefined);
+    const rest = new Map(histories);
+    rest.delete(id);
+    setHistories(rest);
     setPinned(pinned.filter(key => key !== id));
     setTargets(Object.fromEntries(Object.entries(targets).filter(([, value]) => value !== id)));
     setRules(Object.fromEntries(Object.entries(rules).filter(([, value]) => value !== id)));
@@ -175,10 +189,25 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     else setRemoved(new Set(removed).add(id));
     setId('classic');
   }
-  function reset() {
-    const remaining = new Map(edits);
-    remaining.delete(id);
-    setEdits(remaining);
+  function setRevision(next: Revision) {
+    const revisions = new Map(edits);
+    if (next) revisions.set(id, next);
+    else revisions.delete(id);
+    setEdits(revisions);
+    setError(undefined);
+  }
+  function change(next: Revision, mergeTyping = false) {
+    setHistories(new Map(histories).set(id, recordDraft(history, edit, mergeTyping)));
+    setRevision(next);
+  }
+  function step(undo: boolean) {
+    const stack = undo ? history.past : history.future;
+    if (!stack.length) return;
+    const next = undo
+      ? { past: stack.slice(0, -1), future: [...history.future, edit] }
+      : { past: [...history.past, edit], future: stack.slice(0, -1) };
+    setHistories(new Map(histories).set(id, next));
+    setRevision(stack.at(-1));
   }
   async function apply(copy: boolean) {
     if (saving) return;
@@ -209,8 +238,16 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     if (failure) setError(failure);
     else close();
   }
-  function update(layout: Layout, nextName = name) {
-    setEdits(new Map(edits).set(id, { name: nextName, layout }));
+  function update(layout: Layout) {
+    change({ name, layout });
+  }
+  function moveLine(row: number, offset: number) {
+    if (!draft || !draft.lines[row + offset]) return;
+    const lines = [...draft.lines];
+    const [line] = lines.splice(row, 1);
+    if (!line) return;
+    lines.splice(row + offset, 0, line);
+    update({ ...draft, lines });
   }
   const choices = designChoices(custom);
   const gallery: GalleryItem[] = [
@@ -315,8 +352,21 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
               </div>
             </div>
             {showsEnd(draft) && <p className="m-0 text-muted">{t('cards-end-hint')}</p>}
+            <div className="flex flex-wrap items-center gap-1">
+              <Button size="sm" data-card-undo="" disabled={!history.past.length} onClick={() => step(true)}>
+                <Icon name="wentBack" />{t('cards-undo')}
+              </Button>
+              <Button size="sm" data-card-redo="" disabled={!history.future.length} onClick={() => step(false)}>
+                <Icon name="wentBack" className="size-4 -scale-x-100" />{t('cards-redo')}
+              </Button>
+              {edit && <Button size="sm" variant="ghost" onClick={() => change(undefined)}>{t('cards-reset')}</Button>}
+            </div>
             <label>{t('cards-design-name')}<input data-design-name="" maxLength={48} value={name} placeholder={user?.name ?? t(`cards-preset-${id}`)}
-              onChange={e => update(draft, e.target.value)} /></label>
+              onBlur={() => { typing.current = false; }}
+              onChange={e => {
+                change({ layout: draft, name: e.target.value }, typing.current);
+                typing.current = true;
+              }} /></label>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(options) as (keyof typeof options)[]).map(k => <label key={k}>{t(`cards-${k}`)}
                 <select data-card-option={k} value={draft[k] ?? 'normal'} onChange={e => update({ ...draft, [k]: e.target.value })}>
@@ -332,7 +382,16 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
               </label>
             </div>
             {draft.lines.map((line, row) => <div key={row}>
-              <div className="flex items-center justify-between">{t('cards-line', { count: row + 1 })}
+              <div className="flex items-center gap-1">
+                <span className="me-auto">{t('cards-line', { count: row + 1 })}</span>
+                {draft.lines.length > 1 && [-1, 1].map(offset => {
+                  const label = t(offset < 0 ? 'cards-line-up' : 'cards-line-down', { count: row + 1 });
+                  return <button key={offset} type="button" className="ide-iconbtn size-6"
+                    data-move-line={offset} disabled={!draft.lines[row + offset]} aria-label={label} title={label}
+                    onClick={() => moveLine(row, offset)}>
+                    <Icon name="arrowUp" className={offset < 0 ? 'size-3.5' : 'size-3.5 rotate-180'} />
+                  </button>;
+                })}
                 {!line.includes('name') && <button type="button" className="ide-iconbtn size-6"
                   aria-label={t('cards-remove-line', { count: row + 1 })}
                   onClick={() => update(withLines(draft, draft.lines.filter((_, i) => row !== i)))}><Icon name="trash" className="size-3.5" /></button>}
@@ -360,7 +419,6 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       <div className="flex flex-wrap items-center justify-end gap-2">
         {error && <p role="alert" className="m-0 w-full text-danger">{t(error)}</p>}
         {user && <Button variant="danger-ghost" className="me-auto" onClick={remove}>{t('cards-remove')}</Button>}
-        {edit && <Button variant="ghost" onClick={reset}>{t('cards-reset')}</Button>}
         <Dialog.Close asChild><Button>{t('team-cancel')}</Button></Dialog.Close>
         {user && !fromFile && changes <= (edit ? 1 : 0) && <Button disabled={saving} onClick={() => void apply(true)}>{t('cards-copy')}</Button>}
         <Button variant="primary" disabled={saving} onClick={() => void apply(false)}>{changes > (edit || fromFile ? 1 : 0) ? t('cards-save-all', { count: changes }) : t(changes ? 'cards-save' : 'cards-apply')}</Button>
