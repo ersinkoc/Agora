@@ -247,6 +247,33 @@
   .shell-main [data-board-lanes] > section { padding-inline: var(--space-2); border-color: var(--border); }
 }
 
+/* The Agents place's panes (ADR-0024 Amendment B, S5; K3: no card inside a card): a pane's head is not a framed card in the pane but
+   the pane's own top, on its surface: the agent's name a step larger, its views one segmented control whose chosen view is a raised
+   thumb that slides to the next (Workspace.tsx `PaneViews`), and the info row under it a line of facts with no frame round it. A
+   project-first head keeps its project's tint, now as the pane's top band. The tab in front opens into its pane with rounded top
+   corners and the lines between tabs go (the filled and pill tab styles keep theirs); no tab changes its width (TabStrip.tsx measures
+   them). A short pane keeps its lines (app.css `pane-body`), and more contrast brings every frame back. */
+.shell-main .pane-head { margin: 0; padding: var(--space-2) var(--space-3); border-color: transparent; border-radius: 0; }
+.shell-main .pane-head:not([data-project-tint]) { background: none; }
+.shell-main .pane-head__name { font-size: var(--text-16); }
+.shell-main .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: var(--space-1); border-color: transparent; background: none; }
+.shell-main .pane-head:not([data-view='agent']) + * { margin-top: 0; }
+.shell-main .pane-views { position: relative; border-color: transparent; background: var(--surface-1); }
+.shell-main .pane-head__btn { position: relative; }
+.shell-main .pane-head__btn[aria-pressed='true'] { background: var(--surface-raised); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
+.shell-main .pane-views[data-sliding] .pane-head__btn[aria-pressed='true'] { background: transparent; box-shadow: none; }
+.pane-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-xs); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
+:root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab { border-inline-end-color: transparent; }
+:root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab[aria-selected='true'] { border-start-start-radius: var(--radius-s); border-start-end-radius: var(--radius-s); }
+@container pane-body (max-height: 30rem) {
+  .shell-main .pane-head { padding-block: 0; border-bottom-color: var(--border); }
+  .shell-main .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-color: var(--border); }
+}
+@media (prefers-contrast: more) {
+  .shell-main .pane-head, .shell-main .pane-views, .shell-main .pane-head[data-view='agent'] + .agent-body > .agent-info { border-color: var(--border); }
+  :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab { border-inline-end-color: var(--color-tabbar-line); }
+}
+
 /* Changes in the main area (ADR-0024 Amendment B, S5): each agent's or shared folder's change is one of the window's cards, as Home's
    tiles, holding its row and its files; the right sidebar's Changes tab keeps plain rows. */
 .shell-main [data-changes-list] { gap: var(--space-2); }

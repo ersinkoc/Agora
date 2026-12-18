@@ -29,6 +29,7 @@ import { canPlaySounds } from '../components/chime';
 import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 import { LINE_HEIGHTS, MAX_SIZE, MIN_SIZE, SCROLLBACKS, setTerminalPrefs, setTerminalSize, terminalPrefs, terminalSize } from '../terminal/prefs';
 import { TabStrip } from './TabStrip';
+import { useSelectionSlide } from '../components/kit/useSelectionSlide';
 import { type Bindings, agentOf } from './streams';
 import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
 import { Note } from './Note';
@@ -331,10 +332,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           </>}
         </span>
         <span className="flex-1" />
-        {views.length > 1 && <span role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
-          {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={p.panel === v.panel} title={v.label}
-            onClick={() => dispatch({ type: 'bind', pane: p.id, panel: v.panel, bind: { agent: bound as string } })}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span></button>)}
-        </span>}
+        {views.length > 1 && <PaneViews views={views} panel={p.panel} onPick={(panel) => dispatch({ type: 'bind', pane: p.id, panel, bind: { agent: bound as string } })} />}
         {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={() => closeAsk.ask(a.id, 'pane', true)}>
           <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
         {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={() => closeAsk.ask(a.id, 'pane')}>
@@ -743,6 +741,20 @@ function PaneName({ text, className = '', keep = false }: { text: string; classN
     <span className={`pane-name truncate min-w-0 ${className}`} style={keep ? { minWidth: keptNameWidth(text), flexShrink: 20 } : undefined} data-pane-name>
       <span className="pane-name__front"><span className="min-w-0 truncate">{text.slice(0, cut)}</span><span className="flex-none whitespace-pre"> · </span></span>
       <span className="pane-name__last">{text.slice(cut + 3)}</span>
+    </span>
+  );
+}
+
+/** The views of the agent a pane shows (t-3977, t-4359): one segmented control in the pane's head card whose chosen mark slides from
+ *  the view left to the one picked (ADR-0024 Amendment B S5, as the rail's and the right sidebar's do). Its own component, as the slide
+ *  holds a ref; the head is drawn once per pane and stays while its views change, so the mark has a place to come from. */
+function PaneViews({ views, panel, onPick }: { views: { panel: string; label: string; icon: IconName }[]; panel: string; onPick: (panel: string) => void }) {
+  const box = useRef<HTMLSpanElement>(null);
+  useSelectionSlide(box, ".pane-head__btn[aria-pressed='true']", panel, 'pane-views__ghost');
+  return (
+    <span ref={box} role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
+      {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={panel === v.panel} title={v.label}
+        onClick={() => onPick(v.panel)}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span></button>)}
     </span>
   );
 }

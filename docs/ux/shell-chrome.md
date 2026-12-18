@@ -204,6 +204,11 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   small panes). Someone who may not close the
   agent gets the views only. To leave room for the name, Restart and Stop use icons below 44rem and the view buttons use icons below
   40rem. Their labels remain available to assistive technology and in tooltips. The views’ frame keeps its contents inside (t-4585).
+  In the window's main area (the Agents place; ADR-0024 Amendment B, S5) the head is not framed: it is the pane's own top, on the
+  pane's surface, with the agent's name a step larger (16 px); the info row under it is a line of facts with no frame round it; the
+  chosen view is a raised thumb that slides to the view picked; a project-first head's tint is the pane's top band. The tab in front
+  has rounded top corners and the lines between tabs go (the filled and pill tab styles keep theirs). A pane shorter than 30rem keeps
+  the lines between head, info row and screen, and more contrast brings every frame back (`shell.css`).
 - **The head card's other view: the project first.** With many agents on many projects open, a tired eye can miss the small project name
   and send a command to the wrong one. A click on the card's name (or Enter on the agent's mark) turns the card of every pane on this device to its
   project's name in the display size, beside the project's coloured folder (ADR-0113), over "agent · machine · state"; another click

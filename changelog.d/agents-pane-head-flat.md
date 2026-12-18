@@ -1,0 +1,1 @@
+- In Agents, the top of an agent's pane is no longer a box inside the pane: the agent's name is a little larger, the row of facts under it has no frame, the chosen view (Terminal, Conversation, Files, Changes) slides to the one you pick, and the tab in front has rounded corners with no lines between tabs.
