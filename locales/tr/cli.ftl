@@ -929,6 +929,17 @@ doctor-root-update-status = Linux root güncelleyicisinin durumu okunamadı ({ $
 cli-root-update-watcher-inactive = Root güncelleyicisi duraklatılmış ya da izleyicisi çalışmıyor (root_update.watcher_inactive).
 doctor-root-update-watcher = Root güncelleyicisinin izleyicisi çalışmıyor ({ $detail }). Yeniden denemeden önce agora-root-step.path birimini kontrol edin.
 doctor-root-update-service-folder = Oturum açma hizmetlerinin çalıştırdığı Agora klasörü kayıtlarından okunamıyor ({ $detail }), bu yüzden agora update sürümleri root güncelleyicisine iletmiyor. Onları agora service install ile yeniden kurun.
+doctor-host-protocol = { $mode ->
+    [host] { $detail } host kipinde çalışıyor: programı kendi durumunu bildiriyor ve uyandırmayı bir bildirim olarak alıyor (protokol { $protocol }; araç { $version } diyor).
+   *[screen] { $detail } ekran kurallarıyla ve yazılan uyandırmayla çalışıyor: programı { $why ->
+        [missing] bulunamadı
+        [failed] host denetimine zamanında yanıt vermedi
+        [too_long] host denetimine fazla uzun bir yanıt verdi
+        [not_json] host denetimine beklenen biçimde yanıt vermedi
+        [no_version] bir host protokol sürümü söylemiyor (eski bir sürüm)
+       *[no_common_version] bu Agora'nın konuştuğu bir host protokol sürümü konuşmuyor
+    }.
+}
 doctor-release-host = { $why ->
     [flag] Sürümler { $detail } adresinde aranır (--release-url ile belirlendi).
     [env] Sürümler { $detail } adresinde aranır (AGORA_RELEASE_URL değişkeniyle belirlendi).

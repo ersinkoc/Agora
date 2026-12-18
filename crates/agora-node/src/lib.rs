@@ -47,6 +47,7 @@ pub mod holder;
 pub mod holder_link;
 pub mod holder_note;
 pub mod hook_mail;
+pub mod host_probe;
 pub mod hub_find;
 pub mod hub_notify;
 pub mod hub_record;

@@ -468,6 +468,13 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         rules.list(),
     ));
     out.extend(rule_list_checks(&rules, &inputs.agora_home, now_ms()));
+    // ADR-0190 decision 1: for each kind with `[host]`, whether its program is hosted or runs on its screen rules, and why.
+    out.extend(crate::host_probe::doctor_checks(
+        &inputs.manifests_dir,
+        &inputs.agora_home,
+        &policy.registry,
+        &[inputs.data_dir.clone(), inputs.manifests_dir.clone()],
+    ));
     out.extend(credential_checks(
         &inputs.manifests_dir,
         &crate::credentials::SecretStore::in_data(&inputs.data_dir),
