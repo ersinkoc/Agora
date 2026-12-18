@@ -1,4 +1,4 @@
-# Roadmap (from 2026-11-21, updated 2026-12-17)
+# Roadmap (from 2026-11-21, updated 2026-12-18)
 
 The order the work is done in. One milestone at a time, top to bottom; inside a milestone, the tasks in their order unless a task waits
 on a gate. From 2026-11-26 work lands straight on `main` after local tests (fmt, clippy, the affected tests, the web checks, docs
@@ -175,6 +175,10 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   built); completion notices: an accepted task reaches the verified parent agent's inbox (ADR-0128, built) and the project's channel
   (ADR-0130, built); the dispatcher's personal notice is ADR-0130 decision 2, tracked under M8.2. Handoff delivery and acknowledgment are
   built on the web board (ADR-0121 Accepted)
+  - [x] ADR-0192 lets the owner message agents across projects. The protocol and hub landed in
+    `d4f498400` and `c8548c5f1`, offline delivery in `18b2d1037` and node delivery in `519ebcc50`.
+    Team chat (`3a3830502`), CLI and TUI (`0c0859d04`) shipped in 0.3.86 (t-10592 to t-10597).
+    The host wake test (`5fd62b69b`) and filtered CLI check (`6cdf75314`) followed the tag.
 - [ ] **M8.4 Shared skills and MCP servers through the hub** (ADR-0122 Accepted 2026-11-27): the owner publishes a skill or an MCP server
   definition to every agent or to one project; each node installs it into the agents' own configuration under its policy (the hub
   cannot widen it); secrets stay on the node (ADR-0084). Built: the hub's store, the node's verification and launch-time injection for
@@ -198,11 +202,13 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   that agent, never the node, the holder and the others. The hub's signed node builds and the whole-fleet update from the window are
   built (M7.8, 2026-12-02); the rehearsal (`scripts/e2e-node-update.mjs`) showed the agents answering after every swap and put-back on
   Linux, macOS and Windows. The first real update from a published release is in follow-ups.
-- [ ] **M8.6 Everything about every agent is visible**. Built: provider, model and effort (ADR-0123) in the snapshot, pane, tile,
+- [x] **M8.6 Everything about every agent is visible**. Built: provider, model and effort (ADR-0123) in the snapshot, pane, tile,
   lists and filters; each agent's worktree, files and changes; a machine's workspace sizes and free disk (M3.7, ADR-0136). Codex reports plan limits from
   its rollout file (`eef928c78`), Claude Code reports them through its shipped status line (`30d86e98d`, `2d2df3f63`), and Antigravity,
   terminal and structured, from `agy usage --json` (ADR-0091 Amendments A and B, `f30b056dc`). WrongStack (1.8.16) and opencode (its
   documentation, 2026-12-18) give no plan windows to read (t-6707, noted in their manifests): nothing is left here until one of them does.
+  The source check is recorded in `9e94ac65c` (t-6707). WrongStack launch settings now carry provider,
+  model and effort through a resume (t-10413 part 1, `5cb0028ce`).
 - [ ] **M8.7 Detection that never misses**. Shell detection passed on Linux, macOS and Windows (ADR-0094,
   `docs/reviews/2026-11-30-shell-detection-*.md`); opencode run in a Shell uses the opencode-acp rules (`e55c10832`, t-572).
   WrongStack's provider list and first-run setup read as blocked (`43546a30f`).
@@ -228,6 +234,9 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   independent review, and a queued give dropped on a leader change, open again on the hub's board. Left: the card's "given by A
   (former leader)" line and a "leader changed" reason on the dropped give; the hub stores neither, since a leader's give carries
   no provenance ([decisions](decisions.md) item 13).
+  - [x] When a machine requires permission to type a leader's message, the owner's window offers
+    Allow typing in Needs you (ADR-0155 Amendment B, t-10723). The event, hub delivery and window
+    landed in `a6160d065`, `164e5d0d9` and `26e58bf3f`.
 - [x] **M8.11 Plan limits for a project, and a task handed on at a checkpoint** ([ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md),
   Accepted 2026-12-05). Quota settings, groups and the node's opaque routes (t-2154, `2c5c80f70`, `ca7a19ba3`), the project view,
   route advice and notices (t-2155 and t-2156), and owner and grantee checkpoint transfers (t-3205 S1–S12) are built. The
@@ -246,6 +255,9 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
 
 - [ ] **M8.12 Project flows** ([ADR-0169](../adr/0169-flows-how-a-projects-work-moves.md), Accepted, in progress, t-5521).
   Phase (a) starts with the schema and validator, then runs a flow on a one-machine board before adding shared boards and the window.
+  The [specialist acceptance checks](../reviews/2026-12-16-specialist-acceptance.md) now cover
+  a shared board, a local board and a hub restart with fake agents (t-10342, t-9195, `dbb15b112`,
+  `e4ef95914`). Specialist activation still awaits the real-machine checks.
 
 ---
 
@@ -295,9 +307,14 @@ checkpoint and retention decision.
     - the column cites all three notes; every failure has an issue, and #904 and #942 are closed (checked 2026-12-03). A new run at
       the newest release, RM-61 to RM-65 included, is on the board (t-937 Linux, t-938 macOS, t-939 Windows)
 - [ ] **M1.2 Real agents** (**human**)
+  - [x] WrongStack 1.8.16 Ready and typed prompt screens captured on Linux without an account (t-10518, `95e977f22`).
   - [ ] fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...), P2-09 / P4-05
   - [ ] the kanban dispatch tried once with real Claude Code and Codex (terminal and structured)
 - [x] **M1.3 Measurements** (ADR-0022)
+  - [x] Linux release measurements (t-10361, t-10509). ADR-0022 Amendment B set the limit at 41 MB
+    (`d0796e7a0`) and only the entry package changed optimization level (`833d5cd33`). The
+    [0.3.86 comparison](../design/performance.md#binary-size-with-web-assets) records the x86_64
+    overrun of 113,976 bytes (`6f89cc872`). The size fix remains in [follow-ups](follow-ups.md).
   - [x] the open Mac holder follow-up (#830) on **mac**: the `hold` rig flake was cargo's copy of the fake agent into place
     (cargo#10060) racing an agent's exec, fixed for the rig's helpers in 334e3a3c (0 failures in 50 sequential runs on 2026-11-30;
     the parallel-process form is in follow-ups.md); the read-timeout case and the exact send deadline are in LocalStream (#864,
@@ -376,14 +393,17 @@ checkpoint and retention decision.
     a version the machine keeps (t-624, ADR-0142 Amendment A)
 - [x] **M2.2 Pickers everywhere** (ADR-0066): the terminal client's start picker for model and effort (#1242; `mode` waits on a checked
   manifest); remembering the last choice per kind and machine (web window and terminal client; never how the agent acts). The
-  per-machine allowed-model list is dropped from the plan in favor of ADR-0059 launch-option grants (t-6765, 2026-12-13).
+  per-machine allowed-model list is dropped from the plan in favor of ADR-0059 launch-option grants (t-6765, 2026-12-13, `f9345488a`).
 - [ ] **M2.3 Confinement** (ADR-0047, ADR-0050, ADR-0083)
+  - [x] The Linux machine card reports missing namespaces and offers the owner a fix when available
+    (t-10724, protocol `4dc7a8a1c`, node and hub `15337940b`, window `014e0f0a6`).
+  - [x] Stopping a Windows terminal also stops the detached child of Store PowerShell (t-6743, `4081f31a2`).
   - [x] per-project and per-kind choice of the level (decision 1): lines that only raise the default (2026-11-30)
-  - [ ] **win**: the open Windows lines are t-6630 (libuv and Bun blockers), t-6743 (the Store
-    PowerShell's child). Keep the npm tree walk until a standing program-reader permission is ready before the default changes (t-6744).
+  - [ ] **win**: the open Windows lines are t-6630 (libuv and Bun blockers).
+    Keep the npm tree walk until a standing program-reader permission is ready before the default changes (t-6744).
     Measure Windows confinement on real agents before changing the default. Measured 2026-12-01: it does not hold (no
     shipped real kind works confined; the Shell kind and git do), so it stays off; what is left is in follow-ups.md
-  - [x] Linux `worktree-offline` uses Landlock TCP rules (decision t-6791, built in t-10728). The named-host plan is dropped and Windows remains unsupported.
+  - [x] Linux `worktree-offline` uses Landlock TCP rules (decision t-6791, built in t-10728, `81f889d63`). The named-host plan is dropped and Windows remains unsupported.
   - [ ] Linux pathname sockets (ADR-0083): waits on the kernel. Landlock has no right for pathname sockets up to ABI 8 (Linux 7.0, measured
     on blackview 2026-12-02; the abstract-socket and signal scopes are on); `agora doctor` says so (`sockets-abstract`). Built when a kernel offers one.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent
@@ -413,7 +433,9 @@ checkpoint and retention decision.
   - [x] Codex's windows checked on a real rollout (codex-cli 0.175.0, 2026-12-12): the shipped mapping reads them.
   - [x] Antigravity's windows, which it gives only through `agy usage --json`: ADR-0091 Amendment A, Accepted 2026-12-12 and built
     (t-6515, a794a61ac): a manifest's `[quota.command]` (engine 35), and the shipped antigravity manifest names the command.
-  - [ ] Left: a check against a real `agy usage --json` on a machine with a signed-in agy (t-6636); the remaining kinds (t-6707).
+  - [x] Antigravity's two kinds share one command read (`f30b056dc`). The source check for WrongStack
+    and OpenCode is complete (t-6707, `9e94ac65c`, M8.6).
+  - [ ] Left: a check against a real `agy usage --json` on a machine with a signed-in agy (t-6636).
     WrongStack and OpenCode have no plan windows to read (tokens only; provider API keys).
 - [x] **M2.9 ACP registry** (ADR-0092): the reviewed registry feeds the release-signed first-party list used by "Add an agent".
   `scripts/update-acp-registry.sh` updates the registry and `scripts/build-agent-list.sh` assembles the reviewed entries
@@ -438,7 +460,7 @@ checkpoint and retention decision.
 - [x] **M3.1 The Helper agent** (ADR-0096): the web window's part, no schema change (brought from the archived `claude/helper-agent`, 2026-12-01)
   - [x] the preset format, one bundled preset, start from the palette; tests with `agora-fake-agent` (`scripts/e2e-helper.mjs`)
   - [x] the Helper in the dispatch picker; the empty state that opens "Add an agent"
-  - [x] presets from settings (in the browser; on the person's other devices through the hub's `ready_presets` key, t-6771)
+  - [x] presets from settings (in the browser; on the person's other devices through the hub's `ready_presets` key, t-6771, `8dc5780eb`, `dfbe60b62`)
   - [x] board chores in the client (sort, group, filter), rebuilt on the board's Review column
   - [x] the fake sign-in test (T91): `crates/agora/tests/helper_signin.rs`
   - [x] the terminal client's Helper: "Start Helper in a folder" in its commands (the bundled preset, the same signed folder start; the
@@ -446,6 +468,7 @@ checkpoint and retention decision.
   - [x] a first message for terminal agents: [ADR-0145](../adr/0145-a-first-message-for-a-terminal-agent-waits-for-its-ready-screen.md)
     point 1 (the node's startup rule, capability `prompt.startup`, t-602) and point 2 (the window and the terminal client, t-602, t-612)
 - [x] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
+  - [x] Accept several reports from the Review column (t-10701, `1a2e8643e`).
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))
   - [x] web shared-board cards show the current owner’s workspace and branch and open the available conversation, Files and Git history
@@ -456,6 +479,7 @@ checkpoint and retention decision.
   - [x] the "resumed" and "started again" markers in the conversation (decision 5, 2026-12-02)
   - [x] the terminal client's scroll-back over `chat.history` (t-678, 2026-12-02)
   - [x] read-only earlier saved session in the web window and the terminal client (t-800)
+  - [x] Download a saved conversation as Markdown (ADR-0089 Amendment B, t-6768, `7d6d23e55`).
 - [x] **M3.4 A plain terminal shows its agent** (ADR-0094, **schema** for step 2, G3)
   - [x] Unix lookup and the node's mark: a program a manifest's `[process] names` lists, started by hand in a `shell` agent, is read
     with its kind's screen rules (state, needs you) until it ends
@@ -474,6 +498,7 @@ checkpoint and retention decision.
   - [x] the clean-up buttons in the windows (**schema**, approved 2026-11-30): the commands, node and hub done; the web window's
     **Clean up workspaces** and a closed agent's **Remove workspace…** (t-325); the terminal client's "Clean up workspaces on a
     machine…" and "Remove the selected agent's workspace…" in its palette (t-617)
+  - [x] The node can clean build output in a selected folder used by an agent (t-10726, node step, `8a38b0a38`).
 - [x] **M3.8 Measure whether terminals need a direct path** (ADR-0023): measured the existing relay against the performance budgets.
   Closed 2026-12-03 as not needed for now: the relay meets the budgets on one machine (echo 1.1 ms p95) and over a LAN (3.7 ms);
   a hub across a WAN is the case to measure and build for (follow-ups; `docs/design/performance.md`, "Through the hub relay")
@@ -492,9 +517,11 @@ checkpoint and retention decision.
     [2026-12-10](../reviews/2026-12-10-takeover-drill-runbook.md) (it replaces the [2026-12-07 checklist](../reviews/2026-12-07-live-takeover-checklist.md));
     the drill is t-6638 and S6c, the hub stating the word, is t-6639. S8's drills on real processes have started
     (`crates/agora/tests/takeover_auto_drill.rs`, t-6793: a hub, three nodes and two standbys on loopback; A1, a killed hub taken over
-    by exactly one standby, d9f3c72ff, behind `--features test-seams`); they are not evidence for S6c. A3, A5, A2 and the UDP 7446
+    by exactly one standby, d9f3c72ff, behind `--features test-seams`); they are not evidence for S6c. A3, A2 and the UDP 7446
     checks on WHITE and the Mac are still to come. A4, A6 and A7 are proved in `agora-core` and the standby run's tests (the drill
     file's header says so). ADR-0086 Amendment E has no Built section for S1 to S6b yet (t-6793 step 5).
+  - [x] The A5 drill now records what happens when the hub process pauses but its kernel still answers.
+    The standbys leave the hub in place (t-6793, `45621a23d`, `5d6c980c9`).
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
   (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Built since: a confined agent's own
   account folder (Amendment A), and choosing the account from the window (decision 4: schema f5620d92c, node and hub 3797c66d1, web
@@ -510,6 +537,7 @@ checkpoint and retention decision.
 ## M4. Ready for other people
 
 - [ ] **M4.1 Name, logo, domain** ([Q1](../open-questions.md), [ADR-0188](../adr/0188-agora-wing-the-product-name-and-the-wing.md))
+  - [x] Project identity survives a repository move (ADR-0189, t-10323, `24a4559cf`).
   - [x] Name and domain chosen. The code uses a shared product name constant in 0.3.84 (`039f48e1d`).
   - [ ] Confirm the logo and trademark checks (**human**).
   - [ ] Change the visible name and commands together, then update the vocabulary by area.
@@ -528,6 +556,7 @@ checkpoint and retention decision.
   and 19 s on fresh Debian 13. Terminal pairing and pairing from the window passed. The Board and Team guides and the local
   setup steps for remote access were walked on gmktec-ubuntu at 0.3.71 (t-6680,
   [record](../reviews/2026-12-14-guides-gmktec.md)).
+  The Board, Team and remote access guide updates landed in `dd79e5807`, `bd260ddb3` and `0efa0a547` (t-6680).
 
 ## M5. Community: themes and plugins (ADR-0113, ADR-0114; gap review sections 3 and 4)
 
@@ -575,7 +604,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   description of the bridge messages ([plugins](../ux/plugins.md#writing-a-plugin): `pack` byte for byte with the mjs, `check` with the
   hub's port of the window's checks, the types held to the window's by `tsc -p plugins`; reload on save where the browser can watch a
   file)
-- [ ] **M5.8 A second icon set** (ADR-0113 amendment, accepted 2026-12-13, t-6699). The theme keeps one global set of pane styles (t-6697).
+- [x] **M5.8 A second icon set** (ADR-0113 amendment, accepted 2026-12-13, t-6699). The theme keeps one global set of pane styles (t-6697).
+  Web and TUI themes can select `rounded` through `chrome.icons` (`5fb247bf7`).
 
 ## M6. Agent coverage and detection (gap review section 2)
 
@@ -586,6 +616,11 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   rule list under Amendment A (`291434069`, `ec7ad214a`, `1df8bca8b`). Left: timed and full-screen captures of real agents to set
   the shipped manifest values in steps 2 to 4, and the OSC 9;4 capture that gates step 5 (**human**).
   [Capture checklist](../reviews/2026-12-06-m6-2-detection-status.md)
+  - [x] ADR-0190 host mode for terminal agents. S1 added the manifest and probe (`fbbcfe265`, `fc8174295`).
+    S2 launches a supported host (`1f1c29289`), S3 takes state and mail reports (`08b4fb3b6`) and S4
+    delivers a wake through the host (`8e7d11519`). S5 supplies the fake host (`143c73908`). S6 enabled
+    WrongStack (`2b8e573a5`) after 0.3.86. The compatibility matrix and Windows pipe fix landed in
+    `e3443c3ec` and `518d3b967` (t-10471, t-10710).
 - [x] **M6.3 A plain terminal shows its agent** (G3): M3.4
 - [ ] **M6.4 A pushed event stream and a published API description** (G9, t-6713): keep polling at 200 ms until work on the local stream and machine-readable description starts with one ADR.
 - [x] **M6.5 A manual written for agents** (G10, no protocol change): a command that prints how to drive and customize Agora, so an
@@ -618,6 +653,7 @@ Items already in M2 and M3 are not repeated here.
   flow (t-6774, 2026-12-13). A browser's sign-in by the owner's approval (ADR-0065 decision 6 = ADR-0067 Amendment A5.1,
   `docs/specs/pairing.md` section 16) is built too, 2026-12-15: the hub's path (01db8f3f5) and the sign-in screen with "Ask the owner to
   approve this browser" (b76ad0ca8). The owner can also trust the new device in the same press (A5.2, t-6758, a9c834801).
+  The pairing decision is recorded in `a9cd676b7` (t-6774).
 - [x] **M7.6 Prices and the panel** (ADR-0021, ADR-0056): periodic price-catalog fetch (off until `agora hub prices auto on`), owner
   overrides (`agora hub prices set|unset|show`), manifest `model_map`, `agora panel` and `agora web` opening the browser, an exclusive
   bind of the panel port. Plain `agora` opens the panel on a node-only machine when the browser is its chosen interface (done
@@ -637,6 +673,9 @@ Items already in M2 and M3 are not repeated here.
   Windows on 2026-12-02 (`scripts/e2e-node-update.mjs`, [review](../reviews/2026-12-02-node-update-rehearsal.md)); the first real
   update of each OS from a published release is in follow-ups.
 - [ ] **M7.9 Install channels** (G7, t-6644):
+  - [x] The release workflow marks a preview tag as a prerelease and keeps it out of Latest
+    (t-10732 step 1, `c768de2c0`). The [install guide](../guides/install.md) covers opting in
+    and returning to stable (step 5, `854af5c12`).
   - [x] a signature-checking install script: `install.sh` and `install.ps1` install the newest release, checked against its `.sha256`
     and the release key's `.sig` (92c534de3, 2026-11-27); `--desktop` / `-Desktop` install the desktop app the same way (95cb737b8,
     d3c0b3983, ADR-0048 Amendment G); CI installs the newest release with both and verifies it (463abbdfd)
@@ -649,7 +688,9 @@ Items already in M2 and M3 are not repeated here.
   about 30 ms of CPU per MB it sends, all within ADR-0022; so neither a direct path nor QUIC buys a budget today. Reopens when a hub
   is used across a WAN with window and node together and that hairpin's measured echo passes 16 ms (follow-ups; the estimate
   `2 × RTT + ~1 ms` does beyond about 7 ms of round trip; `docs/design/performance.md`, "Through the hub relay")
-- [ ] **M7.12 A documentation site** (G14, Q15, t-6650): publish the static manual per release and point Help at the hub's version.
+- [x] **M7.12 A documentation site** (G14, Q15, t-6650): publish the static manual per release and point Help at the hub's version.
+  The static build (`f085c72d8`) and release attachment (`d72907574`) produce `manual-<version>.zip`.
+  Help opens the release page for the hub's version (`fce31cfdd`, t-10730). These changes landed after 0.3.86.
 - [ ] **M7.13 Update installed coding agents from the window**
   ([ADR-0166](../adr/0166-self-update-installed-coding-agents.md), Accepted, t-5518). The node plans and runs its
   manifest-declared updater with the owner's signed approval, then reports the installed version. Built: the manifest's `[update]`
@@ -658,11 +699,14 @@ Items already in M2 and M3 are not repeated here.
   each kind says whether it updates itself and whether it can check (6d5fcf743, f65472903, t-6441). The machine page shows the installed
   version and the last update kept on the node (t-6651, b93995f02, ea1c2d552, c2e95c1ff). Left: the recorded runs on macOS and
   Windows (t-6789).
+  The macOS run used stand-in programs (`0c14f76e5`). The window's version history after an update
+  has a regression test (t-6651, `2acbcab20`).
 
 - [ ] **M7.14 Reach Agora from anywhere, from the window** (ADR-0067 Amendment A, Accepted 2026-12-10 with schema; plan:
   `docs/reviews/2026-12-10-reach-from-anywhere-plan.md`, parent t-6754). Built: A1 one name list (c4d0ff557), A6 the window says why instead
   of failing at a way in (10300b2d1), A2 the owner's read-only reach place, `GET /api/reach` (64bfdaf3e, bdfdaa62a), A5.4 the QR code of
   the address (ffac1ec2b), A5.1 a new browser asks in and the owner approves with one press (01db8f3f5, b76ad0ca8), A5.2 allow and
   trust in one press (t-6758, a9c834801), A3 Tailscale on and off from the window (t-6760, e55a418f5).
+  A3 includes the schema, node checks and signed hub relay (t-6760, `2ec5f5d20`, `7cd213980`, `ceae2855c`).
   The A3 live check needs a real tailnet on the Mac. A4 covers the Cloudflare form (t-6679, **human**).
   Each step gets a review before push, as recorded in the [decision log](decisions.md#decided-waiting-on-the-build).
