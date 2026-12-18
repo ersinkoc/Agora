@@ -947,7 +947,13 @@ fn cancelling_a_turn_keeps_the_queue_unless_told_to_drop_it() {
         }),
     )
     .unwrap();
-    chat.wait("both answered", |c| says(c, "k1") && says(c, "k2"));
+    // t-10668: a prompt's waiting mark clears when the adapter acknowledges its send. That acknowledgement comes back on the send's
+    // own thread and is reported at the supervisor's next tick, while the agent's answer comes through the adapter's output, so the
+    // answer to `k2` can be in the conversation a tick before its prompt stops waiting (reproduced on gmktec: 8 copies and 16 busy
+    // loops on two CPUs). Wait for both, as a client sees them in the end.
+    chat.wait("both answered and nothing still marked as waiting", |c| {
+        says(c, "k1") && says(c, "k2") && c.latest().iter().all(|e| !e.queued)
+    });
     let all = chat.latest();
     let at = |t: &str| {
         all.iter()
@@ -955,10 +961,6 @@ fn cancelling_a_turn_keeps_the_queue_unless_told_to_drop_it() {
             .unwrap()
     };
     assert!(at("k1") < at("k2"), "in order");
-    assert!(
-        all.iter().all(|e| !e.queued),
-        "nothing is still marked as waiting: {all:#?}"
-    );
     // Their entries are the user's own prompts, sent and no longer queued.
     assert!(all
         .iter()
