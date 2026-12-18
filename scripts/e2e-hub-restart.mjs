@@ -144,10 +144,20 @@ try {
     await page.goto(`${origin}/#/agent/${encodeURIComponent(agent)}`);
     const box = page.locator('form textarea');
     await box.waitFor({ timeout: 60000 });
-    await box.fill(word);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await page.waitForFunction((w) => (document.querySelector('[aria-label="Conversation"]')?.textContent ?? '').split(w).length > 2, word, { timeout: 60000 });
-    return true;
+    // Right after "The machine is back" the window has the new hub, but the machine's node may still be dialling it (about 2 s on
+    // WHITE): a prompt sent then is refused ("It did not go through") and the person sends it again. Do the same, within the same
+    // 60 s; the agent must still answer, so its survival is checked as before.
+    const end = Date.now() + 60000;
+    for (let attempt = 1; Date.now() < end; attempt++) {
+      const sent = `${word}-${attempt}`;
+      await box.fill(sent);
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      const answered = await page
+        .waitForFunction((w) => (document.querySelector('[aria-label="Conversation"]')?.textContent ?? '').split(w).length > 2, sent, { timeout: 3000 })
+        .then(() => true, () => false);
+      if (answered) return true;
+    }
+    return false;
   };
   check(await answers(), 'fake agent runs on hub machine');
 
