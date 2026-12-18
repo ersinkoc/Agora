@@ -574,11 +574,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   test now asks the look again, for up to 150 s, until the commits are there (WHITE, two cores and the parallel lib: 3 of 5 passed before,
   5 of 5 after). Still red when one git fetch needs more than 3 s: with the test and 16 busy threads on one core, 0 of 5 before and after
   (about 35 attempts in 150 s, each over the deadline). No test-only seam in the node's deadline (decided with agent-224).
-- `apps/web`'s `src/net/skipApproval.test.ts` "importing the gallery does not make a machine called "demo" capable" timed out at
-  vitest's 5 s twice in `npx vitest run src/i18n src/net` (134 files, default workers) on gmktec while a `cargo test -p agora-node`
-  ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with
-  `--maxWorkers=2`. The test's `await import('../screens')` loads the whole gallery; under load that import alone takes the 5 s.
-  Unproven as the cause: a fix measures the import under load, then gives the test its own timeout or imports less.
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
   2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
   for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
