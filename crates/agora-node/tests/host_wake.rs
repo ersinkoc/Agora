@@ -99,6 +99,7 @@ fn host_lines(data: &Path) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "host mode on Windows: t-10710")]
 fn a_host_is_woken_by_a_notice_it_acknowledges() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         eprintln!("skipped: no local sockets or terminals on this system");
