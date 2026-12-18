@@ -561,7 +561,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     approved recovery target of `docs/design/backup-restore.md`, measured in the test, so slower than 5 s under load is a finding, not a slip. Measured (agent-249, 2026-12-16): unloaded 0.5 s, with 8 busy processes
     2.4 to 2.8 s, and a starved core goes over the 5 s target. That is a real performance bound, not a test slip, and the target is not
     loosened (the maintainer, 2026-12-16: leave it as it is);
-  - `agora` `tests/acp.rs:958` and `tests/hub_dial.rs:346`: not reproduced, no fix from reading.
+  - `agora` `tests/acp.rs:958` (`cancelling_a_turn_keeps_the_queue_unless_told_to_drop_it`): reproduced on gmktec (agent-59, 2026-12-18:
+    8 copies and 16 busy loops pinned to two CPUs, 31 of 48 failed) and fixed in the test. A prompt's waiting mark clears when the
+    adapter acknowledges its send, at the supervisor's next tick, so the answer can be in the conversation a tick earlier; the test now
+    waits for both (after: 48 of 48 under the same load);
+  - `agora` `tests/hub_dial.rs:346` (the shared 20 s `wait`): not reproduced. The whole file under load on gmktec (agent-59, 2026-12-18:
+    4 copies and 8 busy loops on two CPUs, one round) never failed there. Under that load three tests failed at an agent start through
+    the hub instead: `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close` (its 20 s wait for the start's answer),
+    `a_registry_kind_that_fetches_starts_only_when_a_device_signed_its_start` and
+    `the_terminal_console_follows_a_chat_agents_conversation_sends_a_request_and_stops_it` (`node.timeout`). The relayed test alone,
+    8 copies: 40 of 40 with 4 busy loops, 0 of 40 with 16 (about 107 s a run). A start starved past its deadline far above the canary's
+    load; nothing changed.
 - Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
   4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
   load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under
