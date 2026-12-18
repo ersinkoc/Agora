@@ -1,0 +1,1 @@
+- The Needs you card in the right sidebar shows what the agent wants in full: when it does not fit beside the time (often in Turkish), the time and the machine move to the line below instead of cutting the request to "Bir dosyayı deği…", and the machine's name is shown whole instead of "La…".

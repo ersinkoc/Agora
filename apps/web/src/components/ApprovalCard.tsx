@@ -145,15 +145,22 @@ function WantsLine({ approval: x }: { approval: ApprovalModel }) {
   // "8 min ago", not "asked 8 min ago": the line already says what it asks, and the short form keeps the time whole at 300 px.
   const time = times.left || (times.waited ? t('time-ago', { time: times.waited }) : '');
   const whole = [wants, time, machine].filter(Boolean).join(' · ');
+  // t-10478: where the ask and its time do not fit one line (a Turkish ask in a 300 px card), the time and the machine go to the next
+  // line whole, the ask keeps the first; a separator that starts a line is clipped (the line sits one separator to the left, the
+  // ask one separator to the right). Where they fit, the machine takes what is left, cut at its end, or goes to the next line whole
+  // where less than 3rem is left; the time is never cut.
   return (
     <p className="approval-req__wants" title={whole}>
-      <span className="min-w-0 truncate">{wants}</span>
-      {(times.left || time) && (
-        <span className="approval-req__wants-where flex-none whitespace-nowrap">
-          {times.left ? <AskTimes approval={{ expiresAtMs: x.expiresAtMs }} lead={SEP} /> : <>{SEP}{time}</>}
-        </span>
-      )}
-      {machine && <span className="approval-req__wants-where min-w-0 truncate">{SEP}<bdi>{machine}</bdi></span>}
+      <span className="approval-req__wants-line">
+        <span className="approval-req__wants-what">{wants}</span>
+        {(times.left || time) && (
+          <span className="approval-req__wants-where approval-req__wants-when">
+            <span className="approval-req__wants-sep">{SEP}</span>
+            {times.left ? <AskTimes approval={{ expiresAtMs: x.expiresAtMs }} /> : time}
+          </span>
+        )}
+        {machine && <span className="approval-req__wants-where approval-req__wants-machine"><span className="approval-req__wants-sep">{SEP}</span><bdi>{machine}</bdi></span>}
+      </span>
     </p>
   );
 }

@@ -105,6 +105,16 @@ describe("the side panel's card", () => {
     expect(card.querySelector('.approval-req__cmd')?.textContent).toBe('run_command · ls');
   });
 
+  it('lets the time and the machine go under the ask as one wrapped line, each behind a separator a line start hides (t-10478)', () => {
+    act(() => root.render(<ApprovalCard approval={x} agent={a} onResolve={() => true} onOpen={() => {}} twoLines />));
+    const line = host.querySelector('.approval-req__wants > .approval-req__wants-line') as HTMLElement;
+    expect([...line.children].map((c) => c.className.split(' ').pop())).toEqual(['approval-req__wants-what', 'approval-req__wants-when', 'approval-req__wants-machine']);
+    // The ask holds no separator; the time and the machine each start with one, in a span of its own the line's clip can hide.
+    expect(line.querySelector('.approval-req__wants-what .approval-req__wants-sep')).toBeNull();
+    expect(line.querySelector('.approval-req__wants-when > .approval-req__wants-sep:first-child')?.textContent).toBe('\u00a0· ');
+    expect(line.querySelector('.approval-req__wants-machine > .approval-req__wants-sep:first-child')?.textContent).toBe('\u00a0· ');
+  });
+
   it('keeps the whole ask in its title where the card is not the side panel\'s (the Office ask, the galleries)', () => {
     act(() => root.render(<ApprovalCard approval={x} agent={a} onResolve={() => true} />));
     const card = host.querySelector('.approval-req') as HTMLElement;

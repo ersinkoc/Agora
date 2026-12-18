@@ -1433,8 +1433,16 @@
      each one line cut at its end (whole in its tooltip). */
   .approval-req--split .approval-req__text { @apply flex-nowrap overflow-hidden; }
   .approval-req--split .approval-req__ask { @apply truncate; }
-  .approval-req__wants { @apply m-0 flex min-w-0 items-baseline text-ink; font-size: var(--text-body); }
+  /* t-10478: the line wraps where the ask and its time do not fit (the time and the machine whole on the next line), and the machine
+     wraps alone where less than 3rem is left for it (never a lone "·" at the line's end); the line is drawn one separator to the left,
+     inside this clip, so the separator that starts a wrapped line is not seen. */
+  .approval-req__wants { @apply m-0 min-w-0 overflow-hidden text-ink; font-size: var(--text-body); --wants-sep: 0.75rem; }
+  .approval-req__wants-line { @apply flex flex-wrap items-baseline; margin-inline-start: calc(-1 * var(--wants-sep)); }
+  .approval-req__wants-what { @apply min-w-0 truncate; flex: 0 1 auto; margin-inline-start: var(--wants-sep); max-width: calc(100% - var(--wants-sep)); }
   .approval-req__wants-where { @apply text-muted; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+  .approval-req__wants-when { @apply flex-none whitespace-nowrap; }
+  .approval-req__wants-machine { @apply min-w-0 truncate; flex: 1 1 3rem; }
+  .approval-req__wants-sep { @apply inline-block text-center; width: var(--wants-sep); white-space: pre; }
   .approval-req__what { @apply m-0 min-w-0 break-words text-ink; }
   .approval-req__cmd { @apply inline-block max-w-full rounded-xs align-top font-mono; font-size: var(--text-caption); padding: 0.0625rem 0.375rem; background: color-mix(in oklab, var(--text) 7%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
   .approval-req__foot { @apply col-start-2 col-end-4 min-w-0; }
