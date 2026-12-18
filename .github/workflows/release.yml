@@ -305,4 +305,12 @@ jobs:
           # Through the environment, never pasted into the script: a tag name is chosen by whoever pushes it.
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
-        run: gh release create "$TAG" dist/* --repo "$REPO" --generate-notes
+        # t-10732 (ADR-0019 Amendment A decision 7): a preview (`vX.Y.Z-preview.N`, the only other shape the manifest step lets through)
+        # is published as a prerelease and never as GitHub's "latest": install.sh and install.ps1, `agora update` without a version and
+        # the hub's own release check all follow `releases/latest`, so a preview marked latest would reach every machine on the stable
+        # channel. A stable release says it is the latest outright.
+        run: |
+          case "$TAG" in
+            *-preview.*) gh release create "$TAG" dist/* --repo "$REPO" --generate-notes --prerelease --latest=false ;;
+            *) gh release create "$TAG" dist/* --repo "$REPO" --generate-notes --latest ;;
+          esac

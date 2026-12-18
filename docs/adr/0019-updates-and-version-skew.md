@@ -610,3 +610,10 @@ No schema, error code, key, principal or signature namespace changes; the plan i
 Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-12-12-adr-sweep-0001-0099.md`); no decision is changed.
 
 - The decision bullet that the old node passes the PTY master descriptors to the new process through `SCM_RIGHTS` was replaced: ADR-0075 and ADR-0079 keep agents alive through the terminal holder, with no descriptor handoff (roadmap M2.7).
+
+## Build note: previews are prereleases on GitHub (t-10732, 2026-12-18)
+
+Decision 7 and decisions.md 2026-12-13 item 25 (b). The release workflow publishes a `vX.Y.Z-preview.N` tag with
+`--prerelease --latest=false`, and a stable tag with `--latest`. Everything that follows `releases/latest` therefore never meets a
+preview: `install.sh`, `install.ps1`, `agora update` without a version, and the hub's own release check (which also refuses a preview
+"latest" by itself). A machine takes a preview by its version, or from its hub on the preview channel (`update.channel = preview`).
