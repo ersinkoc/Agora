@@ -116,6 +116,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dotted_versions_compare_numerically_and_ignore_trailing_zeros() {
+        assert!(newer_dotted("1.10", "1.9.9"));
+        assert!(!newer_dotted("1.9.9", "1.10"));
+        assert!(newer_dotted("1.0.1", "1"));
+        for equal in ["1.2", "1.2.0", "1.2.0.0"] {
+            assert!(!newer_dotted(equal, "1.2"), "{equal}");
+            assert!(!newer_dotted("1.2", equal), "{equal}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_part_on_either_side_prevents_a_dotted_update() {
+        // Even a leading '+' parses as u64, but a version part must contain only digits.
+        for bad in ["2.+1", "2..1", "2.", "2.x", "2.18446744073709551616"] {
+            assert!(!newer_dotted(bad, "1"), "candidate {bad}");
+            assert!(!newer_dotted("3", bad), "current {bad}");
+        }
+    }
+
+    #[test]
     fn manifest_requirement_starts_at_the_first_manifest_release() {
         for version in ["0.3.49", "0.3.49-preview.1", "0.3.49+local", "release"] {
             assert!(!requires_manifest(version), "{version}");
