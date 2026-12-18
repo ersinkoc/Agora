@@ -3766,17 +3766,40 @@ state = "idle"
         );
         let n = 40;
         for round in 0..2 {
-            for (way, separate, split) in [
-                ("in place", false, false),
-                ("separate, worktree under the lock", true, false),
-                ("separate, worktree without the lock", true, true),
+            for (way, separate, split, record) in [
+                ("in place", false, false, false),
+                ("separate, worktree under the lock", true, false, false),
+                ("separate, worktree without the lock", true, true, false),
+                // t-10692: with the node's spawn record on disk, as a node runs (its `note` made in the spawn's hook, its write by the writer).
+                ("in place, spawn record on disk", false, false, true),
+                (
+                    "separate, worktree without the lock, spawn record on disk",
+                    true,
+                    true,
+                    true,
+                ),
             ] {
                 let (root, repo, mut sup) = rig(&format!(
-                    "measure-tlaunch-{round}-{}{}",
+                    "measure-tlaunch-{round}-{}{}{}",
                     u8::from(separate),
-                    u8::from(split)
+                    u8::from(split),
+                    u8::from(record)
                 ));
                 shell(&mut sup);
+                let noted = Arc::new(Mutex::new(Vec::<Duration>::new()));
+                if record {
+                    let data = root.join("data");
+                    std::fs::create_dir_all(&data).unwrap();
+                    let spawned = Arc::new(crate::spawn_record::SpawnRecord::open(&data));
+                    let noted = Arc::clone(&noted);
+                    sup.set_process_hook(Arc::new(move |id, pid, before_ms| {
+                        let at = Instant::now();
+                        if let Ok(p) = agora_platform::process_identity(pid) {
+                            spawned.note(id, p, before_ms);
+                        }
+                        noted.lock().unwrap().push(at.elapsed());
+                    }));
+                }
                 sup.cfg.limits.max_agents = None;
                 let project = start_checkout(&repo).unwrap().project;
                 let sup = Arc::new(Mutex::new(sup));
@@ -3797,6 +3820,13 @@ state = "idle"
                 let asked = crate::launch_options::Requested::default();
                 let began = Instant::now();
                 let (mut ids, mut held) = (Vec::new(), Vec::new());
+                // t-10692: as the answer waits, the lock let go, for the start's row on disk.
+                let mut answered = Vec::new();
+                let answer = |answered: &mut Vec<Duration>| {
+                    let at = Instant::now();
+                    crate::spawn_record::flush_noted();
+                    answered.push(at.elapsed());
+                };
                 for i in 0..n {
                     let r = req(&repo, &root, "shell", &format!("t{i}"));
                     if split {
@@ -3828,6 +3858,7 @@ state = "idle"
                         lock += at.elapsed();
                         drop(guard);
                         held.push(lock);
+                        answer(&mut answered);
                         ids.push(id);
                         std::thread::sleep(Duration::from_millis(5));
                         continue;
@@ -3847,6 +3878,7 @@ state = "idle"
                         .unwrap();
                     held.push(at.elapsed());
                     drop(guard);
+                    answer(&mut answered);
                     ids.push(id);
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -3861,6 +3893,23 @@ state = "idle"
                     percentile(&held, 0.9),
                     held.last().copied().unwrap_or_default(),
                 );
+                let mut noted = noted.lock().unwrap().clone();
+                noted.sort();
+                if !noted.is_empty() {
+                    eprintln!(
+                        "t-10623 launches: {way} round {round}: spawn record's hook p50={:?} p90={:?} max={:?}",
+                        percentile(&noted, 0.5),
+                        percentile(&noted, 0.9),
+                        noted.last().copied().unwrap_or_default(),
+                    );
+                    answered.sort();
+                    eprintln!(
+                        "t-10623 launches: {way} round {round}: the answer's wait for the row, lock let go, p50={:?} p90={:?} max={:?}",
+                        percentile(&answered, 0.5),
+                        percentile(&answered, 0.9),
+                        answered.last().copied().unwrap_or_default(),
+                    );
+                }
                 eprintln!(
                     "t-10623 launches: {way} round {round}: probe waits n={} p50={:?} p90={:?} p99={:?} max={:?}",
                     waits.len(),

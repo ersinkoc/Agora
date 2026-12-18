@@ -2,17 +2,21 @@
 //!
 //! The ledger takes an agent's process from the supervision tick after the agent is in its place (ADR-0060,
 //! `daemon::workers::record_new_processes`), so a node killed (`kill -9`) between a terminal agent's spawn and that tick left the
-//! process running with no record. Every terminal spawn ([`crate::supervisor::ProcessHook`]) is written here before it returns, so before
-//! any answer; a row goes once the ledger has its pid, start time and boot, or once the process is gone. At the next start, [`reconcile`] looks at what
-//! is left: a process that still runs is the interrupted agent's (adopted into the ledger, listed as still running), or one whose
-//! agent was ended, forgotten or runs as another process, which is ended. Only a kill between the spawn's return and this write
-//! leaves one unrecorded.
+//! process running with no record. Every terminal spawn ([`crate::supervisor::ProcessHook`]) is noted here before it returns, and
+//! written down before any answer: t-10692, the record's own writer makes the durable write without the supervisor's lock, and the start's
+//! answer waits for it ([`flush_noted`]). A row goes once the ledger has its pid, start time and boot, or once the process is gone. At the
+//! next start, [`reconcile`] looks at what is left: a process that still runs is the interrupted agent's (adopted into the ledger, listed
+//! as still running), or one whose agent was ended, forgotten or runs as another process, which is ended. Only a kill between the
+//! spawn's return and the write (~13 ms) leaves one unrecorded; a start no one answers (a restart, a resume for mail) is written as
+//! soon, only not waited for.
 //!
-//! One private file in the node's data folder, at most [`MAX_ROWS`] rows, written whole on each change.
+//! One private file in the node's data folder, at most [`MAX_ROWS`] rows, written whole on each change (changes made during a write are
+//! written together next).
 
+use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 
 use agora_core::AgentId;
 use agora_platform::ProcessIdentity;
@@ -36,10 +40,123 @@ pub struct Spawned {
     pub before_ms: u64,
 }
 
-/// The rows, kept in memory and in the file.
+/// The rows, kept in memory and written to the file by a thread of the record's own (t-10692): a change is made in memory, under the
+/// supervisor's lock when a spawn notes its process, and the file's durable write (~13 ms) is made by the writer without that lock.
+/// Changes made while it writes are written together next (the latest rows win). Whoever answers a start waits, without the lock, for
+/// what its own thread noted ([`flush_noted`]), so the row is still on disk before any answer. Dropping the record writes what is left.
 pub struct SpawnRecord {
+    shared: Arc<Shared>,
+    writer: Option<std::thread::JoinHandle<()>>,
+}
+
+struct Shared {
     path: Option<PathBuf>,
-    rows: Mutex<Vec<Spawned>>,
+    state: Mutex<State>,
+    /// The writer waits on it for a change or its stop, and one waiting for a write ([`Shared::wait_written`]) for that write.
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    rows: Vec<Spawned>,
+    /// How many changes were made to `rows`, and how many of them are in the file.
+    changed: u64,
+    written: u64,
+    /// The writer thread runs. Without it (in memory, its thread not started, or stopped) a change is written by whoever made it.
+    writer: bool,
+    stop: bool,
+    /// Tests only ([`SpawnRecord::hold_writes`]): the writer writes nothing while set, until it is stopped.
+    held: bool,
+}
+
+thread_local! {
+    /// t-10692: per record, the last change this thread made to it that [`flush_noted`] has not waited for yet.
+    static NOTED: RefCell<Vec<(Weak<Shared>, u64)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// t-10692: waits, holding no lock of the caller's, until every change this thread made to a spawn record is in its file. Called where a
+/// start is answered (a command's answer, a helper's start, a sign-in's outcome), after the supervisor's lock is let go: the start's
+/// row is on disk before anyone hears of the start. Returns at once when this thread noted nothing.
+pub fn flush_noted() {
+    let noted = NOTED.with(|n| std::mem::take(&mut *n.borrow_mut()));
+    for (shared, change) in noted {
+        if let Some(shared) = shared.upgrade() {
+            shared.wait_written(change);
+        }
+    }
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// One change made to `s.rows`: handed to the writer, or written now when there is none. Returns the change's number.
+    fn changed(&self, mut s: MutexGuard<'_, State>) -> u64 {
+        s.changed += 1;
+        let change = s.changed;
+        if s.writer {
+            drop(s);
+            self.cv.notify_all();
+        } else {
+            self.write(&s.rows);
+            s.written = change;
+        }
+        change
+    }
+
+    /// Waits until change `change` is in the file (at once when no writer runs: every change was written as it was made).
+    fn wait_written(&self, change: u64) {
+        let mut s = self.state();
+        while s.writer && s.written < change {
+            s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// The writer: writes the rows as they stand whenever some change is not in the file yet, until it is stopped (and what is left is
+    /// written). From then on changes are written by whoever makes them.
+    fn write_until_stopped(&self) {
+        // However the writer ends (stopped, or a panic: agent-42's review), it is said that no writer runs, so no one waits for it
+        // for ever and later changes are written as they are made. What is left is written on a stop only: after a panic, which a
+        // write may have raised, writing again would panic while unwinding and abort the node (the rows wait for the next change).
+        struct Ended<'a>(&'a Shared);
+        impl Drop for Ended<'_> {
+            fn drop(&mut self) {
+                let mut s = self.0.state();
+                s.writer = false;
+                if !std::thread::panicking() && s.written < s.changed {
+                    self.0.write(&s.rows);
+                    s.written = s.changed;
+                }
+                drop(s);
+                self.0.cv.notify_all();
+            }
+        }
+        let _ended = Ended(self);
+        let mut s = self.state();
+        loop {
+            if s.written < s.changed && (!s.held || s.stop) {
+                let (rows, change) = (s.rows.clone(), s.changed);
+                drop(s);
+                self.write(&rows);
+                s = self.state();
+                s.written = change;
+                self.cv.notify_all();
+                continue;
+            }
+            if s.stop {
+                break;
+            }
+            s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn write(&self, rows: &[Spawned]) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let _ = agora_platform::write_private(path, encode(rows).as_bytes());
+    }
 }
 
 impl SpawnRecord {
@@ -50,50 +167,93 @@ impl SpawnRecord {
             .ok()
             .and_then(|b| decode(&b))
             .unwrap_or_default();
-        Self {
+        let shared = Arc::new(Shared {
             path: Some(path),
-            rows: Mutex::new(rows),
+            state: Mutex::new(State {
+                rows,
+                writer: true,
+                ..State::default()
+            }),
+            cv: Condvar::new(),
+        });
+        let for_writer = Arc::clone(&shared);
+        let writer = std::thread::Builder::new()
+            .name("agora-spawn-record".into())
+            .spawn(move || for_writer.write_until_stopped())
+            .ok();
+        if writer.is_none() {
+            // No thread: every change is written by whoever makes it, as before t-10692.
+            shared.state().writer = false;
         }
+        Self { shared, writer }
     }
 
     /// A record kept in memory only (tests).
     pub fn in_memory() -> Self {
         Self {
-            path: None,
-            rows: Mutex::new(Vec::new()),
+            shared: Arc::new(Shared {
+                path: None,
+                state: Mutex::new(State::default()),
+                cv: Condvar::new(),
+            }),
+            writer: None,
         }
     }
 
-    fn rows(&self) -> std::sync::MutexGuard<'_, Vec<Spawned>> {
-        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.shared.state()
     }
 
-    /// Writes down `agent`'s process just spawned, before the spawn returns: it replaces an earlier row of the same agent and the same pid
+    /// Notes `agent`'s process just spawned, before the spawn returns: it replaces an earlier row of the same agent and the same pid
     /// only (t-6714). A row of the agent's earlier process stays until the tick lets it go (the ledger holds a later one, or it is gone):
-    /// one kept after a refused end ([`Self::keep`]) is still the next start's to end, not dropped because its agent started again. A
+    /// one kept after a refused end ([`Self::keep`]) is still the next start's to end, not dropped because its agent started again.
+    /// t-10692: made in memory; the writer writes it, and this thread's [`flush_noted`] waits for that before the start is answered. A
     /// failed write is let go: the start goes on, as before this record.
     pub fn note(&self, agent: &AgentId, process: ProcessIdentity, before_ms: u64) {
-        let mut rows = self.rows();
-        rows.retain(|r| r.agent != agent.as_str() || r.process.pid != process.pid);
-        rows.push(Spawned {
+        let mut s = self.state();
+        s.rows
+            .retain(|r| r.agent != agent.as_str() || r.process.pid != process.pid);
+        s.rows.push(Spawned {
             agent: agent.as_str().to_string(),
             process,
             before_ms,
         });
-        while rows.len() > MAX_ROWS {
-            rows.remove(0);
+        while s.rows.len() > MAX_ROWS {
+            s.rows.remove(0);
         }
-        self.write(&rows);
+        let change = self.shared.changed(s);
+        NOTED.with(|n| {
+            let mut n = n.borrow_mut();
+            let me = Arc::as_ptr(&self.shared);
+            match n.iter_mut().find(|(w, _)| w.as_ptr() == me) {
+                Some(e) => e.1 = e.1.max(change),
+                None => n.push((Arc::downgrade(&self.shared), change)),
+            }
+        });
+    }
+
+    /// Waits until every change made so far is in the file.
+    pub fn flush(&self) {
+        let change = self.state().changed;
+        self.shared.wait_written(change);
+    }
+
+    /// t-10692, tests only: while `on`, the writer writes nothing (a change waits in memory, and so does whoever waits for it); its stop
+    /// still writes what is left.
+    #[doc(hidden)]
+    pub fn hold_writes(&self, on: bool) {
+        self.state().held = on;
+        self.shared.cv.notify_all();
     }
 
     /// Every row as it stands, the record unchanged (the holder's take-up reads it before [`reconcile`] takes them).
     pub fn rows_now(&self) -> Vec<Spawned> {
-        self.rows().clone()
+        self.state().rows.clone()
     }
 
     /// Whether nothing is recorded (the supervision tick looks no further then).
     pub fn is_empty(&self) -> bool {
-        self.rows().is_empty()
+        self.state().rows.is_empty()
     }
 
     /// The supervision tick's look, while anything is recorded: a row goes once the ledger holds the same pid, start time and boot
@@ -105,12 +265,12 @@ impl SpawnRecord {
         running: &[(AgentId, u32)],
         alive: impl Fn(&ProcessIdentity) -> bool,
     ) {
-        let mut rows = self.rows();
-        if rows.is_empty() {
+        let mut s = self.state();
+        if s.rows.is_empty() {
             return;
         }
-        let before = rows.len();
-        rows.retain(|r| {
+        let before = s.rows.len();
+        s.rows.retain(|r| {
             if recorded
                 .get(&r.agent)
                 .is_some_and(|process| same_process(&r.process, process))
@@ -122,8 +282,8 @@ impl SpawnRecord {
                 .any(|(agent, pid)| agent.as_str() == r.agent && *pid == r.process.pid)
                 || alive(&r.process)
         });
-        if rows.len() != before {
-            self.write(&rows);
+        if s.rows.len() != before {
+            self.shared.changed(s);
         }
     }
 
@@ -133,32 +293,36 @@ impl SpawnRecord {
         if left.is_empty() {
             return;
         }
-        let mut rows = self.rows();
+        let mut s = self.state();
         let mut all = left;
-        all.retain(|l| !rows.iter().any(|r| r.agent == l.agent));
-        all.append(&mut rows);
+        all.retain(|l| !s.rows.iter().any(|r| r.agent == l.agent));
+        all.append(&mut s.rows);
         while all.len() > MAX_ROWS {
             all.remove(0);
         }
-        *rows = all;
-        self.write(&rows);
+        s.rows = all;
+        self.shared.changed(s);
     }
 
     /// Every row, the record emptied (the next start's [`reconcile`]; what it could not handle is put back with [`Self::keep`]).
     pub fn take_all(&self) -> Vec<Spawned> {
-        let mut rows = self.rows();
-        let all = std::mem::take(&mut *rows);
+        let mut s = self.state();
+        let all = std::mem::take(&mut s.rows);
         if !all.is_empty() {
-            self.write(&rows);
+            self.shared.changed(s);
         }
         all
     }
+}
 
-    fn write(&self, rows: &[Spawned]) {
-        let Some(path) = &self.path else {
-            return;
-        };
-        let _ = agora_platform::write_private(path, encode(rows).as_bytes());
+impl Drop for SpawnRecord {
+    /// Stops the writer once it has written what is left.
+    fn drop(&mut self) {
+        self.state().stop = true;
+        self.shared.cv.notify_all();
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
     }
 }
 
@@ -495,6 +659,7 @@ mod tests {
         r.note(&AgentId::new("agent-1"), proc(4242, "systemd-run"), 7);
         r.note(&AgentId::new("agent-2"), proc(4343, "fake"), 8);
         r.note(&AgentId::new("agent-1"), proc(4444, "fake"), 9);
+        r.flush();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -516,7 +681,92 @@ mod tests {
             ),
             ("agent-1", 4444, 9)
         );
+        again.flush();
         assert!(SpawnRecord::open(&d).is_empty(), "emptied on disk too");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-10692: a note is made in memory and written by the record's writer; the thread that noted it waits for that write
+    /// ([`flush_noted`], where a start is answered), any other thread does not, and the record's drop writes what is still waiting.
+    #[test]
+    fn a_note_is_written_by_the_writer_and_only_its_own_thread_waits_for_it() {
+        let d = std::env::temp_dir().join(format!("agora-spawned-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let on_disk = |d: &Path| -> Vec<u32> {
+            agora_platform::read_small_regular_file_no_follow(&d.join(SPAWNED_FILE), MAX_FILE_BYTES)
+                .ok()
+                .and_then(|b| decode(&b))
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r.process.pid)
+                .collect()
+        };
+        let r = Arc::new(SpawnRecord::open(&d));
+        r.hold_writes(true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let noting = {
+            let r = Arc::clone(&r);
+            std::thread::spawn(move || {
+                r.note(&AgentId::new("agent-1"), proc(4242, "fake"), 7);
+                tx.send("noted").unwrap();
+                flush_noted();
+                tx.send("written").unwrap();
+            })
+        };
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok("noted"),
+            "the note itself waits for no write"
+        );
+        assert_eq!(r.rows_now().len(), 1, "in memory at once");
+        // Another thread, which noted nothing (a command that started nothing), is not held by the waiting write.
+        std::thread::spawn(flush_noted).join().unwrap();
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the noting thread waits until its row is on disk"
+        );
+        assert!(on_disk(&d).is_empty());
+        r.hold_writes(false);
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok("written")
+        );
+        assert_eq!(on_disk(&d), [4242], "on disk once the wait is over");
+        noting.join().unwrap();
+        // Held again: what was noted since is written by the record's drop.
+        r.hold_writes(true);
+        r.note(&AgentId::new("agent-2"), proc(4343, "fake"), 8);
+        assert_eq!(on_disk(&d), [4242]);
+        drop(Arc::into_inner(r).expect("the only holder"));
+        assert_eq!(on_disk(&d), [4242, 4343]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-10692: changes made while the writer writes are written together next, the latest rows winning; a flush waits for all.
+    #[test]
+    fn changes_made_during_a_write_are_written_together_the_latest_winning() {
+        let d = std::env::temp_dir().join(format!("agora-spawned-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let r = SpawnRecord::open(&d);
+        for i in 0..50u32 {
+            r.note(
+                &AgentId::new(format!("agent-{i}")),
+                proc(100 + i, "fake"),
+                1,
+            );
+        }
+        let taken = r.take_all();
+        assert_eq!(taken.len(), 50);
+        r.note(&AgentId::new("agent-x"), proc(999, "fake"), 2);
+        r.flush();
+        let again = SpawnRecord::open(&d);
+        let rows = again.rows_now();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].process.pid, 999);
+        drop(again);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -548,7 +798,9 @@ mod tests {
             );
             each.push(at.elapsed());
         }
+        r.flush();
         each.sort();
+        // t-10692: a note is made in memory; the durable write is the writer's, which the answer waits for unlocked.
         eprintln!(
             "note: median {:?}, p90 {:?}, max {:?} over {n}",
             each[each.len() / 2],

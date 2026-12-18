@@ -152,7 +152,10 @@ fn run(
         return;
     }
     let mut needs = None;
-    match launch_in_folder(ctx, &begun.launch, Some(agent), &mut needs) {
+    let started = launch_in_folder(ctx, &begun.launch, Some(agent), &mut needs);
+    // t-10692: the start's row is on disk before its outcome is said (this thread answers no command).
+    crate::spawn_record::flush_noted();
+    match started {
         Ok(_) => {
             ctx.wake_git();
             sign_ins.finish(agent.as_str(), O::Started);

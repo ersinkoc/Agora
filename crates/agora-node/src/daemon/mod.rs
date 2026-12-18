@@ -1259,6 +1259,8 @@ pub struct Node {
     stop: Arc<AtomicBool>,
     /// t-9709, tests: the supervision loop takes nothing while this is set ([`Node::hold_supervision`]); with the iterations it held.
     supervision_held: Arc<(AtomicBool, std::sync::atomic::AtomicU64)>,
+    /// t-10692, tests: the spawn record, whose writes a test can hold ([`Node::hold_spawn_writes`]).
+    spawn_record: Arc<crate::spawn_record::SpawnRecord>,
     ticker: Option<JoinHandle<()>>,
     /// ADR-0062 item 4: brings back, a round at a time, the agents still waiting after the first round.
     resume_wait: Option<JoinHandle<()>>,

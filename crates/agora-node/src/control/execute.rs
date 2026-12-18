@@ -3,7 +3,16 @@
 use super::*;
 
 /// Run one command. Terminal subscription is handled by the connection (it needs the stream).
+///
+/// t-10692: a terminal agent this command started is in the node's spawn record on disk before it is answered: the answer waits,
+/// without the supervisor's lock, for what this thread noted there (nothing to wait for on any other command).
 pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
+    let answer = run(ctx, cmd);
+    crate::spawn_record::flush_noted();
+    answer
+}
+
+fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
     use v1::command_ok::Result as Ok_;
     // ADR-0104 O2: a node that is stopping runs nothing more; it is going offline.
     let Some(_running) = ctx.admit() else {

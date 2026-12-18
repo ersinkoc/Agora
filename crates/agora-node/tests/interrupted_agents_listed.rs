@@ -394,6 +394,84 @@ fn a_process_started_just_before_a_crash_is_listed_still_running_and_its_stop_en
     });
 }
 
+/// t-10692: the spawn record's durable write is made without the supervisor's lock, by the record's writer; a start's answer still
+/// waits for its row on disk, which the test above relies on and cannot show itself (its in-process crash drops the record, which writes
+/// what is left). With the writes held, the agent's process runs but its start is not answered; let go, the answer comes and the row is
+/// in the file. The supervision loop is held too, so no tick lets the row go meanwhile.
+#[test]
+fn a_starts_answer_waits_until_its_process_is_written_down() {
+    if !supported() || agora_platform::process_identity(std::process::id()).is_err() {
+        return;
+    }
+    let e = Env::new("answer-waits");
+    e.node().hold_supervision(true);
+    e.node().hold_spawn_writes(true);
+    let (socket, work) = (
+        e.node().socket().unwrap().to_path_buf(),
+        e.root.join("work").to_string_lossy().into_owned(),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let launching = std::thread::spawn(move || {
+        let mut c = Client::connect(&socket).unwrap();
+        let info = match c
+            .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: work,
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        {
+            Some(Ok_::DirectoryInfo(i)) => i,
+            other => panic!("{other:?}"),
+        };
+        let answer = c.call(Cmd::AgentLaunch(v1::AgentLaunch {
+            path: info.path,
+            project_id: info.project_id,
+            kind: "plain".into(),
+            ..Default::default()
+        }));
+        tx.send(answer).unwrap();
+    });
+    let file = e.root.join("data").join("spawned-processes.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let pid = loop {
+        let found = std::fs::read_dir(&e.root).unwrap().flatten().find_map(|f| {
+            let n = f.file_name().to_string_lossy().into_owned();
+            n.strip_prefix("plain-")?
+                .strip_suffix(".json")?
+                .parse::<u32>()
+                .ok()
+        });
+        if let Some(pid) = found {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the agent never wrote its file");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        rx.try_recv().is_err(),
+        "answered before its process {pid} was written down"
+    );
+    assert!(!std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .contains(&format!("\"pid\":{pid}")));
+    e.node().hold_spawn_writes(false);
+    let answer = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    let id = match answer.unwrap().unwrap().result {
+        Some(Ok_::AgentLaunch(r)) => r.agent_id,
+        other => panic!("{other:?}"),
+    };
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains(&format!("\"pid\":{pid}")) && written.contains(&format!("\"{id}\"")),
+        "{written}"
+    );
+    launching.join().unwrap();
+    e.node().hold_supervision(false);
+}
+
 /// #1138 review F1: between the supervisor taking an interrupted agent back (`agent.resume` restores it under the supervisor's lock)
 /// and the ledger recording its `AgentStarted` (which clears `interrupted`), the ledger still holds it as interrupted. It is listed in
 /// `agents` only, from the supervisor, never twice. Modelled by a `restore` without the start that follows it.

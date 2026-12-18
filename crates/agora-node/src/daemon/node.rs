@@ -2282,6 +2282,7 @@ impl Node {
             server: Some(server),
             stop,
             supervision_held,
+            spawn_record,
             ticker: Some(ticker),
             resume_wait,
             mail_resume,
@@ -2349,6 +2350,13 @@ impl Node {
         let _s = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
         self.supervision_held.0.store(on, Ordering::Release);
         self.supervision_held.1.load(Ordering::Acquire)
+    }
+
+    /// t-10692, for a test only: while `on`, the spawn record writes nothing to its file, so a start whose answer waits for its row
+    /// on disk is not answered until it is let go.
+    #[doc(hidden)]
+    pub fn hold_spawn_writes(&self, on: bool) {
+        self.spawn_record.hold_writes(on);
     }
 
     pub fn socket(&self) -> Option<&Path> {

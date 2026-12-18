@@ -1446,7 +1446,20 @@ impl Spawner {
 
     /// [`Self::launch`], or for a helper another machine asked for (ADR-0119, `remote`): then `r.caller` names the asker there
     /// (`<origin>/<agent>`), which this node cannot see, its limits were checked by the caller, and the helper has no local parent.
+    /// t-10692: a terminal helper is in the node's spawn record on disk before this returns, so before its asker hears of it; waited for
+    /// without the supervisor's lock.
     fn launch_as(
+        &self,
+        r: &Request,
+        may_start: bool,
+        remote: Option<&crate::daemon::RemoteParent>,
+    ) -> StartOutcome {
+        let outcome = self.launch_once(r, may_start, remote);
+        crate::spawn_record::flush_noted();
+        outcome
+    }
+
+    fn launch_once(
         &self,
         r: &Request,
         may_start: bool,

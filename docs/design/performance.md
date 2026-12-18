@@ -1719,6 +1719,30 @@ the lock every 2 ms; debug build, own scopes, two rounds, load 3–5):
 What is left under the lock is the spawn, about 3 ms of each launch, which stays there (t-10623 B, not built: it would carry a picked
 conversation, a reused id and a prompt's room to a put-back, for a person's own launch).
 
+**The spawn record is written without the lock, and the answer waits for it (t-10692, 2026-12-18).** The figures above run without
+the node's spawn record (t-6465). A real node notes every terminal spawn there from the spawn's hook, under the lock. That note was a
+durable file write, about 13 ms, so a launch held the lock 17 ms. That covers an AgentLaunch in a folder or in a separate worktree,
+a terminal helper and a sign-in's terminal. Now the note only changes the rows in memory. The record's own writer thread makes the
+durable write. Changes made during a write are written together next, and the latest rows win. Whoever answers the start waits for
+that write after the lock is let go (`spawn_record::flush_noted`): a command's answer (`control::execute`), a helper's start
+(`Spawner::launch_as`) and a sign-in's outcome. So the row is still on disk before any answer. A command that started nothing waits
+for nothing, so terminal input never waits on another agent's write. A start nobody answers (a restart, a resume for mail) is written
+just as soon, but nothing waits for it. Dropping the record writes what is left. The same `measure_the_lock_held_by_a_terminal_folder_launch`,
+with the record in a real folder, measured on gmktec (debug build, own scopes, 40 launches, two rounds, another agent's load loops on
+two CPUs):
+
+| With the spawn record on disk | Before (note writes under the lock) | After (writer thread, answer waits) |
+| --- | ---: | ---: |
+| Lock held per launch, p50, in place | 17.1–17.4 ms | 4.6–4.9 ms |
+| Lock held per launch, p50, separate worktree | 17.3 ms | 4.4–4.8 ms |
+| The hook (identity read + note), p50 | 12.9–13.1 ms | 0.14–0.15 ms |
+| The answer's wait for the row, lock let go, p50 | — | 12.7–12.8 ms |
+| Probe's wait, p99 | 16.8–24.4 ms | 3.7–4.9 ms |
+
+A start's own latency is unchanged: it still waits for its write, only no longer holding the lock. A node's `AgentStarted` is recorded
+at the put-back, under the lock, so it can now go out up to one write (~13 ms) before its row is on disk. A node killed in that window
+leaves the process unrecorded, which is the same instant as before: the spawn has returned and the write is not done.
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,
