@@ -358,8 +358,11 @@
      name, its state a pill (tint, colour, shape and word). Hover is a stronger hairline and a one-pixel lift, never a shadow. */
   .tile { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink transition-[border-color,transform] duration-150; }
   .tile:hover { border-color: var(--border-strong); @apply -translate-y-px; }
-  .tile__head { @apply flex min-w-0 items-center gap-2.5; }
-  .tile__name { @apply min-w-0 flex-1 break-words font-semibold; font-size: var(--text-strong); }
+  /* t-10479: where the name and the state's pill do not fit one line (a Turkish "Sizi bekliyor" in a 270 px tile), the pill goes under
+     the name instead of the name breaking ("claude ·" / "amber"): the name's basis is its own width, the head wraps, and its padding
+     holds the avatar (pulled into it by as much), so a wrapped pill starts under the name. A name wider than the tile still wraps. */
+  .tile__head { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1; padding-inline-start: 2.375rem; }
+  .tile__name { @apply min-w-0 break-words font-semibold; flex: 1 1 auto; font-size: var(--text-strong); }
   .tile__preview { @apply overflow-hidden rounded-s bg-surface-0 p-2 font-mono text-xs whitespace-pre text-muted; min-height: 3.2em; }
   /* Needs you: the amber tint and its hairline; the pulse is the mark's in the pill, the card itself never moves or glows. */
   .tile--needs-you { background: var(--tint-needs); border-color: var(--line-needs); }
@@ -1144,7 +1147,7 @@
 .state-ring > .kit-avatar { background: none; box-shadow: none; color: var(--avatar); }
 .state-ring--l { width: 2.75rem; height: 2.75rem; }
 /* A tile's head keeps the avatar's own footprint (1.75rem), so the name has the room it had before the ring (K4). */
-.tile__head > .state-ring { width: 1.75rem; height: 1.75rem; }
+.tile__head > .state-ring { width: 1.75rem; height: 1.75rem; margin-inline-start: -2.375rem; }
 .tile__head > .state-ring > .kit-avatar { width: 1.375rem; height: 1.375rem; }
 @media (prefers-reduced-motion: no-preference) {
   .state-ring[data-ring='working'] .state-ring__line { animation: state-ring-turn 1.6s linear infinite; }

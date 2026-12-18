@@ -88,7 +88,8 @@ The old frame's Home keeps the five counts below; the phone's Home has none eith
 3. **Tiles**, grouped by machine, by project, by agent kind or by state (the viewer's choice, made with the shared segmented control,
    remembered in this browser only; the agent list uses the same choice). A tile is a flat card: the agent's avatar (its colour) in its
    state's ring (ADR-0024 Amendment B, K4) beside its name and its state at the top, as a filled pill for Needs you and Failed and as
-   its coloured word for the others (the ring draws the shape); what it is doing in an inset mono well (two lines at most); in the
+   its coloured word for the others (the ring draws the shape); where the name and the state do not fit one line (a Turkish
+   "Sizi bekliyor" in a narrow tile), the state goes under the name rather than the name breaking (t-10479); what it is doing in an inset mono well (two lines at most); in the
    foot grey tags for where it is (the project under a machine, the machine under a project, the branch) and changed files, the acting-without-asking bolt
    and the limit chip when they apply, the model and its reasoning effort ("opus · high", the provider's name in its tooltip;
    ADR-0123), and how long it has been in this state. Once the agents run on more than one provider or model, a menu beside the
