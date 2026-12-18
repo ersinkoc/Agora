@@ -353,6 +353,23 @@ try {
         Remove-Item -LiteralPath (Join-Path $hostDir2 'v0.3.99') -Recurse -Force
         [IO.File]::WriteAllText("$T\latest", '0.3.10', $utf8)
 
+        # The other order (t-10750): the first repository serves a higher release signed by another key (a squatter at the address
+        # asked first) and the second a valid one. The first is passed by and the second's release installs; when both are forged,
+        # nothing is installed.
+        Publish 0.3.99 0.3.99 '' '' 'other'
+        Publish 0.3.71 0.3.71 -Squat
+        [IO.File]::WriteAllText("$T\latest", '0.3.99', $utf8)
+        [IO.File]::WriteAllText("$T\latest2", '0.3.71', $utf8)
+        Install-Case $shell '' @()
+        Expect 'a first repository that serves a higher release signed by another key is passed by for the second' ok 'Agora 0.3.71'
+        Publish 0.3.71 0.3.71 '' '' 'other' -Squat
+        Install-Case $shell '' @()
+        Expect 'when the first and the second repository are both forged, nothing is installed' refused none
+        Remove-Item -LiteralPath "$T\latest2" -Force
+        Remove-Item -LiteralPath (Join-Path $hostDir2 'v0.3.71') -Recurse -Force
+        Remove-Item -LiteralPath (Join-Path $hostDir 'v0.3.99') -Recurse -Force
+        [IO.File]::WriteAllText("$T\latest", '0.3.10', $utf8)
+
         # No ssh-keygen that checks signatures: refused unless -Unsigned, and then the program must still say the version asked for.
         Publish 0.3.51 0.3.51
         Install-Case $shell '' @('-Version', '0.3.51') -setup { $env:AGORA_TEST_NO_KEYGEN = '1' }
