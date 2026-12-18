@@ -124,6 +124,9 @@ X-Frame-Options: SAMEORIGIN
   plugin makes has an opaque origin of its own, so the plugin cannot reach a fresh constructor through it, and no plugin script runs in
   it (no inline code, and a blob made in the plugin's frame does not load there). `'self'` lets the frame ask the hub for its own paths
   (a script, a stylesheet, its frame going to a hub page) without cookies, and it cannot read the answers.
+  `webrtc 'block'` stays although no engine enforces it yet (Firefox and WebKit have it open, it is in the CSP Level 3 draft), so the
+  frame is closed by its policy too the day one does; Chromium-based browsers (Edge, Chrome, the desktop app on Windows) log
+  "Unrecognized Content-Security-Policy directive 'webrtc'" in their console for each plugin frame, by design.
 - **Framed only by the hub's own pages:** `frame-ancestors 'self'` and `SAMEORIGIN`.
 - **The window's policy is not loosened.** It gains only `frame-src 'self'`; every other path of the hub keeps its headers exactly
   (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so the frame page is the only page that can be framed. A frame can navigate itself
