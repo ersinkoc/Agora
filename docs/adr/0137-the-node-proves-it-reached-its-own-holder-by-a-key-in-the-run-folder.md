@@ -54,3 +54,12 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 - The proof's prefix is `agora-holder-v1` followed by a NUL byte (`crates/agora-node/src/holder_link.rs`), not the bare words.
 - The Windows flip is done (`HOLDER_BUILT` is true on Unix and Windows). A holder from before version 3 is still taken up on Unix; whether that should end is card t-6783.
+
+## Decided (2026-12-13, decisions.md item 18 (a), t-6783; built 2026-12-18, t-10722)
+
+The "one release" ended: a node no longer takes a holder of link version 1 or 2 on Unix either. It greets down to `Hello(3)` and stops;
+the holder's refusal is `TooOld` (Unix; Windows keeps `NotHolder`). Such a holder and its agents are not ended: the node writes its note
+(`run/hold.link`) under the identity the holder wrote itself (`run/hold.pid`, checked against its start time) and logs it once, and
+`agora doctor` (`holder-refused`) and `agora status` name the process, its version and how many agents it keeps unseen, with "run
+`agora down --agents`, then `agora`". The holder itself still admits a node of any version it speaks, so going back to an older release
+keeps working. The facts behind the decision are in `docs/reviews/2026-12-17-t6783-old-holder-links-facts.md`.

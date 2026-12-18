@@ -194,17 +194,6 @@ fn confined_sign_in(params: Vec<(&'static str, String)>) -> Vec<(&'static str, S
         .collect()
 }
 
-/// The first time a structured agent is started by the node itself because the holder speaks only link version 1 (built before
-/// ADR-0093): one log line with a stable code, so that a person reading the log can see why a node restart ends such agents.
-pub(super) fn log_old_holder_once(holder_pid: u32) {
-    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        crate::log_line!(
-            "holder.link_v1: structured agent runs in the node, holder_pid={holder_pid} holder_link_version=1"
-        );
-    }
-}
-
 /// ADR-0160 Amendment A (t-6584 step 6): what [`launch_held_confined_adapter`] did.
 pub(super) enum HeldConfinedAdapter {
     /// The holder runs it, checked and kept, attached through the holder.
@@ -355,8 +344,9 @@ pub(super) fn launch_held_adapter(
     // A second try with a fresh session: the holder may have ended between the check and the start (it ends with its last agent).
     for _ in 0..2 {
         let session = hub.session()?;
+        // A holder without pipe agents (link version 1) is refused at its hello since t-6783, so a session always has them; kept as
+        // a guard.
         if !session.pipes {
-            log_old_holder_once(session.pid);
             return None;
         }
         let pid = match session.start_pipe(&request) {

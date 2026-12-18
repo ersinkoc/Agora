@@ -1801,7 +1801,8 @@ fn after_passing_try(e: &LinkError) -> PassingTry {
         LinkError::Refused(HolderRefusal::Failed | HolderRefusal::AgentExists, _) => {
             PassingTry::Node
         }
-        LinkError::Refused(..) => PassingTry::Again,
+        // t-6783: a holder too old to take is refused at its hello, before anything is sent, so nothing started.
+        LinkError::Refused(..) | LinkError::TooOld(_) => PassingTry::Again,
         LinkError::Io(_) | LinkError::Closed | LinkError::Malformed(_) | LinkError::NotHolder => {
             PassingTry::Fail
         }

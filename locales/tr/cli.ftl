@@ -1102,10 +1102,10 @@ status-node-link-closed = { $hub } adresine bağlı değil: Agora bağlantıyı 
 status-node-link-event-refused = { $hub } adresine bağlı değil: Agora'nız bu makineden gelen { $reason } numaralı güncellemeyi saklayamadı, çünkü o numarayla farklı bir güncelleme zaten var. Yerel hizmet yeniden denemeden önce en çok bir saat bekler; ajanları çalışmaya devam eder.
 status-node-link-other = { $hub } adresine bağlı değil: { $reason }
 status-agents = çalışan ajan: { $count }
-status-holder-old = sohbet ajanları node yeniden başlayınca sürdürülür, çalışır halde tutulmaz: bu makinenin ajan koruyucusu daha eski ({ $count ->
-    [one] 1 ajan tutuyor
-   *[other] { $count } ajan tutuyor
-}; onlar bitince yenisi başlar)
+status-holder-refused = bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) çok eski ve kullanılmıyor: { $count ->
+    [one] tuttuğu 1 ajan
+   *[other] tuttuğu { $count } ajan
+} "agora down --agents" komutuna kadar görünmeden çalışmaya devam eder; bu arada yeni ajanlar koruyucusuz çalışır
 status-agents-kept = Yerel hizmet olmadan çalışmaya devam eden ajan: { $count } (`agora` onları geri alır, `agora down --agents` durdurur)
 status-log = günlük: { $log }
 status-update-auto-on = Agora'ından kendini güncelliyor (update.auto = { $channel })
@@ -1262,10 +1262,10 @@ doctor-credential-none-open = { $detail } için ayrı bir kimlik bilgisi saklanm
 doctor-credential-none = { $detail } için kimlik bilgisi bulunamadı: yerel hizmetin ona verecek bir şeyi yok. "Giriş yapılmadı" derse (kapalı modda çalışan bir ajan Anahtar Zinciri'nde duran girişi göremez), onun için bir jeton üretin ve şunu çalıştırın: agora node secret set { $name }; sonra yerel hizmetin politikasına "credentials.{ $detail } = { $name }" satırını ekleyin.
 doctor-credential-unlisted = Bu yerel hizmette { $names } için bir değer var, ama politikada { $detail } türünün onu almasına izin veren "credentials.{ $detail }" satırı yok; bu yüzden geçirilmez. Başka ajanlar da onu hiç almaz.
 doctor-credential-refused = Politika { $detail } için { $names } adlarını listeliyor, ama türün tanımı bunları bildirmiyor: geçirilmezler.
-doctor-holder-old = Bu makinedeki sohbet ajanları node yeniden başlayınca çalışır halde tutulmaz, sürdürülür; çünkü bu makinenin ajan koruyucusu bu programdan daha eski. Tuttuğu ajanlar bitince kendisi de biter ({ $detail ->
-    [one] şu an 1 ajan
-   *[other] şu an { $detail } ajan
-}) ve ardından yenisi başlar.
+doctor-holder-refused = Bu makinenin ajan koruyucusu ({ $pid } numaralı süreç) bağlantı protokolünün { $version }. sürümünü kullanıyor; bu Agora o sürümü artık kabul etmediği için onu kullanmıyor. Koruyucu ve { $detail ->
+    [one] tuttuğu 1 ajan
+   *[other] tuttuğu { $detail } ajan
+} çalışmaya devam eder, ama Agora onları artık görmez; koruyucu bitene kadar yeni ajanlar da koruyucusuz çalışır (yerel hizmet yeniden başlarsa çalışır halde tutulmaz, sürdürülür). Durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
 doctor-holder-link-legacy = Ajan koruyucusu ({ $pid } numaralı süreç) bu Agora'dan eski: bağlantı protokolünün { $detail }. sürümünü kullanıyor. Koruduğu ajanlar çalışmaya devam eder. Onlara güncel bir koruyucu vermek için, durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
 doctor-agent-list = Agora ile gelen imzalı kurulabilir ajan listesi { $detail ->
     [one] 1 gün daha

@@ -1534,8 +1534,15 @@ pub fn holder_checks_with(home: &Path, descriptor_logins: bool) -> Vec<Check> {
         return Vec::new();
     };
     let mut checks = Vec::new();
-    if let Some(old) = holder.as_version_one(home) {
-        checks.push(check("holder-old", Status::Warn, old.kept.to_string()));
+    // t-6783: a holder of link version 1 or 2 is refused (the node's note names it). It and its agents run on, unseen, until
+    // `agora down --agents` or a reboot.
+    if let Some(refused) = holder.as_refused(home) {
+        // The detail is the count of agents it keeps (a number, for the sentence's plural).
+        let mut c = check("holder-refused", Status::Warn, refused.kept.to_string());
+        c.args.push(("pid", refused.pid.to_string()));
+        c.args.push(("version", refused.version.to_string()));
+        checks.push(c);
+        return checks;
     }
     if !agora_platform::HOLDER_PROOF_REQUIRED && holder.version < legacy_below {
         let mut legacy = check(

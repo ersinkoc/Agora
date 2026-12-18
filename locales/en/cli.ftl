@@ -403,10 +403,10 @@ doctor-registry-denied = { $detail ->
        *[other] { $detail } agents from the public agent list are
     } switched off on this machine by the policy line `agents.registry.deny`.
 doctor-manifest-older = The manifests folder holds an older description of { $detail } (version { $from }; this program has { $shipped } built in) and it replaces the built-in one, so agents of this kind may not resume after a restart. Remove the file { $file } from the manifests folder: the shipped descriptions are built in.
-doctor-holder-old = Chat agents on this machine are resumed after a local service restart, not kept running, because this machine's agent keeper is older than this program. It ends when the agents it keeps have ended ({ $detail ->
-    [one] 1 agent now
-   *[other] { $detail } agents now
-}), and a new one then starts.
+doctor-holder-refused = This machine's agent keeper (process { $pid }) uses link version { $version }, which this Agora no longer accepts, so Agora does not use it. It and { $detail ->
+    [one] the 1 agent it keeps
+   *[other] the { $detail } agents it keeps
+} go on running, but Agora no longer sees them, and until it ends, new agents run without a keeper (a restart of the local service resumes them rather than keeping them). Run "agora down --agents" when you can stop them, then "agora".
 doctor-holder-link-legacy = The agent keeper (process { $pid }) is older than this Agora: it uses link version { $detail }. Its agents keep running. To give them a current keeper, run "agora down --agents" when you can stop them, then "agora".
 doctor-agent-list = The signed list of agents to install that came with Agora is good for { $detail ->
     [one] 1 more day
@@ -1157,10 +1157,10 @@ status-node-link-closed = not connected to { $hub }: your Agora ended the connec
 status-node-link-event-refused = not connected to { $hub }: your Agora could not keep update { $reason } from this machine, because it already holds a different one with that number. The local service waits up to an hour before it tries again; its agents keep running.
 status-node-link-other = not connected to { $hub }: { $reason }
 status-agents = agents running: { $count }
-status-holder-old = chat agents are resumed, not kept, after a local service restart: this machine's agent keeper is older ({ $count ->
-    [one] it keeps 1 agent
-   *[other] it keeps { $count } agents
-}; a new one starts when they have ended)
+status-holder-refused = this machine's agent keeper (process { $pid }) is too old and not used: { $count ->
+    [one] the 1 agent it keeps runs
+   *[other] the { $count } agents it keeps run
+} on unseen until "agora down --agents"; new agents run without a keeper meanwhile
 status-agents-kept = agents still running without the local service: { $count } (`agora` brings them back, `agora down --agents` stops them)
 status-log = log: { $log }
 status-update-auto-on = updates itself from your Agora (update.auto = { $channel })

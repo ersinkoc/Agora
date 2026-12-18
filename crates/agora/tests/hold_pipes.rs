@@ -699,20 +699,17 @@ fn read_until_any(c: &mut Client, agent: &str) -> Vec<String> {
     }
 }
 
-/// A current node can take a holder built before pipe agents. It greets it on a fresh connection for each version, ending at
-/// version 1 (Unix only: ADR-0137 takes a holder without the proof here for one release).
+/// t-6783 (decisions.md 2026-12-13 item 18 (a)): a current node no longer takes a holder that speaks only link version 1 or 2. It
+/// greets it down to version 3 (the proof, ADR-0137), each on a fresh connection, and stops there: no version 2 or 1 hello, and the
+/// holder is refused as too old, with the version it said.
 #[test]
-fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
+fn a_new_node_refuses_a_holder_that_only_speaks_version_one() {
     let home = temp_home("v1holder");
     let socket = home.join("old.sock");
     let listener = agora_platform::local_listen(&socket).expect("listen");
-    // The node checks who serves the endpoint (M2.6, T79): this test's own process, which `HelloOk` must name, and still connected when
-    // it asks (macOS answers ENOTCONN for a peer that already closed), so the last connection stays open until the node is done.
-    let (done, client_done) = std::sync::mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
-        let mut last = None;
-        for _ in 0..7 {
+        for _ in 0..5 {
             let mut s = listener.accept().expect("accept");
             s.set_read_timeout(Some(Duration::from_secs(5))).expect("t");
             let (payload, _) = read_frame(&mut s, Duration::from_secs(5))
@@ -722,30 +719,27 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
                 panic!("not a hello");
             };
             seen.push(version);
-            let reply = if version == LINK_VERSION {
-                Reply::HelloOk {
-                    version: LINK_VERSION,
-                    holder_pid: std::process::id(),
-                    // Its real start time: the node pins the holder by it before it trusts the link.
-                    holder_start: agora_platform::process_start_time(std::process::id())
-                        .expect("own start time"),
-                }
-            } else {
-                Reply::Refused {
-                    code: Refusal::VersionMismatch,
-                    holder_version: LINK_VERSION,
-                }
+            let reply = Reply::Refused {
+                code: Refusal::VersionMismatch,
+                holder_version: LINK_VERSION,
             };
             write_frame(&mut s, &reply.encode(), None).expect("reply");
-            last = Some(s);
         }
-        let _ = client_done.recv_timeout(Duration::from_secs(10));
-        drop(last);
+        // No sixth hello comes: the node does not greet version 2 or 1.
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(listener.accept().is_err(), "a hello below version 3");
         seen
     });
-    let c = Client::connect(&socket).expect("falls back");
-    let _ = done.send(());
-    assert_eq!(c.version, LINK_VERSION);
+    match Client::connect(&socket) {
+        Err(LinkError::TooOld(v)) => assert_eq!(v, LINK_VERSION),
+        other => panic!(
+            "expected a too-old refusal, got {:?}",
+            other.map(|c| c.version)
+        ),
+    }
     assert_eq!(
         server.join().expect("server"),
         [
@@ -754,16 +748,16 @@ fn a_new_node_falls_back_to_version_one_against_a_holder_that_only_speaks_it() {
             LINK_VERSION_TERMINAL_AGENT,
             LINK_VERSION_PASS,
             LINK_VERSION_PROOF,
-            LINK_VERSION_PIPES,
-            LINK_VERSION
         ]
     );
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// The node records the version agreed with the holder. Doctor uses that note even when the holder only admits the node.
+/// t-6783: the node refuses a running holder of link version 2 and notes it under the identity the holder wrote (`run/hold.pid`), and
+/// doctor names it (process, version, what to run) even though the node never took it. The later notes show which versions doctor
+/// speaks of: a stale one and version 4 never, version 3 only once a kind may get its login by descriptor.
 #[test]
-fn doctor_warns_about_a_running_version_two_holder() {
+fn doctor_names_a_refused_version_two_holder() {
     use agora_node::holder::{HolderHub, HolderSetup};
 
     let home = temp_home("v2doc");
@@ -778,9 +772,10 @@ fn doctor_warns_about_a_running_version_two_holder() {
                 .expect("holder request");
             Request::decode(&payload).expect("decode holder request")
         };
+        // A holder of version 2 (one built before the proof) refuses every newer hello with its own version.
         let refusal = Reply::Refused {
             code: Refusal::VersionMismatch,
-            holder_version: LINK_VERSION,
+            holder_version: LINK_VERSION_PIPES,
         };
         for version in [
             LINK_VERSION_CONFINED,
@@ -794,35 +789,27 @@ fn doctor_warns_about_a_running_version_two_holder() {
             write_frame(&mut newer, &refusal.encode(), None).expect("refuse");
             drop(newer);
         }
-
-        let mut older = listener.accept().expect("v2 connection");
-        assert_eq!(
-            request(&mut older),
-            Request::Hello {
-                version: LINK_VERSION_PIPES
-            }
-        );
-        let hello = Reply::HelloOk {
-            version: LINK_VERSION_PIPES,
-            holder_pid: pid,
-            holder_start: start,
-        };
-        write_frame(&mut older, &hello.encode(), None).expect("v2 hello");
-        for attach in [Request::Attach, Request::AttachPipes] {
-            assert_eq!(request(&mut older), attach);
-            write_frame(&mut older, &Reply::AttachDone { count: 0 }.encode(), None)
-                .expect("attach done");
-        }
     });
+    // The holder's own identity note (what `agora hold` writes): this process stands in for it, keeping 2 agents.
+    std::fs::write(
+        home.join("run").join("hold.pid"),
+        format!("{pid} {start} 2\n"),
+    )
+    .expect("holder identity");
     let node = HolderHub::new(HolderSetup {
         home: home.clone(),
         exe: AGORA.into(),
     });
-    assert!(
-        node.attach_existing().is_some(),
-        "v2 holder remains supported"
-    );
+    assert!(node.attach_existing().is_none(), "a v2 holder is not taken");
     holder.join().expect("fake holder");
+    assert_eq!(
+        agora_node::holder_note::refused_holder(&home),
+        Some(agora_node::holder_note::RefusedHolder {
+            pid,
+            version: LINK_VERSION_PIPES,
+            kept: 2
+        })
+    );
 
     let output = Command::new(AGORA)
         .arg("doctor")
@@ -834,9 +821,9 @@ fn doctor_warns_about_a_running_version_two_holder() {
     assert!(
         out.lines()
             .any(|line| line.contains(&format!("process {pid}"))
-                && line.contains("uses link version 2")
+                && line.contains("link version 2")
                 && line.contains("agora down --agents")),
-        "doctor did not warn about holder {pid} with link v2: {out}"
+        "doctor did not name the refused holder {pid} with link v2: {out}"
     );
     agora_node::holder_note::write(&home, LINK_VERSION_PIPES, pid, start + 1);
     assert!(

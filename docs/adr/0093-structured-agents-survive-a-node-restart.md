@@ -63,7 +63,9 @@ section, append-only). Tests: node kill with a structured agent mid-turn, with a
   node restart" without a schema change, so that step needs one).
 - Doctor line, node-local (no schema change): a holder that speaks only link version 1 (built before 0.3.27) cannot keep structured agents, so a node restart ends
   them and resume brings them back. The node records the version it agreed in `<home>/run/hold.link`; `agora doctor` (a warning, same exit status) and
-  `agora status` read it and say so, and the node logs `holder.link_v1` once. See `docs/specs/holder-link.md`. Still not built: the window's "kept" and
+  `agora status` read it and say so, and the node logs `holder.link_v1` once. Since t-6783 (ADR-0137 "Decided") a holder below link version
+  3 is refused instead: doctor and status name it as `holder-refused`, and the `holder.link_v1` line is gone. See `docs/specs/holder-link.md`.
+  Still not built: the window's "kept" and
   "continued" words (needs a field in the agent snapshot, so a schema change and its own ADR step).
 - Decision 3 amended by ADR-0104 decision 1 (#1080): on take-up the newest `session/options`, `session/config` and `session/commands` of the agent's
   session in the `seen` lines also replace the kept session file's copy, because they replace the last report and so reading one twice changes

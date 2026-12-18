@@ -171,6 +171,9 @@ pub enum LinkError {
     /// was not all written (a frame cut short is never served). Nothing can have started, so the caller may try again with the same
     /// login. The link itself may be left with a part of a frame: it is not used again.
     NotSent(io::Error),
+    /// t-6783 (Unix): this home's holder speaks only link version 1 or 2 (the version it said), below the proof of ADR-0137. It is
+    /// not taken; it and the agents it keeps run on until `agora down --agents` or a reboot ends them.
+    TooOld(u16),
 }
 
 impl From<io::Error> for LinkError {
@@ -188,6 +191,10 @@ impl std::fmt::Display for LinkError {
             Self::Closed => write!(f, "holder link: closed"),
             Self::NotHolder => write!(f, "holder link: not this user's holder"),
             Self::NotSent(e) => write!(f, "holder link: not sent: {e}"),
+            Self::TooOld(v) => write!(
+                f,
+                "holder link: holder speaks only link version {v}, refused"
+            ),
         }
     }
 }
@@ -1648,17 +1655,15 @@ impl Client {
     #[doc(hidden)]
     pub fn connect_below_passing(socket: &Path) -> Result<Self, LinkError> {
         match Self::connect_with_version(socket, LINK_VERSION_PROOF) {
-            // ADR-0137: a holder of an older version cannot prove it holds the key. Where nothing else proves who serves the endpoint
-            // (Windows) it is not taken; on Unix it is, for one release, greeted with the newest version it speaks.
+            // ADR-0137: a holder of an older version cannot prove it holds the key, so it is never taken. Where nothing else proves
+            // who serves the endpoint (Windows) it is not this user's holder as far as the node can tell. On Unix the endpoint lies in
+            // the owner-only `run` folder, so it is this home's holder, only too old: it was taken for one release, and since
+            // t-6783 (decisions.md 2026-12-13 item 18 (a)) it is refused, and the caller names it for `agora doctor`.
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_PROOF => {
                 if agora_platform::HOLDER_PROOF_REQUIRED {
-                    return Err(LinkError::NotHolder);
-                }
-                match Self::connect_with_version(socket, LINK_VERSION_PIPES) {
-                    Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v == LINK_VERSION => {
-                        Self::connect_with_version(socket, LINK_VERSION)
-                    }
-                    other => other,
+                    Err(LinkError::NotHolder)
+                } else {
+                    Err(LinkError::TooOld(v))
                 }
             }
             other => other,
@@ -2539,26 +2544,21 @@ mod holder_identity_tests {
         assert!(actual.is_none(), "a symbolic link was read as a holder key");
     }
 
-    /// ADR-0137: a holder of version 2 refuses `Hello` of version 3 as the released holder does (`VersionMismatch` with its oldest
-    /// version, then it closes the connection without reading the `Challenge`) and serves version 2. Where the proof is required (Windows) the node does not take it and says no second hello; on
-    /// Unix it takes it, for one release, with version 2.
+    /// ADR-0137 and t-6783: a holder of version 2 refuses `Hello` of version 3 as the released holder does (`VersionMismatch` with its
+    /// own version, then it closes the connection without reading the `Challenge`). The node greets no lower version: where the proof
+    /// is required (Windows) it is not this user's holder as far as the node can tell; on Unix it is this home's holder, too old.
     #[test]
-    fn a_holder_that_speaks_no_proof_is_taken_only_where_none_is_required() {
+    fn a_holder_that_speaks_no_proof_is_never_taken() {
         let me = std::process::id();
         let dir = std::env::temp_dir().join(format!("agora-hl-id-{me}-old"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hold.sock");
         let listener = agora_platform::local_listen(&path).unwrap();
-        // The node offers versions 6, 5, 4 and 3 before versions that do not support the holder proof.
-        let hellos = if agora_platform::HOLDER_PROOF_REQUIRED {
-            5
-        } else {
-            6
-        };
+        // The node offers versions 7, 6, 5, 4 and 3, and stops there.
         let serve = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for _ in 0..hellos {
+            for _ in 0..5 {
                 let mut s = listener.accept().unwrap();
                 let (payload, _) = read_frame(&mut s, Duration::from_secs(10))
                     .unwrap()
@@ -2567,22 +2567,11 @@ mod holder_identity_tests {
                     panic!("not a hello");
                 };
                 seen.push(version);
-                let answer = if version == LINK_VERSION_PIPES {
-                    Reply::HelloOk {
-                        version,
-                        holder_pid: me,
-                        holder_start: agora_platform::process_start_time(me).unwrap_or(1),
-                    }
-                } else {
-                    Reply::Refused {
-                        code: Refusal::VersionMismatch,
-                        holder_version: LINK_VERSION,
-                    }
+                let answer = Reply::Refused {
+                    code: Refusal::VersionMismatch,
+                    holder_version: LINK_VERSION_PIPES,
                 };
                 write_frame(&mut s, &answer.encode(), None).unwrap();
-                if version == LINK_VERSION_PIPES {
-                    let _ = read_frame(&mut s, Duration::from_secs(2));
-                }
             }
             seen
         });
@@ -2594,25 +2583,25 @@ mod holder_identity_tests {
                 got.as_ref().err()
             );
         } else {
-            assert_eq!(
-                got.as_ref().map(|c| c.version).ok(),
-                Some(LINK_VERSION_PIPES)
+            assert!(
+                matches!(got, Err(LinkError::TooOld(LINK_VERSION_PIPES))),
+                "{:?}",
+                got.as_ref().err()
             );
         }
         drop(got);
         let seen = serve.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let mut expected = vec![
-            LINK_VERSION_CONFINED,
-            LINK_VERSION_VT,
-            LINK_VERSION_TERMINAL_AGENT,
-            LINK_VERSION_PASS,
-            LINK_VERSION_PROOF,
-        ];
-        if !agora_platform::HOLDER_PROOF_REQUIRED {
-            expected.push(LINK_VERSION_PIPES);
-        }
-        assert_eq!(seen, expected);
+        assert_eq!(
+            seen,
+            [
+                LINK_VERSION_CONFINED,
+                LINK_VERSION_VT,
+                LINK_VERSION_TERMINAL_AGENT,
+                LINK_VERSION_PASS,
+                LINK_VERSION_PROOF,
+            ]
+        );
     }
 }
 

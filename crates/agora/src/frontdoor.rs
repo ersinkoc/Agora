@@ -1940,12 +1940,15 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                 if let Some(line) = running.then(|| notice_left_line(say, &data)).flatten() {
                     detail_text(&line);
                 }
-                // ADR-0093: a holder from before 0.3.27 cannot keep structured agents across a node restart.
-                if let Some(old) = agora_node::holder_note::old_holder(&h) {
+                // t-6783: a holder of link version 1 or 2 is refused; it and its agents run on, unseen by the node.
+                if let Some(refused) = agora_node::holder_note::refused_holder(&h) {
                     detail(
                         say,
-                        key!("status-holder-old"),
-                        &[("count", (old.kept as i64).into())],
+                        key!("status-holder-refused"),
+                        &[
+                            ("count", (refused.kept as i64).into()),
+                            ("pid", refused.pid.to_string().into()),
+                        ],
                     );
                 }
             }

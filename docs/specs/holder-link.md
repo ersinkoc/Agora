@@ -419,15 +419,17 @@ wants to write that cannot fit one frame fails that write on the node's side, be
 - Windows (M2.6): the same, with the pipe agent a `HeldProcess` on pipes, in a kill-on-close job of its own.
 
 ### Telling the person about an older holder (ADR-0093 "Build status")
-A holder started before link version 2 keeps running until every agent it keeps has ended, so a node of this build can negotiate down to
-version 1 and then runs structured agents itself: a node restart ends them (automatic resume brings them back). `agora doctor` and
+A holder started before link version 3 keeps running until every agent it keeps has ended or the machine restarts. A node of this build
+refuses it (t-6783) and runs its agents itself: a node restart ends them (automatic resume brings them back). `agora doctor` and
 `agora status` are not the node, so the holder does not answer them (admission above) and they never connect to it. Instead the node writes
 what its own `Hello` agreed to `<home>/run/hold.link` (`version pid start`, owner-only, replaced atomically; `agora_node::holder_note`).
-The reader checks that the process ID in the note still has that start time. For version 1, the number of agents it keeps comes from
-the holder's own `run/hold.pid`. `agora doctor` prints a warning about how structured agents resume (exit status unchanged), and
-`agora status` prints a line under the node. The node logs `holder.link_v1: ...` once, the first time it starts a structured agent itself
-for this reason. On Unix `agora doctor` also prints `holder-link-legacy` for version 1 or 2 (and 3 too once a kind gets its login by descriptor, "Passing a login" below), with the process ID, version and upgrade
-instructions (ADR-0137). These checks only read the notes.
+For a holder it refused as too old it writes the version the holder said, under the pid and start time the holder wrote itself in
+`run/hold.pid` (checked against the running process; nothing is written when they do not match), and logs it once per holder. The reader
+checks that the process ID in the note still has that start time. For version 1 or 2, `agora doctor` prints `holder-refused` (a warning,
+exit status unchanged) with the process ID, the version and the number of agents it keeps (from `run/hold.pid`), which run on unseen,
+and says to run `agora down --agents`, then `agora`; `agora status` prints the same in a line under the node. On Unix `agora doctor` also
+prints `holder-link-legacy` for version 3 once a kind gets its login by descriptor ("Passing a login" below), with the process ID, version
+and upgrade instructions (ADR-0137). These checks only read the notes.
 
 ## Terminals inside the frame (Windows, M2.6)
 
@@ -498,12 +500,14 @@ unrestricted process of this user could pass them (ADR-0137 Context). Version 3 
   `Malformed`. After the hello a `Challenge` is `Refused(BadRequest)`, as a second `Hello` is.
 - **Older holders.** A holder of version 1 or 2 answers `Hello(3)` with `Refused(VersionMismatch, 1)` and never reads the `Challenge`. On
   Windows (`agora_platform::HOLDER_PROOF_REQUIRED`) the node then does not take the endpoint (`NotHolder`): there is nothing else to go on, and
-  no older Windows holder exists. On Unix it says `Hello(2)`, then `Hello(1)`, on new connections as before, for one release (ADR-0137 "Not
-  decided here"): the socket is in the owner-only folder already. Versions 1 and 2 are unchanged; a holder speaks all three.
+  no older Windows holder exists. On Unix the node took it with `Hello(2)` or `Hello(1)` for one release; since t-6783 (ADR-0137,
+  "Decided") it is refused there too (`TooOld`, with the holder's version): no `Hello(2)` or `Hello(1)` is sent. The holder and its agents
+  run on; the node notes it for `agora doctor` and `agora status` (below). Versions 1 and 2 are unchanged on the holder's side: a holder
+  speaks all three, so an older node is still admitted.
 - **Tested:** the frames keep their form; a proof matches only its key, nonce, pid and start; a running holder whose `hold.key` is replaced is
   `NotHolder` and is taken again with the right key; a second holder of the home exits and leaves the key alone (seen failing with the key
-  written before listening); a version 2 holder that refuses and closes at once is refused on Windows after one hello and taken on Unix with
-  version 2.
+  written before listening); a version 2 holder that refuses and closes at once is refused after the `Hello(3)`: `NotHolder` on Windows, `TooOld(2)`
+  on Unix (t-6783), with no lower hello.
 - **Limits, plainly:** an unconfined process of this user can read the key and so pass, as it can already do anything the user can (T79). The
   key is read from disk on every connect; a holder that loses its file (deleted by hand) can no longer be taken, and the node runs agents
   itself, as when the holder cannot be used, until that holder ends.

@@ -8,7 +8,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::holder_link::LINK_VERSION;
+use crate::holder_link::LINK_VERSION_PROOF;
 
 const HOLDER_INFO_PATH: &str = "run/hold.pid";
 /// A PID, start time and agent count fit in fewer than 64 bytes, even at their type bounds.
@@ -56,18 +56,36 @@ pub fn write(home: &Path, version: u16, pid: u32, start: u64) {
         agora_platform::write_private(&path(home), format!("{version} {pid} {start}\n").as_bytes());
 }
 
-/// A running holder that speaks only link version 1.
+/// t-6783: records that the node refused this home's holder, which speaks only link `version` (1 or 2), under the identity the holder
+/// wrote itself (`run/hold.pid`, checked against its start time), so `agora doctor` and `agora status` can name it. `true` when the
+/// note is new or changed (the caller logs it once); `false` when it already said so, or the holder's identity cannot be read (nothing
+/// is written then: doctor stays silent rather than name a process it cannot vouch for).
+pub fn note_refused(home: &Path, version: u16) -> bool {
+    let Some((pid, start, _)) = read_identity(home) else {
+        return false;
+    };
+    if running_holder(home)
+        .is_some_and(|h| h.pid == pid && h.start == start && h.version == version)
+    {
+        return false;
+    }
+    write(home, version, pid, start);
+    true
+}
+
+/// A running holder the node refuses (t-6783): it speaks only link version 1 or 2, below the proof (ADR-0137).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OldHolder {
+pub struct RefusedHolder {
     pub pid: u32,
-    /// How many agents it keeps (`run/hold.pid`), 0 when that cannot be read.
+    pub version: u16,
+    /// How many agents it keeps, unseen by the node (`run/hold.pid`), 0 when that cannot be read.
     pub kept: usize,
 }
 
-/// The holder of `home` when the node's note says it speaks only version 1 and that process still runs (same pid and start time).
-/// `None` for no note, a newer holder, an ended holder or a stale note. Read only.
-pub fn old_holder(home: &Path) -> Option<OldHolder> {
-    running_holder(home)?.as_version_one(home)
+/// The holder of `home` when the node's note says it speaks only link version 1 or 2 and that process still runs (same pid and start
+/// time): one the node refuses. `None` for no note, a newer holder, an ended holder or a stale note. Read only.
+pub fn refused_holder(home: &Path) -> Option<RefusedHolder> {
+    running_holder(home)?.as_refused(home)
 }
 
 /// The running holder's identity and negotiated link version, from the node's note.
@@ -78,9 +96,10 @@ pub(crate) struct RunningHolder {
 }
 
 impl RunningHolder {
-    pub(crate) fn as_version_one(&self, home: &Path) -> Option<OldHolder> {
-        (self.version == LINK_VERSION).then(|| OldHolder {
+    pub(crate) fn as_refused(&self, home: &Path) -> Option<RefusedHolder> {
+        (self.version < LINK_VERSION_PROOF).then(|| RefusedHolder {
             pid: self.pid,
+            version: self.version,
             kept: read_info(home)
                 .filter(|&(pid, start, _)| pid == self.pid && start == self.start)
                 .map_or(0, |(_, _, kept)| kept),
@@ -123,30 +142,81 @@ mod tests {
         d
     }
 
+    /// t-6783: a running holder of link version 1 or 2 is the refused one; 3 and later, an ended one, a recycled pid or garbage are not.
     #[test]
-    fn only_a_running_version_1_holder_is_old() {
+    fn only_a_running_holder_below_the_proof_is_refused() {
         if !agora_platform::HOLDER_BUILT {
             return;
         }
-        let h = home("old");
+        let h = home("refused");
         let me = std::process::id();
         let start = agora_platform::process_start_time(me).unwrap();
         // No note.
-        assert_eq!(old_holder(&h), None);
+        assert_eq!(refused_holder(&h), None);
         // Version 1 and running (this process stands in for the holder), keeping 2 agents.
         write(&h, 1, me, start);
         std::fs::write(info_path(&h), format!("{me} {start} 2\n")).unwrap();
-        assert_eq!(old_holder(&h), Some(OldHolder { pid: me, kept: 2 }));
+        assert_eq!(
+            refused_holder(&h),
+            Some(RefusedHolder {
+                pid: me,
+                version: 1,
+                kept: 2
+            })
+        );
         std::fs::write(info_path(&h), format!("{me} {} 2\n", start + 1)).unwrap();
-        assert_eq!(old_holder(&h), Some(OldHolder { pid: me, kept: 0 }));
-        // Version 2: nothing to say.
+        assert_eq!(
+            refused_holder(&h),
+            Some(RefusedHolder {
+                pid: me,
+                version: 1,
+                kept: 0
+            })
+        );
+        // Version 2: refused too.
         write(&h, 2, me, start);
-        assert_eq!(old_holder(&h), None);
+        assert_eq!(refused_holder(&h).map(|r| r.version), Some(2));
+        // Version 3 (the proof): not refused.
+        write(&h, 3, me, start);
+        assert_eq!(refused_holder(&h), None);
         // Version 1 but a different start time (a recycled pid) or garbage.
         write(&h, 1, me, start + 1);
-        assert_eq!(old_holder(&h), None);
+        assert_eq!(refused_holder(&h), None);
         std::fs::write(path(&h), "x\n").unwrap();
-        assert_eq!(old_holder(&h), None);
+        assert_eq!(refused_holder(&h), None);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// t-6783: the node notes a refused holder under the identity the holder wrote (`run/hold.pid`, checked against its start time),
+    /// says it is new once (the caller logs it once), and writes nothing for a holder whose identity it cannot read.
+    #[test]
+    fn a_refused_holder_is_noted_once_under_its_own_identity() {
+        if !agora_platform::HOLDER_BUILT {
+            return;
+        }
+        let h = home("note-refused");
+        let me = std::process::id();
+        let start = agora_platform::process_start_time(me).unwrap();
+        // No identity to vouch for: nothing written.
+        assert!(!note_refused(&h, 2));
+        assert!(!path(&h).exists());
+        // A stale identity (another start time): nothing written.
+        std::fs::write(info_path(&h), format!("{me} {} 1\n", start + 1)).unwrap();
+        assert!(!note_refused(&h, 2));
+        assert!(!path(&h).exists());
+        std::fs::write(info_path(&h), format!("{me} {start} 1\n")).unwrap();
+        assert!(note_refused(&h, 2), "new");
+        assert!(!note_refused(&h, 2), "said once");
+        assert_eq!(
+            refused_holder(&h),
+            Some(RefusedHolder {
+                pid: me,
+                version: 2,
+                kept: 1
+            })
+        );
+        // The same holder seen at another version (a test, or a misreport) is said again.
+        assert!(note_refused(&h, 1));
         let _ = std::fs::remove_dir_all(&h);
     }
 }

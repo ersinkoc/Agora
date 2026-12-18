@@ -733,6 +733,17 @@ fn open(
             {
                 return Err(Why::NoHolder)
             }
+            // t-6783: a holder of link version 1 or 2 is not taken. It and its agents run on unseen; the note names it for
+            // `agora doctor` and `agora status`, which say how to end it. Said in the log once per holder.
+            Err(LinkError::TooOld(version)) => {
+                if crate::holder_note::note_refused(&setup.home, version) {
+                    crate::log_line!(
+                        "holder: refused this home's agent keeper: it speaks only link version {version}; it and its agents run on \
+                         until `agora down --agents`"
+                    );
+                }
+                return Err(Why::Other);
+            }
             Err(_) => return Err(Why::Other),
         }
     };

@@ -1241,7 +1241,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("firewall-allowed", _) => key!("doctor-firewall-allowed"),
         ("firewall-not-allowed", _) => key!("doctor-firewall-not-allowed"),
         ("firewall-blocked", _) => key!("doctor-firewall-blocked"),
-        ("holder-old", _) => key!("doctor-holder-old"),
+        ("holder-refused", _) => key!("doctor-holder-refused"),
         ("holder-link-legacy", _) => key!("doctor-holder-link-legacy"),
         ("agent-list", _) => key!("doctor-agent-list"),
         ("agent-list-expiring", _) => key!("doctor-agent-list-expiring"),
@@ -1339,7 +1339,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
                 | "hub-policy-problems"
                 | "cert-node"
                 | "cert-hub"
-                | "holder-old"
+                | "holder-refused"
                 | "agent-list"
                 | "agent-list-expiring"
                 | "rules-list"
