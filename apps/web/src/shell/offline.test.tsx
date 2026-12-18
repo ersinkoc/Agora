@@ -115,4 +115,15 @@ describe('the agent pane\'s helper permissions while the link is down (t-5476)',
     expect(reads).toHaveBeenCalled();
     expect(host.textContent).not.toContain(failed);
   });
+
+  it('says in the agent\'s box that it waits for its machine while that is away (t-10673)', () => {
+    const machine = (online: boolean) => ({ id: 'n1', name: 'laptop', os: 'linux' as const, online, agentsRunning: 1, lastSeenMs: 0 });
+    const chat = { ...agent('n1/a'), terminal: false };
+    const drawMachine = (online: boolean) => act(() => root.render(<Console agents={[chat]} machines={[machine(online)]} approvals={[]}
+      messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" shell sendPrompt={async () => true} />));
+    drawMachine(false);
+    expect(host.querySelector('[data-machine-away]')).not.toBeNull();
+    drawMachine(true);
+    expect(host.querySelector('[data-machine-away]')).toBeNull();
+  });
 });

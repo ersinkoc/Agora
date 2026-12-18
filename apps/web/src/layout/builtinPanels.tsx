@@ -147,9 +147,9 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
         {/* t-4420: the agent's screen is framed under the head card (app.css `.agent-screen`). */}
         <div className="pane agent-screen min-h-0 flex-1 p-1.5" data-agent-screen="">
         <TerminalSurface key={a.id} source={terminalSource} reading={asChat}>
-          {a.terminal === false ? <PromptBox key={a.id} agent={a} stale={ctx.state.link !== 'live'} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} />
+          {a.terminal === false ? <PromptBox key={a.id} agent={a} stale={ctx.state.link !== 'live'} machineAway={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} />
           : asChat && !ctx.actions.transcript?.(a) && terminalSource ? <TerminalHistory key={a.id} source={terminalSource} />
-          : asChat ? <PromptBox key={`${a.id}:chat`} agent={a} stale={ctx.state.link !== 'live'} send={sendPrompt} source={chatOf?.(a)} onReview={loadDiff ? () => review(a.id) : undefined} /> : (
+          : asChat ? <PromptBox key={`${a.id}:chat`} agent={a} stale={ctx.state.link !== 'live'} machineAway={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false} send={sendPrompt} source={chatOf?.(a)} onReview={loadDiff ? () => review(a.id) : undefined} /> : (
           terminalSource && <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
             <TerminalView source={terminalSource} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} />
           </Suspense></PartBoundary>

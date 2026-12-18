@@ -3264,6 +3264,7 @@ session-more = Diğer ayarlar
 prompt-queued = Bu turun bitmesi bekleniyor.
 prompt-queue-full = Çok fazla mesaj bekliyor. Ajanı bekleyin ya da turunu durdurun.
 prompt-placeholder-commands = Ne yapmalı? Komutlar için / yazın.
+prompt-machine-away = { $name } makinesinin yeniden bağlanması bekleniyor. Buraya yazdıklarınız korunur; makine geri gelince gönderebilirsiniz.
 queue-count = { $count ->
     [one] 1 sırada
    *[other] { $count } sırada

@@ -187,6 +187,23 @@ describe('the composer', () => {
     expect((host.querySelector('textarea') as HTMLTextAreaElement).disabled).toBe(true);
     expect(host.textContent).toContain('This agent has ended');
   });
+  it('keeps what is typed but sends nothing while the agent\'s machine is away, and sends once it is back (t-10673)', async () => {
+    const send = vi.fn(async () => true);
+    act(() => root.render(<PromptBox agent={agent({ machine: 'Build server' })} send={send} machineAway />));
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'hello'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(host.querySelector('[data-machine-away]')?.textContent).toContain('Waiting for \u2068Build server\u2069 to connect again');
+    const submit = host.querySelector('button[type=submit]') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await act(async () => { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(send).not.toHaveBeenCalled();
+    expect(box.disabled).toBe(false);
+    act(() => root.render(<PromptBox agent={agent({ machine: 'Build server' })} send={send} />));
+    expect(host.querySelector('[data-machine-away]')).toBeNull();
+    expect(box.value).toBe('hello');
+    await act(async () => { (host.querySelector('button[type=submit]') as HTMLElement).click(); });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a folded group never hides what needs you', () => {

@@ -389,7 +389,8 @@ hub offers `hub.restart.plain.v1` in its Welcome, the dialog notes that both the
 agents keep running, sends `HubRestartPlain`, and follows the hub link back. The window's link comes back with the new hub before that machine's
 Agora has connected to it, so the dialog says it waits for the machine ("Waiting for <machine> to connect again…") and says "Restarted"
 only once the hub lists the machine again; after a minute without it, it says calmly that the machine has not connected yet and that
-its agents keep running (`t-10673`).
+its agents keep running (`t-10673`). While an agent's machine is not connected, that agent's prompt box (pane, page and phone)
+says it waits for the machine, keeps what is typed, and sends nothing until the machine is back.
 
 ![The restart confirm (dark)](screens/machine-restart-dialog-dark.png)
 ![The restart confirm (light)](screens/machine-restart-dialog-light.png)

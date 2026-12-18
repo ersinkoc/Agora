@@ -31,6 +31,7 @@ import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
 import { useLinkHint } from './LinkHint';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
+import { isolated } from './pairChoice';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -72,9 +73,12 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 // in this connection, never a prepared plugin message or a submission in flight.
 const terminalDrafts = new WeakMap<ChatSource, { agent: string; text: string }>();
 
-export function PromptBox({ agent, send, source, choose, approvals, onReview, stale }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
+export function PromptBox({ agent, send, source, choose, approvals, onReview, stale, machineAway = false }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
   /** t-5483: the window's link is not live, so the agent's state is as last known: its pill says no "· N min". */
-  stale?: boolean }) {
+  stale?: boolean;
+  /** t-10673: the agent's machine is not connected (after a restart, until its Agora connects again): a prompt would not go through,
+   *  so the box keeps what is typed and sends nothing until the machine is back. */
+  machineAway?: boolean }) {
   const actions = useContext(ChatActionsContext);
   const canClose = !!useContext(CloseAgentContext);
   const [text, setText] = useState('');
@@ -443,7 +447,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const body = text.trim();
     // `/exit` and `/quit` end this agent (after a confirm in the page); they are never sent as text, unless the agent offers a command of that name.
     if (canClose && !agent.closed && isCloseCommand(body, commands)) { closeAsk.ask(agent.id, 'pane'); setText(''); return; }
-    if (!body || !send || busyRef.current || agent.closed) return;
+    if (!body || !send || busyRef.current || agent.closed || machineAway) return;
     busyRef.current = true;
     const gen = ++sendGen.current;
     setBusy(true);
@@ -605,6 +609,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </ul>
         )}
         {!send && !agent.closed && <p className="m-0 p-1 text-sm text-muted" data-watching>{t('prompt-watching')}</p>}
+        {send && machineAway && !agent.closed && <p role="status" className="m-0 px-1 text-xs text-muted" data-machine-away>{t('prompt-machine-away', { name: isolated(agent.machine) })}</p>}
         {fromPlugin && send && (
           <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs ${pluginRisky ? 'text-danger' : 'text-muted'}`} data-plugin-draft="" data-risky={pluginRisky ? '' : undefined}>
             <PluginMark dev={fromPlugin.dev} />
@@ -667,7 +672,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>
-            : send && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || !text.trim() || agent.closed || pluginHolds} data-send>
+            : send && <button key="send" type="submit" className={`${ROUND} bg-accent text-on-accent hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={busy || !text.trim() || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
         </div>

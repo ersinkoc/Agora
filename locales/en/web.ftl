@@ -3422,6 +3422,7 @@ session-more = More settings
 prompt-queued = Waiting for this turn to end.
 prompt-queue-full = Too many messages are waiting. Wait for the agent, or stop its turn.
 prompt-placeholder-commands = What should it do? Type / for commands.
+prompt-machine-away = Waiting for { $name } to connect again. What you type here is kept, and you can send it once it is back.
 queue-count = { $count ->
     [one] 1 queued
    *[other] { $count } queued
