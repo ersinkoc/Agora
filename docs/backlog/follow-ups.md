@@ -36,8 +36,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (Windows 11 build 26300): there `ClosePseudoConsole` returns at once. On Windows 10 and Windows 11 before 24H2 it can wait
   indefinitely when the output is not drained; the waiter thread helps, but a reader stalled on a full queue can still keep the close
   from returning before the 250 ms timer and the cancels. The 250 ms grace is a margin, not a proof (a slow final frame can still be
-  cut), and the node's own read of its duplicate (`into_file`) is a fourth reader the change does not cover. Run the platform tests
-  and a drain-stall test (a consumer that stops reading while the agent ends) on a Windows 10 / older Windows 11 machine.
+  cut), and the node's own read of its duplicate (`into_file`) is a fourth reader the change does not cover. No machine of ours runs
+  an older ConPTY (2026-12-18, agent-134): WHITE is 10.0.26300, the CI `windows-latest` runner is Windows Server 2025 (26100, image
+  `windows-2025-vs2026`), and no Windows 10 / pre-24H2 VM is available. The reachable proof is a by-hand CI run on GitHub's
+  `windows-2022` image (Server 2022, build 20348, pre-24H2 ConPTY): the `agora-platform` tests plus a drain-stall test (a consumer that
+  stops reading while the agent ends), which is still to be written.
 - **Returning work reopens its flow-created review card** (t-6675, 2026-12-13, **decision**). The person's Return also returns the
   pending linked review report. Its card becomes Open and unclaimed and keeps the original title and link. Another agent can take
   that stale review card. Decide whether to finish it as Done by the person or archive it, and keep the person's decision in its history.
@@ -278,13 +281,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   GPU on the Mac, five flooding give 34–39/71–81, nearly all of it the page, and drawing the other terminals less often does not
   help. Left: the graphics-card renderer (Settings → Terminal, `gpu`), which `perf-panes.mjs` cannot measure, and Chromium with the
   GPU on blackview.
-
-- **Explicit `Users` entries on an elevated runner's folders** (t-783, CI run 46859972288): on the Windows runner (an elevated
-  administrator) a test folder and its `.git`, created under a `target	mp` whose entries are all inherited, hold the volume's `Users`
-  and `Everyone` entries as explicit copies by the time a confined start is refused (only `CREATOR OWNER` stays inherited), so
-  `icacls /inheritance:r` keeps them and the retry is refused again. As a normal user on WHITE they stay inherited, also after
-  replaying `change_acl_here`'s grant and revoke. `confined_git_commit` now removes them and resets the children, and the sandbox
-  recipe says how; what makes them explicit (elevation, git, or the node's start) is not known yet.
 
 - **Board handoffs and members** (narrowed; kept as it is by K21, 2026-12-03): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
