@@ -577,9 +577,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with
   `--maxWorkers=2`. The test's `await import('../screens')` loads the whole gallery; under load that import alone takes the 5 s.
   Unproven as the cause: a fix measures the import under load, then gives the test its own timeout or imports less.
-- `scripts/e2e-pane-move-webkit.mjs` step M11 ("the tab docks below the terminal") failed once in agent-224's whole browser run on
-  `494eb227b` (blackview, 2026-12-10), then passed 3 of 3 alone: flaky under load. Unproven; a fix needs the run that fails and a wait
-  on the dock's own state instead of a time.
+- `scripts/e2e-pane-move.mjs` step M11 ("the tab docks below the terminal"; run as `E2E_ENGINE=webkit`) failed once in agent-224's whole
+  browser run on `494eb227b` (blackview, 2026-12-10), then passed 3 of 3 alone: flaky under load. Not reproduced on the Mac (t-10647,
+  2026-12-18, macOS's WebKit 2388, debug build): 20/20 idle, 20/20 at load ~30 (16 busy loops), 4/6 with six runs at once beside 24 busy
+  loops, the two reds being the login's 60 s `waitForSelector` at start, not M11. The step read the saved layout right after `drag()`'s
+  fixed 300 ms; 48a497c5b makes both M11 checks poll the saved layout (up to 5 s) for the dock. Remove this item if the step stays
+  green on blackview's next whole browser runs; if M11 shows red again, the failure now means the dock really is missing.
 - `apps/web`'s `src/themes/sync.test.ts` "reads on sign-in, merges with this browser and writes the union; another device sees the
   same themes and choice" failed once in a whole `npx vitest run` on the Mac (agent-67, 2026-12-09, t-5281's tree, which does not
   touch themes: 4183 passed / 1 failed) with `expected 'user-1' to be 'slate'`, and once in three runs of that file alone. The laptop
