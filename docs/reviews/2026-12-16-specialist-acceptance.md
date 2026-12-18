@@ -1,7 +1,7 @@
 # Project specialists before activation
 
 Step 13 of [ADR-0185](../adr/0185-specialist-roles.md).
-Acceptance plan for t-9195, t-9493, t-9475 and t-9321. **Not run while dormant.**
+Acceptance plan for t-9195, t-9493, t-9475 and t-9321. Pinned-flow checks require an activation candidate.
 Use a disposable local owner window, a second owner window for concurrent edits, a viewer,
 and test agents on the same board. Use no personal accounts, work or briefs.
 
@@ -72,6 +72,23 @@ theme, screenshot path and result for each case. Retain the failing step and act
   an old review continue with another run or revision. Reconnect, check the affected part and
   current mismatch, then select and review again. Do not infer the original pause reason or show
   internal identifiers when a tile is absent.
+
+### Two-window draft check (t-9321)
+
+On 2026-12-18, the production web build at `007f2ce3f` ran against a disposable
+local hub and nodes (Agora 0.3.85 debug build and fake agents). The two owner windows
+signed in separately in Chrome 158.0.8127.89 on arm64 macOS 27.2.1, at 1280 × 900 in
+English. The test used the published `team.specialists.v1` catalogue.
+
+| Scenario | Light | Dark |
+| --- | --- | --- |
+| The other owner window added an unrelated role, advancing the team from version 1 to 2 while the new specialist's name, badge and instructions stayed in the open form | Pass | Pass |
+| One Save created exactly one catalogue row and advanced the team to version 3 in both windows. Reloading and reopening the role confirmed its name, badge, base role and instructions | Pass | Pass |
+| Changing projects and returning cleared the unsaved draft | Pass | Pass |
+| Adding a second machine to a separate disposable project with Review enabled moved its board from the machine to the hub. The new writer's editor opened without the machine writer's unsaved draft | Pass | Pass |
+
+The Mac run captured the retained draft, the saved role, the project switch and both sides
+of the writer switch in each theme. The picker matrix and pinned-flow cases have their own acceptance runs.
 
 ## Pinned runs on two real machines (t-9195)
 
