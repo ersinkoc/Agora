@@ -104,7 +104,12 @@ impl Drop for Scratch {
 
 impl Scratch {
     fn new() -> Scratch {
-        let base = std::env::temp_dir().join(format!("agsvc-{}", std::process::id()));
+        Self::named("agsvc")
+    }
+
+    /// A scratch folder of its own (`name`), so the tests of this file never share one while they run at once.
+    fn named(name: &str) -> Scratch {
+        let base = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         for d in ["bin", "user", "cfg", "run", "agora 50% $HOME home"] {
             std::fs::create_dir_all(base.join(d)).unwrap();
@@ -195,6 +200,39 @@ impl Scratch {
         .unwrap();
         PathBuf::from(path)
     }
+}
+
+/// An Agora folder reached through a link (a TMPDIR or home under a linked folder): the unit's `--home` and `WorkingDirectory=` name
+/// the same spelling of it, the folder's real path (systemd reads `WorkingDirectory=` only in its plain form), so a person reading
+/// the unit is not puzzled by two paths for one folder.
+#[test]
+fn a_linked_agora_folder_is_named_by_its_real_path_in_both_places() {
+    if std::env::consts::OS != "linux" {
+        return;
+    }
+    let s = Scratch::named("agsvc-link");
+    let link = s.base.join("linked home");
+    std::os::unix::fs::symlink(s.home(), &link).unwrap();
+    let (code, out) = s.run_in(&link, &["service", "install"]);
+    assert_eq!(code, 0, "{out}");
+    let unit = std::fs::read_to_string(s.unit()).unwrap();
+    let real = s.home().canonicalize().unwrap();
+    let exec = unit
+        .lines()
+        .find_map(|l| l.strip_prefix("ExecStart="))
+        .unwrap();
+    let words = exec_words(exec);
+    let home_at = words.iter().position(|w| w == "--home").unwrap() + 1;
+    assert_eq!(words[home_at], real.to_str().unwrap(), "{unit}");
+    assert!(
+        unit.contains(&format!(
+            "\nWorkingDirectory={}\n",
+            real.to_str().unwrap().replace('%', "%%")
+        )),
+        "{unit}"
+    );
+    let (code, out) = s.run_in(&link, &["service", "remove"]);
+    assert_eq!(code, 0, "{out}");
 }
 
 #[test]

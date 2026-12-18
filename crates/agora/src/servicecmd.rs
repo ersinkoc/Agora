@@ -69,6 +69,10 @@ fn roles(m: &Machine) -> Vec<Role> {
 fn spec(say: &Say, h: &Path, role: Role) -> std::io::Result<ServiceSpec> {
     // The service runs from no particular folder: a relative Agora folder would name another one there.
     let h = &std::path::absolute(h)?;
+    // One spelling of the folder in the whole unit: its real path, as `WorkingDirectory=` is written (systemd reads it only in its
+    // plain form), so `--home` names the same folder the same way, also when it is reached through a link. As given when it cannot
+    // be read.
+    let h = &agora_platform::canonicalize_plain(h).unwrap_or_else(|_| h.clone());
     let program = agora_platform::own_program()?;
     let args: Vec<OsString> = vec![
         "supervise".into(),
