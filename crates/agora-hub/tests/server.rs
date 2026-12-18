@@ -2730,6 +2730,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::TEAM_SPECIALISTS_V1);
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
+        // ADR-0192 (t-10593): the owner's message to every agent.
+        capabilities.push(agora_protocol::handshake::MESH_BROADCAST_V1);
         capabilities.push(agora_protocol::handshake::BOARD_RECOVER_V1);
         capabilities.push(agora_protocol::handshake::QUOTA_SHARE_V1);
         // ADR-0156 slice 3 (t-3205 S9): handing a task on at its checkpoint.
@@ -7154,6 +7156,230 @@ async fn a_members_team_chat_post_reaches_only_the_agents_they_could_give_a_task
             ("p-2".to_string(), "secret again".to_string())
         ]
     );
+}
+
+/// ADR-0192 (t-10593), through a real hub: the owner's message to every agent reaches n1's agent marked (n1 agreed
+/// `mesh.broadcast.v1`) and n2's as a plain person's post (n2 agreed only `team_chat.post.v1`); the owner's windows are shown its record,
+/// live and in a later snapshot, a member's never; a member's attempt and one naming a machine are refused; each is one audit row, never
+/// the text.
+#[tokio::test]
+async fn the_owners_message_to_every_agent_reaches_both_machines_and_only_the_owners_windows() {
+    let team_chat = agora_protocol::handshake::TEAM_CHAT_POST_V1;
+    let broadcast = agora_protocol::handshake::MESH_BROADCAST_V1;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![team_chat.to_string(), broadcast.to_string()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(OwnerAndMember),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut n1, _t1) = node_conn(&st, "n1").await;
+    handshake_offering(&mut n1, &[team_chat, broadcast]).await;
+    for (seq, body) in [(1, online("n1")), (2, started("a1", "mine"))] {
+        n1.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut n1).await;
+    }
+    let (mut n2, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut n2, &[team_chat]).await;
+    let b1 = match started("b1", "theirs") {
+        Body::AgentStarted(a) => Body::AgentStarted(v1::AgentStarted {
+            node_id: "n2".into(),
+            ..a
+        }),
+        _ => unreachable!(),
+    };
+    for (seq, body) in [(1, online("n2")), (2, b1)] {
+        n2.send(&f(STREAM_EVENTS, kinds::EVENT, event("n2", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut n2).await;
+    }
+
+    let mut owner = dial(addr, Some("owner-token")).await;
+    subscribe(&mut owner, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut owner).await.kind, kinds::SNAPSHOT);
+    let mut member = dial(addr, Some("good-token")).await;
+    subscribe(&mut member, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut member).await.kind, kinds::SNAPSHOT);
+    let ask = |id: &str, target: &str| {
+        command_frame(
+            id,
+            target,
+            command_request::Command::BroadcastPost(v1::BroadcastPost {
+                scope: None,
+                body: "secret to all".into(),
+                wake: true,
+                deadline_ms: 0,
+            }),
+        )
+    };
+    // The answer, past the events the window hears meanwhile (the records among them).
+    async fn answer(
+        client: &mut Conn<TcpStream>,
+        id: &str,
+    ) -> (v1::CommandResponse, Vec<v1::BroadcastRecord>) {
+        let mut seen = Vec::new();
+        loop {
+            let fr = recv(client).await;
+            if (fr.stream_id, fr.kind) == (STREAM_COMMANDS, 1) {
+                let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+                assert_eq!(r.request_id, id);
+                return (r, seen);
+            }
+            if fr.kind == kinds::POSITIONED_EVENT {
+                let ev = v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap();
+                if let Some(Body::BroadcastPosted(m)) = ev.event.and_then(|e| e.body) {
+                    seen.push(m);
+                }
+            }
+        }
+    }
+
+    member.send(&ask("m1", "")).await.unwrap();
+    let (r, _) = answer(&mut member, "m1").await;
+    assert_eq!(err_code(&r), "auth.forbidden");
+    owner.send(&ask("o1", "n1")).await.unwrap();
+    let (r, mut shown) = answer(&mut owner, "o1").await;
+    assert_eq!(err_code(&r), "protocol.invalid_message");
+    owner.send(&ask("o2", "")).await.unwrap();
+    let (r, seen) = answer(&mut owner, "o2").await;
+    shown.extend(seen);
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::BroadcastPosted(posted)),
+    })) = r.result
+    else {
+        panic!("not posted: {r:?}");
+    };
+    assert_eq!((posted.delivered_to, posted.waiting_nodes), (2, 0));
+    let copy = |c: v1::CommandRequest| match c.command {
+        Some(command_request::Command::MeshPost(p)) => p,
+        other => panic!("not a mesh post: {other:?}"),
+    };
+    let one = copy(
+        command_to_node(&mut n1, Duration::from_secs(5))
+            .await
+            .expect("n1 gets it"),
+    );
+    let two = copy(
+        command_to_node(&mut n2, Duration::from_secs(5))
+            .await
+            .expect("n2 gets it"),
+    );
+    for (p, to) in [(&one, "a1"), (&two, "b1")] {
+        assert_eq!(
+            (
+                p.to.as_str(),
+                p.body.as_str(),
+                p.origin.as_str(),
+                p.from_person.as_str()
+            ),
+            (to, "[#all] secret to all", "hub", "person:owner")
+        );
+    }
+    assert_eq!(one.post_id, two.post_id);
+    assert_eq!(
+        one.broadcast,
+        Some(v1::BroadcastMark {
+            broadcast_id: posted.broadcast_id.clone(),
+            wake: true,
+        })
+    );
+    assert_eq!(two.broadcast, None, "n2 did not agree the mark");
+    // The owner's window is shown the record (it may trail the answer).
+    while shown.is_empty() {
+        let fr = recv(&mut owner).await;
+        if fr.kind == kinds::POSITIONED_EVENT {
+            let ev = v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap();
+            if let Some(Body::BroadcastPosted(m)) = ev.event.and_then(|e| e.body) {
+                shown.push(m);
+            }
+        }
+    }
+    assert_eq!(
+        shown
+            .iter()
+            .map(|m| (
+                m.broadcast_id.as_str(),
+                m.person_id.as_str(),
+                m.delivered_to,
+                m.body.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [(posted.broadcast_id.as_str(), "owner", 2, "secret to all")]
+    );
+    // The member's window is never sent it.
+    let end = tokio::time::Instant::now() + Duration::from_millis(500);
+    while let Ok(Ok(Some(fr))) = tokio::time::timeout(
+        end.saturating_duration_since(tokio::time::Instant::now()),
+        member.recv(),
+    )
+    .await
+    {
+        if fr.kind == kinds::POSITIONED_EVENT {
+            let ev = v1::PositionedEvent::decode(fr.payload.as_slice()).unwrap();
+            assert!(
+                !matches!(
+                    ev.event.and_then(|e| e.body),
+                    Some(Body::BroadcastPosted(_))
+                ),
+                "a member's window is sent the owner's broadcast"
+            );
+        }
+    }
+
+    let rows: Vec<_> = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, None, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "BroadcastPost")
+        .collect();
+    assert_eq!(
+        rows.iter()
+            .map(|e| (e.who.as_str(), e.outcome.as_str(), e.agent_id.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("eda", "auth.forbidden", ""),
+            ("owner", "protocol.invalid_message", "everyone"),
+            ("owner", "ok", "everyone"),
+        ]
+    );
+    assert!(
+        !format!("{rows:?}").contains("secret"),
+        "the text is never in the audit"
+    );
+    // A window opened later: the owner's snapshot keeps the record, a member's does not.
+    let kept = |snap: v1::Snapshot| {
+        snap.recent_messages
+            .into_iter()
+            .filter_map(|p| match p.event.and_then(|e| e.body) {
+                Some(Body::BroadcastPosted(m)) => Some(m.broadcast_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (token, want) in [
+        ("owner-token", vec![posted.broadcast_id.clone()]),
+        ("good-token", vec![]),
+    ] {
+        let mut later = dial(addr, Some(token)).await;
+        subscribe(&mut later, v1::Subscribe::default().encode_to_vec()).await;
+        let fr = recv(&mut later).await;
+        assert_eq!(fr.kind, kinds::SNAPSHOT);
+        assert_eq!(
+            kept(v1::Snapshot::decode(fr.payload.as_slice()).unwrap()),
+            want,
+            "{token}"
+        );
+    }
 }
 
 /// ADR-0166 step 3, through a real hub: a running updater's output lines reach the owner's window only, named after the link's node

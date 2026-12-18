@@ -53,9 +53,6 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    // ADR-0192 (t-10592, the schema step): the owner's message to every agent; the hub step (t-10593) offers and agrees it, the node
-    // step (t-10595) takes `MeshPost.broadcast`.
-    agora_protocol::handshake::MESH_BROADCAST_V1,
     // ADR-0185: transport only until both flow writers enforce revision and live-run checks.
     agora_protocol::handshake::FLOW_SPECIALISTS_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
@@ -241,6 +238,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // t-3741 (the hub step): a person's Team chat post, handed to the agents of a node that agreed it as `MeshPost.from_person`
     // (`agora_hub::hub::team_chat`).
     agora_protocol::handshake::TEAM_CHAT_POST_V1,
+    // ADR-0192 (t-10593, the hub step): the owner's message to every agent, its copies marked `MeshPost.broadcast` to a node that
+    // agreed it (`agora_hub::hub::broadcast`); a node that agreed only `team_chat.post.v1` gets a plain person's post.
+    agora_protocol::handshake::MESH_BROADCAST_V1,
     // ADR-0164 (t-5567): the hub keeps the signed-in devices' encrypted clipboard; only windows use it (every window is offered it in
     // `agora_hub::server::client::client_welcome`, which the server test checks), no node offers it.
     agora_protocol::handshake::CLIPBOARD_V1,
@@ -5379,6 +5379,16 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0192 (t-10593): the hub agrees on the owner's message to every agent from its hub step on; a node offers it from its node
+    /// step (t-10595), so it is no longer held on both sides.
+    #[test]
+    fn the_hub_agrees_on_the_owners_message_to_every_agent() {
+        let c = agora_protocol::handshake::MESH_BROADCAST_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!NOT_YET_ON_THE_HUB.contains(&c));
     }
 
     /// ADR-0169 Amendment B (t-6526): the hub agrees on a flow's message to the person (its hub step), and a node offers it (its node

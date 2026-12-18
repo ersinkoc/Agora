@@ -105,6 +105,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1.to_owned());
+        // ADR-0192 (t-10593): only the owner of the whole hub writes a message to every agent (`dispatch::route`).
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::MESH_BROADCAST_V1.to_owned());
         // ADR-0039 Amendment E: only the owner of the whole hub may recover a board.
         welcome
             .capabilities
@@ -3597,6 +3601,8 @@ mod board_recover_capability_tests {
             agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
             agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
             agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
+            // ADR-0192 (t-10593): the owner's message to every agent.
+            agora_protocol::handshake::MESH_BROADCAST_V1,
         ] {
             let offered = |access: &Access| {
                 client_welcome(access, 0)

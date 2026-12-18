@@ -34,7 +34,7 @@ const FROM_WELCOME = new Set([
   'hub.auto_takeover.v1',
   'hub.releases.check.v1', 'hub.restart.plain.v1', 'hub.restart.v1', 'node.rename.v1', 'quota.share.v1', 'task.review.set.v1',
   'task.transfer.shared.v1', 'task.transfer.v1', 'team.v1',
-  'team_chat.post.v1', 'usage.quota_view.v1', 'team.specialists.v1',
+  'usage.quota_view.v1', 'team.specialists.v1',
 ]);
 // Words the window checks on a machine that no machine offers yet: the hub publishes them in the step that makes a machine offer them.
 const NOT_OFFERED_YET = new Set([

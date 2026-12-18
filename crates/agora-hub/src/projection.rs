@@ -168,6 +168,10 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0163 (t-6381, #1279): the window opens a card on a machine's own board (its details, read-only) only where that machine reads
     // its board for a window.
     agora_protocol::handshake::TASK_READ_LOCAL_V1,
+    // ADR-0192 (t-10593): the Everyone room counts, before it sends, the agents its message reaches: those on a machine that takes a
+    // person's channel post (`team_chat.post.v1`), marked where the machine also takes the owner's message to every agent.
+    agora_protocol::handshake::TEAM_CHAT_POST_V1,
+    agora_protocol::handshake::MESH_BROADCAST_V1,
 ];
 // ADR-0132: a node's published list is kept to 48 words (protocol.md). Raised from 16 with its 17th word (t-4606), and from 32 with its
 // 33rd (t-6584 step 8, the maintainer's word): nothing reads the number, the list is a `repeated string`, and dropping a word would
@@ -727,6 +731,11 @@ pub const WINDOW_BYTES: usize = 256 * 1024;
 /// t-3741: the first part of the ring key `hub/<project>` that keeps a project's `PersonMessagePosted`: the reserved hub id, which no
 /// machine can take, so it never meets a `<node>/<project>` ring.
 pub const PERSON_RING: &str = RESERVED_HUB_ID;
+
+/// ADR-0192 (t-10593): the ring `hub/#all` that keeps the owner's messages to every agent (`Event.broadcast_posted`): under
+/// [`PERSON_RING`], so a member's or viewer's cut never keeps it (`MessageRings::cut` keeps only person messages there), and named
+/// `#all`, which no folded project id starts with.
+pub const BROADCAST_RING: &str = "#all";
 
 /// ADR-0103: one stored `MessagePosted` as the hub keeps it for snapshots.
 #[derive(Debug, Clone, PartialEq)]
@@ -1477,6 +1486,13 @@ impl View {
             // window opened later is shown it too; `Scope::filter_view` cuts it message by message.
             Some(Body::PersonMessagePosted(m)) if ev.producer_id == RESERVED_HUB_ID => {
                 let key = qualified(PERSON_RING, &agora_core::fold_project_id(&m.project_id));
+                let kept = KeptMessage::new(pos, ev, "", true);
+                Arc::make_mut(&mut self.messages).keep(Some(key), kept);
+            }
+            // ADR-0192 (t-10593): the owner's message to every agent, which only the hub records, so the owner's window opened later
+            // shows it in the Everyone room too.
+            Some(Body::BroadcastPosted(_)) if ev.producer_id == RESERVED_HUB_ID => {
+                let key = qualified(PERSON_RING, BROADCAST_RING);
                 let kept = KeptMessage::new(pos, ev, "", true);
                 Arc::make_mut(&mut self.messages).keep(Some(key), kept);
             }
@@ -6667,6 +6683,47 @@ pub(crate) mod tests {
         // A cut keeps it only where the rule says, and never as a ring a project grant opens.
         assert!(f.view.messages.cut(|_| true, |_| false).projects.is_empty());
         assert_eq!(f.view.messages.cut(|_| false, |_| true).projects.len(), 1);
+    }
+
+    /// ADR-0192 (t-10593): the owner's message to every agent the hub recorded is kept in its own ring and sent with the owner's
+    /// snapshot; one a node wrote is never kept, and a member's or viewer's cut never keeps it, whatever their grants.
+    #[test]
+    fn a_message_to_every_agent_is_kept_for_the_owners_windows_only() {
+        let record = |id: &str| {
+            Body::BroadcastPosted(agora_protocol::v1::BroadcastRecord {
+                broadcast_id: id.into(),
+                person_id: "eda".into(),
+                body: "hello all".into(),
+                delivered_to: 3,
+                ..Default::default()
+            })
+        };
+        let mut f = Fed::new();
+        f.agent("n1", "a", "p");
+        let pos = f.push(ev(RESERVED_HUB_ID, 1, record("b-1")));
+        f.push(ev("n1", 2, record("b-forged")));
+        let key = qualified(PERSON_RING, BROADCAST_RING);
+        assert_eq!(
+            f.view
+                .messages
+                .projects
+                .keys()
+                .map(|k| &**k)
+                .collect::<Vec<_>>(),
+            [key.as_str()]
+        );
+        assert_eq!(f.view.messages.projects[key.as_str()].entries.len(), 1);
+        let shown: Vec<(u64, String)> = crate::server::snapshot_of(&f.view, u64::MAX)
+            .recent_messages
+            .into_iter()
+            .map(|p| match p.event.and_then(|e| e.body) {
+                Some(Body::BroadcastPosted(m)) => (p.pos, m.broadcast_id),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(shown, [(pos, "b-1".to_string())]);
+        // Every project granted, every person message seen: still not the broadcast.
+        assert!(f.view.messages.cut(|_| true, |_| true).projects.is_empty());
     }
 
     /// ADR-0103: 51 messages in one project keep the newest 50, and a window is sent those, oldest first.

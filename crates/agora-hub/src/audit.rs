@@ -156,6 +156,15 @@ impl<'a> Target<'a> {
         }
     }
 
+    /// ADR-0192 (t-10593): the owner's message to every agent: its recipient is `everyone`. Never its text (the record keeps the scope
+    /// and the count, shown to the owner's windows).
+    pub(crate) fn of_broadcast() -> Self {
+        Self {
+            agent_id: "everyone".to_string(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn set_verified_preview(&mut self, forward_id: &str) {
         self.forward_id = bounded_id(forward_id);
     }

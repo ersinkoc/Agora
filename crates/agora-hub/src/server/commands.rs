@@ -467,6 +467,20 @@ where
             ) {
                 audit_command(hub, who, &req, "BoardEdit", "protocol.invalid_message");
             }
+            // ADR-0192 (t-10593): and every refused message to every agent.
+            if matches!(
+                req.command,
+                Some(v1::command_request::Command::BroadcastPost(_))
+            ) {
+                let _ = crate::audit::Audit::new(hub.store()).record_target(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    "BroadcastPost",
+                    "protocol.invalid_message",
+                    &crate::audit::Target::of_broadcast(),
+                );
+            }
             // t-3741: every refused Team chat post is a row (agora-ac's n1).
             if let Some(v1::command_request::Command::TeamChatPost(post)) = &req.command {
                 let _ = crate::audit::Audit::new(hub.store()).record_target(
@@ -657,6 +671,42 @@ where
                     request_id: client_request_id.clone(),
                     result: Some(command_response::Result::Ok(v1::CommandOk {
                         result: Some(command_ok::Result::TeamChatPosted(posted.answer)),
+                    })),
+                },
+                Err(refused) => refuse(refused.error),
+            })
+        }
+        // ADR-0192 (t-10593): the owner's message to every agent, answered by the hub; each one and each refusal is one audit row (a
+        // refusal over the rate after the first of its span is not, nor is a retry), never the text.
+        crate::dispatch::Route::BroadcastPost(post) => {
+            let result = hub.broadcast_post(
+                who,
+                &post,
+                &req.idempotency_key,
+                std::time::Instant::now(),
+                now_ms(),
+            );
+            let outcome = match &result {
+                Ok(sent) if sent.replayed => None,
+                Ok(_) => Some("ok"),
+                Err(refused) if refused.audit => Some(refused.error.code.as_str()),
+                Err(_) => None,
+            };
+            if let Some(outcome) = outcome {
+                let _ = crate::audit::Audit::new(hub.store()).record_target(
+                    &who.session,
+                    now_ms(),
+                    &who.user,
+                    "BroadcastPost",
+                    outcome,
+                    &crate::audit::Target::of_broadcast(),
+                );
+            }
+            Some(match result {
+                Ok(sent) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::BroadcastPosted(sent.answer)),
                     })),
                 },
                 Err(refused) => refuse(refused.error),

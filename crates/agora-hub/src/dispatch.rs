@@ -97,6 +97,8 @@ pub enum Route {
     /// t-3741 (hub step): a person's Team chat post, handled by the hub ([`crate::hub::Hub::team_chat_post`]): the owner, or a person who
     /// holds the project on some machine (`Scope::command_allowed`); each recipient is checked there.
     TeamChatPost(v1::TeamChatPost),
+    /// ADR-0192 (t-10593): the unscoped owner's message to every agent, handled by the hub ([`crate::hub::Hub::broadcast_post`]).
+    BroadcastPost(v1::BroadcastPost),
     /// ADR-0169 Amendment A (t-6269 S3d-1a): the unscoped owner's `FlowEnable` or `FlowStop` that names no machine: the hub answers it
     /// for a project its shared board writes ([`crate::hub::Hub::shared_flow_command`]); any other project's is
     /// `protocol.capability_missing` `flow.v1`.
@@ -346,11 +348,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::TeamChatPost(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::TeamChatPost(c)) => Route::TeamChatPost(c.clone()),
         // ADR-0192 (t-10592): the owner's message to every agent is the hub's to handle, window -> hub only, never forwarded as itself;
-        // it names no machine. Refused as missing until the hub step (t-10593) builds it.
+        // it names no machine. The hub step (t-10593) answers it (`Hub::broadcast_post`).
         Some(C::BroadcastPost(_)) if names_a_node => Route::TargetNotAllowed,
-        Some(C::BroadcastPost(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::MESH_BROADCAST_V1)
-        }
+        Some(C::BroadcastPost(c)) => Route::BroadcastPost(c.clone()),
         // ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes to that machine (the unscoped owner's, checked
         // above); the router sends it only to a node that offers `board.stage.v1`, and the node refuses what its board does not take.
         Some(C::BoardEdit(_)) if names_a_node => Route::Forward,
@@ -2273,9 +2273,8 @@ mod tests {
         }
     }
 
-    /// ADR-0192 (t-10592, the schema step): the owner's message to every agent is never forwarded to a node: the unscoped owner's is
-    /// refused as missing until the hub step builds it, one naming a machine is not allowed, and an owner's device limited to projects,
-    /// a member or a viewer is forbidden.
+    /// ADR-0192: the owner's message to every agent is never forwarded to a node: the unscoped owner's is the hub's to answer (t-10593),
+    /// one naming a machine is not allowed, and an owner's device limited to projects, a member or a viewer is forbidden.
     #[test]
     fn a_message_to_every_agent_is_the_unscoped_owners_and_never_forwarded() {
         let ask = |node: &str| CommandRequest {
@@ -2285,9 +2284,10 @@ mod tests {
         };
         let mut owner = who(Role::Owner);
         owner.projects = None;
+        // t-10593: the hub answers it itself.
         assert_eq!(
             route(&owner, None, &ask("")),
-            Route::CapabilityMissing(agora_protocol::handshake::MESH_BROADCAST_V1)
+            Route::BroadcastPost(v1::BroadcastPost::default())
         );
         assert_eq!(route(&owner, None, &ask("n")), Route::TargetNotAllowed);
         let limited = Access {

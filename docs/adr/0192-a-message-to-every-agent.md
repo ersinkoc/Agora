@@ -134,6 +134,14 @@ for the agent's model as every message is.
 **Build note (t-10592).** `BroadcastScope` is defined in `events.proto`, not `commands.proto`: `commands.proto` imports
 `events.proto` and the record carries the scope.
 
+**Build note (t-10593, the hub step).** `agora_hub::hub::broadcast`. The audit row names the action, the outcome and the recipient
+`everyone` but not the scope's sizes or `delivered_to` (section 6): the audit table has no column for them, and the record, shown to the
+owner's windows, holds both. The 1000-recipient cap counts every matching running agent wherever it runs, so a scope too wide for the
+fleet is refused even while some of its machines are offline. One list of times per person holds both rate limits, so a broadcast
+refused by one spends nothing of the other. The record goes to the standby with the event log like every hub event (ADR-0086); "never a
+replica's projection" (section 6) is read as never a member's, viewer's or project-limited window's view of it. Until slice 3
+(t-10594), `waiting_nodes` is 0 and an offline machine gets nothing.
+
 Golden fixtures for the command, the answer, the record and a marked `MeshPost`. No new error code (the refusals reuse
 `auth.forbidden`, `protocol.invalid_message`, `mesh.body_too_large`, `rate.limited`). The numbers are checked again at the build, since
 other Proposed records may take them first.
