@@ -487,15 +487,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   against 19-41 s each for the inherited entry on the whole folder (`NO_PROPAGATE_INHERIT_ACE` does not avoid that walk: same times).
   Left:
   - the package's own tree is still walked at each start and stop. WHITE's global packages hold 2,000-20,000 files each, and one
-    holds 152,000, which costs as the whole folder did. If that is too much before confinement is on by default: a lasting
-    "program readers" SID in every agent's restricting list, given once (option B, needs an ADR-0050 amendment);
+    holds 152,000, which costs as the whole folder did. Measured again (t-10840, 2026-12-19, release build, a confined `cmd /c exit`
+    whose read list is one synthetic package tree, two runs each): 2,000 files 0.2-0.3 s to start and 0.3 s to end; 20,000 files
+    2.1-2.8 s and 2.1-2.3 s; 150,000 files 21 s and 21-30 s. Linear, about 0.14 ms per file each way: Windows writes the run's
+    inherited entry on every file, then takes it away. Material from about 20,000 files, and no change inside the per-run SID avoids
+    it. The fix is a lasting "program readers" SID in every agent's restricting list, given once (option B, needs an ADR-0050
+    amendment), before confinement is on by default;
   - a program named by path in such a folder still gets its whole folder as a tree.
 
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a
   Node.js release carrying the fix is verified confined on Windows (ADR-0105 decision 4); until then the docs say Node-based agents do not
   work confined on Windows. Bun 1.4.5 fails the same way (2026-12-01), so Bun-built agents (Claude Code, WrongStack, opencode) wait on a
-  Bun release with the fix too. Node 26.13.0 does not have it yet.
+  Bun release with the fix too. Re-checked 2026-12-19 (t-10841): libuv/libuv#5464 and #5467 are still open (the PR last updated
+  2026-11-25) and the newest libuv release (1.53.0, 2026-09-24) predates them; on WHITE, Node 26.13.0 under confinement still fails
+  `execSync` with `EPERM` (its piped stdio), while a spawn with inherited stdio works, and both work unconfined.
 - **Windows confinement with real agents** (M2.3, [review of 2026-12-01](../reviews/2026-12-01-windows-confinement-real-agents.md)): no
   shipped real kind works confined. Left besides the pipes above: a tool's home under the profile must be opened by the owner, and Codex's is refused
   with `label_failed`; msys (Claude Code's shell tool) and Windows PowerShell 5.1 do not start at Low integrity; an ended confined agent's
