@@ -28,8 +28,8 @@ pub use events::{Consumer, EventLog, ProducerId, Receive};
 pub use ids::{AgentId, CheckoutId, NodeId, RunId, TaskId, TerminalId, WorktreeId};
 pub use lease::{Lease, LeaseError, LeaseTable};
 pub use project::{
-    fold_project_id, former_ids, normalize_remote, same_project, ProjectError, ProjectId,
-    CASE_INSENSITIVE_HOSTS,
+    fold_project_id, former_ids, normalize_remote, normalize_remote_address, same_project,
+    ProjectError, ProjectId, CASE_INSENSITIVE_HOSTS,
 };
 pub use task::{Task, TaskError, TaskState};
 pub use team::{AgentIdentity, Role, TeamApplied, TeamChange, TeamError, TeamMember, TeamState};

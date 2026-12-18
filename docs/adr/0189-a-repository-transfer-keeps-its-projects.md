@@ -59,6 +59,10 @@ orphan what is stored under the old id.
   a cycle cannot loop. `former_ids` gives the ids a project had before, nearest first, for reading a value stored under one of
   them. The tests give a table of their own (`moved_in`, `former_in`, `fold_in`, `same_in`): chains, a cycle, another root and
   another name. The three ADR-0115 tests that used this repository's URL use a neutral example now.
+- **Identity, not address (t-10616, after 0.3.85).** The table names a project, never where to reach it: 0.3.85 asked GitHub for
+  `agorawing/agora` (which does not exist before the transfer) and every machine's GitHub read failed. `normalize_remote_address`
+  is `normalize_remote` without the table; the one caller that talks to GitHub (`agora-node` `github_repository`, the `gh` read of a
+  folder's `origin`) uses it. Project ids keep the table.
 - **Fold on read, nothing rewritten.** A value stored under an old id is read under the new one, and a write goes under the new
   id. A downgraded release still reads what it wrote.
 - **Statements the owner signed (the leader's decision (A), 2026-12-18).** A statement signed under a former id of the project

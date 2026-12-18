@@ -87,9 +87,26 @@ impl fmt::Display for ProjectId {
 /// slashes are dropped; the host is lowercased. The path keeps its case, since a self-hosted server may tell
 /// `Owner/Repo` from `owner/repo`, except on the hosts in [`CASE_INSENSITIVE_HOSTS`], which do not: there the
 /// path is lowercased and a trailing `.git` is dropped whatever its case. A repository in [`KNOWN_MOVES`] is named where it lives
-/// now (ADR-0189).
+/// now (ADR-0189): this is the project's identity. To talk to the host, use [`normalize_remote_address`].
 /// Handles `https://`, `http://`, `ssh://`, `git://`, and scp-like `user@host:path` forms.
 pub fn normalize_remote(url: &str) -> Result<String, ProjectError> {
+    let address = normalize_remote_address(url)?;
+    // ADR-0189: a repository that moved is named where it lives now. The host has no `/` (an IPv6 host is bracketed).
+    Ok(
+        match address
+            .split_once('/')
+            .and_then(|(host, path)| moved_to(host, path))
+        {
+            Some(now) => now.to_string(),
+            None => address,
+        },
+    )
+}
+
+/// t-10616: [`normalize_remote`] without [`KNOWN_MOVES`]: the remote's own `host/path` (normalized and case-folded the same way). What
+/// talks to the host or builds a link to it uses this: a move in the table may not have happened on the host yet, and asking for the
+/// new name then finds nothing.
+pub fn normalize_remote_address(url: &str) -> Result<String, ProjectError> {
     let url = url.trim();
     let (host_part, path) = if let Some((scheme, rest)) = url.split_once("://") {
         let scheme = scheme.to_ascii_lowercase();
@@ -179,11 +196,7 @@ pub fn normalize_remote(url: &str) -> Result<String, ProjectError> {
         return Err(ProjectError::InvalidRemote);
     }
     let path = fold_path(&host, path);
-    // ADR-0189: a repository that moved is named where it lives now.
-    Ok(match moved_to(&host, &path) {
-        Some(now) => now.to_string(),
-        None => format!("{host}/{path}"),
-    })
+    Ok(format!("{host}/{path}"))
 }
 
 /// ADR-0115: Git hosts that treat owner and repository names without regard to case, so a repository renamed only in case
@@ -613,6 +626,39 @@ mod tests {
             same_in(&cycle, "h.org/c/d#r", "h.org/a/b#r")
         );
         assert!(!same_in(&cycle, "h.org/a/b#r", "h.org/a/b#s"));
+    }
+
+    /// t-10616: a moved repository's project id is the new name, its address stays where the remote points.
+    #[test]
+    fn the_moves_table_names_the_project_never_the_address() {
+        for (old, new) in KNOWN_MOVES {
+            let path = old
+                .split_once('/')
+                .map(|(_, p)| p)
+                .unwrap_or_else(|| unreachable!());
+            for url in [
+                format!("https://{old}.git"),
+                format!("git@github.com:{path}"),
+            ] {
+                assert_eq!(normalize_remote(&url).as_deref(), Ok(*new), "{url}");
+                assert_eq!(normalize_remote_address(&url).as_deref(), Ok(*old), "{url}");
+                // The project's id keeps the table.
+                let root = "a".repeat(40);
+                assert_eq!(
+                    ProjectId::new(Some(&url), &root).map(|p| p.to_string()),
+                    Ok(format!("{new}#{root}")),
+                    "{url}"
+                );
+            }
+        }
+        assert_eq!(
+            normalize_remote_address("https://github.com/ersinkoc/Agora.git").as_deref(),
+            Ok("github.com/ersinkoc/agora")
+        );
+        assert_eq!(
+            normalize_remote_address("ssh://git@[::1]:2222/O/R").as_deref(),
+            normalize_remote("ssh://git@[::1]:2222/O/R").as_deref()
+        );
     }
 
     #[test]

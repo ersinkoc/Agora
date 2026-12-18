@@ -143,12 +143,13 @@ impl RemoteError {
 }
 
 /// The `owner/name` a github.com `origin` names (https or ssh, any form `normalize_remote` reads), lowercased as GitHub's names
-/// are case-insensitive; GitHub's own spelling comes from its answer. `None` for no `origin`.
+/// are case-insensitive; GitHub's own spelling comes from its answer. `None` for no `origin`. Where the `origin` points, never where
+/// ADR-0189's moves table names the project (t-10616).
 pub(crate) fn github_repository(origin: Option<&str>) -> Result<String, RemoteError> {
     let normalized = origin
         .map(str::trim)
         .filter(|o| !o.is_empty())
-        .and_then(|o| agora_core::normalize_remote(o).ok())
+        .and_then(|o| agora_core::normalize_remote_address(o).ok())
         .ok_or(RemoteError::None)?;
     let (host, path) = normalized.split_once('/').ok_or(RemoteError::None)?;
     if host != "github.com" {
@@ -251,5 +252,28 @@ mod tests {
         let e = RemoteError::Host("gitlab.com".into()).protocol();
         assert_eq!(e.code, ErrorCode::GithubRemoteNotGithub);
         assert!(!format!("{e:?}").contains("secret"));
+    }
+
+    /// t-10616: GitHub is asked for the repository where the `origin` says it is. ADR-0189's moves table names a project (its id), never
+    /// the address: 0.3.85 asked GitHub for the table's new name, which does not exist yet, and every GitHub read failed.
+    #[test]
+    fn a_repository_in_the_moves_table_is_asked_for_where_its_origin_points() {
+        for (old, _) in agora_core::project::KNOWN_MOVES {
+            let path = old.strip_prefix("github.com/").unwrap();
+            for origin in [
+                format!("https://{old}.git"),
+                format!("git@github.com:{path}.git"),
+            ] {
+                assert_eq!(
+                    github_repository(Some(&origin)).as_deref(),
+                    Ok(path),
+                    "{origin}"
+                );
+            }
+        }
+        assert_eq!(
+            github_repository(Some("https://github.com/ersinkoc/Agora")).as_deref(),
+            Ok("ersinkoc/agora")
+        );
     }
 }
