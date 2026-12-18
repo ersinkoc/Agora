@@ -86,7 +86,10 @@
   --color-statusline: var(--status-line-surface, var(--surface-1));
   --color-statusline-ink: var(--status-line-text, var(--text-muted));
   --color-statusline-line: var(--status-line-line, var(--border));
-  --color-card: var(--cards-surface, var(--surface-1));
+  /* One card tone (ADR-0024 Amendment B): a theme's cards colour, else the place's card surface (`--card-base`: the main area sets it to
+     surface-0, so its cards and tiles sit back), else surface-1. `inline` writes this expression where a utility is used, so it resolves
+     on the card itself; shell.css repeats it on .shell-main for the rules that read var(--color-card) by name (cardTone.test.ts). */
+  --color-card: var(--cards-surface, var(--card-base, var(--surface-1)));
   --color-card-ink: var(--cards-text, var(--text));
   --color-card-line: var(--cards-line, var(--border));
   --color-input: var(--inputs-surface, var(--surface-1));
@@ -1397,7 +1400,7 @@
   .kit-toggle--risk[aria-checked='true']::after { background: var(--on-danger); }
   .kit-toggle:disabled { @apply cursor-not-allowed opacity-50; }
 
-  .kit-stat { @apply grid min-w-30 gap-0.5 rounded-m border border-line bg-surface-1 text-start; padding: 0.625rem 0.875rem; }
+  .kit-stat { @apply grid min-w-30 gap-0.5 rounded-m border border-card-line bg-card text-start text-card-ink; padding: 0.625rem 0.875rem; }
   .kit-stat__n { @apply flex items-center gap-2 font-semibold text-ink; font-size: var(--text-page); line-height: 1.1; letter-spacing: -0.02em; }
   .kit-stat__label { @apply flex items-center gap-1.5 text-muted; font-size: var(--text-caption); }
   .kit-stat--zero .kit-stat__n { @apply text-muted; }
@@ -1616,9 +1619,9 @@
   .set-group__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
   .set-card, .set-anchor { scroll-margin-top: 6rem; }
   /* Not clipped: a kind card's tooltip may reach past the card's edge. The last row's hover keeps the card's corners instead. */
-  .set-card { @apply min-w-0 rounded-m border border-line bg-surface-1; container-type: inline-size; }
+  .set-card { @apply min-w-0 rounded-m border border-card-line bg-card text-card-ink; container-type: inline-size; }
   .set-card > .set-list:last-child > li:last-child > a.set-item { border-end-start-radius: calc(var(--radius-m) - 1px); border-end-end-radius: calc(var(--radius-m) - 1px); }
-  .set-card > * + * { @apply border-t border-line; }
+  .set-card > * + * { @apply border-t border-card-line; }
   .set-card__head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5; }
   .set-card__icon { @apply size-8; background: var(--kit-tint); }
   .set-card__title { @apply grid min-w-0 flex-1 gap-px; flex-basis: 12rem; }

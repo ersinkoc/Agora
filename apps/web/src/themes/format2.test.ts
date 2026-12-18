@@ -415,8 +415,9 @@ describe('format 2 in words and in the stylesheet', () => {
     expect(i).toBeGreaterThan(0);
     const floor = css.slice(i, css.indexOf('}', i));
     for (const r of ['cards', 'inputs', 'buttons', 'code-blocks'] as const) for (const p of REGION_PARTS) expect(floor, regionVar(r, p)).toContain(`${regionVar(r, p)}: var(--`);
-    // Every region variable is read with today's token as its fallback, so nothing changes without a theme.
-    for (const r of REGIONS) for (const p of REGION_PARTS) expect(css, regionVar(r, p)).toMatch(new RegExp(`var\\(${regionVar(r, p)}, (var\\(--[a-z0-9-]+\\)|transparent|inherit)\\)`));
+    // Every region variable is read with today's token as its fallback, so nothing changes without a theme. The cards' surface falls
+    // back to the place's card surface first (`--card-base`, ADR-0024 Amendment B: surface-0 in the main area), then to surface-1.
+    for (const r of REGIONS) for (const p of REGION_PARTS) expect(css, regionVar(r, p)).toMatch(new RegExp(`var\\(${regionVar(r, p)}, (var\\(--[a-z0-9-]+(, var\\(--[a-z0-9-]+\\))?\\)|transparent|inherit)\\)`));
     // "Needs you" keeps its own symbol whatever a theme's state display says.
     expect(css).toContain(':is(.state, .kit-mark):not(.state--needs-you, .kit-tone-needs)');
   });

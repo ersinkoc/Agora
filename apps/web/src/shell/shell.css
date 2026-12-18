@@ -215,7 +215,10 @@
 .shell-dot--needs { box-shadow: inset 0 0 0 2px var(--state-needs-you); }
 .shell-dot--working { background: var(--state-working); box-shadow: none; }
 
-.shell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface-1); --color-card: var(--cards-surface, var(--surface-0)); }
+/* The main area's cards and tiles sit back in surface-0 (the framed look; ADR-0024 Amendment B) unless a theme gives cards their own
+   colour: --card-base feeds the one card token (app.css), and --color-card is declared again here, in the same words, so the rules that
+   read it by name (Usage, Changes, Machines) resolve it in the main area too (cardTone.test.ts holds the two equal). */
+.shell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface-1); --card-base: var(--surface-0); --color-card: var(--cards-surface, var(--card-base, var(--surface-1))); }
 .shell-main--wide { grid-column: side / main; }
 /* The right sidebar (t-3974 part 1, docs/ux/shell-chrome.md): open, the old rail's subjects are a row of tabs under its title; closed, a
    44 px rail of them. It takes its own column, so it never covers the main area; from 1024 px the open panel has the width the person
@@ -255,8 +258,7 @@
   display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(0, 2fr); gap: var(--space-4); padding: var(--space-4);
   border: 1px solid var(--color-card-line); border-radius: var(--radius-m); background: var(--color-card); color: var(--color-card-ink);
 }
-/* ADR-0024 Amendment B, S5: a machine is one of the window's cards (Home's tiles' surface, line and ink), not an outline on the main
-   area's own tone. */
+/* ADR-0024 Amendment B, S5: a machine is one of the main area's cards, in the one card tone (surface-0 unless a theme colours cards). */
 .shell-machine[data-current] { border-color: var(--accent); }
 @container (max-width: 56rem) { .shell-machine { grid-template-columns: minmax(0, 1fr); } }
 .shell-main { container-type: inline-size; }
@@ -429,14 +431,15 @@
 .needs-page__ask { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); min-width: 0; }
 .needs-page__title { min-width: 0; overflow-wrap: anywhere; }
 .needs-page__facts { margin: 0; font-size: var(--text-13); color: var(--text-muted); }
-/* ADR-0024 Amendment B, S5: the request is one of the window's cards (Home's tiles' surface, line and ink, a theme's card colours
-   included), not a frame on the main area's own tone; the change inside it is the card's body with a hairline, on the card's tone. */
-.needs-page__card { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--color-card-line); border-radius: var(--radius-m); background: var(--color-card); color: var(--color-card-ink); }
+/* ADR-0024 Amendment B, S5: the request is a card in the main area's card tone (surface-0); it holds Deny and Allow, so it is drawn in
+   the base tokens whatever a theme's card colours say (ADR-0113's floor). The change inside it is the card's body with a hairline, not
+   a second box of its own tone. */
+.needs-page__card { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-0); color: var(--text); }
 /* t-4478: the change is the card's body, not a card inside it: the file and its counts head the card, the lines are one framed box. */
 .needs-page__card .approval-diff { display: grid; gap: var(--space-2); border: 0; border-radius: 0; background: none; overflow: visible; }
 .needs-page__card .approval-diff__head { padding: 0; border-bottom: 0; }
 .needs-page__card .approval-diff__note { padding: 0; border-bottom: 0; }
-.needs-page__card .approval-diff__part { overflow: hidden; border: 1px solid var(--color-card-line); border-radius: var(--radius-s); background: none; }
+.needs-page__card .approval-diff__part { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-s); background: none; }
 .needs-page__foot { min-width: 0; }
 .needs-page__answers { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-1); }
 .needs-page__note { justify-self: end; text-align: end; }

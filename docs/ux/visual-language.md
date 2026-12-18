@@ -161,7 +161,8 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   1 px inner top highlight, part of the surface and not a second elevation. **The framed look** (Amendment B, the makeover mockup): the
   window's frame (top bar, icon bar, status bar) is `surface-0` with no lines of its own; the panes it holds (the second area, the main
   area, the right sidebar) are `surface-1`, and the main area's cards and tiles sit back in `surface-0` unless a theme gives cards their
-  own colour. The frame's lines come back with more contrast asked for, and forced colours draw them.
+  own colour: one token (`--color-card`, fed by `--card-base` on the main area) for every kind of card, Needs you's request card in the
+  same tone on the base tokens (ADR-0113's floor); `design/cardTone.test.ts` holds it. The frame's lines come back with more contrast asked for, and forced colours draw them.
 - **Where main is today:** the widget kit follows the no-stripe, one-meaning, one-elevation and sentence-case rules above. The screens
   reach them as they adopt the kit (the redesign plan's PRs 2–13). Home has (PR 2): its tiles are flat cards with an avatar and a status
   pill, its counts are stat tiles and what needs you is request cards, with no stripe, glow or moving foot line. Settings has (PR 8), and
