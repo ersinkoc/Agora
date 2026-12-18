@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Linux x86_64 release exceeds the binary size budget** (t-10509, 2026-12-18).
+  The [published 0.3.86 executable](../design/performance.md#binary-size-with-web-assets) is 41,113,976 bytes,
+  113,976 above the ADR-0022 Amendment B limit. Start with the largest code increases in `agora_node`
+  and `core`, including the stable sort in `LocalBoards::handover_rows`. Preserve the order of tied rows.
+  Verify the download with its embedded web app fits 41,000,000 bytes and recheck terminal rendering performance.
+
 - **Linux root updater: a stopped run's claimed submission waits for an administrator** (t-8317 review, ADR-0151 Amendment B,
   2026-12-18). A run that systemd stops after renaming `ready` to `processing` leaves the claim, and every later `agora update` is
   refused as busy until an administrator starts `agora-root-step.service` or the machine restarts (doctor says so). Letting the

@@ -746,6 +746,58 @@ The published file lengths leave the following room under Amendment B.
 | `x86_64-unknown-linux-gnu` | 40,719,608 | 280,392 |
 | `aarch64-unknown-linux-gnu` | 34,756,080 | 6,243,920 |
 
+[Release 0.3.86](https://github.com/ersinkoc/Agora/releases/tag/v0.3.86) (`dfd9abc1a`, t-10509) exceeded
+the Linux budget on x86_64. Both downloaded executables matched their SHA-256 files and passed signature
+verification with the repository's release key. The x86_64 executable passed all 17 [smoke checks](../fordevs/rc-smoke.md)
+with the runner from `6cdf75314` and the fake agent built from the tag. ARM64 was measured without running it.
+
+| Linux target | Published bytes | Relative to 41,000,000 bytes |
+| --- | ---: | ---: |
+| `x86_64-unknown-linux-gnu` | 41,113,976 | 113,976 over |
+| `aarch64-unknown-linux-gnu` | 35,149,296 | 5,850,704 below |
+
+The signed x86_64 downloads grew from 40,746,360 bytes in 0.3.85 to 41,113,976 in 0.3.86 (+367,616).
+Five file-backed ELF sections account for most of the growth (`readelf -SW`, excluding `NOBITS`).
+
+| Section | 0.3.85 bytes | 0.3.86 bytes | Increase |
+| --- | ---: | ---: | ---: |
+| `.text` | 31,399,728 | 31,702,000 | 302,272 |
+| `.rodata` | 4,661,952 | 4,694,720 | 32,768 |
+| `.eh_frame` | 2,396,504 | 2,417,552 | 21,048 |
+| `.gcc_except_table` | 1,163,468 | 1,172,856 | 9,388 |
+| `.rela.dyn` | 475,272 | 477,408 | 2,136 |
+
+Two more sections grew (`.eh_frame_hdr` by 1,928 and `.data.rel.ro` by 1,504).
+Bytes outside the sections, including alignment gaps, fell by 3,428.
+
+The downloads lack symbol names. To estimate crate contributions, both tags were built locally
+with the same 0.3.86 web assets, Rust 1.99.1 and the release target. The two overrides keep symbols
+in the executable, including those from the entry crate.
+
+```sh
+cargo build --locked --profile release-lto -p agora --target x86_64-unknown-linux-gnu \
+  --config 'profile.release-lto.strip="none"' --config 'profile.release-lto.package.agora.strip="none"'
+nm -S --defined-only --demangle=rust target/x86_64-unknown-linux-gnu/release-lto/agora
+```
+
+Local `.text` grew by 302,208 bytes, 64 fewer than the published increase. The table sums `t` and `T`
+symbol sizes once per address, grouping by the leading crate path after any opening `<` characters.
+These are the five largest increases. Generic code counts under its symbol's crate, even when a
+different crate uses it. Inlining and alignment also limit attribution.
+
+| Crate | 0.3.85 bytes | 0.3.86 bytes | Increase |
+| --- | ---: | ---: | ---: |
+| `agora_node` | 5,423,420 | 5,503,712 | 80,292 |
+| `core` | 4,329,596 | 4,381,881 | 52,285 |
+| `agora` | 1,788,814 | 1,826,194 | 37,380 |
+| `agora_hub` | 3,725,197 | 3,755,992 | 30,795 |
+| `prost` | 2,470,379 | 2,500,997 | 30,618 |
+
+The next two workspace increases were `agora_protocol` (+18,464) and `agora_adapters` (+18,342).
+Within `core`, slice sort symbols naming `local_board::Row` grew from 20,397 to 51,262 bytes.
+One stable sort specialization used by `LocalBoards::handover_rows` accounts for 22,898 bytes
+in 0.3.86. These bytes are already included in the table.
+
 Release profile comparison (t-6240) used v0.3.68 (`75307e476`), Rust 1.99.1, and the same embedded web build within each pair.
 Sizes are raw binary bytes before any release signing or packaging.
 
