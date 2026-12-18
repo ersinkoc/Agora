@@ -3707,7 +3707,13 @@ command = [{:?}, "--adapter", "--relay-session"]
             .flatten()
             .any(|f| f.path().extension().is_some_and(|ext| ext == "handoff"))
     });
-    let inbox = call(&mut to, "inbox", json!({}));
+    // t-10672: the record is written and synced with no lock held and listed only after, so the file can exist a moment before the
+    // inbox shows it: wait for the listing too.
+    let mut inbox = serde_json::Value::Null;
+    wait("the receiver's inbox lists the handoff", || {
+        inbox = call(&mut to, "inbox", json!({}));
+        inbox.as_array().is_some_and(|e| !e.is_empty())
+    });
     let entries = inbox.as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["kind"], "handoff");
