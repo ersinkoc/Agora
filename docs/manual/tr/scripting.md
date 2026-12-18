@@ -1,0 +1,128 @@
+# Ajanları kabuk betikleriyle yönetme
+
+Agora her makinede bir **yerel hizmet** çalıştırır. Bu hizmet klasörlerde **ajanları** (kodlama araçlarını) başlatır ve çalışır durumda tutar.
+Buradaki komutlar makinenizdeki yerel hizmete Agora klasöründeki (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `node.sock` denetim soketinden ulaşır.
+Bu seçeneği destekleyen komutlarda `--socket PATH` kullanabilirsiniz. Örneğin `agora agent list --socket PATH` komutunu çalıştırabilirsiniz.
+`agora status` makinede yapılandırılmış hizmetleri denetler.
+
+Denetim soketini yalnızca kendi kullanıcı hesabınızla kendi kabuğunuzdan kullanabilirsiniz. Sınırlı ajanlar bu soketi açamaz.
+Agora içindeki bir ajan diğer ajanlarla Mesh araçları üzerinden konuşur. Ayrıntılar için `agora manual mesh` komutunu çalıştırın.
+
+## Mevcut hizmetler ve ajanlar
+
+```sh
+agora status
+agora agent kinds
+agora agent list
+```
+
+- `agora status` bu makinede Agora’nın ve yerel hizmetin çalışıp çalışmadığını gösterir.
+- `agora agent kinds` yerel hizmetin başlatabildiği her tür için `KIND<TAB>NAME<TAB>FOUND` biçiminde bir satır yazdırır. FOUND, `installed` veya `missing` olur.
+- `agora agent list` her ajan için `AGENT_ID<TAB>KIND<TAB>STATE<TAB>RUN` biçiminde bir satır yazdırır. RUN, `running` veya `stopped` olur.
+  Yerel hizmet yeniden başladığında kesintiye uğradığını saptadığı ajanların dördüncü sütununda `interrupted`, beşincisinde `still-running`, `resume` veya `start-again` görünür.
+- Durum değerleri `working`, `blocked` (sizi bekliyor), `idle`, `done` ve `unknown` olabilir.
+
+## Başlatma, talimat gönderme, bekleme ve durdurma
+
+```sh
+agora agent start codex --cwd /home/me/src/app
+agora agent start claude-code --cwd /home/me/src/app --worktree --setting effort=high
+agora agent start codex --cwd /home/me/src/app --option skip-permissions --prompt "fix the failing test"
+agora agent prompt agent-1 "fix the failing test" --wait --timeout 600
+agora agent wait agent-1 --until blocked,idle --timeout 60
+agora agent stop agent-1
+agora agent resume agent-1
+agora agent resume agent-1 --again
+```
+
+- `agora agent start KIND` ajanı `--cwd` ile belirttiğiniz klasörde başlatır. Varsayılan konum geçerli klasördür.
+  `--worktree` bu klasör için yeni bir Git çalışma ağacı açar. `--setting ID=VALUE` ile ajan türünün tanımladığı bir başlangıç ayarını (örneğin `model` veya `effort`) belirleyin.
+  Yerel hizmet tanımsız ayarları reddeder. `--option ID` ile türün tanımladığı bir başlangıç seçeneğini kullanabilirsiniz.
+  Örneğin `skip-permissions` ajanı size sormadan işlem yapacak şekilde başlatır. Komut satırında bunu belirtmeniz onay sayılır.
+  Makinenin `skip_permissions` ilkesi yine geçerlidir. `forbid` seçeneği reddeder, `confined_only` yalnızca sınırlı ajanlara izin verir.
+  `--prompt TEXT` ajan hazır olduğunda ilk talimatı gönderir. En fazla 2 dakika bekler ve beklerken stderr üzerinden bilgi verir.
+  Komut yeni ajanın kimliğini bir cümle içinde gösterir. Kimliği veri olarak almak için `agora agent list` kullanın.
+  Ajan başlar ama ilk talimat gönderilemezse komut yine 0 ile çıkar, stderr üzerinden nedeni ve ajanı bildirir.
+  Ajan çalıştığından tekrar başlatmayın. Talimatı `agora agent prompt` ile gönderin.
+- `agora agent prompt AGENT_ID TEXT` metni ajana bir sonraki talimat olarak gönderir. `--wait` ile ajan `working` durumundan çıkana kadar bekler.
+  Ajan `blocked` durumundaysa talimat gönderilmez ve komut 6 ile çıkar. Örneğin terminal ajanının sorusuna yanıt yazmak için `--force` ile yine de gönderebilirsiniz.
+- `agora agent wait AGENT_ID` ajan `--until` ile belirttiğiniz durumlardan birine (`working`, `blocked`, `idle`, `done`) ulaşır ulaşmaz döner.
+  `exited` yalnızca sürecin bitmesini bekler. `--until` belirtmezseniz `idle,done,blocked` kullanılır.
+- Her iki komut da stdout üzerine `AGENT_ID<TAB>STATE` yazar. Süreç bittiğinde durum `exited` olur. Olağan dışı bir bitişin nedeni stderr üzerine yazılır.
+- `agora agent resume AGENT_ID` ajanın son konuşmasını aynı klasörde sürdürür. `--again` ile orada yeni bir konuşma başlatabilirsiniz.
+
+`prompt --wait` ve `wait` komutlarının çıkış kodları aşağıdadır.
+
+| Kod | Anlamı |
+| --- | --- |
+| 0 | Durum idle veya done oldu ya da istenen `--until` durumuna ulaşıldı (`working` dahil) |
+| 1 | Yerel hizmet yok, ajan bilinmiyor veya yerel hizmet isteği reddetti |
+| 2 | Komut hatalı kullanıldı |
+| 3 | blocked, ajan sizi bekliyor |
+| 4 | exited, ajan durdu, çöktü, yeniden başladı, kesintiye uğradı veya listeden çıktı |
+| 5 | `--timeout` süresi doldu |
+| 6 | Ajan sizi beklediğinden talimat gönderilmedi |
+
+## Çalışan bir terminale bağlanma
+
+Ajanın bulunduğu makinede `agora agent list` komutunu çalıştırın. Etkileşimli bir terminalde çalışan terminal ajanının kimliğiyle
+`agora terminal attach AGENT_ID` komutunu çalıştırın. Ajanın terminali sizinkiyle aynı boyuta gelir. Bastığınız tuşlar ajana gider.
+Ajanı çalışır durumda bırakarak ayrılmak için Ctrl+] tuşlarına basın.
+Pencerede önceki çıktılarda arama yapmak için docs/guides/add-an-agent.md içindeki “Read a running terminal agent's conversation” bölümüne bakın.
+
+## Kayıtlı sohbet geçmişini silme
+
+**Bu işlem seçtiğiniz veri klasöründe bu makinedeki tüm ajanların kayıtlı sohbetlerini siler.**
+`agora history purge` komutunu yalnızca hepsini silmek istiyorsanız kullanın. Varsayılan konum `agora manual files` ile açıklanan klasörün altındaki `data/transcripts` klasörüdür.
+Yerel hizmeti `agora node run --data DIR` ile başlattıysanız `agora history purge --data DIR` komutunda aynı klasörü kullanın.
+Çalışan yerel hizmet sonraki mesajları yeniden kaydedebilir.
+
+## Tüm değişiklikleri izleme
+
+```sh
+agora events --json --agent agent-1
+agora events --json
+```
+
+`agora events` açılışta her ajan için bir satır (`present`), ardından her değişiklik için bir satır yazdırır.
+Değişiklikler `added`, `state`, `exited`, `running`, `restarted`, `interrupted` veya `removed` olabilir.
+`--json` ile her satır `event`, `agent_id`, `kind`, `state`, `running`, `restarts`, `time_ms` ve `state` olayında ayrıca `previous` alanını içeren bir nesnedir.
+Komut durdurana kadar çalışır. Yerel hizmet kapanırsa 1, çıktıyı okuyan süreç kapanırsa (`| head -1`) 0 ile çıkar.
+
+## Bilmeniz gerekenler
+
+- Bu komutlar 200 ms aralıklarla yerel hizmetten ajan listesini alır. Daha kısa süren durumlar gözden kaçabilir. `events` satırlarında sıra numarası yoktur.
+- Talimattan sonra önceki durumunu göstermeye devam eden ajan 5 saniye sonra işini bitirmiş sayılır.
+  Durumu belirlenemeyen (`unknown`) ajan için durum anlaşılana kadar beklenir. Bu durumda `--timeout` ile süre sınırı koyun.
+- Kimlikler, durumlar ve yukarıdaki sütunlar sabittir. Cümlelerin dili sırasıyla `AGORA_LANG`, `LC_ALL`, `LC_MESSAGES` ve `LANG` ile belirlenir.
+  İngilizce için `AGORA_LANG=en` kullanın.
+- Ajan isteklerini komutla yanıtlayamazsınız. Güvendiğiniz bir cihazda **İzin ver** veya **Reddet** seçeneğini kullanın.
+
+## Diğer komutlar
+
+```sh
+agora doctor
+agora agent explain claude-code --file screen.txt --size 120x40
+agora manual files
+```
+
+- `agora doctor` makinenizdeki terminalleri, Git’i, veri klasörünü, yerel hizmeti, ajan türlerini, ilke dosyasını ve sertifikaları denetler.
+- `agora agent explain KIND --file SCREEN` kaydedilen terminal ekranını yeniden işler. Türün bildirim dosyasındaki hangi kuralın durumu belirlediğini
+  ve diğer kuralların neden eşleşmediğini gösterir. Yerel hizmet gerektirmez.
+- Komut listesi için `agora --help` çalıştırın. Bir komutun kullanımını görmek için adının sonuna `--help` ekleyin (örneğin `agora join --help`).
+  Yanlış yazılan komut da kullanımını gösterir ve 2 ile çıkar. Tek istisna `agora agent prompt` komutudur.
+  Son sözcükleri ajana gönderilen metin olduğundan kullanımını `agora --help` çıktısından okuyun.
+
+## Örnek
+
+Bir ajana görev vermek ve sonucuna göre işlem yapmak için bu örneği kullanabilirsiniz.
+
+```sh
+agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
+case $? in
+  0) echo "done" ;;
+  3) echo "it needs you" ;;
+  5) echo "still working after 30 minutes" ;;
+  *) echo "see the message above" ;;
+esac
+```
