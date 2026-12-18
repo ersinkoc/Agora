@@ -196,9 +196,15 @@ const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1;
 const SCOPE_SIGNAL: u64 = 2;
 /// The first Landlock version that has scopes.
 const ABI_SCOPES: libc::c_long = 6;
+/// `LANDLOCK_ACCESS_NET_BIND_TCP` and `LANDLOCK_ACCESS_NET_CONNECT_TCP` (ABI 4): listening on and connecting to a TCP port. Handled with
+/// no port rule, every port is refused, this machine's (localhost) too: the kernel's rules name ports, never addresses (t-10728).
+const NET_BIND_TCP: u64 = 1;
+const NET_CONNECT_TCP: u64 = 1 << 1;
+/// The first Landlock version that has network rights.
+const ABI_NET: libc::c_long = 4;
 
-/// The kernel's attribute: file rights, network rights (ABI 4, never handled here) and scopes (ABI 6). The kernel takes a shorter
-/// struct from an older program, so on a kernel below ABI 6 only the first field's size is passed.
+/// The kernel's attribute: file rights, network rights (ABI 4, handled for `worktree-offline`) and scopes (ABI 6). The kernel takes a
+/// shorter struct from an older program, so only the fields this start sets are passed: up to the network rights on ABI 4 and 5.
 #[repr(C)]
 struct RulesetAttr {
     handled_access_fs: u64,
@@ -236,6 +242,12 @@ pub(crate) fn scopes_abstract_sockets() -> bool {
     abi_version() >= ABI_SCOPES
 }
 
+/// t-10728: true when the kernel can refuse a confined process every TCP connection and listening port (Landlock ABI 4, Linux 6.7),
+/// which `worktree-offline` asks for. UDP and other protocols have no Landlock right, so they stay open.
+pub(crate) fn refuses_tcp() -> bool {
+    abi_version() >= ABI_NET
+}
+
 /// A ruleset made before the fork, so the child only has to apply it (two async-signal-safe calls).
 pub(crate) struct Ruleset {
     fd: std::os::fd::OwnedFd,
@@ -269,15 +281,28 @@ pub(crate) fn ruleset(
     if abi >= 3 {
         all |= TRUNCATE_FS;
     }
+    // t-10728 (ADR-0047 `worktree-offline`): no TCP at all, never a start that only seems offline on a kernel without the rights.
+    if sb.offline && abi < ABI_NET {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this kernel cannot refuse network connections (Landlock ABI 4)",
+        ));
+    }
     let scope = sb.confine_sockets && abi >= ABI_SCOPES;
     let attr = RulesetAttr {
         handled_access_fs: all,
-        handled_access_net: 0,
+        handled_access_net: if sb.offline {
+            NET_BIND_TCP | NET_CONNECT_TCP
+        } else {
+            0
+        },
         scoped: if scope { SCOPE_ABSTRACT_UNIX_SOCKET } else { 0 }
             | if abi >= ABI_SCOPES { SCOPE_SIGNAL } else { 0 },
     };
     let attr_size = if abi >= ABI_SCOPES {
         std::mem::size_of::<RulesetAttr>()
+    } else if sb.offline {
+        2 * std::mem::size_of::<u64>()
     } else {
         std::mem::size_of::<u64>()
     };
@@ -8561,4 +8586,86 @@ pub(crate) fn confined_as_planned(pid: u32, holder: u32, namespaces: bool) -> bo
         }
     }
     start_time(pid) == Some(start)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod offline_tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    /// The system's folders, so a confined shell and Python can run; nothing is writable.
+    fn sandbox(offline: bool) -> crate::Sandbox {
+        crate::Sandbox {
+            read: ["/usr", "/bin", "/lib", "/lib64", "/etc"]
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+            offline,
+            ..Default::default()
+        }
+    }
+
+    /// Whether `argv` run under `sb` exits 0.
+    fn runs(sb: &crate::Sandbox, argv: &[&str]) -> bool {
+        let mut cmd = Command::new(argv[0]);
+        cmd.args(&argv[1..]);
+        crate::confine_command(&mut cmd, sb).unwrap();
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// t-10728 (ADR-0047 `worktree-offline`): on Landlock ABI 4 or newer a confined process connects to no TCP port, this machine's
+    /// included (the kernel's rules name ports, not addresses), and listens on none; without `offline` the same process connects.
+    /// UDP has no Landlock right and stays open, as the doctor and the docs say. Skipped below ABI 4, where the level is refused.
+    #[test]
+    fn an_offline_process_connects_to_and_listens_on_no_tcp_port_and_keeps_udp() {
+        if !super::refuses_tcp() {
+            eprintln!("skipped: this kernel has no Landlock network rights (ABI 4)");
+            assert!(super::ruleset(&sandbox(true), None, None).is_err());
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{port}");
+        let connect = ["/bin/bash", "-c", connect.as_str()];
+        assert!(
+            runs(&sandbox(false), &connect),
+            "a confined process without offline connects (the control)"
+        );
+        assert!(
+            !runs(&sandbox(true), &connect),
+            "an offline process connected to localhost"
+        );
+        // Listening and UDP need a program that makes sockets itself; Python where there is one.
+        let python = ["/usr/bin/python3", "/bin/python3"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).exists());
+        let Some(python) = python else {
+            eprintln!("partly skipped: no python3 to try listening and UDP");
+            return;
+        };
+        let listen = [
+            python,
+            "-c",
+            "import socket; socket.socket().bind(('127.0.0.1', 0))",
+        ];
+        assert!(runs(&sandbox(false), &listen));
+        assert!(
+            !runs(&sandbox(true), &listen),
+            "an offline process listened on a port"
+        );
+        let udp = [
+            python,
+            "-c",
+            "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))",
+        ];
+        assert!(
+            runs(&sandbox(true), &udp),
+            "UDP is not refused (no Landlock right): the docs and the doctor say so"
+        );
+    }
 }

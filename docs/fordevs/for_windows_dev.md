@@ -79,8 +79,8 @@ Turkish locale, right-to-left layout. Report problems with a screenshot.
 fingerprint screen and a connection to the hub. Installers and signing are not done; do not attempt signing.
 
 ## Known Windows gaps
-Adapter (L2/L3) agents are not confined on Windows (the confinement covers ConPTY terminals); `worktree-offline` is refused on every
-OS; a volume without ACLs (FAT32, some network drives) cannot be confined. See `docs/backlog/phase-7.md`.
+Adapter (L2/L3) agents are not confined on Windows (the confinement covers ConPTY terminals); `worktree-offline` is refused on
+Windows; a volume without ACLs (FAT32, some network drives) cannot be confined. See `docs/backlog/phase-7.md`.
 
 Windows Firewall keeps one pair of rules per program path, created when a person answers its prompt. Every test or debug build that
 listens beyond loopback (`target\debug\agora.exe`, each `target\debug\deps\*-HASH.exe`) is a new path, so each one prompts once and

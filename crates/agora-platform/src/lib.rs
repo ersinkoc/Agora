@@ -3318,7 +3318,8 @@ pub fn env_removed(name: &std::ffi::OsStr, patterns: &[String]) -> bool {
 pub struct Sandbox {
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
-    /// No network but the loopback interface and the unix sockets below `sockets` and `write` (ADR-0047 `worktree-offline`).
+    /// No network but the loopback interface and the unix sockets below `sockets` and `write` (ADR-0047 `worktree-offline`), as
+    /// [`offline_confinement`] says for this machine (Linux: no TCP at all, loopback included, and UDP left open).
     /// Refused where [`offline_supported`] is false.
     pub offline: bool,
     /// The agent's own unix sockets (its mesh socket; offline, also its private temp folder): reachable even below `deny`, and the
@@ -3725,18 +3726,42 @@ pub fn sandbox_supported() -> bool {
     }
 }
 
-/// True when this machine can also keep a confined process off the network ([`Sandbox::offline`]): macOS (Seatbelt, loopback and
-/// the listed unix sockets stay reachable). Linux (Landlock network rules) and Windows do not yet, so `worktree-offline` is refused
-/// there.
-pub fn offline_supported() -> bool {
+/// What [`Sandbox::offline`] (ADR-0047 `worktree-offline`) keeps a confined process from on this machine. `agora doctor` says it;
+/// the caller may not claim more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfflineConfinement {
+    /// Every network connection but to this machine (loopback) and to the unix sockets the process was given (macOS, Seatbelt).
+    Full,
+    /// t-10728: every TCP connection and listening port, this machine's (localhost) too, since the kernel's rules name ports and
+    /// not addresses; UDP (DNS, QUIC) is not refused, and nor are unix sockets beyond what [`socket_confinement`] says (Linux,
+    /// Landlock ABI 4 or newer).
+    TcpOnly,
+    /// Nothing: `worktree-offline` is refused here (Windows, a Linux kernel below Landlock ABI 4, other systems).
+    None,
+}
+
+/// What [`Sandbox::offline`] can do here ([`OfflineConfinement`]).
+pub fn offline_confinement() -> OfflineConfinement {
     #[cfg(target_os = "macos")]
     {
-        macos::sandbox_supported()
+        if macos::sandbox_supported() {
+            return OfflineConfinement::Full;
+        }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        false
+        if linux::refuses_tcp() {
+            return OfflineConfinement::TcpOnly;
+        }
     }
+    OfflineConfinement::None
+}
+
+/// True when this machine can also keep a confined process off the network ([`Sandbox::offline`], as [`offline_confinement`] says):
+/// macOS (Seatbelt, loopback and the listed unix sockets stay reachable) and Linux with Landlock ABI 4 or newer (TCP only). Windows
+/// does not, so `worktree-offline` is refused there.
+pub fn offline_supported() -> bool {
+    offline_confinement() != OfflineConfinement::None
 }
 
 /// What [`Sandbox::confine_sockets`] does on this machine (ADR-0083).

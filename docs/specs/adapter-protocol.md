@@ -29,8 +29,9 @@ agent. A crash restart keeps the endpoint; a stop, a start that fails and an age
 mesh, its socket is removed); a resume after a stop joins again with a fresh one. The field is left out when the node has no mesh
 endpoint for the agent (an agent never fails to start because of the mesh). An adapter hands the server to its agent in whatever
 form the agent takes MCP servers; the mesh server runs below the adapter, inside its confinement: on a node that confines agents
-offline (ADR-0047 `worktree-offline`), the adapter and what it starts may reach only that one mesh socket (and the sockets in its
-private temp folder), never another agent's. On Windows a confined adapter cannot be started yet, so an adapter agent's endpoint
+offline (ADR-0047 `worktree-offline`) on macOS, the adapter and what it starts may reach only that one mesh socket (and the sockets in
+its private temp folder), never another agent's; on Linux the level refuses TCP and leaves pathname unix sockets as under `worktree`
+(t-10728). On Windows a confined adapter cannot be started yet, so an adapter agent's endpoint
 carries no confined identity.
 
 ## Capabilities an adapter may declare

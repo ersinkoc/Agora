@@ -273,6 +273,15 @@ node whose `--data` or `--manifests` lies under one of them starts no confined a
 `agora doctor` names the folder. A `sandbox.read` or `sandbox.write` entry *inside* the node's data folder is not refused on Linux and opens
 what it names: do not add one.
 
+### Linux: `worktree-offline`
+
+On a kernel with Landlock ABI 4 or newer (Linux 6.7), `sandbox = worktree-offline` takes the same lines as `worktree` and also refuses every
+TCP connection and every listening TCP port (t-10728). Landlock's network rules name ports, not addresses, so this machine is refused too:
+unlike macOS, a local model on `localhost` over TCP is out of reach, and an agent must reach one through a unix socket. UDP is not refused
+(Landlock has no right for it): DNS lookups and QUIC still leave the machine. Pathname unix sockets are as reachable as under `worktree`,
+so a docker socket or an SSH agent the agent finds can reopen the network. Package managers and remote model APIs fail over TCP, as on
+macOS. A kernel below ABI 4 refuses the level (`agent.sandbox_unavailable`); `agora doctor` says which case this machine is.
+
 ## Windows (restricted token, ADR-0050)
 
 Confinement is **switched off** (`ENABLED = false`) until the maintainer turns it on. The design is ADR-0050 with Amendment B: a restricted token at

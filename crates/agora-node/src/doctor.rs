@@ -344,6 +344,16 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         },
         level.name(),
     ));
+    // t-10728: what `worktree-offline` keeps an agent from here (Linux: TCP only, localhost too; refused below Landlock ABI 4).
+    // Detail: the system, where it cannot.
+    if level == crate::sandbox::Level::WorktreeOffline && agora_platform::sandbox_supported() {
+        use agora_platform::OfflineConfinement as O;
+        out.push(match agora_platform::offline_confinement() {
+            O::Full => check("offline-full", Status::Ok, ""),
+            O::TcpOnly => check("offline-tcp", Status::Warn, ""),
+            O::None => check("offline-unsupported", Status::Warn, std::env::consts::OS),
+        });
+    }
     // ADR-0047 decision 1 (maintainer, 2026-11-30): a policy file the node cannot read refuses every start, since any line in it may
     // have confined the agent. Detail: the file.
     if policy.sandbox.is_unreadable() {
@@ -2208,6 +2218,52 @@ mod tests {
         });
         assert_eq!(find(&checks, "policy-restart").len(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-10728: at `worktree-offline` the doctor says what that level keeps an agent from on this machine (Linux: TCP only, localhost
+    /// included); at any other level it says nothing of it.
+    #[test]
+    fn doctor_says_what_the_offline_level_keeps_an_agent_from_here() {
+        let dir = tmp("offline");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let inputs = Inputs {
+            data_dir: data.clone(),
+            socket: dir.join("none.sock"),
+            manifests_dir: dir.join("manifests"),
+            agora_home: none_home(),
+        };
+        let offline = |checks: &[Check]| -> Vec<(&'static str, Status)> {
+            checks
+                .iter()
+                .filter(|c| c.id.starts_with("offline-"))
+                .map(|c| (c.id, c.status))
+                .collect()
+        };
+        std::fs::write(
+            data.join(crate::daemon::POLICY_FILE),
+            "sandbox = worktree\n",
+        )
+        .unwrap();
+        assert!(offline(&run(&inputs)).is_empty());
+        std::fs::write(
+            data.join(crate::daemon::POLICY_FILE),
+            "sandbox = worktree-offline\n",
+        )
+        .unwrap();
+        let got = offline(&run(&inputs));
+        use agora_platform::OfflineConfinement as O;
+        let want = match (
+            agora_platform::sandbox_supported(),
+            agora_platform::offline_confinement(),
+        ) {
+            (false, _) => vec![],
+            (true, O::Full) => vec![("offline-full", Status::Ok)],
+            (true, O::TcpOnly) => vec![("offline-tcp", Status::Warn)],
+            (true, O::None) => vec![("offline-unsupported", Status::Warn)],
+        };
+        assert_eq!(got, want);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

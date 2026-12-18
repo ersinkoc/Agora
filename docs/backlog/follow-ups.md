@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Linux `worktree-offline` refuses TCP only** (t-10728, 2026-12-18). Landlock has no right for UDP, raw sockets or pathname unix
+  sockets, so DNS, QUIC and any UDP still leave a confined agent, and a docker socket or SSH agent it finds reopens the network;
+  localhost TCP is refused with the rest (rules name ports, not addresses), unlike macOS. A full block would be an empty network
+  namespace in namespace mode (ADR-0151), with a unix socket kept for a local model. Not built: no decision yet. The window's label
+  "Confined to its folder, no network" (`agent-confined-offline`) claims more than Linux does (agent-249's review S1): the machine's
+  offline mode (`OfflineConfinement`) is not in its snapshot, so the label cannot say which machine it is; carrying it needs a schema
+  field (asked of the leader with t-10724's NodeSnapshot fields).
 - **Linux x86_64 release exceeds the binary size budget** (t-10509, 2026-12-18).
   The [published 0.3.86 executable](../design/performance.md#binary-size-with-web-assets) is 41,113,976 bytes,
   113,976 above the ADR-0022 Amendment B limit. Start with the largest code increases in `agora_node`

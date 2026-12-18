@@ -382,7 +382,7 @@ checkpoint and retention decision.
     PowerShell's child). Keep the npm tree walk until a standing program-reader permission is ready before the default changes (t-6744).
     Measure Windows confinement on real agents before changing the default. Measured 2026-12-01: it does not hold (no
     shipped real kind works confined; the Shell kind and git do), so it stays off; what is left is in follow-ups.md
-  - [ ] Linux `worktree-offline` uses Landlock TCP rules (decision t-6791). The named-host plan is dropped and Windows remains unsupported.
+  - [x] Linux `worktree-offline` uses Landlock TCP rules (decision t-6791, built in t-10728). The named-host plan is dropped and Windows remains unsupported.
   - [ ] Linux pathname sockets (ADR-0083): waits on the kernel. Landlock has no right for pathname sockets up to ABI 8 (Linux 7.0, measured
     on blackview 2026-12-02; the abstract-socket and signal scopes are on); `agora doctor` says so (`sockets-abstract`). Built when a kernel offers one.
   - [x] the Windows socket rule (ADR-0083 Amendment A, accepted and built 2026-12-01): the confinement refuses pipes and sockets an agent

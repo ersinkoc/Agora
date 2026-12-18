@@ -229,6 +229,17 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
         eprintln!("skipped: this machine cannot keep an agent off the network");
         return;
     }
+    // Linux runs it since t-10728; a machine without `nc` cannot make the stand-in socket.
+    if Command::new("nc")
+        .arg("-h")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_err()
+    {
+        eprintln!("skipped: no nc here");
+        return;
+    }
     let local = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = local.local_addr().unwrap().port();
     // A unix socket in `/tmp`, where a tmux server or an SSH agent keeps theirs: out of reach.
@@ -256,13 +267,23 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
         level: Level::WorktreeOffline,
         ..Default::default()
     };
-    // `nc` ships with macOS (the only system that enforces this level today). 192.0.2.1 is TEST-NET: refused at once by the
-    // sandbox, a timeout without it, so this holds with no internet too.
+    // 192.0.2.1 is TEST-NET: refused at once by the sandbox, a timeout without it, so this holds with no internet too. macOS
+    // (Seatbelt) tries with its own `nc`; Linux (Landlock TCP rules, t-10728) with bash's /dev/tcp, its `nc` flags differing.
+    let full = agora_platform::offline_confinement() == agora_platform::OfflineConfinement::Full;
+    let tcp = |host: &str, port: u16, wait: u32| {
+        if full {
+            format!("nc -z -G {wait} {host} {port}")
+        } else {
+            format!("timeout {wait} bash -c 'exec 3<>/dev/tcp/{host}/{port}'")
+        }
+    };
     let script = format!(
-        "echo in > inside; {{ s=$(date +%s); nc -z -G 3 192.0.2.1 443; e=$(date +%s); \
+        "echo in > inside; {{ s=$(date +%s); {internet}; e=$(date +%s); \
          [ $((e - s)) -lt 2 ] && echo internet-refused || echo internet-other; \
-         nc -z -G 2 127.0.0.1 {port} && echo local-open || echo local-closed; \
+         {local} && echo local-open || echo local-closed; \
          nc -U -w 1 {tmx} </dev/null && echo tmp-socket-open || echo tmp-socket-closed; }} > net 2>/dev/null; sleep 30",
+        internet = tcp("192.0.2.1", 443, 3),
+        local = tcp("127.0.0.1", port, 2),
         tmx = tmp_socket.display()
     );
     let (mut sup, req, dir) = setup_with("offline-on", &script, policy);
@@ -280,8 +301,16 @@ fn an_offline_agent_works_in_its_worktree_but_reaches_no_other_machine() {
         "the agent could not write in its worktree"
     );
     assert!(text.contains("internet-refused"), "{text}");
-    assert!(text.contains("local-open"), "{text}");
-    assert!(text.contains("tmp-socket-closed"), "{text}");
+    if full {
+        assert!(text.contains("local-open"), "{text}");
+    } else {
+        // t-10728: Landlock's rules name ports, not addresses, so this machine's TCP is refused too (the doctor says so).
+        assert!(text.contains("local-closed"), "{text}");
+    }
+    // A pathname socket is refused only where the machine confines unix sockets fully (macOS); Linux closes abstract ones only.
+    if agora_platform::socket_confinement() == agora_platform::SocketConfinement::Full {
+        assert!(text.contains("tmp-socket-closed"), "{text}");
+    }
     drop((sup, local));
     let _ = tmux.kill();
     let _ = tmux.wait();

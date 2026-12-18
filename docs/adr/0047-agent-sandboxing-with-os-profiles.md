@@ -29,6 +29,11 @@ Agents are data, not code (AGENTS.md), so any confinement must apply to a manife
    *Implementation note (macOS):* Seatbelt names only `localhost` or every host, so on macOS the level allows this machine and the
    node's unix sockets and nothing else; manifest-named hosts are not expressible there. Linux and Windows refuse the level until they
    have network rules.
+   *Implementation note (Linux, t-10728, 2026-12-18; decision t-6791):* on Landlock ABI 4 or newer (Linux 6.7) the level refuses every
+   TCP connection and listening port, this machine's included (Landlock's network rules name ports, not addresses); UDP has no Landlock
+   right and stays open, and pathname unix sockets stay as under `worktree` (ADR-0083). A kernel below ABI 4 still refuses the level.
+   `agora doctor` names which one a machine has. Windows still refuses it. *Maintainer's decision (t-6791):* manifest-named hosts are
+   dropped from the plan: no system here can express them, so decision 4's network part is not built.
 2. **The operating system's own mechanism, no container runtime:** Linux Landlock (kernel 5.13 or newer, applied between fork and
    exec), macOS Seatbelt profiles, Windows a restricted token with the job object that already exists (ADR-0045). The code lives in
    `agora-platform/src/<os>.rs` behind one function (`confine(command, &Policy)`); no `cfg` elsewhere.
