@@ -283,7 +283,14 @@ mod tests {
             TaskCheckpoint::new(&long, &[sha1('a')], "", &[], 7, 0, agent("a")),
             Err(CheckpointError::Summary)
         );
-        for bad in ["abc".to_string(), sha1('A'), sha1('g'), "a".repeat(41)] {
+        for bad in [
+            "abc".to_string(),
+            sha1('A'),
+            sha1('g'),
+            "a".repeat(41),
+            format!("{}G", "a".repeat(39)),
+            format!("g{}", "b".repeat(63)),
+        ] {
             assert_eq!(
                 checkpoint(std::slice::from_ref(&bad), "", &[]),
                 Err(CheckpointError::Commits),

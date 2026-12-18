@@ -278,6 +278,12 @@ mod tests {
     fn lines_round_trip() {
         let msgs = [
             Message::Request {
+                id: json!("007"),
+                method: "session/start".into(),
+                params: json!({}),
+            },
+            app_error(json!("007"), &Error::new(ErrorCode::AgentKindUnknown)),
+            Message::Request {
                 id: json!(7),
                 method: "session/start".into(),
                 params: json!({"a": [1, 2]}),

@@ -993,6 +993,23 @@ next = "take"
     }
 
     #[test]
+    fn a_check_result_cannot_wrap_restored_counters_and_reopen_the_step_budget() {
+        let flow = template();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        // Model out-of-range stored counts while a check is outstanding.
+        run.steps_used = u32::MAX;
+        run.loop_count = u32::MAX;
+        assert!(r.check_result(&mut run, ID, false, None, &mut used));
+        assert_eq!(run.loop_count, u32::MAX);
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW),
+            Action::Paused(Pause::StepsSpent)
+        );
+    }
+
+    #[test]
     fn a_failed_check_sends_the_task_back_with_the_note_and_its_tail() {
         let flow = template();
         let r = runner(&flow);
@@ -1201,6 +1218,30 @@ next = "take"
             Action::Move {
                 column: MoveColumn::Blocked
             }
+        );
+    }
+
+    #[test]
+    fn a_wait_deadline_cannot_wrap_and_trigger_an_early_timeout() {
+        let flow =
+            waiting_flow("for = \"reported\"\nseconds = 60\nnext = \"tell\"\ntimeout = \"stop\"");
+        let r = Runner {
+            expires_at_ms: u64::MAX,
+            ..runner(&flow)
+        };
+        let mut used = FlowUse::default();
+        let mut run = given(&r, &mut used);
+        for now in [u64::MAX - 30_000, u64::MAX - 1] {
+            assert_eq!(
+                r.advance(&mut run, task(TaskFact::Held), &mut used, now),
+                Action::Wait {
+                    until_ms: Some(u64::MAX)
+                }
+            );
+        }
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Held), &mut used, u64::MAX),
+            Action::Paused(Pause::Expired)
         );
     }
 
