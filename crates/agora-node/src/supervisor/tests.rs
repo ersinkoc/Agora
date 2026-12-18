@@ -5059,3 +5059,115 @@ mod host_launch_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod hook_settings_by_handle {
+    use super::*;
+
+    /// t-10581 S3: a confined agent's file name never takes another agent's whose id begins with its own.
+    #[test]
+    fn an_agents_hooks_files_are_its_own_and_never_a_longer_ids() {
+        let dir = std::env::temp_dir().join(format!("agora-hook-leaves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = ["agent-1.json", "agent-1.0123456789abcdef.json"];
+        let others = [
+            "agent-12.json",
+            "agent-12.0123456789abcdef.json",
+            "agent-1.0123456789abcdef.powershell.json",
+            "agent-1.short.json",
+            "agent-1.0123456789abcdeg.json",
+        ];
+        for f in mine.iter().chain(&others) {
+            std::fs::write(dir.join(f), "{}").unwrap();
+        }
+        super::config::remove_hooks_files(&dir, "agent-1");
+        for f in mine {
+            assert!(!dir.join(f).exists(), "{f}");
+        }
+        for f in others {
+            assert!(dir.join(f).exists(), "{f}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-10581 S3 (ADR-0050 Amendment D): on Windows a confined run's hooks file is given by handle ([`HookLaunch::hook_settings`]),
+    /// never through `read`, under a fresh name at each start, the earlier one removed; an unconfined run's is `<agent>.json` in `read`.
+    #[test]
+    fn a_confined_windows_run_gets_its_hooks_file_by_handle_under_a_fresh_name() {
+        let bash = std::path::Path::new(r"C:\Program Files\Git\bin\bash.exe");
+        if !agora_platform::HOOK_SETTINGS_BY_HANDLE || !bash.is_file() {
+            eprintln!("skipped: hooks files are granted by handle only on Windows, with Git Bash");
+            return;
+        }
+        let root =
+            std::env::temp_dir().join(format!("agora-hooks-by-handle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let hooks = root.join("data").join("hooks");
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        let toml = format!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 41\n\
+             [process]\nlaunch = [\"k\"]\n[process.env]\nCLAUDE_CODE_GIT_BASH_PATH = {}\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\nwindows_shell = \"git_bash\"\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n\
+             [status_line]\nwindows_bash_env = \"CLAUDE_CODE_GIT_BASH_PATH\"\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{settings_file}}\"]\n\
+             [[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n",
+            toml_string(&bash.display().to_string())
+        );
+        sup.register(Manifest::parse(&toml).unwrap());
+        sup.set_hooks_root(hooks.clone());
+        let endpoint = agora_adapters::inject::Endpoint {
+            command: root.join("agora.exe"),
+            socket: root.join("mesh.sock"),
+        };
+        let id = AgentId::new("agent-1");
+        let open = sup.hooks_for(&id, "p", "k", Some(&endpoint)).unwrap();
+        assert!(open.hook_settings.is_none());
+        assert!(
+            open.read.contains(&hooks.join("agent-1.json")),
+            "{:?}",
+            open.read
+        );
+
+        sup.set_sandbox(crate::sandbox::SandboxPolicy {
+            level: crate::sandbox::Level::Worktree,
+            ..Default::default()
+        });
+        let other = hooks.join("agent-12.0123456789abcdef.json");
+        std::fs::write(&other, "{}").unwrap();
+        let first = sup.hooks_for(&id, "p", "k", Some(&endpoint)).unwrap();
+        let given = first.hook_settings.clone().unwrap();
+        assert_eq!(given.root, hooks);
+        assert_eq!(given.journal, root.join("data").join("hook-grants"));
+        assert_eq!(given.names.len(), 1);
+        let leaf = hooks.join(&given.names[0]);
+        assert!(given.names[0].starts_with("agent-1.") && leaf.is_file());
+        assert_eq!(first.read, vec![endpoint.command.clone()]);
+        assert!(
+            first.args.iter().any(|a| a == &leaf.display().to_string()),
+            "{:?}",
+            first.args
+        );
+        assert!(
+            !hooks.join("agent-1.json").exists(),
+            "the earlier unconfined file is removed"
+        );
+
+        let second = sup.hooks_for(&id, "p", "k", Some(&endpoint)).unwrap();
+        let again = second.hook_settings.unwrap();
+        assert_ne!(again.names, given.names, "a fresh name at each start");
+        assert!(!leaf.exists() && hooks.join(&again.names[0]).is_file());
+        assert!(other.exists(), "another agent's file stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn toml_string(s: &str) -> String {
+        format!("'{s}'")
+    }
+}

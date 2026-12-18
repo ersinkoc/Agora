@@ -43,6 +43,30 @@ pub(crate) fn board_rows_aside(data_dir: &std::path::Path) -> Option<Check> {
     }
 }
 
+/// ADR-0050 Amendment D (t-10581 S3): `hook-grant-kept` (detail: the agent's SID; `reason`: the platform's stable code; `pid`: the
+/// process holding its job, empty where the record names none) for each hooks file grant the journal keeps (Windows). A grant a running
+/// process holds is a note (the local service's own live runs, or an older one still ending); any other is kept until something changes
+/// and is worth looking at.
+pub(crate) fn hook_grants_kept(data_dir: &std::path::Path) -> Vec<Check> {
+    agora_platform::hook_grants_kept(&data_dir.join("hook-grants"))
+        .into_iter()
+        .map(|k| {
+            let status = if k.reason == "holder-running" {
+                Status::Ok
+            } else {
+                Status::Warn
+            };
+            Check {
+                args: vec![
+                    ("reason", k.reason.to_string()),
+                    ("pid", k.holder.map(|p| p.to_string()).unwrap_or_default()),
+                ],
+                ..check("hook-grant-kept", status, k.sid)
+            }
+        })
+        .collect()
+}
+
 /// ADR-0189: `board-project-former-id` (detail: the id the board's store keeps a project under; `now`: the id this machine gives it now)
 /// for each project the board left under a former id because the board already holds the project under its id now: never folded
 /// silently, never merged.
@@ -454,6 +478,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         );
     }
     out.extend(board_rows_aside(&inputs.data_dir));
+    out.extend(hook_grants_kept(&inputs.data_dir));
     out.extend(board_rows_aside_near_full(&inputs.data_dir));
     out.extend(board_project_former_id(&inputs.data_dir));
 

@@ -374,6 +374,17 @@ The maintainer resolved these questions on 2026-11-27.
    when the node answers with the run's mail it prints the tool's hook output: the node's fixed line and a count, nothing else (a line
    added to the model's context, or a blocked stop). The command line is unchanged, so Codex's review of its hooks holds. See
    `docs/specs/mesh-tools.md` and ADR-0175's build status.
+11. Decision 8 on Windows (t-10581, ADR-0050 Amendment D). A confined Windows agent with a hooks file (Claude Code, through Git Bash
+   as item 9 says) is given it: not through `read`, but by handle for as long as its run lives (`Sandbox::hook_settings`,
+   `agora_platform::HOOK_SETTINGS_BY_HANDLE`). The file is `<data>/hooks/<agent>.<16 hex>.json`, a fresh name at each start (an earlier
+   run's grant can hold its file, and nothing can be renamed over it then), and the earlier one is removed. A start whose grant is
+   refused starts once more without the file's arguments, without the grant and without its report socket and token, with the same
+   identity and confinement otherwise: its state is read from its screen, and the node's log says why. At each start, before any agent,
+   the node takes back the grants of runs an ended node left (`sweep_hook_grants`); `agora doctor` names each grant it keeps
+   (`hook-grant-kept`). Hooks given as arguments (Codex) still keep a confined Windows agent to its screen (t-10760). Tests:
+   `crates/agora-platform/tests/winhook_settings.rs`, `crates/agora-node/src/supervisor/tests.rs` `hook_settings_by_handle`,
+   `spawn_plan.rs` `a_launch_without_its_hooks_file_keeps_everything_else`. Not checked yet: a real confined Claude Code run on Windows
+   (t-10581 S4).
 
 ## Status of the build (2026-12-13, t-6792)
 

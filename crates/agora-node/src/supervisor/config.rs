@@ -8,6 +8,40 @@ pub(super) struct HookLaunch {
     pub(super) read: Vec<PathBuf>,
     pub(super) session_commands: Vec<String>,
     pub(super) native_claude_hooks: Option<super::spawn_plan::NativeClaudeHooks>,
+    /// ADR-0050 Amendment D (t-10581 S3): a confined agent's hooks file, granted by handle for its run (Windows) instead of `read`.
+    pub(super) hook_settings: Option<agora_platform::HookSettings>,
+}
+
+/// ADR-0050 Amendment D: the grant journal of the hooks folder `root` (`<data>/hooks`): `<data>/hook-grants`, beside it.
+pub(crate) fn hook_journal(root: &Path) -> PathBuf {
+    root.parent()
+        .map_or_else(|| root.join("grants"), |data| data.join("hook-grants"))
+}
+
+/// t-10581 S3: whether `name` is one of `agent`'s hooks files granted by handle, `<agent>.<16 hex>.json` (a fresh one per start), and
+/// never another agent's whose id merely begins with this one's (`agent-1` and `agent-12.<hex>.json`).
+fn is_hook_leaf_of(name: &str, agent: &str) -> bool {
+    name.strip_prefix(agent)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// ADR-0118 step 4 and t-10581 S3: removes `agent`'s hooks files in `dir` (`<agent>.json`, and the ones granted by handle), as far as
+/// it can: a file still held by a run's grant stays until that grant is taken back, and goes with the next removal.
+pub(crate) fn remove_hooks_files(dir: &Path, agent: &str) {
+    let _ = std::fs::remove_file(dir.join(format!("{agent}.json")));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        if e.file_name()
+            .to_str()
+            .is_some_and(|n| is_hook_leaf_of(n, agent))
+        {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 impl Supervisor {
@@ -19,8 +53,10 @@ impl Supervisor {
     /// ADR-0118 step 4: the hooks file of a kind with `[hooks]`, written for this launch, the arguments that name it, and what a
     /// confined agent must read for it (the file, and the node's own program its commands run); nothing when reports are off, the
     /// agent has no mesh endpoint, or the node has no folder for them. Decision 8: a confined agent is given the file alone, read only,
-    /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux and macOS);
-    /// elsewhere a confined agent keeps to its screen.
+    /// where the system can open one file below the node's folders ([`agora_platform::NODE_FILE_GRANT_WHEN_CONFINED`]: Linux and macOS).
+    /// On Windows (ADR-0050 Amendment D, [`agora_platform::HOOK_SETTINGS_BY_HANDLE`]) a confined agent's file has a fresh name for each
+    /// start and is granted by handle for as long as its run lives ([`HookLaunch::hook_settings`], never `read`); a grant that cannot be
+    /// made starts the run without it, on its screen. Hooks given as arguments keep a confined Windows agent to its screen (t-10760).
     ///
     /// ADR-0091 step 4: a kind with `[status_line]` gets its status line reporter in the same file (one file, one flag: the tool is
     /// not known to take two), on the same terms; the person's own status line, from their user-level settings only, is chained.
@@ -75,8 +111,9 @@ impl Supervisor {
             }
             _ => (None, agora_platform::HookShell::Posix),
         };
-        let confined = self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
-            && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED;
+        let sandboxed = self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off;
+        let by_handle = sandboxed && agora_platform::HOOK_SETTINGS_BY_HANDLE;
+        let confined = sandboxed && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED && !by_handle;
         let (Some(endpoint), Some(root), false, false, true) = (
             endpoint,
             self.hooks_root.as_ref(),
@@ -90,6 +127,9 @@ impl Supervisor {
         if let Some(h) = hooks
             .filter(|h| agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()))
         {
+            if by_handle {
+                return Ok(HookLaunch::default());
+            }
             let args = match h.format.as_str() {
                 "codex_config_flags" => {
                     agora_adapters::inject::codex_config_flags_for(h, &endpoint.command, hook_shell)
@@ -118,7 +158,16 @@ impl Supervisor {
             status_config,
             &endpoint.command,
         );
-        let file = root.join(format!("{}.json", id.as_str()));
+        let leaf = if by_handle {
+            // A fresh name for each start: while an earlier run's grant holds its file, nothing can be renamed over it.
+            let mut b = [0u8; 8];
+            getrandom::getrandom(&mut b).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            remove_hooks_files(root, id.as_str());
+            format!("{}.{:016x}.json", id.as_str(), u64::from_be_bytes(b))
+        } else {
+            format!("{}.json", id.as_str())
+        };
+        let file = root.join(&leaf);
         std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
         agora_platform::write_private(&file, text.as_bytes())
             .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
@@ -166,11 +215,25 @@ impl Supervisor {
             }
             _ => None,
         };
+        if by_handle {
+            return Ok(HookLaunch {
+                args,
+                read: vec![endpoint.command.clone()],
+                session_commands,
+                native_claude_hooks: None,
+                hook_settings: Some(agora_platform::HookSettings {
+                    root: root.clone(),
+                    names: vec![leaf],
+                    journal: hook_journal(root),
+                }),
+            });
+        }
         Ok(HookLaunch {
             args,
             read: vec![file, endpoint.command.clone()],
             session_commands,
             native_claude_hooks,
+            hook_settings: None,
         })
     }
 

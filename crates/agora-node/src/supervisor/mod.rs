@@ -40,6 +40,7 @@ mod lifecycle;
 pub use lifecycle::Ending;
 mod report;
 pub use config::CheckConfinement;
+pub(crate) use config::{hook_journal, remove_hooks_files};
 pub use report::MeshRoot;
 mod restart;
 use restart::{RestartWhat, RestartedTerminal};
@@ -223,6 +224,10 @@ struct Extras {
     /// ADR-0118 C: the SessionStart commands the node installed for this launch.
     session_hook_commands: Vec<String>,
     native_claude_hooks: Option<spawn_plan::NativeClaudeHooks>,
+    /// ADR-0050 Amendment D (t-10581 S3): the hooks file granted by handle to a confined run (Windows), and the arguments in `argv`
+    /// that name it, which a run whose grant is refused starts without.
+    hook_settings: Option<agora_platform::HookSettings>,
+    hook_args: Vec<String>,
 }
 
 /// ADR-0122 Amendment C: the two forms of a one-file kind's `[mcp] flag`, which lead `Extras::argv`.

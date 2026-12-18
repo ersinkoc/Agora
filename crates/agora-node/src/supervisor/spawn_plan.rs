@@ -152,6 +152,10 @@ pub(super) struct Planned {
     pub(super) host_protocol: Option<u32>,
     pub(super) native_claude_hooks: Option<NativeClaudeHooks>,
     pub(super) namespaced: bool,
+    /// ADR-0050 Amendment D (t-10581 S3): the arguments naming a confined run's hooks file granted by handle (Windows). A start whose
+    /// grant is refused ([`agora_platform::hook_grant_refused`]) is made once more without them and without the grant, with the same
+    /// identity and confinement otherwise, and without its report token: its state is read from its screen.
+    pub(super) hook_fallback: Option<Vec<String>>,
     /// The kind's program and where it may be installed, for a start that failed (`agent.program_missing`).
     pub(super) program: Option<(String, Vec<PathBuf>)>,
     /// Whether the terminal records when its process started (#925, [`TerminalHandle::started_after`]).
@@ -262,6 +266,38 @@ impl Drop for SpawnPlan {
     }
 }
 
+/// t-10581 S3: `cfg` made into the same launch without its hooks file: its arguments out ([`without_args`]), no grant, and (`reports`,
+/// not a host-mode run) no report socket or token, so a run without hooks reports nothing. False, `cfg` unchanged, when the arguments
+/// are not in it.
+fn without_hooks_file(cfg: &mut PtyConfig, args: &[String], reports: bool) -> bool {
+    if !without_args(&mut cfg.argv, args) {
+        return false;
+    }
+    if let Some(profile) = &mut cfg.sandbox {
+        profile.hook_settings = None;
+    }
+    if reports {
+        cfg.env
+            .retain(|(k, _)| k != super::REPORT_SOCKET_ENV && k != super::REPORT_TOKEN_ENV);
+    }
+    true
+}
+
+/// t-10581 S3: takes `args` (the hooks file's arguments, as the launch added them, in one run) out of `argv`; false, with `argv` as it
+/// was, when they are not there as one run.
+fn without_args(argv: &mut Vec<String>, args: &[String]) -> bool {
+    if args.is_empty() {
+        return false;
+    }
+    match argv.windows(args.len()).position(|w| w == args) {
+        Some(at) => {
+            argv.drain(at..at + args.len());
+            true
+        }
+        None => false,
+    }
+}
+
 fn spawn_planned(
     p: Planned,
     folder: Option<&agora_platform::HeldFolder>,
@@ -270,16 +306,17 @@ fn spawn_planned(
         id,
         kind,
         level,
-        cfg,
+        mut cfg,
         holder,
         confined_holder,
         terminal,
         launch_file,
         scoped,
-        report_token,
+        mut report_token,
         host_protocol,
         native_claude_hooks: _,
         namespaced,
+        hook_fallback,
         program,
         stamp: _,
         spawned: _,
@@ -317,11 +354,34 @@ fn spawn_planned(
             super::lifecycle::HeldConfined::NotTried => {}
         }
     }
-    let started = match (here, folder) {
+    let mut started = match (here, folder) {
         (Some(started), _) => started,
         (None, Some(f)) => agora_platform::spawn_in(&cfg, f),
         (None, None) => spawn(&cfg),
     };
+    // ADR-0050 Amendment D: "the launch uses screen detection without the settings argument". Nothing of the refused start ran.
+    if let (Err(e), Some(args)) = (&started, &hook_fallback) {
+        if agora_platform::hook_grant_refused(e)
+            && without_hooks_file(&mut cfg, args, host_protocol.is_none())
+        {
+            let why = e
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<agora_platform::HookGrantRefused>())
+                .map_or(e.kind(), |r| r.0.kind());
+            // Operational log, not UI text.
+            crate::log_line!(
+                "hooks: {} starts without its hooks file, on its screen: its grant was refused ({why:?}: {e})",
+                id.as_str()
+            );
+            if host_protocol.is_none() {
+                report_token = None;
+            }
+            started = match folder {
+                Some(f) => agora_platform::spawn_in(&cfg, f),
+                None => spawn(&cfg),
+            };
+        }
+    }
     // The process has its configuration (or failed to start): the logins in it are dropped now, not when the caller lets go.
     drop(cfg);
     let pty = started.map_err(|e| {
@@ -471,6 +531,70 @@ impl Drop for AdapterPlan {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// t-10581 S3: the hooks file's arguments come out as the one run they were added as; anything else leaves the launch as it was.
+    #[test]
+    fn a_refused_hooks_grant_takes_out_exactly_the_files_arguments() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut argv = v(&[
+            "claude",
+            "--settings",
+            "a.json",
+            "--model",
+            "x",
+            "--settings",
+            "b.json",
+        ]);
+        assert!(without_args(&mut argv, &v(&["--settings", "b.json"])));
+        assert_eq!(argv, v(&["claude", "--settings", "a.json", "--model", "x"]));
+        assert!(!without_args(&mut argv, &v(&["--settings", "c.json"])));
+        assert!(!without_args(&mut argv, &[]));
+        assert_eq!(argv, v(&["claude", "--settings", "a.json", "--model", "x"]));
+    }
+
+    /// t-10581 S3: the launch a refused grant starts instead: the same, without the file's arguments, its grant, and its report socket
+    /// and token; the confinement's other parts and the environment are kept.
+    #[test]
+    fn a_launch_without_its_hooks_file_keeps_everything_else() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut cfg = PtyConfig::new(v(&["claude", "--settings", "h.json", "--model", "x"]));
+        let mut profile = agora_platform::Sandbox::new(vec!["r".into()], vec!["w".into()]);
+        profile.hook_settings = Some(agora_platform::HookSettings::default());
+        cfg.sandbox = Some(profile);
+        cfg.env = vec![
+            (super::super::REPORT_SOCKET_ENV.into(), "s".into()),
+            (super::super::REPORT_TOKEN_ENV.into(), "t".into()),
+            ("KEEP".into(), "1".into()),
+        ];
+        let mut planned = cfg.clone();
+        assert!(without_hooks_file(
+            &mut planned,
+            &v(&["--settings", "h.json"]),
+            true
+        ));
+        assert_eq!(planned.argv, v(&["claude", "--model", "x"]));
+        let profile = planned.sandbox.as_ref().unwrap();
+        assert!(profile.hook_settings.is_none());
+        assert_eq!(profile.read, vec![std::path::PathBuf::from("r")]);
+        assert_eq!(planned.env, vec![("KEEP".to_string(), "1".to_string())]);
+        // A host-mode run keeps its host variables.
+        let mut host = cfg.clone();
+        assert!(without_hooks_file(
+            &mut host,
+            &v(&["--settings", "h.json"]),
+            false
+        ));
+        assert_eq!(host.env.len(), 3);
+        // Not there as one run: nothing changes.
+        let mut other = cfg.clone();
+        assert!(!without_hooks_file(
+            &mut other,
+            &v(&["--settings", "x.json"]),
+            true
+        ));
+        assert_eq!(other.argv, cfg.argv);
+        assert!(other.sandbox.unwrap().hook_settings.is_some());
+    }
 
     #[test]
     fn the_native_hook_probe_requires_an_unambiguous_stable_version() {

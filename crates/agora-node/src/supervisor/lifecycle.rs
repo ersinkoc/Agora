@@ -248,6 +248,8 @@ impl Supervisor {
             // Every one is the node's own choice for this launch (its files for the agent, its program), never the agent's: macOS
             // reopens those below the node's closed folders (`Sandbox::node_reads`).
             profile.node_reads.extend(extras.read.iter().cloned());
+            // ADR-0050 Amendment D: the confined run's hooks file, granted by handle for as long as it lives (Windows).
+            profile.hook_settings = extras.hook_settings.clone();
             own_socket(profile, extras.socket.as_deref());
             // ADR-0083: what points at a socket the user's session offers is not inherited by a confined agent.
             cfg.env_remove.extend(sb.scrubbed_env());
@@ -369,6 +371,12 @@ impl Supervisor {
         ) {
             self.host_probes.warm(&program, spec);
         }
+        // t-10581 S3: the arguments a run whose hooks file cannot be granted starts without.
+        let hook_fallback = cfg
+            .sandbox
+            .as_ref()
+            .is_some_and(|p| p.hook_settings.is_some())
+            .then(|| extras.hook_args.clone());
         Ok(super::spawn_plan::Planned {
             id: id.clone(),
             kind: kind.to_string(),
@@ -385,6 +393,7 @@ impl Supervisor {
                 .then(|| extras.native_claude_hooks.clone())
                 .flatten(),
             namespaced,
+            hook_fallback,
             program: self.program_of(kind),
             stamp: false,
             spawned: self.process_hook.clone(),

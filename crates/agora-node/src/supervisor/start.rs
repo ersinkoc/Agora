@@ -1241,6 +1241,11 @@ impl Supervisor {
         let socket = endpoint.as_ref().map(|e| e.socket.clone());
         // ADR-0118 step 4: the hooks that report the agent's state, for a kind with `[hooks]`, with or without `[mcp]`.
         let hooks = self.hooks_for(id, project, kind, endpoint.as_ref())?;
+        let hook_args = if hooks.hook_settings.is_some() {
+            hooks.args.clone()
+        } else {
+            Vec::new()
+        };
         let (Some(endpoint), Some(spec)) = (
             endpoint,
             self.kinds.get(kind).and_then(|k| k.manifest.mcp.clone()),
@@ -1277,6 +1282,8 @@ impl Supervisor {
                 read,
                 session_hook_commands: hooks.session_commands,
                 native_claude_hooks: hooks.native_claude_hooks,
+                hook_settings: hooks.hook_settings,
+                hook_args,
                 ..none()
             });
         };
@@ -1412,6 +1419,8 @@ impl Supervisor {
             one_file,
             session_hook_commands: hooks.session_commands,
             native_claude_hooks: hooks.native_claude_hooks,
+            hook_settings: hooks.hook_settings,
+            hook_args,
         })
     }
 }

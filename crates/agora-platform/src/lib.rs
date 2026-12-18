@@ -3334,6 +3334,32 @@ pub fn hook_grant_refused(e: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<HookGrantRefused>())
 }
 
+/// t-10581 S3: one record the hook settings grant journal keeps ([`hook_grants_kept`]): the agent's SID, the process holding its
+/// job where the record names one, and why it is kept, as a stable code: `holder-running` (that process still runs: a live run of the
+/// node, or an older node still ending), `awaiting-sweep` (it is gone; the next start of the node takes the grant back),
+/// `objects-changed` (its job is over but its file or folder is not the one granted any more), `version-1` (a record that names no
+/// holder, never proven over) or `unreadable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHookGrant {
+    pub sid: String,
+    pub holder: Option<u32>,
+    pub reason: &'static str,
+}
+
+/// t-10581 S3 (ADR-0050 Amendment D): the records the hook settings grant journal in `journal` keeps, read only, for `agora doctor`.
+/// Empty where there is no journal, and elsewhere than Windows.
+pub fn hook_grants_kept(journal: &std::path::Path) -> Vec<KeptHookGrant> {
+    #[cfg(windows)]
+    {
+        winconfine::hook_grants_kept(journal)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = journal;
+        Vec::new()
+    }
+}
+
 /// What [`sweep_hook_grants`] did: the grants it took back, and the records it kept.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct HookSweep {
@@ -3580,9 +3606,15 @@ pub fn check_env(confined: bool) -> Vec<(String, std::ffi::OsString)> {
 /// ADR-0118 decision 8: whether a confined agent can be given one exact file the node wrote below its own folders, read only (its hooks
 /// file): Linux, where a Landlock grant below a closed folder opens just that file (the node refuses only a grant at or above one of its
 /// folders, #1114), and macOS, where the Seatbelt profile reopens the node's own grants ([`Sandbox::node_reads`]) after the deny on its
-/// folders (measured on macOS 27.2.1 with a confined agent's hooks file). Windows gives a confined agent no hooks file.
+/// folders (measured on macOS 27.2.1 with a confined agent's hooks file). Windows grants it by handle instead
+/// ([`HOOK_SETTINGS_BY_HANDLE`]).
 /// Callers use this instead of a `cfg`.
 pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
+/// ADR-0050 Amendment D (t-10581 S3): whether a confined agent is given its hooks file through [`Sandbox::hook_settings`], granted by
+/// handle for as long as its run lives: Windows. A start whose grant is refused fails with [`hook_grant_refused`], and the caller
+/// starts it once more without the file.
+pub const HOOK_SETTINGS_BY_HANDLE: bool = cfg!(windows);
 
 /// ADR-0118 step 4: whether a hooks file's commands, quoted for a POSIX shell, are run by one here: Unix. On Windows a hooks file is
 /// written only for a kind whose manifest says the tool runs its hooks in Git Bash (`[hooks] windows_shell = "git_bash"`, t-5183),

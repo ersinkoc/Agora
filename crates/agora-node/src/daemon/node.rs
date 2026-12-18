@@ -189,6 +189,16 @@ impl Node {
         // in the project, whose package-manager configuration it would otherwise read.
         sup.set_runner_root(cfg.data_dir.join(crate::runner_folders::ROOT_NAME));
         sup.set_hooks_root(cfg.data_dir.join("hooks"));
+        // ADR-0050 Amendment D (t-10581 S3): before any agent starts, the hooks files' grants of runs an ended node left (Windows).
+        let hooks_root = std::path::absolute(cfg.data_dir.join("hooks"))
+            .unwrap_or_else(|_| cfg.data_dir.join("hooks"));
+        if let Err(e) = agora_platform::sweep_hook_grants(
+            &hooks_root,
+            &crate::supervisor::hook_journal(&hooks_root),
+        ) {
+            // Operational log, not UI text: a grant it could not read stays, and its agent's SID gets no new one.
+            crate::log_line!("hooks: the grant journal could not be swept: {e}");
+        }
         events.set_hooks_dir(cfg.data_dir.join("hooks"));
         // ADR-0064: the worktrees this node makes are recorded, capped and cleaned up after their agents.
         let workspaces = Arc::new(crate::workspaces::Workspaces::open(

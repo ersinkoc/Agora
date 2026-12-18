@@ -638,17 +638,22 @@ pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
 /// t-6322 (ADR-0167 Amendment B): how often the resume for mail looks at what came for dormant agents.
 const MAIL_RESUME_EVERY: Duration = Duration::from_secs(1);
 
-/// ADR-0118 step 4: removes every `<agent>.json` in `dir` but those of `keep`.
+/// ADR-0118 step 4: removes every `<agent>.json` in `dir` but those of `keep`, and every `<agent>.<16 hex>.json` (a confined Windows
+/// run's, ADR-0050 Amendment D) but those of `keep` the same way. A file a grant still holds stays, and goes with a later removal.
 fn sweep_hooks_files(dir: &Path, keep: &[&str]) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for e in entries.flatten() {
         let path = e.path();
-        let agent = path
+        let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
+        let agent = stem
+            .rsplit_once('.')
+            .filter(|(_, hex)| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map_or(stem, |(agent, _)| agent);
         if path.extension().is_some_and(|x| x == "json") && !keep.contains(&agent) {
             let _ = std::fs::remove_file(&path);
         }

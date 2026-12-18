@@ -957,7 +957,7 @@ impl EventSink {
                     shared.agent_ended(agent.as_str());
                 }
                 if let (Some(dir), false) = (self.hooks_dir.get(), restarts) {
-                    let _ = std::fs::remove_file(dir.join(format!("{}.json", agent.as_str())));
+                    crate::supervisor::remove_hooks_files(dir, agent.as_str());
                 }
             }
             match e {

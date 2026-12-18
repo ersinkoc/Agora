@@ -1134,6 +1134,46 @@ fn holder_alive(pid: u32, start: u64) -> bool {
     running && same
 }
 
+/// t-10581 S3: the records the journal in `journal_dir` keeps, for `agora doctor`, read without its lock (a record is written whole,
+/// through a rename) and changing nothing.
+pub(crate) fn hook_grants_kept(journal_dir: &Path) -> Vec<crate::KeptHookGrant> {
+    use crate::hook_grant_record::{Record, MAX_BYTES};
+    let Ok(entries) = std::fs::read_dir(journal_dir) else {
+        return Vec::new();
+    };
+    let mut kept: Vec<crate::KeptHookGrant> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name();
+            let sid = name.to_str()?.strip_suffix(".hook-grant")?.to_owned();
+            let record = crate::read_private_file(&e.path(), MAX_BYTES)
+                .ok()
+                .and_then(|bytes| Record::decode(std::str::from_utf8(&bytes).ok()?).ok())
+                .filter(|r| r.sid == sid);
+            let (holder, reason) = match &record {
+                None => (None, "unreadable"),
+                Some(r) if r.job_ended => (None, "objects-changed"),
+                Some(Record { holder: None, .. }) => (None, "version-1"),
+                Some(Record {
+                    holder: Some((pid, start)),
+                    ..
+                }) if holder_alive(*pid, *start) => (Some(*pid), "holder-running"),
+                Some(Record {
+                    holder: Some((pid, _)),
+                    ..
+                }) => (Some(*pid), "awaiting-sweep"),
+            };
+            Some(crate::KeptHookGrant {
+                sid,
+                holder,
+                reason,
+            })
+        })
+        .collect();
+    kept.sort_by(|a, b| a.sid.cmp(&b.sid));
+    kept
+}
+
 /// t-10581 S2 (ADR-0050 Amendment D): the startup sweep of the hook settings grant journal in `journal_dir`, for the hooks folder
 /// `root`. A record whose job is proven over (marked ended, or its holding process gone: [`holder_alive`]) has exactly its recorded
 /// entries taken back from the objects that still are the recorded ones, and is removed; the mark is written before anything changes,
@@ -3875,6 +3915,16 @@ mod tests {
         let (grant, job, child, sid) = sweep_grant(&root_handle, &journal, &names);
         end_job(&job, child);
         assert!(folder_dacl(&path).unwrap().contains(&sid));
+        let reasons = || -> Vec<(Option<u32>, &str)> {
+            hook_grants_kept(&journal)
+                .into_iter()
+                .map(|k| (k.holder, k.reason))
+                .collect()
+        };
+        assert_eq!(
+            reasons(),
+            vec![(Some(std::process::id()), "holder-running")]
+        );
         // Its holder is this process, still running: kept, untouched.
         assert_eq!(
             sweep_hook_grants(&hooks, &journal).unwrap(),
@@ -3901,9 +3951,12 @@ mod tests {
         other.wait().unwrap();
         // A version 1 record, still pending: never proven, kept.
         set_holder(&journal, &sid, None);
+        assert_eq!(reasons(), vec![(None, "version-1")]);
         assert_eq!(sweep_hook_grants(&hooks, &journal).unwrap().kept, 1);
         // The node exited before its take-back (the grant's handles close with it): its holder is gone, so the job is over.
-        set_holder(&journal, &sid, Some(ended_process()));
+        let gone = ended_process();
+        set_holder(&journal, &sid, Some(gone));
+        assert_eq!(reasons(), vec![(Some(gone.0), "awaiting-sweep")]);
         drop(grant);
         assert_eq!(
             sweep_hook_grants(&hooks, &journal).unwrap(),
@@ -3956,6 +4009,13 @@ mod tests {
         );
         assert_eq!(folder_dacl(&path).unwrap(), before);
         assert!(journal.join(format!("{sid}.hook-grant")).exists());
+        assert_eq!(
+            hook_grants_kept(&journal)
+                .into_iter()
+                .map(|k| k.reason)
+                .collect::<Vec<_>>(),
+            vec!["objects-changed"]
+        );
         drop((root_handle, parent));
         std::fs::remove_dir_all(&root).unwrap();
     }

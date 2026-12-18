@@ -252,6 +252,13 @@ doctor-confined-namespaces = Burada her kısıtlı ajan kendine ait bir /dev/shm
 doctor-confined-held = Kısıtlı ajanlar burada bu makinenin ajan koruyucusu üzerinden başlar; yerel hizmet yeniden başlasa ya da güncellense de çalışmayı sürdürürler. Varsayılan budur; bu makinenin politikasındaki sandbox.hold = off satırı bunu kapatır.
 doctor-confined-not-held = Kısıtlı ajanlar burada yerel hizmetin içinde başlar ve hizmet yeniden başlayınca ya da güncellenince sona erer, çünkü bu makinenin politikası onların korunmasını kapatıyor (sandbox.hold satırı). Çalışmayı sürdürmeleri için o satırı silin, sonra yerel hizmeti yeniden başlatın.
 doctor-confined-held-old-keeper = Şu an çalışan ajan koruyucusu ({ $pid } numaralı süreç) bağlantı protokolünün { $detail }. sürümünü kullanıyor; bu, kısıtlı ajanları başlatmak için çok eski: o değiştirilene kadar kısıtlı ajanlar yerel hizmetin içinde başlar ve hizmet yeniden başlayınca ya da güncellenince sona erer. Ajanlarını durdurabileceğiniz bir zamanda "agora down --agents", sonra "agora" komutunu çalıştırın.
+doctor-hook-grant-kept = { $reason ->
+    [holder-running] Kısıtlı bir ajanın hooks dosyası, { $pid } numaralı süreç çalıştığı sürece ona açık ({ $detail }); o çalışma bitince yerel hizmet izni geri alır.
+    [awaiting-sweep] Kısıtlı bir ajanın hooks dosyası hâlâ ona açık ({ $detail }), ama onu çalıştıran süreç ({ $pid }) sona erdi. Yerel hizmet bir sonraki başlayışında izni geri alır.
+    [objects-changed] Kısıtlı bir ajanın hooks dosyası izni ({ $detail }) olduğu gibi bırakıldı: çalışması bitti, ama dosya ya da klasörü o zamandan beri değiştirildi; bu yüzden yerel hizmet orada hiçbir şeyi değiştirmiyor. Yeni bir başlatma onu kullanmaz.
+    [version-1] Kısıtlı bir ajanın, yerel hizmetin daha eski bir sürümünden kalan hooks dosyası izni ({ $detail }) olduğu gibi bırakıldı: o sürüm çalışmayı hangi sürecin tuttuğunu kaydetmedi; yerel hizmet çalışmanın bittiğini kanıtlayamadığı için hiçbir şeyi değiştirmiyor. Yeni bir başlatma onu kullanmaz.
+   *[other] Kısıtlı bir ajanın hooks dosyası izninin kaydı ({ $detail }) okunamıyor; bu yüzden yerel hizmet onun için hiçbir şeyi değiştirmiyor. Yeni bir başlatma onu kullanmaz.
+}
 # K19: needs a native read.
 doctor-shutdown-notice-missing = Bu makine kapanırken ya da yeniden başlarken yerel hizmete haber vermiyor (sistem veriyolunda logind yok; bir konteynerde ya da systemd'siz bir sistemde olduğu gibi): yerel hizmet durumunu yalnızca durması istendiğinde kaydeder, bu yüzden o anda yazmakta olduğu şey yarım kalabilir.
 doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent }'i). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.

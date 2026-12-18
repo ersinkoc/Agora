@@ -1636,12 +1636,18 @@ mod announce_tests {
         // ADR-0118 step 4: a hooks file of an agent not taken up is swept; another file is left alone.
         let hooks = dir.join("hooks-sweep");
         std::fs::create_dir_all(&hooks).unwrap();
-        for f in ["agent-1.json", "agent-2.json", "notes.txt"] {
+        let (leaf1, leaf2) = (
+            "agent-1.0123456789abcdef.json",
+            "agent-2.fedcba9876543210.json",
+        );
+        for f in ["agent-1.json", "agent-2.json", "notes.txt", leaf1, leaf2] {
             std::fs::write(hooks.join(f), "{}").unwrap();
         }
         sweep_hooks_files(&hooks, &["agent-2"]);
-        assert!(!hooks.join("agent-1.json").exists());
+        assert!(!hooks.join("agent-1.json").exists() && !hooks.join(leaf1).exists());
         assert!(hooks.join("agent-2.json").exists() && hooks.join("notes.txt").exists());
+        // t-10581 S3: a confined Windows run's file of a kept agent is kept with it.
+        assert!(hooks.join(leaf2).exists());
         // ADR-0133 decision 4: only https origins, normalised; anything else adds nothing and is a problem.
         let urls = reg("share.secret_urls = https://MCP.example.com/mcp, \"https://b.example:8443\", http://c.example\n");
         assert_eq!(

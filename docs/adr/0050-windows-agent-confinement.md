@@ -261,11 +261,21 @@ The existing settings argument and hook report protocol carry it.
   runs (this node's own live grant, or an older node still ending), a version 1 record still pending, an unreadable record, and one
   whose objects were replaced or are gone. A kept record keeps its SID from a new grant. A record kept for a holder that never ends
   (a hung old node) stays until that process ends; the node step names a kept record and its holder in `agora doctor`.
+- **S3, the node.** At each start, before any agent, the node sweeps the journal (`<data>/hook-grants`) for its hooks folder
+  (`<data>/hooks`). A confined agent's hooks file (`hooks_for`, `HOOK_SETTINGS_BY_HANDLE`) is `<agent>.<16 hex>.json`, a fresh name at
+  each start, given through `Sandbox::hook_settings` and never through `read`; the earlier one is removed. A start whose grant is
+  refused (`hook_grant_refused`, a pending record of the same SID included) starts once more without the file's arguments, the grant
+  and its report socket and token, with the same SID and profile otherwise, and logs the reason. A restart after a crash keeps the
+  start's file and SID: while the earlier run's grant is still being taken back it starts on its screen. `agora doctor` names each
+  record the journal keeps (`hook-grant-kept`, with the reason code and the holder's pid). Each start makes a new agent SID, so a kept
+  record holds back no later start. No changelog entry: Windows confinement is still off in every build (`AGORA_WINDOWS_CONFINEMENT`).
 - **The limit of that proof.** A process of this user that is not confined, at the node's level, could copy the node's job handle
   while the node runs and keep the job alive after the node is gone; the sweep would then take the job for ended. Taking the entries
-  back only removes read access, so the cleanup side is safe. The other side: a process of the old run that lives on could reach a
-  later grant to the same agent's SID, which is kept across launches. A confined agent cannot do this (its token is restricted and Low
-  integrity, so it cannot open the node's process); only a process that already has all the user's rights can, as T79 says.
+  back only removes read access, so the cleanup side is safe. No later grant goes to that SID: each start of an agent makes a new
+  agent SID (`new_agent_identity`), kept only by the restarts after a crash within that start, and the sweep runs only when a node
+  starts, after which every agent is started anew. So a process of the old run that lives on reaches no later grant. A confined agent
+  cannot copy the handle anyway (its token is restricted and Low integrity, so it cannot open the node's process); only a process that
+  already has all the user's rights can, as T79 says.
 - **Opened by name.** The run reads the file by opening its full path. A tool that first looks the name up in its folder (`type`,
   `copy`, `findstr` use `FindFirstFile`) is refused, because the folder's listing is never granted.
 - **A fresh name per launch (for the node step).** While a grant holds the file, without delete sharing, nothing can be renamed over it;

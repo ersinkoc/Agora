@@ -256,6 +256,13 @@ doctor-confined-namespaces = Each confined agent gets a /dev/shm of its own here
 doctor-confined-held = Confined agents start through this machine's agent keeper here, so they keep running when the local service restarts or updates. This is the default; the line sandbox.hold = off in this machine's policy turns it off.
 doctor-confined-not-held = Confined agents start in the local service here and end when it restarts or updates, because this machine's policy turns their keeping off (its sandbox.hold line). To keep them running, remove that line, then restart the local service.
 doctor-confined-held-old-keeper = The agent keeper running now (process { $pid }) uses link version { $detail }, too old to start confined agents: until it is replaced, they start in the local service and end when it restarts or updates. When you can stop its agents, run "agora down --agents", then "agora".
+doctor-hook-grant-kept = { $reason ->
+    [holder-running] A confined agent's hooks file is open to it ({ $detail }) while process { $pid } runs; the local service takes it back when that run ends.
+    [awaiting-sweep] A confined agent's hooks file is still open to it ({ $detail }), but the process that ran it ({ $pid }) has ended. The local service takes it back when it next starts.
+    [objects-changed] A confined agent's hooks file grant ({ $detail }) is kept as it was: its run has ended, but the file or its folder has been replaced since, so the local service changes nothing there. No new start uses it.
+    [version-1] A confined agent's hooks file grant ({ $detail }) from an earlier version of the local service is kept as it was: that version did not record which process held the run, so the local service cannot prove the run is over and changes nothing. No new start uses it.
+   *[other] The record of a confined agent's hooks file grant ({ $detail }) cannot be read, so the local service changes nothing for it. No new start uses it.
+}
 # K19: Linux without logind: no shutdown notice reaches the node.
 doctor-shutdown-notice-missing = This machine does not tell the local service when it shuts down or restarts (no logind on the system bus, as in a container or a system without systemd): the local service saves its state only when it is told to stop, so what it was writing at that moment can be cut short.
 doctor-disk-low = The disk that holds { $detail } has only { $free } GB free ({ $percent }% of it). A local service cannot start on a full disk, and one that runs loses what it cannot save. Free some space on that disk.
