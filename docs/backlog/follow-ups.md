@@ -409,11 +409,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   unconfined process of the user already reads the agent's `environ`, its login included. What it undoes is Yama's protection of the
   agent's memory. Fix directions, each an ADR: a user namespace owned by another uid than the user's, or `PR_SET_DUMPABLE=0` in the
   agent after its setup (T16; [the record](../reviews/2026-12-09-evidence-audit-linux-proc-environ.md)).
-- **The window does not say when namespace mode ended because the profile names another program** (t-5130, gmktec/agent-28,
-  2026-12-09). The profile ADR-0151 point 4 writes names the program by path, so an install that moves `agora` (on gmktec the profile
-  names `/usr/libexec/agora-step/agora`, 0.3.58, while the node runs `~/.local/bin/agora`) starts every confined agent in the
-  fallback. Since t-5157, `agora doctor`, the last line of `agora update` and the node's log at its start say so, with the command;
-  the machine's card and the window still say nothing. Owed (schema): show it where the window shows the machine's confinement.
 - **A machine with the root step still needs a restart after the administrator's install** (t-6046, gmktec/agent-42, 2026-12-11).
   `agora update` names the install and the restart (`systemctl --user restart …`); the restart could go: the supervisor already sees
   its program file replaced (`program_replaced`) and could restart the node and itself on the new copy, so the install is the only
@@ -468,8 +463,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   da23c54b1, 6e9da580b): on a system that refuses unprivileged user namespaces (stock Ubuntu 24.04 and later without
   `sudo agora confinement enable-namespaces`, a kernel switch, a zero limit) confined agents still share `/dev/shm`, and
   `sandbox.write = /dev/pts` still opens every terminal of the user (`agora doctor` says which applies). Where namespaces apply, a program
-  that opens a new pty's slave by its name is refused (F2423's residual). The machine's card does not show it (a schema field; a
-  decision line). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
+  that opens a new pty's slave by its name is refused (F2423's residual). The machine's card says so, with why and the fix
+  (t-10724). Measured on stock Ubuntu after the root step (t-2100, gmktec, 2026-12-07; ADR-0151's build notes): every check of
   `scripts/e2e-confined-namespaces.sh` passed but a new terminal (fixed by t-4050). t-4050's own red/green ran its test binaries under
   the installed step (kernel 7.0); `scripts/e2e-confined-namespaces.sh` (13/13) and `crates/agora/tests/node_start_step.rs` (10/10) passed
   under the root-installed 0.3.82 on gmktec (2026-12-17, `docs/reviews/2026-12-17-t6716-root-step-runs.md`).

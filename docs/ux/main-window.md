@@ -536,6 +536,18 @@ the machine says it runs that version. Screens: `screens/root-step-card-{desktop
 
 ![One step left on a machine, on its card](screens/root-step-card-desktop-light.png)
 
+Confined agents without a space of their own (ADR-0151, t-10724): on a Linux machine that gives confined agents no user and mount
+namespace of their own, they share the machine's terminals and shared memory, and the machine's card says "Confined agents on <machine>
+can reach its terminals and shared memory", with why in one line (the system profile names another copy of Agora; Ubuntu's restriction;
+user namespaces off; none left; a private mount refused). In the owner's full window, when the machine knows the one command that
+gives them back, it follows on one line in its copy box, with "Run it as administrator on that machine, then restart its local
+service."; otherwise "Run `agora doctor` on that machine to see what to change." In the accent tone, as the root step. Nothing when
+they get their own space, or when the machine does not say (an older one, macOS, Windows). The window runs nothing and shows a command
+only when it is one of the two the protocol keeps. Screens: `screens/agent-namespaces-card-{desktop,phone}-{dark,light}.png` (the
+demo's `?demo-agent-namespaces`, `scripts/screenshots-agent-namespaces.mjs`).
+
+![A machine's confined agents without a space of their own, on its card](screens/agent-namespaces-card-desktop-light.png)
+
 How the machine's copy follows (ADR-0086 step 4, t-947 4d-4), in the owner's window only, on the same card under that line:
 "Standby machine: up to date" (muted), "Standby machine: behind since today, 12:35 PM" or "Standby machine: not connected" (in the ink, with
 a warning sign; never amber, which means "needs you"). A machine that keeps no copy shows nothing, and so does any window that is not

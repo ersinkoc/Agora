@@ -142,6 +142,12 @@ function demoRootStep(): boolean {
   try { return new URLSearchParams(location.search).has('demo-root-step'); } catch { return false; }
 }
 
+/** `?demo-agent-namespaces` (screenshots only, as `?demo-root-step`): the Laptop's confined agents get no namespaces of their own
+ *  under Ubuntu's restriction (ADR-0151, t-10724). */
+function demoAgentNamespaces(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-agent-namespaces'); } catch { return false; }
+}
+
 /** `?demo-join-again` (screenshots only): the Windows PC's certificate ended three days ago, while it was offline (t-6183). */
 function demoJoinAgain(): boolean {
   try { return new URLSearchParams(location.search).has('demo-join-again'); } catch { return false; }
@@ -195,6 +201,7 @@ export const demoMachines = [
   // ADR-0041 Amendment C (t-3922): what each demo machine reports of how it gates typing (the Windows PC is an older one: none).
   { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000, typing: { mode: 'asks' as const },
     ...(demoJoinAgain() ? { hubLocal: true } : {}),
+    ...(demoAgentNamespaces() ? { agentNamespaces: { code: 'userns_restricted', fix: 'sudo /usr/libexec/agora-step/agora confinement enable-namespaces /usr/libexec/agora-step/agora' } } : {}),
     ...(demoRootStep() ? { build: '0.3.67', rootStep: { build: '0.3.68', command: 'sudo install -o root -g root -m 0755 /home/dev/.local/bin/agora /usr/libexec/agora-step/agora' } } : {}),
     machine: { cpuCount: 16, cpuBusy: 372, memTotal: 32 * 1024 ** 3, memAvailable: 19 * 1024 ** 3, workspaces: 12 * 1024 ** 3, atMs: Date.now() - 20_000,
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 140 * 1024 ** 3, data: true, workspaces: true }] } },

@@ -34,6 +34,7 @@ import { PairWindowControl, type PairingUi } from './Pairing';
 import { PairRequest } from './PairRequest';
 import { MachinesReleaseLine } from './ReleaseNotice';
 import { RootStepLines, RootStepNotice } from './RootStep';
+import { AgentNamespacesNotice } from './AgentNamespaces';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
 import { isolated } from './pairChoice';
@@ -355,7 +356,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
     <TakeOverLine m={m} />
     <StartGrantLines m={m} grants={startGrants} now={now} />
   </>;
-  const maintenance = m.online && <><RootStepNotice m={m} /><SelfUpdate m={m} /><StandbyFollowingLine m={m} now={now} /></>;
+  const maintenance = m.online && <><RootStepNotice m={m} /><AgentNamespacesNotice m={m} /><SelfUpdate m={m} /><StandbyFollowingLine m={m} now={now} /></>;
   return <article id={`machine-${m.id}`} tabIndex={-1} aria-labelledby={nameId} aria-current={focused ? 'true' : undefined} {...menu}
     className={`machine-card ${focused ? 'grid scroll-mt-16' : 'kit-card'}${!m.online && !focused ? ' machine-card--away' : ''}`}>
     <div className="machine-card__head">
