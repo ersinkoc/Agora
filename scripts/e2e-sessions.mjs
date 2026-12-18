@@ -7,7 +7,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { startStack } from './browser-harness.mjs';
+import { startStack, collectPageErrors } from './browser-harness.mjs';
 
 const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const PUBLIC = 'agora.example.com';
@@ -39,7 +39,7 @@ try {
   // The phone: another browser of the same owner.
   const ctx = await page.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, userAgent: PHONE_UA });
   const phone = await ctx.newPage();
-  phone.on('pageerror', (e) => errors.push(e.message));
+  collectPageErrors(phone, errors);
   phone.setDefaultTimeout(20_000);
   await phone.goto(`${origin}/`);
   await phone.fill('input', run(['hub', 'login', '--hub-dir', hubDir]).match(/app: (\S+) \(/)[1]);

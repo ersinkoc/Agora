@@ -106,6 +106,21 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
+// The page's errors into `errors`. WebKit reports a fetch that a navigation cancelled (the sign-in's reload, a goto) as a page error, "Fetch API
+// cannot load <url> due to access control checks", although the window caught the rejection, and Playwright gives no `requestfailed`
+// for it. Such an error within two seconds of the page's own navigation is not an error of the page (t-10821); any other page error,
+// and this message with no navigation near it, still is.
+export function collectPageErrors(page, errors, webkit = process.env.E2E_ENGINE === 'webkit') {
+  let navigatedAt = 0;
+  page.on('request', (r) => { if (r.isNavigationRequest()) navigatedAt = Date.now(); });
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) navigatedAt = Date.now(); });
+  page.on('pageerror', (e) => {
+    const cancelledByNavigation = webkit && /^Fetch API cannot load \S+ due to access control checks\.?$/.test((e.stack ?? '').split('\n')[0])
+      && Date.now() - navigatedAt < 2000;
+    if (!cancelledByNavigation) errors.push(e.message);
+  });
+}
+
 export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
@@ -229,7 +244,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     }
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
+    collectPageErrors(page, errors, webkit);
     page.on('console', m => { if (m.type() === 'error') console.log(m.text()); });
     // Requests that failed while signing in: a login that never shows the window says which (t-3523, a WebKit run in CI stalled here once).
     const failed = [];

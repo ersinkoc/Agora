@@ -18,6 +18,9 @@ const html = readFileSync(join(web, 'index.html'), 'utf8');
 const entry = /\/assets\/index-[\w-]+\.js/.exec(html)?.[0];
 if (!entry) throw new Error('build the production web app first');
 
+// Safari on macOS does not put buttons in the Tab order unless Full Keyboard Access is on; Option+Tab does (WebKit as Playwright runs it,
+// t-10821). So the steps that walk from Reload to Close and back press Option+Tab there; every other engine presses Tab.
+const tab = process.env.E2E_ENGINE === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const WORDS = {
@@ -101,9 +104,9 @@ for (const [frame, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
       // The command runs as the palette closes (its focus hand-back comes a moment after it is gone).
       await page.waitForFunction(() => !document.querySelector('.palette') && document.activeElement !== document.body, null, { timeout: 5000 }).catch(() => {});
       check(await focused(page) === 'reload', `${tag}: "${words.command}" puts the keyboard on ${words.reload} (${await focused(page)})`);
-      await page.keyboard.press('Tab');
+      await page.keyboard.press(tab);
       check(await focused(page) === `notice: ${words.close}`, `${tag}: Tab goes on to ${words.close} (${await focused(page)})`);
-      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press(`Shift+${tab}`);
       check(await focused(page) === 'reload', `${tag}: Shift+Tab comes back to ${words.reload}`);
       await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 }), page.keyboard.press('Enter')]);
       await page.waitForSelector(`script[type="module"][src="${newer}"]`, { state: 'attached', timeout: 30000 });
