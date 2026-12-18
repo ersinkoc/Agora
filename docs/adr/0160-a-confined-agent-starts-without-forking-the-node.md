@@ -392,3 +392,53 @@ pushed.
 - **What is left:**
   - Windows, not decided;
   - the real-run proofs.
+
+## Amendment B (Proposed 2026-12-18, t-10675): a macOS node says it keeps its confined terminal agents, in a word of its own
+
+Proposed by mac/agent-14 on agent-224's card and decision ("B in principle"). It adds one capability name to decision 7, and no
+message. Nothing of it is built before the maintainer's decision.
+
+**Context.** The window counts a machine's confined agents as stopping at a restart or an update unless the machine offers
+`node.holder.confined.v1` (decision 7). A macOS node does not offer it: a confined adapter there stays the node's own start (decision 3
+and the build notes), and a macOS keeper from before step 7 also speaks link version 7 and answers every `StartConfined` `NotHere`. The
+real run of t-10675 (a supervised node, `kill -TERM`) shows what the word hides: a confined **terminal** agent on macOS and its keeper
+keep their pids through the restart, the agent stays sandboxed with no node, and the next node takes it up (`confined_by: seatbelt`).
+So a macOS machine's dialog lists those agents as stopping when they are kept. That is the safe side, and untrue. What is run is the
+keeper of this build; that a keeper from before step 7 answers `NotHere` is read from the code (`holder.rs`, `holder_confined_offered`'s
+note) and was not run: none was at hand.
+
+### Decision
+
+1. **A second word, `node.holder.confined_terminals.v1`.** A node offers it where its keeper keeps its confined **terminal** agents
+   and not its adapters, which is macOS (Linux offers `node.holder.confined.v1`, which says both). The two words are never offered
+   together.
+2. **The word follows what the keeper did, not its link version.** A macOS node offers it while its `sandbox.hold` is on (as it started),
+   it has a live keeper session of link version 7 or later, and that session has taken a confined start (`StartConfined` answered and
+   kept) or the node took up a held confined agent from its record and the fresh check passed. A keeper that answered `NotHere`, or
+   has done neither yet, does not count: the window then says what it says today. The version alone cannot tell a keeper from before
+   step 7 from one with `StartConfined`. The evidence belongs to the keeper session: it is forgotten when the session ends or the
+   node starts (a new node reads its record again, and a take-up it checks is evidence again), and a keeper that is replaced starts
+   with none.
+3. **The window counts by the word.** With `node.holder.confined.v1`: none stops (as today). With `node.holder.confined_terminals.v1`:
+   the confined agents that have no terminal (adapters) stop, the terminal ones are kept. With neither: every confined agent stops
+   (as today). If a machine's list carries both words (one that should not), `node.holder.confined.v1` wins, as the wider word. The
+   count stays per machine, and an agent the keeper could not take still ends.
+4. **No new message, no schema.** The word is a name in the handshake's list; the hub agrees on it and publishes it (36 of the
+   published list's 48 words, ADR-0132).
+
+### Not changed
+
+- A macOS confined adapter still ends with its node. A holder path for adapters (`StartConfined` in pipes mode, about 350-450
+  production lines) is a card of its own, if anyone runs confined adapters on macOS; with it the macOS node would offer
+  `node.holder.confined.v1` and this word would go.
+- Decision 6 (a kept agent runs under the confinement it started with) and the fail-closed checks.
+
+### Consequences
+
+- **The code:** the name in `handshake.rs` (its `NAMED` list), the hub's `HUB_CAPABILITIES` and `PUBLISHED_CAPABILITIES`, the node's
+  offer and the keeper session's evidence flag, `nodeRestart.ts`'s count.
+- **Tests:** the offer for each system and each evidence; a hub test that the word is agreed and published; the window's count for the
+  three cases.
+- **`agora doctor`:** a line for a macOS keeper that answered a confined start `NotHere` (a keeper from before step 7), as
+  `confined-held-old-keeper` names an older link version today: the version check alone passes it. Its words go in `locales/`.
+- **Docs:** `docs/specs/protocol.md` (the capability), `docs/capabilities.md`, this ADR's build notes, the follow-ups line.
