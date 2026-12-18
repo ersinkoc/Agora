@@ -754,6 +754,89 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_paths_beyond_the_two_thousandth_clock_count_once() {
+        let mut c = FolderClocks::new();
+        let paths: Vec<_> = (0..=2000).rev().map(|i| format!("p{i:04}")).collect();
+        c.look(
+            MIN,
+            paths.iter().map(String::as_str).chain(["p2000", "p2000"]),
+            none,
+            0,
+        );
+        assert_eq!(c.seen.len(), 2000);
+        let held = c.held(MIN + T, T);
+        assert_eq!(held.held_paths, 2001);
+        assert_eq!(
+            held.first_paths,
+            [
+                "p0000", "p0001", "p0002", "p0003", "p0004", "p0005", "p0006", "p0007", "p0008",
+                "p0009",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_listed_path_keeps_a_complete_character_at_byte_two_hundred() {
+        let prefix = "a".repeat(198);
+        let exact = format!("{prefix}ü");
+        assert_eq!(listed(&format!("{exact}x")), exact);
+        assert_eq!(listed(&format!("{prefix}xü")), format!("{prefix}x"));
+    }
+
+    #[test]
+    fn the_older_of_the_path_and_commit_clocks_drives_periodic_events() {
+        for paths_first in [true, false] {
+            let mut c = FolderClocks::new();
+            if paths_first {
+                c.look(MIN, ["a"], none, 0);
+            } else {
+                c.look(MIN, [], none, 1);
+            }
+            c.look(MIN + H, ["a"], none, 1);
+            let first = c.due(MIN + H + T, T).expect("both held");
+            assert_eq!((first.held_paths, first.ahead_commits), (1, 1));
+            assert_eq!(c.due(MIN + 2 * T - 1, T), None);
+            assert_eq!(c.due(MIN + 2 * T, T), Some(first));
+        }
+    }
+
+    #[test]
+    fn replacing_the_oldest_path_can_lower_the_age_step_without_changing_the_count() {
+        let mut c = FolderClocks::new();
+        c.look(MIN, ["z"], none, 0);
+        c.look(MIN + H, ["a", "z"], none, 0);
+        c.look(MIN + T + 5 * MIN, ["a", "b", "z"], none, 0);
+        let now = MIN + 2 * T;
+        let first = c.due(now, T).expect("two held");
+        assert_eq!(first.first_paths, ["a", "z"]);
+        assert_eq!(first.oldest_held_ms, MIN);
+        c.look(now + 5 * MIN, ["a", "b"], none, 0);
+        let next = c
+            .due(now + 5 * MIN, T)
+            .expect("oldest is one threshold younger");
+        assert_eq!(next.first_paths, ["a", "b"]);
+        assert_eq!(next.oldest_held_ms, MIN + H);
+    }
+
+    #[test]
+    fn partial_decreases_are_reported_after_five_minutes_and_a_clear_ends_once() {
+        let mut c = FolderClocks::new();
+        c.look(0, ["a", "b"], none, 2);
+        let first = c.due(T, T).expect("initial");
+        assert_eq!((first.held_paths, first.ahead_commits), (2, 2));
+        c.look(T + MIN, ["a"], none, 2);
+        assert_eq!(c.due(T + 5 * MIN - 1, T), None);
+        let fewer = c.due(T + 5 * MIN, T).expect("one path gone");
+        assert_eq!((fewer.held_paths, fewer.ahead_commits), (1, 2));
+        c.look(T + 10 * MIN, ["a"], none, 1);
+        let pushed = c.due(T + 10 * MIN, T).expect("one commit pushed");
+        assert_eq!((pushed.held_paths, pushed.ahead_commits), (1, 1));
+        c.look(T + 15 * MIN, [], none, 0);
+        assert_eq!(c.due(T + 15 * MIN, T), Some(Held::default()));
+        assert_eq!(c.end(), None);
+    }
+
+    #[test]
     fn cutting_a_path_keeps_the_longest_complete_utf8_prefix() {
         let path = "aü🦀z";
         for (limit, expected) in ["", "a", "a", "aü", "aü", "aü", "aü", "aü🦀", path, path]
