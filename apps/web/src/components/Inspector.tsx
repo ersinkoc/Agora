@@ -206,7 +206,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
         {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined}
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
       </div>}
-    {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0">
+    {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0" data-changes-list="">
         {changed.map(a => <li key={a.id} className="min-w-0">
           <div className="flex items-center gap-1">
             <button type="button" className="ide-row min-w-0 flex-1 flex-wrap justify-between gap-x-3 gap-y-1 py-1.5" onClick={() => (onReview ? onReview(a.id) : onOpen(a.id))} title={`${visible(a.workspace)} · ${visible(a.machine)}`}>

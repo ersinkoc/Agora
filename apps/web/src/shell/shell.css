@@ -244,6 +244,11 @@
   .shell-main [data-board-lanes] > section { padding-inline: var(--space-2); border-color: var(--border); }
 }
 
+/* Changes in the main area (ADR-0024 Amendment B, S5): each agent's or shared folder's change is one of the window's cards, as Home's
+   tiles, holding its row and its files; the right sidebar's Changes tab keeps plain rows. */
+.shell-main [data-changes-list] { gap: var(--space-2); }
+.shell-main [data-changes-list] > li { padding: var(--space-1); border: 1px solid var(--color-card-line); border-radius: var(--radius-m); background: var(--color-card); color: var(--color-card-ink); }
+
 /* Machines: one machine per full-width row; what is open on it wraps under its details on a narrow window. */
 .shell-machines { display: grid; gap: var(--space-3); }
 .shell-machine {
