@@ -378,10 +378,10 @@ mod tests {
     fn a_path_is_held_once_its_clock_passes_the_threshold_and_starts_over_when_committed() {
         let mut c = FolderClocks::new();
         c.look(0, ["src/a.rs"], none, 0);
-        assert!(c.held(T - 1, T).is_empty());
+        assert!(c.held(T - 1, DEFAULT_THRESHOLD_MS).is_empty());
         // Edited again meanwhile: still the same clock.
         c.look(H, ["src/a.rs", "src/b.rs"], none, 0);
-        let h = c.held(T, T);
+        let h = c.held(T, DEFAULT_THRESHOLD_MS);
         assert_eq!((h.held_paths, h.oldest_held_ms), (1, 0));
         assert_eq!(h.first_paths, ["src/a.rs"]);
         // Committed (gone from the list), then changed again: a new clock.
@@ -652,8 +652,9 @@ mod tests {
     fn the_threshold_is_minutes_or_hours_from_thirty_minutes_to_a_day() {
         assert_eq!(parse_threshold("2h"), Some(T));
         assert_eq!(parse_threshold(" 30m "), Some(30 * MIN));
+        assert_eq!(parse_threshold("30m"), Some(MIN_THRESHOLD_MS));
         assert_eq!(parse_threshold("24h"), Some(24 * H));
-        assert_eq!(parse_threshold("1440m"), Some(24 * H));
+        assert_eq!(parse_threshold("1440m"), Some(MAX_THRESHOLD_MS));
         for bad in [
             "29m",
             "1441m",

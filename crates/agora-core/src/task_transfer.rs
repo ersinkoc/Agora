@@ -279,11 +279,13 @@ mod tests {
 
     #[test]
     fn every_out_of_bounds_field_refuses_the_whole_checkpoint_and_names_it() {
-        let long = "x".repeat(MAX_SUMMARY_BYTES + 1);
-        assert_eq!(
-            TaskCheckpoint::new(&long, &[sha1('a')], "", &[], 7, 0, agent("a")),
-            Err(CheckpointError::Summary)
-        );
+        // One past the task_checkpoint limits in mesh-tools.md, independent of the implementation.
+        for long in ["x".repeat(2049), format!("{}x", "ü".repeat(1024))] {
+            assert_eq!(
+                TaskCheckpoint::new(&long, &[sha1('a')], "", &[], 7, 0, agent("a")),
+                Err(CheckpointError::Summary)
+            );
+        }
         for bad in [
             "abc".to_string(),
             sha1('A'),
@@ -298,7 +300,7 @@ mod tests {
                 "{bad}"
             );
         }
-        let many: Vec<String> = (0..=MAX_COMMITS).map(|i| format!("{:040x}", i)).collect();
+        let many: Vec<String> = (0..17).map(|i| format!("{:040x}", i)).collect();
         assert_eq!(checkpoint(&many, "", &[]), Err(CheckpointError::Commits));
         assert_eq!(
             checkpoint(&[], "", &[]),
@@ -316,7 +318,7 @@ mod tests {
             );
         }
         assert_eq!(
-            checkpoint(&[], &"b".repeat(MAX_BRANCH_BYTES + 1), &[]),
+            checkpoint(&[], &"b".repeat(201), &[]),
             Err(CheckpointError::Branch)
         );
         for bad in ["/etc/passwd", "../up", "C:/x", "a/*", "a\0b", "."] {
@@ -326,7 +328,7 @@ mod tests {
                 "{bad:?}"
             );
         }
-        let paths: Vec<String> = (0..=MAX_PATHS).map(|i| format!("p{i}")).collect();
+        let paths: Vec<String> = (0..65).map(|i| format!("p{i}")).collect();
         assert_eq!(
             checkpoint(&[sha1('a')], "", &paths),
             Err(CheckpointError::Paths)

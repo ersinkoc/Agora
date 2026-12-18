@@ -1684,7 +1684,8 @@ next = { to = "say", max = 2 }
 
     #[test]
     fn hourly_usage_counts_future_checks_but_not_one_exactly_an_hour_old() {
-        let now = HOUR_MS + 11;
+        // Use an independent clock so a change to the window moves the boundary under test.
+        let now = 3_600_011;
         for (at, count) in [(10, 0), (11, 0), (12, 1), (now, 1), (now + 1, 1)] {
             let used = FlowUse {
                 checks: vec![at],

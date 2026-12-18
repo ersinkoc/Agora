@@ -346,6 +346,7 @@ mod tests {
             panic!("invalid JSON");
         };
         assert!(wire["error"]["message"].is_string());
+        assert_eq!(wire["error"]["code"], json!(-32000));
         let Message::ErrorResponse { code, data, .. } = m else {
             panic!("expected an error response");
         };
