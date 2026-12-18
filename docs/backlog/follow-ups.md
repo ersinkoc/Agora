@@ -78,7 +78,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
   `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
   its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
-  ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`).
+  ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`). Kept here until a real todo capture exists (agent-1 checked the Mac on 2026-12-18: Claude Code 2.1.346 offers no todo tool, no session of either Claude Code or Codex there holds one).
 - **win: the other `history_replay` probes still trap WINCH** (agent-108 on WHITE, 2026-12-11). On Windows, Git's sh loses a WINCH
   that comes while it starts `sleep` (about 1 run in 15 there), so `a_clear_the_node_applied_…` moved to polling `stty size`. `probe()`
   and the wrap test in `crates/agora-tui/tests/history_replay.rs` still trap WINCH around `sleep 0.1`; none has failed yet. If one
