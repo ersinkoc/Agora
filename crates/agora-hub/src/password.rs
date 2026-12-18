@@ -921,7 +921,8 @@ mod tests {
 
     #[test]
     fn an_address_is_locked_out_for_longer_each_time_up_to_an_hour() {
-        let g = Guard::new();
+        // Keep the monotonic clock fixed so scheduling delays cannot shorten the expected wait.
+        let (g, _) = hand_guard();
         let c = remote(1);
         let mut now = 0;
         for _ in 0..ADDRESS_FREE_FAILURES {
