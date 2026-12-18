@@ -882,8 +882,9 @@ fn without_a_node_the_cli_says_so_and_bad_arguments_print_usage() {
     assert!(err.contains("interactive terminal"), "{err}");
 }
 
-/// ADR-0093: a holder that speaks only link version 1 cannot keep structured agents across a node restart; doctor says so from the note
-/// the node leaves, as a warning (the exit status is the same), and never attaches to the holder or ends anything.
+/// t-6783 (t-10722): a holder that speaks only link version 1 or 2 is refused by the node; doctor names it from the note the node leaves
+/// (its process, its version, the agents it keeps unseen), as a warning (the exit status is the same), and never attaches to the holder
+/// or ends anything.
 #[test]
 fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
     if !agora_platform::HOLDER_BUILT {
@@ -911,35 +912,27 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
 
     let (code, out, err) = cli(&s, &["doctor"]);
     assert_eq!(code, base_code, "{out}{err}");
-    assert!(
-        out.contains(
-            "Chat agents on this machine are resumed after a local service restart, not kept running"
-        ),
-        "{out}"
-    );
-    assert!(out.contains("2 agents now"), "{out}");
-    assert_eq!(
-        out.contains("uses link version 1"),
-        !agora_platform::HOLDER_PROOF_REQUIRED,
-        "{out}"
-    );
+    // Fluent may wrap the values in isolation marks; the words are what is checked.
+    let plain = |o: &str| o.replace(['\u{2068}', '\u{2069}'], "");
+    let out = plain(&out);
+    let pid = fake.id();
+    let refused = |version: u16| {
+        format!("agent keeper (process {pid}) uses link version {version}, which this Agora no longer accepts")
+    };
+    assert!(out.contains(&refused(1)), "{out}");
+    assert!(out.contains("the 2 agents it keeps"), "{out}");
+    assert!(out.contains("agora down --agents"), "{out}");
     // Read only: no socket was made or used, and the holder still runs.
     assert!(!s.home.join("run/hold.sock").exists());
     assert!(fake.try_wait().unwrap().is_none());
 
-    // A version 2 holder has its own upgrade notice on Unix and can already keep structured agents.
+    // A version 2 holder is refused the same way (below the proof, ADR-0137).
     std::fs::write(&note, format!("2 {} {start}\n", fake.id())).unwrap();
     let (code, out, err) = cli(&s, &["doctor"]);
     assert_eq!(code, base_code, "{out}{err}");
-    assert!(
-        !out.contains("Chat agents on this machine are resumed"),
-        "{out}"
-    );
-    assert_eq!(
-        out.contains("uses link version 2"),
-        !agora_platform::HOLDER_PROOF_REQUIRED,
-        "{out}"
-    );
+    let out = plain(&out);
+    assert!(out.contains(&refused(2)), "{out}");
+    assert!(!out.contains(&refused(1)), "{out}");
 
     // Version 1 but the holder has ended: nothing.
     std::fs::write(&note, format!("1 {} {start}\n", fake.id())).unwrap();
