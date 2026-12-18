@@ -92,7 +92,8 @@ The old frame's Home keeps the five counts below; the phone's Home has none eith
    "Sizi bekliyor" in a narrow tile), the state goes under the name rather than the name breaking (t-10479); what it is doing in an inset mono well (two lines at most); in the
    foot grey tags for where it is (the project under a machine, the machine under a project, the branch) and changed files, the acting-without-asking bolt
    and the limit chip when they apply, the model and its reasoning effort ("opus · high", the provider's name in its tooltip;
-   ADR-0123), and how long it has been in this state. Once the agents run on more than one provider or model, a menu beside the
+   ADR-0123; a WrongStack terminal's model, effort and provider follow what its run says it runs now, then its launch settings;
+   ADR-0190 Amendment A), and how long it has been in this state. Once the agents run on more than one provider or model, a menu beside the
    grouping narrows the tiles to one provider or one model ("Every model" shows them all). **Needs you** is the amber tint with an amber hairline
    (the pulse is only the mark's, in the pill); **failed** is the red Failed pill (ADR-0102); hover is a stronger hairline and a one-pixel
    lift, never a shadow or a glow. An agent that finished while the person was not looking at it has a green **New** pill with the check

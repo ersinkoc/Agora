@@ -1579,11 +1579,19 @@ export const kindWords = (kind: string): string => kind.split(/[-_.]+/).filter(B
 /** `kindName`: the display name a machine reported for one of its kinds (Settings → Agents keeps the last list), when this window has it. */
 /** ADR-0123: an agent's provider: its kind's, as its machine's manifest names it, else the first part of a `provider/model` model id
  *  (a kind that uses many providers, such as opencode); empty when neither says. */
-export function providerOf(kindProvider: string | undefined, model: string): string {
-  if (kindProvider && /^[a-z0-9-]{1,32}$/.test(kindProvider)) return kindProvider;
+const PROVIDER_WORD = /^[a-z0-9-]{1,32}$/;
+// ADR-0190 Amendment A: the provider an agent says it runs now (a host's `provider` option, category `model_config`), else the one it was
+// started with (its `provider` launch setting): the first that is a plain provider word, '' when neither is.
+export function chosenProvider(a: Pick<AgentV, 'session' | 'launchSettings'>): string {
+  const reported = a.session?.config?.find((o) => o.id === 'provider' && o.category === 'model_config')?.current;
+  return [reported, a.launchSettings?.find((s) => s.id === 'provider')?.value].find((p) => p && PROVIDER_WORD.test(p)) ?? '';
+}
+export function providerOf(kindProvider: string | undefined, model: string, chosen = ''): string {
+  if (chosen && PROVIDER_WORD.test(chosen)) return chosen;
+  if (kindProvider && PROVIDER_WORD.test(kindProvider)) return kindProvider;
   const at = model.indexOf('/');
   const first = at > 0 ? model.slice(0, at).toLowerCase() : '';
-  return /^[a-z0-9-]{1,32}$/.test(first) ? first : '';
+  return PROVIDER_WORD.test(first) ? first : '';
 }
 
 // `kindRuns`: how a kind runs on a machine (`runsAs` of its reported level), when the window knows it.
@@ -1671,7 +1679,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.account ? { account: a.account } : {}),
       ...(a.launchSettings?.length ? { launchSettings: a.launchSettings.map((s): [string, string] => [s.id, s.value]) } : {}),
       ...me,
-      provider: providerOf(shownKind ? kindProvider?.(a.nodeId, shownKind) : undefined, me.model),
+      provider: providerOf(shownKind ? kindProvider?.(a.nodeId, shownKind) : undefined, me.model, chosenProvider(a)),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.map((h) => h.action) } : {}),
       ...(a.sharedItems?.some((i) => !i.notGiven) ? { sharedItems: a.sharedItems.filter((i) => !i.notGiven).map((i) => i.name) } : {}),
       ...(a.sharedItems?.some((i) => i.notGiven) ? { notGivenItems: a.sharedItems.flatMap((i) => (i.notGiven ? [{ name: i.name, code: i.notGiven }] : [])) } : {}),
