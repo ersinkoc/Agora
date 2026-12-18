@@ -393,10 +393,13 @@ pushed.
   - Windows, not decided;
   - the real-run proofs.
 
-## Amendment B (Proposed 2026-12-18, t-10675): a macOS node says it keeps its confined terminal agents, in a word of its own
+## Amendment B (Accepted 2026-12-18, t-10675): a macOS node says it keeps its confined terminal agents, in a word of its own
 
 Proposed by mac/agent-14 on agent-224's card and decision ("B in principle"). It adds one capability name to decision 7, and no
-message. Nothing of it is built before the maintainer's decision.
+message.
+
+**Accepted** 2026-12-18 by the maintainer, about 23:35, relayed by agent-224: "adr ler için önerilerini onaylıyorum" (his recommendation
+was this amendment as written). Built by mac/agent-14; readers agent-224 and agent-249.
 
 **Context.** The window counts a machine's confined agents as stopping at a restart or an update unless the machine offers
 `node.holder.confined.v1` (decision 7). A macOS node does not offer it: a confined adapter there stays the node's own start (decision 3

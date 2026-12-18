@@ -37,6 +37,15 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-18 · A macOS node says it keeps its confined terminal agents (ADR-0160 Amendment B, t-10675)
+
+The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
+[ADR-0160 Amendment B](../adr/0160-a-confined-agent-starts-without-forking-the-node.md#amendment-b-accepted-2026-12-18-t-10675-a-macos-node-says-it-keeps-its-confined-terminal-agents-in-a-word-of-its-own)
+is Accepted: a macOS node offers `node.holder.confined_terminals.v1` (never together with `node.holder.confined.v1`) while it has the
+evidence that it keeps its confined terminal agents through a restart; the window counts a machine's confined agents as stopping at a
+restart only when it offers neither word. No message and no schema change; the hub's published list goes from 35 to 36 of 48. Built by
+agent-14 (mac); readers agent-224 and agent-249.
+
 ### 2026-12-18 · A hook shell that starts under Windows confinement (ADR-0050 Amendment E, t-10808)
 
 The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
