@@ -351,3 +351,22 @@ a test with the events as the hub sends them. (c) Docs: mesh-tools.md (the host-
 
 **Question for the maintainer.** Version 2 as above (three optional plain values on the existing report, carried into the existing
 session events, no schema change): yes or no?
+
+## Build note (Amendment A, slice (a): the node, t-10413 part 2)
+
+- `host_probe::HOST_PROTOCOL` is 2: a tool listing `[1, 2]` (WrongStack 1.8.16, the fake host) is started with
+  `AGORA_HOST_PROTOCOL=2`; one listing only `[1]` still gets 1. `host_events` knows `route_changed` at version 2 only (the state its
+  line says, no mail); at version 1 it stays an unknown word.
+- The mesh server reads `provider`, `model` and `effort` (strings only) from a report line and hands them on only after the report was
+  taken (process, token, `seq`). The node keeps them only from a run in host mode at version 2 and only when the peer is the process
+  it started (`peer == report_root`); each value is checked alone (`host_values::plain`: empty, or a launch setting's plain value
+  without `://`). Nothing of them is logged or audited.
+- `host_values::RunValues` (plain data) keeps per agent and run the values last sent and the latest waiting ones; a report that
+  changes nothing sends nothing, a new run starts afresh, at most 1024 agents are followed. The event sink records them at once when
+  the agent's last send is a second old or more, else on the supervision tick once it is (`flush_host_values`, next to
+  `flush_usage`): `AgentSessionOptions { current_model }` with no modes or models, and `AgentSessionConfig` with `effort`
+  (`THOUGHT_LEVEL`) and `provider` (`MODEL_CONFIG`) selects, no names, no choices, an option left out while its value is empty.
+- The fake host's script steps take `provider`, `model` and `effort` for `report` and `child_report`. `tests/host_values.rs` covers a
+  version 2 run's `session_start` with all three, a child's `route_changed` (taken, its model never sent, also past the gap), a bad
+  effort and a provider with `://` each dropped alone, an empty model, and (Unix: a script tool that lists `[1]`) a version 1 run
+  whose values are never taken. Removing the own-process check or the version check each turns it red.

@@ -87,6 +87,10 @@ pub struct Step {
     pub state: Option<String>,
     /// The session id the report carries.
     pub session_id: Option<String>,
+    /// ADR-0190 Amendment A: the provider, model and effort the report (or the child's) carries, each as written.
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     /// Have a child of this process send the report (decision 6: a descendant).
     pub child_report: Option<String>,
     /// Send this exact line (`@TOKEN@` replaced by the token, `@SEQ@` by the next `seq`).
@@ -189,8 +193,8 @@ fn send_line(line: &str) -> Option<String> {
     (!answer.is_empty()).then_some(answer)
 }
 
-/// The report line for `event` (ADR-0118's shape with ADR-0190's `event`).
-fn report_line(event: &str, state: &str, session_id: Option<&str>) -> String {
+/// The report line for `event` (ADR-0118's shape with ADR-0190's `event`, and Amendment A's values of `step`, if any).
+fn report_line(event: &str, state: &str, session_id: Option<&str>, step: Option<&Step>) -> String {
     let mut params = serde_json::json!({
         "token": token(),
         "state": state,
@@ -199,6 +203,17 @@ fn report_line(event: &str, state: &str, session_id: Option<&str>) -> String {
     });
     if let Some(id) = session_id {
         params["session_id"] = id.into();
+    }
+    if let Some(step) = step {
+        for (key, value) in [
+            ("provider", &step.provider),
+            ("model", &step.model),
+            ("effort", &step.effort),
+        ] {
+            if let Some(value) = value {
+                params[key] = value.as_str().into();
+            }
+        }
     }
     serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state", "params": params})
         .to_string()
@@ -240,13 +255,13 @@ pub fn child_send(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Reports `event` and logs the node's answer (with any `mail` part).
-fn report(event: &str, state: Option<&str>, session_id: Option<&str>) {
+/// Reports `event` (with `step`'s values) and logs the node's answer (with any `mail` part).
+fn report(event: &str, state: Option<&str>, session_id: Option<&str>, step: Option<&Step>) {
     let state = state.unwrap_or_else(|| state_of(event));
     let mut out = std::io::stdout();
     let _ = write!(out, "HOST {event} {state}\r\n");
     let _ = out.flush();
-    let answer = send_line(&report_line(event, state, session_id));
+    let answer = send_line(&report_line(event, state, session_id, step));
     log(
         serde_json::json!({"kind": "report", "event": event, "state": state, "answer": answer_value(answer.as_deref())}),
     );
@@ -490,12 +505,17 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut bridge = start_mesh(mcp_config.as_deref(), ack);
     for step in &steps {
         if let Some(event) = &step.report {
-            report(event, step.state.as_deref(), step.session_id.as_deref());
+            report(
+                event,
+                step.state.as_deref(),
+                step.session_id.as_deref(),
+                Some(step),
+            );
         } else if let Some(event) = &step.child_report {
             let state = step.state.as_deref().unwrap_or_else(|| state_of(event));
             from_child(
                 "child_report",
-                &report_line(event, state, step.session_id.as_deref()),
+                &report_line(event, state, step.session_id.as_deref(), Some(step)),
             );
         } else if let Some(line) = &step.raw_report {
             let line = line
@@ -525,8 +545,8 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut input = std::io::stdin().lock();
     while input.read_until(b'\n', &mut line).is_ok_and(|n| n != 0) {
         line.clear();
-        report("turn_start", None, None);
-        report("turn_end", None, None);
+        report("turn_start", None, None, None);
+        report("turn_end", None, None, None);
     }
     if let Some(child) = bridge.as_mut() {
         let _ = child.kill();

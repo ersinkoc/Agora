@@ -278,8 +278,9 @@ impl State {
     }
 }
 
-/// ADR-0093 (#932): the last `AgentSessionOptions`, `AgentSessionConfig` and `AgentCommands` the node recorded for an adapter agent. The
-/// adapter of an agent the holder kept is not initialised again and does not report them again, so a node that takes it up shows them
+/// ADR-0093 (#932): the last `AgentSessionOptions`, `AgentSessionConfig` and `AgentCommands` the node recorded for an agent: an adapter
+/// agent's, or the provider, model and effort a host-mode terminal reported (ADR-0190 Amendment A). Neither reports them again after
+/// the holder kept it (an adapter is not initialised again; a run taken up keeps no host mode), so a node that takes it up shows them
 /// from here: its modes and settings, and whether one in use makes it act without asking.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct KeptSession {

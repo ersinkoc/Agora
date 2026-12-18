@@ -173,7 +173,7 @@ fn a_host_is_woken_by_a_notice_it_acknowledges() {
             panic!("not started");
         };
         let agent = AgentId::new(&s.agent_id);
-        if n.supervisor.lock().unwrap().host_protocol(&agent) == Some(1) {
+        if n.supervisor.lock().unwrap().host_protocol(&agent) == Some(2) {
             break agent;
         }
         assert!(Instant::now() < end, "never started in host mode");

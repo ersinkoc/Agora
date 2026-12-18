@@ -162,7 +162,7 @@ impl Hosted {
                 panic!("not started");
             };
             let agent = AgentId::new(&s.agent_id);
-            if node.supervisor.lock().unwrap().host_protocol(&agent) == Some(1) {
+            if node.supervisor.lock().unwrap().host_protocol(&agent) == Some(2) {
                 break agent;
             }
             assert!(Instant::now() < end, "never started in host mode");

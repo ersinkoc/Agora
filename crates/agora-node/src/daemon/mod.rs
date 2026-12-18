@@ -242,6 +242,9 @@ pub struct EventSink {
     hooks_dir: std::sync::OnceLock<PathBuf>,
     /// Usage reports gathered before they are logged ([`crate::usage_merge`]). Never held with `log`.
     usage: Mutex<crate::usage_merge::UsageMerge>,
+    /// ADR-0190 Amendment A: the provider, model and effort host-mode runs said, and what of them waits for its gap
+    /// ([`crate::host_values`]). Never held with `log`.
+    host_values: Mutex<crate::host_values::RunValues>,
     /// #1147 (audit of #1157): the node's secret values, replaced in the agent's own words an event carries (see `redact_body`).
     secrets: std::sync::OnceLock<Arc<crate::transcript::Store>>,
     /// F2041: the devices this node last said it trusts, said again by every announcement. Held while that is recorded, so an
@@ -1007,6 +1010,24 @@ impl crate::mesh_server::StateReports for HookReports {
                 },
             )
             .map_err(|_| "stale")
+    }
+
+    /// ADR-0190 Amendment A point 2: a run in host mode at version 2 or above, from the process the node started (its root itself,
+    /// never one below it: a child's report keeps its state and its values are dropped). Each value that is not plain is dropped
+    /// alone. Never logged or audited.
+    fn host_values(&self, agent: &AgentId, peer: Option<u32>, said: crate::host_values::Said<'_>) {
+        let (root, protocol, run) = {
+            let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                sup.report_root(agent),
+                sup.host_protocol(agent),
+                sup.live_run_id(agent),
+            )
+        };
+        if protocol.is_none_or(|p| p < 2) || root.is_none() || peer != root {
+            return;
+        }
+        self.events.host_values(agent, run, said.checked());
     }
 
     /// ADR-0158: the rule of the reports, asked without waiting on the supervisor (a launch holds it while the agent's bridge

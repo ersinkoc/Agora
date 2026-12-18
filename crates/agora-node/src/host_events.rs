@@ -12,8 +12,8 @@ pub struct HostEvent {
     pub mail: Option<Role>,
 }
 
-/// The events of protocol version 1 ([`crate::host_probe::HOST_PROTOCOL`]). `route_changed` is version 2's and is not here: a v1 run
-/// that sends it is reporting an unknown event.
+/// The events of protocol version 1. `route_changed` is version 2's ([`V2_EVENTS`]): a version 1 run that sends it is reporting an
+/// unknown event.
 const EVENTS: &[(&str, Option<&str>, Option<Role>)] = &[
     ("session_start", Some("idle"), None),
     ("turn_start", Some("working"), Some(Role::Context)),
@@ -28,13 +28,19 @@ const EVENTS: &[(&str, Option<&str>, Option<Role>)] = &[
     ("exit_error", Some("done"), None),
 ];
 
+/// ADR-0190 Amendment A: the events version 2 adds. `route_changed` says the run's provider, model or effort changed
+/// ([`crate::host_values`]); the run's state is the one its report says, and its answer carries no mail.
+const V2_EVENTS: &[(&str, Option<&str>, Option<Role>)] = &[("route_changed", None, None)];
+
 /// The meaning of `event` for a host speaking `protocol`; `None` for a word this node does not know.
 pub fn of(event: &str, protocol: u32) -> Option<HostEvent> {
     if protocol == 0 {
         return None;
     }
+    let v2: &[_] = if protocol >= 2 { V2_EVENTS } else { &[] };
     EVENTS
         .iter()
+        .chain(v2)
         .find(|(word, _, _)| *word == event)
         .map(|&(_, state, mail)| HostEvent { state, mail })
 }
@@ -86,5 +92,13 @@ mod tests {
         assert_eq!(of("Stop", 1), None);
         assert_eq!(of("something_new", 1), None);
         assert_eq!(of("turn_end", 0), None);
+    }
+
+    #[test]
+    fn version_2_knows_route_changed_as_a_plain_report_and_keeps_version_1_s_table() {
+        let changed = of("route_changed", 2).unwrap();
+        assert_eq!((changed.state, changed.mail), (None, None));
+        assert_eq!(of("turn_end", 2), of("turn_end", 1));
+        assert_eq!(of("something_new", 2), None);
     }
 }

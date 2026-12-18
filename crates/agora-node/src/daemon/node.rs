@@ -2072,6 +2072,7 @@ impl Node {
                             );
                         }
                         ev.flush_usage();
+                        ev.flush_host_values();
                         std::thread::sleep(TICK);
                     }
                 })?

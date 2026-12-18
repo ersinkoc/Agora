@@ -201,7 +201,7 @@ fn a_host_s_events_say_its_state_and_only_its_own_process_gets_its_mail() {
             panic!("not started");
         };
         let agent = AgentId::new(&s.agent_id);
-        if n.supervisor.lock().unwrap().host_protocol(&agent) == Some(1) {
+        if n.supervisor.lock().unwrap().host_protocol(&agent) == Some(2) {
             break agent;
         }
         assert!(Instant::now() < end, "never started in host mode");

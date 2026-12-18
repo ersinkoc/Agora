@@ -134,6 +134,7 @@ impl EventSink {
             github_receipts: std::sync::OnceLock::new(),
             hooks_dir: std::sync::OnceLock::new(),
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
+            host_values: Mutex::default(),
             secrets: std::sync::OnceLock::new(),
             activity: std::sync::OnceLock::new(),
             self_update_lines: crate::self_updates::OutputQueue::default(),
@@ -782,6 +783,76 @@ impl EventSink {
         for worktree_id in crate::workspaces::removed_ids(path, root) {
             self.record(Body::WorktreeRemoved(v1::WorktreeRemoved { worktree_id }));
         }
+    }
+
+    /// ADR-0190 Amendment A: `agent`'s run `run` in host mode said its provider, model or effort (`said`, already checked). What it
+    /// runs now is recorded at once, or when its gap has passed ([`Self::flush_host_values`]).
+    pub fn host_values(
+        &self,
+        agent: &AgentId,
+        run: Option<[u8; 16]>,
+        said: crate::host_values::Said<'_>,
+    ) {
+        let now = self
+            .host_values
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .said(agent.as_str(), run, said, std::time::Instant::now());
+        if let Some(values) = now {
+            self.record_host_values(agent.as_str(), &values);
+        }
+    }
+
+    /// ADR-0190 Amendment A: records the host values whose gap has passed. Called on every supervision tick.
+    pub fn flush_host_values(&self) {
+        let due = self
+            .host_values
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .due(std::time::Instant::now());
+        for (agent, values) in due {
+            self.record_host_values(&agent, &values);
+        }
+    }
+
+    /// ADR-0190 Amendment A point 3: what a host-mode run runs, as the session events the window already reads: the model as
+    /// `AgentSessionOptions.current_model` (no modes, no models listed), the effort and the provider as `AgentSessionConfig` options
+    /// `effort` (`THOUGHT_LEVEL`) and `provider` (`MODEL_CONFIG`), with no choices and no names (the window labels them). A value not
+    /// known now is an empty model, or no option.
+    fn record_host_values(&self, agent: &str, values: &crate::host_values::Values) {
+        self.record(Body::AgentSessionOptions(v1::AgentSessionOptions {
+            agent_id: agent.to_string(),
+            current_model: values.model.clone(),
+            ..Default::default()
+        }));
+        let option = |id: &str, category: v1::SessionConfigCategory, current: &str| {
+            (!current.is_empty()).then(|| v1::SessionConfigOption {
+                id: id.to_string(),
+                category: category as i32,
+                r#type: v1::SessionConfigType::Select as i32,
+                current: current.to_string(),
+                ..Default::default()
+            })
+        };
+        let options = [
+            option(
+                "effort",
+                v1::SessionConfigCategory::ThoughtLevel,
+                &values.effort,
+            ),
+            option(
+                "provider",
+                v1::SessionConfigCategory::ModelConfig,
+                &values.provider,
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.record(Body::AgentSessionConfig(v1::AgentSessionConfig {
+            agent_id: agent.to_string(),
+            options,
+        }));
     }
 
     pub fn flush_usage(&self) {

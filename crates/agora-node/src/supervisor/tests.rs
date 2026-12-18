@@ -4724,7 +4724,7 @@ mod host_launch_tests {
         // The probe has answered (it is warmed on a thread of its own in the node).
         assert!(matches!(
             sup.host_probes.choice(&program, &spec),
-            crate::host_probe::Choice::Host { protocol: 1, .. }
+            crate::host_probe::Choice::Host { protocol: 2, .. }
         ));
         let a = sup
             .start(&start_request(&repo, &root), Instant::now())
@@ -4735,7 +4735,7 @@ mod host_launch_tests {
             "{}",
             text.lines().next().unwrap_or("")
         );
-        assert_eq!(var(&text, "AGORA_HOST_PROTOCOL"), Some("1"));
+        assert_eq!(var(&text, "AGORA_HOST_PROTOCOL"), Some("2"));
         let own = agora_platform::own_program().unwrap();
         assert_eq!(var(&text, "AGORA_AGENT_BIN"), Some(own.to_str().unwrap()));
         let socket = sup
@@ -4751,7 +4751,7 @@ mod host_launch_tests {
             var(&text, "AGORA_REPORT_TOKEN").map(str::to_string),
             sup.report_token(&a)
         );
-        assert_eq!(sup.host_protocol(&a), Some(1));
+        assert_eq!(sup.host_protocol(&a), Some(2));
         let _ = std::fs::remove_dir_all(&root);
     }
 

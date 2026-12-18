@@ -51,6 +51,7 @@ pub mod hook_mail;
 pub mod host_events;
 pub mod host_notice;
 pub mod host_probe;
+pub mod host_values;
 pub mod hub_find;
 pub mod hub_notify;
 pub mod hub_record;

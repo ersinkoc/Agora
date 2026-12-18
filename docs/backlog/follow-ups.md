@@ -439,6 +439,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   run's; WrongStack's ids are read from file contents, not chosen by the node or named by the file, so neither the `clear` proof
   (no file of that id) nor the node-chosen id holds. `resume` could use the transcript index (`session_list::list` by id, this account
   and worktree); `clear` needs a new proof or a node-chosen id.
+- **A host-mode run's reported provider, model and effort across a node restart** (t-10413, ADR-0190 Amendment A, 2026-12-18). Read
+  from the code, untested end to end: the ledger keeps the last `AgentSessionOptions`/`AgentSessionConfig` the node recorded for the
+  run, and `announce_present` re-states them after the take-up's `AgentStarted`, so the tile keeps the last values while the run (taken
+  up without host mode) cannot report new ones. A test: a version 2 fake host with values, the node restarted, the take-up's events.
 
 ## Windows (**win**)
 

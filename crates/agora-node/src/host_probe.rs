@@ -12,8 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use agora_adapters::manifest::HostSpec;
 
-/// The highest host protocol version this node speaks (ADR-0190 is version 1).
-pub const HOST_PROTOCOL: u32 = 1;
+/// The highest host protocol version this node speaks: ADR-0190 is version 1, its Amendment A version 2 (the provider, model and
+/// effort a run reports, [`crate::host_values`], and `route_changed`).
+pub const HOST_PROTOCOL: u32 = 2;
 /// How long the probe may take.
 pub const PROBE_WAIT: Duration = Duration::from_secs(3);
 /// The most output the probe may write; more is "not a host".
@@ -312,16 +313,25 @@ mod tests {
         let screen = |reported, why| Choice::Screen { reported, why };
         assert_eq!(
             choose(r#"{"hostProtocol":{"version":1,"agoraVersions":[1,2]}}"#),
-            host(1, 1)
+            host(1, 2)
         );
         assert_eq!(
             choose(r#"{"hostProtocol":{"version":3,"agoraVersions":[1]}}"#),
             host(3, 1)
         );
-        // A tool that speaks only versions above this node's: the screen.
+        // Amendment A: version 2 alone is spoken too; a version above this node's is not.
         assert_eq!(
             choose(r#"{"hostProtocol":{"version":2,"agoraVersions":[2]}}"#),
-            screen(Some(2), NotHost::NoCommonVersion)
+            host(2, 2)
+        );
+        assert_eq!(
+            choose(r#"{"hostProtocol":{"version":2,"agoraVersions":[1,2,3]}}"#),
+            host(2, 2)
+        );
+        // A tool that speaks only versions above this node's: the screen.
+        assert_eq!(
+            choose(r#"{"hostProtocol":{"version":3,"agoraVersions":[3]}}"#),
+            screen(Some(3), NotHost::NoCommonVersion)
         );
         assert_eq!(
             choose(r#"{"hostProtocol":{"version":0,"agoraVersions":[0]}}"#),
@@ -374,10 +384,10 @@ mod tests {
         // `min` above what the node speaks: never host mode.
         assert_eq!(
             super::choose(
-                &spec(2),
-                Ok(br#"{"hostProtocol":{"version":2,"agoraVersions":[1,2]}}"#)
+                &spec(3),
+                Ok(br#"{"hostProtocol":{"version":3,"agoraVersions":[1,2,3]}}"#)
             ),
-            screen(Some(2), NotHost::NoCommonVersion)
+            screen(Some(3), NotHost::NoCommonVersion)
         );
     }
 
@@ -409,7 +419,7 @@ mod tests {
         write(r#"printf '{"hostProtocol":{"version":1,"agoraVersions":[1,2]}}\n'"#);
         let host = Choice::Host {
             reported: 1,
-            protocol: 1,
+            protocol: 2,
         };
         assert_eq!(probes.choice(&program, &spec(1)), host);
         assert_eq!(probes.choice(&program, &spec(1)), host);
@@ -525,7 +535,7 @@ mod tests {
             choose(&spec, Ok(answer)),
             Choice::Host {
                 reported: 1,
-                protocol: 1
+                protocol: 2
             }
         );
     }

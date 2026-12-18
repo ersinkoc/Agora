@@ -5,7 +5,7 @@
 //!
 //! Out of scope here, by design: a host that drops out by exiting (its run ends, so there is nothing left to wake: the ended run's
 //! mail is ADR-0167's, covered with it), and "a tool listing `[1, 2]` sends no `route_changed`" (that is the tool's own behaviour,
-//! which no node can make or stop; the node's side, `AGORA_HOST_PROTOCOL=1`, is checked below).
+//! which no node can make or stop; the node's side, `AGORA_HOST_PROTOCOL=2` for a tool listing `[1, 2]`, is checked below).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
@@ -129,7 +129,7 @@ struct Case {
 /// Decision 8's matrix, both directions. A kind without `[host]` (the old node) is never probed and starts its tool as the screen
 /// kinds do, whatever the tool could do; a new node whose tool gives no usable answer (no `hostProtocol`, a version below `min`, not
 /// JSON, over 64 KiB, no answer within the probe's wait, a failing exit) starts it the same way: no `--from-agora`, none of the four
-/// host variables, the typed wake. A tool listing `[1, 2]` is started at version 1, the highest this node speaks.
+/// host variables, the typed wake. A tool listing `[1, 2]` is started at version 2, the highest this node speaks (ADR-0190 Amendment A).
 #[cfg(unix)]
 #[test]
 fn each_answer_to_the_probe_decides_the_launch_and_the_wake_route() {
@@ -263,11 +263,11 @@ fn each_answer_to_the_probe_decides_the_launch_and_the_wake_route() {
         if case.host {
             assert!(args.contains("--from-agora"), "{}: {args}", case.kind);
             assert!(
-                text.lines().any(|l| l == "AGORA_HOST_PROTOCOL=1"),
+                text.lines().any(|l| l == "AGORA_HOST_PROTOCOL=2"),
                 "{}: the version this node speaks",
                 case.kind
             );
-            assert_eq!(protocol, Some(1), "{}", case.kind);
+            assert_eq!(protocol, Some(2), "{}", case.kind);
             assert_eq!(route, Some(Route::Host), "{}", case.kind);
         } else {
             assert!(!args.contains("--from-agora"), "{}: {args}", case.kind);
@@ -384,7 +384,7 @@ fn a_host_that_stops_acknowledging_is_never_typed_into_and_its_sender_is_told() 
     let end = Instant::now() + Duration::from_secs(30);
     let agent = loop {
         let agent = start(&mut c, "silent");
-        if n.supervisor.lock().unwrap().host_protocol(&agent) == Some(1) {
+        if n.supervisor.lock().unwrap().host_protocol(&agent) == Some(2) {
             break agent;
         }
         assert!(Instant::now() < end, "never started in host mode");

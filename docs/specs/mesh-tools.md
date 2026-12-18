@@ -1098,6 +1098,15 @@ before its answer, or of a program that answers no version, runs as the screen k
   rules of ADR-0175, counts and words only. Those events, and `agora/notify_ack`, are taken only from the process the node started,
   never from one it started in turn (`process`).
 - **Its session** is the first one it reports; another id in the same run is refused `session`.
+- **What it runs** (ADR-0190 Amendment A, version 2): a run told `AGORA_HOST_PROTOCOL=2` may add `provider`, `model` and `effort` (each a
+  string; empty: not known now) to `session_start` and to any later report once one changed, `route_changed` among them (a version 2
+  event: the state its line says, no mail). Only a line that names an `event` carries them; on a plain report line they are ignored. They are taken only from the process the node started (from a process below it the report
+  counts and its values are dropped), each only if it is a plain value (an ASCII letter or digit first, then letters, digits and
+  `. _ : / @ + -`, at most 128 characters, no `://`; one that fails is dropped alone), and never logged, audited or put on a command
+  line (a resume uses the run's launch settings). The window gets them, at most once a second per agent with the latest winning, as
+  `AgentSessionOptions.current_model` and the `AgentSessionConfig` options `effort` (`THOUGHT_LEVEL`) and `provider` (`MODEL_CONFIG`),
+  with no choices: nothing to pick, the line shows what the run runs. A version 1 run sends none. Each start of the agent (a resume, a
+  restart) begins its line again from its launch settings, as for any agent (ADR-0104), until its new run says its own.
 - **Its wake** is a notification on its own mesh connection, which it acknowledges (above, "A run in host mode", and
   `agora/notify_ack`); it is never typed into. A run of a `[host]` kind taken up from the holder after a node restart is neither typed
   into nor woken until its next launch.

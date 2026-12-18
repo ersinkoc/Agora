@@ -779,6 +779,17 @@ pub trait StateReports: Send + Sync {
         Err("disabled")
     }
 
+    /// ADR-0190 Amendment A: the provider, model and effort a report said (`said`, unchecked), handed on only once the report itself
+    /// was taken (its process, token and `seq`). The taker keeps them only from a run in host mode at version 2 and only from its own
+    /// process. A taker that does not follow host runs drops them.
+    fn host_values(
+        &self,
+        _agent: &AgentId,
+        _peer: Option<u32>,
+        _said: crate::host_values::Said<'_>,
+    ) {
+    }
+
     /// ADR-0158: whether the process `peer` (the one that connected, `None` when it cannot be read) may speak as `agent` on its
     /// socket: the agent's own process (a terminal agent's terminal process, an adapter or ACP agent's adapter process) or one below
     /// it, by the rule of the reports (T80). An endpoint for an agent the supervisor does not hold admits any. `None` for an agent
@@ -835,6 +846,16 @@ fn mail_ask(p: Option<&Value>, arrived: Instant, within: Duration) -> Option<Mai
         arrived,
         within,
     })
+}
+
+/// ADR-0190 Amendment A: the `provider`, `model` and `effort` of a report's params, each only when it is a string.
+fn host_said(p: Option<&Value>) -> crate::host_values::Said<'_> {
+    let str_of = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str);
+    crate::host_values::Said {
+        provider: str_of("provider"),
+        model: str_of("model"),
+        effort: str_of("effort"),
+    }
 }
 
 /// t-6331: a [`REPORT_STATE_METHOD`] line that asks to stand by in the run's `Stop` hook for `secs` seconds (`stand_s`): after its
@@ -1250,7 +1271,15 @@ fn report_reply_within(
                 };
                 match mail_ask(p, arrived, within) {
                     // ADR-0175 decision 1: only the count and what to do with it; never a body, a sender or a subject.
-                    Some(ask) => r.report_mail(agent, peer, &report, &ask),
+                    Some(ask) => {
+                        let taken = r.report_mail(agent, peer, &report, &ask);
+                        // ADR-0190 Amendment A: a host's values, only once its report was taken.
+                        let said = host_said(p);
+                        if taken.is_ok() && !said.is_empty() {
+                            r.host_values(agent, peer, said);
+                        }
+                        taken
+                    }
                     None => r
                         .report(
                             agent,
