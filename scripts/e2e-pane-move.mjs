@@ -40,7 +40,18 @@ try {
   // The first load can be slow in WebKit (seen once on Windows): the setup waits longer than the checks.
   await page.waitForSelector('[data-layout-root]', { timeout: 60000 });
   // p1 is Usage, not the fleet: the window shell closes fleet panes (Home is its own place), and no check reads p1's kind.
-  await page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split(pane('p1', 'usage'), pane('p2', 'tasks'), pane('p3', 'messages'))));
+  // A layout is seeded for the next load by an init script that writes it before the page's own code runs (t-10669): the page saves its
+  // own layout 200 ms after it changes, and under load that save landed between a direct localStorage write and the reload, so the
+  // reload showed the page's layout (60 s wait for #pane-p1, 2 of 6 parallel runs on the Mac at load ~40).
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const next = sessionStorage.getItem('pane-move-layout');
+    if (next) {
+      localStorage.setItem('agora.workspace.v1', next);
+      sessionStorage.removeItem('pane-move-layout');
+    }
+  });
+  await page.evaluate((v) => sessionStorage.setItem('pane-move-layout', v), layout(split(pane('p1', 'usage'), pane('p2', 'tasks'), pane('p3', 'messages'))));
   await page.reload();
   await page.waitForSelector('#pane-p1', { timeout: 60000 });
   await page.waitForSelector('#pane-p2');
@@ -150,14 +161,6 @@ try {
   const sibling = agentPane('p2');
   const third = agentPane('p3');
   await goPlace(page, 'Agents');
-  await page.addInitScript(() => {
-    if (window !== window.top) return;
-    const next = sessionStorage.getItem('pane-move-layout');
-    if (next) {
-      localStorage.setItem('agora.workspace.v1', next);
-      sessionStorage.removeItem('pane-move-layout');
-    }
-  });
   const seed = async (root) => {
     await page.evaluate((next) => sessionStorage.setItem('pane-move-layout', next), layout(root));
     await page.reload();
@@ -230,12 +233,15 @@ try {
 
   const terminal = agentPane('p4', 'shell', 'terminal');
   await seed(split(group, terminal));
-  const checkCapture = async (id, target, over) => {
+  const checkCapture = async (id, target, over, overPane) => {
     const tab = page.locator(`#tab-${id}`);
     await tab.evaluate((el) => el.addEventListener('pointerdown', (ev) => { el.dataset.testPointer = ev.pointerId; }, { once: true }));
     const source = await box(`#tab-${id}`);
     await drag({ x: source.x + 8, y: source.y + source.height / 2 }, target, {
       preview: async () => {
+        // The release must come once the page has the drop target under the pointer (`data-drop` names its pane): under load the page
+        // handles the moves late, and a release before that drops on whatever it last had (t-10669: M11 red in 1 of 6 runs at load ~40).
+        await page.locator(`[data-drop="${overPane}"]`).waitFor({ timeout: 10000 }).catch(() => {});
         const { captured, cursor, pointer } = await tab.evaluate((el) => ({
           captured: el.hasPointerCapture(Number(el.dataset.testPointer)), cursor: getComputedStyle(el).cursor, pointer: el.dataset.testPointer,
         }));
@@ -244,8 +250,11 @@ try {
       },
     });
   };
-  const screen = await box('#pane-p4 .xterm-screen');
-  await checkCapture('p1', { x: screen.x + screen.width / 2, y: screen.y + screen.height * 0.9 }, 'the terminal');
+  // The terminal's pane frame, not its `.xterm-screen`: the screen is sized by the terminal's own fit after the pane is drawn, and under
+  // load a box read before that put the release beside the pane, so the tab docked to its right (t-10669: M11 red in 1 of 36 runs, target
+  // (1078, 481) against the settled (921, 783)). The pane's frame is laid out by the window alone, and its lower part is over the terminal.
+  const terminalFrame = await box('#pane-p4');
+  await checkCapture('p1', { x: terminalFrame.x + terminalFrame.width / 2, y: terminalFrame.y + terminalFrame.height * 0.9 }, 'the terminal', 'p4');
   const dockedBelow = (root) => root.children?.[1]?.type === 'split' && root.children[1].direction === 'column' && root.children[1].children?.[1]?.id === 'p1';
   const withTerminal = await savedRootWhen(dockedBelow);
   const terminalColumn = withTerminal.children[1];
@@ -266,7 +275,7 @@ try {
     await form.getByRole('button', { name: 'Open', exact: true }).click();
     await preview.frameLocator('iframe').getByRole('heading', { name: 'Preview fixture' }).waitFor({ timeout: 30000 });
     const iframe = await box('#pane-p5 iframe');
-    await checkCapture('p1', { x: iframe.x + iframe.width * 0.9, y: iframe.y + iframe.height / 2 }, 'the Preview iframe');
+    await checkCapture('p1', { x: iframe.x + iframe.width * 0.9, y: iframe.y + iframe.height / 2 }, 'the Preview iframe', 'p5');
     const withPreview = await savedRootWhen((root) => root.type === 'split' && root.children?.[1]?.id === 'p5' && root.children[2]?.id === 'p1');
     check(withPreview.type === 'split' && withPreview.children[1]?.id === 'p5' && withPreview.children[2]?.id === 'p1',
       'M11: the tab docks to the right of the Preview iframe');
