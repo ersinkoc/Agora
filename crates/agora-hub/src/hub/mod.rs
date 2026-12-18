@@ -364,6 +364,8 @@ pub struct Hub {
     flow_gives: flows::FlowGives,
     /// ADR-0155 slice 2 (t-2128 S7c): the leaders' gives on shared projects counted against the writer's rates (memory only).
     leader_gives: Mutex<task_give::GiveRates>,
+    /// ADR-0155 Amendment B (t-10723): the refused carried gives said to the owner's windows lately (memory only).
+    give_refusals: Mutex<task_give::GiveRefusals>,
     /// t-2128 S7b: the machines' answers to the hub's team statements it waits for, and the refusals it said.
     statement_answers: Arc<teams::StatementAnswers>,
     /// ADR-0130 Amendment B: a counter per person, raised when their own notices change; each of their windows compares it with the one
@@ -687,6 +689,7 @@ impl Hub {
             dispatch_refs: Arc::default(),
             flow_gives: flows::FlowGives::default(),
             leader_gives: Mutex::default(),
+            give_refusals: Mutex::default(),
             statement_answers: Arc::default(),
             personal_hints: Mutex::new(std::collections::HashMap::new()),
             clone_watch: crate::clone_watch::CloneWatch::default(),

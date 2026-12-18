@@ -827,7 +827,9 @@ pub(super) fn board_for_node(
 /// ADR-0155 slice 2 (t-2128 S7c): the leader's give the board decided on goes to the target's machine as a `TaskDispatch` with
 /// `leader_give`, outside the hub's lock; that machine's answer becomes the leader's tool result: what a give on the leader's own
 /// machine answers when it is done, its refusal as the tool's error (`approval.grant_required` from a machine that gates typing, or the
-/// machine's own checks), and `node.offline` when it does not answer in time (the give may still have been made there).
+/// machine's own checks), and `node.offline` when it does not answer in time (the give may still have been made there). ADR-0155
+/// Amendment B (t-10723): the target machine's own `approval.grant_required` is also said to the owner's windows
+/// ([`Hub::note_refused_give`]), so the owner can allow typing there; nothing else is.
 fn carry_leader_give(
     hub: &Arc<Hub>,
     rid: &str,
@@ -854,6 +856,21 @@ fn carry_leader_give(
         give.dispatch.task_id.clone(),
         crate::projection::qualified(&give.to_node, &give.dispatch.agent_id),
     );
+    // ADR-0155 Amendment B (t-10723): what a refusal that waits for the owner's grant names, written off the runtime before the leader
+    // is answered (so the owner's windows have it by the time the leader says so).
+    let refused = {
+        let hub = Arc::clone(hub);
+        let (project, task, agent) = (
+            give.dispatch.project_id.clone(),
+            give.dispatch.task_id.clone(),
+            give.dispatch.agent_id.clone(),
+        );
+        move |node: String, code: String| {
+            tokio::task::spawn_blocking(move || {
+                hub.note_refused_give(&project, &task, &node, &agent, &code, now_ms())
+            })
+        }
+    };
     // t-6239: the give's reference, settled as a person's dispatch's is: verified only by the target's done answer, dropped otherwise.
     let reference = give.dispatch.dispatch_ref.clone();
     let settle = {
@@ -913,6 +930,9 @@ fn carry_leader_give(
                 ..
             })) => {
                 settle(false);
+                if info.code == ErrorCode::ApprovalGrantRequired.as_str() {
+                    let _ = refused(node.clone(), info.code.clone()).await;
+                }
                 tool(
                     agora_mesh::mcp::protocol_error_result(&error_of(&info)),
                     true,

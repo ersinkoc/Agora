@@ -4228,8 +4228,9 @@ make it the only thing that gives a leader anything.
   agora-ac's F1, agent-191's decision). ADR-0155 Amendment B (t-10723): that refusal is also the hub's event **`TeamGiveRefused`**
   (`Event` 142, producer `hub` only: a node that sends one is refused, `protocol.invalid_message` `field` `team_give_refused`) with
   `project_id`, `task_id`, `node_id` and `agent_id` (the target as its machine names it) and `code` (`approval.grant_required`), the
-  owner's full windows only and never kept in the view, at most one per project, machine, agent and task in ten minutes; the window
-  offers the grant. Then, in order, the node refuses:
+  owner's full windows only and never kept in the view, at most one per project, machine, agent and task in ten minutes (in the hub's
+  memory, so a restart may say one once more), written before the leader is answered; the window offers the grant. Then, in order,
+  the node refuses:
   - by its policy `team.leader_give`: `off` takes none, `same_machine` (the default) only a give whose grant names a leader on this
     machine, `other_machines` any (`team.grant_refused` `reason` `policy`);
   - a give bound to a node's own board (`protocol.invalid_message` `field` `local_board_node_id`), with no grant (`leader_give`), or

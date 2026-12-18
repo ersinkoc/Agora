@@ -69,6 +69,43 @@ impl GiveRates {
     }
 }
 
+/// ADR-0155 Amendment B (t-10723): a refused carried give is said to the owner's window at most once per project, machine, agent and
+/// task in this long.
+const REFUSAL_GAP_MS: u64 = 10 * MINUTE_MS;
+
+/// A refused carried give's project, target machine, target agent (as its machine names it) and task.
+type RefusedGive = (String, String, String, String);
+
+/// The refused carried gives said in the last [`REFUSAL_GAP_MS`], in memory only (a restart may say one once more).
+#[derive(Default)]
+pub(crate) struct GiveRefusals {
+    said: HashMap<RefusedGive, u64>,
+}
+
+impl GiveRefusals {
+    /// Whether the refusal `key` at `now` is said: not when it was said in the last ten minutes, nor while [`MAX_REMEMBERED`] others
+    /// were (a flood says no more). Counted when it is. A clock that went back says it rather than waiting until it catches up.
+    pub(crate) fn take(&mut self, key: RefusedGive, now: u64) -> bool {
+        let recent = |at: u64| now >= at && now - at < REFUSAL_GAP_MS;
+        if self.said.get(&key).is_some_and(|&at| recent(at)) {
+            return false;
+        }
+        if self.said.len() >= MAX_REMEMBERED && !self.said.contains_key(&key) {
+            self.said.retain(|_, &mut at| recent(at));
+            if self.said.len() >= MAX_REMEMBERED {
+                return false;
+            }
+        }
+        self.said.insert(key, now);
+        true
+    }
+
+    /// Forgets `key`, so a refusal whose event could not be written is said at the next one.
+    fn forget(&mut self, key: &RefusedGive) {
+        self.said.remove(key);
+    }
+}
+
 fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
 }
@@ -96,6 +133,55 @@ fn asked(arguments_json: &str, node: &str) -> Result<(String, String, String), E
 }
 
 impl Hub {
+    /// ADR-0155 Amendment B (t-10723): the target machine `node` refused the give of `project`'s `task` to its `agent` that the hub
+    /// carried for the leader, with `code`. Only `approval.grant_required` (typing there needs the owner's grant, which the window offers)
+    /// is written, as the hub's `TeamGiveRefused`, the owner's full windows only, at most once per project, machine, agent and task in
+    /// ten minutes. Whether it was written. Called off the runtime (it writes the store); a failed write is said in the log.
+    pub(crate) fn note_refused_give(
+        &self,
+        project: &str,
+        task: &str,
+        node: &str,
+        agent: &str,
+        code: &str,
+        now_ms: u64,
+    ) -> bool {
+        if code != ErrorCode::ApprovalGrantRequired.as_str() {
+            return false;
+        }
+        let key = (
+            project.to_owned(),
+            node.to_owned(),
+            agent.to_owned(),
+            task.to_owned(),
+        );
+        let said = || self.give_refusals.lock().unwrap_or_else(|e| e.into_inner());
+        if !said().take(key.clone(), now_ms) {
+            return false;
+        }
+        let body = Body::TeamGiveRefused(v1::TeamGiveRefused {
+            project_id: project.to_owned(),
+            task_id: task.to_owned(),
+            node_id: node.to_owned(),
+            agent_id: agent.to_owned(),
+            code: code.to_owned(),
+        });
+        let mut g = self.lock();
+        match self.emit(&mut g, body, now_ms) {
+            Ok(()) => true,
+            Err(e) => {
+                drop(g);
+                said().forget(&key);
+                // Operational log, not UI text.
+                crate::log_line!(
+                    "hub: refused give of {task} to {node}/{agent} not recorded: {}",
+                    e.0
+                );
+                false
+            }
+        }
+    }
+
     /// `task_give` from `node` for its agent `call.from_agent` on the shared board of `project`. A refusal is the tool's error; a give
     /// that holds is carried by the caller of `board_call` ([`crate::board::Answer::give`]).
     pub(super) fn give_call(
@@ -270,6 +356,90 @@ mod tests {
         assert!(r.take("n/late", "other", 12_000));
         assert!(r.take("n/late", "p", 71_000), "a minute later");
         assert!(r.take("n/back", "p", 5_000), "a clock that went back");
+    }
+
+    /// ADR-0155 Amendment B (t-10723): a refused carried give is said once per project, machine, agent and task in ten minutes; a
+    /// clock that went back says it, and past `MAX_REMEMBERED` recent ones nothing more is said until they age.
+    #[test]
+    fn a_refused_give_is_said_once_per_target_and_task_in_ten_minutes() {
+        let key = |task: &str| {
+            (
+                "p".to_string(),
+                "desk".to_string(),
+                "a-1".to_string(),
+                task.to_string(),
+            )
+        };
+        let mut r = GiveRefusals::default();
+        assert!(r.take(key("t-1"), 1_000_000));
+        assert!(
+            !r.take(key("t-1"), 1_000_000 + REFUSAL_GAP_MS - 1),
+            "within ten minutes"
+        );
+        assert!(r.take(key("t-2"), 1_000_000), "another task");
+        assert!(
+            r.take(key("t-1"), 1_000_000 + REFUSAL_GAP_MS),
+            "ten minutes later"
+        );
+        assert!(r.take(key("t-1"), 1_000), "a clock that went back");
+        let mut full = GiveRefusals::default();
+        for i in 0..MAX_REMEMBERED {
+            assert!(full.take(key(&format!("f-{i}")), 5_000_000));
+        }
+        assert!(
+            !full.take(key("one more"), 5_000_001),
+            "a flood says no more"
+        );
+        assert!(
+            full.take(key("one more"), 5_000_000 + REFUSAL_GAP_MS),
+            "until the others age"
+        );
+    }
+
+    /// ADR-0155 Amendment B (t-10723): only a target machine's `approval.grant_required` is written, as the hub's `TeamGiveRefused`
+    /// naming the project, the task, the target and the code, once in ten minutes.
+    #[test]
+    fn only_a_carried_give_waiting_for_a_grant_is_written_for_the_owner() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let written = |hub: &Hub| {
+            hub.store()
+                .events_after(0, 1000)
+                .unwrap()
+                .into_iter()
+                .filter_map(
+                    |e| match v1::Event::decode(e.payload.as_slice()).ok()?.body {
+                        Some(Body::TeamGiveRefused(r)) => Some((e.producer, r)),
+                        _ => None,
+                    },
+                )
+                .collect::<Vec<_>>()
+        };
+        let grant = ErrorCode::ApprovalGrantRequired.as_str();
+        for other in ["team.grant_refused", "node.offline", "task.not_found", ""] {
+            assert!(
+                !hub.note_refused_give("p", "t-1", "desk", "a-1", other, 1_000),
+                "{other}"
+            );
+        }
+        assert!(written(&hub).is_empty(), "nothing for any other code");
+        assert!(hub.note_refused_give("p", "t-1", "desk", "a-1", grant, 1_000));
+        assert!(
+            !hub.note_refused_give("p", "t-1", "desk", "a-1", grant, 2_000),
+            "the leader gave again within ten minutes"
+        );
+        assert_eq!(
+            written(&hub),
+            [(
+                crate::ca::RESERVED_HUB_ID.to_string(),
+                v1::TeamGiveRefused {
+                    project_id: "p".into(),
+                    task_id: "t-1".into(),
+                    node_id: "desk".into(),
+                    agent_id: "a-1".into(),
+                    code: grant.into(),
+                }
+            )]
+        );
     }
 
     /// t-6239 (decision 13 a): a leader's give to a machine that carries references names the owner who set the grant. The target's

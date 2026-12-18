@@ -360,3 +360,10 @@ Build note (step (b), t-10723): the schema, the fixture `schema/fixtures/team-gi
 (`crates/agora-protocol/tests/team_give_refused.rs`); the hub refuses the event from a node
 (`a_node_cannot_say_a_carried_give_waits_for_a_grant`), no member's scope takes it, only the owner's full window is sent it, and the
 view keeps nothing. No hub write yet.
+
+Build note (step (c), t-10723): `Hub::note_refused_give` (`crates/agora-hub/src/hub/task_give.rs`) writes the event for the target's
+own `approval.grant_required` only, once per project, machine, agent and task in ten minutes (`GiveRefusals`, at most 4096 remembered;
+a flood says no more until they age); `carry_leader_give` calls it off the runtime and waits for it before the leader's tool result
+goes. The two-machine acceptance test `a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_the_hub` gates
+typing on the target: the leader's give is refused, the owner's window gets one `TeamGiveRefused`, the owner signs a grant for that
+agent on that machine, and the leader's next give is taken. Threat-model row T157.

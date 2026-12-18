@@ -9602,9 +9602,10 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
     };
     let (data, manifests) = node_dirs(&dir);
     let (desk_data, desk_manifests) = node_dirs(&desk_dir);
+    // ADR-0155 Amendment B (t-10723): the desk also gates typing, so the leader's give there waits for the owner's own grant.
     std::fs::write(
         desk_data.join(agora_node::daemon::POLICY_FILE),
-        "team.leader_give = other_machines\n",
+        "team.leader_give = other_machines\nsigned_commands = terminal.input\n",
     )
     .unwrap();
     let cfg = agora_node::daemon::NodeConfig {
@@ -9638,6 +9639,8 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
             (link.cert_pem, link.key_pem) = hub.enroll("desk");
         }
         link.commands = Some(c.socket.clone());
+        // As a real node's link: routed commands pass the machine's own grant gate (the desk gates typing, t-10723).
+        link.grants = Some(Arc::clone(&n.grants));
         link.mesh_out = Some(out);
         link.mesh = Some(Arc::clone(&n.mesh));
         uplinks.push(spawn(Arc::clone(&n.events), link).unwrap());
@@ -9742,30 +9745,51 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
         )))
         .unwrap();
     let mut sent = 0;
-    let mut call = |cmd: Cmd| -> v1::CommandResponse {
-        sent += 1;
-        let request = v1::CommandRequest {
-            request_id: format!("leader-give-{sent}"),
-            target_node: String::new(),
-            command: Some(cmd),
-            ..Default::default()
-        };
+    // The owner's window: a command to the hub (`target` empty) or to a machine, answered; with none, it reads its stream until the
+    // hub says a carried give waits for the owner's grant. Each such word seen is kept (ADR-0155 Amendment B, t-10723).
+    let refusals = std::cell::RefCell::new(Vec::<v1::TeamGiveRefused>::new());
+    let mut call = |target: &str, cmd: Option<Cmd>| -> Option<v1::CommandResponse> {
+        let request = cmd.map(|cmd| {
+            sent += 1;
+            v1::CommandRequest {
+                request_id: format!("leader-give-{sent}"),
+                target_node: target.to_string(),
+                command: Some(cmd),
+                ..Default::default()
+            }
+        });
         hub.rt.block_on(async {
-            window
-                .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
-                .await
-                .unwrap();
+            if let Some(request) = &request {
+                window
+                    .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                    .await
+                    .unwrap();
+            }
             loop {
                 let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
                     .await
                     .unwrap()
                     .unwrap()
                     .unwrap();
-                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
-                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
-                    if r.request_id == request.request_id {
-                        return r;
+                match (frame.stream_id, frame.kind, &request) {
+                    (STREAM_COMMANDS, 1, Some(request)) => {
+                        let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                        if r.request_id == request.request_id {
+                            return Some(r);
+                        }
                     }
+                    (STREAM_EVENTS, kinds::POSITIONED_EVENT, _) => {
+                        let body = v1::PositionedEvent::decode(frame.payload.as_slice())
+                            .ok()
+                            .and_then(|p| p.event)
+                            .and_then(|e| e.body);
+                        if let Some(v1::event::Body::TeamGiveRefused(r)) = body {
+                            refusals.borrow_mut().push(r);
+                            // Reading the stream only: the word it waited for came.
+                            request.as_ref()?;
+                        }
+                    }
+                    _ => {}
                 }
             }
         })
@@ -9781,13 +9805,17 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
         agent_id: lead.clone(),
         first_run_id: run.to_vec(),
     };
-    let named = call(Cmd::TeamRoleSet(v1::TeamRoleSet {
-        project_id: project.clone(),
-        expected_team_version: 0,
-        agent: Some(identity.clone()),
-        expected_run_id: run.to_vec(),
-        change: Some(v1::team_role_set::Change::Role(v1::TeamRole::Leader as i32)),
-    }));
+    let named = call(
+        "",
+        Some(Cmd::TeamRoleSet(v1::TeamRoleSet {
+            project_id: project.clone(),
+            expected_team_version: 0,
+            agent: Some(identity.clone()),
+            expected_run_id: run.to_vec(),
+            change: Some(v1::team_role_set::Change::Role(v1::TeamRole::Leader as i32)),
+        })),
+    )
+    .unwrap();
     assert_eq!(team_version(&named), 1);
     let now = server::now_ms();
     let mut grant = v1::TeamGrant {
@@ -9806,11 +9834,15 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
     grant.signature = device
         .sign(&agora_protocol::team_grant::message_of(&grant))
         .unwrap();
-    let granted = call(Cmd::TeamGrantSet(v1::TeamGrantSet {
-        project_id: project.clone(),
-        expected_team_version: 1,
-        change: Some(v1::team_grant_set::Change::Grant(grant)),
-    }));
+    let granted = call(
+        "",
+        Some(Cmd::TeamGrantSet(v1::TeamGrantSet {
+            project_id: project.clone(),
+            expected_team_version: 1,
+            change: Some(v1::team_grant_set::Change::Grant(grant)),
+        })),
+    )
+    .unwrap();
     assert_eq!(team_version(&granted), 2);
 
     // The laptop keeps the hub's statement with the grant and lists `task_give` to its leader.
@@ -9838,14 +9870,67 @@ fn a_leader_on_one_machine_gives_a_shared_task_to_an_agent_on_another_through_th
         "mesh.recipient_unknown"
     );
     // One give a second per leader at the hub: the refusal above counted nothing, but retry a few times if the clock says otherwise.
-    let mut given = give(&worker_key);
-    for _ in 0..3 {
-        if given["error"]["code"] != "mesh.rate_limited" {
-            break;
+    let mut give_paced = || {
+        let mut given = give(&worker_key);
+        for _ in 0..3 {
+            if given["error"]["code"] != "mesh.rate_limited" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1100));
+            given = give(&worker_key);
         }
-        std::thread::sleep(Duration::from_millis(1100));
-        given = give(&worker_key);
+        given
+    };
+    // ADR-0155 Amendment B (t-10723): the desk gates typing and the owner has granted nothing there, so it refuses the carried give
+    // for the owner's grant; the leader is told, and the owner's window gets the hub's word once, naming the task and the agent.
+    let waiting = give_paced();
+    assert_eq!(
+        waiting["error"]["code"], "approval.grant_required",
+        "{waiting}"
+    );
+    if refusals.borrow().is_empty() {
+        call("", None);
     }
+    assert_eq!(
+        *refusals.borrow(),
+        [v1::TeamGiveRefused {
+            project_id: project.clone(),
+            task_id: task.clone(),
+            node_id: "desk".into(),
+            agent_id: worker.clone(),
+            code: "approval.grant_required".into(),
+        }]
+    );
+    // The owner allows typing into that agent on the desk with a grant its device signs (what the window's Allow typing sends).
+    let expires = agora_node::grants::now_ms() + 3_600_000;
+    let (grant_id, scope, cmds) = (
+        "g-give".to_string(),
+        format!("agent:{worker}"),
+        vec!["task.dispatch".to_string()],
+    );
+    let allowed = call(
+        "desk",
+        Some(Cmd::GrantCreate(v1::GrantCreate {
+            signature: device
+                .sign(&agora_node::grants::signed_message(
+                    "desk", &grant_id, &scope, &cmds, expires,
+                ))
+                .unwrap(),
+            grant_id,
+            scope,
+            commands: cmds,
+            expires_at_ms: expires,
+            signer_device_id: device.id.clone(),
+        })),
+    )
+    .unwrap();
+    assert!(
+        matches!(allowed.result, Some(v1::command_response::Result::Ok(_))),
+        "{allowed:?}"
+    );
+    // The leader gives again, and now the desk takes it.
+    std::thread::sleep(Duration::from_millis(1100));
+    let given = give_paced();
     assert_eq!(given["task_id"], task.as_str(), "{given}");
     assert_eq!(given["agent"], worker_key.as_str(), "{given}");
     wait("the desk's agent holds the task on the hub's board", || {
