@@ -315,6 +315,9 @@ message CommandRequest {
     // the node trusts; unscoped owner only; sent only to the hub machine's node.
     RemoteAccess remote_access = 230;
     SpecialistFlowEnable specialist_flow_enable = 231; // ADR-0185, flow.specialists.v1. Answered by CommandOk.flow.
+    // ADR-0192, mesh.broadcast.v1: the hub's owner writes one message to every running agent the scope matches. Window to hub only,
+    // answered by the hub itself (`CommandOk.broadcast_posted`), never forwarded as itself.
+    BroadcastPost broadcast_post = 232;
   }
 }
 
@@ -454,6 +457,7 @@ message CommandOk {
     SpecialistCatalogue specialist_catalogue = 108;
     AgentVersionsResult agent_versions = 109; // ADR-0181.
     RemoteAccessResult remote_access = 110; // ADR-0067 Amendment A3.
+    BroadcastPosted broadcast_posted = 111; // ADR-0192.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }
@@ -909,6 +913,10 @@ message MeshPost {
   // never a wake, a Stop block or a notice in turn. The hub carries it only between two nodes that both agreed on `mesh.notice.v1` and
   // clears it otherwise, as it clears `post_id`.
   string node_notice = 12;
+  // ADR-0192, capability `mesh.broadcast.v1`: this post is a copy of the owner's message to every agent (`BroadcastPost`). Set only by
+  // the hub, with `origin` "hub", `from_person` set and the same `post_id` in every copy, only on a link that agreed the capability;
+  // the hub clears it on any `MeshPost` a node sends, as it clears `post_id`. Absent on every other post.
+  BroadcastMark broadcast = 13;
 }
 
 // ADR-0039. `tool` is one of task_list, task_create, task_claim, task_complete, lease_acquire, lease_release, handoff.
@@ -2653,6 +2661,39 @@ message TeamChatPosted {
   // How many agents it was handed to: 0, 1, or the channel's count. Agents whose node is offline or did not agree the capability are
   // not counted, and get nothing.
   uint32 delivered_to = 2;
+}
+
+// ADR-0192 (t-10592), capability `mesh.broadcast.v1`: the hub's owner writes one message to every running agent the scope matches,
+// across projects and machines. The hub answers `CommandOk.broadcast_posted`. The sender is the session's person, never a field. Agents
+// get it as information, never as an order (mesh messages are untrusted data, docs/security/threat-model.md). A retry with the request's
+// `idempotency_key` answers the first outcome and sends nothing again.
+message BroadcastPost {
+  BroadcastScope scope = 1;
+  // UTF-8, 1 to 4096 bytes after trimming, no NUL.
+  string body = 2;
+  // "Tell idle agents now": the item counts as a direct one for waking an idle agent, only where the machine's owner already lets a
+  // leader's message wake it (ADR-0192 decision 4). False: delivered like a channel post.
+  bool wake = 3;
+  // Until when the hub keeps it for a matching machine that is offline now: milliseconds since the epoch on the hub's clock. 0 is 1 hour
+  // from now; any other value is clamped into [now + 5 minutes, now + 24 hours], never refused, so clock skew never fails a pick.
+  uint64 deadline_ms = 4;
+}
+
+// ADR-0192: the hub's answer to `BroadcastPost`.
+message BroadcastPosted {
+  // The hub's id for it: 32 lowercase hex characters (16 random bytes), the same in the record and every copy.
+  string broadcast_id = 1;
+  // How many agents it was handed to now (reachable agents when the hub decided, not a receipt).
+  uint32 delivered_to = 2;
+  // How many matching machines are offline now and get it if they come back before the deadline.
+  uint32 waiting_nodes = 3;
+}
+
+// ADR-0192: set by the hub only, on each copy of a broadcast it hands a node that agreed `mesh.broadcast.v1`; the hub clears it on any
+// `MeshPost` a node sends. The node keeps `broadcast_id` a day to put a copy that comes twice in the inbox once.
+message BroadcastMark {
+  string broadcast_id = 1;
+  bool wake = 2;
 }
 
 // ADR-0172 decision 4: what connecting `project_id` on the machine `CommandRequest.target_node` names would bind, planned by that node

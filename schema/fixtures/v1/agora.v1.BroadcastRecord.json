@@ -1,0 +1,20 @@
+{
+  "broadcastId": "x",
+  "personId": "x",
+  "personName": "x",
+  "scope": {
+    "projectIds": [
+      "x"
+    ],
+    "nodeIds": [
+      "x"
+    ],
+    "kinds": [
+      "x"
+    ]
+  },
+  "body": "x",
+  "wake": true,
+  "deadlineMs": "1",
+  "deliveredTo": 1
+}

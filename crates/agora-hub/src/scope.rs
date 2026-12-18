@@ -786,6 +786,8 @@ impl Scope {
             Body::PersonMessagePosted(e) => {
                 node == crate::ca::RESERVED_HUB_ID && self.sees_person_message(e)
             }
+            // ADR-0192: the owner's message to every agent crosses projects: the unscoped owner's windows only, never a scoped one.
+            Body::BroadcastPosted(_) => false,
             Body::WorkspaceStatusChanged(e) => {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }

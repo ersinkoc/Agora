@@ -1318,6 +1318,8 @@ audit-action-remoteaccess = Requested a change to Tailscale access
 audit-action-hubrestartplain = Restarted your Agora
 audit-action-noderename = Renamed a machine
 audit-action-specialistflowenable = Enabled a flow with specialist roles
+# ADR-0192: the owner's one message to every running agent (UI word: "message everyone").
+audit-action-broadcastpost = Wrote a message to every agent
 audit-action-flowenable = Turned on a flow
 audit-action-flowstop = Stopped a flow
 audit-action-flowcheckrun = Ran a flow's check

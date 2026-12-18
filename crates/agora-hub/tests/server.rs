@@ -1259,6 +1259,11 @@ fn mesh_post_answering(id: &str, to: &str, origin: &str, reply_to: &str) -> Fram
             post_id: "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13".into(),
             // ADR-0175 decision 6 (t-6332 B3): an ordinary post carries no node notice (one is checked on its own, below).
             node_notice: String::new(),
+            // ADR-0192: a node that marks its post as the owner's message to every agent; only the hub's own copies carry a mark.
+            broadcast: Some(v1::BroadcastMark {
+                broadcast_id: "0f1e2d3c4b5a69788796a5b4c3d2e1f0".into(),
+                wake: true,
+            }),
         })),
     };
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
@@ -1412,6 +1417,10 @@ async fn a_nodes_mesh_post_is_routed_with_the_origin_the_hub_saw_and_nothing_els
         ("", "")
     );
     assert_eq!(p.post_id, "", "the hub clears a post id a node wrote");
+    assert_eq!(
+        p.broadcast, None,
+        "the hub clears a broadcast mark a node wrote"
+    );
     assert_eq!(p.node_notice, "", "an ordinary post stays one");
     assert_eq!(
         p.refs,

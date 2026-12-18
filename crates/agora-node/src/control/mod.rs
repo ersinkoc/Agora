@@ -621,6 +621,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TaskCheckpointProbe(_) => "task.checkpoint_probe",
         Cmd::TeamStatement(_) => "team.statement",
         Cmd::TeamChatPost(_) => "team_chat.post",
+        // ADR-0192: the hub's own, never forwarded to a node.
+        Cmd::BroadcastPost(_) => "mesh.broadcast",
         // ADR-0157 Amendment B (t-6195): the hub's own record of a machine's folder, never forwarded to a node.
         Cmd::KnownFolderForget(_) => "known_folder.forget",
         Cmd::QuotaGroupSet(_) => "quota.group_set",

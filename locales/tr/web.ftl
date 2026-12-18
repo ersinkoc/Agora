@@ -1251,6 +1251,7 @@ audit-action-remoteaccess = Tailscale erişiminin değiştirilmesini istedi
 audit-action-hubrestartplain = Agora'nızı yeniden başlattı
 audit-action-noderename = Bir makineyi yeniden adlandırdı
 audit-action-specialistflowenable = Uzmanlık rolleriyle bir akış açtı
+audit-action-broadcastpost = Tüm ajanlara bir mesaj yazdı
 audit-action-flowenable = Bir akışı açtı
 audit-action-flowstop = Bir akışı durdurdu
 audit-action-flowcheckrun = Bir akışın denetimini çalıştırdı

@@ -210,6 +210,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::AgentVersions(_)) || unscoped_owner)
             // ADR-0067 Amendment A3 (t-6760): turning a way in on or off is the unscoped owner's; the node checks the device's signature.
             && (!matches!(c, C::RemoteAccess(_)) || unscoped_owner)
+            // ADR-0192: a message to every agent crosses projects: the unscoped owner's alone in version 1.
+            && (!matches!(c, C::BroadcastPost(_)) || unscoped_owner)
             // ADR-0170: a machine's start grant (setting, ending it, stopping what it started) is its owner's, unscoped; the node checks
             // the grant's signature against its own owner devices.
             && (!matches!(c, C::StartGrantSet(_) | C::StartGrantEnd(_) | C::StartedAgentsStop(_))
@@ -343,6 +345,12 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // hands it on as `MeshPost.from_person`). It names no machine.
         Some(C::TeamChatPost(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::TeamChatPost(c)) => Route::TeamChatPost(c.clone()),
+        // ADR-0192 (t-10592): the owner's message to every agent is the hub's to handle, window -> hub only, never forwarded as itself;
+        // it names no machine. Refused as missing until the hub step (t-10593) builds it.
+        Some(C::BroadcastPost(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::BroadcastPost(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::MESH_BROADCAST_V1)
+        }
         // ADR-0163 (t-6186): the owner's edit of a card on a machine's own board goes to that machine (the unscoped owner's, checked
         // above); the router sends it only to a node that offers `board.stage.v1`, and the node refuses what its board does not take.
         Some(C::BoardEdit(_)) if names_a_node => Route::Forward,
@@ -2225,6 +2233,7 @@ mod tests {
             C::AgentSelfUpdate(v1::AgentSelfUpdate::default()),
             C::AgentVersions(v1::AgentVersions {}),
             C::RemoteAccess(v1::RemoteAccess::default()),
+            C::BroadcastPost(v1::BroadcastPost::default()),
             // ADR-0170: so is a machine's start grant.
             C::StartGrantSet(v1::StartGrantSet::default()),
             C::StartGrantEnd(v1::StartGrantEnd::default()),
@@ -2261,6 +2270,39 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// ADR-0192 (t-10592, the schema step): the owner's message to every agent is never forwarded to a node: the unscoped owner's is
+    /// refused as missing until the hub step builds it, one naming a machine is not allowed, and an owner's device limited to projects,
+    /// a member or a viewer is forbidden.
+    #[test]
+    fn a_message_to_every_agent_is_the_unscoped_owners_and_never_forwarded() {
+        let ask = |node: &str| CommandRequest {
+            command: Some(C::BroadcastPost(v1::BroadcastPost::default())),
+            target_node: node.into(),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert_eq!(
+            route(&owner, None, &ask("")),
+            Route::CapabilityMissing(agora_protocol::handshake::MESH_BROADCAST_V1)
+        );
+        assert_eq!(route(&owner, None, &ask("n")), Route::TargetNotAllowed);
+        let limited = Access {
+            projects: Some(["n/p".to_string()].into()),
+            ..who(Role::Owner)
+        };
+        assert!(matches!(
+            route(&limited, None, &ask("")),
+            Route::Forbidden { .. }
+        ));
+        for role in [Role::Member, Role::Viewer] {
+            assert!(matches!(
+                route(&who(role), None, &ask("")),
+                Route::Forbidden { .. }
+            ));
         }
     }
 

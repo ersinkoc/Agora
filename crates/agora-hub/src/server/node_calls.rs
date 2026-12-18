@@ -204,6 +204,8 @@ pub(super) fn post_for_node(
             post_id: String::new(),
             // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent, checked above: both nodes agreed on `mesh.notice.v1`.
             node_notice: post.node_notice.clone(),
+            // ADR-0192: only the hub's own broadcast fan-out marks a copy, never a post it passes on.
+            broadcast: None,
         })),
     };
     let reply = match hub.router().send(target, forwarded) {

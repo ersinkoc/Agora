@@ -53,6 +53,9 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    // ADR-0192 (t-10592, the schema step): the owner's message to every agent; the hub step (t-10593) offers and agrees it, the node
+    // step (t-10595) takes `MeshPost.broadcast`.
+    agora_protocol::handshake::MESH_BROADCAST_V1,
     // ADR-0185: transport only until both flow writers enforce revision and live-run checks.
     agora_protocol::handshake::FLOW_SPECIALISTS_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the

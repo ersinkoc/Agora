@@ -1,0 +1,17 @@
+{
+  "producerId": "hub",
+  "seq": "41",
+  "atMs": "1700000000000",
+  "broadcastPosted": {
+    "broadcastId": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "personId": "person-1",
+    "personName": "Ada",
+    "scope": {
+      "nodeIds": ["laptop", "gmktec"]
+    },
+    "body": "Release freeze at 18:00: push only fixes.",
+    "wake": true,
+    "deadlineMs": "1700003600000",
+    "deliveredTo": 23
+  }
+}

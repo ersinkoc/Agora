@@ -1,0 +1,14 @@
+{
+  "requestId": "bc-1",
+  "idempotencyKey": "k-0f1e2d3c",
+  "broadcastPost": {
+    "scope": {
+      "projectIds": ["id:7c9e6679-7425-40de-944b-e07fc1f90ae7"],
+      "nodeIds": ["laptop", "gmktec"],
+      "kinds": ["claude-code", "codex"]
+    },
+    "body": "Release freeze at 18:00: push only fixes.",
+    "wake": true,
+    "deadlineMs": "1700003600000"
+  }
+}

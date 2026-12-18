@@ -151,6 +151,9 @@ message Event {
     // ADR-0169 Amendment B (t-6526), capability `flow.person_message.v1`: a node's flow took a `message` step to the person on the node's
     // own board. Read by the hub, which writes the person's notice from the signed statement; never shown as sent.
     FlowPersonMessage flow_person_message = 140;
+    // ADR-0192, hub only: the owner's message to every agent, shown to the owner's windows (Team chat's Everyone room). A node never
+    // writes it.
+    BroadcastRecord broadcast_posted = 141;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -1191,4 +1194,24 @@ message PersonMessagePosted {
   string to_agent_id = 5;     // Empty: everyone in the project.
   string body = 6;
   uint32 delivered_to = 7;
+}
+
+// ADR-0192: the record of one `BroadcastPost` the hub took (hub only). The person is the session's, never a field of the request.
+message BroadcastRecord {
+  string broadcast_id = 1;    // `BroadcastPosted.broadcast_id`: 32 lowercase hex characters.
+  string person_id = 2;       // The hub's id for the person (ADR-0049).
+  string person_name = 3;     // Their display name when it was written.
+  BroadcastScope scope = 4;   // As the request named it; empty lists are "all".
+  string body = 5;
+  bool wake = 6;
+  uint64 deadline_ms = 7;     // The deadline the hub applied (after `BroadcastPost.deadline_ms`'s default and clamp), ms since the epoch.
+  uint32 delivered_to = 8;    // The agents it was handed to when the hub took it.
+}
+
+// ADR-0192 (defined here, as the record carries it): who a `BroadcastPost` reaches: a running agent that matches all three lists;
+// an empty list is "all". An id or kind the hub does not know matches nothing (never a refusal).
+message BroadcastScope {
+  repeated string project_ids = 1; // At most 64; the hub's project ids.
+  repeated string node_ids = 2;    // At most 32.
+  repeated string kinds = 3;       // At most 32; agent kinds (`claude-code`, `codex`, ...).
 }

@@ -958,6 +958,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskCheckpointChanged(_) => return Err("task_checkpoint_changed"),
         // t-3741: what a person wrote in a project's Team chat is the hub's own record; a node never writes it.
         Body::PersonMessagePosted(_) => return Err("person_message_posted"),
+        // ADR-0192: the owner's message to every agent is the hub's own record; a node never writes it.
+        Body::BroadcastPosted(_) => return Err("broadcast_posted"),
         // ADR-0174: the hub's word on a machine that refuses its team; a node never writes it.
         Body::TeamStatementRefused(_) => return Err("team_statement_refused"),
         // ADR-0157 Amendment B: the owner's forgetting of a machine's folder is the hub's word; a node never writes it.
@@ -2651,6 +2653,8 @@ impl View {
             Body::TaskCheckpointChanged(_) => {}
             // t-3741 (schema step): nothing is kept from a person's Team chat message in the view until the hub step.
             Body::PersonMessagePosted(_) => {}
+            // ADR-0192 (schema step): nothing is kept from the owner's message to every agent in the view until the hub step.
+            Body::BroadcastPosted(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),

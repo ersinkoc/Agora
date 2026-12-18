@@ -131,6 +131,9 @@ for the agent's model as every message is.
 | `MeshPost.broadcast = 13` (`BroadcastMark`, 2 fields) | `commands.proto` | last field 12 |
 | capability `mesh.broadcast.v1` | handshake, both links | not used |
 
+**Build note (t-10592).** `BroadcastScope` is defined in `events.proto`, not `commands.proto`: `commands.proto` imports
+`events.proto` and the record carries the scope.
+
 Golden fixtures for the command, the answer, the record and a marked `MeshPost`. No new error code (the refusals reuse
 `auth.forbidden`, `protocol.invalid_message`, `mesh.body_too_large`, `rate.limited`). The numbers are checked again at the build, since
 other Proposed records may take them first.

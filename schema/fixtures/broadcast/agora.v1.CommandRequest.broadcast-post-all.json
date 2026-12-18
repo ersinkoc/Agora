@@ -1,0 +1,8 @@
+{
+  "requestId": "bc-2",
+  "idempotencyKey": "k-1a2b3c4d",
+  "broadcastPost": {
+    "scope": {},
+    "body": "Hello, everyone."
+  }
+}

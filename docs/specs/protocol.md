@@ -3603,6 +3603,36 @@ no new error code or signing domain.
   `hub`, and shows the composer only while its `Welcome` lists the capability (`apps/web/src/net/teamChatPost.ts`).
 - Fixtures: `schema/fixtures/team-chat/` (`crates/agora-protocol/tests/team_chat.rs`).
 
+### A message to every agent (ADR-0192)
+
+The hub's owner writes one message to every running agent the scope matches, across projects and machines
+([ADR-0192](../adr/0192-a-message-to-every-agent.md)). All additions; nothing published changed, and there is no new error code or
+signing domain. Built in steps: the schema step (t-10592) names everything below and the hub refuses the command with
+`protocol.capability_missing` (`capability` `mesh.broadcast.v1`) until its hub step (t-10593); the node takes a marked copy from its node
+step (t-10595).
+
+- **The command.** `CommandRequest.broadcast_post` (232, `BroadcastPost`: `scope` 1, `body` 2, `wake` 3, `deadline_ms` 4), window to
+  hub only, never forwarded to a node as itself, and naming no machine (one with `target_node` set is `protocol.invalid_message`, `field` `target_node`). The sender is the
+  session's person, never a field; only the unscoped owner may send it (a member, a viewer or an owner's device limited to projects:
+  `auth.forbidden`, `action` = `BroadcastPost`). `body` is UTF-8, 1 to 4096 bytes after trimming, no NUL. `deadline_ms` is milliseconds
+  since the epoch on the hub's clock: 0 is one hour from now, and any other value is clamped into [now + 5 minutes, now + 24 hours],
+  never refused. The request's `idempotency_key` makes a retry exact, as for `TeamChatPost`. The answer is `CommandOk.broadcast_posted`
+  (111, `BroadcastPosted`: `broadcast_id` 1, 32 lowercase hex characters; `delivered_to` 2, the agents it was handed to now, not a
+  receipt; `waiting_nodes` 3, the matching machines that are offline and get it if they come back before the deadline).
+- **The scope.** `BroadcastScope` (`project_ids` 1 at most 64, `node_ids` 2 at most 32, `kinds` 3 at most 32): a running agent that
+  matches all three lists; an empty list is "all", and an id or kind the hub does not know matches nothing (never a refusal). It is
+  defined in `events.proto`, since the record carries it.
+- **The record.** `Event.broadcast_posted` (141, `BroadcastRecord`: `broadcast_id` 1, `person_id` 2, `person_name` 3, `scope` 4,
+  `body` 5, `wake` 6, `deadline_ms` 7 the deadline the hub applied, `delivered_to` 8), hub only, shown to the owner's windows. A node
+  never writes it.
+- **The copies.** One `MeshPost` per recipient agent, as a person's Team chat channel post (`origin` `hub`, `from_agent` empty,
+  `from_person`, `from_person_name`, the same `post_id` in every copy), its body prefixed `[#all] `, with **`MeshPost.broadcast`** (13,
+  `BroadcastMark`: `broadcast_id` 1, `wake` 2) on a link that agreed `mesh.broadcast.v1`. The hub sets the mark only on its own copies
+  and clears it on every `MeshPost` a node sends, as it clears `post_id`. A node that agreed only `team_chat.post.v1` gets the same post
+  without the mark, as a person's channel post.
+- **Capability `mesh.broadcast.v1`** (`handshake::MESH_BROADCAST_V1`), on both links and in the hub's `Welcome` to owner windows.
+  Named in the schema step; offered by nobody until the hub and node steps.
+
 ### Project GitHub tracking (ADR-0141)
 
 `GitHubStateReported` is a node fact scoped to a project of that node. Each list has at most

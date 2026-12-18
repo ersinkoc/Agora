@@ -1,0 +1,12 @@
+{
+  "to": "agent-7",
+  "body": "[#all] Release freeze at 18:00: push only fixes.",
+  "origin": "hub",
+  "fromPerson": "person:person-1",
+  "fromPersonName": "Ada",
+  "postId": "0123456789abcdef0123456789abcdef",
+  "broadcast": {
+    "broadcastId": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "wake": true
+  }
+}

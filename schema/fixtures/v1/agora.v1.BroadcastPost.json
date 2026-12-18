@@ -1,0 +1,16 @@
+{
+  "scope": {
+    "projectIds": [
+      "x"
+    ],
+    "nodeIds": [
+      "x"
+    ],
+    "kinds": [
+      "x"
+    ]
+  },
+  "body": "x",
+  "wake": true,
+  "deadlineMs": "1"
+}

@@ -647,6 +647,8 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             from_person_name: String::new(),
             post_id: String::new(),
             node_notice: word.to_string(),
+            // ADR-0192: set only by the hub, on its own copies of the owner's message to every agent.
+            broadcast: None,
         });
         self.queue(PostJob {
             from_agent: from_agent.to_string(),
@@ -685,6 +687,8 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             post_id: String::new(),
             // ADR-0175 decision 6 (t-6332): this node's notice about its own agent, from the node step; an agent's post never has one.
             node_notice: String::new(),
+            // ADR-0192: set only by the hub, on its own copies of the owner's message to every agent.
+            broadcast: None,
         });
         self.queue(PostJob {
             from_agent: from_agent.to_string(),
