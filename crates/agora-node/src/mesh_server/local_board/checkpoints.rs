@@ -458,6 +458,54 @@ mod tests {
         assert_eq!(refused.code, ErrorCode::TaskNotOwner);
     }
 
+    #[test]
+    fn a_former_holders_rejected_write_leaves_the_new_checkpoint_untouched() {
+        let dir = fresh_dir("former-holder");
+        let (mut board, mesh) = open(&dir).unwrap();
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let task = claimed(&mut board, &mesh, &a);
+        let commits = [commit()];
+        let mut stale = write(&task, &a, &commits);
+        let old_revision = board.write_checkpoint(&mesh, &stale).unwrap();
+        board
+            .mutate(&mesh, "p", |m| {
+                assert!(m.task_release(&a, &task));
+                Ok(())
+            })
+            .unwrap();
+        claim(&mut board, &mesh, &b, &task);
+        let current = CheckpointWrite {
+            summary: "new holder's work",
+            ..write(&task, &b, &commits)
+        };
+        let revision = board.write_checkpoint(&mesh, &current).unwrap();
+        assert_ne!(revision, old_revision);
+        let saved = rows(&mut board);
+        let row = saved.iter().find(|r| r.task_id == task).unwrap();
+        let checkpoint = row.checkpoint.as_ref().unwrap();
+        assert_eq!(checkpoint.holder_agent_id, "n/b");
+        assert_eq!(checkpoint.claim_revision, revision);
+        assert_eq!(checkpoint.summary, current.summary);
+        let disk = std::fs::read(dir.join(FILE)).unwrap();
+
+        // Ownership is checked both inside the new holder's rate limit and after it ends.
+        for delay in [0, 1_000] {
+            stale.now_ms = current.now_ms + delay;
+            let refused = board.write_checkpoint(&mesh, &stale).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::TaskNotOwner);
+            assert_eq!(
+                refused.params.get("task_id"),
+                Some(&agora_protocol::ParamValue::Str(task.clone()))
+            );
+            assert!(board.take_public_events(false).is_empty());
+            assert_eq!(rows(&mut board), saved);
+            assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), disk);
+        }
+        drop((board, mesh));
+        let (mut board, _mesh) = open(&dir).unwrap();
+        assert_eq!(rows(&mut board), saved);
+    }
+
     /// t-3205 S3: a holder that still holds a lease in the project writes a checkpoint that says so.
     #[test]
     fn a_checkpoint_says_whether_the_holder_still_holds_leases() {
