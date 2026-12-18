@@ -367,6 +367,66 @@ mod tests {
         assert_eq!(row.checkpoint, Some(sent));
     }
 
+    #[test]
+    fn checkpoint_throttling_is_per_task_and_survives_reopening_the_board() {
+        let dir = fresh_dir("interval");
+        let (mut board, mesh) = open(&dir).unwrap();
+        let a = AgentId::new("a");
+        let first = claimed(&mut board, &mesh, &a);
+        let other = claimed(&mut board, &mesh, &a);
+        let commits = [commit()];
+        let initial = write(&first, &a, &commits);
+        let revision = board.write_checkpoint(&mesh, &initial).unwrap();
+        board
+            .write_checkpoint(&mesh, &write(&other, &a, &commits))
+            .unwrap();
+        drop((board, mesh));
+
+        let (mut board, mesh) = open(&dir).unwrap();
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        let mut next = CheckpointWrite {
+            summary: "updated parser",
+            now_ms: initial.now_ms + 999,
+            ..write(&first, &a, &commits)
+        };
+        let refused = board.write_checkpoint(&mesh, &next).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::MeshRateLimited);
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+        let snapshot = rows(&mut board);
+        for id in [&first, &other] {
+            let row = snapshot.iter().find(|r| &r.task_id == id).unwrap();
+            let saved = row.checkpoint.as_ref().unwrap();
+            assert_eq!(saved.summary, initial.summary);
+            assert_eq!(saved.written_at_ms, initial.now_ms);
+        }
+        // The rejected attempt must not start another interval.
+        next.now_ms += 1;
+        assert_eq!(board.write_checkpoint(&mesh, &next).unwrap(), revision);
+    }
+
+    #[test]
+    fn a_clock_rollback_starts_a_new_checkpoint_interval() {
+        let dir = fresh_dir("rollback");
+        let (mut board, mesh) = open(&dir).unwrap();
+        let a = AgentId::new("a");
+        let task = claimed(&mut board, &mesh, &a);
+        let commits = [commit()];
+        let mut request = write(&task, &a, &commits);
+        request.now_ms = 10_000;
+        let revision = board.write_checkpoint(&mesh, &request).unwrap();
+        request.now_ms = 9_999;
+        request.summary = "after rollback";
+        assert_eq!(board.write_checkpoint(&mesh, &request).unwrap(), revision);
+        let saved = rows(&mut board).pop().unwrap().checkpoint.unwrap();
+        assert_eq!(saved.written_at_ms, request.now_ms);
+        assert_eq!(saved.summary, request.summary);
+        request.now_ms = 10_998;
+        let refused = board.write_checkpoint(&mesh, &request).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::MeshRateLimited);
+        request.now_ms = 10_999;
+        assert_eq!(board.write_checkpoint(&mesh, &request).unwrap(), revision);
+    }
+
     /// t-3205 S3: a checkpoint is pinned to its claim. Released and claimed by another agent, the task has none, the store goes back to
     /// its version, and the old holder may not write one.
     #[test]
