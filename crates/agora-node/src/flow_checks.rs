@@ -1521,10 +1521,19 @@ mod tests {
             .map_while(Result::ok)
             .find_map(|l| l.strip_prefix("dir ").map(PathBuf::from))
             .expect("the node names the folder its check writes its pids in");
-        // The gate: the check wrote its pids (each file is moved into place whole).
-        let pid = |name: &str| -> u32 {
+        // What the node says next (how its check ended, if it ended by itself) is kept, to name the cause when the gate fails.
+        let (said_tx, said) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for l in lines.map_while(Result::ok) {
+                let _ = said_tx.send(l);
+            }
+        });
+        // The gate: the check wrote its pids (each file is moved into place whole). A cold start of the shell on a loaded machine
+        // (a hosted Windows runner starts PowerShell in tens of seconds) is slow, never wrong: the gate is long there.
+        let gate = Duration::from_secs(if cfg!(windows) { 180 } else { 30 });
+        let mut pid = |name: &str| -> u32 {
             let file = dir.join(name);
-            let end = Instant::now() + Duration::from_secs(30);
+            let end = Instant::now() + gate;
             loop {
                 if let Some(pid) = std::fs::read_to_string(&file)
                     .ok()
@@ -1532,7 +1541,11 @@ mod tests {
                 {
                     return pid;
                 }
-                assert!(Instant::now() < end, "the check never wrote {name}");
+                if Instant::now() >= end {
+                    let said: Vec<String> = said.try_iter().collect();
+                    let _ = node.kill();
+                    panic!("the check never wrote {name}; the node said {said:?}");
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
@@ -1584,7 +1597,7 @@ mod tests {
         println!("dir {}", d.display());
         let argv = if cfg!(windows) {
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-             "$PID | Set-Content -NoNewline sh.tmp; Move-Item sh.tmp sh; Start-Sleep -Seconds 120"]
+             "$PID | Set-Content -NoNewline sh.tmp; Move-Item sh.tmp sh; Start-Sleep -Seconds 300"]
                 .map(String::from)
                 .to_vec()
         } else {
@@ -1593,14 +1606,16 @@ mod tests {
             )
         };
         let mut c = check(argv);
-        c.timeout = Duration::from_secs(120);
+        c.timeout = Duration::from_secs(300);
         let no = AtomicBool::new(false);
         let sb = agora_platform::Sandbox::new(vec!["/".into()], vec![d.clone()]);
         let mut place = here(&d);
         if std::env::var_os("AGORA_TEST_CONFINED").is_some_and(|v| v == "1") {
             place.sandbox = Some(&sb);
         }
-        let _ = run(&c, &place, &plain, &no);
+        let ended = run(&c, &place, &plain, &no);
+        // Only reached when the check ended by itself (it is killed from outside otherwise): say how.
+        println!("ended {ended:?}");
     }
 
     /// t-10412: a check whose holder stops holding its task while it runs (the pinned agent restarted into a new run, or its pin was
