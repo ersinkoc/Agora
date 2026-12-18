@@ -299,6 +299,20 @@ jobs:
           ssh-keygen -Y sign -f key -n agora-agent-list-2 dist/agora-agent-list-2.json
           ssh-keygen -Y sign -f key -n agora-detection-rules dist/agora-detection-rules.json
           rm -f key
+      # t-10730: the manual of this release as a static site (scripts/build-manual-site.mjs, the docs/manual pages plus any Turkish twins),
+      # attached as manual-<version>.zip beside the binaries. It is documentation, not a program: unsigned and not in the manifest. The
+      # signing key is already removed above; the tag reaches the script only through the environment.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Manual site
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd apps/web && npm ci --ignore-scripts)
+          version="${TAG#v}"
+          node scripts/build-manual-site.mjs manual-site "$version"
+          (cd manual-site && zip -qr "../dist/manual-$version.zip" .)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
