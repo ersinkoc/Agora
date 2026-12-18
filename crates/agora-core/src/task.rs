@@ -232,6 +232,38 @@ mod tests {
     }
 
     #[test]
+    fn refused_claim_finish_by_person_and_reopen_leave_the_task_unchanged() {
+        let holder = AgentId::new("one");
+        let other = AgentId::new("two");
+        for state in [
+            TaskState::Open,
+            TaskState::Claimed(holder.clone()),
+            TaskState::Review(holder.clone()),
+            TaskState::Done(holder.clone()),
+        ] {
+            let start = Task {
+                state,
+                ..Task::new(TaskId::new("t"), "Keep this title")
+            };
+            let mut task = start.clone();
+            if !matches!(start.state(), TaskState::Open) {
+                for who in [&holder, &other] {
+                    assert_eq!(task.claim(who), Err(TaskError::NotOpen));
+                    assert_eq!(task, start);
+                }
+                for review in [false, true] {
+                    assert_eq!(task.finish_by_person(review), Err(TaskError::NotOpen));
+                    assert_eq!(task, start);
+                }
+            }
+            if !matches!(start.state(), TaskState::Done(_)) {
+                assert_eq!(task.reopen(), Err(TaskError::NotOpen));
+                assert_eq!(task, start);
+            }
+        }
+    }
+
+    #[test]
     fn only_the_holder_can_complete_submit_or_release_and_a_refusal_changes_nothing() {
         let holder = AgentId::new("one");
         let other = AgentId::new("two");

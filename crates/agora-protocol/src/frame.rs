@@ -389,6 +389,24 @@ mod tests {
     }
 
     #[test]
+    fn rejecting_an_oversize_frame_leaves_the_previous_frame_intact() {
+        let first = [3, 1, 0, 1, 9];
+        let mut wire = first.to_vec();
+        let frame = Frame {
+            stream_id: 4,
+            kind: 2,
+            seq: Some(7),
+            payload: vec![8, 6],
+        };
+        assert_eq!(frame.encode_into(&mut wire, 1), Err(invalid("payload")));
+        assert_eq!(wire, first);
+
+        // A retry at the exact limit appends just one frame after the earlier bytes.
+        assert_eq!(frame.encode_into(&mut wire, 2), Ok(()));
+        assert_eq!(wire, [3, 1, 0, 1, 9, 4, 2, 1, 7, 2, 8, 6]);
+    }
+
+    #[test]
     fn rejects_oversize_payload_on_both_sides() {
         let f = Frame {
             stream_id: 3,
