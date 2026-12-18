@@ -1939,7 +1939,7 @@ export function App() {
           source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} />
         : current !== undefined
-        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
+        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')} />
         : phone

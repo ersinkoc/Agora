@@ -95,4 +95,24 @@ describe('the agent pane\'s helper permissions while the link is down (t-5476)',
     expect(reads).toHaveBeenCalled();
     expect(host.textContent).toContain(failed);
   });
+
+  // t-10652 (agent-134's Windows run of e2e-hub-restart): after a hub restart the window is live again before the agent's machine is
+  // (its node still dialling the new hub). A read then fails, and the line stayed until the page was opened again. The pane waits for
+  // the machine and reads once it is back.
+  it('waits for the agent\'s machine while it is away, and reads once it is back', async () => {
+    const machine = (online: boolean) => ({ id: 'n1', name: 'laptop', os: 'linux' as const, online, agentsRunning: 1, lastSeenMs: 0 });
+    // The machine answers only while it is there.
+    let there = false;
+    const reads = vi.fn(() => there ? Promise.resolve([]) : Promise.reject(new Error('machine away')));
+    const drawMachine = (online: boolean) => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[machine(online)]} approvals={[]}
+      messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" shell helperGrants={reads} revokeGrant={async () => {}} />));
+    drawMachine(false);
+    await settle();
+    expect(host.textContent).not.toContain(failed);
+    there = true;
+    drawMachine(true);
+    await settle();
+    expect(reads).toHaveBeenCalled();
+    expect(host.textContent).not.toContain(failed);
+  });
 });

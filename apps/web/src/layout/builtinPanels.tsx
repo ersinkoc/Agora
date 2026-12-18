@@ -133,7 +133,10 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
       {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. A viewer's
           window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
       {helperGrants && revokeGrant && !a.closed &&
-        <HelperGrants view={a.id} list={() => helperGrants(a)} revoke={(g) => revokeGrant(a, g)} refresh={fleet.filter((c) => c.parentId === a.id && !c.closed).length} live={ctx.state.link === 'live'} />}
+        <HelperGrants view={a.id} list={() => helperGrants(a)} revoke={(g) => revokeGrant(a, g)} refresh={fleet.filter((c) => c.parentId === a.id && !c.closed).length}
+          // t-10652: the machine answers for its helpers, so the pane asks only while that machine is there too (after a hub restart the
+          // window is live before the machine's node is), and asks again once it is back.
+          live={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online !== false} />}
       {a.closed ? <ClosedSummary agent={a} now={now} source={a.terminal === false ? chatOf?.(a) : undefined}
         onReview={loadDiff ? () => review(a.id) : undefined} onHistory={loadHistory && a.git !== false ? () => history(a.id) : undefined} onFiles={filesOf ? () => browse(a.id) : undefined}
         onStart={onStart ? () => onStart() : undefined} onDismiss={() => dismiss([a.id])}

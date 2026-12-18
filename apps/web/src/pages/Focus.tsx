@@ -35,7 +35,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -45,6 +45,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   notice?: string;
   // The link is not live: its requests cannot be answered (T44: the dwell starts again when it is back).
   stale?: boolean;
+  /** t-10652: the agent's machine is not there now (its node not connected), though the window's link may be up. */
+  machineAway?: boolean;
   source?: TerminalSource;
   chatSource?: ChatSource;
   sendPrompt?: PromptSend;
@@ -108,7 +110,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane; a viewer's
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&
-          <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale} />}
+          <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && !machineAway} />}
         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
           <TerminalSurface key={agent.id} source={live} reading={asChat}>
           {agent.terminal === false ? <PromptBox stale={stale} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
