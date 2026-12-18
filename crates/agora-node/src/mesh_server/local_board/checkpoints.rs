@@ -480,6 +480,48 @@ mod tests {
         assert!(!row.checkpoint.unwrap().leases_released);
     }
 
+    #[test]
+    fn checkpoints_keep_the_holders_lease_state_at_the_instant_of_each_write() {
+        let dir = fresh_dir("lease-expiry");
+        let (mut board, mesh) = open(&dir).unwrap();
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        // Separate tasks let us write one millisecond apart without hitting the per-task limit.
+        let before = claimed(&mut board, &mesh, &a);
+        let at_expiry = claimed(&mut board, &mesh, &a);
+        let paths = ["src/parser.rs".to_owned()];
+        {
+            let mut m = mesh.lock().unwrap();
+            m.lease_acquire(&a, &["src/other.rs".into()], 1_000, 7)
+                .unwrap();
+            m.lease_acquire(&b, &paths, 2_000, 7).unwrap();
+        }
+        let commits = [commit()];
+        for (task, now_ms) in [(&before, 1_006), (&at_expiry, 1_007)] {
+            let request = CheckpointWrite {
+                paths: &paths,
+                now_ms,
+                ..write(task, &a, &commits)
+            };
+            board.write_checkpoint(&mesh, &request).unwrap();
+        }
+        // Any lease held by a counts, even outside the listed paths. A lease held by b does not.
+        let check = |board: &mut LocalBoards| {
+            let snapshot = rows(board);
+            for (task, released) in [(&before, false), (&at_expiry, true)] {
+                let row = snapshot.iter().find(|r| &r.task_id == task).unwrap();
+                assert_eq!(
+                    row.checkpoint.as_ref().unwrap().leases_released,
+                    released,
+                    "{task}"
+                );
+            }
+        };
+        check(&mut board);
+        drop((board, mesh));
+        let (mut board, _mesh) = open(&dir).unwrap();
+        check(&mut board);
+    }
+
     /// t-3205 S3 (agora-ac F1): a stored checkpoint this release would not have written (here another claim revision, as a bound
     /// narrowed later would be) is dropped, and the board opens with every task and claim as they were; the store is written again
     /// without it. A checkpoint is advisory: it never takes the board down.
