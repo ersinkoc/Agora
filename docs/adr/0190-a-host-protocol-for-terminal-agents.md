@@ -285,6 +285,9 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
   acknowledges is not asked once a minute; an accepted one ends the hold, and the `mesh-host-unreached` doctor line, at once.
 - **Budget.** The hourly standby budget (ADR-0167) counts a wake that reached the host whether it took it or not; one that found no
   connection costs nothing.
+- **A host that stops acknowledging** (decision 8's "drops out", t-10471) stays a run in host mode: it is never typed into (the
+  maintainer's answer 4), is held for the repeat time after each unreached wake, and `agora doctor` names it. Only its state detection
+  could fall back to the screen, and it does not: its state still comes from its own reports while it sends them.
 
 ## Amendment A. Version 2: the provider, model and effort a host runs (t-10413)
 
