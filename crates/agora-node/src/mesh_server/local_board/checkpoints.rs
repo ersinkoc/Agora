@@ -519,4 +519,67 @@ mod tests {
             revision
         );
     }
+
+    #[test]
+    fn reopening_drops_only_the_invalid_checkpoint_and_persists_the_repair() {
+        let dir = fresh_dir("mixed");
+        let (mut board, mesh) = open(&dir).unwrap();
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let first = claimed(&mut board, &mesh, &a);
+        let other = claimed(&mut board, &mesh, &b);
+        let commits = [commit()];
+        let revision = board
+            .write_checkpoint(&mesh, &write(&first, &a, &commits))
+            .unwrap();
+        let valid = CheckpointWrite {
+            summary: "keep this checkpoint",
+            paths: &["src/lib.rs".into()],
+            ..write(&other, &b, &commits)
+        };
+        board.write_checkpoint(&mesh, &valid).unwrap();
+        let snapshot = rows(&mut board);
+        let expected = snapshot.iter().find(|r| r.task_id == other).unwrap();
+        assert!(expected.checkpoint.is_some());
+        drop((board, mesh));
+
+        let file = dir.join(FILE);
+        let original: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        // The writer deduplicates commits and paths. Stored lists must already be in that form.
+        for (field, value) in [
+            ("holder", serde_json::json!("b")),
+            ("commits", serde_json::json!([commit(), commit()])),
+            ("paths", serde_json::json!(["src/a.rs", "src/a.rs"])),
+        ] {
+            let mut stored = original.clone();
+            let tasks = stored["tasks"].as_array_mut().unwrap();
+            let row = tasks
+                .iter_mut()
+                .find(|r| r["id"] == first.as_str())
+                .unwrap();
+            row["checkpoint"][field] = value;
+            std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+            for _ in 0..2 {
+                let (mut board, _mesh) = open(&dir).unwrap();
+                let current = rows(&mut board);
+                assert_eq!(current.len(), 2, "{field}");
+                let repaired = current.iter().find(|r| r.task_id == first).unwrap();
+                assert_eq!(repaired.claimed_by_agent_id, "n/a", "{field}");
+                assert_eq!(repaired.claim_revision, revision, "{field}");
+                assert!(repaired.checkpoint.is_none(), "{field}");
+                let kept = current.iter().find(|r| r.task_id == other).unwrap();
+                assert_eq!(kept, expected, "{field}");
+                let disk: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                let saved = disk["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["id"] == first.as_str())
+                    .unwrap();
+                assert!(saved.get("checkpoint").is_none(), "{field}");
+            }
+        }
+    }
 }
