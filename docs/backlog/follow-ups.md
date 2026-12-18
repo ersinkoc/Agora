@@ -117,7 +117,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   addresses, so a member on another network (a VPS, a machine on a VPN) never gets the request and counts as not answering. A way:
   the hub tells each standby the other members' addresses as it sees their replication connections, kept with the copy, and the
   candidate also sends to those (a schema message, so an ADR note and the maintainer's OK).
-- **macOS 27 with Tailscale running:** `a_limited_broadcast_reaches_the_vote_port_of_this_machine` fails (`send to 255.255.255.255:7446: No route to host`, OS error 65, 3/3 retries). The route lookup picks en0 (Wi-Fi), with 18 interfaces up, including 7 `utun`. Unicast and IPv6 group join pass. The cause is unconfirmed. Verify whether the vote sender also needs an explicit macOS interface bind. It already sends limited and, when available, directed broadcast per local IPv4 address using an address-bound socket ([targets](../../crates/agora/src/joincmd.rs#L107-L124), [sockets](../../crates/agora-hub/src/vote_ask.rs#L148-L158)). It ignores individual send errors and continues receiving votes ([round sends](../../crates/agora-hub/src/vote_ask.rs#L184-L205)).
+- **A takeover vote's request may reach nobody on the LAN (t-10660, macOS 27.2.1, 2026-12-18):** the request goes out as the limited broadcast
+  (255.255.255.255) and, per address, the network's directed broadcast ([targets](../../crates/agora/src/joincmd.rs#L107-L124)). On a Mac a
+  process without the Local Network permission, such as a node or hub run by launchd, is refused the limited broadcast (`No route to host`,
+  OS error 65) with any socket binding, `IP_BOUND_IF` included, while the directed broadcast of a LAN address gets through. A machine whose only
+  IPv4 address is a Tailscale `/32` has no directed broadcast either: its request reaches no member on the LAN, they count as not answering,
+  and the person sees a round that finds only the machine's own vote (no majority, so no takeover) although the others are up. No fix yet: a
+  way is to send to the members' known addresses (the item above) when the broadcast paths give nothing.
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest

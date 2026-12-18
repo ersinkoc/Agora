@@ -1,6 +1,6 @@
 //! ADR-0086 Amendment E (t-6793, S8): what the vote on UDP 7446 needs of the operating system, checked on the machine that runs it, with
 //! no Agora process: the port can be bound on every IPv4 address; a datagram sent to this machine's own LAN address (not loopback)
-//! and one sent to the limited broadcast address reach that socket; and the IPv6 group `ff02::7446` can be joined on an interface.
+//! and a broadcast (limited or directed, from a socket bound to each address, as the vote sends it) reach that socket; and the IPv6 group `ff02::7446` can be joined on an interface.
 //! These are the parts the process drills (`takeover_auto_drill.rs`) cannot show, because they run on loopback ports of one host: a
 //! Windows firewall that blocks inbound UDP, macOS's Local Network permission, a Wi-Fi that drops broadcast, a host that has IPv6
 //! switched off. A refused one says which, in words, and nothing else of the machine is touched.
@@ -103,29 +103,102 @@ fn the_vote_port_binds_on_every_address_and_takes_a_datagram_at_this_machines_ow
     }
 }
 
+/// Sends `payload` from a socket bound to `from` (as the vote's round does, `vote_ask::sockets`) to `to`, and reads it back on `listener`.
+fn arrives_from(
+    listener: &UdpSocket,
+    from: Ipv4Addr,
+    to: SocketAddr,
+    payload: &[u8],
+) -> Result<SocketAddr, String> {
+    let sender = UdpSocket::bind((from, 0)).map_err(|e| format!("bind {from}: {e}"))?;
+    sender
+        .set_broadcast(true)
+        .map_err(|e| format!("broadcast: {e}"))?;
+    sender
+        .send_to(payload, to)
+        .map_err(|e| format!("send from {from} to {to}: {e}"))?;
+    let mut buf = [0u8; 64];
+    match listener.recv_from(&mut buf) {
+        Ok((n, got)) if &buf[..n] == payload => Ok(got),
+        Ok((n, got)) => Err(format!("{n} bytes from {got} that are not the ones sent")),
+        Err(e) => Err(format!("nothing arrived within 3 s ({e})")),
+    }
+}
+
+/// The candidate's request goes out from a socket bound to each of this machine's LAN addresses, to the limited broadcast address and to
+/// that network's directed broadcast (`joincmd::queries`), and a refused send is skipped (`vote_ask::ask`). So this checks the same
+/// paths and passes when at least one reaches this machine's own socket. A process the system gives no Local Network permission (a
+/// launchd job on macOS: `No route to host`, os error 65) is refused the limited broadcast and nothing else: that is said, not failed,
+/// because the directed broadcast still carries the request (t-10660). Tailscale's `utun` address (a /32) has no directed broadcast and
+/// cannot send the limited one either, so one address failing says nothing; no path at all does.
 #[test]
 #[ignore = "binds UDP 7446 on this machine; run alone, by name"]
-fn a_limited_broadcast_reaches_the_vote_port_of_this_machine() {
+fn a_broadcast_reaches_the_vote_port_of_this_machine() {
     let p = port();
     let Some(listener) = bind_vote_port() else {
         return;
     };
-    if lan_addresses().is_empty() {
+    let addresses: Vec<(Ipv4Addr, u8)> = agora_platform::interface_addresses()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.up && !a.loopback)
+        .filter_map(|a| match a.ip {
+            IpAddr::V4(ip) if !ip.is_link_local() && !ip.is_unspecified() => {
+                Some((ip, a.prefix_len))
+            }
+            _ => None,
+        })
+        .collect();
+    if addresses.is_empty() {
         eprintln!("skipped: this machine has no LAN address that is up (no network)");
         return;
     }
-    let got = arrives(
-        &listener,
-        SocketAddr::from((Ipv4Addr::BROADCAST, port())),
-        b"agora-vote-os-broadcast",
-    );
+    let (mut limited_ok, mut directed_ok) = (false, false);
+    let mut refused = Vec::new();
+    for (ip, prefix) in addresses {
+        let limited = arrives_from(
+            &listener,
+            ip,
+            SocketAddr::from((Ipv4Addr::BROADCAST, port())),
+            b"agora-vote-os-limited",
+        );
+        match limited {
+            Ok(from) => {
+                limited_ok = true;
+                eprintln!("limited broadcast from {ip} arrived from {from}");
+            }
+            Err(e) => refused.push(format!("limited broadcast from {ip}: {e}")),
+        }
+        if let Some(b) = agora_hub::discovery::directed_broadcast(ip, prefix) {
+            match arrives_from(
+                &listener,
+                ip,
+                SocketAddr::from((b, port())),
+                b"agora-vote-os-directed",
+            ) {
+                Ok(from) => {
+                    directed_ok = true;
+                    eprintln!("directed broadcast {b} from {ip} arrived from {from}");
+                }
+                Err(e) => refused.push(format!("directed broadcast {b} from {ip}: {e}")),
+            }
+        }
+    }
+    for line in &refused {
+        eprintln!("not arrived: {line}");
+    }
     assert!(
-        got.is_ok(),
-        "a limited broadcast to 255.255.255.255:{p} did not reach this machine's own socket: {got:?}. The candidate's request goes \
-         out that way (and to each network's directed broadcast), so this machine's own vote would not hear it either; on Windows a \
-         firewall rule, on macOS the Local Network permission, on some Wi-Fi a router that drops broadcast."
+        limited_ok || directed_ok,
+        "no broadcast reached this machine's own socket on {p}: {refused:?}. The candidate's request goes out that way, so this machine's \
+         own vote would not hear it either; on Windows a firewall rule, on macOS the Local Network permission, on some Wi-Fi a router \
+         that drops broadcast."
     );
-    eprintln!("broadcast arrived from {}", got.unwrap());
+    if !limited_ok {
+        eprintln!(
+            "note: only the directed broadcast arrived; the vote still reaches this network (on macOS a process without the Local \
+             Network permission, such as a launchd job, is refused 255.255.255.255)"
+        );
+    }
 }
 
 #[test]
