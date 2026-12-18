@@ -290,7 +290,9 @@ The existing settings argument and hook report protocol carry it.
 
 Status: Accepted with option (b), the maintainer, 2026-12-18 ("adr ler için önerilerini onaylıyorum", relayed by agent-224,
 about 23:35); the earlier status was Proposed. Built only as the recommendation below says: after the measurement passes. Not
-built yet.
+built yet. The measurement is `crates/agora-platform/tests/hkcu_probe.rs` (ignored: it changes the running user's registry), run
+only by the hand-started `.github/workflows/hkcu-probe.yml` on a disposable runner. It answers (1) with the Administrators group made
+deny-only, as a standard user, and (2) and (4) with the production token; (3) is read from PowerShell's output.
 
 **Why.** Amendment D is built (t-10581): a confined run reads its hooks file. The hooks still cannot report. Claude Code runs a command
 hook in Git Bash, or with `"shell": "powershell"` in PowerShell, and neither starts under this token (S4,

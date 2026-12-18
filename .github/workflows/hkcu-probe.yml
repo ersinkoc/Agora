@@ -1,0 +1,37 @@
+name: hkcu-probe
+
+on:
+  # Started by hand only (the maintainer, 2026-12-01: CI minutes are spent only when a run is needed). ADR-0050 Amendment E (t-10808):
+  # may the person give one confined run's SID read on the HKCU keys down to PowerShell 7's policy key without elevation, and does
+  # PowerShell 7 then run confined? The probe changes the runner user's registry (an entry for a fresh SID on four keys, put back at
+  # the end), so it runs here, on a disposable runner, never on a person's machine: `gh workflow run hkcu-probe.yml --ref main`.
+  workflow_dispatch:
+
+concurrency:
+  group: hkcu-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Toolchain version comes from rust-toolchain.toml (single source of truth).
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+      - name: The runner's Windows build and PowerShell 7
+        shell: pwsh
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild
+          $PSVersionTable.PSVersion.ToString()
+          whoami /groups | Select-String -Pattern 'Mandatory|Administrators'
+      - name: The probe
+        run: >-
+          cargo test -p agora-platform --test hkcu_probe -- --ignored --nocapture --test-threads=1
+          a_confined_run_may_be_given_powershells_hkcu_path
