@@ -6054,7 +6054,9 @@ flow-specialist-assignment = The confirmed assignment for { $part } is unavailab
 flow-specialist-review = Review the specialist and the instructions for this part. This gives no extra permissions.
 
 # Agent card layouts
-cards-heading = Agent card themes
+cards-heading = Agent card designs
+cards-open-hint = Choose or edit a design for the Agents list
+cards-choose-design = Choose a design
 cards-classic = Classic
 cards-classic-hint = Classic keeps the original two lines. Choose a design to customize it.
 cards-mine = My design { $count }

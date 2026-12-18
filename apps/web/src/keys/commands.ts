@@ -67,6 +67,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'go.keyboard', label: 'palette-keyboard', group: 'go', icon: 'keyboard', context: 'anywhere', keys: [] },
   { id: 'go.audit', label: 'audit-link', group: 'go', icon: 'history', context: 'anywhere', keys: [] },
   ...(['system', 'en', 'tr'] as const).map((l): CommandDef => ({ id: `language.${l}`, label: 'palette-language', args: { name: `language-${l}` }, group: 'appearance', icon: 'globe', context: 'anywhere', keys: [] })),
+  { id: 'cards.editor', label: 'cards-heading', group: 'appearance', icon: 'palette', context: 'anywhere', keys: [], movesFocus: true },
   { id: 'theme.editor', label: 'palette-theme-editor', group: 'appearance', icon: 'pencil', context: 'anywhere', keys: [] },
   { id: 'plugins.open', label: 'palette-plugins', group: 'appearance', icon: 'puzzle', context: 'anywhere', keys: [] },
   // ADR-0120: the Gallery of the community catalogs.

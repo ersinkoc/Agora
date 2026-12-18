@@ -25,6 +25,23 @@ const saved = page => page.evaluate(() => JSON.parse(localStorage.getItem('fleet
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en' });
   await chooseFrame(ctx, 'shell');
+  const access = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en' });
+  await chooseFrame(access.context(), 'shell');
+  await access.goto(url.replace('#/demo', '#/device/appearance'));
+  const settings = access.locator('[data-settings-cards]');
+  await settings.click({ timeout: 10000 });
+  await access.locator('[data-preset=minimal]').click();
+  await access.locator('.card-editor input').fill('Studio');
+  await apply(access);
+  assert.match(await access.locator('#settings-appearance').innerText(), /Studio/);
+  await access.keyboard.press('Control+k');
+  await access.locator('.palette__input').fill('Agent card designs', { timeout: 5000 });
+  await access.getByRole('option', { name: 'Agent card designs', exact: true }).click({ timeout: 5000 });
+  await access.locator('.card-editor').waitFor({ timeout: 5000 });
+  assert.equal(await access.locator('.card-editor input').inputValue(), 'Studio');
+  await access.keyboard.press('Escape');
+  await access.close();
+  console.log('ok  Appearance opens the editor and reflects the design, command opens the same design');
   const a = await ctx.newPage(), b = await ctx.newPage();
   for (const [page, name] of [[a, 'First'], [b, 'Second']]) {
     await page.goto(url);

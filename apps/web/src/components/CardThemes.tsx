@@ -1,9 +1,15 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useRef, useState } from 'react';
+import { createContext, useContext, useRef, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
-import { CardFace, cardValue, useCardWork, type Facts } from './CardFace';
+import { machineKey } from '../model';
+import { agentNumberLabels } from '../net/agentNumber';
+import { projectBoard, type ApprovalModel, type MachineModel } from '../net/view';
+import { agentDoing } from '../office/model';
+import { askKind } from './ApprovalRequest';
+import { useAgentRoles } from './useAgentRole';
+import { CardBoards, CardFace, cardValue, useCardWork, type Facts } from './CardFace';
 import {
   cardFileBytes, cardLimit, cardStates, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
   presets, saveCards, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
@@ -40,6 +46,27 @@ interface PreviewSource {
   factsOf: (a: Facts['agent']) => Facts;
 }
 
+export const OpenCardDesigns = createContext<(() => void) | undefined>(undefined);
+
+// The agent list may be unmounted when opened from Appearance or the command palette.
+export function CardDesignDialog({ fleet, machines, approvals, close }: {
+  fleet: PreviewSource['fleet']; machines: readonly MachineModel[]; approvals: readonly ApprovalModel[]; close: () => void;
+}) {
+  const roles = useAgentRoles();
+  const boards = useContext(CardBoards);
+  const numbers = agentNumberLabels(fleet);
+  const [width] = useState(() => document.querySelector<HTMLElement>('[data-agent-row]')?.clientWidth || 280);
+  return <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
+    <Editor fleet={fleet} width={width} close={close} factsOf={agent => {
+      const ask = agent.state === 'needs-you' && approvals.find(a => a.agentId === agent.id);
+      const tasks = agent.projectId ? projectBoard(boards, agent.projectId)?.tasks : undefined;
+      return { agent, now: Date.now(), machine: machines.find(m => m.id === machineKey(agent)),
+        number: numbers.get(agent.id), role: roles.get(agent.id),
+        doing: ask ? t(`office-asks-${askKind(ask)}`) : agentDoing(agent, tasks ?? [], agent, 60) };
+    }} />
+  </Dialog.Root>;
+}
+
 export function CardThemes(source: PreviewSource) {
   const button = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(0);
@@ -47,7 +74,7 @@ export function CardThemes(source: PreviewSource) {
     const row = button.current?.closest('aside')?.querySelector('[data-agent-row]');
     setWidth(open ? row?.clientWidth || 280 : 0);
   }}>
-    <Dialog.Trigger asChild><button ref={button} type="button" className="ide-iconbtn flex-none" title={t('cards-heading')} aria-label={t('cards-heading')} data-card-themes=""><Icon name="palette" /></button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button ref={button} type="button" className="ide-iconbtn flex-none" title={t('cards-open-hint')} aria-label={t('cards-heading')} data-card-themes=""><Icon name="palette" /></button></Dialog.Trigger>
     {width > 0 && <Editor {...source} width={width} close={() => setWidth(0)} />}
   </Dialog.Root>;
 }

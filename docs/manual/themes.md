@@ -4,6 +4,8 @@ A **theme** is a small JSON file of colours, sizes and a few closed choices. It 
 network. The web window and the terminal client read the same file, with the same rules, so a file is accepted or refused alike in
 both. Write format 2 (below); format 1 files are still read.
 
+For the Agents list, open **Settings → Appearance → Agent card designs** or search for **Agent card designs** in the command palette.
+
 ## Where it goes
 
 - **Terminal client:** save it as `themes/NAME.json` in the Agora folder (`$AGORA_HOME`, else `~/.agora`). Every `*.json` file

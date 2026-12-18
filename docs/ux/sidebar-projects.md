@@ -155,7 +155,7 @@ against the app itself, with the same checks.
 
 ## Agent card themes
 
-The palette beside the agent filter opens a gallery. Classic keeps the existing rows. The other designs change the live
+The palette beside the agent filter opens a gallery. **Agent card designs** in the command palette or under **Settings → Appearance** opens the same editor, even with the list hidden. Classic keeps the existing rows. The other designs change the live
 cards inside each group. They leave the group order, helper tree, search, stopped agents and restart controls alone.
 Choose a sample or a live agent for the preview. The editor uses the width of the list when it opened.
 Choose a frame, background, logo and vertical label, then up to three fields on each of six lines. Select a slot

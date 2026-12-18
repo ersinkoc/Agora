@@ -5717,7 +5717,9 @@ flow-specialist-assignment = { $part } için onayladığınız atama bu ajanla (
 flow-specialist-review = Bu bölüm için uzmanı ve talimatları gözden geçirin. Bu seçim ek izin vermez.
 
 # Agent card layouts
-cards-heading = Ajan kartı temaları
+cards-heading = Ajan kartı tasarımları
+cards-open-hint = Ajan listesindeki kartlar için tasarım seçin veya düzenleyin
+cards-choose-design = Tasarım seç
 cards-classic = Klasik
 cards-classic-hint = Klasik görünüm ilk iki satırlı düzeni korur. Özelleştirmek için bir tasarım seçin.
 cards-mine = Tasarımım { $count }

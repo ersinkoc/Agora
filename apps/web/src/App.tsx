@@ -176,6 +176,7 @@ import { FlowContext, type FlowSource } from './flows/flowSource';
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
+import { CardDesignDialog, OpenCardDesigns } from './components/CardThemes';
 import { CardBoards } from './components/CardFace';
 import { CardSessionSource } from './components/CardSession';
 import { LeaderMenu } from './components/LeaderMenu';
@@ -264,6 +265,8 @@ export function App() {
   const demoAgentUpdatesHere = useDemoAgentUpdates();
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
   const shellDrawn = shellOn && !phone;
+  const [cardDesigns, setCardDesigns] = useState(false);
+  const openCardDesigns = useCallback(() => setCardDesigns(true), []);
   const [palette, setPalette] = useState(false);
   const [clipboardOpening, setClipboardOpening] = useState<{ owner: ReturnType<typeof clipboardTransport>; draft?: ClipboardText }>();
   const [clipboardEnrollment, setClipboardEnrollment] = useState<{ owner: ReturnType<typeof clipboardTransport> }>();
@@ -1694,6 +1697,7 @@ export function App() {
     // The language, here as in Settings (the title bar has no picker of its own: visual pass 2026-11, finding 13).
     ...Object.fromEntries((['system', 'en', 'tr'] as const).map((l) => [`language.${l}`, { run: () => { chooseLanguage(l); } }])),
     'theme.editor': { run: editTheme },
+    'cards.editor': { run: openCardDesigns },
     // Plugins loaded from a local file, and safe mode (ADR-0114): the safe-mode key itself is heard before anything else (plugins/safe.ts),
     // so its command is here for the palette and its keys are fixed.
     'plugins.open': { run: () => setPluginsOpen(true) },
@@ -1733,7 +1737,7 @@ export function App() {
       })() : []),
       ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('link.reconnect'), ...cmd('go.settings'), ...cmd('go.audit'),
-      ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
+      ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('cards.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
       ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
       ...agents.map((a) => ({ id: `agent-${a.id}`, label: t('palette-open-agent', { name: a.name }), run: () => open(a.id), group: 'agents' as const, agent: paletteAgent(a) })),
       // Close agent: opens that agent and asks for the confirm there; nothing is closed from the palette itself. Its rows sit under Actions
@@ -1901,6 +1905,7 @@ export function App() {
     <ApprovalTrustProvider value={approvalTrustMap}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
+    <OpenCardDesigns.Provider value={openCardDesigns}>
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
@@ -1957,6 +1962,8 @@ export function App() {
           setClipboardDenied(true);
           setClipboardOpening({ owner: clipboardOwnerNow });
         }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); void sharedClipboard.refresh(); }} />}
+      {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : hub ? [] : demoMachines}
+        approvals={approvalsNow} close={() => setCardDesigns(false)} />}
       {palette && <CommandPalette items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
         reach: settingsHost.reach,
         ...(shellDrawn ? {} : { legacy: { devices: deviceProps.device ? 'device' : deviceProps.others?.length ? 'devices' : undefined } }),
@@ -1987,6 +1994,7 @@ export function App() {
     </ProjectStartContext.Provider></ProjectAddContext.Provider>
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
     </CardSessionSource.Provider></CardBoards.Provider>
+    </OpenCardDesigns.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </ApprovalTrustProvider>

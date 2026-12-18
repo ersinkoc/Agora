@@ -1,5 +1,8 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useContext, useState, useSyncExternalStore } from 'react';
 import { Icon, type IconName } from '../components/Icon';
+import { OpenCardDesigns } from '../components/CardThemes';
+import { useCards } from '../components/cardLayouts';
+import { visible } from '../net/hidden';
 import { LanguageControl } from '../components/LanguagePicker';
 import { Button, SegmentedControl, SettingRow } from '../components/kit';
 import { SettingsCard } from '../components/SettingsCard';
@@ -19,6 +22,10 @@ const THEME_MODES: { id: Mode; icon: IconName; label: string; title: string }[] 
 ];
 
 export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
+  const openCards = useContext(OpenCardDesigns);
+  const cards = useCards();
+  const design = cards.custom.find(c => c.id === cards.selected);
+  const name = design ? visible(design.name) : cards.selected === 'classic' ? t('cards-classic') : t(`cards-preset-${cards.selected}`);
   const theme = useSyncExternalStore(themeStore.subscribe, themeStore.state, themeStore.state);
   const language = useSyncExternalStore(subscribeLanguage, getLanguagePreference, getLanguagePreference);
   const [unsaved, setUnsaved] = useState(false);
@@ -37,6 +44,11 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
       <PreferenceRow setting={languageSetting}>
         {() => <LanguageControl compact preference={languageSetting.value} unsaved={unsaved} onChoose={languageSetting.write} />}
       </PreferenceRow>
+      {openCards && <SettingRow label={t('cards-heading')} hint={t('cards-default', { name })}>
+        {(_, hintId) => <Button size="sm" onClick={openCards} aria-describedby={hintId} data-settings-cards="">
+          <Icon name="palette" />{t('cards-choose-design')}
+        </Button>}
+      </SettingRow>}
       {/* Rare rows (audit §G): editing the theme, the gallery and theme sync wait under More. */}
       <MoreRows changed={sync.setting.changed}>
         {onTheme && <SettingRow label={t('settings-theme-more')} hint={t('settings-theme-more-hint')}>
