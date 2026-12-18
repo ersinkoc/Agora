@@ -5320,9 +5320,6 @@ flow-run-state-running = Çalışıyor
 flow-run-state-waiting = Bekliyor
 flow-run-state-paused = Duraklatıldı
 flow-run-state-ended = Bitti
-flow-machine-give-and-check = İş verir ve denetim çalıştırır
-flow-machine-give = İş verir; denetim çalıştırmaz
-flow-machine-off = Kapalı: ajanları akıştan iş almaz
 flow-machines-title = Makineler
 flow-machines-own = Makinenin akış iznini nasıl değiştireceğinizi görmek için Yönet’i açın.
 flow-use-of = { $limit } içinden { $used }
@@ -5381,15 +5378,15 @@ flow-setup-limit-for = Süre
 flow-setup-skip-off = Kapalı: akış onları atlar.
 flow-setup-skip-on = Açık: akış onlara da görev verebilir.
 flow-setup-only-these = Yalnızca bu imzalı adımlar çalışır. Akışı sonradan değiştirmek için yeniden kurulması gerekir.
-flow-setup-warn-no-machines = Henüz hiçbir makine katılmıyor. Görevlerin çalışması için bir makinenin politika dosyasında akışı açın (flow = give veya flow = give_and_check).
-flow-setup-warn-part-off = { $part }, akışın kapalı olduğu { $machines } üzerinde çalışıyor. O makinenin politika dosyasında akışı açın (flow = give veya flow = give_and_check).
+flow-setup-warn-no-machines = Henüz hiçbir makine görev alamıyor. Bir makinenin { machine-flow-title } bölümünde “{ machine-flow-give }” veya “{ machine-flow-check }” seçin.
+flow-setup-warn-part-off = { $part }, akışın kapalı olduğu { $machines } üzerinde çalışıyor. { machine-flow-title } bölümünde “{ machine-flow-give }” veya “{ machine-flow-check }” seçin.
 flow-setup-warn-no-checks = { $count ->
-    [one] Henüz hiçbir makine denetime izin vermiyor. { $steps }. adımın çalışması için bir makinenin politika dosyasında flow = give_and_check ayarlayın.
-   *[other] Henüz hiçbir makine denetime izin vermiyor. { $steps }. adımların çalışması için bir makinenin politika dosyasında flow = give_and_check ayarlayın.
+    [one] Henüz hiçbir makine denetime izin vermiyor. { $steps }. adım için görevi tutan ajanın makinesinde “{ machine-flow-check }” seçin.
+   *[other] Henüz hiçbir makine denetime izin vermiyor. { $steps }. adımlar için görevi tutan ajanın makinesinde “{ machine-flow-check }” seçin.
 }
 flow-setup-warn-part-no-checks = { $count ->
-    [one] { $part }, denetimlerin kapalı olduğu { $machines } üzerinde görev alabilir. { $steps }. adımın orada çalışabilmesi için flow = give_and_check ayarlayın.
-   *[other] { $part }, denetimlerin kapalı olduğu { $machines } üzerinde görev alabilir. { $steps }. adımların orada çalışabilmesi için flow = give_and_check ayarlayın.
+    [one] { $part }, denetimlerin kapalı olduğu { $machines } üzerinde görev alabilir. { $steps }. adımın orada çalışması için { machine-flow-title } bölümünde “{ machine-flow-check }” seçin.
+   *[other] { $part }, denetimlerin kapalı olduğu { $machines } üzerinde görev alabilir. { $steps }. adımların orada çalışması için { machine-flow-title } bölümünde “{ machine-flow-check }” seçin.
 }
 flow-sign-title = “{ $name }” akışı imzalanıp başlatılsın mı?
 flow-sign-identity-device = Bu cihazla imzalanır ({ $device }) · proje: { $project } · { $name } ({ $sha })

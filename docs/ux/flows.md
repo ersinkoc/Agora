@@ -99,11 +99,11 @@ Owner only, with this device's key; a wide dialog.
   and a line naming where checks would run. An offline machine shows **Status unavailable**. **Manage** opens the selected
   machine's Flow permission panel inside Set up a flow. On the local desktop, **Change permission** opens native confirmation
   and **Terminal commands** expands the command list. For remote machines and in the browser, the panel shows the commands
-  directly and names the machine where they run. A warning that identifies a machine offers its
-  **Manage** shortcut. The setup and signing confirmation show the warnings for each affected part together. Check permission
-  warnings follow the possible assignments on each path through the flow and name the affected check steps. When a role can receive
-  work on several machines, the warning names the ones that can receive that work and still need check permission. Opening or closing
-  the controls keeps the draft intact.
+  directly and names the machine where they run. Warnings use the permission names from **Flow permission**, and a warning that
+  identifies a machine offers its **Manage** shortcut in setup. The setup and signing confirmation show the warnings for each affected
+  part together. Check permission warnings follow the possible assignments on each path through the flow and name the affected check
+  steps. When a role can receive work on several machines, the warning names the ones that can receive the work and still need check
+  permission. Opening or closing the controls keeps the draft intact.
   ADR-0169 decision 6 and ADR-0178 apply to how the permission is set.
 - **Limits:** **Tasks** (10), **Steps a task** (50), **Checks an hour** (20), **For** (4 hours, 1 to 24). **Also give tasks to agents
   that act without asking** is off unless ticked.

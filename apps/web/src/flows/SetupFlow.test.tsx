@@ -352,7 +352,8 @@ describe('Set up a flow (t-6005)', () => {
     const devWarn = q('[data-flow-machine-warn="no-checks"]')!;
     expect(devWarn.textContent).toContain('Developer');
     expect(devWarn.textContent).toContain('Windows PC');
-    expect(devWarn.textContent).toContain('flow = give_and_check');
+    expect(devWarn.textContent).toContain('Receive tasks and run checks');
+    expect(devWarn.textContent).not.toContain('flow =');
     const manage = devWarn.querySelector<HTMLButtonElement>('button')!;
     expect(manage.textContent).toBe('Manage Windows PC');
     act(() => manage.click());
@@ -378,8 +379,8 @@ describe('Set up a flow (t-6005)', () => {
     // All machines off: warns in setup and repeats in signing confirmation, naming the off machine.
     mount({ ...fixedFlowSource('p', AT), team: () => demoRunning, machines: () => [{ id: 'm1', name: 'Server', choice: 'off' }] });
     const offWarn = q('[data-flow-machine-warn="off"]')!;
-    expect(offWarn.textContent).toContain('policy file');
-    expect(offWarn.textContent).toContain('flow = give');
+    expect(offWarn.textContent).toContain('Flow permission');
+    expect(offWarn.textContent).toContain('“Receive tasks”');
     expect(offWarn.querySelector('button')?.textContent).toBe('Manage Server');
     await openConfirm();
     expect(q('[data-flow-sign-warn="off"]')).not.toBeNull();
@@ -389,7 +390,7 @@ describe('Set up a flow (t-6005)', () => {
     // Only `give` (no `give_and_check`) while step 4 is a check: warns about check steps.
     mount({ ...fixedFlowSource('p', AT), team: () => demoRunning, machines: () => [{ id: 'm1', name: 'Server', choice: 'give' }] });
     const checkWarn = q('[data-flow-machine-warn="no-checks"]')!;
-    expect(checkWarn.textContent).toContain('flow = give_and_check');
+    expect(checkWarn.textContent).toContain('“Receive tasks and run checks”');
     expect(checkWarn.textContent).toContain('step 4');
     await openConfirm();
     expect(q('[data-flow-sign-warn="no-checks"]')).not.toBeNull();
@@ -435,7 +436,7 @@ describe('Set up a flow (t-6005)', () => {
     const warnings = [...document.querySelectorAll('[data-flow-machine-warn]')];
     expect(warnings.map((w) => w.getAttribute('data-flow-machine-warn'))).toEqual(['no-checks']);
     const warning = warnings[0]!;
-    const message = 'Developer can receive work on Windows PC, where checks are disabled. Set flow = give_and_check so step 4 can run there.';
+    const message = 'Developer can receive work on Windows PC, where checks are disabled. Under Flow permission, choose “Receive tasks and run checks” so step 4 can run there.';
     expect(warning.querySelector('[role="alert"]')?.textContent).toBe(message);
     expect([...warning.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Manage Windows PC']);
     await openConfirm();
@@ -484,8 +485,11 @@ describe('Set up a flow (t-6005)', () => {
     setLanguage('tr');
     const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
     mount({ ...fixedFlowSource('p', AT), team: () => team, machines: () => [{ id: 'm1', name: 'Sunucu', choice: 'off' }] });
-    expect(q('[data-flow-machine-warn="off"]')!.textContent).toContain('politika dosyasında');
+    const warning = q('[data-flow-machine-warn="off"] [role="alert"]')!.textContent;
+    expect(warning).toContain('Akış izni');
+    expect(warning).toContain('“Görev alır”');
     await openConfirm();
+    expect(q('[data-flow-sign-warn="off"]')!.textContent).toBe(warning);
     const confirm = q('[data-flow-sign-confirm]')!;
     expect(confirm.textContent).toContain('İmzala ve başlat');
     expect(confirm.textContent).toContain('lead-dev-review');

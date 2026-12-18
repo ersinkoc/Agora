@@ -5641,9 +5641,6 @@ flow-run-state-running = Running
 flow-run-state-waiting = Waiting
 flow-run-state-paused = Paused
 flow-run-state-ended = Ended
-flow-machine-give-and-check = Gives work and runs checks
-flow-machine-give = Gives work; runs no checks
-flow-machine-off = Off: its agents get no work from the flow
 flow-machines-title = Machines
 flow-machines-own = Open Manage to see how to set a machine’s permission.
 flow-use-of = { $used } of { $limit }
@@ -5702,15 +5699,15 @@ flow-setup-limit-for = For
 flow-setup-skip-off = Off: the flow skips them.
 flow-setup-skip-on = On: the flow may give them tasks too.
 flow-setup-only-these = Only these signed steps run. Changing the flow later requires setting it up again.
-flow-setup-warn-no-machines = No machine takes part yet. Enable flow work in a machine’s policy file (flow = give or flow = give_and_check) so tasks can run.
-flow-setup-warn-part-off = { $part } runs on { $machines }, where flow work is off. Enable it in that machine’s policy file (flow = give or flow = give_and_check).
+flow-setup-warn-no-machines = No machine can receive tasks yet. In a machine’s { machine-flow-title }, choose “{ machine-flow-give }” or “{ machine-flow-check }”.
+flow-setup-warn-part-off = { $part } runs on { $machines }, where flow work is off. In { machine-flow-title }, choose “{ machine-flow-give }” or “{ machine-flow-check }”.
 flow-setup-warn-no-checks = { $count ->
-    [one] No machine allows checks yet. Set flow = give_and_check in a machine’s policy file so step { $steps } can run.
-   *[other] No machine allows checks yet. Set flow = give_and_check in a machine’s policy file so steps { $steps } can run.
+    [one] No machine allows checks yet. For step { $steps }, set the task holder’s machine to “{ machine-flow-check }”.
+   *[other] No machine allows checks yet. For steps { $steps }, set the task holder’s machine to “{ machine-flow-check }”.
 }
 flow-setup-warn-part-no-checks = { $count ->
-    [one] { $part } can receive work on { $machines }, where checks are disabled. Set flow = give_and_check so step { $steps } can run there.
-   *[other] { $part } can receive work on { $machines }, where checks are disabled. Set flow = give_and_check so steps { $steps } can run there.
+    [one] { $part } can receive work on { $machines }, where checks are disabled. Under { machine-flow-title }, choose “{ machine-flow-check }” so step { $steps } can run there.
+   *[other] { $part } can receive work on { $machines }, where checks are disabled. Under { machine-flow-title }, choose “{ machine-flow-check }” so steps { $steps } can run there.
 }
 flow-sign-title = Sign and start “{ $name }”?
 flow-sign-identity-device = Signed with this device ({ $device }) · project { $project } · { $name } ({ $sha })
