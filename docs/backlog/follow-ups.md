@@ -106,10 +106,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `hub.json` stayed the saved hub. Not reproduced. At the next sighting, read `connect.log`: a `connected` line for the asked hub says
   which pid saved it and with which cause (`submit` is a Connect or an Enter in the form; `other` is a caller this list does not know).
 
-- **Packed checkpoint refs are left** (t-5325, agent-224's decision, 2026-12-11): the node removes a checkpoint's loose private refs
-  through held folders (once the checkout holds the checkpoint, or after 14 days), but never touches `packed-refs`, so a checkpoint
-  ref a `git pack-refs` or gc packed keeps its objects until the person deletes `refs/agora` (`git update-ref -d`, by hand). Hand-
-  writing the person's packed refs is the one place a mistake corrupts them; the gain is a few objects.
 - **A refused carried give does not reach the owner's window** (t-2128 window step, agent-191, 2026-12-07; needs schema, checked by
   agent-197 on 2026-12-08): a gated machine's `approval.grant_required` stays at the leader, which says in Team chat that the person must
   allow typing on that machine. The hub's `carry_leader_give` (`server/node_calls.rs`) only returns the target's answer as the leader's

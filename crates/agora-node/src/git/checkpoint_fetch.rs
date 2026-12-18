@@ -168,7 +168,7 @@ fn drop_private_refs(checkout: &Path, task: &str) {
 }
 
 /// t-5325: at node start, removes from each of `checkouts` the checkpoints' private refs not written for [`PRIVATE_REF_AGE`] (a ref a
-/// `git pack-refs` packed is left: `packed-refs` is never touched). Said in the log; a checkout it cannot hold is skipped.
+/// `git pack-refs` packed is reported and left in place). Said in the log; a checkout it cannot hold is skipped.
 pub(crate) fn sweep_private_refs(checkouts: &[PathBuf], now: std::time::SystemTime) {
     let Some(cutoff) = now.checked_sub(PRIVATE_REF_AGE) else {
         return;
@@ -177,6 +177,12 @@ pub(crate) fn sweep_private_refs(checkouts: &[PathBuf], now: std::time::SystemTi
         let Ok(common) = snapshot::held_common(checkout) else {
             continue;
         };
+        if let Ok(count @ 1..) = snapshot::packed_checkpoints(&common) {
+            crate::log_line!(
+                "checkpoint refs in {}: packed checkpoint refs retained: {count} (see the board manual)",
+                checkout.display()
+            );
+        }
         let names = match super::private_ref::subfolders(&common, "refs/agora/checkpoint") {
             Ok(names) => names,
             Err(e) => {
@@ -767,6 +773,32 @@ mod tests {
             CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
         );
         assert_eq!(std::fs::read(boundary).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_sweep_reports_packed_checkpoints_without_rewriting_them() {
+        let (root, _) = remote_and_clone("packed-checkpoints");
+        let down = root.join("down");
+        let common = snapshot::held_common(&down).unwrap();
+        assert_eq!(snapshot::packed_checkpoints(&common).unwrap(), 0);
+        let branch = "refs/agora/checkpoint/742d31/branch";
+        let commit = "refs/agora/checkpoint/742d32/commit-0";
+        for name in [branch, commit, "refs/agora/other/branch", "refs/tags/kept"] {
+            git(&down, &["update-ref", name, "HEAD"]);
+        }
+        git(&down, &["pack-refs", "--all"]);
+        let packed = down.join(".git/packed-refs");
+        let before = std::fs::read(&packed).unwrap();
+        assert_eq!(snapshot::packed_checkpoints(&common).unwrap(), 2);
+        drop(common);
+        let names = refs(&down);
+        sweep_private_refs(
+            std::slice::from_ref(&down),
+            std::time::SystemTime::now() + PRIVATE_REF_AGE + Duration::from_secs(60),
+        );
+        assert_eq!(std::fs::read(packed).unwrap(), before);
+        assert_eq!(refs(&down), names);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -73,8 +73,11 @@ steps follow, and neither touches the network:
   ref's log by path, so a folder link planted at the log's place would delete a file elsewhere (git 2.53 does: the red test shows it).
   It removes the loose refs and the log folder of the same name through held folders, every entry checked first: a link, a folder or
   anything that is not a plain file anywhere on the way or in either folder refuses the whole removal, and a `.lock` there (a writer at
-  work) keeps it. `packed-refs` is never read or written: a checkpoint ref a `git pack-refs` or gc packed stays until the person
-  deletes `refs/agora`; it only keeps a few objects alive. Its red test plants a folder link at `logs/refs/agora/checkpoint/<hex>`
+  work) keeps it. The off-thread startup sweep also counts packed checkpoint entries for a log message. It reads
+  at most 16 MiB plus one byte through the held common Git folder. A missing, oversized or unreadable file
+  never blocks loose cleanup. Git records no per-ref age there, and a loose ref can hide a packed one. The
+  node leaves `packed-refs` unchanged. The [board manual](../manual/board.md) explains how to check retained
+  references and remove one by name and expected object ID. The loose-ref test plants a folder link at `logs/refs/agora/checkpoint/<hex>`
   over a canary that survives.
 
 Then `checkpoint_reach_at` looks as it does now, and the node's directory is deleted. Node startup removes checkpoint directories

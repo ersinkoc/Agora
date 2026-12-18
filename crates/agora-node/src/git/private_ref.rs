@@ -20,8 +20,7 @@
 //! log folder of the same name are opened from the held common Git folder without following a link (none made), every entry is
 //! checked first (a link, a folder or anything that is not a plain file anywhere refuses the whole removal; a `.lock` in it is a
 //! writer at work, so nothing is removed), then the files are unlinked through the held folders and the empty folders removed.
-//! `packed-refs` is never read or written: a checkpoint ref a `git pack-refs` or gc packed stays there until the person deletes
-//! `refs/agora` (it keeps a few objects alive; rewriting the person's packed refs by hand is the one place a mistake corrupts them).
+//! This module never changes `packed-refs`. The startup sweep reports packed checkpoint refs separately.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -55,7 +54,7 @@ pub(crate) fn refs_are_files(ref_storage: &str) -> bool {
 }
 
 /// A full object id: 40 (SHA-1) or 64 (SHA-256) lower-case hex digits.
-fn is_oid(s: &str) -> bool {
+pub(super) fn is_oid(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64)
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -570,7 +569,7 @@ mod tests {
     }
 
     /// t-5325: a checkpoint's refs and their log folder are removed through the held folders; other refs stay, and `packed-refs` is
-    /// never touched, byte for byte (a packed checkpoint ref stays packed: the module's residual).
+    /// kept byte for byte, even when it contains a checkpoint ref.
     #[test]
     fn a_checkpoints_refs_go_through_held_folders_and_packed_refs_is_never_touched() {
         let (dir, common, head) = repo("remove");

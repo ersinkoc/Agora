@@ -86,6 +86,16 @@ prompt then names that ref, so it can start from it. A card that
 moved on while the confirmation was open is not handed on. A retry after a lost answer repeats the same request, so the task moves at
 most once. A hub older than the shared board's hand-on shows it as not available yet.
 
+Git can pack a checkpoint reference during maintenance. The machine leaves packed references alone and
+reports them in its log at startup. They keep commits available and usually need no attention.
+
+To check them in a trusted checkout, run `git for-each-ref --format="%(refname) %(objectname)" refs/agora/checkpoint/`.
+This lists both loose and packed references. Leave a reference in place if the task still needs it. For an
+unused reference, first stop work in that checkout and its linked worktrees. Run `git branch --contains OID`
+with the full object ID from the listing. Only proceed if a branch you intend to keep contains the commit.
+Run `git update-ref --no-deref -d REF OID` with the exact reference name and full object ID from the same
+line. If Git reports a change, check the listing again. Never edit `packed-refs` by hand.
+
 On the command line, read the checkpoint with `agora task checkpoint TASK_ID --project PROJECT_ID`.
 To hand the task on, use `agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID`.
 Use the receiving agent's machine and ID after `--to`. For a board kept on one machine, add

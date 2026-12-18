@@ -354,6 +354,21 @@ fn held_dir(path: &Path) -> Result<ConfinedDir, GitError> {
     Ok(held)
 }
 
+/// Count only checkpoint entries. Skip unrelated non-UTF-8 names independently.
+/// A count is informational only: packed entries have no individual write time.
+pub(super) fn packed_checkpoints(common: &ConfinedDir) -> Result<usize, GitError> {
+    let Some(bytes) = read_optional(common, "packed-refs", REF_LIMIT)? else {
+        return Ok(0);
+    };
+    Ok(bytes
+        .split(|b| *b == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok()?.split_once(' '))
+        .filter(|(oid, name)| {
+            crate::git::private_ref::is_oid(oid) && name.starts_with("refs/agora/checkpoint/")
+        })
+        .count())
+}
+
 fn read_optional(dir: &ConfinedDir, name: &str, limit: u64) -> Result<Option<Vec<u8>>, GitError> {
     let file = match dir.open_read(OsStr::new(name)) {
         Ok(file) => file,
