@@ -18,7 +18,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use agora_core::AgentId;
-use agora_mesh::broker::{Message, Provenance, RemoteId, TaskAcceptance};
+use agora_mesh::broker::{BroadcastMark, Message, Provenance, RemoteId, TaskAcceptance};
 use serde_json::{json, Value};
 
 /// The header of an inbox file: `AGINBOX` and the format version.
@@ -85,6 +85,10 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
     if let Some(post_id) = &m.post_id {
         v["post_id"] = json!(post_id);
     }
+    // ADR-0192: a copy of a message to every agent keeps its mark, so a run taken up again still counts one that asked to wake.
+    if let Some(b) = &m.broadcast {
+        v["broadcast"] = json!({"id": b.id, "wake": b.wake});
+    }
     let body = v.to_string().into_bytes();
     let mut out = Vec::with_capacity(4 + body.len());
     out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
@@ -147,6 +151,18 @@ fn decode(bytes: &[u8]) -> Option<Message> {
             .and_then(Value::as_str)
             .filter(|p| agora_protocol::is_post_id(p))
             .map(str::to_string),
+        // ADR-0192: a mark that is not one (no id or one the hub does not write, or a wake that is not a boolean) is dropped, the
+        // record kept, as for `post_id`.
+        broadcast: v.get("broadcast").and_then(|b| {
+            Some(Box::new(BroadcastMark {
+                id: b
+                    .get("id")?
+                    .as_str()
+                    .filter(|id| agora_protocol::is_post_id(id))?
+                    .to_string(),
+                wake: b.get("wake")?.as_bool()?,
+            }))
+        }),
     })
 }
 
@@ -457,6 +473,7 @@ mod tests {
                 id: "m-99".into(),
             })),
             post_id: None,
+            broadcast: None,
         }
     }
 
@@ -567,6 +584,37 @@ mod tests {
             (got[0].body.as_str(), got[0].provenance.name.as_str()),
             ("old", "")
         );
+    }
+
+    /// ADR-0192: a copy of a message to every agent keeps its mark across a restart; a mark that is not whole reads back as none.
+    #[test]
+    fn a_broadcast_mark_is_kept_and_one_that_is_not_whole_is_dropped() {
+        let marked = Message {
+            broadcast: Some(Box::new(BroadcastMark {
+                id: "0123456789abcdef0123456789abcdef".into(),
+                wake: true,
+            })),
+            ..message(9, "everyone")
+        };
+        let mut one = MAGIC.to_vec();
+        one.extend(encode(&marked));
+        assert_eq!(read_records(&one).0, vec![marked.clone()]);
+        // A mark without its wake, or with an id the hub does not write, reads back as none; the record itself is kept.
+        for mark in [
+            json!({"id": "0123456789abcdef0123456789abcdef"}),
+            json!({"id": "b-1", "wake": true}),
+        ] {
+            let mut v: Value = serde_json::from_slice(&encode(&marked)[4..]).unwrap();
+            v["broadcast"] = mark;
+            let body = v.to_string().into_bytes();
+            let mut two = MAGIC.to_vec();
+            two.extend((body.len() as u32).to_be_bytes());
+            two.extend(body);
+            let back = read_records(&two).0;
+            assert_eq!(back.len(), 1);
+            assert_eq!(back[0].broadcast, None);
+            assert_eq!(back[0].body, "everyone");
+        }
     }
 
     /// ADR-0147 Amendment B: a copy of a channel post keeps the hub's post id across a restart; an item without one is written without

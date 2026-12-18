@@ -280,6 +280,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         };
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);
@@ -316,6 +317,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         };
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);

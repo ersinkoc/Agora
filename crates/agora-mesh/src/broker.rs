@@ -187,7 +187,24 @@ pub struct Message {
     /// ADR-0147 Amendment B: the hub's id for a channel post (`MeshPost.post_id`, 32 lowercase hex), the same in each of its copies,
     /// kept only to key the unread item ([`Unread::items`]). Never shown to the agent, never used for `reply_to`; it grants nothing.
     pub post_id: Option<String>,
+    /// ADR-0192: set on a copy of a person's message to every agent (`MeshPost.broadcast`): the hub's id for it and whether the person
+    /// asked it to wake idle agents. Never shown to the agent; it grants nothing.
+    pub broadcast: Option<Box<BroadcastMark>>,
 }
+
+/// ADR-0192: what a copy of a message to every agent says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BroadcastMark {
+    pub id: String,
+    /// The person asked to tell idle agents now: the copy counts as an item addressed to the agent for the wake, the hook's mail and a
+    /// host's notification, under the machine's consent only ([`wakes`]).
+    pub wake: bool,
+}
+
+/// ADR-0192: how long a node remembers a message to every agent it filed for an agent, so a copy that comes again (a retry, a
+/// reconnect) is filed once; and the most it remembers.
+pub const BROADCAST_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
+pub const BROADCASTS_KEPT: usize = 4096;
 
 /// ADR-0074: a message as another node knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +253,12 @@ fn plain_id(s: &str) -> bool {
 /// so are not direct either.
 fn is_direct(m: &Message) -> bool {
     !m.to.starts_with('#') && m.post_id.is_none()
+}
+
+/// What may wake the agent an item is for (ADR-0167, ADR-0175): an item addressed to it ([`is_direct`]), or (ADR-0192) a person's
+/// message to every agent that asked to wake. Never used to tell a sender its items wait ([`Mesh::overdue`]): a person is not told.
+fn wakes(m: &Message) -> bool {
+    is_direct(m) || m.broadcast.as_ref().is_some_and(|b| b.wake)
 }
 
 /// ADR-0147 Amendment B: a post id as the hub writes it (32 lowercase hex characters) kept, any other value dropped.
@@ -569,8 +592,9 @@ pub struct Unread {
     pub oldest_at_ms: u64,
     /// ADR-0147 Amendment B: the newest unread items, at most [`agora_protocol::MAX_UNREAD_KEYS`], newest first; the node keys them.
     pub items: Vec<UnreadItem>,
-    /// ADR-0167: of these, the ones addressed to the agent itself (not to a `#channel`, nor a hub's copy of a channel post, t-6382): how many, the newest one's number and when
-    /// the oldest was posted (0 when there are none). A standby wake counts only these.
+    /// ADR-0167: of these, the ones addressed to the agent itself (not to a `#channel`, nor a hub's copy of a channel post, t-6382), and
+    /// (ADR-0192) a person's message to every agent that asked to wake: how many, the newest one's number and when the oldest was posted
+    /// (0 when there are none). A standby wake counts only these.
     pub direct: usize,
     pub direct_newest: u64,
     pub direct_oldest_at_ms: u64,
@@ -770,6 +794,8 @@ pub struct Mesh {
     dormant: BTreeMap<AgentId, (AgentInfo, u64)>,
     /// t-6322: direct items filed into a dormant inbox since the node last asked: how many, and the newest one's number.
     dormant_arrivals: BTreeMap<AgentId, DormantArrivals>,
+    /// ADR-0192: the messages to every agent filed here, `(broadcast id, recipient)` with when, so a copy that comes again is filed once.
+    broadcasts_seen: BTreeMap<(String, AgentId), u64>,
     /// ADR-0175 decision 6 (t-6332): the newest inbox item a hook's fixed mail line covered for each registered agent ([`Mesh::told`]).
     told: BTreeMap<AgentId, u64>,
     /// ADR-0175 decision 6 (t-6332): what each registered agent's senders were told of its unread items ([`Mesh::overdue`]).
@@ -825,6 +851,7 @@ impl Mesh {
             read_marks: BTreeMap::new(),
             dormant: BTreeMap::new(),
             dormant_arrivals: BTreeMap::new(),
+            broadcasts_seen: BTreeMap::new(),
             told: BTreeMap::new(),
             noticed: BTreeMap::new(),
             inbox_waits: BTreeMap::new(),
@@ -1039,6 +1066,7 @@ impl Mesh {
                 })
             }),
             post_id: post_id(link.post_id),
+            broadcast: None,
         };
         let id = m.id.clone();
         self.deliver(std::slice::from_ref(&recipient.id), &m);
@@ -1071,6 +1099,62 @@ impl Mesh {
         to: &AgentId,
         body: &str,
         post: &str,
+        now_ms: u64,
+    ) -> Result<String, MeshError> {
+        self.file_person(person, name, to, body, post, None, now_ms)
+    }
+
+    /// ADR-0192: a copy of a person's message to every agent (`MeshPost.broadcast`), checked by the caller as a Team chat post is and
+    /// filed the same way, with its mark. A copy of a broadcast this agent was given in the last [`BROADCAST_KEPT_MS`] is not filed
+    /// again: `Ok(None)`, and it is not counted against the rate. A broadcast id is 32 lowercase hex characters, as the hub writes it;
+    /// another is `MeshError::RecipientUnknown`, as a malformed person is (the node's hub link refuses it first, as
+    /// `protocol.invalid_message`). Remembered in memory only: a node that restarts may file a copy the hub sends again after it once
+    /// more (the hub sends each machine's copies once, and again only to a machine that comes back, ADR-0192 decision 3).
+    #[allow(clippy::too_many_arguments)]
+    pub fn deliver_broadcast(
+        &mut self,
+        person: &str,
+        name: &str,
+        to: &AgentId,
+        body: &str,
+        post: &str,
+        mark: BroadcastMark,
+        now_ms: u64,
+    ) -> Result<Option<String>, MeshError> {
+        if !agora_protocol::is_post_id(&mark.id) {
+            return Err(MeshError::RecipientUnknown(to.as_str().to_string()));
+        }
+        self.broadcasts_seen
+            .retain(|_, at| now_ms.saturating_sub(*at) < BROADCAST_KEPT_MS);
+        let key = (mark.id.clone(), to.clone());
+        if self.broadcasts_seen.contains_key(&key) {
+            return Ok(None);
+        }
+        let id = self.file_person(person, name, to, body, post, Some(mark), now_ms)?;
+        // Bounded: the oldest is let go first; a copy of it that came again after that would be filed once more.
+        if self.broadcasts_seen.len() >= BROADCASTS_KEPT {
+            if let Some(oldest) = self
+                .broadcasts_seen
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(k, _)| k.clone())
+            {
+                self.broadcasts_seen.remove(&oldest);
+            }
+        }
+        self.broadcasts_seen.insert(key, now_ms);
+        Ok(Some(id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn file_person(
+        &mut self,
+        person: &str,
+        name: &str,
+        to: &AgentId,
+        body: &str,
+        post: &str,
+        broadcast: Option<BroadcastMark>,
         now_ms: u64,
     ) -> Result<String, MeshError> {
         if person_sender(person, name).is_none() {
@@ -1111,6 +1195,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: post_id(post),
+            broadcast: broadcast.map(Box::new),
         };
         let id = m.id.clone();
         self.file(std::slice::from_ref(&recipient.id), &m);
@@ -1169,6 +1254,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         };
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);
@@ -1424,6 +1510,7 @@ impl Mesh {
                 task_acceptance: None,
                 remote: None,
                 post_id: None,
+                broadcast: None,
             };
             let inbox = self.inboxes.entry(r.id).or_default();
             inbox.push_back(m);
@@ -1927,8 +2014,11 @@ impl Mesh {
     /// Puts `m` in each recipient's inbox, the oldest item dropped past the inbox's capacity. Writes no event.
     fn file(&mut self, to: &[AgentId], m: &Message) {
         for r in to {
-            // t-6322: a dormant agent's mail is noted for the node, which may resume it.
-            self.note_dormant_arrival(r, inbox_message_number(&m.id).unwrap_or(0), m);
+            // t-6322: a dormant agent's mail is noted for the node, which may resume it. ADR-0192: never for a message to every agent,
+            // which only reaches runs that are running (a wake wakes, it never resumes).
+            if m.broadcast.is_none() {
+                self.note_dormant_arrival(r, inbox_message_number(&m.id).unwrap_or(0), m);
+            }
             let inbox = self.inboxes.entry(r.clone()).or_default();
             inbox.push_back(m.clone());
             while inbox.len() > self.limits.inbox_capacity {
@@ -1993,6 +2083,7 @@ impl Mesh {
                     task_acceptance: None,
                     remote: None,
                     post_id: None,
+                    broadcast: None,
                 };
                 // ADR-0074: a reply names the message as its sender knows it: a message from another node by that node's id, any
                 // other by this node's.
@@ -2053,6 +2144,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         };
         self.deliver(&recipients, &m);
         Ok((m, recipients))
@@ -2682,6 +2774,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         };
         let inbox = self.inboxes.entry(to.clone()).or_default();
         inbox.push_back(m);
@@ -2857,7 +2950,9 @@ impl Mesh {
     }
 
     /// ADR-0167 Amendment A: of `agent`'s unread items addressed to it (as [`Unread::direct`] counts them), only those `from` sent:
-    /// how many, the newest one's number and when the oldest was posted. `from` sees each item's provenance.
+    /// how many, the newest one's number and when the oldest was posted. `from` sees each item's provenance. ADR-0192: a person's
+    /// message to every agent that asked to wake counts whoever `from` takes (the owner's own message outranks the leader's), so
+    /// `|_| false` gives those alone.
     pub fn unread_direct_from(
         &self,
         agent: &AgentId,
@@ -2887,8 +2982,8 @@ impl Mesh {
                     && !mark.is_some_and(|k| k.also.contains(n))
                     && UNREAD_KINDS.contains(&m.kind)
                     && m.provenance.from != *agent
-                    && is_direct(m)
-                    && from(&m.provenance)
+                    && ((is_direct(m) && from(&m.provenance))
+                        || m.broadcast.as_ref().is_some_and(|b| b.wake))
             })
             .map(|(n, m)| (n, m.at_ms))
             .collect();
@@ -2931,7 +3026,7 @@ impl Mesh {
             return None;
         }
         items.sort_unstable_by_key(|(n, _)| *n);
-        let direct: Vec<&(u64, &Message)> = items.iter().filter(|(_, m)| is_direct(m)).collect();
+        let direct: Vec<&(u64, &Message)> = items.iter().filter(|(_, m)| wakes(m)).collect();
         Some(Unread {
             direct: direct.len(),
             direct_newest: direct.last().map_or(0, |(n, _)| *n),
@@ -3772,6 +3867,7 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         };
         let id = m.id.clone();
         let inbox = self.inboxes.entry(info.id).or_default();
@@ -4584,6 +4680,7 @@ mod tests {
             task_acceptance: None,
             remote: None,
             post_id: None,
+            broadcast: None,
         }
     }
 
@@ -7608,6 +7705,136 @@ mod tests {
         let u = m.unread(&id("a")).unwrap();
         assert_eq!((u.count, u.direct, u.direct_newest), (3, 1, u.newest));
         assert_eq!(m.unread_direct_from(&id("a"), carried).0, 1);
+    }
+
+    /// ADR-0192: a copy of a person's message to every agent that asked to wake counts as an item addressed to the agent, for `any`
+    /// (`Unread::direct`) and for `leader` whoever the leader is (`unread_direct_from`, `|_| false` too); one that did not ask counts
+    /// as a channel copy does (unread, never direct). Neither ever tells a sender its items wait.
+    #[test]
+    fn a_message_to_every_agent_wakes_only_when_it_asked_to() {
+        const POST: &str = "5f0c2a9e7d3b41c8a6e1f4b2d9c07a13";
+        let mark = |wake| BroadcastMark {
+            id: "0123456789abcdef0123456789abcde7".into(),
+            wake,
+        };
+        let mut m = Mesh::new(Limits::default());
+        m.join(agent("a", "p", "n"), 0);
+        m.join(agent("b", "p", "n"), 0);
+        // Control: without wake it is unread, not direct.
+        let quiet = m
+            .deliver_broadcast(
+                "person:x",
+                "Deniz",
+                &id("a"),
+                "[#all] quiet",
+                POST,
+                mark(false),
+                10,
+            )
+            .unwrap();
+        assert!(quiet.is_some());
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.direct), (1, 0));
+        assert_eq!(m.unread_direct_from(&id("a"), |_| true), (0, 0, 0));
+        // With wake: direct for both modes, the leader's filter notwithstanding.
+        let mut loud = mark(true);
+        loud.id = "0123456789abcdef0123456789abcde8".into();
+        m.deliver_broadcast("person:x", "Deniz", &id("a"), "[#all] now", POST, loud, 11)
+            .unwrap();
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.direct, u.direct_newest), (2, 1, u.newest));
+        assert_eq!(u.direct_oldest_at_ms, 11);
+        let (count, newest, oldest) = m.unread_direct_from(&id("a"), |_| false);
+        assert_eq!((count, newest, oldest), (1, u.newest, 11));
+        // Nobody is told its items wait, however long they do.
+        assert!(m.overdue(11 + UNREAD_NOTICE_AFTER_MS * 2, true).is_empty());
+        // `b` got nothing.
+        assert_eq!(m.unread(&id("b")), None);
+    }
+
+    /// ADR-0192: a copy that comes again for the same agent within a day is filed once (and not counted against the rate); another
+    /// agent's copy of the same broadcast is its own; after a day the same copy is filed again; an id that is not one is refused.
+    #[test]
+    fn a_copy_of_a_message_to_every_agent_is_filed_once_a_day_for_each_agent() {
+        let mark = || BroadcastMark {
+            id: "0123456789abcdef0123456789abcde1".into(),
+            wake: true,
+        };
+        let mut m = Mesh::new(Limits::default());
+        m.join(agent("a", "p", "n"), 0);
+        m.join(agent("b", "q", "n"), 0);
+        let first = m
+            .deliver_broadcast("person:x", "Deniz", &id("a"), "[#all] hi", "", mark(), 10)
+            .unwrap();
+        assert!(first.is_some());
+        for at in [11, 12, BROADCAST_KEPT_MS + 9] {
+            assert_eq!(
+                m.deliver_broadcast("person:x", "Deniz", &id("a"), "[#all] hi", "", mark(), at)
+                    .unwrap(),
+                None,
+                "{at}"
+            );
+        }
+        assert_eq!(m.unread(&id("a")).unwrap().count, 1);
+        assert!(m
+            .deliver_broadcast("person:x", "Deniz", &id("b"), "[#all] hi", "", mark(), 13)
+            .unwrap()
+            .is_some());
+        assert!(m
+            .deliver_broadcast(
+                "person:x",
+                "Deniz",
+                &id("a"),
+                "[#all] hi",
+                "",
+                mark(),
+                BROADCAST_KEPT_MS + 10
+            )
+            .unwrap()
+            .is_some());
+        assert_eq!(m.unread(&id("a")).unwrap().count, 2);
+        for bad in [
+            "",
+            "b-1",
+            "0123456789ABCDEF0123456789ABCDE1",
+            &"a".repeat(33),
+        ] {
+            let mut mk = mark();
+            mk.id = bad.to_string();
+            assert!(m
+                .deliver_broadcast("person:x", "Deniz", &id("a"), "x", "", mk, 20)
+                .is_err());
+        }
+        assert_eq!(m.unread(&id("a")).unwrap().count, 2);
+    }
+
+    /// ADR-0192: a dormant agent takes a copy of a message to every agent into its kept inbox, but is never resumed for it, with or
+    /// without wake; a direct message still is (control).
+    #[test]
+    fn a_message_to_every_agent_never_resumes_a_dormant_agent() {
+        let mut m = mesh();
+        m.leave_dormant(&id("b"), "finished", 2, 100);
+        for (n, wake) in [(1, false), (2, true)] {
+            m.deliver_broadcast(
+                "person:p1",
+                "Ann",
+                &id("b"),
+                "[#all] hello",
+                "",
+                BroadcastMark {
+                    id: format!("0123456789abcdef0123456789abcde{n}"),
+                    wake,
+                },
+                3,
+            )
+            .unwrap();
+        }
+        assert!(m.take_dormant_arrivals().is_empty());
+        m.send_message(&id("a"), "b", "while away", &[], None, 3)
+            .unwrap();
+        let arrivals = m.take_dormant_arrivals();
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0].1.count, 1);
     }
 
     #[test]

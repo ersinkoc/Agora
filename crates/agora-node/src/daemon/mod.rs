@@ -684,14 +684,14 @@ fn mail_seen(
     let (direct, newest) = if !covered {
         (0, 0)
     } else if !enrolled && wake == WakeTerminal::Leader {
-        // With no leader known here nothing is said (the notice look logs `no_leader` for the run).
-        match mesh.leaders_of(std::slice::from_ref(agent)).pop().flatten() {
-            Some(leader) => {
-                let (count, newest, _) = mesh.unread_from_leader(agent, &leader);
-                (count, newest)
-            }
-            None => (0, 0),
-        }
+        // With no leader known here only a person's message to every agent that asked to wake is said (ADR-0192; the notice look logs
+        // `no_leader` for the run).
+        let (count, newest, _) = match mesh.leaders_of(std::slice::from_ref(agent)).pop().flatten()
+        {
+            Some(leader) => mesh.unread_from_leader(agent, &leader),
+            None => mesh.unread_wake_broadcasts(agent),
+        };
+        (count, newest)
     } else {
         mesh.unread_of(std::slice::from_ref(agent))
             .pop()

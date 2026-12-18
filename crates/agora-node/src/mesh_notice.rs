@@ -1173,7 +1173,8 @@ impl Notices {
             {
                 continue;
             }
-            let reason = if rule.leader_only && rule.leader.is_none() {
+            // ADR-0192: with no leader known, the owner's message to every agent that asked to wake still wakes the run (`filtered`).
+            let reason = if rule.leader_only && rule.leader.is_none() && filtered.0 == 0 {
                 Why::NoLeader
             } else if rule.leader_only && filtered.0 == 0 {
                 Why::DifferentLeader
@@ -1521,17 +1522,19 @@ pub fn deliver(
                     if leader_checked {
                         let still_waiting = mesh.upgrade().is_some_and(|mesh| {
                             let agent = &attempt.agent;
-                            mesh.leaders_of(std::slice::from_ref(agent))
+                            // ADR-0192: with no leader known, only the owner's message to every agent that asked to wake.
+                            let (count, newest, _) = match mesh
+                                .leaders_of(std::slice::from_ref(agent))
                                 .pop()
                                 .flatten()
-                                .is_some_and(|leader| {
-                                    let (count, newest, _) =
-                                        mesh.unread_from_leader(agent, &leader);
-                                    count > 0
-                                        && newest == attempt.newest
-                                        && mesh.reach_of(std::slice::from_ref(agent)).get(agent)
-                                            == Some(&agora_mesh::broker::REACH_WAKE)
-                                })
+                            {
+                                Some(leader) => mesh.unread_from_leader(agent, &leader),
+                                None => mesh.unread_wake_broadcasts(agent),
+                            };
+                            count > 0
+                                && newest == attempt.newest
+                                && mesh.reach_of(std::slice::from_ref(agent)).get(agent)
+                                    == Some(&agora_mesh::broker::REACH_WAKE)
                         });
                         if !still_waiting {
                             return Outcome::Skipped(Skip::Consent);

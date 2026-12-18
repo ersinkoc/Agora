@@ -1033,7 +1033,10 @@ mod server_tests {
                 Some(&node),
                 None,
                 true,
-                persons,
+                crate::uplink_client::Links {
+                    persons,
+                    broadcasts: false,
+                },
                 "here",
                 req,
             )
@@ -1200,6 +1203,151 @@ mod server_tests {
         node.set_remote_allowed(false);
         assert_eq!(
             answer(good(), true).unwrap_err().0,
+            ErrorCode::NodePolicyDenied.as_str()
+        );
+    }
+
+    /// ADR-0192 (t-10595): the hub's copy of the owner's message to every agent is taken with its mark only on a link that agreed
+    /// `mesh.broadcast.v1`, only as a person's post and with an id the hub writes; nothing is filed for a refused one. A whole one is
+    /// filed once per agent however often it comes, and with `wake` it counts as an item addressed to the agent; without the mark, on a
+    /// link that agreed only `team_chat.post.v1`, it is a person's channel post as before (control).
+    #[test]
+    fn a_message_to_every_agent_is_taken_only_whole_on_an_agreed_link_and_filed_once() {
+        use agora_protocol::v1::{
+            command_request, command_response, BroadcastMark, CommandRequest, MeshPost,
+        };
+        use agora_protocol::ErrorCode;
+        const ID: &str = "0123456789abcdef0123456789abcdef";
+        let dir = TempDir::new("broadcast-post");
+        let node = handoff_node(&dir.0, &[("a", 1), ("b", 2)]);
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let good = |to: &str, wake: bool| MeshPost {
+            to: to.into(),
+            body: "[#all] The hub restarts in 5 minutes.".into(),
+            origin: "hub".into(),
+            from_person: "person:person-1".into(),
+            from_person_name: "Ersin".into(),
+            post_id: "fedcba9876543210fedcba9876543210".into(),
+            broadcast: Some(BroadcastMark {
+                broadcast_id: ID.into(),
+                wake,
+            }),
+            ..Default::default()
+        };
+        let answer = |post: MeshPost, broadcasts: bool| {
+            let req = CommandRequest {
+                request_id: "r".into(),
+                command: Some(command_request::Command::MeshPost(post)),
+                ..Default::default()
+            };
+            match crate::uplink_client::mesh_post_answer(
+                Some(&node),
+                None,
+                true,
+                crate::uplink_client::Links {
+                    persons: true,
+                    broadcasts,
+                },
+                "here",
+                req,
+            )
+            .result
+            {
+                Some(command_response::Result::Ok(_)) => Ok(()),
+                Some(command_response::Result::Err(e)) => Err(e.code),
+                None => panic!("no answer"),
+            }
+        };
+        let refused: Vec<(MeshPost, bool, ErrorCode)> = vec![
+            (good("a", true), false, ErrorCode::ProtocolCapabilityMissing),
+            // An agent's post with a mark.
+            (
+                MeshPost {
+                    from_person: String::new(),
+                    from_person_name: String::new(),
+                    from_agent: "agent-7".into(),
+                    origin: "laptop".into(),
+                    ..good("a", true)
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+            ),
+            // A node's notice with a mark.
+            (
+                MeshPost {
+                    from_person: String::new(),
+                    from_person_name: String::new(),
+                    node_notice: "resume".into(),
+                    origin: "laptop".into(),
+                    ..good("a", true)
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+            ),
+            // An id the hub does not write.
+            (
+                MeshPost {
+                    broadcast: Some(BroadcastMark {
+                        broadcast_id: "b-1".into(),
+                        wake: true,
+                    }),
+                    ..good("a", true)
+                },
+                true,
+                ErrorCode::ProtocolInvalidMessage,
+            ),
+        ];
+        for (post, broadcasts, code) in refused {
+            let what = format!("{post:?} {broadcasts}");
+            assert_eq!(
+                answer(post, broadcasts).unwrap_err(),
+                code.as_str(),
+                "{what}"
+            );
+        }
+        assert!(node
+            .mesh
+            .lock()
+            .unwrap()
+            .inbox(&a, None, 10)
+            .unwrap()
+            .is_empty());
+        // The whole copy, twice for `a` (a retry), once for `b` without wake.
+        answer(good("a", true), true).unwrap();
+        answer(good("a", true), true).unwrap();
+        answer(good("b", false), true).unwrap();
+        {
+            let mesh = node.mesh.lock().unwrap();
+            let got = mesh.inbox(&a, None, 10).unwrap();
+            assert_eq!(got.len(), 1);
+            assert_eq!(
+                (
+                    got[0].provenance.kind.as_str(),
+                    got[0].provenance.name.as_str()
+                ),
+                ("person", "Ersin")
+            );
+            let ua = mesh.unread(&a).unwrap();
+            assert_eq!((ua.count, ua.direct), (1, 1));
+            let ub = mesh.unread(&b).unwrap();
+            assert_eq!((ub.count, ub.direct), (1, 0));
+        }
+        // Control: without the mark it is a person's channel post, never direct.
+        answer(
+            MeshPost {
+                broadcast: None,
+                post_id: "fedcba9876543210fedcba9876543211".into(),
+                ..good("a", true)
+            },
+            false,
+        )
+        .unwrap();
+        let ua = node.mesh.lock().unwrap().unread(&a).unwrap();
+        assert_eq!((ua.count, ua.direct), (2, 1));
+        // `mesh.remote = false`: refused as a person's post is.
+        node.set_remote_allowed(false);
+        assert_eq!(
+            answer(good("b", true), true).unwrap_err(),
             ErrorCode::NodePolicyDenied.as_str()
         );
     }

@@ -137,6 +137,9 @@ pub const CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::NODE_TYPING_V1,
     // t-3741: takes a person's Team chat message (`MeshPost.from_person`) only from a hub that agreed, into the agent's inbox.
     agora_protocol::handshake::TEAM_CHAT_POST_V1,
+    // ADR-0192 (t-10595): takes a copy of the owner's message to every agent with its mark (`MeshPost.broadcast`) only from a hub that
+    // agreed: filed once per agent, and with `wake` counted as an item addressed to it under the machine's consent.
+    agora_protocol::handshake::MESH_BROADCAST_V1,
     // ADR-0100 Amendment A (t-4606): a screen a client asks for on a terminal it watches (frame kind 5), queued behind what that
     // subscription holds. A hub copies the frame only to a node whose link agreed; this node ignores it on any other stream.
     agora_protocol::handshake::TERMINAL_REPAINT_V1,
@@ -2530,12 +2533,20 @@ where
                             .capabilities
                             .iter()
                             .any(|c| c == agora_protocol::handshake::TEAM_CHAT_POST_V1);
+                        // ADR-0192: a marked copy only on a link whose hub agreed `mesh.broadcast.v1`.
+                        let broadcasts = welcome
+                            .capabilities
+                            .iter()
+                            .any(|c| c == agora_protocol::handshake::MESH_BROADCAST_V1);
                         tokio::task::spawn_blocking(move || {
                             let _ = tx.send(mesh_post_answer(
                                 mesh.as_deref(),
                                 grants.as_deref(),
                                 routed,
-                                persons,
+                                Links {
+                                    persons,
+                                    broadcasts,
+                                },
                                 &here,
                                 req,
                             ));
@@ -3272,6 +3283,14 @@ fn handoff_answer(
     }
 }
 
+/// What the hub link agreed that a `MeshPost` needs: a person's Team chat post (`team_chat.post.v1`, t-3741) and the mark of a message to
+/// every agent (`mesh.broadcast.v1`, ADR-0192).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Links {
+    pub(crate) persons: bool,
+    pub(crate) broadcasts: bool,
+}
+
 /// The hub's `MeshPost` (ADR-0031, t-3086): the same checks, in the same order, as when it ran through the control socket. Without a
 /// control socket for routed commands it is refused as any routed command is; a `signed_commands` line that lists `mesh.post` gates
 /// it (ADR-0041); it must name its origin; then the mesh takes it as from that node.
@@ -3284,10 +3303,14 @@ pub(crate) fn mesh_post_answer(
     mesh: Option<&crate::mesh_server::MeshServer>,
     grants: Option<&crate::grants::Grants>,
     routed: bool,
-    persons: bool,
+    links: Links,
     here: &str,
     req: CommandRequest,
 ) -> CommandResponse {
+    let Links {
+        persons,
+        broadcasts,
+    } = links;
     use agora_protocol::v1::command_ok::Result as Ok_;
     use agora_protocol::{Error, ErrorCode};
     let result = (|| {
@@ -3304,6 +3327,24 @@ pub(crate) fn mesh_post_answer(
         }
         if post.origin.is_empty() {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "origin"));
+        }
+        // ADR-0192: a mark comes only on the hub's copy of a person's message, on a link that agreed it; anywhere else (an agent's post,
+        // a node's notice) it is refused, never delivered as it is or without it.
+        if post.broadcast.is_some() {
+            if !broadcasts {
+                return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", agora_protocol::handshake::MESH_BROADCAST_V1));
+            }
+            if post.from_person.is_empty()
+                || !post
+                    .broadcast
+                    .as_ref()
+                    .is_some_and(|b| agora_protocol::is_post_id(&b.broadcast_id))
+            {
+                return Err(
+                    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "broadcast")
+                );
+            }
         }
         if !post.from_person.is_empty() || !post.from_person_name.is_empty() {
             let invalid =
@@ -3337,13 +3378,27 @@ pub(crate) fn mesh_post_answer(
                     Error::new(ErrorCode::MeshRecipientUnknown).with("to", post.to.as_str())
                 );
             };
-            mesh.deliver_person(
-                &post.from_person,
-                &post.from_person_name,
-                &agora_core::AgentId::new(&post.to),
-                &post.body,
-                &post.post_id,
-            )?;
+            let to = agora_core::AgentId::new(&post.to);
+            match &post.broadcast {
+                Some(mark) => mesh.deliver_broadcast(
+                    &post.from_person,
+                    &post.from_person_name,
+                    &to,
+                    &post.body,
+                    &post.post_id,
+                    agora_mesh::broker::BroadcastMark {
+                        id: mark.broadcast_id.clone(),
+                        wake: mark.wake,
+                    },
+                )?,
+                None => mesh.deliver_person(
+                    &post.from_person,
+                    &post.from_person_name,
+                    &to,
+                    &post.body,
+                    &post.post_id,
+                )?,
+            }
             return Ok(Ok_::Empty(agora_protocol::v1::Empty {}));
         }
         let Some(mesh) = mesh else {

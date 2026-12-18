@@ -1024,12 +1024,15 @@ pub(super) fn look_for_notices(
                 if let Some((_, Some(u))) = facts.get_mut(i) {
                     // ADR-0180: the reason matters on a local board too.
                     direct_before_filter[i] = Some((u.direct, u.direct_newest));
-                    if leader.is_none() && u.direct > 0 {
-                        no_leader[i] = Some((u.direct, u.direct_newest));
+                    // ADR-0192: with no leader known, the owner's message to every agent that asked to wake still counts; the
+                    // other items addressed to the run are the ones no leader can wake it for.
+                    let (direct, newest, oldest) = leader.as_ref().map_or_else(
+                        || mesh.unread_wake_broadcasts(&running[i].id),
+                        |l| mesh.unread_from_leader(&running[i].id, l),
+                    );
+                    if leader.is_none() && u.direct > direct {
+                        no_leader[i] = Some((u.direct - direct, u.direct_newest));
                     }
-                    let (direct, newest, oldest) = leader
-                        .as_ref()
-                        .map_or((0, 0, 0), |l| mesh.unread_from_leader(&running[i].id, l));
                     u.direct = direct;
                     u.direct_newest = newest;
                     u.direct_oldest_at_ms = oldest;

@@ -1450,6 +1450,32 @@ impl MeshServer {
             .map_err(|e| e.to_error(&limits))
     }
 
+    /// ADR-0192: a copy of the owner's message to every agent the hub handed on with its mark, checked by the caller
+    /// (`uplink_client::mesh_post_answer`): only on a hub link that agreed `mesh.broadcast.v1`, and as a person's post. Refused under
+    /// `mesh.remote = false` as a person's post is. A copy this agent was given already (within a day) is taken and not filed again.
+    pub fn deliver_broadcast(
+        &self,
+        person: &str,
+        name: &str,
+        to: &AgentId,
+        body: &str,
+        post_id: &str,
+        mark: agora_mesh::broker::BroadcastMark,
+    ) -> Result<(), agora_protocol::Error> {
+        if !self.remote_allowed.load(Ordering::Acquire) {
+            return Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::NodePolicyDenied)
+                    .with("node_id", "")
+                    .with("rule", "mesh.remote"),
+            );
+        }
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let limits = m.limits();
+        m.deliver_broadcast(person, name, to, body, post_id, mark, now_ms())
+            .map(|_| ())
+            .map_err(|e| e.to_error(&limits))
+    }
+
     /// ADR-0039 amendment B: the hub says `project` became shared. Hands over this node's unfinished work for it (it is no longer
     /// kept here) and from now on asks the hub for the project's board calls instead of trusting an older "not shared".
     /// A local Review board requires a durable transfer and refuses this legacy call.
@@ -1923,6 +1949,13 @@ impl MeshServer {
         m.unread_direct_from(agent, |p| {
             p.node == *node && (p.from.as_str() == id || p.from.as_str() == carried)
         })
+    }
+
+    /// ADR-0192: of `agent`'s unread items, the person's messages to every agent that asked to wake: what `leader` mode counts when no
+    /// leader is known (the owner's own message outranks the leader's).
+    pub fn unread_wake_broadcasts(&self, agent: &AgentId) -> (usize, u64, u64) {
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        m.unread_direct_from(agent, |_| false)
     }
 
     pub(crate) fn set_wake_rules(

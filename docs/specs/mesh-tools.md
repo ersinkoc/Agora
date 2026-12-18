@@ -908,10 +908,6 @@ messages an idle agent may be told about (ADR-0147), like any other.
 
 ### A person's message from a window (t-3741)
 
-Only the owner can message running agents across projects from the terminal console or the CLI
-([ADR-0192](../adr/0192-a-message-to-every-agent.md), [terminal instructions](../manual/team.md#message-everyone)).
-There is no agent tool for it. The message is information and grants no permissions.
-
 A person may write in a project's Team chat from a window, to everyone in it or to one agent (`team_chat.post.v1`,
 [protocol.md](protocol.md), "A person's Team chat message"). The node puts it in the agent's inbox as an item of kind `message`, so it
 counts as unread and wakes `inbox_wait` like any message. Only its `provenance` differs: `kind` is `person`, `agent` is
@@ -921,6 +917,24 @@ empty. It is information, like every mesh message: no approval, lease, task or g
 project channel; a direct answer to a person is a later step (`send_message` to `person:<id>` is `mesh.recipient_unknown`). A node
 delivers it since t-3741's node step; it is counted against the message rate per person and recipient, so one channel post to several
 agents of a machine is not cut short.
+
+### A message to every agent (ADR-0192)
+
+The hub's owner may write one message to every running agent a scope matches, across projects and machines
+([ADR-0192](../adr/0192-a-message-to-every-agent.md), [protocol.md](protocol.md), "A message to every agent"). Only the owner can send
+it, from a window, the terminal console or the CLI ([terminal instructions](../manual/team.md#message-everyone)); there is no agent tool
+for it. Each agent gets it as a person's channel post above, its body starting with `[#all] `. A node that agreed `mesh.broadcast.v1`
+with the hub (t-10595's node step) takes the copy with its mark (`MeshPost.broadcast`: the broadcast's id, 32 lowercase hex characters,
+and `wake`), only as the hub's copy of a person's message (a mark on an agent's post or a node's notice is `protocol.invalid_message`,
+`field` `broadcast`; on a link that did not agree, `protocol.capability_missing`). It files a copy of one broadcast once for each agent
+within a day: one that comes again (a retry, a reconnect) is answered as delivered and filed no second time. The node keeps those ids in
+memory, at most 4096, so a copy that comes again after the node restarted is filed again. Without `wake` it is a channel post: unread,
+it ends an `inbox_wait`, and nothing else. With `wake` it counts as an item addressed to the agent for the typed wake and the hook mail
+(and a host's notification, ADR-0190) under the machine's `mesh.wake_terminal`: `leader` and `any` both take it, whoever the leader is
+and also while no leader is known; `off` takes nothing; the same gates, budget and audit hold as for other items addressed to an agent
+(a declined run, a turn in progress, the person-was-here quiet time, the 20 wakes an hour, a run a person started before a turn of it
+ended). It never resumes a dormant run, and its sender is never told that it waits unread. It is information like every mesh message: no
+approval, lease, task or grant follows from it.
 
 ## A terminal agent reports its own state (ADR-0118)
 
@@ -977,7 +991,8 @@ its own to that socket, and the node answers it and closes the connection:
 
   These are the keys Claude Code 2.1.346 and Codex 0.175 read (Codex refuses unknown keys). The owner's consent is ADR-0175 decision 4:
   the machine's `mesh.wake_terminal` (`off` says nothing; `leader` counts only the project's bound leader's items, and nothing while
-  no leader is known; `any` every direct item) for a run not turned off (`agora agent standby ID off`), or a run enrolled in standby
+  no leader is known, besides the owner's message to every agent with `wake` (ADR-0192), which `leader` counts always; `any` every
+  direct item) for a run not turned off (`agora agent standby ID off`), or a run enrolled in standby
   (every direct item). A run a person started (no agent started it and it runs no dispatched task, ADR-0147 Amendment C) has its stop
   blocked only after a turn of it ended and while its terminal had no input for 120 s; the line during a turn is not held. Only a kind
   given the mesh tools (`[mcp]`) is told. The node writes each line it gave to `<data>/mesh-notices.log` (`hook_context`,

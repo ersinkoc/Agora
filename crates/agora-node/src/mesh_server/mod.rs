@@ -1760,6 +1760,7 @@ fn handoff_message(record: &crate::handoff_store::Record) -> agora_mesh::broker:
         task_acceptance: None,
         remote: None,
         post_id: None,
+        broadcast: None,
     }
 }
 
@@ -1791,6 +1792,7 @@ fn acceptance_message(
         })),
         remote: None,
         post_id: None,
+        broadcast: None,
     }
 }
 

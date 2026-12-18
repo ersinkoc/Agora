@@ -165,6 +165,9 @@ other Proposed records may take them first.
 3. Hub: the waiting list with its deadline, delivery on reconnect, the cap of 32.
 4. Node: `BroadcastMark` (dedup by `broadcast_id`, channel `all`, `wake` as a direct item under consent), tests with the fake agent and
    the fake host (ADR-0190).
+   Build note (t-10595): the node keeps the ids it filed in memory (per agent, a day, at most 4096), not on disk, so a copy that comes
+   again after a node restart is filed again; the mark itself is kept with the inbox item. A broadcast never resumes a dormant run and
+   never makes its sender a "waiting sender". The fake host's test comes with ADR-0190's host steps.
 5. Window: the Everyone room, the composer, the palette entry, en/tr, visuals in both themes, phone frame.
 6. CLI and TUI; docs (`mesh-tools.md`, `protocol.md`, threat-model row), changelog.
 
