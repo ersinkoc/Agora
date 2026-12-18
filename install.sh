@@ -527,7 +527,8 @@ pick_base() {
     fi
     base=${bases# }
     base=${base%% *}
-    [ -n "$version" ] || die "could not find the newest release at $base/latest"
+    # What curl said about each address is shown only now that none answered (an address that has no release yet is passed by quietly).
+    [ -n "$version" ] || { [ ! -s "$tmp/latest.err" ] || cat "$tmp/latest.err" >&2; die "could not find the newest release at $base/latest"; }
 }
 
 # Whether the signed manifest of release `$2` at address `$1` checks out under the release key (from 0.3.50 every release has one).
@@ -543,7 +544,7 @@ probe_verifies() {
 latest_version() {
     if have curl; then
         where=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 60 \
-            -o /dev/null -w '%{url_effective}' "$base/latest")
+            -o /dev/null -w '%{url_effective}' "$base/latest" 2>> "$tmp/latest.err")
     else
         where=$(wget --https-only --max-redirect=5 --server-response --spider "$base/latest" 2>&1 \
             | awk '/^ *[Ll]ocation: /{l=$2} END{print l}' | tr -d '\r')

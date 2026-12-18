@@ -54,6 +54,7 @@ while [ \$# -gt 0 ]; do
     esac
 done
 echo "\$url" >> "$T/urls"
+if [ "\$effective" = 1 ] && [ -f "$T/no-second-release" ]; then case "\$url" in */agorawing/*) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;; esac; fi
 if [ "\$effective" = 1 ]; then echo "https://github.com/ersinkoc/Agora/releases/tag/v\$(cat "$T/latest")"; exit 0; fi
 tag=\$(basename "\$(dirname "\$url")")
 f="$T/host/\$tag/\$(basename "\$url")"
@@ -210,6 +211,16 @@ expect "named through AGORA_VERSION installs" ok "Agora 0.3.9" "$(export AGORA_V
 publish 0.3.10 0.3.10
 echo 0.3.10 > "$T/latest"
 expect "the newest, newer than the copy it replaces (0.3.10 > 0.3.9), installs" ok "Agora 0.3.10" "$(install 0.3.9)"
+
+# An address that has no release yet (the second repository, until the move) is passed by; curl's 404 for it is not printed.
+: > "$T/no-second-release"
+expect "the newest, with the second address having no release, installs without curl's error for it" ok "Agora 0.3.10" "$(install 0.3.9)"
+if grep -q "curl:" "$T/out"; then
+    echo "FAIL a passed-by address leaked curl's error:"
+    sed 's/^/     /' "$T/out"
+    failures=$((failures + 1))
+fi
+rm -f "$T/no-second-release"
 
 # F2461: a relative --dir is the folder under the directory the installer ran in; the PATH line it writes names that folder whole, so
 # agora is found from any directory (a relative PATH entry would name another folder in each).

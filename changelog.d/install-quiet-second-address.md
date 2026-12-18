@@ -1,0 +1,1 @@
+- `install.sh` no longer prints curl's `404` for a release address that has no release yet while another address answers; the error is shown only when no address does (t-10749).
