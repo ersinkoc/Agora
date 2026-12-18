@@ -1,0 +1,1 @@
+- A shared project's flow now gives its agent the note of the step that led to the give, and a failing check's output, for every give, not only a reopened card; only words the project's owner signed are shown (ADR-0169).

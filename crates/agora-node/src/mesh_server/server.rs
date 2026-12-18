@@ -2761,31 +2761,22 @@ impl MeshServer {
                 agora_mesh::dispatch::TransferLines::default(),
                 limits.max_body_bytes,
             ),
-            None if retry => {
-                let note = reply["flow_note"].as_str().filter(|note| {
-                    let kept = self
-                        .hub_statements()
-                        .and_then(|teams| teams.shared_flow(project));
-                    kept.filter(|kept| {
-                        Some(kept.statement.flow_sha256.as_slice())
-                            == flow.as_ref().map(|hash| hash.as_slice())
-                    })
-                    .and_then(|kept| agora_core::flow::parse(&kept.statement.flow).ok())
-                    .is_some_and(|flow| {
-                        flow.steps
-                            .iter()
-                            .flat_map(|step| step.kind.edges())
-                            .any(|(_, edge)| edge.note.as_deref() == Some(*note))
-                    })
-                });
-                agora_mesh::dispatch::build_flow_prompt(
+            // A card a signed flow gave (a reopened one, or a give after an edge whose note the hub names in its reply, t-10570).
+            None if retry || (flow.is_some() && reply["flow_note"].is_string()) => {
+                flow_give_prompt(
                     project,
                     task_id,
-                    &title,
-                    &detail,
-                    None,
-                    note,
-                    reply["flow_check_tail"].as_str(),
+                    (&title, &detail),
+                    &reply,
+                    self.hub_statements()
+                        .and_then(|teams| teams.shared_flow(project))
+                        .as_ref()
+                        .filter(|kept| {
+                            Some(kept.statement.flow_sha256.as_slice())
+                                == flow.as_ref().map(|hash| hash.as_slice())
+                        })
+                        .and_then(|kept| agora_core::flow::parse(&kept.statement.flow).ok())
+                        .as_ref(),
                     limits.max_body_bytes,
                 )
             }
@@ -3845,6 +3836,37 @@ fn shared_checkpoint(v: &Value) -> Option<agora_core::task_transfer::TaskCheckpo
         AgentId::new(v["holder_agent_id"].as_str()?),
     )
     .ok()
+}
+
+/// The prompt of a card a signed shared flow gave (ADR-0169 Amendment A and C, t-10570): the task, then the note of the edge that led to
+/// the give and, when that edge keeps it, the failing check's output tail as untrusted data. The hub names them in its claim reply, but
+/// the note is shown only if it is one of the owner's signed edge notes of the flow in force (`kept`, the statement this node keeps
+/// when it is the very flow the give names), and the tail only if such an edge asks for one: a hub can choose among the owner's notes,
+/// never write its own words into the prompt.
+pub(crate) fn flow_give_prompt(
+    project: &str,
+    task_id: &str,
+    (title, detail): (&str, &str),
+    reply: &Value,
+    kept: Option<&agora_core::flow::Flow>,
+    max_bytes: usize,
+) -> String {
+    let said = reply["flow_note"].as_str();
+    let edges = || {
+        kept.into_iter()
+            .flat_map(|flow| flow.steps.iter())
+            .flat_map(|step| step.kind.edges())
+            .map(|(_, edge)| edge)
+    };
+    let note = said.filter(|note| edges().any(|edge| edge.note.as_deref() == Some(*note)));
+    // A note the hub said and this node refused takes its tail with it: the tail shows only under an edge the note named.
+    let tail = reply["flow_check_tail"].as_str().filter(|_| {
+        (said.is_none() || note.is_some())
+            && edges().any(|edge| edge.tail && edge.note.as_deref() == note)
+    });
+    agora_mesh::dispatch::build_flow_prompt(
+        project, task_id, title, detail, None, note, tail, max_bytes,
+    )
 }
 
 /// The checkpoint as the target's prompt carries it: all of it the holder's words, put in its own untrusted block.

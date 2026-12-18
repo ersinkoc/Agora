@@ -1245,10 +1245,7 @@ impl Hub {
                     if let Some(checkpoint) = handed_on {
                         answer["checkpoint"] = checkpoint;
                     }
-                    if let Some(note) = flow_give
-                        .as_ref()
-                        .and_then(|bound| bound.retry_note.as_ref())
-                    {
+                    if let Some(note) = flow_give.as_ref().and_then(|bound| bound.note.as_ref()) {
                         answer["flow_note"] = serde_json::json!(note.text);
                         answer["flow_check_tail"] = serde_json::json!(note.tail);
                     }

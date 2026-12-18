@@ -1567,7 +1567,7 @@ impl Hub {
             after,
             taken: give.taken.clone(),
             reopen: give.reopen,
-            retry_note: give.note.filter(|_| give.reopen),
+            note: give.note,
         };
         let Some(reference) = self.dispatch_refs.issue_flow(
             &before.by,

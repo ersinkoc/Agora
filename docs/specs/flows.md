@@ -241,7 +241,10 @@ Until the machine answers, or the reference ends after two minutes, the flow giv
 written once; a machine that cannot take it yet (the agent busy or gone, the machine behind on the team or the flow, no answer) is
 given it again after 5 s. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
 only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
-automatic pickup leaves it out, t-6451), so the runner gives it again. The step's note does not go with a shared give (`TaskDispatch` has no place for it).
+automatic pickup leaves it out, t-6451), so the runner gives it again. The note of the edge that led to the give (and the check's tail, where
+that edge keeps it) comes back in the hub's answer to the machine's claim, for every give (t-10570, as a reopened card's did since
+t-6674): the machine puts the note into the prompt only if it is one of the owner's signed edge notes of the flow in force, and the tail only
+if such an edge asks for one, as untrusted output; `TaskDispatch` itself carries neither.
 
 A check (S3d-4b) is stored as sent, with the steps the run took to it, and then goes as `FlowCheckRun` to the machine of the agent the
 run gave its task to, only one that agreed on `flow.shared.v1` (none: the check waits, said once in the log). That machine runs it only

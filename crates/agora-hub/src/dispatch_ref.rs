@@ -61,7 +61,9 @@ pub(crate) struct FlowBound {
     pub(crate) after: agora_mesh::flow_drive::FlowRuntime,
     pub(crate) taken: Vec<agora_mesh::flow_drive::Taken>,
     pub(crate) reopen: bool,
-    pub(crate) retry_note: Option<agora_core::flow_run::Note>,
+    /// The note the edge that led to this give carries (with the check's tail, where that edge keeps it): the claim's answer names it,
+    /// and the machine shows it only if it is one of the owner's signed edge notes (t-10570).
+    pub(crate) note: Option<agora_core::flow_run::Note>,
 }
 
 /// ADR-0156 slice 3 (t-3205 S8b, agora-ac): what a transfer's reference is bound to besides its task, node, agent and the claim revision
