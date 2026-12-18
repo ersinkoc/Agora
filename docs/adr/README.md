@@ -207,3 +207,4 @@ Date: YYYY-MM-DD
 | 0188 | Agora Wing: the product's name, and the wing | Accepted |
 | 0189 | A repository transfer keeps its projects | Accepted |
 | 0190 | A host protocol for terminal agents | Accepted |
+| 0191 | A paused flow run ends its running check | Proposed |

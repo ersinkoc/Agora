@@ -21,6 +21,13 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
+### 2026-12-18 · A paused flow run ends its running check (ADR-0191, t-10412 part 2)
+
+A pin cleared or edited with no restart pauses a shared flow's run on the hub and tells the node nothing, so the check runs to its end
+(its answer is dropped). Options: **A** a new `FlowCheckEnd` request from the writer, behind a capability `flow.check_end.v1` (schema;
+recommended), B reuse `FlowStop` with `task_id` (no: it means the owner's Stop), C do nothing (the loss is bounded). Needs the maintainer's
+schema OK for A. See [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md).
+
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
