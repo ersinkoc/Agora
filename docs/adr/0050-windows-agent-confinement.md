@@ -286,6 +286,62 @@ The existing settings argument and hook report protocol carry it.
 - **A fresh name per launch (for the node step).** While a grant holds the file, without delete sharing, nothing can be renamed over it;
   a launch of the same agent whose earlier grant is still held writes its settings under a new name.
 
+## Amendment E (Proposed, 2026-12-18, t-10808) — A hook shell that starts under confinement
+
+Status: Proposed. Not built; nothing below changes the token until the maintainer decides.
+
+**Why.** Amendment D is built (t-10581): a confined run reads its hooks file. The hooks still cannot report. Claude Code runs a command
+hook in Git Bash, or with `"shell": "powershell"` in PowerShell, and neither starts under this token (S4,
+`self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`: every hook exits `0xC0000142`). Until one does, a
+confined Windows Claude Code agent is read from its screen. Two openings are possible. Each widens the token for one thing, so this
+amendment compares them and recommends one.
+
+**(a) msys: its object directory.** The msys runtime (Git Bash's `sh`, `bash`) starts by creating, or opening, one object directory,
+`\Sessions\<n>\BaseNamedObjects\msys-2.0S5-<key>`. Measured on WHITE (2026-12-01 review, Amendment C's table): `NtCreateDirectoryObject`
+answers `0xC0000022`, and the runtime fails its DLL start. The session's object directory grants the logon SID and `RESTRICTED`, neither of
+which a confined token holds (Amendment C).
+- What it would take: the node creates that directory before the start, with an entry for the run's SID (and a Low label so a Low
+  process may create objects in it), holds it while the run lives, and records it in the ledger like the window station entries.
+- What it grants: `<key>` comes from the msys installation, so every Git Bash of the user on that installation uses the same directory.
+  The runtime keeps the state its processes share there (its process table and shared memory). A confined agent would read and write the
+  state the person's own unconfined Git Bash windows read, at Low integrity. That crosses this ADR's boundary in the direction it exists
+  to close: the agent writes what an unconfined process trusts. The node cannot make the directory first when the person's Git Bash is
+  already running; it would have to add the agent's entry to the person's live object.
+- Only a separate installation avoids sharing the directory: a node-owned copy of Git's `usr\bin` runtime (its own `<key>`), given to
+  the agent as Claude Code's Git Bash. That is a copy of hundreds of megabytes kept in step with Git for Windows. It still needs
+  the session directory to allow the agent to create its own child directory, which the person's other programs also use.
+- Size: a grant path for kernel objects (not in the platform today), crash recovery for it, and either the shared-state risk or the
+  runtime copy.
+
+**(b) PowerShell 7: the user's policy key.** PowerShell reads `HKCU\Software\Policies\Microsoft\PowerShellCore` on every start, and the
+confined token opens no key of the user's hive, `HKCU` itself included (Note 2026-12-14). The note decided against a grant for `Users` or
+`Everyone`, which would open those keys to every confined agent. Proposed instead: entries for the run's own SID only, the way the
+window station and desktop entries work.
+- What it would take: on each key between `HKCU` and the policy key, a non-inheritable entry for the run's SID with the least access the
+  open needs (read on the key, never write, `WRITE_DAC` or delete). Written into the ledger before it is added, taken back when the run
+  ends unless a relaunch still uses it, and after a crash at the next start (as `#window` lines are). Refuse nothing over it: if the
+  entry cannot be made, that run keeps to its screen, as a refused hook file grant does.
+- What it grants: that one run may open those keys and read their own values: the root values of the person's hive and the names of
+  the keys directly below `HKCU` and `Software`, never a key below them, never another agent. The person's registry is written to for
+  each start, as their window station and desktop are today.
+- What is not known: whether the person may add an entry to `HKCU\Software\Policies` and `...\Microsoft` (that part of the hive is
+  meant for administrators; if the person may not, (b) cannot be built without an administrator, and stops here), which further `HKCU`
+  keys PowerShell 7 opens after the policy lookup (the 2026-12-14 run could not trace them without elevation), and whether Claude Code's
+  PowerShell form starts `pwsh` and not Windows PowerShell 5.1 (which reads more of `HKCU`). PowerShell 7 is not installed by default:
+  this helps only where the person installed it.
+- Size: a registry grant path in `winconfine.rs` beside the window station entries (ledger lines, recovery, tests), the node giving a
+  confined run the PowerShell hooks form (`native_claude_hooks` is for unconfined runs today), and the measurements above.
+
+**Recommendation: (b), measured before it is built; (a) not.** (a) gives a confined agent write access to state the person's unconfined
+shells read, or needs a private copy of the msys runtime; neither fits this ADR. (b) is a per-run grant to one SID on a few keys the
+person owns, of the kind this ADR already makes, and its exposure is names and root values, not data. Build (b) only if a measurement
+in Windows CI or a disposable virtual machine (never a person's live registry) shows that:
+1. the person can add the run's entry to every key on the path, without elevation;
+2. PowerShell 7 started with the production token and only those entries runs a `-Command` and an `agora agent report` to the end;
+3. the list of `HKCU` keys it opens is the one above, or every addition is named here first;
+4. the run cannot read a key below them, and another confined run cannot read them at all.
+If (1) fails, neither option is built and a confined Windows agent's hooks stay on the screen: a limit, documented as one.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision
