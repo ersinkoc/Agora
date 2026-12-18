@@ -144,7 +144,7 @@ export function ManagerPane({ agent, fleet, filesOf, onPick, onTerminal }: { age
 // Terminal: one agent's terminal as a tile of its own. t-3977 (the pane strip): under the pane's bar, the same 24 px info line as the
 // agent's own pane (where it runs); its state is the tab's dot, who may type into it is in the bar, and the terminal's size and settings
 // are in the pane's ⋯ under its Terminal heading.
-export function TerminalPane({ agent, source }: { agent: AgentTileModel; source: TerminalSource }) {
+export function TerminalPane({ agent, source, away }: { agent: AgentTileModel; source: TerminalSource; away?: string }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="agent-info flex h-6 flex-none items-center gap-1.5 overflow-hidden border-b border-line bg-surface-1 px-3 text-xs text-muted" data-agent-info="" title={`${visible(agent.machine)} · ${visible(agent.workspace)}`}>
@@ -154,7 +154,7 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
       </div>
       <div className="pane min-h-0 flex-1 p-1.5">
         <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} places={typingPlaces(agent)} />
+          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} agent={visible(agent.name)} places={typingPlaces(agent)} away={away} />
         </Suspense></PartBoundary>
       </div>
     </div>

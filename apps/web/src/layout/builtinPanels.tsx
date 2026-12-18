@@ -76,6 +76,11 @@ const details = (tab: DetailsTab): PanelRender => ({ state, sources, actions }) 
 // panel, and `terminal` or `conversation` once the agent has ended). Moved here from the console unchanged (ADR-0068 rung 3).
 // `asChat`: a terminal agent shown as its conversation (ADR-0168), read from the session file its tool writes. The composer types into its
 // terminal (`agent.prompt`, the same grants); its requests stay the bar under its header, and the view answers none of its own.
+/** The agent's machine's name while it is not connected and this window is (t-10753, t-10820): its terminal and Conversation say when
+ *  they will show again. */
+const awayName = (ctx: PanelContext, a: AgentTileModel): string | undefined =>
+  ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false ? a.machine : undefined;
+
 function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
@@ -148,10 +153,10 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
         <div className="pane agent-screen min-h-0 flex-1 p-1.5" data-agent-screen="">
         <TerminalSurface key={a.id} source={terminalSource} reading={asChat}>
           {a.terminal === false ? <PromptBox key={a.id} agent={a} stale={ctx.state.link !== 'live'} machineAway={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} />
-          : asChat && !ctx.actions.transcript?.(a) && terminalSource ? <TerminalHistory key={a.id} source={terminalSource} away={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false ? a.machine : undefined} />
+          : asChat && !ctx.actions.transcript?.(a) && terminalSource ? <TerminalHistory key={a.id} source={terminalSource} away={awayName(ctx, a)} />
           : asChat ? <PromptBox key={`${a.id}:chat`} agent={a} stale={ctx.state.link !== 'live'} machineAway={ctx.state.link === 'live' && ctx.state.machines.find((m) => m.id === a.machineId)?.online === false} send={sendPrompt} source={chatOf?.(a)} onReview={loadDiff ? () => review(a.id) : undefined} /> : (
           terminalSource && <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-            <TerminalView source={terminalSource} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} />
+            <TerminalView source={terminalSource} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} agent={visible(a.name)} places={typingPlaces(a)} away={awayName(ctx, a)} />
           </Suspense></PartBoundary>
         )}
           </TerminalSurface>
@@ -170,7 +175,7 @@ function tool(panel: ToolPanel): PanelRender {
       if (a.terminal === false && !a.closed) return <Note>{t('layout-no-terminal')}</Note>;
       // A terminal that ended shows what the agent's own view shows (the summary), not a dead screen.
       if (a.closed) return <Fragment key={a.id}>{agentView(ctx, a)}</Fragment>;
-      return ctx.terminal ? <Fragment key={`${a.id}:${panel}`}><TerminalPane agent={a} source={ctx.terminal()} /></Fragment> : undefined;
+      return ctx.terminal ? <Fragment key={`${a.id}:${panel}`}><TerminalPane agent={a} source={ctx.terminal()} away={awayName(ctx, a)} /></Fragment> : undefined;
     }
     let view: ReactNode;
     if (panel === 'changes') view = <ChangesPane agent={a} fleet={state.fleet} loadDiff={sources.loadDiff} filesOf={sources.filesOf} onPick={actions.rebind} />;

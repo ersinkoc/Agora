@@ -676,6 +676,8 @@
   .page .terminal-host { height: clamp(320px, 65vh, 720px); @apply border border-line; }
   /* The terminal's frame carries what floats over it: find, a clipboard offer, "jump to latest". */
   .terminal-frame { @apply relative h-full min-h-0; }
+  /* t-10820: an away machine's terminal that has drawn nothing yet says when it will, in the terminal's own colours. */
+  .terminal-away { @apply pointer-events-none absolute inset-0 m-0 grid place-items-center p-4 text-center text-sm; color: var(--terminal-foreground, var(--text-muted)); }
   /* A finger dragging over the screen scrolls the history (renderer.ts); the browser must not take the drag for a page scroll. */
   .terminal-host .xterm-screen { touch-action: none; }
   .terminal-plugin-link-active { cursor: pointer; }

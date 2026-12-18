@@ -39,9 +39,14 @@ interface PendingPaste {
 // machine (net/desktopDrop.ts), through the same paste as ⌘V.
 // `agent`: whose terminal it is, and `places` its project and machine, for the bar that asks the owner's OK to type into it
 // (TypingBar.tsx).
-export function TerminalView({ source, label, dropMachine, agent, places }: {
-  source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces;
+/** `away` (t-10820): the agent's machine's name while it is not connected. A terminal that has drawn nothing yet says when it will
+ *  ("Shown when <machine> is back") instead of standing empty; one that has drawn keeps its last screen. It draws once the machine is
+ *  back, as the source's snapshot arrives. */
+export function TerminalView({ source, label, dropMachine, agent, places, away }: {
+  source: TerminalSource; label: string; dropMachine?: string; agent?: string; places?: TypingPlaces; away?: string;
 }) {
+  // `away` is the agent's machine as the window shows it (already made visible); it is isolated here by hand, since importing the
+  // shared helper would add a chunk to the window's first load (check-web-size).
   const host = useRef<HTMLDivElement>(null);
   // t-6188: how the Clipboard tab names this terminal, read when it is asked (the agent's name can change while the pane stays).
   const named = useRef({ label: agent ?? label, machine: places?.machine });
@@ -90,6 +95,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   const [pluginHint, setPluginHint] = useState<string | undefined>();
   const [pluginNote, setPluginNote] = useState<string | undefined>();
   const [gapNote, setGapNote] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   useEffect(() => {
     if (!pluginNote) return;
     const timer = window.setTimeout(() => setPluginNote(undefined), 3_000);
@@ -119,6 +125,8 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   useEffect(() => {
     const el = host.current;
     if (!el) return;
+    // A new renderer starts empty until its source's snapshot (t-10820: what an away machine's terminal says meanwhile).
+    setDrawn(false);
     const pluginMount = pluginLinks ? {
       state: pluginStore.state,
       show: (target: TerminalPluginLink | undefined) => {
@@ -187,6 +195,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
     const ordered = snapshotAfterSize((e) => {
       if (e.type === 'data') r.write(e.bytes, e.done);
       else if (e.type === 'snapshot') {
+        setDrawn(true);
         const gap = e.reconnected && !e.history;
         const line = gap ? reconnectLine(e.bytes, t('terminal-reconnected')) : undefined;
         if (gap) {
@@ -277,6 +286,7 @@ export function TerminalView({ source, label, dropMachine, agent, places }: {
   const view = (
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} title={!link ? pluginHint : undefined} dir="ltr" />
+      {away !== undefined && !drawn && <p role="status" className="terminal-away" data-terminal-away="">{t('terminal-past-away', { name: `\u2068${away}\u2069` })}</p>}
       <TypingBar gate={typing} agent={agent} places={places} onAnswered={() => renderer.current?.focus()} />
       {finding && <FindBar find={(q, back) => renderer.current?.find(q, back) ?? false} onClose={closeFind} />}
       {pasteQuestion && pasteQuestion.source === source && pasteQuestion.touch === touch && <PasteConfirm key={pasteQuestion.id}

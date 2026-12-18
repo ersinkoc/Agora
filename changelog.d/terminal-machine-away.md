@@ -1,0 +1,1 @@
+- The Terminal tab of an agent whose machine is away says "Shown when <machine> is back" instead of standing empty, and draws the screen once the machine is back.
