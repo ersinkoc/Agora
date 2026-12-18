@@ -334,72 +334,102 @@ mod tests {
     fn a_transfer_id_replays_its_first_result_and_refuses_other_content() {
         let mut receipts = Receipts::default();
         let id = [9; 16];
-        assert_eq!(receipts.lookup(&id, &request(7, "agent-2")), Receipt::New);
-        receipts.record(
-            id,
-            request(7, "agent-2"),
-            TransferOutcome { claim_revision: 8 },
-        );
-        assert_eq!(
-            receipts.lookup(&id, &request(7, "agent-2")),
-            Receipt::Replay(TransferOutcome { claim_revision: 8 })
-        );
-        assert_eq!(
-            receipts.lookup(&id, &request(7, "agent-3")),
-            Receipt::Reused,
-            "another target"
-        );
-        assert_eq!(
-            receipts.lookup(&id, &request(8, "agent-2")),
-            Receipt::Reused,
-            "another revision"
-        );
+        let original = request(7, "agent-2");
+        let outcome = TransferOutcome { claim_revision: 8 };
+        assert_eq!(receipts.lookup(&id, &original), Receipt::New);
+        receipts.record(id, original.clone(), outcome);
+        assert_eq!(receipts.lookup(&id, &original), Receipt::Replay(outcome));
+
+        let mut task = original.clone();
+        task.task_id = "t-2".into();
+        let mut node = original.clone();
+        node.target.node = NodeId::new("desktop");
+        let mut first_run = original.clone();
+        first_run.target.first_run = RunId::new([4; 16]);
+        let mut target_run = original.clone();
+        target_run.target_run = RunId::new([5; 16]);
+        for (field, changed) in [
+            ("task", task),
+            ("revision", request(8, "agent-2")),
+            ("node", node),
+            ("agent", request(7, "agent-3")),
+            ("first run", first_run),
+            ("target run", target_run),
+        ] {
+            assert_eq!(receipts.lookup(&id, &changed), Receipt::Reused, "{field}");
+        }
+        assert_eq!(receipts.lookup(&id, &original), Receipt::Replay(outcome));
         assert_eq!(
             receipts.lookup(&[1; 16], &request(7, "agent-3")),
-            Receipt::New,
-            "another id"
+            Receipt::New
         );
+    }
+
+    #[test]
+    fn every_byte_of_the_transfer_id_distinguishes_an_otherwise_identical_request() {
+        let mut receipts = Receipts::default();
+        let id = [7; 16];
+        let req = request(1, "agent-2");
+        receipts.record(id, req.clone(), TransferOutcome { claim_revision: 2 });
+        for i in 0..16 {
+            let mut other = id;
+            other[i] += 1;
+            assert_eq!(receipts.lookup(&other, &req), Receipt::New, "byte {i}");
+        }
+    }
+
+    fn receipt(i: u8) -> ([u8; 16], TransferRequest, TransferOutcome) {
+        let revision = u64::from(i);
+        (
+            [i; 16],
+            request(revision, "agent-2"),
+            TransferOutcome {
+                claim_revision: revision + 1,
+            },
+        )
     }
 
     #[test]
     fn a_task_keeps_its_newest_receipts_only() {
         let mut receipts = Receipts::default();
-        for i in 0..=MAX_RECEIPTS as u8 {
-            receipts.record(
-                [i; 16],
-                request(u64::from(i) + 1, "agent-2"),
-                TransferOutcome {
-                    claim_revision: u64::from(i) + 2,
-                },
-            );
+        for i in 1..=34 {
+            let (id, req, outcome) = receipt(i);
+            receipts.record(id, req, outcome);
+            let expected: Vec<_> = (i.saturating_sub(15).max(1)..=i).map(receipt).collect();
+            assert_eq!(receipts.entries(), expected, "after transfer {i}");
         }
-        assert_eq!(receipts.entries().len(), MAX_RECEIPTS);
         assert_eq!(
-            receipts.lookup(&[0; 16], &request(1, "agent-2")),
-            Receipt::New,
-            "the oldest went"
+            receipts.lookup(&[18; 16], &request(18, "agent-2")),
+            Receipt::New
         );
-        assert!(matches!(
-            receipts.lookup(&[1; 16], &request(2, "agent-2")),
-            Receipt::Replay(_)
-        ));
-        let restored = Receipts::from_entries(
-            receipts
-                .entries()
-                .iter()
-                .cloned()
-                .chain([(
-                    [99; 16],
-                    request(50, "a"),
-                    TransferOutcome { claim_revision: 51 },
-                )])
-                .collect(),
+        assert_eq!(
+            receipts.lookup(&[19; 16], &request(19, "agent-2")),
+            Receipt::Replay(receipt(19).2)
         );
-        assert_eq!(restored.entries().len(), MAX_RECEIPTS);
-        assert!(matches!(
-            restored.lookup(&[99; 16], &request(50, "a")),
-            Receipt::Replay(_)
-        ));
+    }
+
+    #[test]
+    fn restoring_receipts_keeps_the_last_sixteen_in_order_and_replays_the_stored_result() {
+        for count in [0, 1, 15, 16, 17, 21] {
+            let entries: Vec<_> = (1..=count).map(receipt).collect();
+            let restored = Receipts::from_entries(entries.clone());
+            let expected = &entries[entries.len().saturating_sub(16)..];
+            assert_eq!(restored.entries(), expected, "{count} saved");
+            for (id, req, outcome) in expected {
+                assert_eq!(restored.lookup(id, req), Receipt::Replay(*outcome));
+            }
+        }
+
+        // The stored result is authoritative, even if it cannot be inferred from the request.
+        let original = request(7, "agent-2");
+        let outcome = TransferOutcome { claim_revision: 12 };
+        let mut restored = Receipts::from_entries(vec![([7; 16], original.clone(), outcome)]);
+        let (id, req, later) = receipt(13);
+        restored.record(id, req, later);
+        assert_eq!(
+            restored.lookup(&[7; 16], &original),
+            Receipt::Replay(outcome)
+        );
     }
 
     #[test]
