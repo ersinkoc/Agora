@@ -100,6 +100,7 @@ fn bed_with_data(limit: Duration, data: Option<PathBuf>) -> Bed {
     if std::fs::hard_link(fake_agent_bin::path_buf(), &git).is_err() {
         std::fs::copy(fake_agent_bin::path_buf(), &git).unwrap();
     }
+    settle_first_run(&git);
     // Spelled as the node answers paths and a window shows them: without Windows' verbatim `\\?\` prefix.
     let dir = agora_platform::canonicalize_plain(&dir).unwrap();
     let lines = Arc::new(Mutex::new(Vec::new()));
@@ -128,6 +129,19 @@ fn bed_with_data(limit: Duration, data: Option<PathBuf>) -> Bed {
         clones,
         lines,
         finished,
+    }
+}
+
+/// macOS' system policy can refuse (kill, signal 9, no output) a program at the moment it is first run at a path it has not judged
+/// yet, most often when many are started at once (the kernel log says "AppleSystemPolicy: Security policy would not allow process").
+/// The fake `git` is such a program in every bed (a link at a new path), so it is run once here, harmlessly (`--version`), and again
+/// while the system says no: the clone a test then starts is the first run of nothing. Only a start that was killed is repeated.
+fn settle_first_run(git: &Path) {
+    for _ in 0..50 {
+        match std::process::Command::new(git).arg("--version").output() {
+            Ok(o) if o.status.success() => return,
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
