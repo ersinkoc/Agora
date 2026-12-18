@@ -1,6 +1,6 @@
 kind = "opencode-acp"
 display_name = "OpenCode"
-version = "2026.12.4.1"
+version = "2026.12.18.1"
 min_engine = 17
 
 # L2: opencode as an Agent Client Protocol server over stdio (`opencode acp`, seen in opencode 1.1.59's `--help` on macOS). Not yet
@@ -57,3 +57,7 @@ state = "idle"
 priority = 100
 region = "bottom_non_empty_lines(12)"
 contains = "ctrl+p commands"
+
+# No `[quota]` (ADR-0091, t-6707): opencode shows no plan windows. Checked against opencode's documentation (CLI and providers pages,
+# "V2", 2026-12-18; the program was not run): no usage, stats or quota command and no file with windows. Most providers are API keys,
+# where plan windows do not apply; its subscription sign-ins (ChatGPT, a Claude login, GitHub Copilot, Google AI Ultra) show none.

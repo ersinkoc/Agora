@@ -1,6 +1,6 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.18.2"
+version = "2026.12.18.3"
 # Engine 42: `[host]` (ADR-0190).
 min_engine = 42
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
@@ -111,6 +111,9 @@ title = true
 # was not checked.
 launch_args = true
 
+# No `[quota]` (ADR-0091, t-6707): WrongStack prints no plan windows. Checked on WrongStack 1.8.16 (`wstack --help`, `wstack usage
+# --help`, `wstack auth --help` in an empty home, 2026-12-18): `wstack usage` is a token and cost summary from its audit log. Its
+# ChatGPT and Copilot subscription sign-ins (`wstack auth login`) have plan windows, but no command or file of WrongStack gives them.
 [usage]
 # WrongStack appends one `llm_response` line per model call to ~/.wrongstack/projects/<project>/sessions/<day>/sess_*.jsonl (checked
 # on WrongStack 1.5.3, ADR-0042); `input` there does not include `cacheRead`, which the node adds. The directory comes from the

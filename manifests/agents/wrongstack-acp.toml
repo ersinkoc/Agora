@@ -1,6 +1,6 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack"
-version = "2026.12.08.1"
+version = "2026.12.18.1"
 min_engine = 24
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
@@ -21,3 +21,5 @@ acp = { argv = ["wstack", "acp", "serve"] }
 # `"source": "extra"`, and the folder above lists none). The terminal kind (`wrongstack`) takes the same folder through `--skills-dir`.
 layout = "skills_folder"
 env = "WRONGSTACK_SKILLS_DIRS"
+
+# No `[quota]` (ADR-0091, t-6707): WrongStack prints no plan windows (WrongStack 1.8.16, checked 2026-12-18; see the `wrongstack` kind).

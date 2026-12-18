@@ -200,8 +200,9 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   Linux, macOS and Windows. The first real update from a published release is in follow-ups.
 - [ ] **M8.6 Everything about every agent is visible**. Built: provider, model and effort (ADR-0123) in the snapshot, pane, tile,
   lists and filters; each agent's worktree, files and changes; a machine's workspace sizes and free disk (M3.7, ADR-0136). Codex reports plan limits from
-  its rollout file (`eef928c78`), and Claude Code reports them through its shipped status line (`30d86e98d`, `2d2df3f63`). Left:
-  add plan limits for structured Antigravity under ADR-0091 Amendment B (accepted, t-6707). Other tools still need a verified source.
+  its rollout file (`eef928c78`), Claude Code reports them through its shipped status line (`30d86e98d`, `2d2df3f63`), and Antigravity,
+  terminal and structured, from `agy usage --json` (ADR-0091 Amendments A and B, `f30b056dc`). WrongStack (1.8.16) and opencode (its
+  documentation, 2026-12-18) give no plan windows to read (t-6707, noted in their manifests): nothing is left here until one of them does.
 - [ ] **M8.7 Detection that never misses**. Shell detection passed on Linux, macOS and Windows (ADR-0094,
   `docs/reviews/2026-11-30-shell-detection-*.md`); opencode run in a Shell uses the opencode-acp rules (`e55c10832`, t-572).
   WrongStack's provider list and first-run setup read as blocked (`43546a30f`).
