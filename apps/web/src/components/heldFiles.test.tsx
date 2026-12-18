@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { setLanguage, t } from '../i18n';
+import { setLanguage, t, getLanguage } from '../i18n';
 import type { FileItem } from '../net/files';
 import { heldFiles, holderOf, type HeldFile } from '../net/fileview';
 import type { BoardModel } from '../net/view';
@@ -15,7 +15,8 @@ const LIST: FileItem[] = [
 const SRC: FileItem[] = [{ name: 'main.rs', isDir: false, size: 40 }];
 const UNTIL = new Date(2026, 11, 8, 14, 5).getTime();
 const HELD: HeldFile[] = [{ path: 'notes.md', holder: 'laptop/agent-3', untilMs: UNTIL }, { path: 'src', holder: 'agent-7', untilMs: UNTIL }];
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// As the view formats it: in the window's language, not the system's (a Turkish Windows gives 14:05, the English window 02:05 PM).
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit' });
 const tree = (held?: readonly HeldFile[]) => renderToStaticMarkup(
   <TreeLevel dir="" depth={0} listings={new Map([['', LIST], ['src', SRC]])} open={new Set(['src'])} list={() => {}} toggle={() => {}} pick={() => {}} status={new Map()} folders={new Set()} held={held} />,
 );
