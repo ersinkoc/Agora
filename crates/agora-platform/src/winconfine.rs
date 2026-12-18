@@ -1009,10 +1009,15 @@ impl HookSettingsGrant {
         let launch = random_numbers()?
             .into_iter()
             .fold(0u128, |value, part| (value << 32) | u128::from(part));
+        // t-10581 S2: this process holds the job; once it is gone, so is the job (the sweep's proof).
+        // SAFETY: the pseudo handle of this process.
+        let holder_start =
+            start_time(unsafe { GetCurrentProcess() }).ok_or(io::ErrorKind::InvalidData)?;
         let record = Record {
             sid: sid_text.to_owned(),
             launch,
             job_ended: false,
+            holder: Some((std::process::id(), holder_start)),
             names,
             objects: hook_object_ids(&objects),
         };
@@ -1108,6 +1113,113 @@ impl Drop for HookGrantLive {
             .name("agora-hook-grant-end".into())
             .spawn(ended);
     }
+}
+
+/// t-10581 S2: whether the process that holds a grant's job may still run: same pid, same creation time, not exited. A process this
+/// user may not open is never taken for gone (fail closed: its record is kept).
+fn holder_alive(pid: u32, start: u64) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+    // SAFETY: opening a process for a limited query; the handle is closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        // SAFETY: plain call right after the failed one.
+        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
+    }
+    let mut code = 0u32;
+    // SAFETY: a live handle and an out value.
+    let running = unsafe { GetExitCodeProcess(handle, &mut code) } != 0 && code == 259;
+    let same = start_time(handle) == Some(start);
+    // SAFETY: opened above and closed once.
+    unsafe { CloseHandle(handle) };
+    running && same
+}
+
+/// t-10581 S2 (ADR-0050 Amendment D): the startup sweep of the hook settings grant journal in `journal_dir`, for the hooks folder
+/// `root`. A record whose job is proven over (marked ended, or its holding process gone: [`holder_alive`]) has exactly its recorded
+/// entries taken back from the objects that still are the recorded ones, and is removed; the mark is written before anything changes,
+/// so a crash in between leaves a record the next sweep takes back. Everything else is kept unchanged: a live grant of this process or
+/// another, a version 1 record still pending, a record that cannot be read, an object replaced or gone. A kept record keeps its SID
+/// from a new grant (`install` refuses a pending one). Each record is one operational log line.
+pub(crate) fn sweep_hook_grants(root: &Path, journal_dir: &Path) -> io::Result<crate::HookSweep> {
+    let mut sweep = crate::HookSweep::default();
+    if !journal_dir.exists() {
+        return Ok(sweep);
+    }
+    let journal = HookGrantJournal::lock(journal_dir)?;
+    let mut sids: Vec<String> = std::fs::read_dir(journal_dir)?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()?
+                .strip_suffix(".hook-grant")
+                .map(str::to_owned)
+        })
+        .collect();
+    sids.sort();
+    let held_root = root
+        .parent()
+        .zip(root.file_name())
+        .and_then(|(parent, name)| {
+            let parent = crate::windows::open_dir_held(parent).ok()?;
+            crate::windows::open_hook_settings_root(&parent, name).ok()
+        });
+    for sid_text in sids {
+        let kept = |why: &str| {
+            eprintln!("agora-platform: confinement: hook settings grant of {sid_text} kept: {why}");
+        };
+        let mut record = match journal.read(&sid_text) {
+            Ok(Some(r)) => r,
+            Ok(None) => continue,
+            Err(e) => {
+                kept(&format!("unreadable record ({e})"));
+                sweep.kept += 1;
+                continue;
+            }
+        };
+        if !record.job_ended {
+            match record.holder {
+                None => {
+                    kept("a version 1 record whose job cannot be proven over");
+                    sweep.kept += 1;
+                    continue;
+                }
+                Some((pid, start)) if holder_alive(pid, start) => {
+                    kept(&format!("its job's holder (process {pid}) still runs"));
+                    sweep.kept += 1;
+                    continue;
+                }
+                Some(_) => {
+                    record.job_ended = true;
+                    if let Err(e) = journal.write(&record) {
+                        kept(&format!("could not mark it ended ({e})"));
+                        sweep.kept += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let taken_back = (|| {
+            let root = held_root.as_ref().ok_or(io::ErrorKind::NotFound)?;
+            let objects = hold_recorded_hook_settings(root, &record.names)?;
+            let sid = Sid::from_string(&record.sid)?;
+            cleanup_hook_settings(&record, &sid, &objects)?;
+            drop(objects);
+            journal.clear(&record.sid)
+        })();
+        match taken_back {
+            Ok(()) => {
+                eprintln!(
+                    "agora-platform: confinement: hook settings grant of {sid_text} taken back"
+                );
+                sweep.cleaned += 1;
+            }
+            Err(e) => {
+                kept(&format!("its objects could not be taken back ({e})"));
+                sweep.kept += 1;
+            }
+        }
+    }
+    Ok(sweep)
 }
 
 /// ADR-0050 Amendment D (t-10581): grants `confinement`'s run the settings file `request` names, for the still suspended `process`
@@ -3648,6 +3760,203 @@ mod tests {
         cleanup_hook_settings(&record, &sid, &original).unwrap();
         journal.clear(&identity).unwrap();
         drop((original, journal, root_handle, parent));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// t-10581 S2: a grant of `names` below `hooks` for a fresh SID, its job (kill-on-close) holding one suspended `cmd /c exit`.
+    fn sweep_grant(
+        root_handle: &crate::windows::HookSettingsRoot,
+        journal: &Path,
+        names: &[String],
+    ) -> (
+        HookSettingsGrant,
+        std::sync::Arc<std::os::windows::io::OwnedHandle>,
+        std::process::Child,
+        String,
+    ) {
+        use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+        // SAFETY: null attributes and name create a private, non-inheritable unnamed job handle.
+        let job = unsafe { CreateJobObjectW(null(), null()) };
+        assert!(!job.is_null());
+        // SAFETY: the successful call returned a new owned handle.
+        let job = std::sync::Arc::new(unsafe { OwnedHandle::from_raw_handle(job) });
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the live job handle and the structure of this information class.
+        assert_ne!(
+            unsafe {
+                SetInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                )
+            },
+            0
+        );
+        let child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit"])
+            .creation_flags(CREATE_SUSPENDED)
+            .spawn()
+            .unwrap();
+        // SAFETY: the new job and the suspended process both have live handles.
+        assert_ne!(
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) },
+            0
+        );
+        let identity = random_sid_string().unwrap();
+        let grant = HookSettingsGrant::install(
+            root_handle,
+            journal,
+            names.to_vec(),
+            &identity,
+            child.as_handle(),
+            std::sync::Arc::clone(&job),
+        )
+        .unwrap();
+        (grant, job, child, identity)
+    }
+
+    /// Ends a grant's job and its process, as the node's exit does.
+    fn end_job(job: &std::os::windows::io::OwnedHandle, mut child: std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        // SAFETY: the live job belongs to this test and holds only this child.
+        unsafe { TerminateJobObject(job.as_raw_handle(), 0) };
+        child.wait().unwrap();
+    }
+
+    /// A process that has ended, by its pid and creation time.
+    fn ended_process() -> (u32, u64) {
+        use std::os::windows::io::AsRawHandle;
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit"])
+            .spawn()
+            .unwrap();
+        let start = start_time(child.as_raw_handle()).unwrap();
+        child.wait().unwrap();
+        (child.id(), start)
+    }
+
+    fn set_holder(journal: &Path, sid: &str, holder: Option<(u32, u64)>) {
+        let j = HookGrantJournal::lock(journal).unwrap();
+        let mut record = j.read(sid).unwrap().unwrap();
+        record.holder = holder;
+        j.write(&record).unwrap();
+    }
+
+    /// t-10581 S2 (agent-249's case): a node that exits while its grant's take-back still waits leaves the record and the entries; the
+    /// next start's sweep proves the job over by its holder being gone and takes back exactly the recorded entries. While the holder
+    /// may still run (this process, another live one) or the record is version 1, everything is kept as it is.
+    #[test]
+    fn the_sweep_takes_back_a_grant_whose_holder_is_gone_and_keeps_the_rest() {
+        use crate::windows::{create_dir_owner_only, open_dir_held, open_hook_settings_root};
+        use std::ffi::OsStr;
+        let root = scratch("hook-sweep");
+        let hooks = root.join("hooks");
+        let journal = root.join("journal");
+        create_dir_owner_only(&hooks).unwrap();
+        create_dir_owner_only(&journal).unwrap();
+        let path = hooks.join("settings.json");
+        crate::write_private(&path, b"{}").unwrap();
+        let (file_before, hooks_before) =
+            (folder_dacl(&path).unwrap(), folder_dacl(&hooks).unwrap());
+        let parent = open_dir_held(&root).unwrap();
+        let root_handle = open_hook_settings_root(&parent, OsStr::new("hooks")).unwrap();
+        let names = vec!["settings.json".to_string()];
+
+        let (grant, job, child, sid) = sweep_grant(&root_handle, &journal, &names);
+        end_job(&job, child);
+        assert!(folder_dacl(&path).unwrap().contains(&sid));
+        // Its holder is this process, still running: kept, untouched.
+        assert_eq!(
+            sweep_hook_grants(&hooks, &journal).unwrap(),
+            crate::HookSweep {
+                cleaned: 0,
+                kept: 1
+            }
+        );
+        assert!(folder_dacl(&path).unwrap().contains(&sid));
+        // Another process that still runs holds it: kept.
+        let mut other = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let other_start = {
+            use std::os::windows::io::AsRawHandle;
+            start_time(other.as_raw_handle()).unwrap()
+        };
+        set_holder(&journal, &sid, Some((other.id(), other_start)));
+        assert_eq!(sweep_hook_grants(&hooks, &journal).unwrap().kept, 1);
+        assert!(folder_dacl(&path).unwrap().contains(&sid));
+        let _ = other.kill();
+        other.wait().unwrap();
+        // A version 1 record, still pending: never proven, kept.
+        set_holder(&journal, &sid, None);
+        assert_eq!(sweep_hook_grants(&hooks, &journal).unwrap().kept, 1);
+        // The node exited before its take-back (the grant's handles close with it): its holder is gone, so the job is over.
+        set_holder(&journal, &sid, Some(ended_process()));
+        drop(grant);
+        assert_eq!(
+            sweep_hook_grants(&hooks, &journal).unwrap(),
+            crate::HookSweep {
+                cleaned: 1,
+                kept: 0
+            }
+        );
+        assert_eq!(folder_dacl(&path).unwrap(), file_before);
+        assert_eq!(folder_dacl(&hooks).unwrap(), hooks_before);
+        assert!(!journal.join(format!("{sid}.hook-grant")).exists());
+        // Nothing left: a second sweep finds nothing.
+        assert_eq!(
+            sweep_hook_grants(&hooks, &journal).unwrap(),
+            crate::HookSweep::default()
+        );
+        drop((root_handle, parent));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// t-10581 S2: a file put at the recorded name in place of the granted one is another object: the sweep keeps the record and leaves
+    /// the replacement's ACL as it is.
+    #[test]
+    fn the_sweep_never_changes_a_replacement_at_the_recorded_name() {
+        use crate::windows::{create_dir_owner_only, open_dir_held, open_hook_settings_root};
+        use std::ffi::OsStr;
+        let root = scratch("hook-sweep-replaced");
+        let hooks = root.join("hooks");
+        let journal = root.join("journal");
+        create_dir_owner_only(&hooks).unwrap();
+        create_dir_owner_only(&journal).unwrap();
+        let path = hooks.join("settings.json");
+        crate::write_private(&path, b"{}").unwrap();
+        let parent = open_dir_held(&root).unwrap();
+        let root_handle = open_hook_settings_root(&parent, OsStr::new("hooks")).unwrap();
+        let names = vec!["settings.json".to_string()];
+        let (grant, job, child, sid) = sweep_grant(&root_handle, &journal, &names);
+        end_job(&job, child);
+        set_holder(&journal, &sid, Some(ended_process()));
+        drop(grant);
+        std::fs::rename(&path, hooks.join("original.json")).unwrap();
+        crate::write_private(&path, b"replacement").unwrap();
+        let before = folder_dacl(&path).unwrap();
+        assert_eq!(
+            sweep_hook_grants(&hooks, &journal).unwrap(),
+            crate::HookSweep {
+                cleaned: 0,
+                kept: 1
+            }
+        );
+        assert_eq!(folder_dacl(&path).unwrap(), before);
+        assert!(journal.join(format!("{sid}.hook-grant")).exists());
+        drop((root_handle, parent));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

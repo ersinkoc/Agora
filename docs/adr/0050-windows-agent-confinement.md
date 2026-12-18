@@ -253,6 +253,19 @@ The existing settings argument and hook report protocol carry it.
   run's terminal ends the job when it is dropped; the wait for its processes and the take-back run on a thread of their own, and
   anything not proven or undone keeps its record (the SID is quarantined). A confined Windows run is always the node's own terminal:
   the holder starts none.
+- **S2, the startup sweep.** A journal record (version 2) names the process that holds the grant's job, by pid and creation time.
+  The job is unnamed, kill-on-close, cannot be broken away from and its handle is not inherited, so once that process is gone the job
+  and everything in it have ended. `sweep_hook_grants`, called once at the node's start before any confined launch, marks such a
+  record ended first, then takes back exactly the recorded entries from the objects that are still the recorded ones, and removes the
+  record. A node that exits while its take-back still waits is the case it is for. It keeps, unchanged: a record whose holder still
+  runs (this node's own live grant, or an older node still ending), a version 1 record still pending, an unreadable record, and one
+  whose objects were replaced or are gone. A kept record keeps its SID from a new grant. A record kept for a holder that never ends
+  (a hung old node) stays until that process ends; the node step names a kept record and its holder in `agora doctor`.
+- **The limit of that proof.** A process of this user that is not confined, at the node's level, could copy the node's job handle
+  while the node runs and keep the job alive after the node is gone; the sweep would then take the job for ended. Taking the entries
+  back only removes read access, so the cleanup side is safe. The other side: a process of the old run that lives on could reach a
+  later grant to the same agent's SID, which is kept across launches. A confined agent cannot do this (its token is restricted and Low
+  integrity, so it cannot open the node's process); only a process that already has all the user's rights can, as T79 says.
 - **Opened by name.** The run reads the file by opening its full path. A tool that first looks the name up in its folder (`type`,
   `copy`, `findstr` use `FindFirstFile`) is refused, because the folder's listing is never granted.
 - **A fresh name per launch (for the node step).** While a grant holds the file, without delete sharing, nothing can be renamed over it;

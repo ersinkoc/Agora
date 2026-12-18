@@ -13,6 +13,10 @@ pub(crate) struct Record {
     pub(crate) sid: String,
     pub(crate) launch: u128,
     pub(crate) job_ended: bool,
+    /// t-10581 S2 (record version 2): the process that holds the grant's job (pid, creation time). The job is unnamed, kill-on-close
+    /// and cannot be broken away from, and only that process holds a handle to it, so once that process is gone the job and everything
+    /// in it have ended: the startup sweep's proof. `None`: a version 1 record, whose pending job can never be proven over.
+    pub(crate) holder: Option<(u32, u64)>,
     pub(crate) names: Vec<String>,
     // The root comes first, then one ID per component. The final ID is the file.
     pub(crate) objects: Vec<ObjectId>,
@@ -35,12 +39,20 @@ impl Record {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let ended = if self.job_ended { "ended" } else { "pending" };
-        let mut text = format!(
-            "1\t{}\t{:032x}\t{ended}\t{}\t{ANCESTOR_MASK:08x}\t{LEAF_MASK:08x}\n",
-            self.sid,
-            self.launch,
-            self.objects.len()
-        );
+        let mut text = match self.holder {
+            None => format!(
+                "1\t{}\t{:032x}\t{ended}\t{}\t{ANCESTOR_MASK:08x}\t{LEAF_MASK:08x}\n",
+                self.sid,
+                self.launch,
+                self.objects.len()
+            ),
+            Some((pid, start)) => format!(
+                "2\t{}\t{:032x}\t{ended}\t{pid}\t{start}\t{}\t{ANCESTOR_MASK:08x}\t{LEAF_MASK:08x}\n",
+                self.sid,
+                self.launch,
+                self.objects.len()
+            ),
+        };
         for (&(volume, id), name) in self
             .objects
             .iter()
@@ -64,8 +76,19 @@ impl Record {
         }
         let mut lines = text.lines();
         let header: Vec<_> = lines.next().ok_or_else(invalid)?.split('\t').collect();
-        let ["1", sid, launch, state, count, _, _] = header.as_slice() else {
-            return Err(invalid());
+        let (sid, launch, state, holder, count) = match header.as_slice() {
+            ["1", sid, launch, state, count, _, _] => (sid, launch, state, None, count),
+            ["2", sid, launch, state, pid, start, count, _, _] => (
+                sid,
+                launch,
+                state,
+                Some((
+                    pid.parse::<u32>().map_err(|_| invalid())?,
+                    start.parse::<u64>().map_err(|_| invalid())?,
+                )),
+                count,
+            ),
+            _ => return Err(invalid()),
         };
         let job_ended = match *state {
             "pending" => false,
@@ -97,6 +120,7 @@ impl Record {
             sid: (*sid).to_owned(),
             launch,
             job_ended,
+            holder,
             names,
             objects,
         };
@@ -135,6 +159,7 @@ mod tests {
             sid: "S-1-5-21-1-2-3-4".into(),
             launch: 7,
             job_ended: false,
+            holder: None,
             names: vec!["run".into(), "settings.json".into()],
             objects: vec![(3, 10), (3, 11), (3, 12)],
         };
@@ -153,6 +178,7 @@ mod tests {
             sid: "S-1-5-21-1-2-3-4".into(),
             launch: 7,
             job_ended: true,
+            holder: None,
             names: vec!["settings.json".into()],
             objects: vec![(3, 10), (3, 11)],
         };
@@ -163,5 +189,30 @@ mod tests {
             record.names[0] = name.into();
             assert!(record.encode().is_err());
         }
+    }
+
+    /// t-10581 S2: version 2 carries the holder of the grant's job; both versions read back exactly, and a torn version 2 is refused.
+    #[test]
+    fn a_version_2_record_names_the_holder_of_its_job() {
+        let record = Record {
+            sid: "S-1-5-21-1-2-3-4".into(),
+            launch: 7,
+            job_ended: false,
+            holder: Some((4321, 133_000_000_000_000_000)),
+            names: vec!["settings.json".into()],
+            objects: vec![(3, 10), (3, 11)],
+        };
+        let text = record.encode().unwrap();
+        assert!(text.starts_with("2\tS-1-5-21-1-2-3-4\t"), "{text}");
+        assert_eq!(Record::decode(&text).unwrap(), record);
+        let v1 = Record {
+            holder: None,
+            ..record
+        };
+        assert!(v1.encode().unwrap().starts_with("1\t"));
+        assert_eq!(Record::decode(&v1.encode().unwrap()).unwrap(), v1);
+        assert!(Record::decode(&text.replace("\t4321\t", "\t\t")).is_err());
+        assert!(Record::decode(&text.replace("\t4321\t", "\tx\t")).is_err());
+        assert!(Record::decode(&text.replacen("2\t", "3\t", 1)).is_err());
     }
 }

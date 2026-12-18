@@ -3334,6 +3334,32 @@ pub fn hook_grant_refused(e: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<HookGrantRefused>())
 }
 
+/// What [`sweep_hook_grants`] did: the grants it took back, and the records it kept.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HookSweep {
+    pub cleaned: usize,
+    pub kept: usize,
+}
+
+/// ADR-0050 Amendment D (t-10581 S2): the node's startup sweep of its hook settings grants (Windows; nothing elsewhere). Called once
+/// at start, before any confined launch, with the node's hooks folder and grant journal ([`HookSettings`]). A grant whose run's job is
+/// proven over (its holding process is gone) is taken back from exactly the recorded objects; everything not proven or not the same
+/// object any more is kept, and its SID gets no new grant.
+pub fn sweep_hook_grants(
+    root: &std::path::Path,
+    journal: &std::path::Path,
+) -> io::Result<HookSweep> {
+    #[cfg(windows)]
+    {
+        winconfine::sweep_hook_grants(root, journal)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (root, journal);
+        Ok(HookSweep::default())
+    }
+}
+
 /// The inner error of a start refused for its hook settings grant ([`hook_grant_refused`]): why, as the system said it.
 #[derive(Debug)]
 pub struct HookGrantRefused(pub io::Error);
