@@ -63,7 +63,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 38 with `[sessions] append_system_prompt` (ADR-0182), 37 with `[sessions] id_filename` (ADR-0179), 36 with `[sessions] id_after` (ADR-0154, t-6786), 35 with `[quota.command]` (ADR-0091 Amendment A, t-6515), 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 42 with `[host]` (ADR-0190), 41 with `[resume] fork_args` (ADR-0118 Amendment D), 40 with `[hooks] windows_powershell_min_version` (t-6723), 39 with `[update] check_current`/`check_available` (ADR-0181), 38 with `[sessions] append_system_prompt` (ADR-0182), 37 with `[sessions] id_filename` (ADR-0179), 36 with `[sessions] id_after` (ADR-0154, t-6786), 35 with `[quota.command]` (ADR-0091 Amendment A, t-6515), 34 with `[hooks] stand` (ADR-0175, t-6331), 33 with `[[hooks.event]] mail` (ADR-0175, t-6330), 32 with `[hooks] settings` (t-6321), 30 with `[reply] person_result_type` (t-5520 S4b), 29 with `[transcript] format = "wrongstack.jsonl.v1"` (ADR-0168, t-5520), 28 with `[transcript] format = "codex.rollout.v1"` (ADR-0168, t-5520), 27 with `[transcript]` (ADR-0168, t-5520), 26 with `[hooks] windows_shell = "git_bash"` (t-5183), 25 with `[accounts] credential_fd_env` (ADR-0162, t-5251), 24 with `[skills] env = "WRONGSTACK_SKILLS_DIRS"` (t-4539), 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -716,12 +716,36 @@ manifest that breaks any of these is refused. The node runs the program it resol
 a message), only from its own manifests; see `docs/specs/protocol.md`, "Running an agent's own updater from the window". Shipped for
 `claude-code`, `codex`, `wrongstack` (with `check`) and `antigravity`, from the subcommands checked on 2026-12-10.
 
+## A host-mode terminal agent (`[host]`, ADR-0190)
+
+A kind whose program can act as a host (it reports its own events on the agent's report socket and takes its wake as an MCP
+notification) says so with `[host]` (`min_engine = 42`; an older engine refuses the manifest instead of half-reading it):
+
+```toml
+[host]
+args = ["--from-agora"]                       # added to the launch command in host mode
+probe = ["--version", "--json"]               # run once; its JSON answer says whether this program is a host
+version_path = "hostProtocol.version"         # dotted path to the tool's own host protocol version (an integer)
+versions_path = "hostProtocol.agoraVersions"  # dotted path to the Agora protocol versions the tool can speak (integers)
+min = 1                                       # the lowest protocol version the node will host
+```
+
+`args` and `probe` are 1 to 4 options of 2 to 64 bytes each: each starts with `-` and holds only letters, digits and `-`, so no
+word can name a subcommand (`update`, `login`) the unconfined probe would run. The paths are dotted words of
+`A-Za-z0-9_`, at most 128 bytes. `min` is at least 1, and no other key is allowed. A manifest that breaks any of these is refused.
+The node hosts the kind when the probe's list holds a version from `min` up to the highest the node speaks (1). Otherwise the kind
+runs as without the section, with screen rules and the typed wake. Host mode is decided by that list alone; the tool's own
+version is only shown. `agora doctor` runs the same probe for each such kind it finds (its `host-protocol` line), never for a kind the
+registry policy turned off. The probe, the launch and the wake are ADR-0190's; see
+`docs/specs/mesh-tools.md`.
+
 ## `[mcp]` injection
 
 Placeholders in `path`, `flag` and `env` values: `{worktree}`, `{socket}` (this agent's mesh socket), `{mcp_command}` (the
 program serving it, `agora`) and `{config_file}` (the file written for `config_file` and `cli_flag`); an unknown placeholder
 is an error. The written JSON is the usual `{"mcpServers": {"agora-mesh": {"command", "args"}}}` with
-`args = ["mesh", "stdio", "--socket", <socket>]`.
+`args = ["mesh", "stdio", "--socket", <socket>]`. The `agora-mesh` entry never holds a `lazy` key and `[mcp]` cannot name one
+(ADR-0190 decision 7): a client that started the server only when its model first used a tool would leave a host's wake unread.
 
 Safety: a manifest is third-party input (threat T6), so files are written **only inside the agent's worktree**: `..` and
 absolute paths outside it are refused, no symlink on the path is ever followed (a repository can contain

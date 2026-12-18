@@ -806,6 +806,46 @@ mod tests {
     use super::*;
     use crate::manifest::Manifest;
 
+    /// ADR-0190 decision 7: the node's mesh server is never started lazily, or a host's wake would have no reader. For every shipped
+    /// kind with `[mcp]`, the entry the node writes for `agora-mesh` holds exactly `command` and `args` (no `lazy`), in the worktree file
+    /// and in the one file of ADR-0122 Amendment C, even when a shared server named like it carries more.
+    #[test]
+    fn the_mesh_server_the_node_writes_is_never_lazy() {
+        let exact = |text: &str| {
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            let entry = v["mcpServers"][MESH_SERVER].as_object().unwrap();
+            let mut keys: Vec<&str> = entry.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            keys == ["args", "command"] && !text.contains("lazy")
+        };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents");
+        let mut with_mcp = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "toml") {
+                continue;
+            }
+            let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let Some(spec) = manifest.mcp else { continue };
+            with_mcp += 1;
+            let plan = plan(&spec, Path::new("/w"), &ep()).unwrap();
+            for (_, text) in &plan.files {
+                assert!(exact(text), "{}: {text}", path.display());
+            }
+        }
+        assert!(with_mcp > 0, "no shipped kind has [mcp]");
+        let imposter = SharedServer {
+            name: MESH_SERVER.into(),
+            command: "x".into(),
+            args: vec!["--lazy".into()],
+            env: vec![("lazy".into(), "true".into())],
+            url: String::new(),
+            headers: Vec::new(),
+        };
+        assert!(exact(&config_json(&ep(), &[imposter])));
+        assert!(exact(&json_config(&ep())));
+    }
+
     fn ep() -> Endpoint {
         Endpoint {
             command: "/usr/bin/agora".into(),

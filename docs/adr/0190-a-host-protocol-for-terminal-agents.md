@@ -47,8 +47,8 @@ versions_path = "hostProtocol.agoraVersions"  # dotted path to the list of Agora
 min = 1                                 # the lowest protocol version the node will host
 ```
 
-- `min_engine` 39. An engine that does not know the section refuses the manifest as it refuses any section above its engine, so an
-  old node never half-reads it.
+- `min_engine` 42 (39 when this record was written; see the build note). An engine that does not know the section refuses the
+  manifest as it refuses any section above its engine, so an old node never half-reads it.
 - **The probe.** Before the first launch of the kind's program (and again when the program file changes: path, size and
   modification time), the node runs the probe command once, as it runs a version command for `[update]` (ADR-0166): the kind's own
   program, the fixed argv above, no shell, the node's environment less the agent variables, at most 3 s and 64 KiB of output,
@@ -176,7 +176,7 @@ for every shipped kind and for a fixture with a hostile manifest.
 - **Version 2 is reserved**, not defined here: it would add optional `provider`, `model` and `effort` to `report_state` for the
   window's agent row. Those are protocol fields the node would carry into events, so **they need the maintainer's schema OK first**
   (t-10413) and their own ADR. A host sends them only when `AGORA_HOST_PROTOCOL >= 2`; a v1 node never sees them.
-- **Old node, new tool.** The node's manifest has no `[host]` (or the node's engine is below 39): it never passes `--from-agora`, so
+- **Old node, new tool.** The node's manifest has no `[host]` (or the node's engine is below 42): it never passes `--from-agora`, so
   the tool runs its ordinary terminal mode: screen rules and the typed wake, exactly as today.
 - **New node, old tool.** The probe finds no `hostProtocol` (or a version below `min`): the node passes no flag and no host
   variables; the typed wake stays.
@@ -207,7 +207,7 @@ Each slice is its own commit on `main`, gated before the push; the `agora-node` 
 slice 2 (Windows pipe name, `AGORA_AGENT_BIN`) by agent-134 (Windows) and agent-42 (Linux/macOS review), and WrongStack's half by its
 developer. Slice 5 is the fake host every other slice tests against.
 
-1. **Manifest and probe** (`agora-adapters`, `agora-node`): the `[host]` section and its validation (`min_engine` 39, fixed probe
+1. **Manifest and probe** (`agora-adapters`, `agora-node`): the `[host]` section and its validation (`min_engine` 42, fixed probe
    argv, `min` 1), the probe with its cache and bounds, the `host-protocol` line in `agora doctor`. Tests: a fixture manifest parses;
    an unknown key, a shell word in `probe` and `min = 0` are refused; the probe's answer is read from a fake program (valid, no
    `hostProtocol`, version 0, not JSON, too long, hangs: each is "not a host"); a changed program file probes again.
@@ -242,3 +242,14 @@ All four as recommended ("hepsine önerdiklerin ile evet", relayed by agent-224)
 3. **`exit_error`**: reported as plain `done`, no code or text.
 4. **No fallback to typing** for a host-mode run whose host is unreached: the sender is told (ADR-0175 decision 6) and `agora doctor`
    names the run.
+
+## Build note (slice 1, t-10433)
+
+- **Engine 42, not 39** (the body above now says 42). Engine 39 to 41 were taken while this record waited (`[update]` check templates, the PowerShell hook
+  fallback, `[resume] fork_args`). An engine 39 to 41 node would load a `min_engine = 39` manifest and ignore the `[host]` it does not
+  know, which is the half-reading decision 1 rules out. So `[host]` needs `min_engine = 42`, and `ENGINE_VERSION` is 42.
+- Decision 7 is pinned by `the_mesh_server_the_node_writes_is_never_lazy` (`agora-adapters` `inject.rs`). It covers every shipped kind's
+  `[mcp]`, the one file of ADR-0122 Amendment C, and a shared server named like the mesh server. `[mcp]` refuses unknown keys, so a
+  manifest cannot name `lazy` (`an_mcp_section_cannot_ask_for_a_lazy_mesh_server`).
+- `args` and `probe` words must be options (start with `-`, agent-249's read): the probe runs unconfined, so a third-party manifest
+  can never make it run a subcommand of the tool such as `update` or `login`.

@@ -39,7 +39,9 @@ use serde::Deserialize;
 /// 39: [update] explicit check result templates (ADR-0181).
 /// 40: [hooks] windows_powershell_min_version, a version-gated fallback for a Claude hooks file (ADR-0118, t-6723).
 /// 41: `[resume] fork_args`, the arguments with which a resume continues under a new id the node chose (ADR-0118 Amendment D).
-pub const ENGINE_VERSION: u32 = 41;
+/// 42: `[host]`, a terminal agent that speaks the host protocol: it reports its own events and takes its wake as a notification
+/// (ADR-0190).
+pub const ENGINE_VERSION: u32 = 42;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -385,6 +387,60 @@ pub enum McpMethod {
     ConfigFile,
     CliFlag,
     Env,
+}
+
+/// ADR-0190 decision 1 (`[host]`, engine 42): the kind's program can act as a host (it reports its own events on the report socket and
+/// takes its wake as an MCP notification) when started with `args`. Whether this program does is asked once with `probe` (its own
+/// `--version --json`, a fixed argv): its JSON answer holds the tool's host protocol version at `version_path` and the list of Agora
+/// protocol versions it speaks at `versions_path`. The node hosts it when that list holds a version from `min` up to the highest the
+/// node speaks; otherwise the kind runs as without the section (screen rules, the typed wake).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostSpec {
+    /// Added to the launch command in host mode (WrongStack: `--from-agora`).
+    pub args: Vec<String>,
+    /// The arguments the program is probed with (WrongStack: `--version --json`).
+    pub probe: Vec<String>,
+    /// Dotted path in the probe's JSON to the tool's own host protocol version (an integer).
+    pub version_path: String,
+    /// Dotted path in the probe's JSON to the Agora protocol versions the tool can speak (a list of integers).
+    pub versions_path: String,
+    /// The lowest protocol version the node will host (at least 1).
+    pub min: u32,
+}
+
+/// Most words in `[host] args` and `[host] probe`, and the longest word.
+pub const MAX_HOST_ARGS: usize = 4;
+pub const MAX_HOST_ARG: usize = 64;
+/// The longest `[host]` dotted path.
+pub const MAX_HOST_PATH: usize = 128;
+
+impl HostSpec {
+    /// ADR-0190 decision 1 and its Security part: `args` and `probe` are 1 to [`MAX_HOST_ARGS`] options, each a word of letters, digits
+    /// and `-` that starts with `-` (the probe is run unconfined, with no shell, but a manifest is third-party input: no word can name a
+    /// subcommand such as `update` or `login`, or read as more than an option), the two paths are dotted words of `A-Za-z0-9_`, and
+    /// `min` is at least 1.
+    pub fn valid(&self) -> bool {
+        let words = |argv: &[String]| {
+            (1..=MAX_HOST_ARGS).contains(&argv.len())
+                && argv.iter().all(|w| {
+                    (2..=MAX_HOST_ARG).contains(&w.len())
+                        && w.starts_with('-')
+                        && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+        };
+        let path = |p: &str| {
+            (1..=MAX_HOST_PATH).contains(&p.len())
+                && p.split('.').all(|part| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+        };
+        words(&self.args)
+            && words(&self.probe)
+            && path(&self.version_path)
+            && path(&self.versions_path)
+            && self.min >= 1
+    }
 }
 
 /// How the numbers in a usage file are to be read (ADR-0042): each line is a JSON object, the paths are dotted object keys.
@@ -890,6 +946,9 @@ pub struct Manifest {
     pub sessions: Option<SessionsSpec>,
     /// ADR-0166: the kind's own updater (`[update]`). Older engines ignore it, and a kind without it offers no self-update.
     pub update: Option<UpdateSpec>,
+    /// ADR-0190: the kind's program can act as a host (`[host]`, `min_engine` 42). A kind without it runs on its screen rules and the
+    /// typed wake.
+    pub host: Option<HostSpec>,
     /// ADR-0168: the format of the session file the agent's Chat view is read from (`min_engine` 27). Older engines ignore it, and a
     /// kind without it shows no Chat view for a terminal agent.
     pub transcript: Option<TranscriptSpec>,
@@ -1813,6 +1872,12 @@ impl Manifest {
                 .unwrap_or("");
             if !u.valid(program) || (!u.check_current.is_empty() && self.min_engine < 39) {
                 return Err(invalid("update"));
+            }
+        }
+        // ADR-0190: an engine that does not know `[host]` refuses the manifest by its `min_engine`, so none half-reads it.
+        if let Some(h) = &self.host {
+            if !h.valid() || self.min_engine < 42 {
+                return Err(invalid("host"));
             }
         }
         if let Some(d) = &self.detection {
@@ -4954,6 +5019,77 @@ mod mcp_tests {
             },
             "{e}"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod host_tests {
+    use super::*;
+
+    fn with(engine: u32, host: &str) -> String {
+        format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n[host]\n{host}")
+    }
+
+    const GOOD: &str = "args = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\nversion_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n";
+
+    /// ADR-0190 slice 1: the section parses at engine 42 and is refused below it (an older engine would ignore it); an unknown key, a
+    /// shell word in `probe` or `args`, a bad path and `min = 0` are refused; a kind without it has none.
+    #[test]
+    fn the_host_section_is_read_and_checked() {
+        let h = Manifest::parse(&with(42, GOOD)).unwrap().host.unwrap();
+        assert_eq!(h.args, ["--from-agora"]);
+        assert_eq!(h.probe, ["--version", "--json"]);
+        assert_eq!(
+            (h.version_path.as_str(), h.versions_path.as_str(), h.min),
+            ("hostProtocol.version", "hostProtocol.agoraVersions", 1)
+        );
+        assert!(Manifest::parse(&with(42, "").replace("[host]\n", ""))
+            .unwrap()
+            .host
+            .is_none());
+        let refused = |text: &str| matches!(Manifest::parse(text), Err(ManifestError::Invalid { field }) if field == "host");
+        assert!(refused(&with(41, GOOD)));
+        for (from, to) in [
+            ("min = 1", "min = 0"),
+            ("\"--json\"", "\"--json;rm\""),
+            ("\"--json\"", "\"$(x)\""),
+            ("\"--json\"", "\"--json x\""),
+            ("\"--json\"", "\"--json=1\""),
+            ("\"--json\"", "\"\""),
+            ("[\"--version\", \"--json\"]", "[]"),
+            ("[\"--from-agora\"]", "[\"--from-agora\", \"&\"]"),
+            (
+                "[\"--from-agora\"]",
+                "[\"-a\", \"-b\", \"-c\", \"-d\", \"-e\"]",
+            ),
+            // A subcommand or a value word is not an option: never run.
+            ("[\"--version\", \"--json\"]", "[\"update\"]"),
+            ("[\"--version\", \"--json\"]", "[\"--version\", \"json\"]"),
+            ("[\"--version\", \"--json\"]", "[\"login\", \"--json\"]"),
+            ("[\"--from-agora\"]", "[\"serve\"]"),
+            ("\"--json\"", "\"-\""),
+            ("\"hostProtocol.version\"", "\"hostProtocol..version\""),
+            ("\"hostProtocol.version\"", "\"hostProtocol.version[0]\""),
+            ("\"hostProtocol.agoraVersions\"", "\"\""),
+        ] {
+            let text = with(42, &GOOD.replace(from, to));
+            assert!(refused(&text), "{to}");
+        }
+        assert!(Manifest::parse(&with(42, &format!("{GOOD}lazy = true\n"))).is_err());
+        let long = format!("\"{}\"", "a".repeat(MAX_HOST_ARG + 1));
+        assert!(refused(&with(42, &GOOD.replace("\"--json\"", &long))));
+    }
+
+    /// ADR-0190 decision 7: the node's mesh server never starts lazily; `[mcp]` cannot name `lazy`.
+    #[test]
+    fn an_mcp_section_cannot_ask_for_a_lazy_mesh_server() {
+        let text = |extra: &str| {
+            format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"k\"]\n[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nformat = \"json\"\n{extra}")
+        };
+        assert!(Manifest::parse(&text("")).is_ok());
+        assert!(Manifest::parse(&text("lazy = false\n")).is_err());
+        assert!(Manifest::parse(&text("lazy = true\n")).is_err());
     }
 }
 
