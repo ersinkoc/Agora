@@ -492,10 +492,11 @@ for (const [name, code, budget] of stopCases) {
   await q.page.mouse.click(qb.x + qb.width / 2, qb.y + qb.height / 2);
   await q.page.waitForTimeout(400);
   const inFrame = await q.page.evaluate(() => document.activeElement?.tagName);
-  // Elsewhere: under the window shell the panes are narrower and this point is a machine's row, which opens that machine, so the
-  // Usage pane's plain "Machines" heading is clicked there instead.
+  // Elsewhere: under the window shell the panes are narrower and this point may be a control, so a corner of the Usage pane's own page
+  // (All plans, `data-usage-all`: its first line is plain words, nothing there takes a click) is clicked instead. It was the old Usage panel's plain
+  // "Machines" heading, which went with that panel (t-10475, 03522e902).
   const elsewhere = q.page.locator('[data-pane="p2"]');
-  if (await q.page.locator('nav.shell-bar').count()) await elsewhere.getByText('Machines', { exact: true }).first().click();
+  if (await q.page.locator('nav.shell-bar').count()) await elsewhere.locator('[data-usage-all]').first().click({ position: { x: 3, y: 3 } });
   else await elsewhere.click({ position: { x: 20, y: 200 } });
   await q.page.waitForTimeout(600);
   const after = await q.page.evaluate(() => ({ tag: document.activeElement?.tagName, inert: document.querySelector('iframe[data-plugin-frame]')?.inert }));
