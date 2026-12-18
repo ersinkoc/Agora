@@ -577,11 +577,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   test now asks the look again, for up to 150 s, until the commits are there (WHITE, two cores and the parallel lib: 3 of 5 passed before,
   5 of 5 after). Still red when one git fetch needs more than 3 s: with the test and 16 busy threads on one core, 0 of 5 before and after
   (about 35 attempts in 150 s, each over the deadline). No test-only seam in the node's deadline (decided with agent-224).
-- `agora`'s `hub_dial` test `a_task_handed_to_an_ended_agent_on_another_node_resumes_it` ("still its own": the task's owner was empty at
-  `hub_dial.rs:3389`) failed once in agent-248's full `cargo test -p agora` on blackview (2026-12-15, load 20 to 22), then passed 3 of 3
-  alone and the whole `hub_dial` binary 56 of 56; it also failed once in the 0.3.75 CI on macOS (agent-224). Unproven cause: the test
-  checks the owner right after the resume line appears, before the hub folded the handoff's owner event. A fix waits on the view's owner
-  with a deadline instead of reading it once.
 - `apps/web`'s `src/net/skipApproval.test.ts` "importing the gallery does not make a machine called "demo" capable" timed out at
   vitest's 5 s twice in `npx vitest run src/i18n src/net` (134 files, default workers) on gmktec while a `cargo test -p agora-node`
   ran beside it (agent-42, 2026-12-10, `c28d51a8c` + t-5890 s1, which changes no web code). It passed alone (24/24) and with

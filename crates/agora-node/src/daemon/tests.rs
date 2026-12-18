@@ -793,6 +793,95 @@ mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-10646: a launch logs its `AgentStarted` on the control thread after the run is in the supervisor's list, so the node's look
+    /// can tell the hub the agent's unread count and reach first. The hub drops both (the agent is unknown there, or stopped) or the
+    /// start clears them. Both are told again after that start, once; a start with nothing told before it changes nothing. Red before
+    /// the fix: the values were told once, before the start, and never again (`hub_dial`'s "the other agent can receive mail").
+    #[test]
+    fn values_told_before_an_agents_start_was_logged_are_told_again_after_it() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-told-early-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir.join("events"), "n1").unwrap();
+        s.set_unread_link(true);
+        s.set_reach_link(true);
+        let mesh = crate::mesh_server::MeshServer::new(
+            &dir.join("m"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        for id in ["a", "b"] {
+            mesh.register(agora_mesh::broker::AgentInfo {
+                id: AgentId::new(id),
+                kind: "fixture".into(),
+                node: "n1".into(),
+                project: "p".into(),
+                label: id.into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        }
+        mesh.mesh()
+            .lock()
+            .unwrap()
+            .send_message(&AgentId::new("b"), "a", "kept for it", &[], None, 1_000)
+            .unwrap();
+        let views = [view("a", true, false)];
+        let order = |mark: u64| -> Vec<String> {
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::AgentStarted(e) => Some(format!("started {}", e.agent_id)),
+                    Body::AgentUnreadChanged(u) => {
+                        Some(format!("unread {} {}", u.agent_id, u.count))
+                    }
+                    Body::AgentReachChanged(r) => Some(format!("reach {} {}", r.agent_id, r.reach)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (mut unread, mut reach) = (
+            crate::unread_feed::UnreadFeed::new(),
+            crate::reach_feed::ReachFeed::new(),
+        );
+        let mut look = |at: Instant| {
+            forget_started(&s, &mut unread, &mut reach);
+            look_for_unread(&mut unread, &mesh, &s, &views, at);
+            look_for_reach(&mut reach, &mesh, &s, &views, at);
+        };
+        let sec = Duration::from_secs(1);
+        let t0 = Instant::now();
+        let mark = s.next_seq() - 1;
+        // The look comes between the run's place in the list and its start's line in the log.
+        look(t0);
+        s.agent_started(&AgentId::new("a"), "p", "n1", "", "fixture");
+        look(t0 + sec);
+        // Nothing changed since: nothing more is told.
+        look(t0 + 10 * sec);
+        assert_eq!(
+            order(mark),
+            [
+                "unread a 1",
+                "reach a unread",
+                "started a",
+                "unread a 1",
+                "reach a unread"
+            ]
+        );
+        // Control: a start logged before any look is told after it once, as before.
+        let mark = s.next_seq() - 1;
+        s.agent_started(&AgentId::new("b"), "p", "n1", "", "fixture");
+        let views_b = [view("a", true, false), view("b", true, false)];
+        forget_started(&s, &mut unread, &mut reach);
+        look_for_unread(&mut unread, &mesh, &s, &views_b, t0 + 11 * sec);
+        look_for_reach(&mut reach, &mesh, &s, &views_b, t0 + 11 * sec);
+        assert_eq!(order(mark), ["started b", "reach b unread"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0147 Amendment B: on a link that agreed `mesh.unread_keys.v1` too, a count carries the keys of the agent's newest unread
     /// items, newest first: a copy of a hub post the post's key, any other item a key salted by this node (the salt kept in its data
     /// folder); on a link that agreed only the count it carries none.

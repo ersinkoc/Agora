@@ -275,6 +275,11 @@ pub struct EventSink {
     /// ADR-0175 decision 6 (t-6332 node step): the last hub link agreed on `mesh.reach.v1`, so the node records how mail reaches its
     /// agents ([`EventSink::reach_link`]). Set and kept as [`Self::unread_link`] is.
     reach_link: AtomicBool,
+    /// t-10646: the agents whose `AgentStarted` was logged since the last look at the unread counts and reach
+    /// ([`EventSink::take_started`]). A launch logs its start on the control thread, after the run is in the supervisor's list, so a
+    /// look in between can tell the hub a value before that start, which drops it (the agent is unknown or stopped there) and then
+    /// clears it; the feeds tell these agents' values again after it. Never held with `log`.
+    started: Mutex<std::collections::BTreeSet<AgentId>>,
     /// ADR-0161: the agents' activity lines the hub link sends (`None` until the node sets its chat board).
     activity: std::sync::OnceLock<Arc<crate::activity::Activity>>,
     /// ADR-0166 step 3: the running updaters' output lines the hub link sends where it agreed `agent.self_update.v1`.

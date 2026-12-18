@@ -108,6 +108,12 @@ impl UnreadFeed {
     pub fn relinked(&mut self) {
         self.told.clear();
     }
+
+    /// t-10646: `id`'s `AgentStarted` was logged after what this feed told of it, and cleared it on the hub: its count is told again
+    /// at the next look (a count of 0 is not, as the hub starts from 0).
+    pub fn forget(&mut self, id: &AgentId) {
+        self.told.remove(id);
+    }
 }
 
 #[cfg(test)]

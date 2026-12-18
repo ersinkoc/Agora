@@ -124,6 +124,7 @@ impl EventSink {
             unread_link: std::sync::atomic::AtomicBool::new(false),
             unread_keys_link: std::sync::atomic::AtomicBool::new(false),
             reach_link: std::sync::atomic::AtomicBool::new(false),
+            started: Mutex::new(std::collections::BTreeSet::new()),
             process_run_id: Self::new_process_run_id(),
             set_aside,
             ledger: std::sync::OnceLock::new(),
@@ -839,6 +840,10 @@ impl EventSink {
                 .note(&body);
         }
         let online = matches!(body, Body::NodeOnline(_));
+        let started = match &body {
+            Body::AgentStarted(e) => Some(AgentId::new(&e.agent_id)),
+            _ => None,
+        };
         let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
         let ev = v1::Event {
             producer_id: self.producer.clone(),
@@ -850,7 +855,20 @@ impl EventSink {
         if online {
             self.last_online.store(appended.seq, Ordering::Release);
         }
+        drop(log);
+        // t-10646: noted once the start is in the log, so a value the feeds tell after taking it comes after the start.
+        if let Some(agent) = started {
+            self.started
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(agent);
+        }
         Ok(())
+    }
+
+    /// t-10646: the agents whose `AgentStarted` was logged since the last call, for [`forget_started`](super::workers::forget_started).
+    pub(super) fn take_started(&self) -> std::collections::BTreeSet<AgentId> {
+        std::mem::take(&mut *self.started.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub fn agent_started(

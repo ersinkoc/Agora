@@ -1186,6 +1186,21 @@ pub(super) fn look_for_unread(
     }
 }
 
+/// t-10646: before the looks at the unread counts and reach, each agent whose `AgentStarted` was logged since the last ones is
+/// forgotten by both feeds, so its values are told again after that start. A launch logs its start on the control thread once the
+/// run is in the supervisor's list, and a look in between told the hub a value it dropped (the agent unknown or stopped there) or
+/// that the start then cleared; told only once, it was never told again while it stayed the same.
+pub(super) fn forget_started(
+    ev: &EventSink,
+    unread: &mut crate::unread_feed::UnreadFeed,
+    reach: &mut crate::reach_feed::ReachFeed,
+) {
+    for id in ev.take_started() {
+        unread.forget(&id);
+        reach.forget(&id);
+    }
+}
+
 /// ADR-0175 decision 6 (t-6332 node step): an agent's reach as the event says it; words only (no message, sender or count).
 pub(super) fn reach_changed(id: &AgentId, now: crate::reach_feed::Reach) -> Body {
     Body::AgentReachChanged(v1::AgentReachChanged {
