@@ -42,9 +42,10 @@ agora agent resume agent-1 --again
   the kind does not declare. `--option ID` starts it with a launch option the kind declares, for example `skip-permissions` (the agent
   then acts without asking); naming it on the command line is the confirmation, and the machine's `skip_permissions` policy still
   decides: `forbid` refuses it, `confined_only` allows it only for a confined agent. `--prompt TEXT` sends the agent its first
-  instruction once it is ready. It prints a sentence with the new agent id; `agora agent list` shows the id as data. When the agent
-  started but its first instruction could not be sent, it still exits with 0 (the agent is running: do not start it again), says why
-  on stderr and names the agent; send the instruction with `agora agent prompt`.
+  instruction once it is ready, waiting at most 2 minutes for that (it says so on stderr while it waits). It prints a sentence with
+  the new agent id; `agora agent list` shows the id as data. When the agent started but its first instruction could not be sent, it
+  still exits with 0 (the agent is running: do not start it again), says why on stderr and names the agent; send the instruction with
+  `agora agent prompt`.
 - `agora agent prompt AGENT_ID TEXT` sends the text as the agent's next prompt. With `--wait` it waits until the agent leaves
   `working`. An agent in `blocked` is not sent the prompt: the command exits with 6. `--force` sends it anyway (for example to type
   the answer to a terminal agent's question).

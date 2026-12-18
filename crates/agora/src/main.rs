@@ -1870,6 +1870,7 @@ const FIRST_PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(12
 /// `false`, with the node's reason said, when it was not sent.
 fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool {
     let until = std::time::Instant::now() + FIRST_PROMPT_WAIT;
+    let mut said_waiting = false;
     loop {
         let sent = c.call(Cmd::AgentPrompt(v1::AgentPrompt {
             agent_id: agent_id.to_string(),
@@ -1880,6 +1881,14 @@ fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool
                 && e.params.get("reason").and_then(|p| p.value.as_ref())
                     == Some(&v1::param_value::Value::Str("not_ready".into())));
         if starting && std::time::Instant::now() < until {
+            // Once, so a script's reader knows why nothing happens for a while.
+            if !said_waiting {
+                said_waiting = true;
+                say.err(
+                    key!("cli-agent-prompt-waiting"),
+                    &[("agent_id", agent_id.into())],
+                );
+            }
             std::thread::sleep(std::time::Duration::from_millis(500));
             continue;
         }

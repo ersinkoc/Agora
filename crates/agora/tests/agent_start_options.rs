@@ -285,5 +285,10 @@ fn a_first_prompt_waits_while_the_agent_is_still_starting() {
     );
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("Sent the prompt to agent agent-1"), "{said}");
+    assert_eq!(
+        said.matches("Agent agent-1 is still starting").count(),
+        1,
+        "{said}"
+    );
     assert_eq!(written(&repo.join("prompt.log")).trim(), "first task");
 }

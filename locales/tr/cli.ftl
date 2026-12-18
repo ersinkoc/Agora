@@ -118,6 +118,7 @@ cli-agent-standby-reach-waiting = { $agent_id }: şu anda diğer ajanlardan gele
 cli-agent-standby-reach-wake = { $agent_id }: beklemede; ona gönderilen bir mesaj bir tur başlatır.
 cli-agent-standby-reach-unread = { $agent_id }: ne bekliyor ne de beklemede; ona gönderilen mesajlar onları okuyana kadar bekler.
 cli-agent-prompted = İstem { $agent_id } ajanına gönderildi
+cli-agent-prompt-waiting = { $agent_id } ajanı hâlâ başlıyor; ilk istemi hazır olduğunda gönderilecek (en çok 2 dakika).
 cli-agent-prompt-not-sent = { $agent_id } ajanı çalışıyor, ancak ilk istemi gönderilemedi. Şununla gönderin: agora agent prompt { $agent_id } METİN
 cli-agent-prompt-blocked-hint = Önce ajana yanıt verin ya da metni yine de yazmak için --force ekleyin.
 cli-agent-wait-bad-state = --until virgülle ayrılmış durumlar alır: working, blocked, idle, done, exited.
