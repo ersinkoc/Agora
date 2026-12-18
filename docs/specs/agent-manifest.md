@@ -595,6 +595,26 @@ maps the five-hour and seven-day subscription windows. On Linux, Claude Code 2.1
 response, it sent both windows over a local socket, and the chained status line displayed. Each window can be absent, including before
 the first response. A node-local copy of the manifest needs the same mapping to report these windows.
 
+## The default login's identity (`[login_identity]`, ADR-0156 note 9)
+
+`[login_identity]` (no `min_engine`: older engines ignore the table) says where the tool's own configuration names the account of its
+default login, so the node can see that the login changed:
+
+```toml
+[login_identity]
+file = "{home}/.codex/auth.json"   # `{home}/` and a relative path below it, no `..`, at most 128 characters
+key = "tokens.account_id"          # a dotted JSON path to a string (or whole number), at most 128 characters
+```
+
+The node reads the file (a regular file of at most 4 MiB, opened without waiting, at most once a minute per kind) and keeps a **keyed hash** of the value in a node-only file
+(`<data>/quota-login`, mode 0600, with a random key beside it); the value itself is never stored, logged or sent, and the hash never
+leaves the node. It is per node: it cannot tell that two machines hold the same login. A kind without the table, a file or key that
+is missing, or a value that is not a string or number has no identity, and its default-login readings stay `mixed`. With one, a
+reading of the default login counts for the owner's group (or the machine's own entry) as before while the identity has not changed;
+after a change, such readings are `mixed` until the owner signs the default login's route again (ADR-0156 note 9). The shipped
+`claude-code` (`oauthAccount.accountUuid` of `~/.claude.json`) and `codex` (`tokens.account_id` of `~/.codex/auth.json`) have it;
+`antigravity` names no readable account, so it has none.
+
 ## Usage files (ADR-0042)
 The node follows the files of a running terminal agent whose kind has `[usage.file]`: a file belongs to the agent when it was touched after
 the agent started and the directory it records (`cwd`) is the agent's worktree (until a line says it, usage lines wait, at most 1000).

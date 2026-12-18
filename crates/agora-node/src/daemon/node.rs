@@ -1298,6 +1298,11 @@ impl Node {
                     // Welcome was last told the rows.
                     let mut routes = crate::quota_routes::RouteGate::new();
                     let mut routes_told = 0u64;
+                    // ADR-0156 note 9 (t-10725): the node's own sight of its default logins (keyed hashes, kept on this node).
+                    let logins = crate::login_identity::LoginIdentities::new(
+                        &data_dir_tick,
+                        crate::usage_files::home_dir(),
+                    );
                     let accounts = sup
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1332,6 +1337,7 @@ impl Node {
                             restarts,
                             grant_projects,
                             command_kinds,
+                            login_kinds,
                         )) = ({
                             let mut s = sup.lock().unwrap_or_else(|e| e.into_inner());
                             // ADR-0104 O2: once the node is stopping, what the adapters said is the stop's to take (`Node::drop`), all
@@ -1359,6 +1365,7 @@ impl Node {
                                     s.take_restarts(),
                                     s.start_grant_projects(),
                                     s.quota_commands(),
+                                    s.login_identities(),
                                 ))
                             }
                         })
@@ -1590,6 +1597,7 @@ impl Node {
                             );
                         }
                         if let Some(groups) = &route_groups {
+                            logins.look(at, at_ms, &login_kinds);
                             let rows = crate::quota_routes::tick(
                                 &mut routes,
                                 &mut routes_told,
@@ -1598,6 +1606,7 @@ impl Node {
                                 &file_quota,
                                 &status_quota,
                                 accounts.as_ref(),
+                                &|k: &str| logins.since(k),
                                 &|k: &str, a: &str| groups.group_of(k, a),
                             );
                             if !rows.is_empty() {

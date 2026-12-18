@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.18.2"
+version = "2026.12.18.3"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
 min_engine = 41
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
@@ -189,6 +189,12 @@ minutes = 300
 percent = "rate_limits.seven_day.used_percentage"
 resets = "rate_limits.seven_day.resets_at"
 minutes = 10080
+
+# ADR-0156 note 9 (t-10725): the account the default login is, as the tool's own file names it. The node keeps only a keyed hash of
+# the value, on the node, to see that the login changed. (A run launched with a named account never reads this file.)
+[login_identity]
+file = "{home}/.claude.json"
+key = "oauthAccount.accountUuid"
 
 [usage]
 # Claude Code writes one JSON line per message to ~/.claude/projects/<cwd>/<session>.jsonl (checked on 2.1.319, ADR-0042). A message

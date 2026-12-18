@@ -47,7 +47,7 @@ fn levels_follow_the_windows_thresholds_and_only_100_is_exhausted() {
 #[test]
 fn a_run_on_the_default_login_counts_for_its_group() {
     assert_eq!(
-        resolve(KIND, &run(""), NOW_MS, true, &groups),
+        resolve(KIND, &run(""), NOW_MS, Some(0), &groups),
         ("team-max".into(), ATTRIBUTION_RUN)
     );
 }
@@ -55,7 +55,7 @@ fn a_run_on_the_default_login_counts_for_its_group() {
 #[test]
 fn a_run_on_a_mapped_named_account_counts_for_that_group_never_the_default_logins() {
     assert_eq!(
-        resolve(KIND, &run("acct-2"), NOW_MS, true, &groups),
+        resolve(KIND, &run("acct-2"), NOW_MS, Some(0), &groups),
         ("solo-b".into(), ATTRIBUTION_RUN)
     );
 }
@@ -64,7 +64,7 @@ fn a_run_on_a_mapped_named_account_counts_for_that_group_never_the_default_login
 #[test]
 fn an_unmapped_named_account_is_mixed_and_never_takes_the_default_logins_route() {
     assert_eq!(
-        resolve(KIND, &run("acct-3"), NOW_MS, true, &groups),
+        resolve(KIND, &run("acct-3"), NOW_MS, Some(0), &groups),
         (String::new(), ATTRIBUTION_MIXED)
     );
 }
@@ -72,7 +72,7 @@ fn an_unmapped_named_account_is_mixed_and_never_takes_the_default_logins_route()
 #[test]
 fn the_default_login_without_a_group_is_the_machines_own_entry() {
     assert_eq!(
-        resolve("codex", &run(""), NOW_MS, true, &groups),
+        resolve("codex", &run(""), NOW_MS, Some(0), &groups),
         (String::new(), ATTRIBUTION_RUN)
     );
 }
@@ -80,7 +80,13 @@ fn the_default_login_without_a_group_is_the_machines_own_entry() {
 #[test]
 fn a_run_this_machine_did_not_launch_is_mixed() {
     assert_eq!(
-        resolve(KIND, &Origin::Run { account: None }, NOW_MS, true, &groups),
+        resolve(
+            KIND,
+            &Origin::Run { account: None },
+            NOW_MS,
+            Some(0),
+            &groups
+        ),
         (String::new(), ATTRIBUTION_MIXED)
     );
 }
@@ -94,11 +100,11 @@ fn a_file_counts_for_the_default_login_only_without_named_accounts_of_that_kind(
         named_accounts: true,
     };
     assert_eq!(
-        resolve(KIND, &alone, NOW_MS, true, &groups),
+        resolve(KIND, &alone, NOW_MS, Some(0), &groups),
         ("team-max".into(), ATTRIBUTION_DEFAULT_LOGIN)
     );
     assert_eq!(
-        resolve(KIND, &shared, NOW_MS, true, &groups),
+        resolve(KIND, &shared, NOW_MS, Some(0), &groups),
         (String::new(), ATTRIBUTION_MIXED)
     );
 }
@@ -108,11 +114,11 @@ fn a_file_counts_for_the_default_login_only_without_named_accounts_of_that_kind(
 fn a_group_signed_after_the_reading_does_not_apply_to_it() {
     let before = NOW_MS - 120_000;
     assert_eq!(
-        resolve(KIND, &run(""), before, true, &groups),
+        resolve(KIND, &run(""), before, Some(0), &groups),
         (String::new(), ATTRIBUTION_RUN)
     );
     assert_eq!(
-        resolve(KIND, &run("acct-2"), before, true, &groups),
+        resolve(KIND, &run("acct-2"), before, Some(0), &groups),
         (String::new(), ATTRIBUTION_MIXED)
     );
 }
@@ -121,7 +127,7 @@ fn a_group_signed_after_the_reading_does_not_apply_to_it() {
 #[test]
 fn without_the_default_login_every_default_login_reading_is_mixed() {
     assert_eq!(
-        resolve(KIND, &run(""), NOW_MS, false, &groups),
+        resolve(KIND, &run(""), NOW_MS, None, &groups),
         (String::new(), ATTRIBUTION_MIXED)
     );
     assert_eq!(
@@ -131,13 +137,13 @@ fn without_the_default_login_every_default_login_reading_is_mixed() {
                 named_accounts: false
             },
             NOW_MS,
-            false,
+            None,
             &groups
         ),
         (String::new(), ATTRIBUTION_MIXED)
     );
     assert_eq!(
-        resolve(KIND, &run("acct-2"), NOW_MS, false, &groups),
+        resolve(KIND, &run("acct-2"), NOW_MS, None, &groups),
         ("solo-b".into(), ATTRIBUTION_RUN)
     );
 }
@@ -154,7 +160,7 @@ fn a_row_carries_no_percent_and_names_its_source() {
             &raw(96.4, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups,
         )
         .unwrap();
@@ -180,7 +186,7 @@ fn a_percent_moving_within_a_level_sends_nothing() {
             &raw(10.0, 300),
             SOURCE_STATUS_LINE,
             &o,
-            true,
+            Some(0),
             &groups
         )
         .is_some());
@@ -193,7 +199,7 @@ fn a_percent_moving_within_a_level_sends_nothing() {
             &raw(40.0, 300),
             SOURCE_STATUS_LINE,
             &o,
-            true,
+            Some(0),
             &groups
         )
         .is_none());
@@ -206,7 +212,7 @@ fn a_percent_moving_within_a_level_sends_nothing() {
             &raw(81.0, 300),
             SOURCE_STATUS_LINE,
             &o,
-            true,
+            Some(0),
             &groups,
         )
         .unwrap();
@@ -225,7 +231,7 @@ fn a_change_within_the_gap_waits_and_keeps_the_route_it_was_observed_under() {
             &raw(10.0, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups
         )
         .is_some());
@@ -237,7 +243,7 @@ fn a_change_within_the_gap_waits_and_keeps_the_route_it_was_observed_under() {
             &raw(97.0, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups
         )
         .is_none());
@@ -263,7 +269,7 @@ fn a_waiting_row_is_not_resolved_again_when_the_mapping_changes() {
             &raw(10.0, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups
         )
         .is_some());
@@ -275,7 +281,7 @@ fn a_waiting_row_is_not_resolved_again_when_the_mapping_changes() {
             &raw(97.0, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups
         )
         .is_none());
@@ -289,7 +295,7 @@ fn a_waiting_row_is_not_resolved_again_when_the_mapping_changes() {
             &raw(50.0, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &none,
         )
         .unwrap();
@@ -311,7 +317,7 @@ fn two_accounts_of_one_kind_are_two_rows() {
             &raw(10.0, 300),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups,
         )
         .unwrap();
@@ -323,7 +329,7 @@ fn two_accounts_of_one_kind_are_two_rows() {
             &raw(99.0, 300),
             SOURCE_STATUS_LINE,
             &run("acct-2"),
-            true,
+            Some(0),
             &groups,
         )
         .unwrap();
@@ -350,7 +356,7 @@ fn an_older_reading_never_undoes_a_newer_one() {
             &Origin::File {
                 named_accounts: false
             },
-            true,
+            Some(0),
             &groups
         )
         .is_some());
@@ -365,7 +371,7 @@ fn an_older_reading_never_undoes_a_newer_one() {
             &Origin::File {
                 named_accounts: false
             },
-            true,
+            Some(0),
             &groups
         )
         .is_none());
@@ -385,7 +391,7 @@ fn an_impossible_reset_time_is_dropped() {
             &r,
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups
         )
         .is_none());
@@ -403,7 +409,7 @@ fn again_repeats_the_last_rows_as_they_were_observed() {
             &raw(85.0, 10_080),
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups,
         )
         .unwrap();
@@ -423,7 +429,7 @@ fn the_table_stays_bounded() {
             &r,
             SOURCE_STATUS_LINE,
             &run(""),
-            true,
+            Some(0),
             &groups,
         );
     }
@@ -470,14 +476,35 @@ fn rows_go_out_only_to_an_agreeing_hub_which_is_told_the_last_rows_once() {
         &[],
         &[report(Some("acct-2"), 50.0)],
         &no,
+        &|_: &str| None,
         &groups,
     );
     assert!(out.is_empty());
-    let out = tick_with(&mut g, &mut told, 7, (t, NOW_MS), &[], &[], &no, &groups);
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        7,
+        (t, NOW_MS),
+        &[],
+        &[],
+        &no,
+        &|_: &str| None,
+        &groups,
+    );
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].attribution, ATTRIBUTION_RUN);
     assert_eq!(told, 7);
-    let out = tick_with(&mut g, &mut told, 7, (t, NOW_MS), &[], &[], &no, &groups);
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        7,
+        (t, NOW_MS),
+        &[],
+        &[],
+        &no,
+        &|_: &str| None,
+        &groups,
+    );
     assert!(out.is_empty());
     let later = t + MIN_GAP;
     let out = tick_with(
@@ -488,6 +515,7 @@ fn rows_go_out_only_to_an_agreeing_hub_which_is_told_the_last_rows_once() {
         &[],
         &[report(Some("acct-2"), 99.0)],
         &no,
+        &|_: &str| None,
         &groups,
     );
     assert_eq!(out.len(), 1);
@@ -513,6 +541,7 @@ fn in_slice_1_only_named_accounts_map_and_default_login_runs_are_mixed() {
             report(None, 10.0),
         ],
         &no,
+        &|_: &str| None,
         &groups,
     );
     let got: Vec<_> = out
@@ -541,6 +570,7 @@ fn in_slice_1_every_file_reading_is_mixed() {
         &file,
         &[],
         &named,
+        &|_: &str| None,
         &groups,
     );
     let got: Vec<_> = out
@@ -589,7 +619,7 @@ fn fractional_percent_below_100_never_rounds_to_exhausted_f2735() {
             &raw(99.6, 300),
             SOURCE_STATUS_LINE,
             &run("acct-2"),
-            false,
+            None,
             &groups,
         )
         .unwrap();
@@ -604,9 +634,84 @@ fn fractional_percent_below_100_never_rounds_to_exhausted_f2735() {
             &raw(100.0, 300),
             SOURCE_STATUS_LINE,
             &run("acct-2"),
-            false,
+            None,
             &groups,
         )
         .unwrap();
     assert_eq!(row2.level, "exhausted");
+}
+
+/// ADR-0156 note 9 (t-10725): a changed default login is another login. A group signed before the change, and a reading taken before
+/// it, no longer count; with none signed since, its readings are `mixed` until the owner confirms the route again.
+#[test]
+fn a_changed_default_login_is_mixed_until_the_owner_signs_its_route_again() {
+    // `groups` signed the default login's group at SIGNED_MS (see its definition).
+    let signed = groups(KIND, "").map(|(_, at)| at).unwrap();
+    let after = signed + 10_000;
+    let mixed = (String::new(), ATTRIBUTION_MIXED);
+    // Never changed: the group counts as before.
+    assert_eq!(
+        resolve(KIND, &run(""), NOW_MS, Some(0), &groups),
+        ("team-max".into(), ATTRIBUTION_RUN)
+    );
+    // Changed before the owner signed: this group was signed for the new login.
+    assert_eq!(
+        resolve(KIND, &run(""), NOW_MS, Some(signed), &groups),
+        ("team-max".into(), ATTRIBUTION_RUN)
+    );
+    // Changed after the owner signed: the group is the old login's.
+    assert_eq!(resolve(KIND, &run(""), NOW_MS, Some(after), &groups), mixed);
+    // A reading taken before the change is the old login's, whatever is signed.
+    assert_eq!(
+        resolve(KIND, &run(""), signed, Some(signed + 1), &groups),
+        mixed
+    );
+    // A kind with no group at all: unchanged is the machine's own entry, changed is mixed (nothing confirms it).
+    assert_eq!(
+        resolve("codex", &run(""), NOW_MS, Some(0), &groups),
+        (String::new(), ATTRIBUTION_RUN)
+    );
+    assert_eq!(resolve("codex", &run(""), NOW_MS, Some(5), &groups), mixed);
+    // A file reading follows the same rule, and a named account never reads the identity.
+    let alone = Origin::File {
+        named_accounts: false,
+    };
+    assert_eq!(resolve(KIND, &alone, NOW_MS, Some(after), &groups), mixed);
+    assert_eq!(
+        resolve(KIND, &run("acct-2"), NOW_MS, Some(after), &groups),
+        ("solo-b".into(), ATTRIBUTION_RUN)
+    );
+}
+
+/// The tick asks for the identity of each reading's own kind.
+#[test]
+fn the_tick_takes_the_identity_of_each_kind() {
+    let mut g = RouteGate::new();
+    let mut told = 1;
+    let t = Instant::now();
+    let no = |_: &str| false;
+    let file = vec![
+        (KIND.to_string(), raw(10.0, 300)),
+        ("codex".to_string(), raw(10.0, 300)),
+    ];
+    let known = |k: &str| (k == "codex").then_some(0);
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        1,
+        (t, NOW_MS),
+        &file,
+        &[],
+        &no,
+        &known,
+        &groups,
+    );
+    let got: Vec<_> = out
+        .iter()
+        .map(|r| (r.kind.as_str(), r.attribution.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(KIND, "mixed"), ("codex", ATTRIBUTION_DEFAULT_LOGIN)]
+    );
 }

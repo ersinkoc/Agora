@@ -466,6 +466,18 @@ These narrow how the accepted decisions are built; none widens what an agent may
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.
 
 - Items written as "not yet", "follow" or "still to build" in decisions 9, 13, 15 and 18 are built since: the window's plan-limit panels (`apps/web/src/components/ProjectQuota.tsx`, `Quota.tsx`), `agora quota show` (`crates/agora/src/quotashow.rs`), the shared board's transfer route (`crates/agora-hub/src/server/task_transfer.rs`) and the leader's hand-on (`746b55ecf`, `e5ff62dbc`, `f499f93b7`); M8.11 is done (`c5c53e291`). Still open: attributing plan limits to the default login (card t-6787, a decision).
+- **The default login's identity as built** (t-10725, after 0.3.86; this is note 10's "node-side default-login identity"). A kind's manifest
+  may carry `[login_identity] file, key` (`docs/specs/agent-manifest.md`); the node (`crates/agora-node/src/login_identity.rs`) reads that
+  value at most once a minute, off the supervision loop, and keeps only an HMAC-SHA-256 of it under a random key, in `<data>/quota-login`
+  and `<data>/quota-login.key` (mode 0600), with when it was first seen. `quota_routes::DEFAULT_LOGIN` is gone: a kind with an identity
+  ties its default-login readings to the owner's group as note 10 describes, a kind without one (Antigravity names no readable account)
+  stays `mixed`. A changed identity makes its readings `mixed` until the owner signs the default login's route again (note 9); a group
+  signed before the change, or a reading taken before it, does not apply. The hash is per node, so it cannot match one login across
+  machines (t-10166's question is separate). The file is the tool's own and writable by the same user, so this is best effort against an
+  accidental change, not against an adversary: an agent can only make readings `mixed` (a changed value), and can move them to another
+  group only by keeping the old value written. `~/.codex/auth.json` also holds the login's tokens: the node reads the file whole into
+  memory (a regular file of at most 4 MiB, opened without waiting), takes the one field and drops the rest at once; it keeps none of it.
+  No schema change.
 
 ## Amendment A (Accepted 2026-12-17): the owner's Usage page folds machines of one account into one card (t-10166)
 

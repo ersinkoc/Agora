@@ -2,7 +2,7 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.15.1"
+version = "2026.12.18.1"
 min_engine = 34
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
@@ -128,6 +128,11 @@ glob = "{home}/.codex/sessions/*/*/*/rollout-*.jsonl"
 select = { path = "type", equals = "session_meta" }
 id = "payload.id"
 cwd = "payload.cwd"
+
+# ADR-0156 note 9 (t-10725): the account the default login is, as the tool's own file names it (a login with an API key has none).
+[login_identity]
+file = "{home}/.codex/auth.json"
+key = "tokens.account_id"
 
 [usage]
 # Codex appends `token_count` events with the running total of the session to ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl

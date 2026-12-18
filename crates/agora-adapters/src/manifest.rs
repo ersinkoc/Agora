@@ -734,6 +734,22 @@ pub struct QuotaSpec {
     pub command: Option<QuotaCommand>,
 }
 
+/// `[login_identity]` (ADR-0156 note 9, t-10725): where the tool's own configuration names the account its default login is, so the
+/// node can see that the login changed. The node reads one string at `key` from the JSON file `file` (`{home}/...`, the person's home),
+/// keeps only a keyed hash of it on the node and never sends, logs or stores the value itself. A kind without it has no node-side
+/// identity for its default login, and every reading of that login stays `mixed`. Older engines ignore the table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginIdentity {
+    /// The JSON file, written `{home}/` and a relative path below it (no `..`).
+    pub file: String,
+    /// The dotted path of the string (or whole number) that names the account.
+    pub key: String,
+}
+
+/// Longest `[login_identity] file` or `key`.
+pub const MAX_LOGIN_IDENTITY_PATH: usize = 128;
+
 /// Most arguments of a `[quota.command]` (its program included).
 pub const MAX_QUOTA_COMMAND_ARGS: usize = 16;
 
@@ -929,6 +945,8 @@ pub struct Manifest {
     pub accounts: Option<Accounts>,
     /// ADR-0091: the plan limits the tool reports in its usage file (`min_engine` 5).
     pub quota: Option<QuotaSpec>,
+    /// ADR-0156 note 9 (t-10725): where the file names the account of the tool's default login (older engines ignore it).
+    pub login_identity: Option<LoginIdentity>,
     /// ADR-0117 decision 1: the timing gate of screen detection. Older engines ignore it and detect as without it.
     pub detection: Option<DetectionSpec>,
     /// ADR-0117 decision 3: `[[anchor]]` rows found on the live screen, which `[[rules]]` regions read relative to (`min_engine` 9).
@@ -2134,6 +2152,24 @@ impl Manifest {
             };
             if !ok {
                 return Err(invalid("quota"));
+            }
+        }
+        if let Some(l) = &self.login_identity {
+            let key_ok = !l.key.is_empty()
+                && l.key.len() <= MAX_LOGIN_IDENTITY_PATH
+                && !l.key.contains('\0')
+                && l.key.split('.').all(|k| !k.is_empty());
+            let file_ok = l.file.len() <= MAX_LOGIN_IDENTITY_PATH
+                && !l.file.contains('\0')
+                && l.file.strip_prefix("{home}/").is_some_and(|rest| {
+                    !rest.is_empty()
+                        && !rest.contains('\\')
+                        && rest
+                            .split('/')
+                            .all(|c| !c.is_empty() && c != "." && c != "..")
+                });
+            if !(key_ok && file_ok) {
+                return Err(invalid("login_identity"));
             }
         }
         if let Some(m) = &self.mcp {
@@ -4794,6 +4830,46 @@ mod usage_tests {
             ),
         ] {
             assert!(Manifest::parse(&bad).is_err(), "{why}");
+        }
+    }
+
+    /// ADR-0156 note 9 (t-10725): `[login_identity]` names a JSON file below the person's home and a dotted key; anything that could
+    /// leave the home, or an empty part, is refused.
+    #[test]
+    fn a_login_identity_is_validated() {
+        let with = |tail: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"k\"]\n[login_identity]\n{tail}"
+            ))
+        };
+        let m = with("file = \"{home}/.k/auth.json\"\nkey = \"tokens.account_id\"\n").unwrap();
+        let l = m.login_identity.unwrap();
+        assert_eq!(
+            (l.file.as_str(), l.key.as_str()),
+            ("{home}/.k/auth.json", "tokens.account_id")
+        );
+        for (tail, why) in [
+            (
+                "file = \"/etc/k.json\"\nkey = \"a\"\n",
+                "not below the home",
+            ),
+            (
+                "file = \"{home}/../k.json\"\nkey = \"a\"\n",
+                "leaves the home",
+            ),
+            ("file = \"{home}/a//k.json\"\nkey = \"a\"\n", "empty part"),
+            ("file = \"{home}/\"\nkey = \"a\"\n", "no file"),
+            ("file = \"{home}/k.json\"\nkey = \"\"\n", "empty key"),
+            (
+                "file = \"{home}/k.json\"\nkey = \"a..b\"\n",
+                "empty key part",
+            ),
+            (
+                "file = \"{home}/k.json\"\nkey = \"a\"\nextra = 1\n",
+                "unknown key",
+            ),
+        ] {
+            assert!(with(tail).is_err(), "{why}");
         }
     }
 

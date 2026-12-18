@@ -61,6 +61,7 @@ pub mod ledger;
 pub mod limits;
 pub mod link_renewal;
 pub mod link_state;
+pub mod login_identity;
 pub mod machine;
 pub mod mail_resume;
 pub mod manifests;

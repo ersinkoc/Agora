@@ -929,6 +929,17 @@ impl Supervisor {
         out
     }
 
+    /// ADR-0156 note 9 (t-10725): the kinds whose manifest names where their default login's account is (`[login_identity]`).
+    pub fn login_identities(&self) -> Vec<(String, agora_adapters::manifest::LoginIdentity)> {
+        let mut out: Vec<_> = self
+            .kinds
+            .iter()
+            .filter_map(|(kind, k)| Some((kind.clone(), k.manifest.login_identity.clone()?)))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     /// Running terminal agents whose kind names a usage file (ADR-0042), for the node's usage watcher.
     pub fn usage_targets(&self) -> Vec<crate::usage_files::Target> {
         self.agents
