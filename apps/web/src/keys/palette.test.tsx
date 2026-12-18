@@ -87,6 +87,7 @@ const option = (id: string) => document.getElementById(`palette-${id}`);
 
 // Commands the window offers only in some states, and why they are not on screen in this one.
 const ELSEWHERE: Record<string, string> = {
+  'chat.everyone': 'only for an owner with cross-project messages in the shell or on a phone',
   'window.lock': 'only with a screen password set',
   'machines.allow': 'only while this hub can open the window for new machines',
   'typing.focus-bar': 'only while a terminal shows its typing OK bar (t-4565)',

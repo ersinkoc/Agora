@@ -89,6 +89,7 @@ Keyboard.
 | `machines.allow`, `window.lock`, `link.reconnect` | none |
 | `language.system`, `language.en`, `language.tr` | none |
 | `theme.editor`, `plugins.open`, `gallery.open` | none |
+| `chat.everyone` (message every agent) | none |
 | `cards.editor` (open agent card designs) | none |
 | `sounds.toggle`, `agent.mute-sounds` | none |
 | `layout.preset-1x1`, `layout.preset-2x1`, `layout.preset-1x2`, `layout.preset-2x2`, `layout.preset-3x2`, `layout.preset-focus` | none |

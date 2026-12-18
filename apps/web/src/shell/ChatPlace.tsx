@@ -1,6 +1,7 @@
 // Team chat mailbox (t-5993; R4-4 t-4360): left second area holds mailbox folders (All, To me, From me, Needs a reply,
 // Activity, Channels, Direct), while Main renders the 2-pane message list + reading pane & composer (never a modal).
 import { useContext, useEffect, useMemo } from 'react';
+import { Everyone, EveryoneRoom } from '../components/EveryoneRoom';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, ListRow } from '../components/kit';
@@ -66,6 +67,7 @@ function chosen(item: string | undefined, fleet: PanelState['fleet'], rooms: rea
 }
 
 export function chatLabel(s: PanelState, item: string): string | undefined {
+  if (item === 'everyone') return t('everyone-room');
   if (item === 'to-me') return t('team-chat-folder-to-me');
   if (item === 'from-me') return t('team-chat-folder-from-me');
   if (item === 'needs-reply') return t('team-chat-folder-needs-reply');
@@ -87,7 +89,8 @@ export function ChatFolders({ fleet, messages, now, item, pick, marked = true }:
   const { rooms, talks } = useMemo(() => chatRooms(fleet, messages), [fleet, messages]);
   const unreadIn = useMemo(() => chatUnread(fleet, messages), [fleet, messages]);
   const channels = useMemo(() => channelsOf(messages), [messages]);
-  const c = chosen(marked ? item : NO_FOLDER, fleet, rooms, talks, channels);
+  const everyone = useContext(Everyone);
+  const c = chosen(marked && item !== 'everyone' ? item : NO_FOLDER, fleet, rooms, talks, channels);
   // t-6367: which posts are the person's own changes when this window writes one or learns who it is.
   const mineV = useMineVersion();
 
@@ -106,6 +109,8 @@ export function ChatFolders({ fleet, messages, now, item, pick, marked = true }:
 
   return (
     <div className="shell-list">
+      {everyone && <ListRow current={marked && item === 'everyone'} onClick={() => pick('everyone')}
+        leading={<Icon name="globe" className="size-4 text-accent" />} label={t('everyone-room')} />}
       <ListRow current={c.folder === 'all'} onClick={() => pick(undefined)} leading={<Icon name="chat" className="size-4 text-muted" />} label={t('team-chat-for-all')} meta={<span className="shell-meta">{counts.all}</span>} />
       <ListRow current={c.folder === 'to-me'} onClick={() => pick('to-me')} leading={<Icon name="download" className="size-4 text-muted" />} label={t('team-chat-folder-to-me')} meta={<span className="shell-meta">{counts.toMe}</span>} />
       <ListRow current={c.folder === 'from-me'} onClick={() => pick('from-me')} leading={<Icon name="arrowUp" className="size-4 text-muted" />} label={t('team-chat-folder-from-me')} meta={<span className="shell-meta">{counts.fromMe}</span>} />
@@ -193,6 +198,8 @@ function ChatMain(p: PlaceProps) {
   const { shown, shownNotices, title, facts, folderKey, machineTags, roomProjectId, hideComposer } = useMemo(
     () => chatFolderView(item, state.fleet, messages, notices), [item, state.fleet, messages, notices, mineV]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const everyone = useContext(Everyone);
+  if (item === 'everyone') return everyone ? <EveryoneRoom access={everyone} /> : <p className="p-3 text-muted">{t('everyone-unavailable')}</p>;
   return (
     <TeamChatMailbox
       messages={shown}

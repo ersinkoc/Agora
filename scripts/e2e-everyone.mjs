@@ -1,0 +1,66 @@
+// ADR-0192. Disposable local hub, two separate projects, fake agents only.
+// As for e2e-team-chat-post.mjs, build the binary, fake agent and web window first.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { startStack } from './browser-harness.mjs';
+import { meshRelay } from './mesh-relay.mjs';
+import { goPlace } from './e2e-frame.mjs';
+
+assert(!process.env.AGORA_REMOTE_ORIGIN, 'Use a disposable local stack');
+const stack = await startStack({ meshRelay: true });
+const clients = [];
+try {
+  const { page, run, bin, home, proj, origin, env, work } = stack;
+  page.setDefaultTimeout(15000);
+  const other = join(work, 'other');
+  mkdirSync(other);
+  for (const args of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'other']]) {
+    execFileSync('git', ['-C', other, ...args], { env });
+  }
+  for (const dir of [proj, other]) {
+    const id = run(['agent', 'start', 'shell', '--cwd', dir]).match(/agent-\d+/)?.[0];
+    assert(id);
+    clients.push(await meshRelay(bin, home, id, 'e2e-everyone'));
+  }
+  await page.goto(origin + '/#/');
+  const room = page.locator('[data-everyone]');
+  async function open() {
+    await goPlace(page, 'Team chat');
+    await page.locator('aside.shell-side').getByRole('button', { name: 'Everyone', exact: true }).click();
+    await room.waitFor();
+  }
+  await open();
+  const projects = room.locator('[data-dimension=projectIds]');
+  await projects.nth(1).waitFor();
+  const reach = room.locator('header [data-reach]');
+  assert.match(await reach.innerText(), /2.*1/);
+  await projects.first().click();
+  assert.match(await reach.innerText(), /1.*1/);
+  await projects.nth(1).click();
+  assert.match(await reach.innerText(), /2.*1/);
+  assert.equal(await room.locator('input').isChecked(), false);
+  assert.equal(await room.locator('select').inputValue(), '60');
+  const body = 'Two project test · ğ';
+  await room.locator('textarea').fill(body);
+  await room.locator('button[type=submit]').click();
+  const sent = room.locator('article').filter({ hasText: body });
+  await sent.waitFor();
+  assert.match(await room.locator('footer [role=status]').innerText(), /2.*0/);
+  for (const client of clients) {
+    const inbox = await client.tool('inbox');
+    assert(Array.isArray(inbox));
+    const copies = inbox.filter(m => m.body === '[#all] ' + body);
+    assert.equal(copies.length, 1);
+    assert.equal(copies[0].provenance.kind, 'person');
+  }
+  await page.reload();
+  await open();
+  await sent.waitFor();
+  assert.equal(await sent.count(), 1);
+  console.log('ok  Everyone reaches two projects once, retained after reload');
+} finally {
+  for (const client of clients) client.close();
+  await stack.close();
+}

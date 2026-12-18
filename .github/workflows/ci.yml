@@ -341,6 +341,7 @@ jobs:
         run: |
           AGORA_E2E_FRAME=shell node scripts/e2e-team-chat-post.mjs
           AGORA_E2E_FRAME=old node scripts/e2e-team-chat-post.mjs
+          AGORA_E2E_FRAME=shell node scripts/e2e-everyone.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10

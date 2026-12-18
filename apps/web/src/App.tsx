@@ -94,6 +94,8 @@ import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQu
 import { HUB_RELEASES_CHECK_CAPABILITY, hubReleaseAccess, releaseShownInline, setHubRelease, useRegisterHubRelease } from './net/hubRelease';
 import { HUB_RESTART_CAPABILITY } from './net/updateEverything';
 import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
+import { Everyone } from './components/EveryoneRoom';
+import { canMessageEveryone, everyonePost, type EveryoneAccess } from './net/everyone';
 import { setMyPersonId, setTeamChatPostAccess, TEAM_CHAT_POST_CAPABILITY, useRegisterTeamChatPost } from './net/teamChatPost';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { num } from './net/view';
@@ -937,9 +939,9 @@ export function App() {
   // record in force changes and now and then (the hub's addresses can change), and shows it to confirm when it says something new.
   const recordOwner = !!(hub && api && device && ownsMachines(role) && live !== undefined);
   // ADR-0172 (t-6009): the GitHub tab names a binding's machine and offers the owner's connect through a machine's own gh login.
-  const githubMachines = useMemo(() => (live ? machines(live) : []), [live]);
-  const projectGitHub = useMemo(() => (api ? { command: api.command, live: link === 'live', device, machines: githubMachines, owner: ownsMachines(role) } : undefined),
-    [api, link, device, githubMachines, role]);
+  const liveMachines = useMemo(() => (live ? machines(live) : []), [live]);
+  const projectGitHub = useMemo(() => (api ? { command: api.command, live: link === 'live', device, machines: liveMachines, owner: ownsMachines(role) } : undefined),
+    [api, link, device, liveMachines, role]);
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
   // ADR-0170 (t-5861 step 4): "Let agents start agents" on the owner's machine cards, for the projects checked out on each machine.
   useRegisterStartGrants(recordOwner ? api?.command : undefined, device, recordOwner, (node) => {
@@ -1200,6 +1202,10 @@ export function App() {
       return name ? plainText(name, 40) : undefined;
     }, (node, kind) => kindOf(node, kind)?.provider, (node, kind) => { const level = kindOf(node, kind)?.level; return level ? runsAs(level) : undefined; });
   }, [hub, live, knownKinds, agentNames]);
+  const everyone = useMemo<EveryoneAccess | undefined>(() => {
+    if (!live || !api || !canMessageEveryone(role, link === 'live', hubCapabilities)) return undefined;
+    return { fleet: agents, machines: liveMachines, runs: live.agents, history: live.everyone ?? [], post: everyonePost(api.command) };
+  }, [live, api, role, link, hubCapabilities, agents, liveMachines]);
   // ADR-0150: "Copy last reply", offered where the agent's machine publishes the capability and said its kind has a reply reader. Every
   // role may read it (it is text the person could already read on screen); the machine answers whoever may watch the agent.
   const lastReplyAccess = useMemo((): LastReplyAccess | undefined => {
@@ -1697,6 +1703,10 @@ export function App() {
     // The language, here as in Settings (the title bar has no picker of its own: visual pass 2026-11, finding 13).
     ...Object.fromEntries((['system', 'en', 'tr'] as const).map((l) => [`language.${l}`, { run: () => { chooseLanguage(l); } }])),
     'theme.editor': { run: editTheme },
+    'chat.everyone': everyone && (phone || shellDrawn) ? { run: () => {
+      if (phone) go(chatHash('everyone'));
+      else { toWindow(); requestPlace('chat', 'everyone'); }
+    } } : false,
     'cards.editor': { run: openCardDesigns },
     // Plugins loaded from a local file, and safe mode (ADR-0114): the safe-mode key itself is heard before anything else (plugins/safe.ts),
     // so its command is here for the palette and its keys are fixed.
@@ -1724,7 +1734,7 @@ export function App() {
     };
     const objects = extras.filter((x) => !['pair', 'lock', 'settings'].includes(x.id));
     return [
-      ...cmd('attention.next'), ...cmd('go.home'), ...cmd('agent.start'), ...cmd('helper.start'),
+      ...cmd('attention.next'), ...cmd('go.home'), ...cmd('chat.everyone'), ...cmd('agent.start'), ...cmd('helper.start'),
       // The person's other ready agents, each by its name (the default one is "helper.start" above).
       ...(hub && changes ? presets.presets.filter((p) => p.id !== helperPreset?.id).map((p) => ({ id: `ready-${p.id}`, label: t('palette-start-ready', { name: readyName(p) }), run: () => { toWindow(); openReady(p); }, group: 'actions' as const, icon: 'plus' as const })) : []),
       // docs/ux/sidebar-projects.md (t-2307): "Start an agent in <project>" for each project of the left list, doing what its + does.
@@ -1903,6 +1913,7 @@ export function App() {
     <PublicNames.Provider value={publicNames}>
     <MemberStartTrust.Provider value={role === 'member'}>
     <ApprovalTrustProvider value={approvalTrustMap}>
+    <Everyone.Provider value={everyone}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
     <OpenCardDesigns.Provider value={openCardDesigns}>
@@ -1997,6 +2008,7 @@ export function App() {
     </OpenCardDesigns.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>
+    </Everyone.Provider>
     </ApprovalTrustProvider>
     </MemberStartTrust.Provider>
     </PublicNames.Provider>

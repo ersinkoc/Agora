@@ -1,1 +1,1 @@
-- The owner can message running agents across projects from the command line or the terminal’s Team chat panel and filter by project, machine or agent kind.
+- The owner can message running agents across projects from Everyone in Team chat, the terminal’s Team chat panel or the command line. Filter by project, machine or agent kind. The window shows how many agents are reachable before sending and keeps a history of sent messages.

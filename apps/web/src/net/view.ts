@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import type { PastMessage } from './everyone';
 import { oneDecimal } from '../i18n';
 import { rootStepOf, type RootStep } from './rootStep';
 import type { TaskFlowRun } from '../flows/flow';
@@ -59,8 +60,8 @@ function nodeCapabilities(names: readonly string[]): string[] {
   // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), ADR-0166 (t-5518): whether it
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the
   // window ("Restart Agora on this machine"), and ADR-0160 Amendment A (t-6584 step 8): whether it keeps its confined agents through
-  // that restart.
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192).
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'mesh.broadcast.v1', 'team_chat.post.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
@@ -184,6 +185,8 @@ export interface WorkspaceV { nodeId: string; projectId: string; path: string; g
   held?: { files: number; commits: number; filesSinceMs?: number; commitsSinceMs?: number } }
 export interface WorktreeV { checkoutId: string; path: string; branch: string; filesChanged: number }
 export interface AgentV {
+  // ADR-0192 matches the project of the run, including before its workspace arrives.
+  launchProjectId?: string;
   nodeId: string; worktreeId: string; kind: string; state: number; reported: boolean; running: boolean;
   sinceMs: number;
   // The state and its time before its machine said this same process again (which starts it at idle): the state it reports back keeps
@@ -471,6 +474,7 @@ export interface View {
   pos: number;
   workspaces: Map<string, WorkspaceV>;
   agentWorkspaces: Map<string, string>;
+  everyone?: PastMessage[]; // ADR-0192, hub records only, newest first. Never mixed with project messages.
   messages: MessageV[]; // the latest agent-to-agent messages, oldest first
   nodes: Map<string, NodeV>;
   checkouts: Map<string, CheckoutV>;
@@ -608,6 +612,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     const line = a.running && a.agentId ? activityOf(a.activity, Date.now()) : undefined;
     if (line && a.agentId) (v.activity ??= new Map()).set(a.agentId, line);
     v.agents.set(a.agentId ?? '', {
+      launchProjectId: a.projectId ?? '',
       nodeId: a.nodeId ?? '', worktreeId: a.worktreeId ?? '', kind: a.kind ?? '', state: a.state ?? 0,
       reported: !!a.reported, running: !!a.running, sinceMs: Math.min(num(a.stateSinceMs), Date.now()),
       ...(a.running && a.runId?.length === 16 ? { runId: a.runId } : {}),
@@ -730,6 +735,18 @@ function postMessage(v: View, producer: string, at: number, b: agora.v1.MessageP
   if (v.messages.length > MAX_MESSAGES) v.messages.shift();
 }
 
+// Keep owner-only history separate from project conversations, unread counts and Team chat exports.
+function everyoneMessage(v: View, producer: string, at: number, b: agora.v1.BroadcastRecord.$Properties) {
+  if (producer !== 'hub' || !b.broadcastId || v.everyone?.some(m => m.id === b.broadcastId)) return;
+  const records = v.everyone ??= [];
+  records.unshift({
+    id: b.broadcastId, name: b.personName ?? '', body: b.body ?? '', at, delivered: num(b.deliveredTo),
+    wake: !!b.wake, deadlineMs: num(b.deadlineMs),
+    scope: { projectIds: b.scope?.projectIds ?? [], nodeIds: b.scope?.nodeIds ?? [], kinds: b.scope?.kinds ?? [] },
+  });
+  if (records.length > MAX_MESSAGES) records.pop();
+}
+
 // t-3741: a person's Team chat message. Only the hub records one; any other producer's is dropped. It is one row (the hub sent each
 // agent its copy and recorded it once), from the person, to one agent or to everyone in the project (`#team`).
 function personMessage(v: View, producer: string, at: number, b: agora.v1.PersonMessagePosted.$Properties): void {
@@ -758,6 +775,9 @@ function foldRecentMessages(v: View, recent: readonly agora.v1.PositionedEvent.$
     if (ev.messagePosted) {
       folded.add(pos);
       postMessage(v, ev.producerId ?? '', num(ev.atMs), ev.messagePosted);
+    } else if (ev.broadcastPosted) {
+      folded.add(pos);
+      everyoneMessage(v, ev.producerId ?? '', num(ev.atMs), ev.broadcastPosted);
     } else if (ev.personMessagePosted) {
       folded.add(pos);
       personMessage(v, ev.producerId ?? '', num(ev.atMs), ev.personMessagePosted);
@@ -1086,6 +1106,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         ? { ...emptySession(), contextTokens: s.contextTokens, contextWindow: s.contextWindow, ...(s.currency ? { costMicros: s.costMicros, currency: s.currency } : {}) }
         : undefined;
       v.agents.set(q(b.agentId), {
+      launchProjectId: b.projectId ?? '',
         nodeId: b.nodeId ?? '', worktreeId: q(b.worktreeId), kind: b.kind ?? '', state: 3 /* idle */,
         reported: false, running: true, tokens: kept ? kept.tokens : 0, startedMs: kept ? kept.startedMs : at,
         // The same process said again: an idle one keeps its time; any other state keeps it for the report that says it back.
@@ -1359,6 +1380,9 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     }
     case 'messagePosted':
       postMessage(v, producer, at, e.messagePosted);
+      break;
+    case 'broadcastPosted':
+      everyoneMessage(v, producer, at, e.broadcastPosted);
       break;
     case 'personMessagePosted':
       personMessage(v, producer, at, e.personMessagePosted);

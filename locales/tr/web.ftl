@@ -5911,3 +5911,25 @@ cards-compare-side = Tasarım { $count }
 cards-compare-extra = Yalnız bu tasarımdaki alanlar
 cards-compare-no-extra = Yok
 cards-compare-pick = Bu tasarımı seç
+
+# ADR-0192
+everyone-room = Herkes
+everyone-command = Tüm ajanlara mesaj gönder…
+everyone-kinds = Ajan türleri
+everyone-count = Bu mesaj { $machines } makinedeki { $count } ajana ulaşacak.
+everyone-wake = Boştaki ajanlara şimdi bildir
+everyone-consent = Yalnızca izin veren makineler boştaki ajanlara bildirim gönderebilir.
+everyone-keep = Çevrimdışı makineler için sakla
+everyone-bytes = { $count } / 4096 bayt
+everyone-history = Önceki mesajlar
+everyone-empty = Herkese gönderdiğiniz mesajlar burada görünür.
+everyone-offline = { $count } makine şu anda çevrimdışı. Gönderdikten sonra mesajın kaç makine için saklandığını kontrol edin.
+everyone-delivered = { $count } ajana iletildi
+everyone-receipt = { everyone-delivered }. { $machines } makine için sıraya alındı.
+everyone-rate = Gönderim sınırına ulaştınız. Daha sonra tekrar deneyin.
+everyone-forbidden = Yalnızca sahip herkese mesaj gönderebilir.
+everyone-limit = Seçimi en fazla 1.000 ajanla sınırlayın.
+everyone-invalid = Mesajdaki boş karakteri (NUL) kaldırın.
+everyone-unavailable = Bu oda için herkese mesaj göndermeyi destekleyen bir sahip bağlantısı gerekiyor.
+everyone-none = Bu seçimle ulaşılabilecek ajan yok. Farklı bir proje, makine veya ajan türü seçin.
+everyone-queue = Çevrimdışı makineler için bekleyen mesajlar doldu. Daha sonra tekrar deneyin.

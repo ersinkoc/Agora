@@ -6243,3 +6243,40 @@ cards-compare-side = Design { $count }
 cards-compare-extra = Fields unique to this design
 cards-compare-no-extra = None
 cards-compare-pick = Choose this design
+
+# ADR-0192
+everyone-room = Everyone
+everyone-command = Message every agent…
+everyone-kinds = Agent kinds
+everyone-count = This reaches { $count ->
+        [one] { $count } agent
+       *[other] { $count } agents
+    } on { $machines ->
+        [one] { $machines } machine
+       *[other] { $machines } machines
+    }.
+everyone-wake = Tell idle agents now
+everyone-consent = Only machines that allow it can notify idle agents.
+everyone-keep = Keep for machines that come back for
+everyone-bytes = { $count } / 4096 bytes
+everyone-history = Previous messages
+everyone-empty = Messages to everyone will appear here.
+everyone-offline = { $count ->
+        [one] { $count } matching machine is offline.
+       *[other] { $count } matching machines are offline.
+    } Check the receipt after sending to see how many copies were queued.
+everyone-delivered = { $count ->
+        [one] Delivered to { $count } agent
+       *[other] Delivered to { $count } agents
+    }
+everyone-receipt = { everyone-delivered }. Queued for { $machines ->
+        [one] { $machines } machine
+       *[other] { $machines } machines
+    }.
+everyone-rate = The sending limit has been reached. Try again later.
+everyone-forbidden = Only the owner can message everyone.
+everyone-limit = Narrow the selection to at most 1,000 agents.
+everyone-invalid = Remove the null character from your message.
+everyone-unavailable = This room needs an owner connection with support for messaging everyone.
+everyone-none = No agents are reachable. Choose a different project, machine or agent kind.
+everyone-queue = The queue for offline machines is full. Try again later.

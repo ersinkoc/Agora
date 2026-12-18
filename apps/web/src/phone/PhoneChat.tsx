@@ -9,6 +9,7 @@ import { msgKey, TeamChatMailbox } from '../components/TeamChatMailbox';
 import { ChannelNotices, fromLabel } from '../components/TeamChat';
 import { ChatFolders, chatFolderView } from '../shell/ChatPlace';
 import { useMineVersion } from '../net/teamChatPost';
+import { Everyone, EveryoneRoom } from '../components/EveryoneRoom';
 import { t } from '../i18n';
 
 /** The phone's Team chat screen title: Team chat on the folders, the folder's own name on a folder, and on a message its sender with the
@@ -17,6 +18,7 @@ export function usePhoneChatTitle(item: string | undefined, message: string | un
   const notices = useContext(ChannelNotices);
   const mineV = useMineVersion();
   return useMemo(() => {
+    if (item === 'everyone') return { title: t('everyone-room') };
     if (item === undefined) return { title: t('ide-tab-messages') };
     const view = chatFolderView(item, fleet, messages, notices);
     const open = message === undefined ? undefined : view.shown.find((m) => msgKey(m) === message);
@@ -41,6 +43,8 @@ export function PhoneChat({ item, message, fleet, messages, onFolder, onBack, on
   // t-6367: "To me" and "From me" follow who this window learns it is.
   const mineV = useMineVersion();
   const view = useMemo(() => (item === undefined ? undefined : chatFolderView(item, fleet, messages, notices)), [item, fleet, messages, notices, mineV]); // eslint-disable-line react-hooks/exhaustive-deps
+  const everyone = useContext(Everyone);
+  if (item === 'everyone') return everyone ? <EveryoneRoom access={everyone} phone /> : <p className="p-3 text-muted">{t('everyone-unavailable')}</p>;
   if (!view) {
     return <div className="phone-chat phone-chat--folders" data-phone-chat="folders">
       <ChatFolders fleet={fleet} messages={messages} now={now} marked={false} pick={(key) => onFolder(key ?? 'all')} />
