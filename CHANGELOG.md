@@ -6,6 +6,30 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.85
+
+- Your Agora's store is still at version 29, as in 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- When this repository moves to its new address, `github.com/agorawing/agora`, clones made before and after the move stay one
+  project. Its board, settings, notices, team grants, start grants and flows carry over, and a grant the owner signed before the
+  move keeps working. The project's colour in the window may change once. If a machine's board holds the project under both
+  addresses, `agora doctor` names it; nothing is merged or removed. Going back to an older version keeps your
+  boards in a backup copy, `local-task-boards.json.before-0189` in the data folder.
+- Agent cards: choose from 30 designs (and Classic) or build your own with a live preview of your own agents, a search over the available fields and values, up to six lines per card, line spacing and one emphasized field. Assign a design to an agent, to a project on every machine or on one machine, and to each agent state so the list switches designs by itself; the editor shows which design wins when several assignments match, and compares drafts before saving. Export one design or back up your whole collection, and import designs as new drafts. Saving in a second tab keeps the first tab's changes, and the editor warns about conflicting changes or storage errors; on phones the gallery scrolls apart from the save button. The agent's ⋯ menu also assigns team roles and can load a session title when the layout has one (ADR-0024, ADR-0154, ADR-0155).
+- The Agents list is calmer: a group (a project, a machine, a kind of agent) is no longer a box with a coloured band. Its name is in
+  bold with a thin line under it, and there is more space between groups. With more contrast asked for, the boxes come back. When every
+  project is shown, the project button is just its folder icon, so the filter beside it has room to type.
+- The terminal diff summary shows the right file name for a folder whose name contains " b/".
+- A project's GitHub actions, drafts and saved connection, and its folder, notices, team and review board in the terminal view, now match when its address differs only in letter case or a trailing .git.
+- The icon bar shows the current place's name whole in Turkish too: "Değişiklikler" and "Ekip sohbeti" are no longer cut with "…"
+  when you are on them.
+- The Usage page matches Home: the plans sit under a "Plans" heading with their count, each plan card uses the same colours as Home's
+  cards (and a theme's card colours), and a reset or "Observed" time no longer breaks in the middle of its words.
+- A check that a Flow runs on a shared project now stops when its agent is restarted, and ends with the Agora service when that is stopped or killed, together with everything it started, instead of finishing in the background.
+- Live Office keeps the new theme's lighting when you switch themes during a change of time of day.
+- Closing the signing step of a flow with Escape or Cancel puts the keyboard back on Start flow.
+- Flow shows the same machine permissions as Machines and marks offline machines as having an unavailable status.
+
 ## 0.3.84
 
 - Your Agora's store is still at version 29, as in 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).

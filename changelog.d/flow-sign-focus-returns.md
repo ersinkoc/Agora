@@ -1,1 +1,0 @@
-- Closing the signing step of a flow with Escape or Cancel puts the keyboard back on Start flow.

@@ -1,1 +1,0 @@
-- GitHub actions, drafts and the saved connection of a project now match when its address differs only in letter case or a trailing .git.

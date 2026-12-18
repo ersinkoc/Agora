@@ -1,1 +1,0 @@
-- Flow shows the same machine permissions as Machines and marks offline machines as having an unavailable status.
