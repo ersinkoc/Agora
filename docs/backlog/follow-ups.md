@@ -382,12 +382,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   seen is the hook review's detail screen (`hook_review_detail`), where `t` trusts a hook, which can then run outside the sandbox, and
   any prompt holds a `t`. Whether any dialog can appear after the empty composer at Codex's start needs a real Codex startup (the
   maintainer can run one; tests stay synthetic). If one can, one remedy is for the node to check the screen again while it types.
-- **A machine whose update was refused as divergent has no way out** (agent-224's review of t-6238 step B, 2026-12-11). Since t-6238 the hub tells such a machine which update it refused (`EventRefused`, `hub.event_divergent`). The machine
-  says so in `agora status` and `agora doctor` (`hub-event-refused`) and holds off, waiting 10 minutes and doubling up to an hour. But
-  nothing resolves the divergence: every try is refused again, and the machine stays disconnected until someone repairs the hub's log or
-  the machine's buffer by hand. Its agents keep running meanwhile. The build is an owner-initiated reset that sets the buffer aside
-  before starting over, as after `SnapshotRequired` (ADR-0054, t-6727, accepted 2026-12-13). No path on `main` reaches a divergence today
-  ([the event resend audit](../reviews/2026-12-04-event-resend-audit.md)'s R0).
 - **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
   window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team

@@ -60,6 +60,15 @@ a separate node, set a separate `AGORA_HOME`. If it needs a hub connection, enro
 
 Secrets never go in a file you write: `agora node secret set NAME` reads the value from standard input and keeps it on this machine.
 
+## When your Agora refuses an update from this machine
+
+If `agora doctor` says your Agora could not keep an update from this machine (`hub-event-refused`: it already holds a different update
+with that number), the machine keeps its agents running but its updates no longer reach your Agora, however often it tries. To start
+over on that machine: `agora down`, then `agora node reset-buffer`, then `agora`. The command sets the waiting updates aside under
+`data/events/events.refused.<time>.log` (kept for a support look; Agora never deletes it, and `agora doctor` names it), and the machine
+then tells your Agora what it runs now. The updates that were waiting are not sent. It does nothing while the local service runs, or when
+no update was refused. Report the refusal as a bug with its number too.
+
 ## Connect the desktop app
 
 Enter the hub address and port in the app. Choose **Get it from this address** or paste the complete

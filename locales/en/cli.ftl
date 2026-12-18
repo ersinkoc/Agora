@@ -85,6 +85,7 @@ cli-usage =
       agora node typing ask | free | status [--data DIR]
       agora node flow status | off | give | give_and_check [--data DIR]
       agora node secret set NAME | list | remove NAME [--data DIR]
+      agora node reset-buffer [--data DIR]
       agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DIR]
       agora workspaces [--data DIR] [--worktrees DIR] [--socket PATH]
@@ -374,7 +375,12 @@ doctor-hub-policy-problems = { $detail ->
 doctor-policy-unreadable = This machine’s policy file { $detail } exists but cannot be read, so no agent starts on this machine: a line in it may confine them. Let the user Agora runs as read it (or remove it to use the defaults), then restart the local service (agora down, then agora; or restart its login service).
 doctor-show-secret = The file browser and the review screen show secret files (.env files, private keys, ...) in full to everyone who may look at a project (policy: files.show_secret = true).
 doctor-store-alias = `{ $program }` on your PATH is the Microsoft Store app ({ $detail }). Windows runs it outside the agent's terminal, so the terminal's memory and CPU limits do not reach it or the programs it starts, and ending the terminal may leave them running. PowerShell installed from its MSI package is an ordinary program and stays inside.
-doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, report it as a bug with this number.
+doctor-hub-event-refused = Your Agora could not keep update { $detail } from this machine: it already holds a different one with that number, so it ended the connection. This machine keeps its agents running and its updates waiting, and tries again later, waiting longer each time up to an hour. Restarting the local service tries again at once. If it keeps happening, stop the local service ("agora down"), run "agora node reset-buffer" and start it again ("agora"): the updates waiting here are set aside and kept, and this machine tells your Agora what it runs now. Report it as a bug with this number too.
+cli-reset-buffer-node-running = The local service is running and uses its update buffer. Stop it first ("agora down"), run this again, then start it ("agora").
+cli-reset-buffer-not-refused = Nothing to reset: your Agora has not refused an update from this machine (agora doctor would say so). The update buffer is left as it is.
+cli-reset-buffer-failed = The update buffer in { $dir } could not be set aside. Check that the data folder is yours and can be written.
+cli-reset-buffer-done = The update buffer your Agora refused (at update { $seq }) is set aside, kept for a support look at { $path }; Agora never deletes it. Start the local service ("agora"): this machine starts a new buffer and tells your Agora what it runs now. The updates that were waiting are not sent.
+doctor-event-buffer-set-aside = An update buffer set aside with "agora node reset-buffer" is kept at { $detail } for a support look. Agora never deletes it; remove it by hand when it is no longer needed.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in
         [registry] from the public agent list, untested
@@ -737,7 +743,7 @@ cli-takeover-question = To confirm, type the previous machine’s name ({ $old }
 cli-takeover-not-asked = Nothing was changed: this is not an interactive terminal. Run it at a terminal, or with --yes --old-hub NAME after checking what it shows.
 cli-takeover-old-hub-mismatch = The export is from "{ $old }". You entered "{ $given }". Nothing was changed.
 cli-takeover-no-address = An Agora listening on { $listen } names no address another machine can dial. Give --listen with this machine's address (for example 0.0.0.0:7443). Nothing was changed.
-cli-takeover-done = This machine now holds the record of epoch { $epoch }. Start its Agora service listening on { $listen } ("agora hub run --listen { $listen }", or "agora up"); machines that find it follow it. This machine's own local service still pins the previous machine's certificate: run "agora node follow { $file }" here too. For a machine that cannot find it: "agora node follow { $file }".
+cli-takeover-done = This machine now holds the record of epoch { $epoch }. Start its Agora service listening on { $listen } ("agora hub run --listen { $listen }", or "agora"); machines that find it follow it. This machine's own local service still pins the previous machine's certificate: run "agora node follow { $file }" here too. For a machine that cannot find it: "agora node follow { $file }".
 cli-takeover-offer-standby = Take over from { $old } as epoch { $epoch }, from this machine's standby copy (position { $pos } committed).
 cli-takeover-standby-behind = At its last contact with your Agora the copy lacked at least { $positions } positions behind your Agora it knows, which is from { $seconds } s ago; what your Agora stored after that is not known.
 cli-takeover-standby-behind-unknown = How far behind the copy was at its last contact is not known: the standby was not running all along since then, or it never heard the latest position in your Agora.

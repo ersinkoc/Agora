@@ -534,6 +534,39 @@ impl DiskEventLog {
     }
 }
 
+/// t-10727 (decisions.md 2026-12-13 item 16 (a), t-6727): the label of a buffer the owner set aside after the hub refused one of its
+/// events as divergent ([`set_aside_refused`]).
+pub const REFUSED_LABEL: &str = "refused";
+
+/// t-10727: sets the event buffer in `dir` aside as `events.refused.<unix_secs>.log` (and its ack), kept for a support look and never
+/// deleted, so the node starts over with a fresh log: on its next link the hub is ahead of it, and the node numbers on from the hub's
+/// next number and states what it runs now (`EventSink::catch_up_with_hub`, ADR-0054 and ADR-0055), the way a node whose log named
+/// another producer starts over. The refused event goes aside with the log and is never sent again. Only for a node that is not
+/// running (the caller holds the data folder's lock). Returns where the log went.
+pub fn set_aside_refused(dir: &Path, unix_secs: u64) -> io::Result<PathBuf> {
+    DiskEventLog::open(dir, u64::MAX)?.set_aside(REFUSED_LABEL, unix_secs)
+}
+
+/// t-10727: the logs [`set_aside_refused`] set aside in `dir`, oldest name first, for `agora doctor`.
+pub fn refused_set_asides(dir: &Path) -> Vec<PathBuf> {
+    let prefix = format!("events.{REFUSED_LABEL}.");
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".log"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
 /// The first sequence number the log's header holds. `InvalidData` only for a file that is not a log (a header cut short, another
 /// format): [`DiskEventLog::open_or_set_aside`] sets those aside. Any other error (a disk error, no permission) is returned as it is, so
 /// a good log that cannot be read just now is never set aside.
@@ -1083,5 +1116,35 @@ mod tests {
         log.append(b"a").unwrap();
         assert_eq!(log.replay_after(0).unwrap(), vec![b"a".to_vec()]);
         assert!(log.replay_after(u64::MAX).unwrap().is_empty());
+    }
+    /// t-10727: a refused buffer is set aside with its ack under `events.refused.<secs>`, byte for byte, and listed for the doctor; the
+    /// folder then opens a fresh log numbered from 1. A second one the same second gets its own name.
+    #[test]
+    fn a_refused_buffer_is_set_aside_whole_and_a_fresh_one_starts() {
+        let d = std::env::temp_dir().join(format!("agora-buf-refused-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        {
+            let mut log = DiskEventLog::open(&d, 1 << 20).unwrap();
+            for i in 0..5u8 {
+                log.append(&[i; 8]).unwrap();
+            }
+            log.ack(3).unwrap();
+        }
+        let before = fs::read(d.join("events.log")).unwrap();
+        let aside = set_aside_refused(&d, 77).unwrap();
+        assert_eq!(aside, d.join("events.refused.77.log"));
+        assert_eq!(fs::read(&aside).unwrap(), before, "byte for byte");
+        assert!(d.join("events.refused.77.ack").is_file(), "with its ack");
+        let fresh = DiskEventLog::open(&d, 1 << 20).unwrap();
+        assert_eq!((fresh.oldest_retained(), fresh.next_seq()), (1, 1));
+        drop(fresh);
+        let again = set_aside_refused(&d, 77).unwrap();
+        assert_eq!(again, d.join("events.refused.77-2.log"));
+        let mut both = refused_set_asides(&d);
+        both.sort();
+        let mut want = vec![aside, again];
+        want.sort();
+        assert_eq!(both, want);
+        let _ = fs::remove_dir_all(&d);
     }
 }

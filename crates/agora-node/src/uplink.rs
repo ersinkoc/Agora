@@ -609,6 +609,60 @@ mod tests {
         assert_eq!(decoded(&up.next_batch(100).unwrap())[0].seq, 4);
     }
 
+    /// t-10727: after `agora node reset-buffer` set a refused buffer aside, the node starts over. The hub holds 1..=8 and refused this
+    /// node's 8 (it holds another 8), so it answers from 9: the fresh buffer starts at 1, so the hub is ahead; the node numbers on from
+    /// the hub's next number and states what it runs now there, and the refused event, kept with the set-aside log, is never sent again.
+    #[test]
+    fn a_buffer_set_aside_after_a_refusal_starts_over_from_the_hubs_next_number() {
+        let dir = std::env::temp_dir().join(format!("agora-uplink-{}-reset", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let old = EventSink::open_with_cap(&dir, "n1", 1 << 20).unwrap();
+            for i in 1..=10 {
+                old.node_resources("n1", 1000 + i, 0, 0);
+            }
+            assert_eq!(old.next_seq(), 11);
+        }
+        let aside = crate::event_buffer::set_aside_refused(&dir, 1_797_000_000).unwrap();
+        assert!(aside.is_file(), "kept, never deleted");
+        assert_eq!(
+            crate::event_buffer::refused_set_asides(&dir),
+            std::slice::from_ref(&aside)
+        );
+        let s = EventSink::open_with_cap(&dir, "n1", 1 << 20).unwrap();
+        s.set_announcer(Box::new(|ev, how| {
+            if how == Announce::Restart {
+                ev.node_online("n1");
+            }
+            ev.node_resources("n1", MARK, 0, 0);
+        }));
+        let s = Arc::new(s);
+        assert_eq!(s.next_seq(), 1, "a fresh buffer");
+        let (mut up, replay) = streaming(&s, 9);
+        assert_eq!(replay, Replay::Resumed);
+        let sent = decoded(&up.next_batch(100).unwrap());
+        assert_eq!(
+            sent.first().map(|e| e.seq),
+            Some(9),
+            "from the hub's next number"
+        );
+        assert!(sent.windows(2).all(|w| w[1].seq == w[0].seq + 1));
+        assert!(
+            sent.iter().any(|e| e.body.as_ref().is_some_and(is_mark)),
+            "what it runs now: {sent:?}"
+        );
+        assert!(
+            !sent.iter().any(|e| matches!(
+                &e.body,
+                Some(Body::NodeResources(r)) if (1001..=1010).contains(&r.agents_running)
+            )),
+            "nothing of the set-aside buffer is sent again"
+        );
+        drop(up);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0054: what used to end every connection in `Stale` now resynchronizes: the present is announced at the tail and
     /// sending starts at the oldest event still held.
     #[test]

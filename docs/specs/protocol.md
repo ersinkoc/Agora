@@ -349,7 +349,9 @@ never sends one to a node that did not offer that capability, which sees the lin
 hub's log says `node link ended: <node> divergent event at <seq>`. The node shows it in `agora status` (link code `link.event_refused`,
 the number as its parameter) and as the doctor's `hub-event-refused` warning, keeps the event in its buffer and its agents running, and
 holds off before it dials again: 10 minutes, doubling with each refusal in a row up to an hour; a link the hub took and ended for another
-reason starts it over, and so does a restart of the node (t-6238). A peer **without** a certificate is a client if its first
+reason starts it over, and so does a restart of the node (t-6238). The owner's way out, on that machine with its node stopped, is
+`agora node reset-buffer` (t-10727): it sets the buffer aside (`events.refused.<secs>.log` with its ack, kept) and the next link numbers
+on from the hub's next number with the node's announcement, as a fresh buffer does (`catch_up_with_hub`, ADR-0054, ADR-0055). A peer **without** a certificate is a client if its first
 frame is `Subscribe` and its `Authorization: Bearer` token (or, for browsers that cannot set headers, the subprotocols `agora.v1, agora.bearer.<token>`; the hub echoes only `agora.v1`) is accepted (a `Welcome` naming the person's role (ADR-0106, section 1), then the `Snapshot` or backlog, then `PositionedEvent`s; too slow = dropped,
 resubscribe with the last position), or an enrolling node if its first frame is an `EnrollRequest` command (one command, nothing else).
 Enrollment answers are the same for a wrong, expired or used code (`auth.unauthenticated`), and guessing is locked out for everyone

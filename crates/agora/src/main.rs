@@ -203,6 +203,7 @@ mod releasehost;
 mod releasescmd;
 mod remotecmd;
 mod reportcmd;
+mod resetbuffercmd;
 mod rootstepcmd;
 mod secretcmd;
 mod servicecmd;
@@ -983,6 +984,8 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["node", "flow"] => Box::new(flowcmd::flow),
         ["node", "trust-alternates"] => Box::new(alternatescmd::trust),
         ["node", "secret"] => Box::new(secretcmd::secret),
+        // t-10727: a machine whose update the hub refused as divergent sets its event buffer aside and starts over.
+        ["node", "reset-buffer"] => Box::new(resetbuffercmd::reset_buffer),
         ["node", "account"] => Box::new(accountcmd::account),
         ["node", "github"] => Box::new(githubcmd::github),
         ["history", "purge"] => Box::new(history_purge),
@@ -1134,6 +1137,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         }
         ("store-alias", _) => key!("doctor-store-alias"),
         ("hub-event-refused", _) => key!("doctor-hub-event-refused"),
+        ("event-buffer-set-aside", _) => key!("doctor-event-buffer-set-aside"),
         ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
         ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
         ("sockets-none", _) => key!("doctor-sockets-none"),

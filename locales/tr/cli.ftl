@@ -85,6 +85,7 @@ cli-usage =
       agora node typing ask | free | status [--data DİZİN]
       agora node flow status | off | give | give_and_check [--data DİZİN]
       agora node secret set AD | list | remove AD [--data DİZİN]
+      agora node reset-buffer [--data DİZİN]
       agora node account add KIND LABEL | list | use KIND ID|default | status ID | login ID | trust ID | remove ID [--data DIR] [--manifests DIR]
       agora history purge [--data DİZİN]
       agora workspaces [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
@@ -370,7 +371,12 @@ doctor-hub-policy-problems = Agora'nın klasöründeki hub-policy.toml dosyasın
 doctor-policy-unreadable = Yerel hizmetin politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra yerel hizmeti yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmetini yeniden başlatın).
 doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabilen herkese gizli dosyaları (.env dosyaları, özel anahtarlar, ...) olduğu gibi gösteriyor (politika: files.show_secret = true).
 doctor-store-alias = PATH üzerindeki `{ $program }`, Microsoft Store uygulaması ({ $detail }). Windows onu ajanın terminalinin dışında çalıştırır; bu yüzden terminalin bellek ve CPU sınırları ona ve onun başlattığı programlara ulaşmaz, terminali kapatmak da onları çalışır halde bırakabilir. MSI paketinden kurulan PowerShell sıradan bir programdır ve içeride kalır.
-doctor-hub-event-refused = Agora'nız bu makineden gelen { $detail } numaralı güncellemeyi saklayamadı: o numarayla farklı bir güncelleme zaten var, bu yüzden bağlantıyı kapattı. Bu makine ajanlarını çalıştırmaya, güncellemelerini bekletmeye devam eder ve daha sonra yeniden dener; her seferinde daha uzun, en çok bir saat bekler. Yerel hizmeti yeniden başlatmak hemen yeniden dener. Sorun sürerse bu numarayla bir hata bildirin.
+doctor-hub-event-refused = Agora'nız bu makineden gelen { $detail } numaralı güncellemeyi saklayamadı: o numarayla farklı bir güncelleme zaten var, bu yüzden bağlantıyı kapattı. Bu makine ajanlarını çalıştırmaya, güncellemelerini bekletmeye devam eder ve daha sonra yeniden dener; her seferinde daha uzun, en çok bir saat bekler. Yerel hizmeti yeniden başlatmak hemen yeniden dener. Sorun sürerse yerel hizmeti durdurun ("agora down"), "agora node reset-buffer" komutunu çalıştırın ve yeniden başlatın ("agora"): burada bekleyen güncellemeler kenara alınıp saklanır ve bu makine Agora'nıza şu an ne çalıştırdığını bildirir. Bunu bu numarayla bir hata olarak da bildirin.
+cli-reset-buffer-node-running = Yerel hizmet çalışıyor ve güncelleme tamponunu kullanıyor. Önce durdurun ("agora down"), bunu yeniden çalıştırın, sonra başlatın ("agora").
+cli-reset-buffer-not-refused = Sıfırlanacak bir şey yok: Agora'nız bu makineden bir güncellemeyi reddetmedi (agora doctor bunu söylerdi). Güncelleme tamponu olduğu gibi bırakıldı.
+cli-reset-buffer-failed = { $dir } içindeki güncelleme tamponu kenara alınamadı. Veri klasörünün sizin olduğunu ve yazılabildiğini denetleyin.
+cli-reset-buffer-done = Agora'nızın reddettiği güncelleme tamponu ({ $seq } numaralı güncellemede) kenara alındı ve destek incelemesi için { $path } konumunda saklanıyor; Agora onu hiç silmez. Yerel hizmeti başlatın ("agora"): bu makine yeni bir tampon başlatır ve Agora'nıza şu an ne çalıştırdığını bildirir. Bekleyen güncellemeler gönderilmez.
+doctor-event-buffer-set-aside = "agora node reset-buffer" ile kenara alınan bir güncelleme tamponu destek incelemesi için { $detail } konumunda saklanıyor. Agora onu hiç silmez; artık gerekmediğinde elle silin.
 doctor-agent-unsafe = { $detail }: `{ $program }` Agora tarafından kurulmuş, ancak klasörü ya da dosyası güvenli değil (başka bir kullanıcı değiştirebilir); bu yüzden kullanılmıyor: varsa PATH üzerindeki kullanılır. `agora agent install` ile yeniden kurun ya da kurulum klasörlerini yalnızca size ait yapın.
 doctor-registry-kinds = Herkese açık ajan listesinden { $detail ->
         [one] 1 ajan
@@ -682,7 +688,7 @@ cli-takeover-question = Doğrulamak için önceki makinenin adını ({ $old }) y
 cli-takeover-not-asked = Hiçbir şey değişmedi: bu etkileşimli bir terminal değil. Bir terminalde, ya da gösterdiklerini denetledikten sonra --yes --old-hub AD ile çalıştırın.
 cli-takeover-old-hub-mismatch = Dışa aktarılan dosya "{ $old }" makinesine ait. Siz "{ $given }" girdiniz. Hiçbir şey değiştirilmedi.
 cli-takeover-no-address = { $listen } adresini dinleyen bir Agora, başka bir makinenin arayabileceği bir adres göstermiyor. Bu makinenin adresiyle --listen verin (örneğin 0.0.0.0:7443). Hiçbir şey değişmedi.
-cli-takeover-done = Bu makine artık { $epoch }. Dönemin kaydını tutuyor. Agora'ını { $listen } üzerinde başlatın ("agora hub run --listen { $listen }" ya da "agora up"); onu bulan makineler izler. Bu makinenin kendi yerel hizmeti hâlâ eski Agora'nın sertifikasına bağlı: burada da "agora node follow { $file }" çalıştırın. Onu bulamayan bir makine için: "agora node follow { $file }".
+cli-takeover-done = Bu makine artık { $epoch }. Dönemin kaydını tutuyor. Agora'ını { $listen } üzerinde başlatın ("agora hub run --listen { $listen }" ya da "agora"); onu bulan makineler izler. Bu makinenin kendi yerel hizmeti hâlâ eski Agora'nın sertifikasına bağlı: burada da "agora node follow { $file }" çalıştırın. Onu bulamayan bir makine için: "agora node follow { $file }".
 cli-takeover-offer-standby = { $old } dönem { $epoch } olarak, bu makinenin yedek kopyasından devralınsın ({ $pos } konumu kaydedilmiş).
 cli-takeover-standby-behind = Agora ile son temasında kopyada, bildiği en son Agora konumuna ({ $seconds } sn önce öğrenildi) göre en az { $positions } konum eksikti; Agora'nın bundan sonra sakladıkları bilinmiyor.
 cli-takeover-standby-behind-unknown = Kopyanın son temasında ne kadar geride olduğu bilinmiyor: yedek o zamandan beri kesintisiz çalışmıyordu ya da Agora'nın başını hiç duymadı.

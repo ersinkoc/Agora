@@ -870,6 +870,14 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             out.push(check("hub-event-refused", Status::Warn, param));
         }
     }
+    // t-10727: buffers the owner set aside with `agora node reset-buffer`, kept for a support look; Agora never removes them.
+    for aside in crate::event_buffer::refused_set_asides(&data_dir.join("events")) {
+        out.push(check(
+            "event-buffer-set-aside",
+            Status::Ok,
+            aside.display().to_string(),
+        ));
+    }
 
     out.push(check(
         "skip-permissions",
