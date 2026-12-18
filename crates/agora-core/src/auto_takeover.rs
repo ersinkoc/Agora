@@ -512,6 +512,18 @@ mod tests {
     }
 
     #[test]
+    fn membership_includes_candidates_and_voters_but_excludes_the_hub_and_outsiders() {
+        let p = part();
+        for id in ["mac", "white", "gmk"] {
+            assert!(p.is_member(&n(id)), "{id}");
+        }
+        // The hub counts toward the majority but is not in the member list.
+        for id in ["hub", "stranger", "mac2"] {
+            assert!(!p.is_member(&n(id)), "{id}");
+        }
+    }
+
+    #[test]
     fn each_candidate_waits_a_step_more_for_every_candidate_before_it() {
         let p = part();
         assert_eq!(p.candidate_wait_ms(&n("mac")), Some(90_000));
