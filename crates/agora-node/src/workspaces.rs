@@ -1219,6 +1219,98 @@ impl Workspaces {
             .sum()
     }
 
+    /// ADR-0064 Amendment B (t-10726): the folder whose build output a person may have removed although the node did not make it. It
+    /// is the Git top of `path` when `path` is a selected folder (ADR-0052) that an agent of this node works or worked in (`known`, from
+    /// the session ledger), or the Git top of one. A folder is never chosen only because a window names it, and never one in the node's
+    /// worktree folder (those are its records'). `None` for anything else.
+    pub fn selected_top(&self, path: &Path, known: &[PathBuf]) -> Option<PathBuf> {
+        if !path.is_absolute() {
+            return None;
+        }
+        let canonical = |p: &Path| agora_platform::canonicalize_plain(p).ok();
+        let wanted = canonical(path)?;
+        let root = canonical(&self.root).unwrap_or_else(|| self.root.clone());
+        let mut seen: Vec<PathBuf> = Vec::new();
+        for k in known {
+            let Some(k) = canonical(k) else {
+                continue;
+            };
+            // `path` is that folder or its Git top, so at or above it: no Git is asked for any other.
+            if !k.starts_with(&wanted) || seen.contains(&k) {
+                continue;
+            }
+            seen.push(k.clone());
+            let Some(top) = git::discover_checkout(&k)
+                .ok()
+                .and_then(|c| canonical(&c.root))
+            else {
+                continue;
+            };
+            if (wanted == k || wanted == top) && !top.starts_with(&root) {
+                return Some(top);
+            }
+        }
+        None
+    }
+
+    /// ADR-0064 Amendment B (t-10726): removes the build output of the selected folder `top` (from [`Self::selected_top`]), or with
+    /// `dry_run` names it. The rule is a worktree's ([`Self::build_output_names`]): a real folder at the top that git ignores and that
+    /// holds nothing tracked, `target` beside a `Cargo.toml`, `node_modules` beside a `package.json`, and the owner's
+    /// `workspaces.build_output`. The folder itself always stays. Nothing goes while an agent works at or below it (`users` is asked
+    /// before and again right before each removal), and each removal checks the folder is still the one held at its path.
+    pub fn clean_selected(
+        &self,
+        top: &Path,
+        users: &dyn Fn() -> Users,
+        dry_run: bool,
+        now_ms: u64,
+        by: &'static str,
+    ) -> Outcome {
+        let outcome = |action| Outcome {
+            path: top.to_path_buf(),
+            branch: String::new(),
+            action,
+            needed: Vec::new(),
+        };
+        if users().of(top) == Use::Busy {
+            return outcome(Action::Kept(State::InUse));
+        }
+        let moved = || outcome(Action::Kept(State::LeftBehind(Reason::Moved)));
+        if !real_dir(top) {
+            return moved();
+        }
+        let extra = self.settings().build_output;
+        let names = Self::build_output_names(top, &extra).unwrap_or_default();
+        if dry_run {
+            return outcome(Action::WouldRemoveBuildOutput(names));
+        }
+        let Ok(held) = agora_platform::HeldFolder::open(top) else {
+            return moved();
+        };
+        let mut removed: Vec<String> = Vec::new();
+        for name in names {
+            let dir = top.join(&name);
+            // Asked again right before: still a real folder, the folder still the one held, nobody started in it meanwhile.
+            // `remove_dir_all` never follows a link inside it.
+            if !real_dir(&dir) || !held.in_place() || users().of(top) == Use::Busy {
+                continue;
+            }
+            if std::fs::remove_dir_all(&dir).is_ok() {
+                removed.push(name);
+            }
+        }
+        if !removed.is_empty() {
+            self.log_at(
+                now_ms,
+                &format!("build-output-removed:{}", removed.join(",")),
+                top,
+                "",
+                by,
+            );
+        }
+        outcome(Action::BuildOutputRemoved(removed))
+    }
+
     /// ADR-0064 decision 4: removes the default build output folders of a left-behind workspace and those the owner named
     /// (`extra`, Amendment A), under a claim, once.
     fn remove_build_output(
@@ -1290,12 +1382,13 @@ impl Workspaces {
 
     /// One line in `workspaces.log`: time, what, by whom, place, branch.
     fn log(&self, now_ms: u64, what: &str, r: &Record, by: &str) {
+        self.log_at(now_ms, what, &r.links.work, &r.branch, by);
+    }
+
+    /// [`Self::log`] for a folder with no record (a selected folder, ADR-0064 Amendment B).
+    fn log_at(&self, now_ms: u64, what: &str, place: &Path, branch: &str, by: &str) {
         use std::io::Write;
-        let line = format!(
-            "{now_ms}\t{what}\t{by}\t{}\t{}\n",
-            r.links.work.display(),
-            r.branch
-        );
+        let line = format!("{now_ms}\t{what}\t{by}\t{}\t{branch}\n", place.display());
         if let Ok(mut f) = agora_platform::open_append_private(&self.dir.join(LOG_FILE)) {
             let _ = f.write_all(line.as_bytes());
         }

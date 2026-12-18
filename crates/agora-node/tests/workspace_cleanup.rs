@@ -1066,3 +1066,133 @@ fn a_person_removes_only_the_build_output_and_the_workspace_stays() {
     assert_eq!(rig.ws.build_output_bytes(&rig.work), 0);
     assert!(rig.log().contains("build-output-removed:target"));
 }
+
+/// ADR-0064 Amendment B (t-10726): a selected folder is chosen only as an agent's folder or its Git top, never in the node's worktree
+/// folder; its build output goes by a worktree's rule (git ignores it, nothing tracked in it, beside its project file or named by the
+/// owner), never while an agent works there, and the folder and its work stay.
+#[test]
+fn a_selected_folders_build_output_goes_by_the_worktree_rule_and_nothing_else() {
+    let r = Rig::new("selected");
+    let c = &r.checkout;
+    fs::write(c.join(".git/info/exclude"), "/dist/\n/build/\n/notes/\n").unwrap();
+    fs::write(c.join("Cargo.toml"), "[package]\n").unwrap();
+    fs::write(c.join("package.json"), "{}\n").unwrap();
+    for d in ["target/debug", "node_modules/x", "dist", "notes", "sub"] {
+        fs::create_dir_all(c.join(d)).unwrap();
+    }
+    fs::write(c.join("target/debug/big"), vec![0u8; 4096]).unwrap();
+    fs::write(c.join("node_modules/x/index.js"), "x\n").unwrap();
+    fs::write(c.join("dist/app.js"), "x\n").unwrap();
+    fs::write(c.join("notes/keep.md"), "mine\n").unwrap();
+    // A folder the owner names that holds a tracked file (added before it was ignored) is not build output.
+    fs::create_dir_all(c.join("build")).unwrap();
+    fs::write(c.join("build/tracked.txt"), "t\n").unwrap();
+    run_git(c, &["add", "-f", "build/tracked.txt"]);
+    run_git(c, &["commit", "-q", "-m", "tracked build file"]);
+    let mut s = r.ws.settings();
+    s.build_output = vec!["dist".into(), "build".into()];
+    r.ws.set_settings(s);
+
+    // Which folder: the agent's own or its Git top, nothing else.
+    let known = vec![c.join("sub")];
+    assert_eq!(r.ws.selected_top(c, &known).as_deref(), Some(c.as_path()));
+    assert_eq!(
+        r.ws.selected_top(&c.join("sub"), &known).as_deref(),
+        Some(c.as_path())
+    );
+    assert_eq!(
+        r.ws.selected_top(&c.join("notes"), &known),
+        None,
+        "no agent's folder"
+    );
+    assert_eq!(r.ws.selected_top(c, &[]), None, "named, but no agent's");
+    assert_eq!(
+        r.ws.selected_top(Path::new("repo"), &known),
+        None,
+        "not absolute"
+    );
+    assert_eq!(
+        r.ws.selected_top(&r.work, std::slice::from_ref(&r.work)),
+        None,
+        "a worktree the node made is its record's, not a selected folder"
+    );
+    assert_eq!(
+        r.ws.selected_top(&r.root, std::slice::from_ref(&r.work)),
+        None
+    );
+
+    let free = || Users::from_ledger(&[]);
+    let busy = || {
+        let mut u = Users::default();
+        u.busy(&c.join("sub"));
+        u
+    };
+    let all = vec!["target".to_string(), "node_modules".into(), "dist".into()];
+    // While an agent works below it nothing goes, not even in a dry run's answer.
+    for dry in [true, false] {
+        let o = r.ws.clean_selected(c, &busy, dry, T0, "window");
+        assert_eq!(o.action, Action::Kept(State::InUse), "dry {dry}");
+    }
+    let o = r.ws.clean_selected(c, &free, true, T0, "window");
+    assert_eq!(o.path, *c);
+    assert_eq!(o.action, Action::WouldRemoveBuildOutput(all.clone()));
+    assert!(
+        c.join("target/debug/big").is_file(),
+        "a dry run removes nothing"
+    );
+    let o = r.ws.clean_selected(c, &free, false, T0, "window");
+    assert_eq!(o.action, Action::BuildOutputRemoved(all));
+    for gone in ["target", "node_modules", "dist"] {
+        assert!(!c.join(gone).exists(), "{gone}");
+    }
+    for kept in [
+        "a.txt",
+        "Cargo.toml",
+        "package.json",
+        "build/tracked.txt",
+        "notes/keep.md",
+        "sub",
+    ] {
+        assert!(c.join(kept).exists(), "{kept} stays");
+    }
+    assert!(
+        r.log()
+            .lines()
+            .any(|l| l.contains("build-output-removed:target,node_modules,dist\twindow\t")),
+        "{}",
+        r.log()
+    );
+    // Nothing left to remove: an empty answer, not an error.
+    let o = r.ws.clean_selected(c, &free, false, T0, "window");
+    assert_eq!(o.action, Action::BuildOutputRemoved(Vec::new()));
+}
+
+/// ADR-0064 Amendment B (t-10726): a link where build output would be is never followed, and what it points at stays.
+#[cfg(unix)]
+#[test]
+fn a_selected_folders_linked_build_output_is_never_followed() {
+    let r = Rig::new("selected-link");
+    let c = &r.checkout;
+    fs::write(c.join("Cargo.toml"), "[package]\n").unwrap();
+    let outside = r.top.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("precious"), "p\n").unwrap();
+    std::os::unix::fs::symlink(&outside, c.join("target")).unwrap();
+    fs::create_dir_all(c.join("node_modules")).unwrap();
+    fs::write(c.join("package.json"), "{}\n").unwrap();
+    std::os::unix::fs::symlink(&outside, c.join("node_modules/linked")).unwrap();
+    let free = || Users::from_ledger(&[]);
+    let o = r.ws.clean_selected(c, &free, false, T0, "window");
+    assert_eq!(
+        o.action,
+        Action::BuildOutputRemoved(vec!["node_modules".into()])
+    );
+    assert!(
+        outside.join("precious").is_file(),
+        "a link's target is never removed"
+    );
+    assert!(
+        fs::symlink_metadata(c.join("target")).is_ok(),
+        "the link itself stays"
+    );
+}

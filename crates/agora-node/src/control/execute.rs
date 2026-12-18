@@ -2364,9 +2364,42 @@ fn workspaces_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })
         }
         Cmd::WorkspacesClean(w) => {
-            let paths: Vec<PathBuf> = w.paths.iter().map(PathBuf::from).collect();
+            let mut paths: Vec<PathBuf> = w.paths.iter().map(PathBuf::from).collect();
+            // ADR-0064 Amendment B (t-10726): with `build_output_only`, a named path the node did not record may be a selected folder
+            // an agent of this node works or worked in (from the session ledger, never only because it is named). It is resolved to
+            // its Git top here, every path before anything is touched; any other is `workspace.unknown`, as before.
+            let mut selected: Vec<PathBuf> = Vec::new();
+            if w.build_output_only && !paths.is_empty() {
+                let recorded: Vec<PathBuf> =
+                    ws.records().into_iter().map(|r| r.links.work).collect();
+                let known: Vec<PathBuf> = ctx.ledger.as_ref().map_or_else(Vec::new, |l| {
+                    l.entries()
+                        .into_iter()
+                        .filter(|e| e.directory && !e.managed_worktree && !e.folder.is_empty())
+                        .map(|e| PathBuf::from(e.folder))
+                        .collect()
+                });
+                let mut chosen: Vec<PathBuf> = Vec::new();
+                for p in paths {
+                    if recorded.contains(&p) {
+                        chosen.push(p);
+                    } else if let Some(top) = ws.selected_top(&p, &known) {
+                        if !selected.contains(&top) {
+                            selected.push(top);
+                        }
+                    } else {
+                        return Err(Error::new(ErrorCode::WorkspaceUnknown)
+                            .with("path", p.to_string_lossy().as_ref()));
+                    }
+                }
+                paths = chosen;
+            }
+            // Only selected folders: no recorded workspace is touched (an empty list would mean every one).
+            let records_too = selected.is_empty() || !paths.is_empty();
             // Measured before, so each outcome can say what it freed (or would free).
-            let targets: Vec<PathBuf> = if paths.is_empty() {
+            let targets: Vec<PathBuf> = if !records_too {
+                Vec::new()
+            } else if paths.is_empty() {
                 ws.records().into_iter().map(|r| r.links.work).collect()
             } else {
                 paths.clone()
@@ -2390,12 +2423,15 @@ fn workspaces_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 from_window: true,
             };
             let never = AtomicBool::new(false);
-            let outcomes = ws
-                .clean_chosen(&users, now, &paths, how, w.build_output_only, &never)
-                .map_err(|p| {
-                    Error::new(ErrorCode::WorkspaceUnknown)
-                        .with("path", p.to_string_lossy().as_ref())
-                })?;
+            let outcomes = if records_too {
+                ws.clean_chosen(&users, now, &paths, how, w.build_output_only, &never)
+                    .map_err(|p| {
+                        Error::new(ErrorCode::WorkspaceUnknown)
+                            .with("path", p.to_string_lossy().as_ref())
+                    })?
+            } else {
+                Vec::new()
+            };
             let mut out = Vec::new();
             for o in outcomes {
                 let (whole, build) = before.get(&o.path).copied().unwrap_or((0, 0));
@@ -2437,6 +2473,37 @@ fn workspaces_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     removed,
                     freed_bytes: freed,
                     needed: o.needed.into_iter().take(MAX_NEEDED).collect(),
+                });
+            }
+            for top in &selected {
+                let build = ws.build_output_bytes(top);
+                let o = ws.clean_selected(top, &users, w.dry_run, now, "window");
+                let (action, state, why, removed, freed) = match o.action {
+                    Action::WouldRemoveBuildOutput(names) => {
+                        ("would-remove", String::new(), String::new(), names, build)
+                    }
+                    Action::BuildOutputRemoved(names) => {
+                        let freed = build.saturating_sub(ws.build_output_bytes(top));
+                        (
+                            "build-output-removed",
+                            String::new(),
+                            String::new(),
+                            names,
+                            freed,
+                        )
+                    }
+                    Action::Kept(s) => ("kept", s.code().to_string(), reason(s), Vec::new(), 0),
+                    // Not answered for a selected folder: it is never removed or forgotten.
+                    Action::Removed | Action::WouldRemove | Action::Forgotten => continue,
+                };
+                out.push(v1::WorkspaceCleanOutcome {
+                    path: o.path.to_string_lossy().into_owned(),
+                    action: action.to_string(),
+                    state,
+                    reason: why,
+                    removed,
+                    freed_bytes: freed,
+                    needed: Vec::new(),
                 });
             }
             Ok(v1::CommandOk {

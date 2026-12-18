@@ -42,6 +42,9 @@ pub const CAPABILITIES: &[&str] = &[
     "directory.list",
     // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
     "workspaces.v1",
+    // ADR-0064 Amendment B (t-10726): `WorkspacesClean` with `build_output_only` also takes a selected folder an agent of this node
+    // works or worked in, and removes only its build output.
+    "workspaces.selected.v1",
     // t-606: a start an ACP agent's sign-in stopped is kept, and the owner's signed `AgentSignIn` signs it in.
     crate::sign_ins::CAPABILITY,
     // ADR-0089 decision 4 (M3.3): older pages of a conversation from the node's transcripts (`ChatHistory`).

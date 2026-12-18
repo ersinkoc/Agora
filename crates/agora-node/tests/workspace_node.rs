@@ -392,3 +392,106 @@ fn the_window_lists_and_cleans_the_nodes_workspaces_through_its_commands() {
         .collect();
     assert_eq!(by, ["window", "window"], "{log}");
 }
+
+/// ADR-0064 Amendment B (t-10726): the window's "Clean build output" for a selected folder an agent of the node works in: only with
+/// `build_output_only`, only for a folder in its ledger (never one only named), nothing while the agent runs, then its build output
+/// alone; the folder is never listed or removed.
+#[test]
+fn the_window_cleans_a_selected_folders_build_output_and_nothing_else() {
+    if !(agora_platform::PTY_SUPPORTED && agora_platform::LOCAL_SOCKETS_SUPPORTED) {
+        return;
+    }
+    let e = Env::new("selected");
+    let repo = e.root.join("repo");
+    std::fs::write(repo.join(".git/info/exclude"), "/target/\n").unwrap();
+    std::fs::write(repo.join("Cargo.toml"), "[package]\n").unwrap();
+    std::fs::create_dir_all(repo.join("target/debug")).unwrap();
+    std::fs::write(repo.join("target/debug/big"), vec![0u8; 8192]).unwrap();
+    let a = e.launch_in(&repo, false);
+    // A worktree the node made, free once its agent ended: a request that names only the selected folder never touches it (its empty
+    // list of recorded paths is not "every workspace").
+    let w = e.launch_in(&repo, true);
+    let clean = |e: &Env, path: &Path, build_output_only: bool, dry_run: bool| {
+        e.client()
+            .call(Cmd::WorkspacesClean(v1::WorkspacesClean {
+                paths: vec![path.to_string_lossy().into_owned()],
+                build_output_only,
+                dry_run,
+                authorization: None,
+            }))
+            .unwrap()
+    };
+    let outcome = |r: Result<v1::CommandOk, _>| match r {
+        Ok(v1::CommandOk {
+            result: Some(Ok_::WorkspacesClean(r)),
+        }) => {
+            assert_eq!(r.outcomes.len(), 1, "{r:?}");
+            r.outcomes.into_iter().next().unwrap()
+        }
+        other => panic!("{other:?}"),
+    };
+    // While its agent runs nothing goes.
+    let o = outcome(clean(&e, &repo, true, true));
+    assert_eq!(
+        (o.action.as_str(), o.state.as_str()),
+        ("kept", "in-use"),
+        "{o:?}"
+    );
+    e.stop(&a);
+    e.stop(&w);
+    e.wait("both agents ended in the ledger", |e| {
+        [&a, &w]
+            .iter()
+            .all(|id| e.node().ledger.get(id).is_some_and(|x| x.ended))
+    });
+    e.node().ledger.flush().unwrap();
+    let worktrees = || match e
+        .client()
+        .call(Cmd::WorkspacesList(v1::WorkspacesList::default()))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(Ok_::WorkspacesList(l)) => l.workspaces,
+        other => panic!("{other:?}"),
+    };
+    let made = worktrees();
+    assert_eq!(made.len(), 1, "{made:?}");
+    let made = PathBuf::from(&made[0].path);
+    // It could go now: a person's clean-up naming it would remove it.
+    match clean(&e, &made, false, true).unwrap().result {
+        Some(Ok_::WorkspacesClean(r)) => assert_eq!(r.outcomes[0].action, "would-remove", "{r:?}"),
+        other => panic!("{other:?}"),
+    }
+    // A folder no agent of the node works in, and the agent's folder without `build_output_only`, stay refused.
+    for (path, build) in [(e.root.join("plain"), true), (repo.clone(), false)] {
+        let refused = clean(&e, &path, build, true).unwrap_err();
+        assert_eq!(refused.code, "workspace.unknown", "{path:?} {refused:?}");
+    }
+    let o = outcome(clean(&e, &repo, true, true));
+    assert_eq!(o.action, "would-remove", "{o:?}");
+    assert_eq!(o.removed, vec!["target".to_string()]);
+    assert!(o.freed_bytes >= 8192, "{o:?}");
+    assert!(repo.join("target/debug/big").is_file());
+    let o = outcome(clean(&e, &repo, true, false));
+    assert_eq!(o.action, "build-output-removed", "{o:?}");
+    assert_eq!(o.removed, vec!["target".to_string()]);
+    assert!(o.freed_bytes >= 8192, "{o:?}");
+    assert_eq!(
+        Path::new(&o.path),
+        agora_platform::canonicalize_plain(&repo).unwrap()
+    );
+    assert!(!repo.join("target").exists());
+    assert!(repo.join("a.txt").is_file() && repo.join("Cargo.toml").is_file());
+    // The node's own worktree is untouched by both (each answer above held the selected folder alone), and the selected folder is
+    // never one of the node's workspaces.
+    assert!(made.join("a.txt").is_file(), "{made:?}");
+    let listed = worktrees();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(PathBuf::from(&listed[0].path), made);
+    let log = std::fs::read_to_string(e.root.join("data/workspaces/workspaces.log")).unwrap();
+    assert!(
+        log.contains("\tbuild-output-removed:target\twindow\t"),
+        "{log}"
+    );
+}

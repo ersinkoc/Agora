@@ -115,6 +115,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "task.dispatch",
     // ADR-0064 decision 3: the window offers a machine's workspace clean-up only where the machine answers it.
     "workspaces.v1",
+    // ADR-0064 Amendment B (t-10726): the window offers "Clean build output" for a selected folder only where the machine does it.
+    "workspaces.selected.v1",
     // ADR-0145 point 2: the window sends Helper's first message to a terminal agent only where its machine waits for the ready screen.
     "prompt.startup",
     // ADR-0142: the window offers "Install on this machine" only where the machine installs from its own signed list.
@@ -4563,6 +4565,7 @@ pub(crate) mod tests {
         let names: Vec<String> = [
             "directory.list",
             "workspaces.v1",
+            "workspaces.selected.v1",
             "task.dispatch",
             "prompt.startup",
             "agents.install",
@@ -4576,6 +4579,7 @@ pub(crate) mod tests {
                 "agents.install",
                 "prompt.startup",
                 "task.dispatch",
+                "workspaces.selected.v1",
                 "workspaces.v1"
             ]
         );

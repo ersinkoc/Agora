@@ -111,6 +111,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     "directory.list",
     // ADR-0064 decision 3: the window lists and cleans the worktrees the node made (`WorkspacesList`, `WorkspacesClean`).
     "workspaces.v1",
+    // ADR-0064 Amendment B (t-10726): a selected folder's build output through `WorkspacesClean` (the node's own check).
+    "workspaces.selected.v1",
     // ADR-0145 point 1: a prompt in a terminal agent's startup window waits for its ready screen (`agent.blocked` `reason`).
     "prompt.startup",
     // ADR-0142: installing an agent program from the node's own list (`AgentPackageList`, `AgentInstallPlan`, `AgentInstall`); a node

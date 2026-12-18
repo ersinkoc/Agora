@@ -86,8 +86,8 @@ Not built:
   (docs/ux/main-window.md): what can go, what stays and why, the space freed, **Clean build output**, and a removal of exactly the
   paths ticked; a closed agent's **Remove workspace…** opens it for that agent's workspace alone. The terminal client has it too (5fdda649a, t-617): **Clean up workspaces on a machine…** and a closed agent's own removal.
 - ~~**Needs a manifest-format change:** `[workspace] clean = [...]` (decision 4)~~: built as a node policy line instead (Amendment A).
-- Decision 1's cost hint in the start window ("needs about N MB of disk"); build output of selected folders (open question: only
-  offered, never automatic) is not offered.
+- ~~Decision 1's cost hint in the start window ("needs about N MB of disk"); build output of selected folders (open question: only
+  offered, never automatic) is not offered.~~ The hint is dropped and selected folders' build output is offered (Amendment B).
 - **Decision 6, built (t-6763):** a start over the cap runs the node's own pass first. The refusal wakes it, and a start that holds no
   supervisor lock (an agent start through the node's control commands, `PreparedStart::make_worktree`) waits for that pass to finish, at most 20 s,
   then looks again once (`Workspaces::room_after_clean`); it is refused, with the same `node.resource_limit`, only when that was not
@@ -119,3 +119,26 @@ the ignored-files rule for removing a whole worktree (2026-11-27: only `DISPOSAB
 `Cargo.toml` may go with it); once its build output is removed, a worktree whose other ignored paths are all disposable may later be
 removed whole as before. No schema change; the window's clean-up buttons are still the schema step.
 
+
+## Amendment B: build output of a selected folder is offered; the size hint and removing a workspace that holds work are dropped
+
+Date: 2026-12-18. The maintainer's decision of 2026-12-13 (`docs/backlog/decisions.md`, seventh round, item 24 (b), t-6764): build the
+"Clean build output" offer only, with no schema; drop the start window's size hint and removing a workspace that holds work.
+
+- **Dropped:** decision 1's "needs about N MB of disk and a branch" in the start window, and decision 3's removal of a workspace that
+  holds work with a confirmation naming the loss. Removing such a workspace stays a manual `git worktree remove`; nothing in the node,
+  the CLI or a window does it.
+- **The open question on selected folders is answered: offered, never automatic.** A person may have the build output of a selected
+  folder (ADR-0052) removed, a folder the node did not make, through the existing `WorkspacesClean` with `build_output_only` (no new
+  message), from a node that offers the capability `workspaces.selected.v1` (t-10726):
+  - **Which folder.** Only a folder an agent of this node works or worked in as a selected folder (a directory agent in its session
+    ledger, not one in a separate worktree the node made), named as that folder or as its Git top; the node removes from the Git top.
+    A folder is never chosen only because a window names it, and never one in the node's worktree folder (those are its records').
+    Any other path is `workspace.unknown`, as before, every path checked before anything is touched. Without `build_output_only` such a
+    path is refused too: a selected folder is never removed, listed by `WorkspacesList` or touched by the node's own pass.
+  - **What goes** is decision 4's and Amendment A's rule for a worktree: a real folder at the top that git ignores and that holds
+    nothing tracked, `target` beside a `Cargo.toml`, `node_modules` beside a `package.json`, and the owner's
+    `workspaces.build_output` names. Nothing is guessed, and a link is never followed. A dry run names the folders and their size first.
+  - **Never while in use:** while an agent runs at or below it, or waits to be resumed there, the answer is `kept` with state `in-use`
+    and nothing goes; it is asked again right before each removal, and each removal checks the folder is still the one held at its
+    path. Each removal is a line in `workspaces.log` (`build-output-removed:<names>`, by `window`).
