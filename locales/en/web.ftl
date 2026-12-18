@@ -6368,6 +6368,14 @@ everyone-receipt = { everyone-delivered }. Queued for { $machines ->
        *[other] { $machines } machines
     }.
 everyone-rate = The sending limit has been reached. Try again later.
+everyone-rate-seconds = You can message everyone once a minute and { $limit } times an hour. Try again in { $seconds ->
+    [one] one second
+   *[other] { $seconds } seconds
+    }.
+everyone-rate-minutes = You can message everyone once a minute and { $limit } times an hour. Try again in { $minutes ->
+    [one] one minute
+   *[other] { $minutes } minutes
+    }.
 everyone-forbidden = Only the owner can message everyone.
 everyone-limit = Narrow the selection to at most 1,000 agents.
 everyone-invalid = Remove the null character from your message.

@@ -9,6 +9,19 @@ import { Icon } from './Icon';
 import './everyone.css';
 
 export const Everyone = createContext<EveryoneAccess | undefined>(undefined);
+/** A line under the composer: its key and the words it takes. */
+type Issue = { key: string; args?: Record<string, string | number> };
+
+/** ADR-0192 (t-10734): the hub's rate refusal says how many an hour and, from a hub that sends `retry_after_s`, when the person can
+ * send again (minutes rounded up from a minute on); an older hub's refusal keeps the general text. */
+export function rateIssue(params: Record<string, unknown> | undefined): Issue {
+  const seconds = Number(params?.retry_after_s);
+  const limit = String(params?.limit ?? '6');
+  if (!Number.isFinite(seconds) || seconds <= 0) return { key: 'everyone-rate' };
+  const whole = Math.ceil(seconds);
+  return whole < 60 ? { key: 'everyone-rate-seconds', args: { limit, seconds: whole } }
+    : { key: 'everyone-rate-minutes', args: { limit, minutes: Math.ceil(whole / 60) } };
+}
 const headings = { projectIds: 'shell-group-projects', nodeIds: 'shell-group-machines', kinds: 'everyone-kinds' };
 
 export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess; phone?: boolean }) {
@@ -19,7 +32,7 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const retry = useRef<{ key: string; draft: Draft } | undefined>(undefined);
-  const [result, setResult] = useState<Receipt | string>();
+  const [result, setResult] = useState<Receipt | Issue>();
   const { fleet, machines, history, runs } = access;
   const target = useMemo(() => audience(fleet, machines, scope, runs), [fleet, machines, scope, runs]);
   const { text, bytes, valid } = messageSize(body);
@@ -28,8 +41,8 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
   const canSend = valid && !tooMany && ready;
   const now = Date.now();
   const reach = t('everyone-count', { count: target.count, machines: target.machines });
-  const issue = tooMany ? 'everyone-limit' : bytes > TEAM_CHAT_MAX_BYTES ? 'team-chat-post-too-long'
-    : bytes && !valid ? 'everyone-invalid' : typeof result === 'string' ? result : undefined;
+  const issue: Issue | undefined = tooMany ? { key: 'everyone-limit' } : bytes > TEAM_CHAT_MAX_BYTES ? { key: 'team-chat-post-too-long' }
+    : bytes && !valid ? { key: 'everyone-invalid' } : result && 'key' in result ? result : undefined;
 
   function edit() {
     retry.current = undefined;
@@ -59,10 +72,10 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
       setResult(receipt);
     } catch (e) {
       const error = e as { code?: string; params?: Record<string, string> } | undefined;
-      setResult(error?.code === 'rate.limited' ? (String(error.params?.limit) === '32' ? 'everyone-queue' : 'everyone-rate')
-        : error?.code === 'auth.forbidden' ? 'everyone-forbidden'
-        : error?.params?.field === 'scope' ? 'everyone-limit'
-        : error?.code === 'mesh.body_too_large' ? 'team-chat-post-too-long' : 'team-chat-post-failed');
+      setResult(error?.code === 'rate.limited' ? (String(error.params?.limit) === '32' ? { key: 'everyone-queue' } : rateIssue(error.params))
+        : { key: error?.code === 'auth.forbidden' ? 'everyone-forbidden'
+          : error?.params?.field === 'scope' ? 'everyone-limit'
+          : error?.code === 'mesh.body_too_large' ? 'team-chat-post-too-long' : 'team-chat-post-failed' });
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -109,8 +122,8 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
         </fieldset>
         <footer className="flex flex-wrap items-center justify-end gap-3">
           <div className="me-auto min-w-0" role="status">
-            {issue ? <span className="text-danger">{t(issue)}</span>
-              : result && typeof result !== 'string' ? <span>{t('everyone-receipt', { count: result.delivered, machines: result.waiting })}</span>
+            {issue ? <span className="text-danger">{t(issue.key, issue.args)}</span>
+              : result && !('key' in result) ? <span>{t('everyone-receipt', { count: result.delivered, machines: result.waiting })}</span>
               : !ready ? <span className="text-muted">{t('everyone-none')}</span> : null}
           </div>
           <span className="text-caption text-muted tabular-nums">{t('everyone-bytes', { count: bytes })}</span>

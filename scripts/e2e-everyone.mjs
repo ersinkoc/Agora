@@ -60,6 +60,20 @@ try {
   await sent.waitFor();
   assert.equal(await sent.count(), 1);
   console.log('ok  Everyone reaches two projects once, retained after reload');
+  // t-10734: a second message within the minute is refused, and the room says the limit and when to try again (the hub's
+  // retry_after_s, about a minute here).
+  await room.locator('textarea').fill('A second one too soon');
+  await room.locator('button[type=submit]').click();
+  const status = room.locator('footer [role=status]');
+  await status.filter({ hasText: 'once a minute' }).waitFor();
+  assert.match(await status.innerText(), /^You can message everyone once a minute and 6 times an hour\. Try again in (\d+ seconds|one minute)\.$/);
+  assert.equal(await room.locator('textarea').inputValue(), 'A second one too soon');
+  const shots = process.env.E2E_SHOTS ?? work;
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme });
+    await room.locator('form').screenshot({ path: join(shots, `everyone-rate-${colorScheme}.png`) });
+  }
+  console.log(`ok  a refused message to everyone says when to try again (screens in ${shots})`);
 } finally {
   for (const client of clients) client.close();
   await stack.close();

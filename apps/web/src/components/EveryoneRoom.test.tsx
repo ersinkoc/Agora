@@ -7,7 +7,7 @@ import { allAgents, audience, canMessageEveryone, EVERYONE_CAPABILITY, everyoneP
 import { applyEvent, emptyView, fromSnapshot } from '../net/view';
 import { ChatFolders } from '../shell/ChatPlace';
 import { PhoneChat } from '../phone/PhoneChat';
-import { Everyone, EveryoneRoom } from './EveryoneRoom';
+import { Everyone, EveryoneRoom, rateIssue } from './EveryoneRoom';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 setLanguage('en');
@@ -143,5 +143,43 @@ it('keeps a failed draft and its deadline and key, ignores duplicate submit, cle
     expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
     expect(input.value).toBe('');
     expect(wake.checked).toBe(false);
+  } finally { await act(async () => root.unmount()); }
+});
+
+it('says when the person can message everyone again, and keeps the general text for an older hub (t-10734)', async () => {
+  expect(rateIssue({ limit: '6', retry_after_s: '42' })).toEqual({ key: 'everyone-rate-seconds', args: { limit: '6', seconds: 42 } });
+  expect(rateIssue({ limit: '6', retry_after_s: '59' })).toEqual({ key: 'everyone-rate-seconds', args: { limit: '6', seconds: 59 } });
+  expect(rateIssue({ limit: '6', retry_after_s: '59.5' })).toEqual({ key: 'everyone-rate-minutes', args: { limit: '6', minutes: 1 } });
+  expect(rateIssue({ limit: '6', retry_after_s: '60' })).toEqual({ key: 'everyone-rate-minutes', args: { limit: '6', minutes: 1 } });
+  expect(rateIssue({ limit: '6', retry_after_s: '3240' })).toEqual({ key: 'everyone-rate-minutes', args: { limit: '6', minutes: 54 } });
+  expect(rateIssue({ limit: '6', retry_after_s: '3241' })).toEqual({ key: 'everyone-rate-minutes', args: { limit: '6', minutes: 55 } });
+  for (const old of [{ limit: '6' }, { limit: '6', retry_after_s: '' }, { limit: '6', retry_after_s: '0' }, undefined]) {
+    expect(rateIssue(old)).toEqual({ key: 'everyone-rate' });
+  }
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const post = vi.fn<EveryoneAccess['post']>()
+    .mockRejectedValueOnce({ code: 'rate.limited', params: { limit: '6', retry_after_s: '42' } })
+    .mockRejectedValueOnce({ code: 'rate.limited', params: { limit: '6' } })
+    .mockRejectedValueOnce({ code: 'rate.limited', params: { limit: '32', retry_after_s: '5' } });
+  try {
+    await act(async () => root.render(<EveryoneRoom access={{ fleet, machines, history: [], post }} />));
+    const input = host.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'hello');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const status = () => host.querySelector('footer [role=status]')!.textContent;
+    const submit = async () => act(async () => {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await submit();
+    expect(status()).toBe(t('everyone-rate-seconds', { limit: '6', seconds: 42 }));
+    expect(status()).toContain('once a minute and 6 times an hour');
+    expect(status()).toContain('42 seconds');
+    await submit();
+    expect(status()).toBe(t('everyone-rate'));
+    await submit();
+    expect(status()).toBe(t('everyone-queue'));
   } finally { await act(async () => root.unmount()); }
 });
