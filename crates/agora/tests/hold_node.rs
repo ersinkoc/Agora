@@ -344,10 +344,22 @@ fn a_quiet_screen_and_mouse_tracking_survive_two_clean_node_restarts() {
         return;
     }
     let _serial = serial();
-    let rig = Rig::new("quiet-vt", &agent_ps(
-        r"printf '\033[?1002h\033[?1006hquiet-screen'; sleep 600",
-        "$esc=[char]27; [Console]::Write(($esc+'[?1002h'+$esc+'[?1006hquiet-screen')); Start-Sleep 600",
-    ));
+    // On Windows the console host keeps a program's mouse modes to itself unless the program reads virtual-terminal input, as a
+    // terminal program does (t-10544): the agent turns that on first, so its mouse mode reaches the node as a real program's would.
+    let rig = Rig::new(
+        "quiet-vt",
+        &agent_ps(
+            r"printf '\033[?1002h\033[?1006hquiet-screen'; sleep 600",
+            concat!(
+                r#"$k=Add-Type -PassThru -Name K -Namespace W -MemberDefinition '"#,
+                r#"[DllImport("kernel32.dll")]public static extern IntPtr GetStdHandle(int h);"#,
+                r#"[DllImport("kernel32.dll")]public static extern bool GetConsoleMode(IntPtr h,out uint m);"#,
+                r#"[DllImport("kernel32.dll")]public static extern bool SetConsoleMode(IntPtr h,uint m);'; "#,
+                r#"$h=$k::GetStdHandle(-10); $m=0; [void]$k::GetConsoleMode($h,[ref]$m); [void]$k::SetConsoleMode($h,($m -bor 0x200)); "#,
+                r#"$esc=[char]27; [Console]::Write(($esc+'[?1002h'+$esc+'[?1006hquiet-screen')); Start-Sleep 600"#,
+            ),
+        ),
+    );
     let mut node = rig.node();
     let id = rig.launch(&node);
     assert!(held(&node, &id));
@@ -364,9 +376,8 @@ fn a_quiet_screen_and_mouse_tracking_survive_two_clean_node_restarts() {
     };
     let original = snap(&node);
     let pid = pid_of(&node, &id);
-    if !agora_platform::TERMINAL_IN_BAND {
-        assert_ne!(original.modes.mouse_tracking, agora_vt::MouseTracking::Off);
-    }
+    assert_eq!(original.modes.mouse_tracking, agora_vt::MouseTracking::Drag);
+    assert_eq!(original.modes.mouse_encoding, agora_vt::MouseEncoding::Sgr);
     for _ in 0..2 {
         drop(node);
         node = rig.node();
