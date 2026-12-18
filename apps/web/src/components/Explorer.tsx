@@ -326,8 +326,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
               </span>}
             </>
           )}
-          <LimitChip agent={a} compact fit />
         </span>
+        <LimitChip agent={a} compact fit />
       </span>
       <NoAskBadge agent={a} nested bare />
       <FinishedMark agentId={a.id} compact />

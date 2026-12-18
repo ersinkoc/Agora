@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
+import { QuotaProvider } from './Quota';
 import { Explorer } from './Explorer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,6 +41,19 @@ const seen = (el: Element) => [...el.querySelectorAll<HTMLElement>('*')].filter(
   .map((e) => e.textContent).filter(Boolean).join(' | ');
 
 describe('the Agents place lists an agent that needs you once', () => {
+  it.each(['classic', 'minimal'])('puts the plan warning below the %s card facts only when needed', selected => {
+    localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ selected, custom: [] }));
+    const now = Date.now();
+    const obs = [{ machineId: 'laptop', tool: 'codex', window: 'five_hour', usedPercent: 96, observedAtMs: now, resetsAtMs: now + 60_000 }];
+    act(() => root.render(<QuotaProvider obs={obs} machines={new Map()}>
+      <Explorer embedded by="project" onBy={noop} spread={spread} fleet={fleet} machines={machines} open={[]} projects={[]}
+        project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} doingOf={doingOf} />
+    </QuotaProvider>));
+    const lines = selected === 'classic' ? '[data-agent-lines]' : '.card-copy';
+    expect(row('laptop/a2').querySelector(lines)?.lastElementChild?.getAttribute('data-level')).toBe('critical');
+    expect(row('laptop/a1').querySelector('[data-level]')).toBeNull();
+  });
+
   it('has no Needs you group above the projects in the window shell: the agent is in its project, its ask on its card', () => {
     render(true);
     expect(host.querySelector('[data-needs-you]')).toBeNull();

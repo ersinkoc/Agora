@@ -146,8 +146,8 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&
         <span className="card-line" data-request><span className="truncate">{visible(facts.doing || t('state-needs-you'))}</span></span>}
+      {!preview && <LimitChip agent={a} compact fit />}
     </span>
-    {!preview && <LimitChip agent={a} compact fit />}
     <NoAskBadge agent={skip ? { skipsPermissions: true } : a} session={skip} nested bare />
     {!preview && <FinishedMark agentId={a.id} compact />}
     <StatusMark state={a.state} />

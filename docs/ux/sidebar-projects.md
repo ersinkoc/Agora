@@ -161,7 +161,7 @@ Choose a sample or a live agent for the preview. The editor uses the width of th
 Choose a frame, background, logo and vertical label, then up to three fields on each of six lines. Select a slot
 to search field names and values or show only fields available for this agent. Selecting a field already in use
 moves or swaps it. The name stays on the card. Empty facts
-collapse, and a request can add a line so that even a compact card shows what needs attention. State and permission
+collapse, and a request can add a line so that even a compact card shows what needs attention. In every design, a plan limit warning gets its own line below the card details. State and permission
 marks stay visible. Switching designs keeps drafts while the editor is open. Reset edits restores just the selected design.
 Saving keeps all edits and applies the selected design. This browser stores design names, layouts and state assignments.
 Cancel discards pending edits and removals. Each save merges only edited and explicitly removed designs with the
