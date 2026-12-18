@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { sharedRevision } from '../net/share';
+import { sameProject } from '../terminal/typingGrant';
 import type { PromptSelection, SharedItem, SharedSource } from '../net/share';
 
 // Only compare a local preference with the current library. Never take instructions or a launch choice from storage.
@@ -38,7 +39,7 @@ export function PromptChoice({ source, project, kind, value, change, disabled, r
       if (active) {
         setFailed(false);
         setItems(rows.filter(x => x.kind === 'system_prompt' && x.systemPrompt
-          && (!x.scope.projectId || x.scope.projectId === project) && (!x.scope.kinds.length || x.scope.kinds.includes(kind))));
+          && (!x.scope.projectId || sameProject(x.scope.projectId, project)) && (!x.scope.kinds.length || x.scope.kinds.includes(kind))));
       }
     }, () => { if (active) setFailed(true); });
     return () => { active = false; };

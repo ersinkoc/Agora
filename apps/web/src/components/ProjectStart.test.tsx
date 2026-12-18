@@ -180,4 +180,19 @@ describe('docs/ux/sidebar-projects.md: the start entries of a project\'s menu', 
     await flush();
     expect(s.openStart).not.toHaveBeenCalled();
   });
+
+  it('quick-starts when inspected projectId differs by case or .git suffix', async () => {
+    id = 'github.com/org/repo#1';
+    rememberProjectStart(id, { node: 'laptop', kind: 'claude-code', path: '/home/a/web' });
+    const s = starting({
+      inspect: vi.fn(async (_node: string, path: string): Promise<DirectoryInfo> => ({
+        path, projectId: 'github.com/Org/Repo.git#1', gitRoot: path, branch: 'main', portable: true,
+      })),
+    });
+    act(() => root.render(<Harness s={s} r={row()} />));
+    act(() => plus().click());
+    await flush();
+    expect(s.launch).toHaveBeenCalledTimes(1);
+    expect(s.openStart).not.toHaveBeenCalled();
+  });
 });

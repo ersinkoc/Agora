@@ -8,6 +8,7 @@ import { SIGN_IN_CARD } from '../net/signIn';
 import { readyStarted } from '../readyAgent/instruction';
 import type { StartForTask } from './GiveTask';
 import { StartAgent } from './StartAgent';
+import { sameProject } from '../terminal/typingGrant';
 
 type Board = { projectId: string; writer?: { id: string } };
 
@@ -36,7 +37,7 @@ export function RoleStart({ starter, choices, target, projectId, role, brief = '
     ready={preset}
     {...(overSetup ? { readyIntro: 'flow-start-intro', stacked: true } : {})}
     onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {
-      if (info.projectId !== projectId) return 'team-start-other-project';
+      if (!sameProject(info.projectId, projectId)) return 'team-start-other-project';
       const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
       // t-606: the agent waits to be signed in from its card, which this window would cover: it closes.
       if ('failure' in r && r.failure === SIGN_IN_CARD) { onClose(); return undefined; }

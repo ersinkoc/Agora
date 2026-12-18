@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { t } from '../i18n';
 import { kindLabels, plainText, readKnown } from '../net/agentKinds';
 import { hasHidden } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import { guideItem, guideState } from '../net/guide';
 import { namesSecret, parseValues, publishErrorKey, refusalWords, skillFileFrom, validShareName, deviceName, type ShareItemDef, type SharedItem, type SharedSource, type SkillFileDef } from '../net/share';
 import { Icon } from './Icon';
@@ -132,7 +133,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
     return () => { loadGen.current++; filesGen.current++; busyRef.current = false; };
   }, [load]);
   const list = Array.isArray(items) ? items : [];
-  const projectLabel = (p: string) => (p ? projects.find((x) => x.projectId === p)?.label ?? p : t('shared-scope-all'));
+  const projectLabel = (p: string) => (p ? projects.find((x) => sameProject(x.projectId, p))?.label ?? p : t('shared-scope-all'));
   const kindLabel = (k: string) => choices.find((c) => c.kind === k)?.label ?? plainText(k, 48);
 
   const publish = async () => {

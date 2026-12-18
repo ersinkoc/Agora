@@ -7,6 +7,7 @@ import { teamGraph, type TeamColumn, type TeamNode } from '../net/teamGraph';
 import { teamEdges, type Box, type Edge } from '../net/teamEdges';
 import type { BoardModel, MachineModel } from '../net/view';
 import { projectBoard } from '../net/view';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { Icon } from './Icon';
 import { AgentAvatar, StatusPill, Pill, Toggle } from './kit';
 import { TeamContext } from './ProjectTeam';
@@ -17,6 +18,22 @@ import { TeamContext } from './ProjectTeam';
 
 const PROJECT_KEY = 'agora.map.team.project';
 const RUNNING_KEY = 'agora.map.team.running';
+
+export function teamMapProjects(boards: readonly BoardModel[]): { id: string; name: string }[] {
+  const seen = new Map<string, { id: string; name: string }>();
+  for (const b of boards) {
+    const key = foldProjectId(b.projectId);
+    if (!seen.has(key)) seen.set(key, { id: b.projectId, name: b.project });
+  }
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+}
+
+export function pickTeamMapProject(
+  projects: readonly { id: string; name: string }[],
+  chosen: string | undefined,
+): string | undefined {
+  return (chosen ? projects.find((p) => sameProject(p.id, chosen))?.id : undefined) ?? projects[0]?.id;
+}
 
 function stored(key: string): string | undefined {
   try { return localStorage.getItem(key) ?? undefined; } catch { return undefined; }
@@ -43,17 +60,13 @@ export function TeamMap({ fleet, machines, boards, onOpen, onBoard, badge, conte
   const source = useContext(TeamContext);
   // Only the owner's window may change a team (`send`), so it is the owner's: the top card says "You".
   const owner = !!source?.send;
-  const projects = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const b of boards) if (!seen.has(b.projectId)) seen.set(b.projectId, b.project);
-    return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
-  }, [boards]);
+  const projects = useMemo(() => teamMapProjects(boards), [boards]);
   const [chosen, setChosen] = useState(() => stored(PROJECT_KEY));
-  const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id;
+  const projectId = pickTeamMapProject(projects, chosen);
   const [machine, setMachine] = useState<string>();
   const [runningOnly, setRunningOnly] = useState(() => stored(RUNNING_KEY) === '1');
   const runningId = useId();
-  const board = projectId ? projectBoard(boards, projectId) ?? boards.find((b) => b.projectId === projectId) : undefined;
+  const board = projectId ? projectBoard(boards, projectId) ?? boards.find((b) => sameProject(b.projectId, projectId)) : undefined;
   const where = board ? teamBoard(board) : undefined;
   const team = where ? source?.teams?.get(teamKey(where.projectId, where.writer?.id)) : undefined;
   const graph = useMemo(() => projectId ? teamGraph({

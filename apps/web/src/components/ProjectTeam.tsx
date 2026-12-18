@@ -11,6 +11,7 @@ import { t } from '../i18n';
 import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
@@ -287,7 +288,7 @@ export function GuideSection({ source, projectId, agents }: { source: SharedSour
   if (!Array.isArray(items)) return null;
   const { state, item } = guideState(items);
   // Shared with one other project only: this project's agents do not get it.
-  const elsewhere = !!item && !!item.scope.projectId && item.scope.projectId !== projectId;
+  const elsewhere = !!item && !!item.scope.projectId && !sameProject(item.scope.projectId, projectId);
   const share = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -411,7 +412,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const coordinatorMachines = (starter?.machines ?? []).filter((machine) =>
     (target.writer ? target.writer.id === machine.id : machine.capabilities?.includes(LEADER_GIVE_CAPABILITY))
     && startGrant?.projects(machine.id).some((project) => project.checkout && project.path
-      && project.projectId.toLowerCase() === coordinatorProject.toLowerCase()));
+      && sameProject(project.projectId, coordinatorProject)));
   const [coordinating, setCoordinating] = useState<string>();
   const [grantsRefresh, setGrantsRefresh] = useState(0);
   const grantMachines = [...board.folders.map((f) => f.nodeId), ...coordinatorMachines.filter(startGrantOffered).map((m) => m.id)];

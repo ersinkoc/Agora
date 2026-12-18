@@ -703,4 +703,34 @@ describe('the board under another dialog', () => {
     act(() => { select.value = 'm:gpt-6'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(rows()).toEqual(['n1/a-2']);
   });
+
+  it('offers starter projects in GiveDialog when starter projectId differs by case or .git suffix', async () => {
+    const t: GiveTask = { key: 'github.com/org/repo#1/t-1', projectId: 'github.com/org/repo#1', taskId: 't-1', project: 'repo', title: 'Task 1' };
+    const mk = (projectId: string): StartForTask => ({
+      projects: [{ projectId, label: 'laptop · repo', node: 'n1', path: '/w' }],
+      machines: [{ id: 'n1', name: 'laptop', os: 'linux', online: true }],
+      loadKinds: async () => [{ kind: 'codex', name: 'Codex' }],
+      loadAccounts: async () => [],
+      inspect: async () => ({ path: '/w', projectId, branch: 'main', portable: false }),
+      list: async () => ({ items: [] }),
+      trust: async () => true,
+      askApproval: async () => ({ approved: true }),
+      launch: async () => ({ agentId: 'a1' }),
+    } as unknown as StartForTask);
+
+    // Control: literal match shows /w in StartAgent
+    render(<GiveDialog task={t} give={{ ...api([]), start: mk('github.com/org/repo#1') }} onClose={() => {}} />);
+    await act(async () => { (dialog().querySelector('[data-give-start]') as HTMLButtonElement).click(); });
+    expect(document.body.textContent).toContain('/w');
+
+    // Bug: unfolded starter projectId drops /w from StartAgent
+    act(() => root.unmount());
+    host.remove();
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    render(<GiveDialog task={t} give={{ ...api([]), start: mk('github.com/Org/Repo.git#1') }} onClose={() => {}} />);
+    await act(async () => { (dialog().querySelector('[data-give-start]') as HTMLButtonElement).click(); });
+    expect(document.body.textContent).toContain('/w');
+  });
 });

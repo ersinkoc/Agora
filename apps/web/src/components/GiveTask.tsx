@@ -13,6 +13,7 @@ import type { DirectoryInfo, DirectoryListing } from '../net/directory';
 import type { MachineModel, ProjectChoice } from '../net/view';
 import { Icon } from './Icon';
 import { NoAskBadge } from './NoAskBadge';
+import { sameProject } from '../terminal/typingGrant';
 import { StartAgent, readyName, type KindChoice } from './StartAgent';
 import { Callout, StatusPill, Tag } from './kit';
 import { anyAgent, defaultPreset, presetStore, startedAsReady, type ReadyPreset } from '../readyAgent/presets';
@@ -223,7 +224,7 @@ function HelperNone({ preset, onAdd }: { preset: ReadyPreset; onAdd: () => void 
 /** Whether any connected machine with a folder of the project has an agent installed: `unknown` until they answer (or when none could). */
 function useAgentsInstalled(starter: StartForTask | undefined, projectId: string, on: boolean, writer?: string): 'unknown' | 'some' | 'none' {
   const [state, setState] = useState<'unknown' | 'some' | 'none'>('unknown');
-  const nodes = on && starter ? [...new Set(starter.projects.filter((p) => p.projectId === projectId && (!writer || p.node === writer)
+  const nodes = on && starter ? [...new Set(starter.projects.filter((p) => sameProject(p.projectId, projectId) && (!writer || p.node === writer)
     && offersGive(p.node) && starter.machines.some((m) => m.id === p.node && m.online)).map((p) => p.node))].slice(0, 8) : [];
   const key = nodes.join('\n');
   useEffect(() => {
@@ -300,7 +301,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   const addAgent = () => { onClose(); window.location.hash = '#/device/agents'; };
   if (step.at === 'start' && starter) {
     const ready = step.ready;
-    const projects = starter.projects.filter((p) => p.projectId === task.projectId && (!task.writer || p.node === task.writer) && offersGive(p.node));
+    const projects = starter.projects.filter((p) => sameProject(p.projectId, task.projectId) && (!task.writer || p.node === task.writer) && offersGive(p.node));
     return <StartAgent projects={projects} machines={starter.machines.filter((m) => (!task.writer || m.id === task.writer) && offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
       forTask={{ projectId: task.projectId, project: plain(task.project, FULL), title: plain(task.title, TITLE_MAX) || t('board-task-untitled') }}
       ready={ready} onAddAgent={addAgent}

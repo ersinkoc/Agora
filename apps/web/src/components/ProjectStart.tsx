@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import type { MenuItem } from '../layout/Menu';
 import type { DirectoryInfo } from '../net/directory';
 import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import { placesOf, plusPlan, rememberProjectStart, useUsualStarts, type PlusPlan, type UsualStart } from '../net/projectStart';
 import type { SidebarProject } from '../net/sidebarProjects';
 import type { MachineModel, ProjectChoice } from '../net/view';
@@ -94,7 +95,7 @@ export function useProjectStarter(starting: ProjectStarting | undefined, fleet: 
         // not trust, or a kind no longer installed opens the start window, which says why.
         info = await starting.inspect(node, path, false);
         if (!alive.current) return;
-        if (info.projectId !== row.key) return window();
+        if (!sameProject(info.projectId, row.key)) return window();
         const allKinds = await starting.loadKinds(node);
         if (!alive.current) return;
         choice = allKinds.find((k) => k.kind === kind && k.installed);

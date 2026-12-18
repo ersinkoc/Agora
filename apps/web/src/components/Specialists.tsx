@@ -6,6 +6,7 @@ import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { roleOf, runBytes, runHex, TEAM_ROLES, WIRE_ROLE, type TeamV, type TeamRow } from '../net/team';
 import { uint64 } from '../net/teamActions';
+import { sameProject } from '../terminal/typingGrant';
 import { Icon } from './Icon';
 import type { TeamSource } from './ProjectTeam';
 import { Button } from './kit';
@@ -44,7 +45,7 @@ export default function Specialists({ project, node, version, rows, send }: Prop
       projectId: project, expectedTeamVersion: uint64(version), ...action,
     } } }) as agora.v1.CommandOk.$Properties;
     const c = reply.specialistCatalogue;
-    if (!c || c.projectId !== project) throw new Error();
+    if (!c || !c.projectId || !sameProject(c.projectId, project)) throw new Error();
     return c;
   };
   useEffect(() => {
@@ -162,7 +163,7 @@ export async function assignmentLabels(send: Props['send'], team: TeamV) {
   } } }) as agora.v1.CommandOk.$Properties;
   const data = ok.specialistCatalogue;
   const result = new Map<string, { name: string; base: TeamV['members'][number]['role']; icon: ReturnType<typeof badge>; instructions: string; id: string; revision: string; run: string }>();
-  if (data?.projectId !== team.projectId || String(data.teamVersion) !== team.version) return result;
+  if (!data?.projectId || !sameProject(data.projectId, team.projectId) || String(data.teamVersion) !== team.version) return result;
   for (const a of data.assignments ?? []) {
     const member = team.members.find(m => m.identity.node === a.agent?.nodeId &&
       m.identity.agent === a.agent?.agentId && m.identity.firstRun === runHex(a.agent?.firstRunId));

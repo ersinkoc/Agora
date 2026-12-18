@@ -1,5 +1,6 @@
 import { createContext } from 'react';
 import type { BoardModel, BoardTaskModel } from '../net/view';
+import { sameProject } from '../terminal/typingGrant';
 
 export type TaskContextAction = 'conversation' | 'files' | 'history';
 export type TaskContextTarget = { projectId: string; taskId: string; agentId: string };
@@ -15,6 +16,6 @@ export function canOpenTaskContext(context: BoardTaskModel['context'], action: T
 }
 
 export function currentTaskTarget(boards: readonly BoardModel[], target: TaskContextTarget, action: TaskContextAction): boolean {
-  const task = boards.find(board => board.projectId === target.projectId)?.tasks.find(task => task.id === target.taskId);
+  const task = boards.find(board => sameProject(board.projectId, target.projectId))?.tasks.find(task => task.id === target.taskId);
   return task?.context?.agentId === target.agentId && canOpenTaskContext(task.context, action);
 }

@@ -23,6 +23,7 @@ import type { PromptSend } from './chatActions';
 import type { ChatSource } from '../net/chat';
 import { FilesDialog } from './FilesDialog';
 import { HistoryDialog } from './HistoryDialog';
+import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import type { CommitItem } from '../net/history';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
@@ -217,22 +218,25 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const projectFilter = projectScope ? selectedProject?.id ?? '' : localProject;
   const projectOptions = useMemo(() => {
     const groups = new Map<string, { name: string; machines: Set<string>; agents: number }>();
-    for (const a of fleet) if (a.projectId) { const group = groups.get(a.projectId) ?? { name: a.project || a.projectId, machines: new Set<string>(), agents: 0 }; group.machines.add(machineKey(a)); if (!a.closed) group.agents++; groups.set(a.projectId, group); }
+    for (const a of fleet) if (a.projectId) { const key = foldProjectId(a.projectId); const group = groups.get(key) ?? { name: a.project || a.projectId, machines: new Set<string>(), agents: 0 }; group.machines.add(machineKey(a)); if (!a.closed) group.agents++; groups.set(key, group); }
     // Keep an explicit project selected while a reconnect or a finished agent leaves the fleet without it.
-    if (selectedProject && !groups.has(selectedProject.id)) groups.set(selectedProject.id, { name: selectedProject.name, machines: new Set(), agents: 0 });
+    if (selectedProject) {
+      const key = foldProjectId(selectedProject.id);
+      if (!groups.has(key)) groups.set(key, { name: selectedProject.name, machines: new Set(), agents: 0 });
+    }
     return [...groups.entries()];
   }, [fleet, selectedProject]);
   useEffect(() => {
-    if (localProject && !projectOptions.some(([id]) => id === localProject)) setLocalProject('');
+    if (localProject && !projectOptions.some(([id]) => sameProject(id, localProject))) setLocalProject('');
   }, [localProject, projectOptions]);
   const chooseProject = (id: string) => {
     if (projectScope) {
-      const option = projectOptions.find(([projectId]) => projectId === id);
+      const option = projectOptions.find(([projectId]) => sameProject(projectId, id));
       projectScope.select(option ? { id, name: option[1].name } : undefined);
     } else setLocalProject(id);
     // The first view of a project opens its agents, so there is something of it to watch.
-    if (id && !shownAgents.some((key) => fleet.some((a) => a.id === key && a.projectId === id))) {
-      for (const a of fleet.filter((x) => x.projectId === id).slice(0, MAX_AUTO_PINNED)) dispatch({ type: 'open', agent: a.id, background: true });
+    if (id && !shownAgents.some((key) => fleet.some((a) => a.id === key && a.projectId !== undefined && sameProject(a.projectId, id)))) {
+      for (const a of fleet.filter((x) => x.projectId !== undefined && sameProject(x.projectId, id)).slice(0, MAX_AUTO_PINNED)) dispatch({ type: 'open', agent: a.id, background: true });
     }
   };
   // A project asked for from outside (the command palette): its agents are shown, as when it is chosen in the list.
@@ -504,11 +508,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // the board task it holds, else what it is doing now (ADR-0161).
   const doingOf = useMemo(() => {
     const asking = new Map(approvals.map((approval) => [approval.agentId, approval]));
-    const tasksOf = new Map(boards.filter((board) => projectBoard(boards, board.projectId) === board).map((board) => [board.projectId, board.tasks]));
+    const tasksOf = buildTasksByProject(boards);
     return (a: AgentTileModel): string | undefined => {
       const ask = a.state === 'needs-you' ? asking.get(a.id) : undefined;
       if (ask) return t(`office-asks-${askKind(ask)}`);
-      return agentDoing(a, (a.projectId && tasksOf.get(a.projectId)) || [], a, 60);
+      return agentDoing(a, tasksForProject(tasksOf, a.projectId), a, 60);
     };
   }, [approvals, boards]);
   const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state, previewMachine: previewMachine.current, previewMachines: previews?.machines });
@@ -544,7 +548,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const taskTarget = (target: TaskContextTarget, action: TaskContextAction) => {
     if (!currentTaskTarget(boards, target, action)) return;
     const agent = find(target.agentId);
-    if (agent?.projectId === target.projectId && !agent.closed && agent.workspaceRef) return agent;
+    if (agent?.projectId && sameProject(agent.projectId, target.projectId) && !agent.closed && agent.workspaceRef) return agent;
   };
   const taskNavigation: TaskContextActions = link === 'live' ? {
     conversation: chatOf ? (target) => {
@@ -632,7 +636,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         project: { id: projectFilter, choose: chooseProject },
         ...(offlineSince !== undefined ? { offlineSince } : {}),
         ...(heldMessages ? { heldMessages } : {}),
-        agentList: (by) => <Explorer embedded stale={link !== 'live'} doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
+        agentList: (by) => <Explorer embedded stale={link !== 'live'} doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectFilter)) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
       },
     };
     return (
@@ -724,7 +728,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         {showAgents && <div className="absolute inset-y-0 z-10 hidden lg:block" style={{ insetInlineStart: leftWidth }}><Resizer side="start" value={leftWidth} min={200} max={480} onChange={setLeftWidth} /></div>}
         {showDetails && <div className="absolute inset-y-0 z-10 hidden lg:block" style={{ insetInlineEnd: `calc(${rightWidth}px + ${RAIL_WIDTH})` }}><Resizer side="end" value={rightWidth} min={260} max={560} onChange={setRightWidth} /></div>}
         <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto lg:contents">
-        {showAgents && <Explorer stale={link !== 'live'} doingOf={doingOf} watching={watching} by={groupBy} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId === projectFilter) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => setShowAgents(false)} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />}
+        {showAgents && <Explorer stale={link !== 'live'} doingOf={doingOf} watching={watching} by={groupBy} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectFilter)) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => setShowAgents(false)} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />}
 
         <main className="flex min-h-[55dvh] min-w-0 flex-1 flex-col lg:min-h-0" aria-label={t('focus-terminal')}>
           <Workspace ws={ws} dispatch={dispatch} fleet={fleet} bindings={bindings} narrow={narrow} panels={panels}
@@ -760,4 +764,19 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     </Arrangement.Provider>
     </BoardTaskNavigation.Provider>
   );
+}
+
+export function buildTasksByProject(boards: readonly BoardModel[]): Map<string, BoardModel['tasks']> {
+  return new Map(
+    boards
+      .filter((board) => projectBoard(boards, board.projectId) === board)
+      .map((board) => [foldProjectId(board.projectId), board.tasks]),
+  );
+}
+
+export function tasksForProject(
+  tasksOf: ReadonlyMap<string, BoardModel['tasks']>,
+  projectId: string | undefined,
+): BoardModel['tasks'] {
+  return (projectId && tasksOf.get(foldProjectId(projectId))) || [];
 }

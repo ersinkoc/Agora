@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
 import { visible } from '../net/hidden';
+import { foldProjectId } from '../terminal/typingGrant';
 import { permissionState } from '../net/teamGrant';
 import { TEAM_ROLES, rolesByAgent, type TeamRoleName, teamBoard, teamKey, teamRows } from '../net/team';
 import { teamCandidates, teamRefusal, teamRequest } from '../net/teamActions';
@@ -18,15 +19,16 @@ export function leaderChoices(source: TeamSource | undefined, boards: readonly B
   const groups = new Map<string, AgentTileModel[]>();
   for (const agent of source.agents) {
     if (!agent.projectId || agent.closed) continue;
-    const group = groups.get(agent.projectId);
+    const key = foldProjectId(agent.projectId);
+    const group = groups.get(key);
     if (group) group.push(agent);
-    else groups.set(agent.projectId, [agent]);
+    else groups.set(key, [agent]);
   }
   const seen = new Set<string>();
   for (const board of boards) {
     const target = teamBoard(board);
     if (!target || !source.speaks(board)) continue;
-    const agents = groups.get(target.projectId);
+    const agents = groups.get(foldProjectId(target.projectId));
     if (!agents) continue;
     const key = teamKey(target.projectId, target.writer?.id);
     if (seen.has(key)) continue;

@@ -15,13 +15,23 @@ import type { BoardModel, MachineModel, MessageModel, ProjectLocation } from '..
 import { boardKey, projectBoard, visible } from '../net/view';
 import { contextMenu } from '../layout/ContextMenu';
 import { useProjectColourOf } from '../net/projectColour';
-import { isQuietProject, pinProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
+import { isProjectRemoved, isQuietProject, pinProject, putBackProject, runningInProject, useProjectList } from '../net/projectList';
 import { projectColourItems } from './ProjectMark';
 import { keepable, useProjectRemoval } from './SidebarProjects';
+import { sameProject } from '../terminal/typingGrant';
 
 /** How long a moving item takes, and how many move at once (the oldest arrives at once beyond that). */
 const FLIGHT_MS = 1100;
 const MAX_FLIGHTS = 20;
+
+export function openedProjectBoard(
+  visibleBoards: readonly BoardModel[],
+  projectId: string | undefined,
+): BoardModel | undefined {
+  return projectId
+    ? projectBoard(visibleBoards, projectId) ?? visibleBoards.find((board) => sameProject(board.projectId, projectId))
+    : undefined;
+}
 
 interface Flight { key: string; path: MapPoint[]; start: number; words: string; card?: boolean }
 
@@ -79,10 +89,10 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     ...boards.map((board) => ({ id: board.projectId, name: board.project })),
     ...locations.map((location) => ({ id: location.projectId, name: location.name })),
   ], fleet), [boards, fleet, locations]);
-  const projects = useMemo(() => allProjects.filter((p) => !list.get(p.id)?.removed), [allProjects, list]);
+  const projects = useMemo(() => allProjects.filter((p) => !isProjectRemoved(list, p.id)), [allProjects, list]);
   const quietProjects = useMemo(() => projects.filter((p) => isQuietProject(p.id, fleet, boards, onlineNodes)), [projects, fleet, boards, onlineNodes]);
-  const removedProjects = useMemo(() => allProjects.filter((p) => list.get(p.id)?.removed), [allProjects, list]);
-  const visibleBoards = useMemo(() => boards.filter((b) => !list.get(b.projectId)?.removed), [boards, list]);
+  const removedProjects = useMemo(() => allProjects.filter((p) => isProjectRemoved(list, p.id)), [allProjects, list]);
+  const visibleBoards = useMemo(() => boards.filter((b) => !isProjectRemoved(list, b.projectId)), [boards, list]);
   const [chosen, setChosen] = useState(() => preference<MapGrouping>(GROUPING_KEY, ['machines', 'projects']));
   const [tab, setTab] = useState<MapTab>(() => preference<MapTab>(TAB_KEY, ['fleet', 'team']) ?? 'fleet');
   const grouping = chosen ?? (projects.length > 1 ? 'projects' : 'machines');
@@ -94,10 +104,9 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
     items={[{ value: 'fleet', label: t('map-tab-fleet') }, { value: 'team', label: t('map-tab-team') }]}
     onChange={(next) => { setTab(next); remember(TAB_KEY, next); }} />;
   const [teamBoardOpen, setTeamBoard] = useState<{ board: BoardModel; trigger: HTMLElement }>();
-  const board = opened?.project ? projectBoard(visibleBoards, opened.project)
-    ?? visibleBoards.find((board) => board.projectId === opened.project) : undefined;
+  const board = openedProjectBoard(visibleBoards, opened?.project);
   const visibleFleet = useMemo(() => grouping === 'projects'
-    ? fleet.map((a) => (a.projectId && list.get(a.projectId)?.removed ? { ...a, projectId: undefined, project: undefined } : a))
+    ? fleet.map((a) => (a.projectId && isProjectRemoved(list, a.projectId) ? { ...a, projectId: undefined, project: undefined } : a))
     : fleet, [fleet, grouping, list]);
   const map = useMemo(() => fleetMap(machines, visibleFleet, grouping, projects), [machines, visibleFleet, grouping, projects]);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -231,7 +240,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       const name = names.get(group.id) ?? '';
       const count = hidden.get(group.id) ?? 0;
       const hosts = grouping === 'projects' ? [...new Set([
-        ...locations.filter((location) => location.projectId === group.id)
+        ...locations.filter((location) => sameProject(location.projectId, group.id))
           .map((location) => visible(machines.find((machine) => machine.id === location.node)?.name ?? '')),
         ...map.agents.filter((agent) => agent.group === group.id).map((agent) => visible(agent.machineName)),
       ].filter(Boolean))] : [];
@@ -370,7 +379,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       {opened && (board
         ? <BoardView key={boardKey(board)} board={board} onClose={() => setOpened(undefined)} returnFocus={opened.trigger} onNavigate={onNavigate} />
         : <ProjectAgents name={names.get(opened.project) ?? otherName} trigger={opened.trigger}
-          agents={fleet.filter((agent) => !agent.closed && (agent.projectId ?? '') === opened.project)}
+          agents={fleet.filter((agent) => !agent.closed && (opened.project === '' ? !agent.projectId : agent.projectId !== undefined && sameProject(agent.projectId, opened.project)))}
           onClose={() => setOpened(undefined)} onOpen={(id) => { setOpened(undefined); onOpen(id); }} />)}
     </div>
   );

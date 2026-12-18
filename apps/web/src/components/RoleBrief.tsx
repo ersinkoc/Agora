@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import type { TeamRoleName } from '../net/team';
 import { rolePreset } from '../net/teamStart';
 import { cleanInstruction, INSTRUCTION_MAX } from '../readyAgent/presets';
+import { sameProject } from '../terminal/typingGrant';
 import { Icon, type IconName } from './Icon';
 
 const specialties = {
@@ -43,7 +44,7 @@ function SavedBriefs({ source, role, limit, change }: { source: BriefSource; rol
       const ok = await source.send({ node: source.node, body: { specialistRequest: { projectId: source.project, read: true } } }) as agora.v1.CommandOk.$Properties;
       if (genRef.current !== gen) return;
       const result = ok.specialistCatalogue;
-      if (result?.projectId !== source.project || String(result.teamVersion ?? 0) !== source.version) throw new Error();
+      if (!result?.projectId || !sameProject(result.projectId, source.project) || String(result.teamVersion ?? 0) !== source.version) throw new Error();
       setData(result);
     } catch (error) {
       if (genRef.current !== gen) return;

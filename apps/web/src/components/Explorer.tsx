@@ -1,4 +1,5 @@
 import { RestartClosed } from './RestartClosed';
+import { foldProjectId } from '../terminal/typingGrant';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu } from './agentMenu';
 import { mergeHandlers } from '../layout/ContextMenu';
@@ -502,7 +503,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
           </div>
           {!closed && (folders.size > 0 || stopped.length > 0) && <div className="ide-group__body">
           {[...folders.entries()].map(([folder, list]) => <div key={folder}>
-            <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(list[0].projectId) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
+            <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(foldProjectId(list[0].projectId)) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
             <ExplorerRows {...rowWindow} items={helperTree(list)} idOf={row => row.agent.id}
               renderRow={({ agent: a, depth }) => agentRow(a, depth)} />
           </div>)}

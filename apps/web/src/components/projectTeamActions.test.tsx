@@ -11,6 +11,7 @@ import type { BoardModel } from '../net/view';
 import { CloseAgentMenu } from './CloseAgent';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
 import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { guideItem } from '../net/guide';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -245,5 +246,18 @@ describe('ADR-0155 the owner changes the team', () => {
     await click(host.querySelector('[data-team-actions]'));
     await click(host.querySelector('[data-team-action="clear"]'));
     expect(freshSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats guide scoped to projectId differing by case or .git suffix as current, not elsewhere', async () => {
+    const item = { ...guideItem(), hash: 'h', scope: { projectId: 'github.com/org/repo#1', kinds: [] }, issuedMs: 1, signer: 'd', refused: [] };
+    const source = { list: async () => [item], publish: async () => ({ ok: true }), remove: async () => ({ ok: true }), canSign: true } as never;
+
+    // Control: literal match
+    await act(async () => { root.render(<GuideSection source={source} projectId="github.com/org/repo#1" agents={[]} />); });
+    expect(host.querySelector('[data-team-guide]')?.getAttribute('data-team-guide')).toBe('current');
+
+    // Bug: unfolded projectId marks guide as 'elsewhere'
+    await act(async () => { root.render(<GuideSection source={source} projectId="github.com/Org/Repo.git#1" agents={[]} />); });
+    expect(host.querySelector('[data-team-guide]')?.getAttribute('data-team-guide')).toBe('current');
   });
 });

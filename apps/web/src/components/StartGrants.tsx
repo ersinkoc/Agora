@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { getLanguage, t } from '../i18n';
 import { errorText } from '../net/errorText';
 import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import {
   DEFAULT_DAYS, DEFAULT_MAX_RUNNING, DEFAULT_QUOTA_PERCENT, DEFAULT_STARTS_PER_HOUR, MAX_DAYS, MAX_RUNNING_CAP, problemOf,
   STARTS_PER_HOUR_CAP, startGrantFailureKey, startGrantOffered, useStartGrantAccess, type InstalledKind, type StartGrantInForce,
@@ -176,8 +177,9 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   const machine = ask.machine;
   const projects = access?.projects(machine.id) ?? [];
   const initial = ask.current;
-  const [projectId, setProjectId] = useState(ask.projectId ?? projects[0]?.projectId ?? '');
-  const project = projects.find((p) => p.projectId === projectId);
+  const initialProject = ask.projectId ? projects.find((p) => sameProject(p.projectId, ask.projectId!))?.projectId ?? ask.projectId : projects[0]?.projectId ?? '';
+  const [projectId, setProjectId] = useState(initialProject);
+  const project = projects.find((p) => sameProject(p.projectId, projectId));
   const [who, setWho] = useState<Who[]>(initial ? (initial.who.filter((w) => w === 'any' || w === 'leader') as Who[]) : ['any', 'leader']);
   const [kinds, setKinds] = useState<InstalledKind[]>();
   const [chosen, setChosen] = useState<string[] | undefined>(initial?.kinds);
@@ -210,7 +212,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   // A new project picks its own folder there, unless the owner already chose folders for this one.
   const pick = (next: string) => {
     setProjectId(next);
-    const p = projects.find((x) => x.projectId === next);
+    const p = projects.find((x) => sameProject(x.projectId, next));
     setFolders(p?.path ? [p.path] : []);
   };
   const request: StartGrantRequest = {

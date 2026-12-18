@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import { LeaderActionContext } from './CloseAgent';
-import { LeaderMenu } from './LeaderMenu';
+import { LeaderMenu, leaderChoices } from './LeaderMenu';
 import { TeamContext, type TeamSource } from './ProjectTeam';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
@@ -103,5 +103,48 @@ describe('LeaderMenu', () => {
     await act(async () => {
       resolvers.splice(0).forEach((r) => r.resolve());
     });
+  });
+});
+
+describe('leaderChoices', () => {
+  it('matches agents to boards when agent.projectId and board.projectId differ by folded case', () => {
+    const source: TeamSource = {
+      agents: [
+        {
+          id: 'n1/a1',
+          name: 'a1',
+          kind: 'codex',
+          machine: 'box',
+          machineId: 'n1',
+          projectId: 'github.com/Acme/Repo#root',
+          status: 'running',
+          closed: false,
+          runId: new Uint8Array(16).fill(1),
+          firstRunId: '0102030405060708090a0b0c0d0e0f10',
+        } as unknown as TeamSource['agents'][number],
+      ],
+      online: new Set(['n1']),
+      speaks: () => true,
+      send: async () => {},
+      teams: new Map(),
+    };
+    const boards: BoardModel[] = [
+      {
+        projectId: 'github.com/acme/repo#root',
+        project: 'repo',
+        shared: true,
+        tasks: [],
+      } as unknown as BoardModel,
+    ];
+    const otherBoard: BoardModel[] = [
+      {
+        projectId: 'github.com/acme/other#root',
+        project: 'other',
+        shared: true,
+        tasks: [],
+      } as unknown as BoardModel,
+    ];
+    expect(leaderChoices(source, boards).get('n1/a1')?.label).toBe('team-make-leader');
+    expect(leaderChoices(source, otherBoard).get('n1/a1')).toBeUndefined();
   });
 });

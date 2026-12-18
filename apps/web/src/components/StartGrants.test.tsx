@@ -246,4 +246,19 @@ describe('useMachineStartGrants', () => {
     await flush();
     expect(host.querySelector('[data-probe]')?.textContent).toBe('');
   });
+
+  it('matches ask.projectId against machine projects when differing by case or .git suffix', async () => {
+    setStartGrantAccess(access({
+      projects: () => [{ projectId: 'github.com/org/repo#1', name: 'my-repo', path: '/home/a/repo' }],
+    }));
+    await act(async () => {
+      root.render(<StartGrantDialog
+        ask={{ what: 'set', machine: machine(), projectId: 'github.com/Org/Repo.git#1' }}
+        onClose={() => undefined}
+        onDone={() => undefined}
+      />);
+    });
+    expect(document.body.textContent).toContain('/home/a/repo');
+    expect(document.body.textContent).toContain('my-repo');
+  });
 });

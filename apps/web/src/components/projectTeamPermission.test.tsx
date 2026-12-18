@@ -234,3 +234,43 @@ it('closes open team dialogs when switching to a different project while mounted
   });
   expect(document.querySelector('[data-team-dialog="permission"]')).toBeNull();
 });
+
+it('matches coordinatorMachines across .git suffix and folded remote case (F517110)', async () => {
+  const machine = (id: string, name: string): MachineModel => ({
+    id, name, online: true, os: 'linux', agentsRunning: 0, lastSeenMs: 0, capabilities: [START_GRANT_CAPABILITY, LEADER_GIVE_CAPABILITY],
+  });
+  const neverUsed = () => { throw new Error('unused'); };
+  const foldBoard: BoardModel = { projectId: 'github.com/acme/repo#root', project: 'proj', folders: [], tasks: [], leases: [] };
+  const foldTeam: TeamV = {
+    projectId: 'github.com/acme/repo#root', writer: '', version: '2',
+    members: [{ identity: { node: 'm1', agent: 'agent-1', firstRun: hex(1) }, role: 'leader', boundRun: hex(11) }],
+  };
+  const start: StartForTask = {
+    machines: [machine('m1', 'Exact server'), machine('m2', 'Git suffix server')],
+    projects: [], loadKinds: neverUsed, inspect: neverUsed, launch: neverUsed,
+  };
+  setStartGrantAccess({
+    projects: (node) => [{
+      projectId: node === 'm1' ? 'github.com/acme/repo#root' : 'github.com/Acme/Repo.git#root',
+      name: 'Work', path: '/work', checkout: true,
+    }],
+    list: async () => [], kinds: async () => [], set: async () => undefined,
+    end: async () => undefined, stopStarted: async () => undefined,
+  });
+  const source: TeamSource = {
+    teams: new Map([[teamKey('github.com/acme/repo#root', ''), foldTeam]]),
+    agents: [agent('agent-1', 1, 11, { projectId: 'github.com/acme/repo#root' })],
+    online: new Set(['m1', 'm2']),
+    speaks: () => true,
+    send: async () => ({}),
+    grants: { offered: () => true, sign: async () => undefined },
+  };
+  await act(async () => {
+    root.render(<TeamContext.Provider value={source}><GiveContext.Provider value={{ agents: [], machines: [], send: async () => ({ ok: true, queued: false }), start }}><ProjectTeam board={foldBoard} machines={[]} /></GiveContext.Provider></TeamContext.Provider>);
+  });
+  const preset = [...document.querySelectorAll('button')].find((b) => b.textContent === t('coordinator-grant-open'));
+  await act(async () => { preset?.click(); });
+  const dialog = document.querySelector('[data-coordinator-grant]');
+  expect(dialog?.textContent).toContain('Exact server');
+  expect(dialog?.textContent).toContain('Git suffix server');
+});

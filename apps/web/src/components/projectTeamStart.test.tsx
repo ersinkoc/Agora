@@ -12,6 +12,7 @@ import { forgetRoleStarts, noteRoleStart, ROLE_START_WAIT_MS } from '../net/team
 import type { BoardModel } from '../net/view';
 import { GiveContext, type GiveApi, type StartForTask } from './GiveTask';
 import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { RoleStart } from './roleStart';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -124,5 +125,35 @@ describe('Start from preset in Team', () => {
     expect(rows()).toEqual(['m1/agent-8']);
     act(() => { vi.advanceTimersByTime(1000); });
     expect(rows()).toEqual([]);
+  });
+
+  it('accepts inspected folder projectId differing by case or .git suffix in RoleStart', async () => {
+    const launch = vi.fn(async () => ({ agentId: 'a1' }));
+    const s = {
+      projects: [{ node: 'n1', projectId: 'github.com/org/repo#1', label: 'laptop · repo', path: '/w' }],
+      machines: [{ id: 'n1', name: 'laptop', os: 'linux', online: true }],
+      loadKinds: async () => [{ kind: 'codex', name: 'Codex', installed: true }],
+      loadAccounts: async () => [],
+      inspect: async () => ({ path: '/w', projectId: 'github.com/Org/Repo.git#1', gitRoot: '/w', branch: 'main', portable: false }),
+      list: async () => ({ items: [] }),
+      trust: async () => true,
+      askApproval: async () => ({ approved: true }),
+      launch,
+    } as unknown as StartForTask;
+    await act(async () => {
+      root.render(<RoleStart
+        starter={s}
+        choices={{ projects: [...s.projects], machines: [...s.machines] }}
+        target={{ projectId: 'github.com/org/repo#1' }}
+        projectId="github.com/org/repo#1"
+        role="developer"
+        onClose={() => {}}
+      />);
+    });
+    const useFolder = [...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Use this folder')!;
+    await act(async () => { useFolder.click(); });
+    const startBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Start'))!;
+    await act(async () => { startBtn.click(); });
+    expect(launch).toHaveBeenCalledTimes(1);
   });
 });

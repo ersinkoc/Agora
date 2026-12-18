@@ -35,7 +35,7 @@ import { CommandError, connectLive, type CommandBody, type Live, type LinkState 
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
 import { MachineTypingContext, TypingGrantsContext, TypingOkContext, TypingOwnerContext, type GiveTypingOk, type MachineTypingSeen, type TypingGrants } from './terminal/typingOk';
-import { GrantReads, foldProjectId, grantsChanged, ownLost, type LostGrant } from './terminal/typingGrant';
+import { GrantReads, foldProjectId, grantsChanged, ownLost, sameProject, type LostGrant } from './terminal/typingGrant';
 import { forgetSigned, signRecorded, signedAs } from './terminal/signedHere';
 import { TypingRestoreCard } from './terminal/TypingRestoreCard';
 import { useGrantRereads } from './terminal/TypingGrantChip';
@@ -1278,7 +1278,7 @@ export function App() {
       const folders = projectBoard(boardList, projectId)?.folders ?? [];
       return [...new Map(folders.map((f) => [f.nodeId, { id: f.nodeId, name: f.machine }])).values()];
     },
-    kinds: (projectId) => [...new Set(agents.flatMap((a) => (a.projectId === projectId && a.kind ? [a.kind] : [])))],
+    kinds: (projectId) => pickupAgentKinds(agents, projectId),
     read: readPickupFor,
     save: link === 'live' ? (projectId, next) => savePickup(api.command, projectId, next) : undefined,
     mark: link === 'live' ? (projectId, taskId, eligible) => markPickup(api.command, projectId, taskId, eligible) : undefined,
@@ -1883,11 +1883,7 @@ export function App() {
         if (!response.taskReviewReport) throw new Error('task.review_stale');
         return response.taskReviewReport;
       },
-      localGrantPending: (writer, request) => {
-        const held = grantAsk?.body?.localTaskReviewDecide;
-        return !!held && grantAsk?.node === writer && held.projectId === request.projectId && held.taskId === request.taskId
-          && held.reportRevision?.toString() === request.reportRevision?.toString();
-      },
+      localGrantPending: (writer, request) => isLocalReviewGrantPending(grantAsk, writer, request),
       decideLocal: ownsMachines(role) && link === 'live' && device ? async (writer, request) => {
         await api.command(writer, { localTaskReviewDecide: await authorizeLocalReview(device, writer, request) });
       } : undefined,
@@ -2029,3 +2025,34 @@ export function App() {
 const demoLoadDiff = async (a: AgentTileModel, path?: string) => (a.workspaceRef?.id === 'login-fix' ? demoDiff(path) : '');
 const emptyFiles: WorkspaceFiles = { list: async () => [], read: async () => { throw new Error('not found'); } };
 const demoFilesOf = (a: AgentTileModel) => (a.workspaceRef ? (a.workspaceRef.id === 'login-fix' ? demoFiles : emptyFiles) : undefined);
+
+export function pickupAgentKinds(
+  agents: ReadonlyArray<{ projectId?: string; kind?: string }>,
+  projectId: string,
+): string[] {
+  return [...new Set(agents.flatMap((a) => (a.projectId && sameProject(a.projectId, projectId) && a.kind ? [a.kind] : [])))];
+}
+
+export function isLocalReviewGrantPending(
+  grantAsk: {
+    node?: string | null;
+    body?: {
+      localTaskReviewDecide?: {
+        projectId?: string | null;
+        taskId?: string | null;
+        reportRevision?: { toString(): string } | string | number | bigint | null;
+      } | null;
+    } | null;
+  } | null | undefined,
+  writer: string,
+  request: {
+    projectId?: string | null;
+    taskId?: string | null;
+    reportRevision?: { toString(): string } | string | number | bigint | null;
+  },
+): boolean {
+  const held = grantAsk?.body?.localTaskReviewDecide;
+  return !!held && grantAsk?.node === writer && !!held.projectId && !!request.projectId
+    && sameProject(held.projectId, request.projectId) && held.taskId === request.taskId
+    && held.reportRevision?.toString() === request.reportRevision?.toString();
+}

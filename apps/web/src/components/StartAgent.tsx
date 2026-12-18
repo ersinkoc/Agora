@@ -10,6 +10,7 @@ import { childPath, directoryReasonKey, folderGone, knownFolders, parentPath, ty
 import { ROLE_REFUSAL, refusalCode } from '../net/startRefusal';
 import { isRegistryKind } from '../net/agentKinds';
 import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, Button, Callout, ConfirmDialog } from './kit';
 import { useKnownFolderForget, type ForgetFolder } from './KnownFolderForget';
@@ -425,7 +426,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
       if (chooseGen.current === gen) {
         setInfo(next);
         // A folder that still needs an answer keeps its step open (a narrow window would fold the question away).
-        setStep(next.previousProjectId || (forTask && next.projectId !== forTask.projectId) ? 'where' : 'agent');
+        setStep(next.previousProjectId || (forTask && !sameProject(next.projectId, forTask.projectId)) ? 'where' : 'agent');
         // A Helper whose folder rule is a separate workspace gets one where the folder is a git checkout (the box stays the person's).
         if (ready?.folder === 'workspace' && next.gitRoot) setSeparate(true);
       }
@@ -513,7 +514,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   const known = [...listed.filter((p) => !isGone(node, p.path)), ...listed.filter((p) => isGone(node, p.path))];
   const machineName = (m: MachineModel) => (sharesName(m, machines) ? t('machine-name-id', { name: visible(m.name), id: visible(m.id) }) : visible(m.name));
   // A folder of another project: the task could not be given to an agent started there.
-  const otherProject = !!forTask && !!info && info.projectId !== forTask.projectId;
+  const otherProject = !!forTask && !!info && !sameProject(info.projectId, forTask.projectId);
 
   const unanswered = otherProject || (!!info?.previousProjectId && !acceptIdentityChange);
   const kindName = (k: string) => visible(Array.isArray(kinds) ? kinds.find((x) => x.kind === k)?.name ?? k : k);

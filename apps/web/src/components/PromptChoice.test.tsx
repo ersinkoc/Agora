@@ -106,3 +106,15 @@ it('clears saveFailed when role or project changes (F516994)', async () => {
     await act(() => root.unmount());
   }
 });
+
+it('shows scoped system prompts when projectId differs by case or .git suffix', async () => {
+  const item = { name: 'prompt-a', kind: 'system_prompt' as const, hash: 'h',
+    scope: { projectId: 'github.com/org/repo#1', kinds: [] }, issuedMs: 1, signer: 'owner', refused: [],
+    systemPrompt: { description: 'Desc', text: 'Be helpful' } };
+  const source = { list: async () => [item] } as unknown as SharedSource;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<PromptChoice source={source} project="github.com/Org/Repo.git#1" kind="codex" change={() => {}} disabled={false} />));
+  expect(host.textContent).toContain('prompt-a');
+  await act(() => root.unmount());
+});
