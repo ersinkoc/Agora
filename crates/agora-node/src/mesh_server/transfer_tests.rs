@@ -500,6 +500,52 @@ fn a_take_back_ends_the_claim_at_its_revision_only() {
     );
 }
 
+#[test]
+fn a_rejected_take_back_preserves_the_reclaimed_card_and_its_later_review() {
+    let b = board("take-back-reclaim");
+    let holder = AgentId::new("a");
+    let first = b.revision();
+    assert_eq!(
+        b.server.take_back_bound("p", &b.task, first).unwrap(),
+        holder
+    );
+
+    // Reclaiming by the same agent must not make an old window's request current again.
+    b.server
+        .dispatch_claim_bound("p", &holder, &b.task, "n")
+        .unwrap();
+    let current = b.revision();
+    assert!(current > first);
+    b.checkpoint(5);
+
+    let check_rejection = |revision, expected: &str| {
+        let saved = last_row(&b.server, &b.task);
+        let file = b.dir.join("local-task-boards.json");
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(
+            field(b.server.take_back_bound("p", &b.task, revision)),
+            Some((ErrorCode::ProtocolInvalidMessage, expected.to_owned()))
+        );
+        assert_eq!(b.owner(), Some(holder.clone()));
+        let mut boards = b.server.local_boards.lock().unwrap();
+        assert!(boards
+            .as_mut()
+            .unwrap()
+            .take_public_events(false)
+            .is_empty());
+        drop(boards);
+        assert_eq!(last_row(&b.server, &b.task), saved);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    };
+    let claimed = last_row(&b.server, &b.task);
+    assert_eq!(claimed.checkpoint.unwrap().claim_revision, current);
+    check_rejection(first, "claim_revision");
+
+    b.server.complete_for_test("a", &b.task).unwrap();
+    assert!(last_row(&b.server, &b.task).review.is_some());
+    check_rejection(current, "task_state");
+}
+
 /// t-3205 S6: only a claimed card is taken back: one in Review, done or open is refused `task_state`.
 #[test]
 fn a_take_back_refuses_a_card_that_is_not_claimed() {
