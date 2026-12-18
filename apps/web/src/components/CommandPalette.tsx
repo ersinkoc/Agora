@@ -6,6 +6,11 @@ import { visible } from '../net/hidden';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, EmptyState } from './kit';
 import { PluginMark } from '../plugins/PluginMark';
+import { agentKind } from '../model';
+
+/** An agent row's avatar: its colour and its kind as the Agents list and Home take it (t-10482: the whole name made most kinds a
+ *  letter, so the same kind looked two ways in the palette). */
+export const paletteAgent = (a: { accent: string; kind?: string; name: string }): { accent: string; kind: string } => ({ accent: a.accent, kind: agentKind(a) });
 
 export type PaletteGroup = 'go' | 'actions' | 'agents' | 'places' | 'tasks' | 'appearance' | 'plugins';
 
