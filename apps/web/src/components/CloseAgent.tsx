@@ -41,7 +41,7 @@ export const RestartAgentContext = createContext<RestartAgent | undefined>(undef
 // agent). While sounds are on in this browser it also mutes this agent's sounds (remembered here; net/sounds.ts).
 export const LeaderActionContext = createContext<((agent: AgentTileModel) => (MenuItem & { roles?: MenuItem }) | undefined) | undefined>(undefined);
 
-export function CloseAgentMenu({ agent, where = 'pane', session }: { agent: AgentTileModel; session?: MenuItem; where?: CloseAsk['where'] }) {
+export function CloseAgentMenu({ agent, where = 'pane', session, onDesign }: { agent: AgentTileModel; session?: MenuItem; onDesign?: (id: string) => void; where?: CloseAsk['where'] }) {
   const can = useCanClose(agent);
   const sounds = useSoundPrefs().on && canPlaySounds() && !agent.closed;
   const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(agent.id), () => false);
@@ -53,6 +53,7 @@ export function CloseAgentMenu({ agent, where = 'pane', session }: { agent: Agen
     ...(leader ? [leader] : []),
     ...(leader?.roles ? [leader.roles] : []),
     ...(session ? [session] : []),
+    ...(onDesign && !agent.closed ? [{ label: t('cards-row-design'), icon: 'palette' as const, run: () => onDesign(agent.id) }] : []),
     ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
     ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply, run: () => closeAsk.ask(agent.id, where) }] : []),
   ];

@@ -175,6 +175,8 @@ Choose Done, then apply in the editor. Clearing assignments or removing a linked
 the affected states. Changes to different states merge across tabs. Conflicting assignments show a warning.
 State assignments stay in this browser and are excluded from exported files.
 
+From a live row, choose **⋯ → Choose card design** to preview and apply assignments directly for that agent, its project or its machine. This leaves the gallery default unchanged.
+
 **Agent & group** lets you select a live agent and choose designs for that agent, its project and its machine.
 The first match wins in this order — state, agent, project, machine, gallery selection. Classic is an explicit choice.
 The preview shows the winning design. A project assignment follows the same project across machines. A machine

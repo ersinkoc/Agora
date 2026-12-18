@@ -143,6 +143,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // t-2346: each agent's number after its name, with its machine where two shown agents share one.
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const roles = useAgentRoles();
+  const [designFor, setDesignFor] = useState<string>();
   const cards = useCards();
   const { viewOf, layouts } = useMemo(() => cardViews(cards), [cards]);
   const work = useCardWork(...layouts);
@@ -338,7 +339,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
     {!isNaming(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
-      <CloseAgentMenu agent={a} where="row" session={session?.action} />
+      <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />
     </span>}
     </div>
     {session?.notice && <p role="status" className="m-0 px-2 text-xs text-muted">{session.notice}</p>}
@@ -414,7 +415,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </div>}
     {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
     <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex flex-none items-center gap-2 p-2'}>
-      <CardThemes fleet={fleet} current={current} factsOf={a => {
+      <CardThemes fleet={fleet} current={current} designFor={designFor} closeDesign={() => setDesignFor(undefined)} factsOf={a => {
         const machine = machineOf.get(machineKey(a));
         return { agent: a, machine, number: numbers.get(a.id), role: roles.get(a.id), doing: doingOf?.(a), now, stale,
           title: !watching ? sessionFor(a, machine)?.title : undefined };

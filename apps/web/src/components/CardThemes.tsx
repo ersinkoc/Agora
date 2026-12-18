@@ -67,7 +67,7 @@ export function CardDesignDialog({ fleet, machines, approvals, close }: {
   </Dialog.Root>;
 }
 
-export function CardThemes(source: PreviewSource) {
+export function CardThemes({ designFor, closeDesign, ...source }: PreviewSource & { designFor?: string; closeDesign: () => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(0);
   return <Dialog.Root open={width > 0} onOpenChange={open => {
@@ -75,6 +75,7 @@ export function CardThemes(source: PreviewSource) {
     setWidth(open ? row?.clientWidth || 280 : 0);
   }}>
     <Dialog.Trigger asChild><button ref={button} type="button" className="ide-iconbtn flex-none" title={t('cards-open-hint')} aria-label={t('cards-heading')} data-card-themes=""><Icon name="palette" /></button></Dialog.Trigger>
+    {designFor && <RowDesign key={designFor} {...source} current={designFor} close={closeDesign} />}
     {width > 0 && <Editor {...source} width={width} close={() => setWidth(0)} />}
   </Dialog.Root>;
 }
@@ -164,7 +165,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   function update(layout: Layout, nextName = name) {
     setEdits(new Map(edits).set(id, { name: nextName, layout }));
   }
-  const choices = [...custom, ...Object.entries(presets).map(([id, layout]) => ({ id, layout, name: t(`cards-preset-${id}`) }))];
+  const choices = designChoices(custom);
   return <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
     <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}>
@@ -266,12 +267,38 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   </Dialog.Portal>;
 }
 
-function TargetCards({ agents, current, factsOf, rules, targets, change, fallback, choices, edits }: {
+function designChoices(custom: Preferences['custom']) {
+  return [...custom, ...Object.entries(presets).map(([id, layout]) => ({ id, layout, name: t(`cards-preset-${id}`) }))];
+}
+
+// Keep a single dialog outside the windowed rows. A disappearing agent must never switch the edit to a neighbour.
+function RowDesign({ fleet, current, factsOf, close }: PreviewSource & { current: string; close: () => void }) {
+  const prefs = useCards();
+  const [base] = useState(prefs);
+  const work = useCardWork(presets.board);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const agent = fleet.find(a => a.id === current && !a.closed);
+  async function apply(targets: TargetDesigns) {
+    if (!agent || saving) return;
+    setSaving(true);
+    const failure = await saveCards(base, { ...base, targets, custom: [] }, new Set());
+    setSaving(false);
+    if (failure) setError(failure);
+    else close();
+  }
+  return <TargetCards agents={agent ? [agent] : []} current={current} rules={base.byState ?? {}} targets={base.targets ?? {}}
+    fallback={base.selected} choices={designChoices(base.custom)} edits={new Map()} change={apply}
+    direct={{ close, saving, error }} factsOf={a => ({ ...factsOf(a), work: work?.get(a.id) })} />;
+}
+
+function TargetCards({ agents, current, factsOf, rules, targets, change, fallback, choices, edits, direct }: {
+  direct?: { close: () => void; saving: boolean; error?: string };
   agents: Facts['agent'][]; current: string; factsOf: PreviewSource['factsOf'];
   rules: StateDesigns; targets: TargetDesigns; change: (next: TargetDesigns) => void;
   fallback: string; choices: Preferences['custom']; edits: Map<string, Draft>;
 }) {
-  const [draft, setDraft] = useState<TargetDesigns>();
+  const [draft, setDraft] = useState<TargetDesigns | undefined>(direct ? targets : undefined);
   const [selected, setSelected] = useState(current);
   const count = Object.keys(targets).length;
   const agent = draft && (agents.find(a => a.id === selected) ?? agents[0]);
@@ -280,23 +307,27 @@ function TargetCards({ agents, current, factsOf, rules, targets, change, fallbac
   const choice = active && choices.find(c => c.id === active);
   const layout = choice && (edits.get(choice.id)?.layout ?? choice.layout);
   const label = (c: Preferences['custom'][number]) => visible(edits.get(c.id)?.name.trim() || c.name);
-  return <Dialog.Root open={!!draft} onOpenChange={open => { setSelected(current); setDraft(open ? targets : undefined); }}>
-    <Dialog.Trigger asChild><Button size="sm" data-card-targets="">{t('cards-targets')}{count > 0 && <span>{count}</span>}</Button></Dialog.Trigger>
+  return <Dialog.Root open={!!draft} onOpenChange={open => {
+    if (direct && !open) return direct.close();
+    setSelected(current);
+    setDraft(open ? targets : undefined);
+  }}>
+    {!direct && <Dialog.Trigger asChild><Button size="sm" data-card-targets="">{t('cards-targets')}{count > 0 && <span>{count}</span>}</Button></Dialog.Trigger>}
     {draft && <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[60] bg-surface-0/70" />
-      <Dialog.Content className="kit-dialog card-states card-targets">
+      <Dialog.Content className="kit-dialog card-states card-targets" data-row-design={direct ? current : undefined}>
         <div className="flex items-center justify-between">
-          <Dialog.Title className="kit-dialog__title">{t('cards-targets')}</Dialog.Title>
+          <Dialog.Title className="kit-dialog__title">{t(direct ? 'cards-row-design' : 'cards-targets')}</Dialog.Title>
           <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
         </div>
-        <Dialog.Description className="m-0 text-muted">{t('cards-target-hint')}</Dialog.Description>
+        <Dialog.Description className="m-0 text-muted">{t(direct ? 'cards-row-hint' : 'cards-target-hint')}</Dialog.Description>
         <div className="grid min-w-0 grid-cols-1 content-start gap-3 overflow-auto pe-1">
           {agent ? <>
-            <label>{t('cards-preview-source')}
+            {direct ? <strong className="truncate">{visible(agent.name)} · {visible(agent.machine)}</strong> : <label>{t('cards-preview-source')}
               <select data-card-subject="" value={agent.id} onChange={event => setSelected(event.target.value)}>
                 {agents.map(a => <option key={a.id} value={a.id}>{visible(a.name)} · {visible(a.machine)} · {visible(a.id.split('/').at(-1) ?? '')}</option>)}
               </select>
-            </label>
+            </label>}
             <div className="card-target-preview grid gap-2" aria-live="polite">
               <strong className="flex min-w-0 items-center gap-2"><StatusMark state={agent.state} />
                 <span className="truncate">{stateDesign ? t('cards-state-wins') : t('cards-active-design')} · {choice ? label(choice) : t('cards-classic')}</span>
@@ -322,11 +353,15 @@ function TargetCards({ agents, current, factsOf, rules, targets, change, fallbac
               </label>;
             })}
           </> : <p>{t('cards-target-empty')}</p>}
-          <Button size="sm" variant="ghost" data-target-clear="" disabled={!Object.keys(draft).length} onClick={() => setDraft({})}>{t('cards-target-clear')}</Button>
+          {!direct && <Button size="sm" variant="ghost" data-target-clear="" disabled={!Object.keys(draft).length} onClick={() => setDraft({})}>{t('cards-target-clear')}</Button>}
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          {direct?.error && <p role="alert" className="m-0 w-full text-danger">{t(direct.error)}</p>}
           <Dialog.Close asChild><Button>{t('team-cancel')}</Button></Dialog.Close>
-          <Button data-target-confirm="" variant="primary" onClick={() => { change(draft); setDraft(undefined); }}>{t('cards-confirm-states')}</Button>
+          <Button data-target-confirm="" variant="primary" disabled={!!direct && (!agent || direct.saving)} onClick={() => {
+            change(draft);
+            if (!direct) setDraft(undefined);
+          }}>{t(direct ? 'cards-apply' : 'cards-confirm-states')}</Button>
         </div>
       </Dialog.Content>
     </Dialog.Portal>}

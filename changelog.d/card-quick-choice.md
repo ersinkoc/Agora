@@ -1,0 +1,1 @@
+- Choose a design from an agent’s ⋯ menu and preview it before applying it to the agent, project or machine (ADR-0024).

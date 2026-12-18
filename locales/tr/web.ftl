@@ -5877,3 +5877,5 @@ cards-active-design = Geçerli tasarım
 cards-target-clear = Tüm ajan, proje ve makine atamalarını temizle
 cards-target-empty = Tasarım atamak için bir ajan açın.
 cards-target-conflict = Başka bir pencerede atama değişti veya tasarımı silindi. Güncel ayarları görmek için düzenleyiciyi yeniden açın.
+cards-row-design = Kart tasarımı seç
+cards-row-hint = Bu ajan, projesi veya makinesi için tasarım seçin. Durum kuralları önceliklidir. Ana tema değişmez.

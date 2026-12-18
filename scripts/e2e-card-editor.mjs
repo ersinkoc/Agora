@@ -41,6 +41,41 @@ try {
   assert.equal(await access.locator('.card-editor input').inputValue(), 'Studio');
   await access.keyboard.press('Escape');
   await access.close();
+  const quick = await browser.newPage({ viewport: { width: 1280, height: 840 }, locale: 'en' });
+  await chooseFrame(quick.context(), 'shell');
+  await quick.goto(url);
+  const row = quick.locator('[data-agent-row=a8]').first();
+  const design = quick.locator('[data-row-design=a8]');
+  const openRow = async () => {
+    await row.hover();
+    await row.locator('..').locator('[data-agent-actions] [aria-haspopup=menu]').click();
+    await quick.getByRole('menuitem', { name: 'Choose card design' }).click();
+    await design.waitFor({ timeout: 5000 });
+    assert.equal(await design.locator('[data-target-clear], [data-card-subject]').count(), 0);
+  };
+  await openRow();
+  await design.locator('[data-card-target=agent]').selectOption('delivery');
+  assert.equal(await design.locator('.card-target-preview [data-frame=panel]').count(), 1);
+  await quick.keyboard.press('Escape');
+  await design.waitFor({ state: 'hidden' });
+  assert.equal(await row.getAttribute('data-frame'), null);
+  await openRow();
+  await design.locator('[data-card-target=project]').selectOption('watch');
+  await design.locator('[data-card-target=agent]').selectOption('delivery');
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    for (const scheme of ['light', 'dark']) {
+      await quick.emulateMedia({ colorScheme: scheme });
+      await design.screenshot({ path: join(shots, `cards-quick-${scheme}.png`) });
+    }
+  }
+  await design.locator('[data-target-confirm]').click();
+  await quick.reload();
+  await quick.locator('[data-agent-row=a8][data-frame=panel]').first().waitFor({ timeout: 10000 });
+  assert.equal(await quick.locator('[data-agent-row=a1]').first().getAttribute('data-frame'), 'stripe');
+  assert.equal(await quick.evaluate(() => JSON.parse(localStorage.getItem('fleet.cardThemes.v1')).selected), 'classic');
+  await quick.close();
+  console.log('ok  row menu targets the chosen agent, cancels and applies without changing the default');
   console.log('ok  Appearance opens the editor and reflects the design, command opens the same design');
   const a = await ctx.newPage(), b = await ctx.newPage();
   for (const [page, name] of [[a, 'First'], [b, 'Second']]) {

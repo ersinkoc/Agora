@@ -6214,3 +6214,5 @@ cards-active-design = Active design
 cards-target-clear = Clear all group and agent assignments
 cards-target-empty = Open an agent to assign a design.
 cards-target-conflict = Another window changed an assignment or removed its design. Reopen the editor to see the latest settings.
+cards-row-design = Choose card design
+cards-row-hint = Choose a design for this agent, its project or its machine. State rules take priority. The default stays the same.

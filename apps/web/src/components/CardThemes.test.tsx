@@ -7,6 +7,7 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
+import { CardThemes } from './CardThemes';
 import { CardFace } from './CardFace';
 import { cardFileBytes, cardViews, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
 import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
@@ -228,6 +229,27 @@ describe('agent card designs', () => {
     expect(heldTitle(rows, 'agent-1')).toBeUndefined();
     expect(heldTitle(rows, 'agent-2')).toBe('Title 1');
     expect(heldTitle(rows, 'agent-3')).toBeUndefined();
+  });
+
+  it('keeps the row design tied to the chosen agent when the list changes', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const other = { ...agent, id: 'm/agent-2', name: 'Vega' };
+    const show = (fleet: AgentTileModel[]) => act(async () => {
+      root.render(<CardThemes fleet={fleet} current={other.id} designFor={agent.id} closeDesign={() => {}}
+        factsOf={a => ({ agent: a, now: 1 })} />);
+    });
+    try {
+      await show([other, agent]);
+      const dialog = document.querySelector<HTMLElement>('[data-row-design]')!;
+      expect(dialog.textContent).toContain(agent.name);
+      expect(dialog.textContent).not.toContain(other.name);
+      expect(dialog.querySelector('[data-target-clear]')).toBeNull();
+      await show([other]);
+      expect(dialog.querySelector('[data-card-target]')).toBeNull();
+      expect(dialog.querySelector<HTMLButtonElement>('[data-target-confirm]')?.disabled).toBe(true);
+    } finally { act(() => root.unmount()); host.remove(); }
   });
 
   it('opens the role submenu and sends only after confirming for the named agent', async () => {
