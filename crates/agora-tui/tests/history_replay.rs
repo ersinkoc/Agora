@@ -40,10 +40,12 @@ fn screen(t: &dyn Terminal) -> Vec<String> {
 /// A probe that prints 300 numbered lines, then waits, redrawing its screen on every resize.
 fn probe() -> TerminalHandle {
     probe_running(concat!(
-        // On a resize it clears and redraws its screen, as the console host (ConPTY) does on Windows.
-        "trap 'printf \"\\033[H\\033[2Jprobe redrawn\"' WINCH; ",
+        // On a resize it clears and redraws its screen, as the console host (ConPTY) does on Windows. It polls its size rather than
+        // trapping WINCH, as the probe below does: on Windows, Git's sh can lose a WINCH that comes while it starts `sleep`.
+        "last=$(stty size); ",
         "i=1; while [ $i -le 300 ]; do echo \"history line $i\"; i=$((i+1)); done; printf 'probe ready'; ",
-        "while :; do sleep 0.1; done",
+        "while :; do s=$(stty size); if [ \"$s\" != \"$last\" ]; then last=$s; printf \"\\033[H\\033[2Jprobe redrawn\"; fi; ",
+        "sleep 0.1; done",
     ))
 }
 
