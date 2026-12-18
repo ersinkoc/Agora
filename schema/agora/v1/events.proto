@@ -210,6 +210,16 @@ message NodeOnline {
   // other window, an owner's device limited to some projects too. Empty: no step left, or an older node.
   string root_step_build = 13;
   string root_step_command = 14;
+  // ADR-0151 (t-10724, the maintainer's OK 2026-12-18): whether confined agents get a user and mount namespace of their own on this
+  // machine: `on`; otherwise why not, as a code: `profile_moved` (the AppArmor profile names another program than the one the node
+  // runs; it comes first), `userns_restricted`, `userns_disabled`, `max_user_namespaces`, `mount_refused` or `unavailable`. Empty: not
+  // known (an older node, a system other than Linux). Every window that sees the machine receives it.
+  string agent_namespaces = 15;
+  // ADR-0151 (t-10724): the one command an administrator runs so confined agents get their namespaces again, when the node knows one
+  // (`profile_moved`, `userns_restricted`). Never free text: only as `agora_protocol::agent_namespaces_kept` keeps it, at most 4 KiB.
+  // It names the machine's folders: only the owner's full window receives it; the hub clears it for every other window, an owner's
+  // device limited to some projects too. Empty: none, or an older node.
+  string agent_namespaces_fix = 16;
 }
 
 message RetainedAgentRun {

@@ -1461,6 +1461,8 @@ impl EventSink {
                 .clone(),
             root_step_build,
             root_step_command,
+            agent_namespaces: String::new(),
+            agent_namespaces_fix: String::new(),
         }));
     }
 

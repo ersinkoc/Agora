@@ -115,6 +115,46 @@ pub fn root_step_kept(build: &str, command: &str) -> Option<(String, String)> {
     .then(|| (build.to_string(), command.to_string()))
 }
 
+/// ADR-0151 (t-10724): the most bytes of `NodeOnline.agent_namespaces` (a code).
+pub const MAX_AGENT_NAMESPACES_BYTES: usize = 32;
+/// ADR-0151 (t-10724): the command, before its two paths (the program, twice), that writes the AppArmor profile which gives confined
+/// agents their namespaces (`agora confinement enable-namespaces`, ADR-0151 point 4).
+pub const ENABLE_NAMESPACES: &str = " confinement enable-namespaces ";
+
+/// ADR-0151 (t-10724): a machine's word on its confined agents' namespaces as a peer keeps it: the code (`NodeOnline.agent_namespaces`)
+/// when it is 1 to [`MAX_AGENT_NAMESPACES_BYTES`] of `[a-z_]` (a newer node's code included), else none; and the fix only with a code
+/// other than `on`, and only when it is one of the two commands a window may offer an administrator to paste, never free text:
+/// `sudo <program> confinement enable-namespaces <program>`, the same absolute path twice whose last part is
+/// [`ROOT_STEP_FROM_NAME`], or the root step's install ([`root_step_paths`]), at most [`MAX_ROOT_STEP_BYTES`]. Anything else is
+/// dropped.
+pub fn agent_namespaces_kept(code: &str, fix: &str) -> (String, String) {
+    let code_ok = !code.is_empty()
+        && code.len() <= MAX_AGENT_NAMESPACES_BYTES
+        && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if !code_ok {
+        return (String::new(), String::new());
+    }
+    let enable = fix
+        .strip_prefix("sudo ")
+        .and_then(|rest| rest.split_once(ENABLE_NAMESPACES))
+        .is_some_and(|(program, again)| {
+            program == again
+                && root_step_paths(&format!("{ROOT_STEP_INSTALL}{program} {ROOT_STEP_PROGRAM}"))
+                    .is_some()
+        });
+    let fix_ok = code != "on"
+        && fix.len() <= MAX_ROOT_STEP_BYTES
+        && (enable || root_step_paths(fix).is_some());
+    (
+        code.to_string(),
+        if fix_ok {
+            fix.to_string()
+        } else {
+            String::new()
+        },
+    )
+}
+
 /// ADR-0147 Amendment B: the most keys an `AgentUnreadChanged` carries (`keys`), and so the most an agent's snapshot keeps.
 pub const MAX_UNREAD_KEYS: usize = 64;
 

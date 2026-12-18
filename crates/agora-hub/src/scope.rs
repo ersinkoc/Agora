@@ -65,7 +65,9 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// gating typing (`NodeTyping.reason`, a code about the owner's policy file); the owner's full window gets it only as the hub keeps it
 /// ([`crate::projection::typing_reason_kept`]). ADR-0151 Amendment A: so is the root step left on a machine (`NodeOnline.root_step_build`
 /// and `root_step_command`): the command names the machine's folders; the owner's full window gets it only as
-/// [`agora_protocol::root_step_kept`] keeps it. `None` when nothing needs to change.
+/// [`agora_protocol::root_step_kept`] keeps it. ADR-0151 (t-10724): so is the fix for a machine's agent namespaces
+/// (`NodeOnline.agent_namespaces_fix`, it names the machine's folders); every window gets the code, all only as
+/// [`agora_protocol::agent_namespaces_kept`] keeps them. `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
         // The owner's full window gets the list and the root step within their caps, as the snapshot keeps them; every other window
@@ -82,9 +84,19 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
                 })
                 .flatten()
                 .unwrap_or_default();
+            // ADR-0151 (t-10724): the code to every window, as kept; its fix to the owner's full window only.
+            let (namespaces, mut fix) = agora_protocol::agent_namespaces_kept(
+                &start.agent_namespaces,
+                &start.agent_namespaces_fix,
+            );
+            if !owner_window {
+                fix.clear();
+            }
             if missing == start.missing_projects
                 && build == start.root_step_build
                 && command == start.root_step_command
+                && namespaces == start.agent_namespaces
+                && fix == start.agent_namespaces_fix
             {
                 return None;
             }
@@ -93,6 +105,8 @@ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
                 start.missing_projects = missing;
                 start.root_step_build = build;
                 start.root_step_command = command;
+                start.agent_namespaces = namespaces;
+                start.agent_namespaces_fix = fix;
             }
             Some(shown)
         }
@@ -1502,6 +1516,66 @@ mod tests {
             assert!(b.is_empty() && c.is_empty(), "{build:?} {command:?}");
         }
         assert!(matches!(&event.body, Some(Body::NodeOnline(n)) if n.root_step_command == COMMAND));
+    }
+
+    /// ADR-0151 (t-10724): a machine's word on its confined agents' namespaces reaches every window that sees the machine, and the fix
+    /// (it names the machine's folders) the owner's full window only; both only as a peer keeps them, so a fix that is not one of the
+    /// two commands is shown to nobody.
+    #[test]
+    fn the_namespaces_word_reaches_every_window_and_its_fix_the_owners_full_window_only() {
+        const FIX: &str =
+            "sudo /usr/libexec/agora-step/agora confinement enable-namespaces /usr/libexec/agora-step/agora";
+        let start = |code: &str, fix: &str| {
+            ev(
+                "n1",
+                Body::NodeOnline(v1::NodeOnline {
+                    node_id: "n1".into(),
+                    agent_namespaces: code.into(),
+                    agent_namespaces_fix: fix.into(),
+                    ..Default::default()
+                }),
+            )
+        };
+        let sent = |event: &Event, owner: bool, owner_window: bool| {
+            let shown = redact_startup(event, owner);
+            redact_account(shown.as_ref().unwrap_or(event), owner_window)
+                .or(shown)
+                .unwrap_or_else(|| event.clone())
+        };
+        let word = |e: Event| match e.body {
+            Some(Body::NodeOnline(n)) => (n.agent_namespaces, n.agent_namespaces_fix),
+            other => panic!("a node start, not {other:?}"),
+        };
+        let event = start("profile_moved", FIX);
+        assert_eq!(
+            word(sent(&event, true, true)),
+            ("profile_moved".into(), FIX.into()),
+            "the owner's full window"
+        );
+        assert!(redact_account(&event, true).is_none(), "nothing to change");
+        for (owner, what) in [
+            (true, "an owner's scoped device"),
+            (false, "a member or viewer"),
+        ] {
+            assert_eq!(
+                word(sent(&event, owner, false)),
+                ("profile_moved".into(), String::new()),
+                "{what}"
+            );
+        }
+        let chained = format!("{FIX}; rm -rf ~");
+        for (code, fix, shown) in [
+            ("profile_moved", chained.as_str(), ("profile_moved", "")),
+            ("profile_moved", "sudo rm -rf /", ("profile_moved", "")),
+            ("on", FIX, ("on", "")),
+            ("on;id", FIX, ("", "")),
+        ] {
+            assert_eq!(
+                word(sent(&start(code, fix), true, true)),
+                (shown.0.to_string(), shown.1.to_string()),
+                "{code:?} {fix:?}"
+            );
+        }
     }
 
     /// ADR-0041 Amendment C (t-3922): a typing report reaches every window that sees the machine, its mode always; its reason only the
@@ -3559,6 +3633,8 @@ mod tests {
                     missing_projects: Vec::new(),
                     root_step_build: String::new(),
                     root_step_command: String::new(),
+                    agent_namespaces: String::new(),
+                    agent_namespaces_fix: String::new(),
                     release_target: String::new(),
                     update_channel: String::new(),
                     update_auto: String::new(),
@@ -3578,6 +3654,8 @@ mod tests {
                     missing_projects: Vec::new(),
                     root_step_build: String::new(),
                     root_step_command: String::new(),
+                    agent_namespaces: String::new(),
+                    agent_namespaces_fix: String::new(),
                     release_target: String::new(),
                     update_channel: String::new(),
                     update_auto: String::new(),
@@ -3632,6 +3710,8 @@ mod tests {
                     missing_projects: Vec::new(),
                     root_step_build: String::new(),
                     root_step_command: String::new(),
+                    agent_namespaces: String::new(),
+                    agent_namespaces_fix: String::new(),
                     release_target: String::new(),
                     update_channel: String::new(),
                     update_auto: String::new(),

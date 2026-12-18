@@ -546,6 +546,9 @@ fn fitted_window_snapshot(
                     Some((_, command)) if owner => command.clone(),
                     _ => String::new(),
                 },
+                // ADR-0151 (t-10724): filled at the hub's build step; empty until then (not known).
+                agent_namespaces: String::new(),
+                agent_namespaces_fix: String::new(),
                 // ADR-0041 Amendment C (t-3922): the newest report, its reason to the owner's full window only (a scoped window's cut
                 // never holds it: `Scope::filter_view`).
                 typing: n.typing.as_ref().map(|t| v1::NodeTyping {

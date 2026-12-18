@@ -1,0 +1,8 @@
+{
+  "nodeId": "build-box",
+  "hostname": "build-box",
+  "online": true,
+  "build": "0.3.86",
+  "agentNamespaces": "userns_restricted",
+  "agentNamespacesFix": "sudo /usr/libexec/agora-step/agora confinement enable-namespaces /usr/libexec/agora-step/agora"
+}

@@ -96,6 +96,12 @@ message NodeSnapshot {
   // only, never set for anyone else. Empty: no step left, or not known (an older node or hub).
   string root_step_build = 32;
   string root_step_command = 33;
+  // ADR-0151 (t-10724): `NodeOnline.agent_namespaces` of this node's latest start, for every window that sees the machine. Empty: not
+  // known (an older node or hub, a system other than Linux).
+  string agent_namespaces = 34;
+  // ADR-0151 (t-10724): `NodeOnline.agent_namespaces_fix` of this node's latest start; the owner's full snapshot only, never set for
+  // anyone else. Empty: none, or not known.
+  string agent_namespaces_fix = 35;
 }
 
 message CheckoutSnapshot {

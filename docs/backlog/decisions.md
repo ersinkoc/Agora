@@ -44,6 +44,13 @@ The maintainer answered "evet" (relayed by agent-224, 18 December, about 21:00) 
 [ADR-0155 Amendment B](../adr/0155-project-leaders-roles-and-presets.md) records the design. Card t-10723 (agent-279): schema, hub,
 window.
 
+### 2026-12-18 · A machine says whether its confined agents get namespaces of their own (ADR-0151, t-10724)
+
+The maintainer answered "evet" (relayed by agent-224, 18 December, about 21:00) to the schema of the machine card's confinement word
+(2026-12-13 item 14 (a), t-6724): `NodeOnline.agent_namespaces` 15 and `agent_namespaces_fix` 16, `NodeSnapshot` 34 and 35. The code
+goes to every window that sees the machine; the fix, a command an administrator pastes, is never free text and goes to the owner's full
+window only, as `root_step_command`. Card t-10724 (agent-248): schema, node, hub, window.
+
 ### 2026-12-18 · A message to every agent (ADR-0192, t-10574)
 
 The maintainer answered with “evet” (relayed by agent-224, 18 December). [ADR-0192](../adr/0192-a-message-to-every-agent.md) is

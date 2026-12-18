@@ -1,0 +1,12 @@
+{
+  "producerId": "build-box",
+  "seq": "4",
+  "nodeOnline": {
+    "nodeId": "build-box",
+    "hostname": "build-box",
+    "os": "linux",
+    "build": "0.3.86",
+    "agentNamespaces": "profile_moved",
+    "agentNamespacesFix": "sudo /usr/libexec/agora-step/agora confinement enable-namespaces /usr/libexec/agora-step/agora"
+  }
+}

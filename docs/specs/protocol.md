@@ -178,6 +178,18 @@ included (`redact_account`, live and replayed alike), and leaves the snapshot's 
 an older node sends nothing, an older hub drops them and an older window ignores them, which all read as no step left. The window
 runs nothing; it shows the command to copy. Golden fixtures: `schema/fixtures/root-step/`.
 
+Under ADR-0151 (t-10724, the maintainer's OK of 2026-12-18), `NodeOnline.agent_namespaces` (15) says whether confined agents get a
+user and mount namespace of their own on the machine: `on`, or why not as a code (`profile_moved`: the AppArmor profile names another
+program than the one the node runs, first; then the probe's `userns_restricted`, `userns_disabled`, `max_user_namespaces`,
+`mount_refused` or `unavailable`); empty when not known (an older node, a system other than Linux). `agent_namespaces_fix` (16) is
+the one command an administrator runs to give them back, when the node knows one. `NodeSnapshot.agent_namespaces` (34) and
+`agent_namespaces_fix` (35) are the hub's copy from the node's latest start. A code is kept only as 1 to 32 of `[a-z_]`, a newer
+node's code included; the fix is never free text: it is kept only beside a code other than `on`, as exactly `sudo <program>
+confinement enable-namespaces <program>` (the same absolute path twice, ending in `/agora`, of `[A-Za-z0-9._/-]` with no empty,
+`.` or `..` part) or the root step's install above, at most 4,096 bytes (`agora_protocol::agent_namespaces_kept`). Every window that
+sees the machine gets the code; only the owner's full window gets the fix (it names the machine's folders), as for the root step.
+No capability, command or error code: an older peer reads both as not known. Golden fixtures: `schema/fixtures/agent-namespaces/`.
+
 Under ADR-0041 Amendment C (capability `node.typing.v1`), `NodeTyping` (Event body 129) says how the machine gates typing into its
 terminals, as its node applies its own `signed_commands` line: `mode` is `ASKS` (each routed keystroke needs a live grant), `FREE` (no
 grant needed; the owner ran `agora node typing free` there, or never listed the class), `TEAM` (gated because a device of the machine is
