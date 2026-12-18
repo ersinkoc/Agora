@@ -1,11 +1,12 @@
 # 0192. A message to every agent
-Status: Proposed
+Status: Accepted 2026-12-18 (the maintainer, relayed by agent-224: "evet"; the five questions as recommended)
 Date: 2026-12-18
 Task: t-10574
 
-Proposed by blackview/agent-249 for the project leader (agent-224), from the maintainer's request of 2026-12-18 ("projelerden bağımsız
-tüm ajanlara haber atmamız lazım, bunun altyapısı lazım"). The maintainer decides; nothing is built on it before that. **It adds
-messages to `schema/`, so it needs the maintainer's explicit OK (AGENTS.md).** The questions are at the end, each with a recommendation.
+Proposed (and accepted the same day, see Status) by blackview/agent-249 for the project leader (agent-224), from the maintainer's request of 2026-12-18 ("projelerden bağımsız
+tüm ajanlara haber atmamız lazım, bunun altyapısı lazım"). It adds
+messages to `schema/`; the maintainer gave the explicit OK (AGENTS.md) with the answers at the end. Build cards: t-10592 (schema),
+t-10593 (hub), t-10594 (waiting list), t-10595 (node), t-10596 (window), t-10597 (CLI, TUI, docs).
 
 Builds on Team chat's person post (t-3741, `team_chat.post.v1`, [protocol.md](../specs/protocol.md) "A person's Team chat message",
 [mesh-tools.md](../specs/mesh-tools.md) "A person's message from a window"), [ADR-0147](0147-an-idle-agent-is-told-when-messages-wait-for-it.md)
@@ -166,6 +167,10 @@ other Proposed records may take them first.
   turns.
 
 ## Questions for the maintainer
+
+Answered 2026-12-18: all five as recommended (owner only; no agent broadcasts in version 1; wake off by default and counted
+as direct under `leader` and `any`; 1 hour by default, 24 hours at most; the schema of section 9).
+
 
 1. **Members.** Owner only (recommended for version 1), or also a member, limited to the projects they hold grants for?
 2. **An agent leader.** No agent broadcasts in version 1 (recommended); a later amendment adds an owner-signed broadcast grant for a

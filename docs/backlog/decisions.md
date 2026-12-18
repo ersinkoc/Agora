@@ -37,6 +37,14 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-18 · A message to every agent (ADR-0192, t-10574)
+
+The maintainer answered with “evet” (relayed by agent-224, 18 December). [ADR-0192](../adr/0192-a-message-to-every-agent.md) is
+Accepted with the recommended answers: only the owner sends in version 1; no agent sends one until a later owner-signed grant; it wakes
+idle agents only when asked, and then only where the owner's wake setting already lets a leader's message wake them; machines that
+come back get it within 1 hour by default (24 hours at most); the schema additions are approved. Cards: t-10592 schema (agent-249),
+t-10593 hub, t-10594 waiting list, t-10595 node, t-10596 window, t-10597 CLI and TUI.
+
 ### 2026-12-18 · Device-trust error code, host protocol first, 0.3.86 later, agents without permission prompts
 
 The maintainer answered the leader's list with “ne dersen onaylıyorum” (relayed by agent-224, 18 December).
