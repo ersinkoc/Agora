@@ -696,6 +696,50 @@ Runs at load 13–19, when the other cores were 55–88 % busy, put either build
 `perf-hub-fanout.mjs`: `AGORA_FANOUT_LEGACY_HALF=1` subscribes every odd window as a legacy one, and reports their delays apart as
 `legacyHalf`.
 
+### Hub delivery to 50 windows on the 0.3.86 tip (t-10801, 2026-12-18)
+
+**Measured** on blackview with `perf-hub-fanout.mjs`, a release `agora` of `8a38b0a38` (no hub change since). The hub was pinned to
+CPUs 2,4, the producer to 6, the readers to 8,10,0 and the run's main process to 11. That leaves no physical core free: 11 shares a
+core with the readers' 10, and everything else on the machine runs on the hub's siblings 3 and 5, so the numbers are not like for like
+with gmktec's. Six runs of rows 1–4 and of row 2 with half its windows legacy (`AGORA_FANOUT_LEGACY_HALF=1`): three by agent-248
+(21:05–21:15 UTC) and three by agent-279 in a perf window (21:45–21:51 UTC); rows 5 and 6 (raw readers) in all six. Each row is put
+in a band by how busy the cores outside the run were (`otherCpusBusy`): quiet up to 31 %, moderate 33–44 %. Six rows at 53–85 %
+(one of them during a stopped cargo build) are left out; the four of them that measure delay had a p95 of 166–327 ms.
+
+| Row (nodes, cards, windows, batch) | Quiet: runs, catch-up p95 | Moderate: runs, catch-up p95 | p50, both | Hub peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 1, 2,000, legacy, 50 ms | 3: 72–93 ms | 3: 102–341 ms | 38–47 ms | 79–92 MiB |
+| 2, 2,000, modern, 50 ms | 3: 72–91 ms | 2: 101–117 ms | 37–41 ms | 62 MiB |
+| 2, half legacy: the modern half / the legacy half | 4: 77–94 / 77–93 ms | — | 39–42 ms | 76–85 MiB |
+| 3, 4,095, legacy, 10 ms | 2: 113–349 ms | 4: 117–176 ms | 24–32 ms | 150–175 MiB |
+| 4, 4,095, modern, 10 ms | 4: 61–76 ms | 1: 74 ms | 20–22 ms | 82–83 MiB |
+| 5, 2,000, raw readers, 50 ms | 2 | — | — | 62 MiB |
+| 6, 100 nodes, 4,095 across 100 boards, raw readers, 10 ms | 1 | 1 | — | 88–89 MiB |
+
+Every row of every run, in any band: 0 windows dropped, all 50 ended on the final board, 5,070–5,194 events/s applied of the 5,200
+offered, hub peak RSS at most 175 MiB.
+
+**Against ADR-0022** (100 nodes, 50 windows, 5,000 events/s, at most 300 MB, a state change in every client within 100 ms):
+- **Met:** delivery, rate and memory, in every row, row 6's 100 nodes included. Row 6 measures no delay: its readers are raw.
+- **Met on a quiet machine,** for modern windows (p95 61–91 ms), for a legacy half beside a modern one (77–93 ms), and for 50 legacy
+  windows at 2,000 cards (72–93 ms).
+- **Not met by 50 legacy windows at 4,095 cards:** p95 113–349 ms in all six runs. Each legacy window gets the whole board (237 KiB at
+  4,095 cards, 114 KiB at 2,000) about once a second during churn, and the hub encrypts and writes it for each window: 11.6 MB a second
+  at 4,095 cards, on two cores. With half the windows legacy, both halves have the same p95: the cost is the hub's CPU, shared by every
+  window.
+- **At the edge under moderate load:** with a third of the other cores busy, the 2,000-card rows pass 100 ms for modern windows too
+  (101–117 ms). gmktec measured that row at 59–84 ms in t-4538.
+
+**Who is a legacy window.** A legacy window is a client that subscribes without `local_review_boards`. Only two clients subscribe, the
+web window (which the hub serves and the desktop app wraps) and the TUI. Both set it since v0.3.53 (2026-12-04), so a legacy window is
+a client older than 0.3.53. The miss needs dozens of them on one hub at a stress rate (5,200 board events a second).
+
+**Decided: nothing is built for it** (agent-224, 2026-12-19). The miss ends with the pre-0.3.53 clients; the alternatives were a legacy
+refresh every 5 s instead of every second (a removed card shown up to 5 s on an old client) and refusing such clients (an ADR). The
+line in `follow-ups.md` is closed.
+
+Files: `~/.cache/agt-shared-t10801/` on blackview (each run's JSON and log, and the scripts with the pinning).
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,

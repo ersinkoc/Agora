@@ -180,14 +180,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Hub delivery to 50 windows: what t-4538 left** (t-803, t-4538, t-5189, 2026-12-09). Since t-4538, no window drops in the six
   t-803 rows on a quiet gmktec ([numbers](../design/performance.md#windows-read-the-boards-adoption-without-the-hubs-lock-t-4538-2026-12-09)).
   A 30-minute soak and slow windows were measured in t-5189 and need nothing
-  ([numbers](../design/performance.md#what-t-4538-left-the-legacy-windows-memory-and-slow-windows-t-5189-2026-12-09)). Still open:
-  - Legacy windows (no `local_review_boards`) reach the edge of the 100 ms catch-up budget: a p95 of 87–112 ms against 49–84 ms for
-    modern ones, the same median. The tail is the whole board each one gets again, at most once a second. They also cost the hub about
-    1.2 MiB each at 4,095 cards against 0.7 MiB for a modern one. 53.5 B per card of that is `LegacyTasks.review`. The rest is mostly
-    the refresh snapshot each window is sent (114–256 KiB). Since t-5298 that snapshot is encoded once for every window. This
-    measured no change in RSS, CPU or delay
-    ([numbers](../design/performance.md#a-refresh-encoded-once-for-every-window-t-5298-2026-12-10)): the tail is the whole board
-    sent and encrypted for each window. Both end when legacy windows are gone.
+  ([numbers](../design/performance.md#what-t-4538-left-the-legacy-windows-memory-and-slow-windows-t-5189-2026-12-09)). On the
+  0.3.86 tip (t-10801, [numbers](../design/performance.md#hub-delivery-to-50-windows-on-the-0386-tip-t-10801-2026-12-18)) no window
+  dropped, the rate held and the hub stayed under 175 MiB; the legacy windows' tail (113–349 ms at 4,095 cards) is closed with nothing
+  built, as it ends with the pre-0.3.53 clients. Still open:
   - A window that reads slower than the stream is dropped only once the kernel's socket buffers in front of its 1,024-event queue are
     full (about 5.3 MB on Linux), so before that it can be up to that much ÷ its read rate stale: 13–21 s at 256 KiB/s, and for
     minutes when it is only a little slower. The proposal with numbers is written
