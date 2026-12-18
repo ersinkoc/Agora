@@ -430,6 +430,18 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_push_preserves_a_partial_frame() {
+        let mut decoder = Decoder::new(2);
+        decoder.push(&[3, 1, 0, 2, 9]);
+        assert_eq!(decoder.next_frame(), Ok(None));
+        decoder.push(&[]);
+        assert_eq!(decoder.buffered(), 5);
+        decoder.push(&[8]);
+        assert_eq!(decoder.next_frame(), decode_one(&[3, 1, 0, 2, 9, 8]));
+        assert_eq!(decoder.buffered(), 0);
+    }
+
+    #[test]
     fn golden_bytes_are_stable() {
         // This layout is a published contract: never edit this fixture, only add new ones.
         let f = Frame {

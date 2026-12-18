@@ -255,15 +255,15 @@ mod tests {
     #[test]
     fn a_checkpoint_keeps_full_commits_a_branch_and_lease_spelled_paths_once_each() {
         let made = checkpoint(
-            &[sha1('a'), "b".repeat(64), sha1('a')],
+            &[sha1('c'), "b".repeat(64), sha1('c')],
             "feature/quota-move",
-            &["./src//a.rs".into(), "src/a.rs".into()],
+            &["./src//z.rs".into(), "src/a.rs".into(), "src/z.rs".into()],
         );
         let Ok(made) = made else {
             panic!("refused: {made:?}")
         };
-        assert_eq!(made.commits, vec![sha1('a'), "b".repeat(64)]);
-        assert_eq!(made.paths, vec!["src/a.rs".to_string()]);
+        assert_eq!(made.commits, vec![sha1('c'), "b".repeat(64)]);
+        assert_eq!(made.paths, ["src/z.rs", "src/a.rs"]);
         assert_eq!(made.written_at_ms, 1_700_000_000_123);
         assert!(made.is_current(7, &agent("agent-1")));
         assert!(
@@ -414,6 +414,23 @@ mod tests {
             receipts.lookup(&[19; 16], &request(19, "agent-2")),
             Receipt::Replay(receipt(19).2)
         );
+    }
+
+    #[test]
+    fn receipt_age_follows_recording_order_even_after_a_restore() {
+        let mut entries: Vec<_> = (1..=16).map(receipt).collect();
+        // Transfer ids are opaque. The two oldest requests have the largest ids.
+        entries[0].0 = [99; 16];
+        entries[1].0 = [98; 16];
+        let mut receipts = Receipts::from_entries(entries.clone());
+        assert_eq!(receipts.entries(), entries);
+
+        let (id, req, outcome) = receipt(17);
+        receipts.record(id, req, outcome);
+        let mut expected = entries[1..].to_vec();
+        expected.push(receipt(17));
+        assert_eq!(receipts.entries(), expected);
+        assert_eq!(receipts.lookup(&[99; 16], &entries[0].1), Receipt::New);
     }
 
     #[test]

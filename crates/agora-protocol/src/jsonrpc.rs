@@ -312,6 +312,28 @@ mod tests {
     }
 
     #[test]
+    fn arrays_keep_repetitions_and_explicit_null_error_data_is_not_absent() {
+        for message in [
+            Message::Request {
+                id: json!(1),
+                method: "example".into(),
+                params: json!([2, 2, 1]),
+            },
+            Message::Response {
+                id: json!(1),
+                result: json!([]),
+            },
+            Message::ErrorResponse {
+                id: json!(2),
+                code: -32602,
+                data: Some(Value::Null),
+            },
+        ] {
+            assert_eq!(parse_line(&to_line(&message)), Ok(message));
+        }
+    }
+
+    #[test]
     fn app_errors_carry_code_and_params_in_data() {
         let m = app_error(
             json!(1),

@@ -782,6 +782,18 @@ mod tests {
     }
 
     #[test]
+    fn distinct_held_paths_can_have_the_same_display_prefix() {
+        let prefix = "x".repeat(PATH_BYTES);
+        let a = format!("{prefix}a");
+        let b = format!("{prefix}b");
+        let mut clocks = FolderClocks::new();
+        clocks.look(0, [a.as_str(), b.as_str(), a.as_str()], none, 0);
+        let held = clocks.held(T, T);
+        assert_eq!(held.held_paths, 2);
+        assert_eq!(held.first_paths, [prefix.clone(), prefix]);
+    }
+
+    #[test]
     fn a_listed_path_keeps_a_complete_character_at_byte_two_hundred() {
         let prefix = "a".repeat(198);
         let exact = format!("{prefix}ü");
