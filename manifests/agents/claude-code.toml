@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.17.2"
+version = "2026.12.18.1"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
 min_engine = 41
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
@@ -246,12 +246,14 @@ all = [{ contains = "Do you want to proceed?" }, { contains = "Esc to cancel" }]
 # Questions the person answers in a menu, captured on Claude Code 2.1.336 (t-1109). Each has a selected row `❯ 1. …` that
 # `prompt_box` would read as idle, and under ADR-0118 decision 4 that idle replaced the hooks' blocked while the question was open.
 # The question tool (AskUserQuestion), one choice or several (`question.screen`, `question_multi.screen`).
+# t-10516: Claude Code 2.1.351 writes its key hints in lower case ("esc to cancel", as in t-10364's "enter to confirm") and names the
+# free-text row "Type something else"; 2.1.336 wrote "Enter to select" and "Type something.". Matched in any letter case and spacing.
 [[rules]]
 id = "question_menu"
 state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
-all = [{ contains = "Enter to select" }, { contains = "Type something" }]
+all = [{ regex = '(?i)enter\s+to\s+select' }, { regex = '(?i)type\s+something' }]
 
 # The plan's approval when a plan is ready (`plan_approval.screen`).
 [[rules]]
