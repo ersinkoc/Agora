@@ -514,6 +514,85 @@ fn reopening_validates_transfer_history_and_the_receipt_list_independently() {
     }
 }
 
+#[test]
+fn the_board_keeps_the_last_sixteen_receipts_but_rejects_an_oversized_stored_list() {
+    use agora_core::task_transfer::{TransferOutcome, TransferRequest};
+
+    let b = board("receipt-limit");
+    let mut holder = AgentId::new("a");
+    let mut target = AgentId::new("b");
+    let file = b.dir.join("local-task-boards.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    let mut expected = Vec::new();
+    let mut oldest = None;
+    // IDs are opaque. The oldest is neither the smallest nor the largest.
+    for step in 1..=17u8 {
+        let id = (step * 7) % 17 + 1;
+        let revision = b.revision();
+        b.checkpoint_for(&holder, 1_000 * u64::from(step));
+        let run = id + 32;
+        let done = b.transfer(id, revision, &target, run, Ok(None)).unwrap();
+        expected.push((
+            transfer_id(id),
+            TransferRequest {
+                task_id: b.task.clone(),
+                claim_revision: revision,
+                target: identity(target.as_str(), 2),
+                target_run: agora_core::RunId::new(transfer_id(run)),
+            },
+            TransferOutcome {
+                claim_revision: done.claim_revision,
+            },
+        ));
+        std::mem::swap(&mut holder, &mut target);
+        let boards = b.server.local_boards.lock().unwrap();
+        let view = boards
+            .as_ref()
+            .unwrap()
+            .transfer_view("p", &b.task)
+            .unwrap();
+        assert_eq!(
+            view.receipts.entries(),
+            &expected[expected.len().saturating_sub(16)..]
+        );
+        if expected.len() == 16 {
+            let stored = read();
+            let list = stored["tasks"][0]["transfer_receipts"].as_array().unwrap();
+            assert_eq!(list.len(), 16);
+            oldest = Some(list[0].clone());
+        }
+    }
+    drop(b.server.local_boards.lock().unwrap().take());
+    let mut stored = read();
+    let list = stored["tasks"][0]["transfer_receipts"]
+        .as_array_mut()
+        .unwrap();
+    assert_eq!(list.len(), 16);
+    let open = || {
+        let mut mesh = Mesh::new(Limits::default());
+        let board =
+            local_board::LocalBoards::open(&b.dir, "n", &["p".to_owned()].into(), &mut mesh)
+                .unwrap()
+                .unwrap();
+        board.transfer_view("p", &b.task).unwrap()
+    };
+    let restored = open();
+    assert_eq!(restored.receipts.entries(), &expected[1..]);
+    assert_eq!(restored.claim_revision, Some(expected[16].2.claim_revision));
+
+    // Add back the evicted receipt. A writer never stores 17, so this invalidates the list alone.
+    list.insert(0, oldest.unwrap());
+    std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let repaired = open();
+    assert!(repaired.receipts.entries().is_empty());
+    assert_eq!(repaired.holder, Some(holder));
+    assert_eq!(repaired.claim_revision, restored.claim_revision);
+    let row = &read()["tasks"][0];
+    assert!(row.get("transfer_receipts").is_none());
+    assert_eq!(row["last_transfer"], stored["tasks"][0]["last_transfer"]);
+}
+
 /// The last public row of card `task` (the board's newest event for it).
 fn last_row(server: &MeshServer, task: &str) -> agora_protocol::v1::LocalTaskBoardRow {
     let mut boards = server.local_boards.lock().unwrap();
