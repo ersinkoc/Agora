@@ -26,6 +26,8 @@ let stack;
 let page;
 let chat;
 let mesh;
+let other;
+let otherId;
 let checks = 0;
 let failed = 0;
 const button = name => page.getByRole('button', { name, exact: true });
@@ -122,6 +124,8 @@ async function smoke() {
     for (const name of ['Allowed once', 'Denied']) await page.getByText(name, { exact: true }).first().waitFor();
   });
   await check('04-board', async () => {
+    otherId = startAgent(run, 'shell', proj);
+    other = await meshRelay(bin, home, otherId, 'rc-smoke-other');
     const shell = startAgent(run, 'shell', project);
     mesh = await meshRelay(bin, home, shell, 'rc-smoke');
     const { task_id } = await mesh.tool('task_create', { title: 'Review release notes' });
@@ -213,6 +217,34 @@ async function smoke() {
     await page.keyboard.press('Control+k');
     await page.getByRole('option', { name: 'Go to Home', exact: true }).waitFor();
   });
+  await check('cli-broadcast', async () => {
+    const command = ['hub', 'broadcast', '--hub-dir', stack.hubDir, '--machine', 'laptop', '--kind', 'shell'];
+    const body = 'Release notes · ğ';
+    const out = run([...command, '--project', 'id:' + projectId, body]);
+    // cli-everyone-counts in the harness's English locale.
+    assert.match(out, /one agent.*0 machines/);
+    assert(!out.includes(body), 'unexpected message in CLI output');
+
+    // The hub counts recipients before the node processes its queued copies.
+    let copies = [];
+    for (let i = 0; i < 50; i++) {
+      const inbox = await mesh.tool('inbox');
+      assert(Array.isArray(inbox));
+      copies = inbox.filter(m => m.body === '[#all] ' + body);
+      if (copies.length) break;
+      await sleep(100);
+    }
+    assert.equal(copies.length, 1, 'selected project delivery count');
+    assert.equal(copies[0].provenance.kind, 'person');
+
+    // Confirm the other inbox works without spending a second broadcast in the same minute.
+    const { message_id } = await mesh.tool('send_message', { to: otherId, body: 'Inbox check' });
+    assert(message_id);
+    await sleep(500); // Allow any late copy on the same node to reach the other inbox.
+    const inbox = await other.tool('inbox');
+    assert(Array.isArray(inbox) && inbox.some(m => m.message_id === message_id));
+    assert(!inbox.some(m => m.body === '[#all] ' + body), 'unexpected delivery to the other project');
+  }, false);
   for (const args of [['status'], ['doctor'], ['agent', 'list'], ['agent', '--help']]) {
     await check('cli-' + args.join('-').replace('---', '-'), () => {
       const out = run(args);
@@ -231,9 +263,10 @@ try {
   // The sign-in diagnostic from the harness can contain the temporary login code.
   console.error('FAIL', stack ? 'browser' : 'setup', error.message.split('\n')[0].split(';')[0]);
 } finally {
+  other?.close();
   mesh?.close();
   await stack?.close();
   rmSync(scratch, { recursive: true, force: true });
 }
 console.log(checks, 'checks,', failed, 'failures');
-if (failed || checks !== 16) process.exitCode = 1;
+if (failed || checks !== 17) process.exitCode = 1;

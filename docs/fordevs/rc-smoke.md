@@ -30,7 +30,7 @@ There the executables are copied into the scratch folder instead of linked.
 
 The runner prints the screenshot directory and a PASS or FAIL for each check.
 A nonzero exit means the candidate or the test setup needs attention.
-The directory stays under the system temporary directory for inspection.
+The directory stays under the temporary directory for inspection. The Bash wrapper honors `TMPDIR`.
 The test uses disposable local homes, a fresh browser context and a loopback hub on
 a free port. Only the test browser resolves `rc.test` to loopback. This lets the Devices
 screen show the QR code it normally hides on localhost. No phone connects to the address.
@@ -44,5 +44,8 @@ the command palette. Usage gets two matching synthetic readings from fake agents
 separate scratch nodes. No real plan or account is read.
 
 The CLI checks run `status`, `doctor`, `agent list` and `agent --help` in the same
-scratch environment. This checks the unpacked executable and its embedded web client.
+scratch environment. They also run `hub broadcast` with two fake agents of the same
+kind on one machine. Only the agent in the selected project should receive the broadcast,
+exactly once. The recipient sends the other agent a direct message to check that inbox works.
+This checks the unpacked executable and its embedded web client.
 It does not install an update, exercise a native desktop shell or validate a signature.

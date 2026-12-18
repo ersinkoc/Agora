@@ -12,6 +12,6 @@ if [[ ! -x "$fake" || ! -f "$fake" ]]; then
   exit 2
 fi
 umask 077
-exec env -i PATH="$PATH" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 \
+exec env -i PATH="$PATH" ${TMPDIR:+TMPDIR="$TMPDIR"} LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 \
   PW_DIR="${PW_DIR:-$root/apps/web}" CHROME="${CHROME:-$HOME/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome}" \
   node "$root/scripts/rc-smoke.mjs" "$1" "$fake"
