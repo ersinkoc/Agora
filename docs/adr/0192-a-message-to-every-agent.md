@@ -139,8 +139,26 @@ for the agent's model as every message is.
 owner's windows, holds both. The 1000-recipient cap counts every matching running agent wherever it runs, so a scope too wide for the
 fleet is refused even while some of its machines are offline. One list of times per person holds both rate limits, so a broadcast
 refused by one spends nothing of the other. The record goes to the standby with the event log like every hub event (ADR-0086); "never a
-replica's projection" (section 6) is read as never a member's, viewer's or project-limited window's view of it. Until slice 3
-(t-10594), `waiting_nodes` is 0 and an offline machine gets nothing.
+replica's projection" (section 6) is read as never a member's, viewer's or project-limited window's view of it.
+
+**Build note (t-10594, the waiting list).** The machines that wait are fixed when the broadcast is written (machines of matching agents
+that are not linked then) and kept with it in the store's settings, in the record's transaction, so a hub restart neither loses them
+nor hands the broadcast again to a machine that had it live. On a link, the hub strikes the machine off in the store under its lock
+before any copy goes out, so the hub is the first guard of "once" and the node's `broadcast_id` check the second. "The agents running
+there then" is read as the hub's view when the link opens: the events the machine buffered while away come after the link opens and the
+hub has no caught-up signal, so an agent that ended meanwhile is refused by the node (`mesh.recipient_unknown`) and one that started
+meanwhile is not handed it; a machine that restarted while away, whose agents all have new ids, gets nothing. A machine that comes back
+agreeing neither word is struck off. Several broadcasts that waited for one machine go out in the order they were written (each keeps
+its time), paced: a node takes at most 30 posts a minute from one person to one agent and answers the rest `mesh.rate_limited`, which
+would lose them (the machine is struck off first), so the hub hands at most 15 in one pass and makes another pass 61 seconds later (at
+the hub) while more wait and the link is still the machine's latest (a newer link makes its own passes); 15 keeps two passes that a
+backlogged node takes inside one of its minutes at 30, and in the usual case leaves half the minute for the person's own Team chat
+posts. Marked copies are not exempt on the node: its rate guards an agent against any hub. One past its deadline is dropped lazily:
+when a post that has a machine to wait for counts them, or when a machine links. The waiting entries are rows of the `settings` table,
+which goes to the standby whole (ADR-0086), entries and strike-offs together: after a takeover the new hub hands what still waits, and
+a strike made in the last round before it can be handed once more, which the node's `broadcast_id` check takes for a marked copy. The
+cap of 32 is checked only for a broadcast that has a machine to wait for, before the person's rate, so its refusal spends none of their
+6; each one is audited (only the owner can reach it).
 
 Golden fixtures for the command, the answer, the record and a marked `MeshPost`. No new error code (the refusals reuse
 `auth.forbidden`, `protocol.invalid_message`, `mesh.body_too_large`, `rate.limited`). The numbers are checked again at the build, since

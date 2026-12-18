@@ -3608,8 +3608,8 @@ no new error code or signing domain.
 The hub's owner writes one message to every running agent the scope matches, across projects and machines
 ([ADR-0192](../adr/0192-a-message-to-every-agent.md)). All additions; nothing published changed, and there is no new error code or
 signing domain. Built in steps: the schema step (t-10592) names everything below; the hub step (t-10593) answers the command and hands
-the copies to the machines linked now; the waiting list for machines that are offline is the next hub step (t-10594), and until it
-`waiting_nodes` is 0 and an offline machine gets nothing; the node takes a marked copy from its node step (t-10595).
+the copies to the machines linked now; the waiting list (t-10594) keeps it for the machines that are offline; the node takes a marked
+copy from its node step (t-10595).
 
 - **The command.** `CommandRequest.broadcast_post` (232, `BroadcastPost`: `scope` 1, `body` 2, `wake` 3, `deadline_ms` 4), window to
   hub only, never forwarded to a node as itself, and naming no machine (one with `target_node` set is `protocol.invalid_message`, `field` `target_node`). The sender is the
@@ -3623,6 +3623,18 @@ the copies to the machines linked now; the waiting list for machines that are of
   a refusal for any other reason and a retry answered from its key spend nothing. At most 1000 recipients: counted over every running
   agent the scope matches wherever it runs, linked or not, and refused before anything is kept or sent (`protocol.invalid_message`,
   `field` `scope`). An over-long scope list is the same refusal; an over-long body is `mesh.body_too_large` (`limit` 4096).
+- **Machines that are offline (the waiting list).** A machine that runs a matching agent (as far as the hub knows) but is not linked
+  when the broadcast is written waits for it: `waiting_nodes` counts those machines, and the hub keeps the broadcast with their ids in
+  its store (settings `broadcast.wait.<broadcast_id>`, written in the transaction of the record), not in the event log. When one links
+  again before `deadline_ms`, the hub strikes it off in the store and then hands the copies, with the post's `post_id` and mark, to the
+  agents its view shows running there that the scope matches, the broadcasts in the order they were written, at most 15 in one pass and
+  another pass a minute later while more wait and that link is the machine's latest (a node takes at most 30 posts a minute from one
+  person to one agent, and refuses the rest); at or after the deadline it gets nothing, and the broadcast is dropped (lazily, when it
+  is next looked at). Once per machine, across links and a hub restart; a machine that comes back agreeing neither word is struck off
+  and gets nothing. The agents are the view when the link opens, before the events the machine buffered while away. A late delivery
+  writes no audit row and never changes the record's `delivered_to`. At most 32 broadcasts wait at once: one more that would wait for a
+  machine is refused with `rate.limited`, `limit` 32 (audited, spending none of the person's 6), never an older one dropped; one that
+  waits for none is not held by it.
 - **Audit.** One row per broadcast and per refusal (the rate's after the first of its span, and a retry, write none), action
   `BroadcastPost`, recipient `everyone`, never the text. The scope's sizes and `delivered_to` are in the record, not the row (the audit
   table has no column for them).

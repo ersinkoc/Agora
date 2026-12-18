@@ -2,9 +2,11 @@
 //! `Event.broadcast_posted` (a `BroadcastRecord`) with the request's idempotency key in one transaction, then hands one `MeshPost` to
 //! each running agent the scope matches on a machine that is linked now: marked `MeshPost.broadcast` where the machine agreed
 //! `mesh.broadcast.v1`, as a person's plain channel post where it agreed only `team_chat.post.v1`, and nothing where it agreed neither.
-//! Machines that are offline get nothing yet: the waiting list is slice 3 (t-10594), so `waiting_nodes` is 0.
+//! Slice 3 (t-10594): a machine that runs a matching agent but is offline is written down with the broadcast, in the same transaction;
+//! when it links again before the deadline it gets the copies once, for its agents the scope matches then
+//! ([`Hub::give_waiting_broadcasts`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use agora_protocol::{Error, ErrorCode};
@@ -35,6 +37,16 @@ const KEY_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
 const PRUNE_EVERY_MS: u64 = 60 * 1000;
 /// Its own prefix: a `TeamChatPosted` and a `BroadcastPosted` share field numbers, so a key kept for one must never answer the other.
 const KEY_PREFIX: &str = "broadcast.key.";
+/// Where a broadcast waits for the machines that were offline, one setting each, until its deadline (ADR-0192 section 3).
+const WAIT_PREFIX: &str = "broadcast.wait.";
+/// The most broadcasts that wait at once; one more that would wait is refused (`rate.limited`, `limit` 32), never an older one dropped.
+pub(crate) const MAX_WAITING: usize = 32;
+/// The most waiting broadcasts a machine that came back is handed in one pass, and the time between passes. A node takes at most 30
+/// posts a minute from one person to one agent (`mesh.rate_limited` past that, and the copy is lost: the hub struck the machine off),
+/// shared with the person's Team chat posts. 15 a pass, a pass a minute and a second apart (measured at the hub): even when a backlogged
+/// node takes two passes inside one of its minutes, they are 30 at most; in the usual case half the minute stays for the person's posts.
+pub(crate) const PER_PASS: usize = 15;
+pub(crate) const PASS_GAP: Duration = Duration::from_secs(61);
 
 /// What a broadcast came to.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +151,81 @@ fn read_key_record(bytes: &[u8]) -> Option<(u64, v1::BroadcastPosted)> {
     ))
 }
 
+/// A broadcast that waits: when it was written (late copies go out oldest first), its record (the text, the scope, the person, the
+/// deadline), the one `post_id` of its copies, and the machines that have not had it yet.
+#[derive(Debug, Clone, PartialEq)]
+struct Waiting {
+    at_ms: u64,
+    record: v1::BroadcastRecord,
+    post_id: String,
+    nodes: Vec<String>,
+}
+
+fn put_part(out: &mut Vec<u8>, part: &[u8]) {
+    out.extend((part.len() as u32).to_be_bytes());
+    out.extend(part);
+}
+
+fn take_part<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (len, rest) = bytes.split_first_chunk::<4>()?;
+    let len = u32::from_be_bytes(*len) as usize;
+    if rest.len() < len {
+        return None;
+    }
+    let (part, rest) = rest.split_at(len);
+    *bytes = rest;
+    Some(part)
+}
+
+/// Length-prefixed parts: the time it was written, the record's protobuf, the post id, then each machine id.
+fn write_waiting(w: &Waiting) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_part(&mut out, &w.at_ms.to_be_bytes());
+    put_part(&mut out, &w.record.encode_to_vec());
+    put_part(&mut out, w.post_id.as_bytes());
+    for n in &w.nodes {
+        put_part(&mut out, n.as_bytes());
+    }
+    out
+}
+
+fn read_waiting(mut bytes: &[u8]) -> Option<Waiting> {
+    let at_ms = u64::from_be_bytes(take_part(&mut bytes)?.try_into().ok()?);
+    let record = v1::BroadcastRecord::decode(take_part(&mut bytes)?).ok()?;
+    let post_id = String::from_utf8(take_part(&mut bytes)?.to_vec()).ok()?;
+    let mut nodes = Vec::new();
+    while !bytes.is_empty() {
+        nodes.push(String::from_utf8(take_part(&mut bytes)?.to_vec()).ok()?);
+    }
+    Some(Waiting {
+        at_ms,
+        record,
+        post_id,
+        nodes,
+    })
+}
+
+/// One copy of a broadcast for agent `to` of a machine: a person's channel post from the hub, marked where the machine agreed
+/// `mesh.broadcast.v1`.
+fn copy(to: String, w: &Waiting, from_person: &str, marked: bool) -> v1::CommandRequest {
+    v1::CommandRequest {
+        command: Some(v1::command_request::Command::MeshPost(v1::MeshPost {
+            to,
+            body: agora_mesh::mcp::channel_text(CHANNEL, &w.record.body),
+            origin: RESERVED_HUB_ID.to_string(),
+            from_person: from_person.to_string(),
+            from_person_name: w.record.person_name.clone(),
+            post_id: w.post_id.clone(),
+            broadcast: marked.then(|| v1::BroadcastMark {
+                broadcast_id: w.record.broadcast_id.clone(),
+                wake: w.record.wake,
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
 /// Whether a running agent of `node`, project `project` and kind `kind` is in `scope`: it matches all three lists, an empty list is
 /// "all" (agents in no project too), and an id or kind the hub does not know matches nothing.
 pub(crate) fn in_scope(scope: &v1::BroadcastScope, node: &str, project: &str, kind: &str) -> bool {
@@ -224,15 +311,35 @@ impl Hub {
             return Err(invalid("scope"));
         }
         let router = self.router();
+        // Each machine's link is looked at once, so a link that opens meanwhile never puts one machine both among the recipients and
+        // the waiting: (linked, takes the mark, takes a plain post).
+        let mut links: HashMap<&str, (bool, bool, bool)> = HashMap::new();
+        for (_, a) in &matched {
+            links.entry(a.node_id.as_str()).or_insert_with(|| {
+                (
+                    router.is_connected(&a.node_id),
+                    router.has_capability(&a.node_id, agora_protocol::handshake::MESH_BROADCAST_V1),
+                    router.has_capability(&a.node_id, agora_protocol::handshake::TEAM_CHAT_POST_V1),
+                )
+            });
+        }
+        // The machines of matching agents that are not linked now wait for it (ADR-0192 section 3); a linked one that agreed neither
+        // word gets nothing, now or later.
+        let waiting: BTreeSet<String> = links
+            .iter()
+            .filter(|(_, (linked, _, _))| !linked)
+            .map(|(n, _)| n.to_string())
+            .collect();
+        if !waiting.is_empty() && self.broadcasts_waiting(now_ms)? >= MAX_WAITING {
+            return Err(Error::new(ErrorCode::RateLimited)
+                .with("limit", MAX_WAITING as i64)
+                .into());
+        }
         let recipients: Vec<Recipient> = matched
-            .into_iter()
-            .filter(|(_, a)| router.is_connected(&a.node_id))
+            .iter()
             .filter_map(|(k, a)| {
-                let marked =
-                    router.has_capability(&a.node_id, agora_protocol::handshake::MESH_BROADCAST_V1);
-                let plain =
-                    router.has_capability(&a.node_id, agora_protocol::handshake::TEAM_CHAT_POST_V1);
-                if !marked && !plain {
+                let (linked, marked, plain) = links.get(a.node_id.as_str()).copied()?;
+                if !linked || !(marked || plain) {
                     return None;
                 }
                 let local = k.strip_prefix(&format!("{}/", a.node_id))?;
@@ -244,7 +351,9 @@ impl Hub {
             })
             .collect();
         let broadcast_id = crate::board::new_post_id();
-        if broadcast_id.is_empty() {
+        // One broadcast is one post however many agents it reaches, now or later (ADR-0147 Amendment B).
+        let post_id = crate::board::new_post_id();
+        if broadcast_id.is_empty() || post_id.is_empty() {
             return Err(internal("broadcast-id"));
         }
         match self.broadcast_writes.admit(&who.user, now) {
@@ -259,24 +368,35 @@ impl Hub {
         let answer = v1::BroadcastPosted {
             broadcast_id: broadcast_id.clone(),
             delivered_to: recipients.len() as u32,
-            waiting_nodes: 0,
+            waiting_nodes: waiting.len() as u32,
         };
-        let event = Body::BroadcastPosted(v1::BroadcastRecord {
-            broadcast_id: broadcast_id.clone(),
-            person_id: who.user.clone(),
-            person_name: name.clone(),
-            scope: Some(scope),
-            body: body.to_string(),
-            wake: post.wake,
-            deadline_ms: deadline(post.deadline_ms, now_ms),
-            delivered_to: answer.delivered_to,
-        });
+        let held = Waiting {
+            at_ms: now_ms,
+            record: v1::BroadcastRecord {
+                broadcast_id: broadcast_id.clone(),
+                person_id: who.user.clone(),
+                person_name: name.clone(),
+                scope: Some(scope),
+                body: body.to_string(),
+                wake: post.wake,
+                deadline_ms: deadline(post.deadline_ms, now_ms),
+                delivered_to: answer.delivered_to,
+            },
+            post_id,
+            nodes: waiting.into_iter().collect(),
+        };
+        let event = Body::BroadcastPosted(held.record.clone());
         let record = key_record(now_ms, &answer);
-        let settings: Vec<(&str, &[u8])> = key_at
+        let wait_at = format!("{WAIT_PREFIX}{broadcast_id}");
+        let wait = write_waiting(&held);
+        let mut settings: Vec<(&str, &[u8])> = key_at
             .as_deref()
             .map(|at| (at, record.as_slice()))
             .into_iter()
             .collect();
+        if !held.nodes.is_empty() {
+            settings.push((&wait_at, &wait));
+        }
         let stored = self
             .write_unrecorded(&mut g)
             .and_then(|()| self.store_hub_events(&mut g, vec![event], &settings, None, now_ms));
@@ -285,29 +405,10 @@ impl Hub {
             self.broadcast_writes.give_back(&who.user, now);
             return Err(internal("broadcast-store"));
         }
-        let text = agora_mesh::mcp::channel_text(CHANNEL, body);
-        // One broadcast is one post however many agents it reaches (ADR-0147 Amendment B).
-        let post_id = crate::board::new_post_id();
         // Best effort, as a Team chat post: a link that ended since does not get its copy, and `delivered_to` stays the count at the
         // moment the hub decided.
         for r in recipients {
-            let copy = v1::CommandRequest {
-                command: Some(v1::command_request::Command::MeshPost(v1::MeshPost {
-                    to: r.local,
-                    body: text.clone(),
-                    origin: RESERVED_HUB_ID.to_string(),
-                    from_person: from_person.clone(),
-                    from_person_name: name.clone(),
-                    post_id: post_id.clone(),
-                    broadcast: r.marked.then(|| v1::BroadcastMark {
-                        broadcast_id: broadcast_id.clone(),
-                        wake: post.wake,
-                    }),
-                    ..Default::default()
-                })),
-                ..Default::default()
-            };
-            let _ = router.send(&r.node, copy);
+            let _ = router.send(&r.node, copy(r.local, &held, &from_person, r.marked));
         }
         if key_at.is_some() {
             self.forget_old_broadcast_keys(now_ms);
@@ -316,6 +417,106 @@ impl Hub {
             answer,
             replayed: false,
         })
+    }
+
+    /// How many broadcasts wait now; one whose deadline passed is dropped on the way (best effort). The caller holds the hub.
+    fn broadcasts_waiting(&self, now_ms: u64) -> Result<usize, Refused> {
+        let kept = self
+            .store
+            .settings_with_prefix_keyed(WAIT_PREFIX)
+            .map_err(|_| internal("broadcast-waiting"))?;
+        let mut count = 0;
+        for (k, bytes) in kept {
+            match read_waiting(&bytes) {
+                Some(w) if w.record.deadline_ms > now_ms => count += 1,
+                _ => {
+                    let _ = self.store.remove_setting(&k);
+                }
+            }
+        }
+        Ok(count)
+    }
+
+    /// ADR-0192 section 3: `node` linked again. Each broadcast that waits for it and whose deadline has not passed is handed to the
+    /// agents running there that its scope matches, oldest first and at most [`PER_PASS`] in one pass, once: the machine is struck off
+    /// the waiting broadcast in the store before any copy goes out, under the hub, so a second link of the machine (or a restarted hub)
+    /// never hands it again; the node's `broadcast_id` check is the second guard. A link that agreed neither word is struck off and
+    /// gets nothing. No audit row, and the record's `delivered_to` stays what it was at the post. The agents are the hub's view when
+    /// the link opens, before the events the machine buffered while away arrive: one that ended meanwhile is refused by the node, one
+    /// that started meanwhile is not handed it. `link` is the link's generation: a pass for a link that is no longer the machine's
+    /// latest does nothing (the latest makes its own). Returns whether more wait for the machine after this pass: the caller makes
+    /// another after [`PASS_GAP`].
+    pub(crate) fn give_waiting_broadcasts(
+        &self,
+        node: &str,
+        link: Option<u64>,
+        now_ms: u64,
+    ) -> bool {
+        let router = self.router();
+        if !router.is_connected(node) {
+            return false;
+        }
+        let marked = router.has_capability(node, agora_protocol::handshake::MESH_BROADCAST_V1);
+        let plain = router.has_capability(node, agora_protocol::handshake::TEAM_CHAT_POST_V1);
+        let g = self.lock();
+        if link.is_some_and(|l| g.view.nodes.get(node).map(|n| n.link_generation) != Some(l)) {
+            return false;
+        }
+        let Ok(kept) = self.store.settings_with_prefix_keyed(WAIT_PREFIX) else {
+            return false;
+        };
+        let prefix = format!("{node}/");
+        // Those that wait for this machine, oldest first.
+        let mut due: Vec<(String, Waiting)> = Vec::new();
+        for (k, bytes) in kept {
+            match read_waiting(&bytes).filter(|w| w.record.deadline_ms > now_ms) {
+                Some(w) if w.nodes.iter().any(|n| n == node) => due.push((k, w)),
+                Some(_) => {}
+                None => {
+                    let _ = self.store.remove_setting(&k);
+                }
+            }
+        }
+        due.sort_by(|(_, a), (_, b)| {
+            (a.at_ms, &a.record.broadcast_id).cmp(&(b.at_ms, &b.record.broadcast_id))
+        });
+        let more = due.len() > PER_PASS;
+        let mut owed: Vec<(Waiting, Vec<String>)> = Vec::new();
+        for (k, mut w) in due.into_iter().take(PER_PASS) {
+            w.nodes.retain(|n| n != node);
+            let struck = if w.nodes.is_empty() {
+                self.store.remove_setting(&k)
+            } else {
+                self.store.set_setting(&k, &write_waiting(&w))
+            };
+            // Not struck off: nothing goes out now, and the next link tries again. Each entry is its own write, not one transaction:
+            // a crash part way leaves the rest not struck off, and those are handed at the next link.
+            if struck.is_err() || !(marked || plain) {
+                continue;
+            }
+            let scope = w.record.scope.clone().unwrap_or_default();
+            let agents = g
+                .view
+                .agents
+                .iter()
+                .filter(|(_, a)| {
+                    a.node_id == node
+                        && a.running
+                        && !a.forgotten
+                        && in_scope(&scope, &a.node_id, &a.project_id, &a.kind)
+                })
+                .filter_map(|(k, _)| k.strip_prefix(&prefix).map(str::to_string))
+                .collect();
+            owed.push((w, agents));
+        }
+        drop(g);
+        for (w, agents) in owed {
+            let from_person = person_address(&w.record.person_id);
+            for local in agents {
+                let _ = router.send(node, copy(local, &w, &from_person, marked));
+            }
+        }
+        more
     }
 
     /// Drops the idempotency keys kept longer than a day, at most once a minute; best effort.
@@ -360,6 +561,11 @@ mod tests {
 
     /// `node` reports its running agents: (id, project, kind).
     fn node(hub: &Hub, id: &str, agents: &[(&str, &str, &str)]) {
+        node_from(hub, id, 1, agents)
+    }
+
+    /// As [`node`], its events numbered from `first`: a machine that reports more agents later.
+    fn node_from(hub: &Hub, id: &str, first: u64, agents: &[(&str, &str, &str)]) {
         let sup = Support {
             generations: vec![1],
             capabilities: vec![],
@@ -381,7 +587,7 @@ mod tests {
         for (seq, (agent, project, kind)) in agents.iter().enumerate() {
             let ev = Event {
                 producer_id: id.into(),
-                seq: seq as u64 + 1,
+                seq: seq as u64 + first,
                 at_ms: 1,
                 body: Some(Body::AgentStarted(AgentStarted {
                     node_id: id.into(),
@@ -529,10 +735,10 @@ mod tests {
             .broadcast_id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
-        // a1, a2, a3 on n1 and b1 on n2; not c1 (n3 takes neither word) nor d1 (n4 is not linked).
+        // a1, a2, a3 on n1 and b1 on n2; not c1 (n3 takes neither word) nor d1 (n4 is not linked: it waits).
         assert_eq!(
             (sent.answer.delivered_to, sent.answer.waiting_nodes),
-            (4, 0)
+            (4, 1)
         );
         let one = posts(&mut f.n1);
         let two = posts(&mut f.n2);
@@ -785,5 +991,334 @@ mod tests {
         assert_eq!(deadline(u64::MAX, now), now + MAX_KEEP_MS);
         assert_eq!(deadline(0, u64::MAX), u64::MAX, "no overflow");
         assert_eq!(deadline(5, u64::MAX - 1), u64::MAX);
+    }
+
+    /// What waits for its machines now, by broadcast id.
+    fn waiting(hub: &Hub) -> Vec<(String, Vec<String>)> {
+        hub.store()
+            .settings_with_prefix_keyed(WAIT_PREFIX)
+            .unwrap()
+            .into_iter()
+            .map(|(k, v)| {
+                let w = read_waiting(&v).unwrap();
+                assert_eq!(k, format!("{WAIT_PREFIX}{}", w.record.broadcast_id));
+                (w.record.broadcast_id, w.nodes)
+            })
+            .collect()
+    }
+
+    fn link(
+        hub: &Hub,
+        id: &str,
+        words: &[&str],
+    ) -> (crate::router::Registration, UnboundedReceiver<ToNode>) {
+        hub.router()
+            .register_with_capabilities(id, words.iter().map(|w| w.to_string()).collect())
+    }
+
+    #[test]
+    fn a_machine_that_was_offline_gets_it_once_when_it_links_again_before_the_deadline() {
+        let mut f = fixture();
+        let mut p = post("hello all", None);
+        p.wake = true;
+        let sent = send_at(&f, &p, "", Instant::now()).unwrap();
+        let live = posts(&mut f.n1);
+        let id = sent.answer.broadcast_id.clone();
+        assert_eq!(waiting(&f.hub), [(id.clone(), vec!["n4".to_string()])]);
+        // A machine that had it live is never handed it again.
+        f.hub.give_waiting_broadcasts("n1", None, NOW_MS + 1);
+        assert!(posts(&mut f.n1).is_empty());
+        let (_l4, mut n4) = link(&f.hub, "n4", &[MESH_BROADCAST_V1, TEAM_CHAT_POST_V1]);
+        f.hub
+            .give_waiting_broadcasts("n4", None, NOW_MS + 30 * 60 * 1000);
+        let late = posts(&mut n4);
+        assert_eq!(to(&late), ["d1"]);
+        let l = &late[0];
+        assert_eq!(l.body, "[#all] hello all");
+        assert_eq!(
+            (l.origin.as_str(), l.from_person.as_str()),
+            ("hub", "person:owner")
+        );
+        assert_eq!(
+            l.post_id, live[0].post_id,
+            "the same post as the live copies"
+        );
+        assert_eq!(
+            l.broadcast,
+            Some(v1::BroadcastMark {
+                broadcast_id: id.clone(),
+                wake: true
+            })
+        );
+        assert!(
+            waiting(&f.hub).is_empty(),
+            "struck off before its copies went out"
+        );
+        // Once: the same link, or a second link of the machine, gets nothing more.
+        f.hub
+            .give_waiting_broadcasts("n4", None, NOW_MS + 30 * 60 * 1000);
+        let (_again, mut n4b) = link(&f.hub, "n4", &[MESH_BROADCAST_V1]);
+        f.hub
+            .give_waiting_broadcasts("n4", None, NOW_MS + 30 * 60 * 1000);
+        assert!(posts(&mut n4).is_empty() && posts(&mut n4b).is_empty());
+        // The record keeps the count of the post: a late delivery writes nothing.
+        assert_eq!(recorded(&f.hub).len(), 1);
+        assert_eq!(recorded(&f.hub)[0].delivered_to, 4);
+    }
+
+    #[test]
+    fn a_machine_that_comes_back_gets_the_broadcasts_that_waited_for_it_oldest_first() {
+        let f = fixture();
+        let t0 = Instant::now();
+        let mut ids = Vec::new();
+        for (i, text) in ["first", "second", "third"].iter().enumerate() {
+            let sent = f
+                .hub
+                .broadcast_post(
+                    &owner(),
+                    &post(text, scope(&[], &["n4"], &[])),
+                    "",
+                    t0 + MINUTE * i as u32,
+                    NOW_MS + 60_000 * i as u64,
+                )
+                .unwrap();
+            assert_eq!(
+                (sent.answer.delivered_to, sent.answer.waiting_nodes),
+                (0, 1)
+            );
+            ids.push(sent.answer.broadcast_id);
+        }
+        let (_l4, mut n4) = link(&f.hub, "n4", &[MESH_BROADCAST_V1]);
+        f.hub
+            .give_waiting_broadcasts("n4", None, NOW_MS + 3 * 60_000);
+        let late = posts(&mut n4);
+        assert_eq!(
+            late.iter().map(|p| p.body.as_str()).collect::<Vec<_>>(),
+            ["[#all] first", "[#all] second", "[#all] third"],
+            "in the order they were written, whatever their ids"
+        );
+        assert_eq!(
+            late.iter()
+                .map(|p| p.broadcast.as_ref().unwrap().broadcast_id.clone())
+                .collect::<Vec<_>>(),
+            ids
+        );
+        assert!(waiting(&f.hub).is_empty());
+    }
+
+    #[test]
+    fn a_machine_that_comes_back_to_many_is_handed_fifteen_a_pass_and_never_by_a_link_that_is_not_its_latest(
+    ) {
+        let f = fixture();
+        for i in 0..25u64 {
+            let w = Waiting {
+                at_ms: NOW_MS + i,
+                record: v1::BroadcastRecord {
+                    broadcast_id: format!("{i:032x}"),
+                    person_id: "owner".into(),
+                    scope: Some(v1::BroadcastScope::default()),
+                    body: format!("m{i}"),
+                    deadline_ms: NOW_MS + 60 * 60 * 1000,
+                    ..Default::default()
+                },
+                post_id: format!("p{i}"),
+                nodes: vec!["n4".into(), "n5".into()],
+            };
+            f.hub
+                .store()
+                .set_setting(
+                    &format!("{WAIT_PREFIX}{}", w.record.broadcast_id),
+                    &write_waiting(&w),
+                )
+                .unwrap();
+        }
+        let (_l4, mut n4) = link(&f.hub, "n4", &[MESH_BROADCAST_V1]);
+        // A pass for a link that is not the machine's latest hands nothing and strikes nothing off.
+        assert!(!f.hub.give_waiting_broadcasts("n4", Some(7), NOW_MS + 1));
+        assert!(posts(&mut n4).is_empty());
+        assert!(
+            f.hub.give_waiting_broadcasts("n4", None, NOW_MS + 1),
+            "more wait"
+        );
+        let first = posts(&mut n4);
+        assert_eq!(first.len(), PER_PASS);
+        assert_eq!(first[0].body, "[#all] m0");
+        assert_eq!(first[PER_PASS - 1].body, "[#all] m14");
+        assert!(
+            !f.hub.give_waiting_broadcasts("n4", None, NOW_MS + 61_000),
+            "none after this pass"
+        );
+        let second = posts(&mut n4);
+        assert_eq!(
+            second.iter().map(|p| p.body.as_str()).collect::<Vec<_>>(),
+            (15..25).map(|i| format!("[#all] m{i}")).collect::<Vec<_>>()
+        );
+        // n5 still waits for all of them.
+        let left = waiting(&f.hub);
+        assert_eq!(left.len(), 25);
+        assert!(left.iter().all(|(_, nodes)| nodes == &["n5".to_string()]));
+    }
+
+    #[test]
+    fn a_machine_that_comes_back_after_the_deadline_gets_nothing() {
+        let f = fixture();
+        let mut p = post("hello", None);
+        p.deadline_ms = NOW_MS + 10 * 60 * 1000;
+        send_at(&f, &p, "", Instant::now()).unwrap();
+        let (_l4, mut n4) = link(&f.hub, "n4", &[MESH_BROADCAST_V1]);
+        f.hub
+            .give_waiting_broadcasts("n4", None, NOW_MS + 10 * 60 * 1000);
+        assert!(posts(&mut n4).is_empty());
+        assert!(
+            waiting(&f.hub).is_empty(),
+            "a broadcast past its deadline is dropped"
+        );
+    }
+
+    #[test]
+    fn a_machine_that_comes_back_agreeing_neither_word_is_struck_off_and_gets_nothing() {
+        let f = fixture();
+        send_at(&f, &post("hello", None), "", Instant::now()).unwrap();
+        let (l4, mut n4) = link(&f.hub, "n4", &[]);
+        f.hub.give_waiting_broadcasts("n4", None, NOW_MS + 1);
+        assert!(posts(&mut n4).is_empty());
+        assert!(waiting(&f.hub).is_empty());
+        drop(l4);
+        let (_l4, mut n4) = link(&f.hub, "n4", &[MESH_BROADCAST_V1]);
+        f.hub.give_waiting_broadcasts("n4", None, NOW_MS + 1);
+        assert!(posts(&mut n4).is_empty(), "never later either");
+    }
+
+    #[test]
+    fn the_machine_that_comes_back_hands_it_to_its_agents_the_scope_matches_then() {
+        let f = fixture();
+        let sent = send_at(
+            &f,
+            &post("hello", scope(&[], &[], &["claude-code"])),
+            "",
+            Instant::now(),
+        )
+        .unwrap();
+        // n1's a1 and a3 now (n3's c1 is skipped: n3 agreed neither word), and n4 waits for d1.
+        assert_eq!(
+            (sent.answer.delivered_to, sent.answer.waiting_nodes),
+            (2, 1)
+        );
+        // While it waits the hub learns of two more agents of n4: one in scope, one not.
+        node_from(
+            &f.hub,
+            "n4",
+            2,
+            &[("d2", Q, "codex"), ("d3", "", "claude-code")],
+        );
+        let (_l4, mut n4) = link(&f.hub, "n4", &[TEAM_CHAT_POST_V1]);
+        f.hub.give_waiting_broadcasts("n4", None, NOW_MS + 1);
+        let late = posts(&mut n4);
+        assert_eq!(to(&late), ["d1", "d3"]);
+        assert!(
+            late.iter().all(|p| p.broadcast.is_none()),
+            "a Team chat only link gets a plain post"
+        );
+    }
+
+    #[test]
+    fn a_restarted_hub_still_hands_it_to_a_machine_that_waits_and_never_to_one_that_had_it() {
+        let dir = std::env::temp_dir().join(format!("agora-broadcast-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("hub.db");
+        {
+            let hub = Hub::open(SqliteStore::open(&db).unwrap()).unwrap();
+            node(&hub, "n1", &[("a1", P, "claude-code")]);
+            node(&hub, "n4", &[("d1", P, "claude-code")]);
+            let (_l1, mut n1) = link(&hub, "n1", &[MESH_BROADCAST_V1]);
+            let sent = hub
+                .broadcast_post(&owner(), &post("hello", None), "", Instant::now(), NOW_MS)
+                .unwrap();
+            assert_eq!(
+                (sent.answer.delivered_to, sent.answer.waiting_nodes),
+                (1, 1)
+            );
+            assert_eq!(to(&posts(&mut n1)), ["a1"]);
+        }
+        let hub = Hub::open(SqliteStore::open(&db).unwrap()).unwrap();
+        let (_l1, mut n1) = link(&hub, "n1", &[MESH_BROADCAST_V1]);
+        let (_l4, mut n4) = link(&hub, "n4", &[MESH_BROADCAST_V1]);
+        hub.give_waiting_broadcasts("n1", None, NOW_MS + 1);
+        hub.give_waiting_broadcasts("n4", None, NOW_MS + 1);
+        assert!(posts(&mut n1).is_empty(), "had it live before the restart");
+        assert_eq!(to(&posts(&mut n4)), ["d1"]);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn at_most_thirty_two_wait_and_one_more_is_refused_without_spending_a_slot() {
+        let f = fixture();
+        let entry = |id: &str, deadline_ms: u64| Waiting {
+            at_ms: NOW_MS,
+            record: v1::BroadcastRecord {
+                broadcast_id: id.into(),
+                deadline_ms,
+                ..Default::default()
+            },
+            post_id: "p".into(),
+            nodes: vec!["n9".into()],
+        };
+        for i in 0..MAX_WAITING {
+            let w = entry(&format!("{i:032x}"), NOW_MS + 60_000);
+            f.hub
+                .store()
+                .set_setting(
+                    &format!("{WAIT_PREFIX}{}", w.record.broadcast_id),
+                    &write_waiting(&w),
+                )
+                .unwrap();
+        }
+        // One past its deadline does not count, and goes.
+        let old = entry("old", NOW_MS);
+        f.hub
+            .store()
+            .set_setting(&format!("{WAIT_PREFIX}old"), &write_waiting(&old))
+            .unwrap();
+        let now = Instant::now();
+        assert_eq!(
+            refused_with(send_at(&f, &post("hello", None), "", now), "limit", "32"),
+            ("rate.limited".to_string(), true)
+        );
+        assert_eq!(waiting(&f.hub).len(), MAX_WAITING);
+        assert!(recorded(&f.hub).is_empty());
+        // A broadcast that waits for no machine is not held by the cap, and the refusal spent none of the person's slots.
+        let sent = send_at(&f, &post("hello", scope(&[], &["n1"], &[])), "", now).unwrap();
+        assert_eq!(
+            (sent.answer.delivered_to, sent.answer.waiting_nodes),
+            (3, 0)
+        );
+    }
+
+    #[test]
+    fn a_damaged_waiting_entry_is_never_read_as_one() {
+        let w = Waiting {
+            at_ms: 7,
+            record: v1::BroadcastRecord {
+                broadcast_id: "b".into(),
+                body: "hi".into(),
+                ..Default::default()
+            },
+            post_id: "p".into(),
+            nodes: vec!["n1".into(), "n2".into()],
+        };
+        let bytes = write_waiting(&w);
+        assert_eq!(read_waiting(&bytes), Some(w));
+        for cut in [1, 5, 12, 13, bytes.len() - 1] {
+            assert_eq!(read_waiting(&bytes[..cut]), None, "cut at {cut}");
+        }
+        let mut bad = bytes.clone();
+        bad[3] = 0xff;
+        assert_eq!(read_waiting(&bad), None);
+        // A time that is not 8 bytes.
+        let mut short = Vec::new();
+        put_part(&mut short, &[1, 2, 3]);
+        assert_eq!(read_waiting(&short), None);
     }
 }

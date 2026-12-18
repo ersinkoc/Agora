@@ -7382,6 +7382,133 @@ async fn the_owners_message_to_every_agent_reaches_both_machines_and_only_the_ow
     }
 }
 
+/// ADR-0192 section 3 (t-10594): a machine that is away when the owner writes to every agent is counted as waiting; when it links again
+/// before the deadline it is handed the copy once, with the post's own id and mark, and a later link of it gets nothing more. A late
+/// delivery writes no audit row.
+#[tokio::test]
+async fn a_message_to_every_agent_waits_for_a_machine_that_is_away_and_reaches_it_once_when_it_is_back(
+) {
+    let broadcast = agora_protocol::handshake::MESH_BROADCAST_V1;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![broadcast.to_string()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(OwnerAndMember),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut n1, _t1) = node_conn(&st, "n1").await;
+    handshake_offering(&mut n1, &[broadcast]).await;
+    for (seq, body) in [(1, online("n1")), (2, started("a1", "mine"))] {
+        n1.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut n1).await;
+    }
+    let (mut n2, task) = node_conn(&st, "n2").await;
+    handshake_offering(&mut n2, &[broadcast]).await;
+    let b1 = match started("b1", "theirs") {
+        Body::AgentStarted(a) => Body::AgentStarted(v1::AgentStarted {
+            node_id: "n2".into(),
+            ..a
+        }),
+        _ => unreachable!(),
+    };
+    for (seq, body) in [(1, online("n2")), (2, b1)] {
+        n2.send(&f(STREAM_EVENTS, kinds::EVENT, event("n2", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut n2).await;
+    }
+    // n2 goes away; its agent still runs there as far as the hub knows.
+    drop(n2);
+    let _ = task.await;
+    until("n2 to leave", || !st.hub.router().is_connected("n2")).await;
+
+    let mut owner = dial(addr, Some("owner-token")).await;
+    subscribe(&mut owner, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut owner).await.kind, kinds::SNAPSHOT);
+    owner
+        .send(&command_frame(
+            "o1",
+            "",
+            command_request::Command::BroadcastPost(v1::BroadcastPost {
+                scope: None,
+                body: "back soon".into(),
+                wake: false,
+                deadline_ms: 0,
+            }),
+        ))
+        .await
+        .unwrap();
+    let posted = loop {
+        let fr = recv(&mut owner).await;
+        if (fr.stream_id, fr.kind) != (STREAM_COMMANDS, 1) {
+            continue;
+        }
+        let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+        let Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::BroadcastPosted(posted)),
+        })) = r.result
+        else {
+            panic!("not posted: {r:?}");
+        };
+        break posted;
+    };
+    assert_eq!((posted.delivered_to, posted.waiting_nodes), (1, 1));
+    let copy = |c: Option<v1::CommandRequest>| match c.and_then(|c| c.command) {
+        Some(command_request::Command::MeshPost(p)) => p,
+        other => panic!("not a mesh post: {other:?}"),
+    };
+    let live = copy(command_to_node(&mut n1, Duration::from_secs(5)).await);
+    assert_eq!(live.to, "a1");
+
+    // n2 comes back: its agent is handed the same post, once.
+    let (mut n2, task) = node_conn(&st, "n2").await;
+    handshake_offering(&mut n2, &[broadcast]).await;
+    let late = copy(command_to_node(&mut n2, Duration::from_secs(5)).await);
+    assert_eq!(
+        (
+            late.to.as_str(),
+            late.body.as_str(),
+            late.from_person.as_str()
+        ),
+        ("b1", "[#all] back soon", "person:owner")
+    );
+    assert_eq!(late.post_id, live.post_id);
+    assert_eq!(
+        late.broadcast,
+        Some(v1::BroadcastMark {
+            broadcast_id: posted.broadcast_id.clone(),
+            wake: false,
+        })
+    );
+    drop(n2);
+    let _ = task.await;
+    until("n2 to leave again", || !st.hub.router().is_connected("n2")).await;
+    let (mut n2, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut n2, &[broadcast]).await;
+    assert!(
+        command_to_node(&mut n2, Duration::from_millis(500))
+            .await
+            .is_none(),
+        "handed once"
+    );
+    let rows = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, None, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "BroadcastPost")
+        .count();
+    assert_eq!(rows, 1, "a late delivery writes no audit row");
+}
+
 /// ADR-0166 step 3, through a real hub: a running updater's output lines reach the owner's window only, named after the link's node
 /// whatever the frame says; a member's window is sent none of them, nor the stored outcome. A node link that did not agree on
 /// `agent.self_update.v1` has its lines dropped.

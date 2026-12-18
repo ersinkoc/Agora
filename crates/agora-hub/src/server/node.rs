@@ -268,6 +268,19 @@ where
     }
     // ADR-0108: the forgets owed to it, oldest first (a node without `agent.forget.local` is never sent one; they wait).
     give_forgets(hub, node_id, hub.forgets().pending(node_id));
+    // ADR-0192 section 3 (t-10594): each message to every agent that waited for this machine, before its deadline, once; paced, so
+    // the node's rate for one person's posts to one agent never drops one: a pass a minute while more wait and this link is the latest.
+    if hub.give_waiting_broadcasts(node_id, Some(generation), now_ms()) {
+        let (hub, node) = (Arc::clone(hub), node_id.to_string());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(crate::hub::broadcast::PASS_GAP).await;
+                if !hub.give_waiting_broadcasts(&node, Some(generation), now_ms()) {
+                    return;
+                }
+            }
+        });
+    }
     // t-2128 S7b: each loaded shared board's team statement it keeps (only on a connection that agreed `team.leader_give.v1`).
     hub.give_team_statements(node_id);
     // #1150: board notices made while it was away (a merge of an older hub's boards that renamed its agent's task or dropped its lease).
