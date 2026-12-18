@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import { commandLine, edgePhrase, isBackEdge, loopPhrase, runPhrase, slotWord, stepSentence, type Flow } from './flow';
+import { readFlow } from './flowRead';
+import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import { LEAD_DEV_REVIEW as F, LEAD_DEV_REVIEW_BINDINGS as B } from './flowDemo';
 
 afterEach(() => { setLanguage('en'); });
@@ -62,6 +64,15 @@ describe('a flow in words (t-6005)', () => {
 
 describe('a card’s run line (t-6005)', () => {
   const run = (stepId: string, extra: Partial<Parameters<typeof runPhrase>[1]> = {}) => runPhrase(F, { name: F.name, sha: 'ab', stepId, loopCount: 0, state: 'waiting', ...extra }, B);
+  it('shows hidden characters in a running check exactly as in the step preview', () => {
+    const source = LEAD_DEV_REVIEW_TOML.replace('argv = ["cargo", "test"]', 'argv = ["cargo", "te\\u202Est"]');
+    const read = readFlow(new TextEncoder().encode(source));
+    if (!read.ok) throw new Error(read.error.code);
+    const code = stepSentence(read.flow, 3).code;
+    expect(code).toBe('cargo te\\u{202e}st');
+    const run = runPhrase(read.flow, { name: read.flow.name, sha: 'ab', stepId: 'tests', loopCount: 0, state: 'running' });
+    expect(run.text).toBe('Checking: ' + code);
+  });
   it('names the part that has the task, a running check and a wait for the person', () => {
     expect(run('give-developer')).toMatchObject({ text: 'With Developer', tone: 'plain' });
     expect(run('wait-reviewer')).toMatchObject({ text: 'With Reviewer', icon: 'wait' });

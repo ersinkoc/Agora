@@ -1,0 +1,1 @@
+- A running check on a board card shows invisible characters in its command as escapes, just like the flow preview.
