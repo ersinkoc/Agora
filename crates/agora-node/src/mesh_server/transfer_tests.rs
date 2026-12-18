@@ -444,6 +444,76 @@ fn giving_back_the_second_transfer_keeps_the_first_receipt_and_the_latest_histor
     check(&fresh);
 }
 
+#[test]
+fn reopening_validates_transfer_history_and_the_receipt_list_independently() {
+    let b = board("transfer-repair");
+    let middle = AgentId::new("b");
+    let target = AgentId::new("c");
+    b.checkpoint(5);
+    let first = b
+        .transfer(3, b.revision(), &middle, 0xb1, Ok(None))
+        .unwrap();
+    b.checkpoint_for(&middle, 1_005);
+    let second = b
+        .transfer(4, first.claim_revision, &target, 0xc1, Ok(None))
+        .unwrap();
+    let receipts = {
+        let boards = b.server.local_boards.lock().unwrap();
+        let view = boards
+            .as_ref()
+            .unwrap()
+            .transfer_view("p", &b.task)
+            .unwrap();
+        view.receipts.entries().to_vec()
+    };
+    assert_eq!(receipts.len(), 2);
+    drop(b.server.local_boards.lock().unwrap().take());
+    let file = b.dir.join("local-task-boards.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    let original = read();
+    let saved = &original["tasks"][0];
+    assert_eq!(saved["id"], b.task);
+    assert_eq!(saved["last_transfer"]["to"], "c");
+
+    // A bad entry invalidates the entire receipt list, but not the history or the current claim.
+    for bad in ["outcome", "target_run", "empty", "by", "from"] {
+        let mut stored = original.clone();
+        let row = &mut stored["tasks"][0];
+        let bad_history = matches!(bad, "by" | "from");
+        match bad {
+            "outcome" => row["transfer_receipts"][0]["outcome"] = serde_json::json!(0),
+            "target_run" => row["transfer_receipts"][1]["target_run"] = serde_json::json!("short"),
+            "empty" => row["transfer_receipts"] = serde_json::json!([]),
+            "by" => row["last_transfer"]["by"] = serde_json::json!("unknown"),
+            "from" => row["last_transfer"]["from"] = serde_json::json!("c"),
+            _ => unreachable!(),
+        }
+        std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let mut mesh = Mesh::new(Limits::default());
+        let reopened =
+            local_board::LocalBoards::open(&b.dir, "n", &["p".to_owned()].into(), &mut mesh)
+                .unwrap()
+                .unwrap();
+        let view = reopened.transfer_view("p", &b.task).unwrap();
+        assert_eq!(view.holder.as_ref(), Some(&target), "{bad}");
+        assert_eq!(view.claim_revision, Some(second.claim_revision), "{bad}");
+        let repaired = &read()["tasks"][0];
+        if bad_history {
+            assert!(repaired.get("last_transfer").is_none(), "{bad}");
+            assert_eq!(view.receipts.entries(), receipts.as_slice(), "{bad}");
+            assert_eq!(
+                repaired["transfer_receipts"], saved["transfer_receipts"],
+                "{bad}"
+            );
+        } else {
+            assert!(view.receipts.entries().is_empty(), "{bad}");
+            assert!(repaired.get("transfer_receipts").is_none(), "{bad}");
+            assert_eq!(repaired["last_transfer"], saved["last_transfer"], "{bad}");
+        }
+    }
+}
+
 /// The last public row of card `task` (the board's newest event for it).
 fn last_row(server: &MeshServer, task: &str) -> agora_protocol::v1::LocalTaskBoardRow {
     let mut boards = server.local_boards.lock().unwrap();
