@@ -3003,11 +3003,8 @@ attention-notify-names-warn = Bu adlar ajanlardan ve makinelerden gelir; bildiri
 # Usage (no money: tokens, context and time)
 ide-tab-cost = Kullanım
 ide-tab-usage = Kullanım
-usage-stat-tokens = Kullanılan token
-usage-stat-agents = Ajan
 usage-agents = { $count } ajan
 # needs a native read.
-usage-machines = Makineler
 # needs a native read.
 usage-machine-percent = %{ $percent }
 # needs a native read.
@@ -3015,17 +3012,13 @@ usage-machine-ram = Bellek
 # needs a native read.
 usage-machine-disk = Disk
 # needs a native read.
-usage-machine-disk-free = { $free } boş
 # needs a native read.
 usage-machine-disk-low = az kaldı
 # needs a native read.
 usage-machine-disk-critical = neredeyse dolu
 # needs a native read.
-usage-machine-offline-as-of = Çevrimdışı · son ölçüm { $when }
 # needs a native read.
 usage-machine-none = Henüz ölçüm yok
-usage-by-machine = Makineye göre
-usage-by-project = Projeye göre
 usage-context = Bağlam %{ $percent }
 usage-default-logins-title = Abonelik hesapları
 usage-default-login-offline = Makine çevrimdışı
@@ -3140,12 +3133,10 @@ empty-board-hint = Makinelerinizdeki proje klasörleri burada görünür.
 projects-missing-machine = { $machine } üzerinde kullanılamıyor
 projects-missing-why = Kullanılamıyor: bu klasör bu makinede artık commit'i olan bir git deposu değil.
 projects-missing-fix = Klasörü geri koyun ya da ilk commit'ini yapın, sonra o makinede Agora'yı yeniden başlatın. Ya da klasörü o makinenin projelerinden çıkarın (machine.toml dosyasındaki node_projects).
-empty-usage-title = Henüz kullanım yok
 empty-usage-hint = Bir ajan çalıştıktan sonra token, bağlam, süre ve plan limitleri burada görünür.
 loading-label = Yükleniyor
 chat-code = Kod
 usage-total-tokens = { $short } token kullanıldı
-usage-since-start = Başlangıçtan beri geçen süre
 chat-steps-needs-you = Sizi bekliyor
 chat-steps-failed = Hatayla bitti
 prompt-closed = Bu ajan sona erdi, istek alamaz.

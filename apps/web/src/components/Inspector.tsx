@@ -7,7 +7,7 @@ import { HeldTooLong } from './HeldTooLong';
 import { visible } from '../net/hidden';
 import type { UsageSummary } from '../net/usage';
 import { hasUsage } from '../net/usageView';
-import { UsagePanel } from './UsagePanel';
+import { SideUsage } from '../shell/places/usage';
 import { ClipboardPanel } from './ClipboardPanel';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
 import { ApprovalCard } from './ApprovalCard';
@@ -225,7 +225,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
     {tab === 'messages' && <TeamChatComposer fleet={fleet} />}
     {tab === 'clipboard' && <ClipboardPanel now={now} />}
-    {tab === 'usage' && <UsagePanel fleet={fleet} now={now} machines={machines} />}
+    {tab === 'usage' && <SideUsage fleet={fleet} machines={machines ?? []} />}
     {tab === 'board' && boards.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;
 }

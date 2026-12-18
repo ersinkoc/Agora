@@ -19,7 +19,7 @@ import { AgentMenuContext } from './agentMenu';
 import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
 import { AgentQuotaButton, AgentQuotaDetails, QuotaGroupWordsContext, QuotaProvider, QuotaSection } from './Quota';
-import { UsagePanel } from './UsagePanel';
+import { SideUsage } from '../shell/places/usage';
 import { BoardNoticesContext, type BoardNoticesApi } from './BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './BoardPickup';
 import { BoardColumns } from './BoardView';
@@ -367,7 +367,7 @@ export function PolishGallery() {
       <div data-polish-usage className="max-w-sm rounded-l border border-line bg-surface-1 p-4">
         {/* ADR-0156 slice 2 (t-2155): the owner put laptop's Codex plan in group team-max. */}
         <QuotaGroupWordsContext.Provider value={[{ machine: 'laptop', kind: 'codex', account: '', group: 'team-max' }]}>
-          <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>
+          <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><SideUsage fleet={usageFleet} machines={usageMachines} /></QuotaProvider>
         </QuotaGroupWordsContext.Provider>
       </div>
       <div data-polish-quota className="grid max-w-lg gap-4">

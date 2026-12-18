@@ -1,0 +1,1 @@
+- The right sidebar's Usage tab now shows your plans as cards, as the Usage page does, and the Usage page, the sidebar and the phone each show every machine's subscription account again (the phone had lost it in the last change). Each machine's CPU, memory and disk are on the machines page.

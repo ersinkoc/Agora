@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
+import { Icon } from './Icon';
 
 interface ToolLogin {
   kind: string;
@@ -67,9 +68,10 @@ function DefaultLogins({ inventory, read }: LoginAccess) {
   }, [inventory, machines, read]);
   const answers = results?.read === read && results.inventory === inventory ? results.byNode : undefined;
   if (!machines.length) return null;
-  return <section className="grid gap-1" aria-label={t('usage-default-logins-title')}>
-    <h3 className="panel-section-title">{t('usage-default-logins-title')}</h3>
-    <ul className="m-0 list-none divide-y divide-line rounded-m border border-line bg-surface-0 px-3 py-1">
+  // One of Usage's cards (shell/places/usage/usage.css), under All plans' tokens and contexts (t-10475).
+  return <section className="shell-usage__card" aria-label={t('usage-default-logins-title')} data-default-logins="">
+    <header className="shell-usage__cardhead"><h3><Icon name="key" className="size-4" />{t('usage-default-logins-title')}</h3></header>
+    <ul className="m-0 list-none divide-y divide-line p-0">
       {machines.map((machine) => {
         const tools = machine.online && machine.supported ? answers?.get(machine.id) : undefined;
         const status = !machine.online ? 'usage-default-login-offline'

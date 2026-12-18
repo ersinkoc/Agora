@@ -106,7 +106,8 @@ pinch zoom stays on.
    with the keyboard up (the window follows the visible part of the screen) the header scrolls away and Send stays in sight; below
    420px of height the composer is three short rows (the recipient beside Send, the text, the hint).
    The board and Changes draw the same content as the side panel; Usage draws the window's All plans page (t-10263 S6, ADR-0024
-   Amendment B): the plans as cards under a Plans head, then tokens by project and the fullest contexts; a machine's figures are Machines'. A project's board shows one column at a time behind tabs that say each
+   Amendment B): the plans as cards under a Plans head, then tokens by project, the fullest contexts and each machine's subscription accounts
+   (ADR-0149); a machine's figures are Machines'. A project's board shows one column at a time behind tabs that say each
    column's count (Backlog 2, Doing 1, …; t-4141): it opens on the first column that holds a task, a tab stays chosen while a filter
    empties it, and grouping by agent or machine keeps its lanes one under another. **Preview** (`#/preview`) lets an owner choose an app
    or enter a port. Each opens full-screen with Back. The other pages (machines, this device, activity) keep their own frame with Back. **Edit theme** (palette or This

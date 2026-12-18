@@ -3121,30 +3121,16 @@ attention-notify-names-warn = These names come from the agents and machines them
 # Usage (no money: tokens, context and time)
 ide-tab-cost = Usage
 ide-tab-usage = Usage
-# The Usage panel's three totals (stat tiles: a big number over this label).
-usage-stat-tokens = { $count ->
-    [one] Token used
-   *[other] Tokens used
-}
-usage-stat-agents = { $count ->
-    [one] Agent
-   *[other] Agents
-}
 usage-agents = { $count ->
     [one] { $count } agent
    *[other] { $count } agents
 }
-usage-machines = Machines
 usage-machine-percent = { $percent } %
 usage-machine-ram = RAM
 usage-machine-disk = Disk
-usage-machine-disk-free = { $free } free
 usage-machine-disk-low = low
 usage-machine-disk-critical = almost full
-usage-machine-offline-as-of = Offline · as of { $when }
 usage-machine-none = No figures yet
-usage-by-machine = By machine
-usage-by-project = By project
 usage-context = Context { $percent }%
 usage-default-logins-title = Subscription accounts
 usage-default-login-offline = Machine offline
@@ -3295,7 +3281,6 @@ empty-board-hint = Project folders from your machines appear here.
 projects-missing-machine = Not available on { $machine }
 projects-missing-why = Not available: this folder is no longer a git repository with a commit on this machine.
 projects-missing-fix = Put the folder back or make its first commit, then restart Agora on that machine. Or remove it from that machine's projects (node_projects in its machine.toml).
-empty-usage-title = No usage yet
 empty-usage-hint = Tokens, context, time and plan limits appear here once an agent has worked.
 loading-label = Loading
 chat-code = Code
@@ -3303,7 +3288,6 @@ usage-total-tokens = { $count ->
     [one] { $short } token used
    *[other] { $short } tokens used
 }
-usage-since-start = Time since start
 chat-steps-needs-you = Waiting for you
 chat-steps-failed = Ended with an error
 prompt-closed = This agent has ended, so it cannot take a request.

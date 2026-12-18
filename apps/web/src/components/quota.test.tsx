@@ -6,7 +6,7 @@ import type { AgentTileModel } from '../model';
 import type { QuotaBar, QuotaObs } from '../net/quota';
 import { AgentQuotaDetails, LimitChip, QuotaProvider, QuotaSection, StartLimitHint } from './Quota';
 import { QuotaRings } from './QuotaRings';
-import { UsagePanel } from './UsagePanel';
+import { SideUsage } from '../shell/places/usage';
 
 const agent = (over: Partial<AgentTileModel>): AgentTileModel => ({ id: 'n1/a', name: 'codex · amber', kind: 'codex', accent: '#fff', machine: 'Laptop', machineId: 'n1', workspace: '/w', project: 'w', state: 'idle', preview: '', ...over });
 const MIN = 60_000;
@@ -108,9 +108,9 @@ describe('plan limits in the window', () => {
     expect(draw(readings.slice(1), details)).toBe('<p class="m-0 text-xs text-muted">No reading yet</p>');
   });
 
-  it('sits in the Usage panel, including when nothing else is there to show', () => {
-    const html = draw([obs({ usedPercent: 70 })], <UsagePanel fleet={[agent({})]} now={Date.now()} />);
-    expect(html).toContain('Plan limits');
+  it('sits in the sidebar\'s Usage tab as a plan card, including when nothing else is there to show (t-10475)', () => {
+    const html = draw([obs({ usedPercent: 70 })], <SideUsage fleet={[agent({})]} machines={[]} />);
+    expect(html).toContain('data-usage-all="side"');
     expect(html).toContain('aria-valuenow="70"');
   });
 

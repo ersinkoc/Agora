@@ -17,6 +17,7 @@ import { usageView } from '../../../net/usageView';
 import type { Place, PlaceProps } from '../../place';
 import { fullestContext, matches, planName, planOffline, plansOf, planWarns, projectsOf, warningPlans, type Plan, type UsageProject } from './plans';
 import { PlanChips } from './PlanChips';
+import { DefaultLoginsSection } from '../../../components/DefaultLogins';
 import './usage.css';
 
 function usePlans(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>) {
@@ -137,12 +138,14 @@ function UsageSecond(props: PlaceProps) {
   </>;
 }
 
-function AllPlans({ cards, projects, v, now, chosen, phone }: ReturnType<typeof useUsage> & { chosen?: string; phone?: boolean }) {
+// Where All plans is drawn: the Usage place's main area (`page`), the phone's Usage screen (`phone`, t-10263 S6) or the right sidebar's
+// Usage tab (`side`, t-10475). The phone and the sidebar have their own title (the top bar, the tab) and their own scroll and margins.
+type AllPlansAt = 'page' | 'phone' | 'side';
+function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
-  // t-10263 S6: the phone draws the same page under its own top bar, which already says Usage, so it keeps only the source line.
-  return <div className={`shell-usage${phone ? ' shell-usage--phone' : ' shell-scroll'}`} data-usage-all="">
-    <header className="shell-usage__head">{!phone && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
+  return <div className={`shell-usage${at === 'page' ? ' shell-scroll' : ` shell-usage--${at}`}`} data-usage-all={at}>
+    <header className="shell-usage__head">{at === 'page' && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
     {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
       // Under a group head as Home's state groups are: the name and how many (ADR-0024 Amendment B S5).
       <section className="fleet-home-group" aria-label={t('shell-usage-plans')}>
@@ -160,7 +163,7 @@ function AllPlans({ cards, projects, v, now, chosen, phone }: ReturnType<typeof 
           : !projects.some((p) => p.tokens > 0) ? <p className="shell-meta">{t('shell-usage-tokens-none')}</p>
           : <ul className="shell-usage__bars">{projects.filter((p) => p.tokens > 0).map((p) => <li key={p.key}>
           <span className="truncate">{visible(p.name)}</span>
-          <span className="shell-usage__track">{p.agents.filter((a) => a.tokens > 0).map((a) => <span key={a.id} title={`${a.name} · ${shortCount(a.tokens)}`} style={{ width: `${(a.tokens / most) * 100}%`, background: a.accent }} />)}</span>
+          <span className="shell-usage__track">{p.agents.filter((a) => a.tokens > 0).map((a) => <span key={a.id} title={`${visible(a.name)} · ${shortCount(a.tokens)}`} style={{ width: `${(a.tokens / most) * 100}%`, background: a.accent }} />)}</span>
           <span className="shell-usage__num">{shortCount(p.tokens)}</span>
           <span className="shell-usage__num shell-meta">{p.activeMs > 0 ? duration(p.activeMs) : '—'}</span>
         </li>)}</ul>}
@@ -173,6 +176,8 @@ function AllPlans({ cards, projects, v, now, chosen, phone }: ReturnType<typeof 
         </li>)}</ul>}
       </section>
     </div>
+    {/* ADR-0149: each machine's default login, where Usage is drawn (the window's page, the phone and the sidebar alike). */}
+    <DefaultLoginsSection />
   </div>;
 }
 
@@ -239,9 +244,19 @@ function UsageMain(props: PlaceProps) {
  *  then tokens by project and the fullest contexts, in place of the old side panel's Usage (machines, stat tiles, per-machine rows):
  *  a machine's CPU, memory and disk are Machines', reached from More as in the window. */
 export function PhoneUsage({ fleet, machines }: { fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {
+  return <UsageAt at="phone" fleet={fleet} machines={machines} />;
+}
+
+/** The right sidebar's Usage tab (t-10475): the same All plans page in one column, under the tab's own name, in place of the old panel
+ *  (machines' gauges, stat tiles, per-machine rows); the machines' figures are Machines' and the icon bar's machine health. */
+export function SideUsage({ fleet, machines }: { fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {
+  return <UsageAt at="side" fleet={fleet} machines={machines} />;
+}
+
+function UsageAt({ at, fleet, machines }: { at: AllPlansAt; fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {
   const { now } = useQuota();
   const u = useUsage({ state: { fleet, machines, now } });
-  return <AllPlans {...u} phone />;
+  return <AllPlans {...u} at={at} />;
 }
 
 export const usagePlace: Place = {
