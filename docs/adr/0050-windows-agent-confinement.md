@@ -269,6 +269,11 @@ The existing settings argument and hook report protocol carry it.
   start's file and SID: while the earlier run's grant is still being taken back it starts on its screen. `agora doctor` names each
   record the journal keeps (`hook-grant-kept`, with the reason code and the holder's pid). Each start makes a new agent SID, so a kept
   record holds back no later start. No changelog entry: Windows confinement is still off in every build (`AGORA_WINDOWS_CONFINEMENT`).
+- **S4, WHITE.** Through a real node with `AGORA_WINDOWS_CONFINEMENT=1`, a confined `agora-fake-agent` with a Git Bash hooks kind
+  reads its granted file and runs the hook of each event it names; without the grant it reads nothing and runs none
+  (`self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`). Its hook commands fail in msys at start
+  (`0xC0000142`, as above), so no state is reported: the grant waits for a hook shell that starts confined (Git Bash, or PowerShell 7
+  once its HKCU policy read is given).
 - **The limit of that proof.** A process of this user that is not confined, at the node's level, could copy the node's job handle
   while the node runs and keep the job alive after the node is gone; the sweep would then take the job for ended. Taking the entries
   back only removes read access, so the cleanup side is safe. No later grant goes to that SID: each start of an agent makes a new

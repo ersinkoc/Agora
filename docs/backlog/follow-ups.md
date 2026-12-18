@@ -296,9 +296,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
   machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569), and Claude Code through Git
   Bash since t-5183 ([the note](../reviews/2026-12-09-claude-code-hooks-windows.md), 2.1.340); both for unconfined agents only, and
-  Claude Code only where the node finds Git Bash. Still none there: a confined agent (t-10581: Windows confinement already grants one
-  exact file below the node's folders, the agent's git config, so the hooks file could take that path), a Claude Code agent on a machine
-  without Git Bash, and every other kind until a check of how its tool runs a hook command. For Claude Code without Git Bash the node
+  Claude Code only where the node finds Git Bash. A confined Windows agent is given its hooks file by handle since t-10581
+  (ADR-0050 Amendment D; `self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`: it reads the file and
+  runs each hook), but its hooks cannot report yet: they run in Git Bash, and msys does not start under Windows confinement
+  (`0xC0000142`, ADR-0050), nor does PowerShell 7 (its HKCU policy read, `docs/reviews/2026-12-11-pwsh7-confined.md`). Still none:
+  a confined agent's reports on Windows until one of those shells starts confined, a Claude Code agent on a machine without Git Bash,
+  and every other kind until a check of how its tool runs a hook command. For Claude Code without Git Bash the node
   has the native `"shell": "powershell"` form and its per-launch version gate (`[hooks] windows_powershell_min_version`, engine 40,
   since 0.3.78), but the shipped manifest sets no floor until delivery to a node is seen on a machine without Git Bash. Claude Code
   2.1.348 ran all five hook events with that form in a Windows Sandbox with no Git Bash (agent-135, 2026-12-16), but the Sandbox

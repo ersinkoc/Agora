@@ -149,8 +149,15 @@ fn rig_with(tag: &str, hooks: &str, script: &str) -> Option<Rig> {
 /// [`rig_with`] with the agent confined at `level` (`sandbox = LEVEL` in the node's policy), its home in a folder out of the agent's
 /// reach (a node refuses a confined start whose grants reach its own folders).
 fn confined_rig(tag: &str, level: &str, hooks: &str, script: &str) -> Rig {
+    // t-10581 S4: on Windows in the system temp folder: a confined agent's folders must take a label, which a data drive's default
+    // permissions (the target folder on D:) leave out.
+    let base = if agora_platform::HOOK_SETTINGS_BY_HANDLE {
+        std::env::temp_dir()
+    } else {
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+    };
     let dir = short_socket::SocketDir::new(
-        &Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("srep-{tag}-{}", std::process::id())),
+        &base.join(format!("srep-{tag}-{}", std::process::id())),
         &format!("srep-{tag}"),
     );
     // The project beside the node's home, not in it: a confined agent never starts in a folder the node keeps closed.
@@ -201,6 +208,8 @@ fn rig_in(
         34
     } else if hooks.contains("mail = ") {
         33
+    } else if hooks.contains("windows_shell") {
+        26
     } else if hooks.contains("[status_line]") {
         10
     } else {
@@ -252,6 +261,16 @@ fn rig_in(
             .args(["node", "run", "--project"])
             .arg(&repo)
             .env("AGORA_HOME", &rig.home)
+            // t-10581 S4: a confined rig is confined on Windows too, where confinement is off unless this switch says otherwise
+            // (`winconfine::enabled`); elsewhere the variable means nothing.
+            .env(
+                "AGORA_WINDOWS_CONFINEMENT",
+                if policy.contains("sandbox = ") {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
             // ADR-0091 step 4: where `STATUS_LINE` finds the person's own settings.
             .env("HOOKY_CONFIG_DIR", status_config_dir())
             .stdout(Stdio::null())
@@ -488,6 +507,70 @@ fn a_confined_agents_hooks_file_drives_its_reports_too() {
         }
         let rig = confined_rig(level, level, CLAUDE_LIKE_HOOKS, HOOK_SCRIPT);
         drives_and_goes(&rig);
+    }
+}
+
+/// t-10581 S4 (ADR-0050 Amendment D): on Windows a confined agent's hooks file, through the real node, is granted to that run by
+/// handle: the confined agent (`agora-fake-agent`, which reads `--settings` and runs each event's hooks as Claude Code does) reads it and
+/// runs the hook of every event it names. The file has a name of its own for this start and goes when the agent ends. Its commands do
+/// not report yet: Git Bash (msys) does not start under Windows confinement (`0xC0000142`, ADR-0050; the hooks run in it, as Claude
+/// Code's do), so this checks the grant, not the state. Without the grant the agent cannot read the file and runs no hook.
+#[test]
+fn a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read() {
+    let bash = Path::new(r"C:\Program Files\Git\bin\bash.exe");
+    if !agora_platform::HOOK_SETTINGS_BY_HANDLE || !bash.is_file() || !sh_on_path() {
+        eprintln!("skipped: hooks files are granted by handle only on Windows, with Git Bash and `sh` on PATH");
+        return;
+    }
+    // The hook log is the agent's own file, in its worktree (a relative path from where it runs).
+    let hooks = format!(
+        "CLAUDE_CODE_GIT_BASH_PATH = {}\nAGORA_FAKE_HOOK_LOG = \"hook.log\"\n{}\
+         [status_line]\nwindows_bash_env = \"CLAUDE_CODE_GIT_BASH_PATH\"\nformat = \"claude_settings_json\"\n\
+         flag = [\"--settings\", \"{{settings_file}}\"]\n[[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n",
+        serde_json::to_string(&bash.display().to_string()).unwrap(),
+        CLAUDE_LIKE_HOOKS.replacen(
+            "session = \"session_id\"\n",
+            "session = \"session_id\"\nwindows_shell = \"git_bash\"\n",
+            1
+        ),
+    );
+    let rig = confined_rig("winhook", "worktree", &hooks, HOOK_SCRIPT);
+    let leaves: Vec<PathBuf> = std::fs::read_dir(rig.home.join("data").join("hooks"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("agent-1.")
+                    && n.ends_with(".json")
+                    && n.len() == "agent-1.".len() + 16 + ".json".len()
+            })
+        })
+        .collect();
+    assert_eq!(leaves.len(), 1, "{leaves:?}");
+    let want = ["HOOK[Notification]", "HOOK[UserPromptSubmit]", "HOOK[Stop]"];
+    let end = Instant::now() + Duration::from_secs(40);
+    let mut seen = String::new();
+    while Instant::now() < end {
+        seen = find(rig.home.parent().unwrap(), "hook.log")
+            .iter()
+            .map(|p| std::fs::read_to_string(p).unwrap_or_default())
+            .collect();
+        if want.iter().all(|w| seen.contains(w)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        want.iter().all(|w| seen.contains(w)),
+        "the confined agent ran its file's hooks: {seen:?}"
+    );
+    let (code, _, err) = rig.cli(&["agent", "stop", "agent-1"]);
+    assert_eq!(code, 0, "{err}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while leaves[0].exists() {
+        assert!(Instant::now() < end, "the hooks file outlived its agent");
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

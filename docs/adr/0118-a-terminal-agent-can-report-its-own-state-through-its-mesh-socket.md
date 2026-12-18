@@ -383,8 +383,11 @@ The maintainer resolved these questions on 2026-11-27.
    the node takes back the grants of runs an ended node left (`sweep_hook_grants`); `agora doctor` names each grant it keeps
    (`hook-grant-kept`). Hooks given as arguments (Codex) still keep a confined Windows agent to its screen (t-10760). Tests:
    `crates/agora-platform/tests/winhook_settings.rs`, `crates/agora-node/src/supervisor/tests.rs` `hook_settings_by_handle`,
-   `spawn_plan.rs` `a_launch_without_its_hooks_file_keeps_everything_else`. Not checked yet: a real confined Claude Code run on Windows
-   (t-10581 S4).
+   `spawn_plan.rs` `a_launch_without_its_hooks_file_keeps_everything_else`, and through the real node (S4)
+   `crates/agora/tests/self_report.rs` `a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read`: the confined agent reads
+   its file and runs each event's hook. The hooks do not report yet: Claude Code runs them in Git Bash, and msys does not start under
+   Windows confinement (`0xC0000142`, ADR-0050), nor does PowerShell 7 (`docs/reviews/2026-12-11-pwsh7-confined.md`); until one
+   does, a confined Windows Claude Code agent is read from its screen as before. Not checked: a real Claude Code build confined.
 
 ## Status of the build (2026-12-13, t-6792)
 
