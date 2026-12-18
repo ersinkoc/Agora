@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { pluginPanelId } from './package';
-import { PluginMark } from './PluginMark';
+import { PluginMark, pluginMarkWords } from './PluginMark';
 import { WINDOW_DIALOG, windowBusy } from './PluginFrame';
 import { pluginPresentation, presentationOrder } from './presentation';
 import type { LoadedPlugin } from './store';
@@ -81,9 +81,9 @@ export function PluginPresentation({ plugins, panes, openPane, narrow }: {
         const { id, name } = p.plugin.manifest;
         const segment = status.get(id)!;
         const label = `${name}: ${segment.text}`;
-        return <button key={id} type="button" className="plugin-status-segment" title={label} aria-label={label}
+        return <button key={id} type="button" className="plugin-status-segment" title={label} aria-label={`${pluginMarkWords(p.dev)}: ${label}`}
           data-plugin-status={id} data-plugin-tone={segment.tone} onClick={() => openPane(pane.id)}>
-          <PluginMark dev={p.dev} />
+          <PluginMark dev={p.dev} compact />
           {segment.icon && <Icon name={segment.icon} className="size-3 shrink-0" />}
           <bdi className="truncate">{segment.text}</bdi>
         </button>;

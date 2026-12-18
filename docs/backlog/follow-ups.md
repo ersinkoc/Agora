@@ -221,6 +221,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     (511b0779b) reads.
   - **The way out, if ever needed:** repack the `.deb` after `cargo tauri build` in desktop.yml and release.yml: `dpkg-deb -R`, then
     `Package: agora-desktop` with `Replaces:` and `Breaks: agora (<< the version)`, then `dpkg-deb -b`.
+  - **The rename is safe for upgrades with one dpkg rule** (agent-1, 2026-12-18, a note, no code). The app's own code already copes:
+    `linux::desktop_app_version` finds the installed package under either name (`agora` or `agora-desktop`) by whose file list holds the
+    program, the release's `.deb` asset is already named `agora-desktop-linux-amd64.deb`, and `agora update` only names the installer, it
+    never runs dpkg. The risk is dpkg's: a machine with the old `agora` package installed and the new `agora-desktop` both own
+    `/usr/bin/agora-desktop`, `Agora.desktop` and the icons, so the new package needs `Replaces: agora (<< NEWVER)` (or dpkg refuses to
+    overwrite) and `Conflicts: agora (<< NEWVER)` (so `dpkg -i` removes the old one; with only `Breaks`, apt removes it but plain `dpkg -i`
+    stops). No `Provides` is needed (nothing depends on the name; there are no maintainer scripts). Test it on a Linux machine: `dpkg -i`
+    the old `.deb`, then the new one, and `apt install ./new.deb`.
   - **Today:** left as is (agent-191), since the condition has not happened.
 - **A removed card's done children keep a parent id that no longer resolves** (t-6162, t-6718). Retention removes a done card whose
   done children stay; both are done, so nothing waits on it, and no reader fails on the dangling id. Clear it only if a reader needs it.
@@ -339,12 +347,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-5274), WKWebView (t-5301) and WebView2 with the operating system's own input (t-5302, three runs), each with its red (the actions
   script with the window's activation check removed fails the expired case). Left, WebView2 only: the gesture script's "click
   elsewhere" check with native input on Windows, on a machine nobody is using (t-5302's runs had the person's clicks).
-- **A plugin's status segment shows only its marker** (t-2322 run, 2026-12-11). With three segments of plugins loaded
-  from a file, the segments' room after the window's own items holds only each **Plugin · development** marker. The icon and text are
-  cut to nothing at 1710 pt in the macOS desktop app and at 1000 px in Chromium and WebKit, so the person cannot read any segment.
-  This follows ADR-0114 C3 (segments are cut first, the marker always shows). If the change is cheap, use a shorter marker with its
-  full label in the tooltip and accessible name (t-6728, 2026-12-13).
-
 - Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder. Drop the fallback in the next minor release (t-6783, 2026-12-13).
   Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node
   refuses such a holder, and its agents are lost. No path moves running agents from an old holder to a new one. `agora doctor` now

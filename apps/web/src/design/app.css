@@ -135,7 +135,7 @@
   /* The IDE-style window: dense rows, quiet chrome, the terminal is the content. */
   .ide { @apply grid h-screen min-h-0 overflow-hidden bg-surface-0 text-[0.8125rem]; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
   .ide-bar { @apply flex items-center gap-2 border-line bg-surface-1 px-2; }
-  .plugin-status-segments { @apply flex min-w-0 flex-[1_1_0] items-center gap-2 overflow-hidden border-s border-statusline-line ps-2; }
+  .plugin-status-segments { @apply flex min-w-0 flex-[0_1_auto] items-center gap-2 overflow-hidden border-s border-statusline-line ps-2; }
   @media (max-width: 799px) { .plugin-status-segments { display: none; } }
   .plugin-status-segment { @apply flex min-w-0 shrink items-center gap-1 overflow-hidden rounded-xs px-1 text-start hover:bg-surface-2; }
   .plugin-status-segment[data-plugin-tone="working"] { @apply text-ink; }
@@ -1276,6 +1276,7 @@
      is in the floor (ADR-0113 decision 3) with what needs the person, so no theme's regions, fonts, weight or line height reach it. */
   .plugin-mark { display: inline-flex; flex: none; align-items: center; gap: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface-2); color: var(--text); font-size: 0.6875rem; line-height: 1.125rem; font-weight: 500; white-space: nowrap; }
   .plugin-mark__dev { color: var(--text-muted); }
+  .plugin-mark--compact { padding: 0 0.25rem; }
   /* A plugin's tab keeps room for its name's start and the whole marker; the strip scrolls rather than cut it. */
   .ide-tab:has(> .plugin-mark) { min-width: 15rem; }
   .plugin-mark__dev::before { content: '·'; margin-inline: 0.125rem 0.25rem; color: var(--text-muted); }

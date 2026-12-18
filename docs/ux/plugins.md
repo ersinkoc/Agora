@@ -356,7 +356,7 @@ permission. A plugin that adds either permission in an update waits for you to r
 
 - `agora.status(text, { icon, tone })` keeps one segment while at least one of the plugin's panels is open. The window shows up to
   three, in the chosen order, after its own status items. A click brings that plugin's existing panel forward. Pass `null` to clear
-  the segment. Text is limited to 32 characters and updates within one second coalesce to the latest. Narrow windows and phones hide
+  the segment. In a segment the window's "Plugin" marker is only its icon, so the segment keeps its room; the marker's words (and "development") are in its tooltip and in the segment's accessible name. Text is limited to 32 characters and updates within one second coalesce to the latest. Narrow windows and phones hide
   the segments.
 - `agora.notice(text, { icon })` asks the window to show one notice for six seconds, with **Open** and **Dismiss**. The notice
   may contain up to 120 characters. Notices are limited to one every 30 seconds and ten per hour per plugin. Repeated text within
