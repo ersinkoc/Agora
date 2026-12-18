@@ -1,0 +1,1 @@
+- An agent whose run ended by itself is brought back for a message addressed to it only, never for a Team chat or channel post (ADR-0175).

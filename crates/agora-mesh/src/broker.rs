@@ -2014,9 +2014,10 @@ impl Mesh {
     /// Puts `m` in each recipient's inbox, the oldest item dropped past the inbox's capacity. Writes no event.
     fn file(&mut self, to: &[AgentId], m: &Message) {
         for r in to {
-            // t-6322: a dormant agent's mail is noted for the node, which may resume it. ADR-0192: never for a message to every agent,
-            // which only reaches runs that are running (a wake wakes, it never resumes).
-            if m.broadcast.is_none() {
+            // t-6322: a dormant agent's mail is noted for the node, which may resume it; only an item addressed to it, never a
+            // channel post's copy (ADR-0175 decision 1). ADR-0192: never a message to every agent either, which only reaches runs
+            // that are running (a wake wakes, it never resumes).
+            if is_direct(m) && m.broadcast.is_none() {
                 self.note_dormant_arrival(r, inbox_message_number(&m.id).unwrap_or(0), m);
             }
             let inbox = self.inboxes.entry(r.clone()).or_default();
@@ -7705,6 +7706,51 @@ mod tests {
         let u = m.unread(&id("a")).unwrap();
         assert_eq!((u.count, u.direct, u.direct_newest), (3, 1, u.newest));
         assert_eq!(m.unread_direct_from(&id("a"), carried).0, 1);
+    }
+
+    /// ADR-0175 decision 1 and mesh-tools.md "Resume for mail": a dormant agent is resumed for a direct item only. A channel post's copy
+    /// (a person's Team chat post or another machine's `#channel` post, each with the hub's `post_id`) is filed in its kept inbox but
+    /// noted for no resume; a person's direct message and another agent's are (control).
+    #[test]
+    fn only_a_direct_item_resumes_a_dormant_agent() {
+        let mut m = mesh();
+        m.leave_dormant(&id("b"), "finished", 2, 100);
+        const POST: &str = "0123456789abcdef0123456789abcdef";
+        m.deliver_person_post("person:p1", "Ann", &id("b"), "[#team] hello", POST, 3)
+            .unwrap();
+        m.deliver_remote_linked(
+            "desk",
+            "agent-7",
+            &id("b"),
+            "[#p] build is green",
+            &[],
+            &PostLink {
+                message_id: "",
+                reply_to: "",
+                reply_to_node: "",
+                post_id: POST,
+            },
+            "n",
+            3,
+        )
+        .unwrap();
+        let filed: Vec<String> = m
+            .ordinary_after(&id("b"), 0)
+            .iter()
+            .map(|i| i.body.clone())
+            .collect();
+        assert_eq!(filed, ["[#team] hello", "[#p] build is green"]);
+        assert!(
+            m.take_dormant_arrivals().is_empty(),
+            "a channel post's copy resumes nobody"
+        );
+        m.deliver_person("person:p1", "Ann", &id("b"), "to you", 4)
+            .unwrap();
+        m.send_message(&id("a"), "b", "while away", &[], None, 4)
+            .unwrap();
+        let arrivals = m.take_dormant_arrivals();
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0].1.count, 2);
     }
 
     /// ADR-0192: a copy of a person's message to every agent that asked to wake counts as an item addressed to the agent, for `any`
