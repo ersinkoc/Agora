@@ -1,7 +1,7 @@
 // ADR-0161 in a real browser: a chat agent's one-line activity goes from the fake ACP agent (agora-fake-agent --acp) through the
 // bridge, the node and the hub to the window. While its `slow` turn runs a command (a tool call in progress, no path), the agent's card
-// in the Agents list says "Running a command" on its second line; once the turn ends the line is gone. A window opened while the call
-// runs gets the line from its snapshot. Home's card for the agent says it too (t-4699), the frame's short card or the old frame's tile.
+// in the Agents list says "Running a command" in its tooltip (its second line is the model since t-5849, 8320e5029; a request's words
+// stay on it); once the turn ends the words are gone. A window opened while the call runs gets them from its snapshot. Home's card for the agent says it too (t-4699), the frame's short card or the old frame's tile.
 // Screenshots of the list in both themes go to E2E_SHOTS (when set).
 // Only agora-fake-agent is used. See browser-harness.mjs for prerequisites.
 import { writeFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ try {
   const watch = await page.context().newPage();
   await watch.goto(`${origin}/#/`);
   await watch.locator(sel).first().waitFor({ timeout: 30000 });
-  check(!(await watch.locator(sel).first().textContent()).includes(WORDS), 'an idle agent says no activity');
+  check(!((await watch.locator(sel).first().getAttribute('title')) ?? '').includes(WORDS), 'an idle agent says no activity');
   // Home's card for the agent (the only agent of this stack): its one line, `tile__line` (the frame) or `tile__activity` (the old frame).
   // The frame opens the place it was last on (here Agents), so a Home window opens on Home and then puts that choice back for the others.
   const onCard = (p, want, ms = 15000) => p.waitForFunction(([words, w]) => [...document.querySelectorAll('.tile .tile__line, .tile .tile__activity')]
@@ -59,9 +59,10 @@ try {
     await page.click('button:has-text("Send")');
   };
   await say('slow');
-  const said = (p, want, ms = 15000) => p.waitForFunction(([s, words, w]) => (document.querySelector(s)?.textContent ?? '').includes(words) === w,
+  // The list card's tooltip, which has every fact in words (Explorer's agentRow).
+  const said = (p, want, ms = 15000) => p.waitForFunction(([s, words, w]) => (document.querySelector(s)?.getAttribute('title') ?? '').includes(words) === w,
     [sel, WORDS, want], { timeout: ms }).then(() => true, () => false);
-  check(await said(watch, true), `while the command runs, the card says "${WORDS}" (a frame)`);
+  check(await said(watch, true), `while the command runs, the list card's tooltip says "${WORDS}" (a frame)`);
   check(await onCard(homeWin, true), `while the command runs, its Home card says "${WORDS}" too (t-4699)`);
 
   // A window that opens while the call runs: the line comes with the snapshot.
