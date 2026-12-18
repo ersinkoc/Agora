@@ -633,6 +633,9 @@
   .team-msg__more { @apply flex-none text-accent; }
   /* t-3741: the composer under Team chat, where a person writes to a project's agents. */
   .team-composer { @apply mt-2 grid min-w-0 gap-1.5 border-t border-line pt-2; }
+  /* t-10620: in the right sidebar the composer leads, over the newest-first list it adds to: its line is under it. */
+  .side-compose:not(:empty) { @apply mb-3 border-b border-line pb-3; }
+  .side-compose > .team-composer { @apply mt-0 border-t-0 pt-0; }
   .team-composer__to { @apply flex min-w-0 items-center gap-2; }
   .team-composer__label { @apply flex-none text-muted; font-size: var(--text-caption); }
   .team-composer__pick { @apply max-w-full justify-start gap-1.5 font-normal; }

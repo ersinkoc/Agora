@@ -36,7 +36,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm, without }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm, without }: {
   // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
   calm?: string;
   fleet?: readonly AgentTileModel[];
@@ -49,6 +49,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   changed: readonly AgentTileModel[];
   boards: readonly BoardModel[];
   messages: readonly MessageModel[];
+  // t-10620: the messages the window holds (up to HELD_MESSAGES), for the Team chat tab's list; the rail's count stays on `messages`.
+  heldMessages?: readonly MessageModel[];
   usage?: UsageSummary;
   projects?: readonly ProjectCost[];
   onOpen: (id: string) => void;
@@ -141,7 +143,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
         {items.map(tabButton)}
       </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onRequest={onRequest} onPane={onPane} calm={calm} />
+        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={heldMessages ?? messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onRequest={onRequest} onPane={onPane} calm={calm} />
       </div>
     </section>}
     {!across && <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
@@ -226,8 +228,9 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
       </ul>)}
     {tab === 'board' && kept.length > 0 && <SharedBoards boards={kept} menus={fleet} />}
     {tab === 'board' && <MissingProjects machines={machines ?? []} below={kept.length > 0} />}
+    {/* t-10620: the composer leads, over the list it adds to (newest first), so what was just sent shows under it. */}
+    {tab === 'messages' && <div className="side-compose"><TeamChatComposer fleet={fleet} /></div>}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
-    {tab === 'messages' && <TeamChatComposer fleet={fleet} />}
     {tab === 'clipboard' && <ClipboardPanel now={now} />}
     {tab === 'usage' && <SideUsage fleet={fleet} machines={machines ?? []} />}
     {tab === 'board' && kept.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
