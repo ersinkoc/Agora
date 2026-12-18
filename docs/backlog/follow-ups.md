@@ -298,9 +298,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
   machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569), and Claude Code through Git
   Bash since t-5183 ([the note](../reviews/2026-12-09-claude-code-hooks-windows.md), 2.1.340); both for unconfined agents only, and
-  Claude Code only where the node finds Git Bash. Still none there: a confined agent (no grant of one exact file below the node's
-  folders on Windows), a Claude Code agent on a machine without Git Bash (a `"shell": "powershell"` form is possible, gated on a checked
-  minimum version, since an older one would run it in bash), and every other kind until a check of how its tool runs a hook command.
+  Claude Code only where the node finds Git Bash. Still none there: a confined agent (t-10581: Windows confinement already grants one
+  exact file below the node's folders, the agent's git config, so the hooks file could take that path), a Claude Code agent on a machine
+  without Git Bash, and every other kind until a check of how its tool runs a hook command. For Claude Code without Git Bash the node
+  has the native `"shell": "powershell"` form and its per-launch version gate (`[hooks] windows_powershell_min_version`, engine 40,
+  since 0.3.78), but the shipped manifest sets no floor until delivery to a node is seen on a machine without Git Bash. Claude Code
+  2.1.348 ran all five hook events with that form in a Windows Sandbox with no Git Bash (agent-135, 2026-12-16), but the Sandbox
+  refuses `agora.exe` (Device Guard error 4551: the release binary has no Authenticode signature), and WHITE cannot hide its Git Bash
+  (the node looks in `C:\Program Files\Git\bin` first) (t-6723, 2026-12-18). A signed `agora.exe` would unlock the Sandbox proof.
   For Codex, all six names in `codex.toml`, `PostToolUse` included, ran on 0.174.0 on macOS against a fake model endpoint with no login
   ([the note](../reviews/2026-12-06-codex-hooks-macos.md)). Both kinds' shipped hooks reached the node under macOS worktree
   confinement, with Claude Code 2.1.337 and Codex 0.175.0 ([the confined run](../reviews/2026-12-09-confined-hooks-macos.md), t-5231).
