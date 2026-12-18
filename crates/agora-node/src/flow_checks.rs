@@ -551,7 +551,9 @@ impl FlowChecks {
                 }
                 !times.is_empty()
             });
-            let times = started.entry(req.project_id.clone()).or_default();
+            let times = started
+                .entry(agora_core::fold_project_id(&req.project_id).into_owned())
+                .or_default();
             if times.len() >= limit as usize {
                 return Err(Error::new(ErrorCode::FlowBudgetSpent).with("limit", "checks"));
             }
@@ -1844,6 +1846,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
+    /// The hourly allowance is one count for a project whatever spelling of its id asks: a moved repository's old and new ids, or another
+    /// letter case, do not each get a fresh allowance.
+    #[test]
+    fn the_hourly_allowance_is_one_count_across_spellings_of_a_project_id() {
+        let root = "0123456789abcdef0123456789abcdef01234567";
+        let (old, new) = (
+            format!("github.com/ersinkoc/agora#{root}"),
+            format!("github.com/agorawing/agora#{root}"),
+        );
+        let mut s = v1::FlowStatement {
+            project_id: old.clone(),
+            ..statement("echo ok", 30)
+        };
+        s.budget = Some(v1::FlowBudget {
+            tasks: 10,
+            steps_per_task: 50,
+            checks_per_hour: 2,
+        });
+        s.expires_at_ms = 2 * HOUR_MS;
+        fn fixed() -> u64 {
+            2_000
+        }
+        let r = rig_at("spellings", s.clone(), fixed);
+        for (run, id) in [(30, &old), (31, &new)] {
+            let (done, rx) = answer();
+            let req = v1::FlowCheckRun {
+                project_id: id.clone(),
+                ..request(&s, run)
+            };
+            r.checks.start(&req, done).unwrap();
+            assert!(
+                rx.recv_timeout(Duration::from_secs(30))
+                    .unwrap()
+                    .unwrap()
+                    .outcome
+            );
+        }
+        let (done, _rx) = answer();
+        let req = v1::FlowCheckRun {
+            project_id: old.clone(),
+            ..request(&s, 32)
+        };
+        let e = r.checks.start(&req, done).unwrap_err();
+        assert_eq!(code(&e).0, "flow.budget_spent");
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
     #[test]
     fn a_check_whose_thread_panics_leaves_its_agent_free() {
         let s = statement("echo PANIC", 30);
@@ -1863,6 +1912,43 @@ mod tests {
         // The agent is not left busy: its next check is taken (and goes the same way).
         let (done, _rx) = answer();
         r.checks.start(&request(&s, 21), done).unwrap();
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn flow_checks_end_folds_project_id() {
+        let s = statement("echo ok", 1);
+        let r = rig("f517109", s);
+        let exact_stop = Arc::new(AtomicBool::new(false));
+        let mixed_stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut running = r.checks.running.lock().unwrap();
+            running.insert(
+                "a1".into(),
+                Running {
+                    project_id: "github.com/acme/repo#root".into(),
+                    flow_sha256: vec![1; 32],
+                    task_id: "t1".into(),
+                    stop: exact_stop.clone(),
+                },
+            );
+            running.insert(
+                "a2".into(),
+                Running {
+                    project_id: "github.com/Acme/Repo#root".into(),
+                    flow_sha256: vec![1; 32],
+                    task_id: "t2".into(),
+                    stop: mixed_stop.clone(),
+                },
+            );
+        }
+        r.checks.end("github.com/acme/repo#root", &[1; 32], None);
+        // Control: exact-case running check is stopped.
+        assert!(exact_stop.load(Ordering::SeqCst));
+        // Bug: mixed-case running check and Ends::of miss the folded end_flow.
+        assert!(mixed_stop.load(Ordering::SeqCst));
+        let ends = r.checks.ends.lock().unwrap();
+        assert_eq!(ends.of("github.com/Acme/Repo#root", &[1; 32], "t2")[1], 1);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 }

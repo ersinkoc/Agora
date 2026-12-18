@@ -1,0 +1,1 @@
+- A flow's check allowance per hour now counts a project once, whichever spelling of its address asks (an old and a new address of a moved repository, or another letter case).
