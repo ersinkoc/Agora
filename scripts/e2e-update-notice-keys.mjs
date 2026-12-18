@@ -18,9 +18,9 @@ const html = readFileSync(join(web, 'index.html'), 'utf8');
 const entry = /\/assets\/index-[\w-]+\.js/.exec(html)?.[0];
 if (!entry) throw new Error('build the production web app first');
 
-// Safari on macOS does not put buttons in the Tab order unless Full Keyboard Access is on; Option+Tab does (WebKit as Playwright runs it,
-// t-10821). So the steps that walk from Reload to Close and back press Option+Tab there; every other engine presses Tab.
-const tab = process.env.E2E_ENGINE === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+// Safari on macOS leaves buttons out of the Tab order unless Full Keyboard Access is on; the notice's two buttons carry a tabindex (t-10851),
+// so plain Tab walks from Reload to Close and back there too.
+const tab = 'Tab';
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const WORDS = {

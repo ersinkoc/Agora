@@ -145,3 +145,12 @@ describe('"Go to the notice" (t-6414)', () => {
     expect(canRun('notice.focus')).toBe(false);
   });
 });
+
+// t-10851: Safari on macOS leaves buttons out of the Tab order unless Full Keyboard Access is on, but tabs to an element with a tabindex.
+describe('the notice in the Tab order of Safari (t-10851)', () => {
+  it('gives Reload and Close a tabindex, so Tab reaches both without Full Keyboard Access', () => {
+    act(() => root.render(<UpdatedToast onClose={() => {}} />));
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-updated-notice] button')];
+    expect(buttons.map((b) => b.getAttribute('tabindex'))).toEqual(['0', '0']);
+  });
+});

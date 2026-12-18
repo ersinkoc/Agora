@@ -1,0 +1,1 @@
+- In Safari on a Mac with Full Keyboard Access off, Tab now reaches the "Agora was updated" notice's Close button from Reload, and Shift+Tab goes back.

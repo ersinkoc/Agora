@@ -80,14 +80,16 @@ export function UpdatedToast({ onClose, inline }: { onClose: () => void; inline?
   const { reload, problem } = useReload();
   // t-6414: it is drawn after the panes, so Tab cannot reach it past a terminal (which keeps Tab for its program). "Go to the notice"
   // (the command palette, which Ctrl+Shift+K opens from a terminal too) moves the keyboard to its Reload.
+  // t-10851: Safari on macOS leaves buttons out of the Tab order unless Full Keyboard Access is on, but it tabs to an element with a
+  // tabindex: both buttons carry one, so Tab (from Reload to Close) works there without the setting.
   const box = useRef<HTMLDivElement>(null);
   useCommands({ 'notice.focus': inline ? undefined : { run: () => box.current?.querySelector<HTMLButtonElement>('[data-updated-reload]')?.focus() } });
   return (
     <div ref={box} role="status" aria-live="polite" data-updated-notice="" className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
       <Icon name="download" className="updated-notice__icon" />
       <span className="updated-notice__text">{problem ?? t('app-updated')}</span>
-      <Button data-updated-reload="" variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
-      <button type="button" className="ide-iconbtn" aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
+      <Button data-updated-reload="" tabIndex={0} variant="primary" size="sm" onClick={reload}>{t('app-updated-reload')}</Button>
+      <button type="button" tabIndex={0} className="ide-iconbtn" aria-label={t('app-updated-close')} title={t('app-updated-close')} onClick={onClose}><Icon name="close" /></button>
     </div>
   );
 }
