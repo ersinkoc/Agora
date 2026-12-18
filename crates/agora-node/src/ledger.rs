@@ -1557,7 +1557,10 @@ impl Ledger {
 
     /// t-6584 step 5 (ADR-0160 Amendment A): how the holder confined the agent's current run (`Some((namespaced, git file))`) or that
     /// it did not (`None`), for a run this node checked: one it started, or one it took up and found confined as recorded. Written
-    /// when it changed. `false` when the ledger does not hold the agent yet, as [`Self::set_confinement`].
+    /// when it changed. `false` when the ledger does not hold the agent yet, as [`Self::set_confinement`], and (0.3.86 freeze, CI
+    /// 50328009281) for a confined record while the entry holds no level yet: the next node takes up a run as confined only with both
+    /// ([`crate::daemon`]'s `confined_take_up`), so a node that stopped between the two writes would have taken a confined run up as
+    /// unconfined. The record waits for the level, which the caller writes first ([`Self::set_confinement_in`]).
     pub fn set_held_confinement(
         &self,
         agent_id: &str,
@@ -1581,6 +1584,9 @@ impl Ledger {
         };
         if !in_run(e, run) {
             return true;
+        }
+        if held.is_some() && e.confinement.is_none() {
+            return false;
         }
         let (by, namespaced, git) = held_record(held);
         if (e.confined_by.as_str(), e.namespaced, e.git_config.as_str())
@@ -2789,6 +2795,35 @@ mod tests {
         assert!(l.set_held_confinement("agent-2", Some((false, None)), 32));
         assert!(l.set_held_confinement("agent-2", None, 33));
         assert_eq!(l.get("agent-2").unwrap().confined_by, "");
+    }
+
+    /// 0.3.86 freeze (CI 50328009281, the linux-namespaces job): how the holder confined a run is never written before the run's level.
+    /// The node's tick writes the level, then the record; an entry the control thread logs between those two calls got the record
+    /// without the level, and a node stopped before the next tick left a confined run that the next node takes up as unconfined.
+    #[test]
+    fn how_the_holder_confined_a_run_waits_for_its_level() {
+        let dir = temp("held-before-level");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(
+            !l.set_held_confinement("agent-1", Some((true, None)), 2),
+            "no level yet: the record waits"
+        );
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.confinement.as_deref(), e.confined_by.as_str()),
+            (None, "")
+        );
+        // Clearing never waits.
+        assert!(l.set_held_confinement("agent-1", None, 3));
+        // The next tick: the level first, then the record.
+        assert!(l.set_confinement("agent-1", Some("worktree"), "worktree", 4));
+        assert!(l.set_held_confinement("agent-1", Some((true, None)), 5));
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.confinement.as_deref(), e.confined_by.as_str()),
+            (Some("worktree"), agora_platform::CONFINED_BY)
+        );
     }
 
     /// t-6584 step 7: the macOS word reads back as written, and a word of no system (or of a later one) is not a record. The step's
