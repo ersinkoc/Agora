@@ -541,7 +541,12 @@ A node-local board has no archive: it keeps the newest 500 done cards of each pr
 older done cards when a card of that project next changes (t-6162; the maintainer's decision of 2026-12-11). It never removes a card
 that a card not yet done depends on, is a child of or reviews, nor a card the change itself touched, nor the task or review task the
 project's flow run names, nor (except at the store bound's last step) a card that answered a transfer and keeps its receipts; while a
-promotion of the project waits for its outcome it removes nothing. Cards that are not done are never removed. When the node's store (4,096 cards or 16 MiB across its projects) would refuse a change, that project's done cards are
+promotion of the project waits for its outcome it removes nothing. Cards that are not done are never removed.
+A join takes at most 500 cards (`MAX_HANDOVER_TASKS`): when the project holds more, it carries every card not done, the done cards
+one of those depends on, is a child of or reviews, the flow run's cards and the ones that keep transfer receipts (retention keeps
+these too), and the newest of the other done cards up to the 500; the older done cards are left out as retention would remove them
+(the hub does not get them, and the node drops them with the handed-over board), and a carried done card's link to one of them is
+dropped (t-10607). More than 500 cards even without the other done ones is refused as before. When the node's store (4,096 cards or 16 MiB across its projects) would refuse a change, that project's done cards are
 trimmed to 100, then to 0, before `board.full` is said; if it would still refuse, each other project's done cards are trimmed to 100
 (never to 0: that is the maintainer's to decide, decisions.md item 42), by the same rules (t-6718; in a commit of its own for each
 project, none for a project whose promotion waits), and the change is checked again; if it would still refuse, `board.full` is said.

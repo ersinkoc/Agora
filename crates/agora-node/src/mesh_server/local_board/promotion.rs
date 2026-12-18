@@ -1,7 +1,7 @@
 //! A frozen board snapshot and the authenticated destination's durable outcome.
 
 use super::{invalid, LocalBoards, Row, State};
-use agora_core::AgentId;
+use agora_core::{AgentId, TaskId};
 use agora_mesh::broker::{LiveLeaseBatch, Mesh, MAX_HANDOVER_LEASES, MAX_HANDOVER_TASKS};
 use agora_protocol::v1::{
     BoardJoinCommit, BoardJoinLeaseBatch, BoardJoinOutcome, BoardJoinTaskState, BoardJoinTaskV2,
@@ -192,6 +192,70 @@ impl LocalBoards {
         self.account_for_transfers()
     }
 
+    /// The cards of `project` a join carries (t-10607): all of them when they fit `MAX_HANDOVER_TASKS`; else every card not done, the done
+    /// cards a card not done depends on, is a child of or reviews, the flow run's and the receipt cards (as retention keeps them), and
+    /// the newest of the other done ones up to the cap, the older done ones left out as retention would remove them (a kept done card's
+    /// link to one of them is dropped by [`without_gone_links`]). More cards than the cap even without the other done ones: refused,
+    /// as before.
+    fn handover_rows(&self, project: &str) -> io::Result<Vec<&Row>> {
+        let rows: Vec<&Row> = self
+            .committed_rows
+            .values()
+            .filter(|row| row.project == *project)
+            .collect();
+        if rows.len() <= MAX_HANDOVER_TASKS {
+            return Ok(rows);
+        }
+        let live = |row: &Row| row.state != State::Done;
+        let needed: BTreeSet<&str> = rows
+            .iter()
+            .copied()
+            .filter(|row| live(row))
+            .flat_map(|row| {
+                row.dependencies
+                    .iter()
+                    .chain(row.parents.iter())
+                    .chain(row.reviews.iter())
+            })
+            .map(String::as_str)
+            .collect();
+        let protected =
+            self.with_receipts(project, self.flow_run_cards(project).into_iter().collect());
+        let mut kept: BTreeSet<&str> = rows
+            .iter()
+            .filter(|row| {
+                live(row)
+                    || needed.contains(row.id.as_str())
+                    || protected.contains(&TaskId::new(row.id.as_str()))
+            })
+            .map(|row| row.id.as_str())
+            .collect();
+        if kept.len() > MAX_HANDOVER_TASKS {
+            return Err(invalid());
+        }
+        let mut rest: Vec<&Row> = rows
+            .iter()
+            .copied()
+            .filter(|row| !kept.contains(row.id.as_str()))
+            .collect();
+        // Newest first: by when each became done (the node's board revision), then by task number.
+        rest.sort_by_key(|row| {
+            std::cmp::Reverse((
+                self.done_at(&TaskId::new(row.id.as_str())),
+                super::task_number(&row.id),
+            ))
+        });
+        kept.extend(
+            rest.iter()
+                .take(MAX_HANDOVER_TASKS - kept.len())
+                .map(|row| row.id.as_str()),
+        );
+        Ok(rows
+            .into_iter()
+            .filter(|row| kept.contains(row.id.as_str()))
+            .collect())
+    }
+
     // `hub_teams` is the link's agreement (ADR-0155 3d-3), read by the caller under its own flag, not board state.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::mesh_server) fn prepare_transfer(
@@ -276,14 +340,7 @@ impl LocalBoards {
                 mesh.live_lease_batches(project, now_ms),
             )
         };
-        let rows: Vec<_> = self
-            .committed_rows
-            .values()
-            .filter(|row| row.project == *project)
-            .collect();
-        if rows.len() > MAX_HANDOVER_TASKS {
-            return Err(invalid());
-        }
+        let rows = self.handover_rows(project)?;
         let tasks = without_gone_links(
             rows.into_iter()
                 .map(|row| task(row, &active_run, &redact, limits))

@@ -3826,6 +3826,111 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// t-10607: a project that holds [`KEEP_DONE`] done cards and a few open ones has more cards than a join takes
+    /// (`MAX_HANDOVER_TASKS`), and used to be refused every time. The join now carries every open card, the done card an open one
+    /// needs, and the newest of the other done cards up to the cap; the older done cards are left out and a kept done card's link to
+    /// one of them is dropped.
+    #[test]
+    fn a_board_with_500_done_cards_and_open_ones_is_handed_over_with_the_newest_done_cards() {
+        let dir = fresh_dir("handover-cap");
+        let limits = Limits {
+            tasks_per_window: 100_000,
+            ..Limits::default()
+        };
+        let mut active = Mesh::new(limits);
+        let mut board = LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, true)
+            .unwrap()
+            .unwrap();
+        let mesh = Mutex::new(active);
+        let a = AgentId::new("a");
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        let ids = board
+            .mutate(&mesh, "p", |m| {
+                let mut ids: Vec<TaskId> = Vec::new();
+                for i in 0..KEEP_DONE {
+                    // The sixth done card depends on the second one, which the join leaves out.
+                    let deps = if i == 5 {
+                        vec![ids[1].as_str().to_owned()]
+                    } else {
+                        vec![]
+                    };
+                    let id = m
+                        .task_create(&a, &format!("done {i}"), "", &deps)
+                        .map_err(|e| e.to_error(&m.limits()))?;
+                    m.task_claim(&a, id.as_str())
+                        .map_err(|e| e.to_error(&m.limits()))?;
+                    m.task_complete(&a, id.as_str(), "ok")
+                        .map_err(|e| e.to_error(&m.limits()))?;
+                    if m.review_enabled("p") {
+                        m.review_decide("p", id.as_str(), 1, "owner", true, 1)
+                            .map_err(|e| e.to_error(&m.limits()))?;
+                    }
+                    ids.push(id);
+                }
+                // Three open cards; one needs the first done card.
+                for (title, deps) in [
+                    ("open 0", vec![ids[0].as_str().to_owned()]),
+                    ("open 1", vec![]),
+                    ("open 2", vec![]),
+                ] {
+                    m.task_create(&a, title, "", &deps)
+                        .map_err(|e| e.to_error(&m.limits()))?;
+                }
+                Ok(ids)
+            })
+            .unwrap();
+        // The third done card answered a transfer: retention keeps it, and so does the join (its receipts replay a retried transfer).
+        board
+            .committed_rows
+            .get_mut(ids[2].as_str())
+            .unwrap()
+            .transfer_receipts = Some(Vec::new());
+        let request = agora_protocol::v1::BoardJoinV2 {
+            project_id: "p".into(),
+            transfer_id: vec![1; 16],
+        };
+        let snapshot = board
+            .prepare_transfer(&request, [9; 32], true, &mesh, |_| Ok(None), |_, _| {}, 1)
+            .unwrap(); // a join over the cap of cards is carried with the newest done ones
+        assert_eq!(snapshot.tasks.len(), agora_mesh::broker::MAX_HANDOVER_TASKS);
+        let sent: BTreeSet<&str> = snapshot.tasks.iter().map(|t| t.task_id.as_str()).collect();
+        // Every open card, and the done card the first one needs.
+        assert_eq!(
+            snapshot
+                .tasks
+                .iter()
+                .filter(|t| t.state == agora_protocol::v1::BoardJoinTaskState::Open as i32)
+                .count(),
+            3
+        );
+        assert!(sent.contains(ids[0].as_str()));
+        // The oldest of the other done cards are the ones left out: three of them (not the third, which keeps its receipts).
+        let left: Vec<&str> = ids
+            .iter()
+            .map(TaskId::as_str)
+            .filter(|id| !sent.contains(id))
+            .collect();
+        assert_eq!(left, [ids[1].as_str(), ids[3].as_str(), ids[4].as_str()]);
+        // The kept done card that depended on a card left out keeps no dangling link (the hub refuses one it cannot map).
+        let sixth = snapshot
+            .tasks
+            .iter()
+            .find(|t| t.task_id == ids[5].as_str())
+            .unwrap();
+        assert!(sixth.depends_on.is_empty(), "{:?}", sixth.depends_on);
+        for task in &snapshot.tasks {
+            assert!(
+                task.depends_on
+                    .iter()
+                    .chain(task.parent_task_id.iter())
+                    .all(|id| sent.contains(id.as_str())),
+                "{}",
+                task.task_id
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Node-local board retention (G020 (b), t-6162): a project keeps its newest [`KEEP_DONE`] done cards. The
     /// older ones go at the next change of the project, never one a card not done still needs nor one the change itself touched; the
     /// hub is told each removal once (`remove_task_id`), and the store keeps them gone through a restart.
