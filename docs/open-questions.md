@@ -18,4 +18,4 @@ Decided questions point to their Accepted ADR.
 | Q12 | Model price catalog source for cost estimates | Decided: models.dev (ADR-0021); quotas via quota profiles | — |
 | Q13 | Agent sandboxing approach (containers, OS sandbox profiles) | Decided: ADR-0047 | Phase 7 |
 | Q14 | Mobile client: native or PWA | Decided: ADR-0046 | Phase 7 |
-| Q15 | Documentation site and its translation workflow | Open | Before public release |
+| Q15 | Documentation site and its translation workflow | Decided: [decisions.md](backlog/decisions.md) 2026-12-13 item 31: the manual is built to a static site per release (`scripts/build-manual-site.mjs`) and attached to the release as `manual-<version>.zip`; Turkish pages are docs/manual/tr/ twins, listed when missing (`scripts/check-manual-twins.sh`) | Before public release |

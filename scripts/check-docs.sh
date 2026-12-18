@@ -66,6 +66,8 @@ for f in docs/manual/*.md; do
     fail=1
   fi
 done
+# The manual pages that have no Turkish twin yet (report only, t-10730).
+sh "$(dirname "$0")/check-manual-twins.sh" | tail -1
 # Names that differ only in letter case break checkouts and the web build on Windows and macOS (t-3144): run on every push from here.
 sh "$(dirname "$0")/check-case.sh" || fail=1
 exit $fail
