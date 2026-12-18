@@ -3312,6 +3312,40 @@ pub fn env_removed(name: &std::ffi::OsStr, patterns: &[String]) -> bool {
     })
 }
 
+/// ADR-0050 Amendment D (t-10581): one node-written hook settings file a confined Windows run may read. The node names its protected
+/// hooks folder and the file below it; the platform opens both by handle without following a reparse point, gives the run's restricting
+/// SID read access to the file and traversal on the folders on the way (never listing, writing, renaming or changing them), records
+/// that in `journal` before any change, and takes it back once the run's job has ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HookSettings {
+    /// The node's own hooks folder (owner-only), opened from its parent by handle.
+    pub root: PathBuf,
+    /// Below `root`, one name per step: folders, then the file (for the node: `["<agent>.json"]`).
+    pub names: Vec<String>,
+    /// The owner-only folder of the grant journal, in the node's home and apart from `root`; made owner-only when missing.
+    pub journal: PathBuf,
+}
+
+/// Whether a start failed because its [`HookSettings`] grant could not be made (Windows): nothing of the program ran, and the caller
+/// may start it again without the settings file (ADR-0050 Amendment D, "the launch uses screen detection without the settings
+/// argument"). `false` for every other failure, and always elsewhere.
+pub fn hook_grant_refused(e: &io::Error) -> bool {
+    e.get_ref()
+        .is_some_and(|inner| inner.is::<HookGrantRefused>())
+}
+
+/// The inner error of a start refused for its hook settings grant ([`hook_grant_refused`]): why, as the system said it.
+#[derive(Debug)]
+pub struct HookGrantRefused(pub io::Error);
+
+impl std::fmt::Display for HookGrantRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "hook settings grant refused: {}", self.0)
+    }
+}
+
+impl std::error::Error for HookGrantRefused {}
+
 /// File-system confinement for a process and everything it starts: it may read (and run programs from) `read` and `write`, and
 /// create, change and remove files only below `write`. Everything else is denied. Paths that do not exist on this machine are skipped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -3361,6 +3395,10 @@ pub struct Sandbox {
     /// The node-generated Git configuration (ADR-0098). This grant reads an exact file, including
     /// under a protected directory. Unlike a worktree exception, it grants no writes or listing.
     pub git_config: Option<PathBuf>,
+    /// ADR-0050 Amendment D (t-10581): the run's own hook settings file, read only, granted by handle for as long as the run's job
+    /// lives. Windows only (Linux and macOS read it through `read`, ADR-0118 decision 8); ignored elsewhere. A grant that cannot be made
+    /// fails the start with [`hook_grant_refused`] before the program runs anything, so the caller can start it without the file.
+    pub hook_settings: Option<HookSettings>,
     /// Of `read`, the paths the node itself named for this agent (its shared servers' file and skills folder, its hooks file, its mesh
     /// configuration): files and folders it wrote below its own folders. macOS reopens each after `deny`, read only (contents and
     /// metadata, with the metadata of the folders on the way), as it does `git_config`, while the walk to it meets no link the agent

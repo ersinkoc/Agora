@@ -244,6 +244,20 @@ The existing settings argument and hook report protocol carry it.
   supported Claude build loads the file under the current Windows confinement policy before adding
   the shipped capability.
 
+### Build note (t-10581)
+
+- **S1, the platform step.** `Sandbox::hook_settings` names the node's hooks folder, the file below it and the grant journal. A
+  confined ConPTY start grants the file between the job and the first resume, through t-9491's `HookSettingsGrant`. A grant that
+  cannot be made ends the never-run process and its job, and fails the start with `hook_grant_refused`, so the caller can start it
+  without the file. The folders above the hooks folder get the ledger's traverse-only entries, as every ancestor of a grant does. The
+  run's terminal ends the job when it is dropped; the wait for its processes and the take-back run on a thread of their own, and
+  anything not proven or undone keeps its record (the SID is quarantined). A confined Windows run is always the node's own terminal:
+  the holder starts none.
+- **Opened by name.** The run reads the file by opening its full path. A tool that first looks the name up in its folder (`type`,
+  `copy`, `findstr` use `FindFirstFile`) is refused, because the folder's listing is never granted.
+- **A fresh name per launch (for the node step).** While a grant holds the file, without delete sharing, nothing can be renamed over it;
+  a launch of the same agent whose earlier grant is still held writes its settings under a new name.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision

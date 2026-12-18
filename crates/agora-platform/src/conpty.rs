@@ -251,6 +251,9 @@ struct Inner {
     pid: u32,
     /// t-6640: what the waiter and the readers of this terminal's output share (see [`OutputGate`]). The readers must not hold `Inner`.
     output_gone: Arc<OutputGate>,
+    /// ADR-0050 Amendment D (t-10581): the run's hook settings grant; ends the job and takes the grant back when dropped, before the
+    /// folder permissions are.
+    _hook_grant: Option<crate::winconfine::HookGrantLive>,
     /// Last, so the process and job are closed before the folder permissions are taken back.
     _confinement: Option<Confinement>,
 }
@@ -555,6 +558,32 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
         // Operational log, not UI text: the agent runs without its limits, and a kill ends only its own process.
         eprintln!("agora-platform: a terminal's process {pid} runs outside a job (its limits are not applied)");
     }
+    // ADR-0050 Amendment D (t-10581): a confined run's hook settings file is granted while the process is still suspended and alone
+    // in its job. Refused (no job, or the grant cannot be made): the process never ran; it and its job end here, and the caller may
+    // start it again without the file (`hook_grant_refused`).
+    let hook_request = config
+        .sandbox
+        .as_ref()
+        .and_then(|s| s.hook_settings.as_ref());
+    let hook_grant = match (confinement.as_ref(), hook_request) {
+        (Some(c), Some(request)) => {
+            let granted = match job.as_ref() {
+                Some(j) => crate::winconfine::grant_hook_settings(c, request, process.0, j.0),
+                None => Err(io::Error::from(io::ErrorKind::Unsupported)),
+            };
+            match granted {
+                Ok(g) => Some(g),
+                Err(e) => {
+                    // SAFETY: a live process handle; it never ran.
+                    unsafe { TerminateProcess(process.0, 1) };
+                    // SAFETY: the console was created above and is closed once (no `Inner` owns it yet).
+                    unsafe { ClosePseudoConsole(hpc) };
+                    return Err(io::Error::other(crate::HookGrantRefused(e)));
+                }
+            }
+        }
+        _ => None,
+    };
     // W2 (t-582 review): the process was created suspended, so it is in its job before it runs anything, and so is all it starts.
     // SAFETY: the process's main thread, as `start_process` returned it.
     if unsafe { ResumeThread(thread.0) } == u32::MAX {
@@ -573,6 +602,7 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
         job,
         pid,
         output_gone: Arc::new(OutputGate::default()),
+        _hook_grant: hook_grant,
         _confinement: confinement,
     });
     Ok((inner, out_read))

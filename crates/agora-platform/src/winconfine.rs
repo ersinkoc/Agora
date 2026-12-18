@@ -1070,6 +1070,97 @@ impl HookSettingsGrant {
     }
 }
 
+/// ADR-0050 Amendment D (t-10581): a confined run's hook settings grant while its job lives. Dropped with the run's terminal: it ends
+/// the job at once (the grant holds a handle of its own to it, so closing the terminal's handle no longer ends it by itself), then, on a
+/// thread of its own so a drop under a caller's lock never waits, waits until no process is left in it and takes the grant back by the
+/// held handles. Anything that cannot be proven or undone keeps its journal record, so that SID gets no new grant until a later sweep
+/// proves the job ended. A confined Windows run is always the node's own terminal (the holder starts none, `ConfinedStart`), so this is
+/// dropped only when the run itself ends.
+pub(crate) struct HookGrantLive(Option<HookSettingsGrant>);
+
+impl Drop for HookGrantLive {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        let Some(mut grant) = self.0.take() else {
+            return;
+        };
+        // SAFETY: a live job handle this grant owns.
+        unsafe { TerminateJobObject(grant.job.as_raw_handle(), 1) };
+        let ended = move || {
+            let job = grant.job.as_raw_handle();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while matches!(hook_job_active_processes(job), Ok(n) if n > 0)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if let Err(e) = grant.finish() {
+                // Operational log, not UI text: the record stays, and the run's SID gets no new settings grant until it is proven over.
+                eprintln!(
+                    "agora-platform: confinement: hook settings grant of {} kept: {e}",
+                    grant.record.sid
+                );
+            }
+        };
+        // No thread to be had: the record stays (fail closed) rather than wait here.
+        let _ = std::thread::Builder::new()
+            .name("agora-hook-grant-end".into())
+            .spawn(ended);
+    }
+}
+
+/// ADR-0050 Amendment D (t-10581): grants `confinement`'s run the settings file `request` names, for the still suspended `process`
+/// alone in its new `job` (`check_hook_job`). The caller resumes the process only after this succeeded, and on an error ends the
+/// process and its job before anything ran.
+pub(crate) fn grant_hook_settings(
+    confinement: &Confinement,
+    request: &crate::HookSettings,
+    process: HANDLE,
+    job: HANDLE,
+) -> io::Result<HookGrantLive> {
+    use std::os::windows::io::{BorrowedHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let (Some(parent), Some(name)) = (request.root.parent(), request.root.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let parent = crate::windows::open_dir_held(parent)?;
+    let root = crate::windows::open_hook_settings_root(&parent, name)?;
+    if !request.journal.exists() {
+        crate::windows::create_dir_owner_only(&request.journal)?;
+    }
+    let mut own: HANDLE = null_mut();
+    // SAFETY: duplicates a live job handle into this process, not inheritable; `own` receives it.
+    if unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            job,
+            GetCurrentProcess(),
+            &mut own,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    // SAFETY: a fresh handle this process owns from here on.
+    let job = std::sync::Arc::new(unsafe { OwnedHandle::from_raw_handle(own) });
+    // SAFETY: the caller's process handle outlives this call.
+    let process = unsafe { BorrowedHandle::borrow_raw(process) };
+    HookSettingsGrant::install(
+        &root,
+        &request.journal,
+        request.names.clone(),
+        &confinement.sid_text,
+        process,
+        job,
+    )
+    .map(|g| HookGrantLive(Some(g)))
+}
+
 #[allow(dead_code)]
 fn hold_recorded_hook_settings(
     root: &crate::windows::HookSettingsRoot,
@@ -2482,6 +2573,15 @@ impl Confinement {
             .collect();
         let mut destinations = all.clone();
         destinations.extend(git_config.iter().cloned());
+        // ADR-0050 Amendment D (t-10581): the folders above the node's hooks folder get traversal only, recorded in this ledger as every
+        // ancestor is; the hooks folder and the file below it get the run's settings grant by handle (`grant_hook_settings`).
+        destinations.extend(
+            sandbox
+                .hook_settings
+                .as_ref()
+                .filter(|h| h.root.is_absolute())
+                .map(|h| h.root.clone()),
+        );
         destinations.extend(here_folders.iter().cloned());
         let mut above = ancestors_of(&destinations);
         above.retain(|a| !here_folders.contains(a));
