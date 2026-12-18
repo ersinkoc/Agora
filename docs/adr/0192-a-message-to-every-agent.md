@@ -160,6 +160,12 @@ a strike made in the last round before it can be handed once more, which the nod
 cap of 32 is checked only for a broadcast that has a machine to wait for, before the person's rate, so its refusal spends none of their
 6; each one is audited (only the owner can reach it).
 
+**Build note (t-10721, a refusal says when).** The person's rate answers `rate.limited` with `limit` 6 for both of its limits (section
+5), and the CLI and TUI showed the generic text ("too many changes in a minute"), so a second message within a minute read like a
+shared change limit. The refusal now also carries `retry_after_s` (whole seconds, rounded up, until both the minute and the hour allow
+one), an added parameter of the same code; the CLI and TUI say "once a minute and 6 times an hour" and when to try again, and name the
+queue for offline machines on `limit` 32. The numbers are this record's, unchanged.
+
 Golden fixtures for the command, the answer, the record and a marked `MeshPost`. No new error code (the refusals reuse
 `auth.forbidden`, `protocol.invalid_message`, `mesh.body_too_large`, `rate.limited`). The numbers are checked again at the build, since
 other Proposed records may take them first.

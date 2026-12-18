@@ -548,6 +548,10 @@ cli-hub-import-newer = { $path } daha yeni bir Agora'dan geliyor (veritabanı s�
 cli-everyone-body = Mesajı tek bir argüman olarak verin veya standart girdiden iletin. NUL içermeyen, 1 ile 4096 bayt arasında UTF-8 metni kullanın.
 cli-everyone-unavailable = Yalnızca sahibi herkese mesaj gönderebilir. Agora sürümünüzün bu komutu desteklediğini kontrol edin.
 cli-everyone-unconfirmed = Gönderim doğrulanamadı. Yeniden göndermeden önce ekip sohbetini kontrol edin.
+cli-everyone-rate = Herkese dakikada bir ve saatte { $limit } kez mesaj gönderebilirsiniz. Daha sonra yeniden deneyin.
+cli-everyone-rate-seconds = Herkese dakikada bir ve saatte { $limit } kez mesaj gönderebilirsiniz. { $seconds } saniye sonra yeniden deneyin.
+cli-everyone-rate-minutes = Herkese dakikada bir ve saatte { $limit } kez mesaj gönderebilirsiniz. { $minutes } dakika sonra yeniden deneyin.
+cli-everyone-queue-full = Çevrimdışı makineleri bekleyen { $limit } mesaj zaten var. Biri teslim edildiğinde ya da süresi dolduğunda yeniden deneyin.
 cli-everyone-counts = { $agents } ajana gönderildi. { $machines } makinenin yeniden bağlanması bekleniyor.
 cli-hub-failed = Komut başarısız oldu: { $reason }
 # ADR-0086 Ek B: `agora hub audit verify`, denetim karma zinciri.

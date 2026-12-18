@@ -3620,10 +3620,11 @@ copy from its node step (t-10595).
   never refused. The request's `idempotency_key` makes a retry exact, as for `TeamChatPost`. The answer is `CommandOk.broadcast_posted`
   (111, `BroadcastPosted`: `broadcast_id` 1, 32 lowercase hex characters; `delivered_to` 2, the agents it was handed to now, not a
   receipt; `waiting_nodes` 3, the matching machines that are offline and get it if they come back before the deadline).
-- **Limits (the hub step).** 6 a person an hour and at most 1 a minute, over all their windows and the CLI (`rate.limited`, `limit` 6);
-  a refusal for any other reason and a retry answered from its key spend nothing. At most 1000 recipients: counted over every running
-  agent the scope matches wherever it runs, linked or not, and refused before anything is kept or sent (`protocol.invalid_message`,
-  `field` `scope`). An over-long scope list is the same refusal; an over-long body is `mesh.body_too_large` (`limit` 4096).
+- **Limits (the hub step).** 6 a person an hour and at most 1 a minute, over all their windows and the CLI (`rate.limited`, `limit` 6,
+  and `retry_after_s`: whole seconds, rounded up, until both limits allow one, t-10721); a refusal for any other reason and a retry
+  answered from its key spend nothing. At most 1000 recipients: counted over every running agent the scope matches wherever it runs,
+  linked or not, and refused before anything is kept or sent (`protocol.invalid_message`, `field` `scope`). An over-long scope list is
+  the same refusal; an over-long body is `mesh.body_too_large` (`limit` 4096).
 - **Machines that are offline (the waiting list).** A machine that runs a matching agent (as far as the hub knows) but is not linked
   when the broadcast is written waits for it: `waiting_nodes` counts those machines, and the hub keeps the broadcast with their ids in
   its store (settings `broadcast.wait.<broadcast_id>`, written in the transaction of the record), not in the event log. When one links

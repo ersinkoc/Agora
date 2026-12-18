@@ -591,6 +591,16 @@ cli-hub-import-newer = { $path } comes from a newer Agora (its database version 
 cli-everyone-body = Give the message as one argument or pipe it in. Use 1 to 4096 bytes of UTF-8 text without NUL.
 cli-everyone-unavailable = Only the owner can message everyone. Check that your Agora supports this command.
 cli-everyone-unconfirmed = Delivery is unconfirmed. Check Team chat before sending again.
+cli-everyone-rate = You can message everyone once a minute and { $limit } times an hour. Try again later.
+cli-everyone-rate-seconds = You can message everyone once a minute and { $limit } times an hour. Try again in { $seconds ->
+    [one] one second
+   *[other] { $seconds } seconds
+    }.
+cli-everyone-rate-minutes = You can message everyone once a minute and { $limit } times an hour. Try again in { $minutes ->
+    [one] one minute
+   *[other] { $minutes } minutes
+    }.
+cli-everyone-queue-full = { $limit } messages are already waiting for offline machines. Try again when one is delivered or its time runs out.
 cli-everyone-counts = Sent to { $agents ->
     [one] one agent
    *[other] { $agents } agents

@@ -92,6 +92,27 @@ impl Rates {
         Admit::Yes
     }
 
+    /// How long until `user` may write one again under both limits (zero when it may now): a minute after their last, and, with
+    /// [`MAX_AN_HOUR`] in the last hour, an hour after the oldest of them. A refusal says it (`retry_after_s`), so the person is told
+    /// when, not only that (t-10721).
+    pub(crate) fn retry_after(&self, user: &str, now: Instant) -> Duration {
+        let g = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((recent, _)) = g.get(user) else {
+            return Duration::ZERO;
+        };
+        let minute = recent.back().map_or(Duration::ZERO, |t| {
+            MINUTE.saturating_sub(now.saturating_duration_since(*t))
+        });
+        let hour = if recent.len() >= MAX_AN_HOUR {
+            recent.front().map_or(Duration::ZERO, |t| {
+                HOUR.saturating_sub(now.saturating_duration_since(*t))
+            })
+        } else {
+            Duration::ZERO
+        };
+        minute.max(hour)
+    }
+
     /// Gives back the broadcast [`Rates::admit`] counted for `user` at `at`, when the hub could not keep it: a hub fault never spends
     /// one of the person's broadcasts.
     pub(crate) fn give_back(&self, user: &str, at: Instant) {
@@ -359,10 +380,15 @@ impl Hub {
         match self.broadcast_writes.admit(&who.user, now) {
             crate::dispatch::Admit::Yes => {}
             admit => {
+                // Whole seconds, rounded up and at least one, so "try again in N" is never early.
+                let wait = self.broadcast_writes.retry_after(&who.user, now);
+                let wait_s = (wait.as_millis().div_ceil(1000)).max(1) as i64;
                 return Err(Refused {
-                    error: Error::new(ErrorCode::RateLimited).with("limit", MAX_AN_HOUR as i64),
+                    error: Error::new(ErrorCode::RateLimited)
+                        .with("limit", MAX_AN_HOUR as i64)
+                        .with("retry_after_s", wait_s),
                     audit: admit == crate::dispatch::Admit::First,
-                })
+                });
             }
         }
         let answer = v1::BroadcastPosted {
@@ -934,17 +960,42 @@ mod tests {
         let f = fixture();
         let t0 = Instant::now();
         let rate = ("rate.limited".to_string(), true);
+        // How long the refusal says to wait (t-10721).
+        let wait = |r: Result<Broadcast, Refused>| {
+            r.expect_err("refused")
+                .error
+                .params
+                .get("retry_after_s")
+                .cloned()
+        };
+        let secs = |s: i64| Some(agora_protocol::ParamValue::Int(s));
         assert!(send_at(&f, &post("1", None), "", t0).is_ok());
+        let first = send_at(&f, &post("2", None), "", t0 + Duration::from_secs(10));
+        assert!(
+            first.as_ref().is_err_and(|r| r.audit),
+            "the first refusal of its span is a row"
+        );
+        assert_eq!(wait(first), secs(50), "a minute after the last");
+        assert_eq!(
+            wait(send_at(
+                &f,
+                &post("2", None),
+                "",
+                t0 + Duration::from_millis(59_500)
+            )),
+            secs(1),
+            "rounded up, never early"
+        );
         let refused = send_at(&f, &post("2", None), "", t0 + Duration::from_secs(59));
         assert!(
-            refused.as_ref().is_err_and(|r| r.audit),
-            "the first refusal of its span is a row"
+            refused.as_ref().is_err_and(|r| !r.audit),
+            "only the first refusal of its span is a row"
         );
         assert_eq!(refused_with(refused, "limit", "6"), rate);
         let again = send_at(&f, &post("2", None), "", t0 + Duration::from_secs(59));
         assert!(
             again.as_ref().is_err_and(|r| !r.audit),
-            "a second one is not"
+            "a later one is not either"
         );
         for i in 1..MAX_AN_HOUR {
             let at = t0 + MINUTE * i as u32;
@@ -954,6 +1005,11 @@ mod tests {
         assert_eq!(
             refused_with(send_at(&f, &post("7", None), "", seventh), "limit", "6"),
             rate
+        );
+        assert_eq!(
+            wait(send_at(&f, &post("7", None), "", seventh)),
+            secs(60 * 60 - 6 * 60),
+            "six in the hour: an hour after the oldest, though the minute rule allows one"
         );
         assert!(
             send_at(&f, &post("7", None), "", t0 + HOUR).is_ok(),

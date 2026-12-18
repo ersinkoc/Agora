@@ -61,9 +61,54 @@ pub(crate) fn send(
                 ("machines", i64::from(r.waiting_nodes).into()),
             ],
         )),
-        Err(e) if e.code != "client.unreachable" => Err(say.remote_error_text(&e)),
+        Err(e) if e.code != "client.unreachable" => Err(refused_text(say, &e)),
         _ => Err(failed()),
     }
+}
+
+/// The most messages to everyone that wait for offline machines at once (ADR-0192 section 3): a refusal naming it is the queue's.
+const WAITING_CAP: i64 = 32;
+
+/// t-10721: the hub's refusal of a message to everyone, in its own words. `rate.limited` is either the person's rate (one a minute,
+/// six an hour, `limit` 6) or the queue for offline machines (`limit` 32); the generic text ("changes in a minute") fits neither. The
+/// rate's refusal says when to try again (`retry_after_s`); an older hub's, without it, says only that.
+fn refused_text(say: &Say, e: &v1::ErrorInfo) -> String {
+    if e.code != "rate.limited" {
+        return say.remote_error_text(e);
+    }
+    let int = |k: &str| match e.params.get(k).and_then(|v| v.value.as_ref()) {
+        Some(v1::param_value::Value::Int(i)) => Some(*i),
+        _ => None,
+    };
+    let limit = int("limit");
+    let message = match (limit, int("retry_after_s")) {
+        (Some(WAITING_CAP), _) => say.text(
+            key!("cli-everyone-queue-full"),
+            &[("limit", WAITING_CAP.into())],
+        ),
+        (_, wait) => {
+            // The person's rate: six an hour unless the hub said otherwise.
+            let limit = ("limit", limit.unwrap_or(6).into());
+            match wait {
+                Some(s) if s >= 60 => say.text(
+                    key!("cli-everyone-rate-minutes"),
+                    &[limit, ("minutes", ((s + 59) / 60).into())],
+                ),
+                Some(s) if s > 0 => say.text(
+                    key!("cli-everyone-rate-seconds"),
+                    &[limit, ("seconds", s.into())],
+                ),
+                _ => say.text(key!("cli-everyone-rate"), &[limit]),
+            }
+        }
+    };
+    say.text(
+        key!("cli-error"),
+        &[
+            ("code", e.code.as_str().into()),
+            ("message", message.into()),
+        ],
+    )
 }
 
 pub(crate) fn run(say: &Say, opts: &Opts) -> ExitCode {
@@ -118,6 +163,61 @@ mod tests {
             counts(0, 2),
             "Sent to 0 agents. Waiting for 2 machines to reconnect."
         );
+    }
+
+    /// t-10721: a refused message to everyone says which limit, and when the person can send again.
+    #[test]
+    fn a_refused_message_to_everyone_says_which_limit_and_when_to_try_again() {
+        let say = Say(agora_i18n::Catalog::english());
+        let refusal = |params: &[(&str, i64)]| v1::ErrorInfo {
+            code: "rate.limited".into(),
+            params: params
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.to_string(),
+                        v1::ParamValue {
+                            value: Some(v1::param_value::Value::Int(*v)),
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let text = |params: &[(&str, i64)]| refused_text(&say, &refusal(params));
+        let seconds = text(&[("limit", 6), ("retry_after_s", 50)]);
+        assert!(
+            seconds.contains("once a minute and 6 times an hour") && seconds.contains("50 seconds"),
+            "{seconds}"
+        );
+        let minutes = text(&[("limit", 6), ("retry_after_s", 3240)]);
+        assert!(minutes.contains("54 minutes"), "{minutes}");
+        assert!(
+            text(&[("limit", 6), ("retry_after_s", 61)]).contains("2 minutes"),
+            "rounded up"
+        );
+        let older = text(&[("limit", 6)]);
+        assert!(
+            older.contains("once a minute") && !older.contains("seconds"),
+            "{older}"
+        );
+        let queue = text(&[("limit", 32)]);
+        assert!(
+            queue.contains("32 messages") && queue.contains("offline"),
+            "{queue}"
+        );
+        for t in [&seconds, &minutes, &older] {
+            assert!(t.starts_with("Error rate.limited: "), "{t}");
+            assert!(
+                !t.contains("changes in a minute"),
+                "never the generic text: {t}"
+            );
+        }
+        // Any other refusal keeps the shared text.
+        let other = v1::ErrorInfo {
+            code: "auth.forbidden".into(),
+            ..Default::default()
+        };
+        assert_eq!(refused_text(&say, &other), say.remote_error_text(&other));
     }
 
     #[test]
