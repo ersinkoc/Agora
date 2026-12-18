@@ -165,9 +165,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   longer taken for a terminal start, whose pair is now close-on-exec from its creation (t-3337: a program started meanwhile with
   `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
   it.
-- **The macOS session walk can still signal a reused pid, in microseconds** (t-6236 answered by d484284b3, t-6715, 2026-12-15). `macos::kill_session_members`
-  reads a process's start time before and after `getsid` and signals only when both match, but macOS has no pidfd: a pid that ends and is reused between
-  the second read and `kill()` would be signalled. A job that calls `setsid` leaves the session on either system and would need separate containment.
+- **The macOS session walk's reused-pid window is bounded, not reachable** (t-6236, t-6715; measured 2026-12-18). `macos::kill_session_members` has no pidfd, so a pid that ends and is
+  reused between its second start-time read and `kill()` would be signalled. macOS hands out pids in sequence (wrap at 99999): on the Mac the first reuse of any pid
+  came after 98,446 other process starts (62 s at 1,580 starts/s), against a window of microseconds, and an ended session member stays a zombie, keeping its pid, until
+  its parent collects it. No code change; a job that calls `setsid` leaves the session on either system and would need separate containment.
 - **A process a node killed mid-start may outlive it unrecorded, in one instant** (t-6088, narrowed by t-6465, 2026-12-12). Every
   terminal spawn is now written down before it returns (`spawn_record`), and the next start adopts or ends what it names. Only a kill
   between `SpawnPlan::spawn` getting the process back and that write (the pid is not known before the spawn) leaves one unrecorded.
