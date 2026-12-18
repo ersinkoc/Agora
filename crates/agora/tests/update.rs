@@ -618,6 +618,8 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     let dir = std::env::temp_dir().join(format!("agora-update-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // t-10452: this machine's own root updater (on one where it is set up) is never handed this test's release.
+    let machine_inbox = machine_root_update_inbox();
     let new_program =
         b"#!/bin/sh\ncase \"$1\" in --version) echo 'Agora 9.9.9';; *) echo updated-program;; esac\n".to_vec();
     let asset = dir.join("asset");
@@ -1000,7 +1002,31 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         );
         assert_eq!(std::fs::read(&current_list).unwrap(), kept_before);
     }
+    assert_eq!(
+        machine_root_update_inbox(),
+        machine_inbox,
+        "the machine's root updater was handed a test release"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// t-10452: what the machine's root update inbox holds (each file's name, bytes and modification time), `None` where this machine has
+/// none or it cannot be read; a submission changes it.
+fn machine_root_update_inbox() -> Option<Vec<(String, Vec<u8>, std::time::SystemTime)>> {
+    let mut files = std::fs::read_dir("/var/lib/agora-root-update/inbox")
+        .ok()?
+        .map(|entry| {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            Some((
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(&path).ok()?,
+                std::fs::metadata(&path).ok()?.modified().ok()?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    files.sort();
+    Some(files)
 }
 
 /// ADR-0019 Amendment A decision 3 (t-601): `agora hub releases add` keeps a release only when its manifest is signed by the hub's pin

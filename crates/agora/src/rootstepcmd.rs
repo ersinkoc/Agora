@@ -293,6 +293,23 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
             args: Vec::new(),
         });
     }
+    // t-10452: `agora update` asks the updater only for the Agora folder the login services running the root copy run; when no such
+    // service's folder can be read from its registration, it never asks, and says so here too.
+    let running = crate::confinementcmd::services_running(
+        &crate::servicecmd::registered_programs(),
+        destination(),
+    );
+    if !running.is_empty()
+        && crate::update::service_folder(&running, &crate::home(), agora_platform::service_home)
+            == crate::update::ServiceFolder::Unknown
+    {
+        checks.push(Check {
+            id: "root-update-service-folder",
+            status: Status::Warn,
+            detail: "root_update.service_folder_unknown".into(),
+            args: Vec::new(),
+        });
+    }
     let (id, severity, detail) = match status.phase {
         Phase::Current {} => return checks,
         Phase::Applying { version } => ("root-update-applying", Status::Warn, version),

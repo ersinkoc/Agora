@@ -235,9 +235,12 @@ standby through their own user manager after a verified replacement. If that man
 and is retried at boot or when another submission wakes the updater. The window and update command can continue to show the
 administrator step until the root copy starts running the new version.
 
-After setup, a normal signed `agora update` queues the verified release files for this updater. Run `agora doctor` to see the last
-version the updater completed, a replacement or restart in progress, or why the updater could not apply the release. When the inbox
-is unavailable to your account, the update still installs the login account's program and shows the manual administrator step.
+After setup, a normal signed `agora update` queues the verified release files for this updater, when it runs under the Agora folder
+the login services run. An update run under another folder, such as a test's scratch one, leaves the updater alone, names the folder
+the login services run and shows the manual step. When that folder cannot be read from their registration, the update and
+`agora doctor` say so; reinstall them with `agora service install`. Run `agora doctor` to see the last version the updater completed, a replacement or restart in progress, or why the
+updater could not apply the release. When the inbox is unavailable to your account, the update still installs the login account's
+program and shows the manual administrator step.
 If a submission is already being processed, wait for the updater to finish. After it finishes or you fix a blocked submission,
 run `agora update --version VERSION` with the signed release to queue it again.
 

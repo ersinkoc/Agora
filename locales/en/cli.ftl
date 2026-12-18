@@ -960,6 +960,8 @@ cli-root-update-refused = The root updater could not complete the request ({ $co
 cli-root-update-queued = The root updater has version { $version } queued. Run agora doctor to check its progress.
 cli-root-update-inbox-unwritable = The root updater inbox is unavailable (root_update.inbox_unwritable).
 cli-root-update-submit-failed = The signed release could not be queued with the root updater.
+cli-root-update-other-folder = The root updater was not asked: this machine's login services run the Agora folder { $folder }, and this update ran for { $home }. To have it install the release, run agora update again for { $folder } (without AGORA_HOME, or with it set to that folder); or do the step below.
+cli-root-update-folder-unknown = The root updater was not asked: the Agora folder this machine's login services run cannot be read from their registration. Reinstall them with agora service install, then run agora update again; or do the step below.
 doctor-root-update-current = The Linux root updater last completed version { $detail }.
 doctor-root-update-applying = The Linux root updater is applying version { $detail }.
 doctor-root-update-restart-pending = Version { $detail } is installed and the login services still need a restart.
@@ -969,6 +971,7 @@ doctor-root-update-inbox = The root updater inbox is unavailable to this account
 doctor-root-update-status = The Linux root updater status is unavailable ({ $detail }).
 cli-root-update-watcher-inactive = The root updater is paused or its watcher failed (root_update.watcher_inactive).
 doctor-root-update-watcher = The root updater watcher is inactive ({ $detail }). Check agora-root-step.path before retrying.
+doctor-root-update-service-folder = The Agora folder the login services run cannot be read from their registration ({ $detail }), so agora update does not hand releases to the root updater. Reinstall them with agora service install.
 doctor-release-host = { $why ->
     [flag] Releases are looked for at { $detail } (set by --release-url).
     [env] Releases are looked for at { $detail } (set by the AGORA_RELEASE_URL variable).

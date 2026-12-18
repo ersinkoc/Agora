@@ -5475,6 +5475,20 @@ pub fn service_program(name: &str) -> Option<std::path::PathBuf> {
     }
 }
 
+/// t-10452: the Agora folder the registered login service `name` runs, as its registration says. Linux reads it back from the unit Agora
+/// wrote; elsewhere it is not read yet (`None`).
+pub fn service_home(name: &str) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::service_home(name)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = name;
+        None
+    }
+}
+
 /// t-6046: the command a person runs to restart these registered login services, when this system has one to name (Linux:
 /// `systemctl --user restart …`); `None` elsewhere.
 pub fn service_restart_command(names: &[String]) -> Option<String> {

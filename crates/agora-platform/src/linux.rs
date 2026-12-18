@@ -1633,6 +1633,17 @@ pub(crate) fn service_status(name: &str) -> io::Result<crate::ServiceState> {
 /// t-6046: the program the login service `name` runs, the first word of `ExecStart=` in the unit file Agora wrote for it. A unit that
 /// does not start with Agora's marker is not Agora's and says nothing (`None`), as does a missing one.
 pub(crate) fn service_program(name: &str) -> Option<PathBuf> {
+    exec_start_program(&agora_unit_text(name)?)
+}
+
+/// t-10452: the Agora folder the login service `name` runs: the `WorkingDirectory=` of the unit Agora wrote for it, which [`unit_text`]
+/// sets to the same absolute folder it passes as `--home`. `None` for a unit that is missing or not Agora's.
+pub(crate) fn service_home(name: &str) -> Option<PathBuf> {
+    working_directory(&agora_unit_text(name)?)
+}
+
+/// The text of the unit Agora wrote for the login service `name`; `None` when it is missing or does not start with Agora's marker.
+fn agora_unit_text(name: &str) -> Option<String> {
     check_name(name).ok()?;
     // SAFETY: plain call.
     let euid = unsafe { libc::geteuid() };
@@ -1643,8 +1654,16 @@ pub(crate) fn service_program(name: &str) -> Option<PathBuf> {
     )
     .ok()?;
     let text = fs::read_to_string(dir.join(unit_name(name))).ok()?;
-    text.starts_with(UNIT_MARKER)
-        .then(|| exec_start_program(&text))?
+    text.starts_with(UNIT_MARKER).then_some(text)
+}
+
+/// The folder of a `WorkingDirectory=` line [`unit_text`] wrote: unquoted, with `%` as `%%`; only an absolute one.
+fn working_directory(unit: &str) -> Option<PathBuf> {
+    let line = unit
+        .lines()
+        .find_map(|l| l.strip_prefix("WorkingDirectory="))?;
+    let folder = PathBuf::from(line.replace("%%", "%"));
+    folder.is_absolute().then_some(folder)
 }
 
 /// The program of an `ExecStart=` line [`unit_text`] wrote: its first word, in double quotes with `%` as `%%` ([`exec_program`]; a
@@ -1746,6 +1765,34 @@ mod service_program_tests {
         assert_eq!(exec_start_program("[Service]\nExecStart=/bin/true\n"), None);
         assert_eq!(exec_start_program("[Service]\nType=simple\n"), None);
         assert_eq!(exec_start_program("ExecStart=\"\" \"x\"\n"), None);
+    }
+
+    /// t-10452: the folder a login service runs is read back from the unit Agora wrote, `%` included; a relative one says nothing.
+    #[test]
+    fn the_agora_folder_is_read_back_from_the_unit_agora_wrote() {
+        let mut spec = crate::ServiceSpec {
+            name: "agora-node".into(),
+            description: "d".into(),
+            program: PathBuf::from("/usr/libexec/agora-step/agora"),
+            args: vec!["supervise".into(), "node".into()],
+            env: Vec::new(),
+            work_dir: PathBuf::from("/home/u/.agora"),
+            restart_supervisor_on_failure: true,
+            keep_children_on_stop: true,
+        };
+        let text = unit_text(&spec).unwrap();
+        assert_eq!(
+            working_directory(&text),
+            Some(PathBuf::from("/home/u/.agora"))
+        );
+        spec.work_dir = PathBuf::from("/home/u/my 50% agora");
+        let text = unit_text(&spec).unwrap();
+        assert_eq!(
+            working_directory(&text),
+            Some(PathBuf::from("/home/u/my 50% agora"))
+        );
+        assert_eq!(working_directory("[Service]\nType=simple\n"), None);
+        assert_eq!(working_directory("WorkingDirectory=.agora\n"), None);
     }
 
     #[test]

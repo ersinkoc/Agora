@@ -1070,6 +1070,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("root-update-inbox", _) => key!("doctor-root-update-inbox"),
         ("root-update-status", _) => key!("doctor-root-update-status"),
         ("root-update-watcher", _) => key!("doctor-root-update-watcher"),
+        ("root-update-service-folder", _) => key!("doctor-root-update-service-folder"),
         ("release-host", _) => key!("doctor-release-host"),
         ("release-host-http", _) => key!("doctor-release-host-http"),
         ("pty", Status::Ok) => key!("doctor-pty"),

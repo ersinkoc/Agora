@@ -917,6 +917,8 @@ cli-root-update-refused = Root güncelleyicisi isteği tamamlayamadı ({ $code }
 cli-root-update-queued = { $version } sürümü root güncelleyicisinin kuyruğuna eklendi. İlerlemeyi görmek için `agora doctor` komutunu çalıştırın.
 cli-root-update-inbox-unwritable = Root güncelleyicisinin gelen kutusuna erişilemiyor (root_update.inbox_unwritable).
 cli-root-update-submit-failed = İmzalı sürüm root güncelleyicisinin kuyruğuna eklenemedi.
+cli-root-update-other-folder = Root güncelleyicisine iletilmedi: bu makinenin oturum açma hizmetleri { $folder } Agora klasörünü çalıştırıyor, bu güncelleme ise { $home } için çalıştı. Sürümü onun kurması için agora update komutunu { $folder } için yeniden çalıştırın (AGORA_HOME olmadan ya da o klasöre ayarlıyken); ya da aşağıdaki adımı uygulayın.
+cli-root-update-folder-unknown = Root güncelleyicisine iletilmedi: bu makinenin oturum açma hizmetlerinin çalıştırdığı Agora klasörü kayıtlarından okunamıyor. Onları agora service install ile yeniden kurun, sonra agora update komutunu yeniden çalıştırın; ya da aşağıdaki adımı uygulayın.
 doctor-root-update-current = Linux root güncelleyicisinin kurduğu son sürüm { $detail }.
 doctor-root-update-applying = Linux root güncelleyicisi { $detail } sürümünü kuruyor.
 doctor-root-update-restart-pending = { $detail } sürümü kuruldu. Oturum hizmetlerinin yeniden başlatılması bekleniyor.
@@ -926,6 +928,7 @@ doctor-root-update-inbox = Bu hesapla root güncelleyicisinin gelen kutusuna eri
 doctor-root-update-status = Linux root güncelleyicisinin durumu okunamadı ({ $detail }).
 cli-root-update-watcher-inactive = Root güncelleyicisi duraklatılmış ya da izleyicisi çalışmıyor (root_update.watcher_inactive).
 doctor-root-update-watcher = Root güncelleyicisinin izleyicisi çalışmıyor ({ $detail }). Yeniden denemeden önce agora-root-step.path birimini kontrol edin.
+doctor-root-update-service-folder = Oturum açma hizmetlerinin çalıştırdığı Agora klasörü kayıtlarından okunamıyor ({ $detail }), bu yüzden agora update sürümleri root güncelleyicisine iletmiyor. Onları agora service install ile yeniden kurun.
 doctor-release-host = { $why ->
     [flag] Sürümler { $detail } adresinde aranır (--release-url ile belirlendi).
     [env] Sürümler { $detail } adresinde aranır (AGORA_RELEASE_URL değişkeniyle belirlendi).

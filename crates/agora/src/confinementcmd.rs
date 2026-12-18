@@ -122,6 +122,23 @@ pub(crate) fn profile_program() -> Option<PathBuf> {
     agora_platform::namespaces_profile_program(NAME)
 }
 
+/// The names of the registered login services (as [`crate::servicecmd::registered_programs`] gives them) that run `program`, written
+/// however their registration writes it.
+pub(crate) fn services_running(
+    services: &[(String, Option<PathBuf>)],
+    program: &Path,
+) -> Vec<String> {
+    let canonical = std::fs::canonicalize(program).ok();
+    let runs = |p: &Path| {
+        p == program || canonical.is_some() && std::fs::canonicalize(p).ok() == canonical
+    };
+    services
+        .iter()
+        .filter(|(_, p)| p.as_deref().is_some_and(runs))
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
 /// t-5157: the profile `enable-namespaces` wrote names another program than the one running (an update or an install moved it), so
 /// confined agents start without namespaces of their own until the root step is run again. The doctor says so
 /// ([`MOVED`]); `agora update` ends its output with [`ProfileMoved::say`] and the node logs [`ProfileMoved::log_line`] at its start,
@@ -183,20 +200,21 @@ impl ProfileMoved {
         if self.root_owned {
             return None;
         }
-        let named = std::fs::canonicalize(&self.named).ok();
-        let runs_named =
-            |p: &Path| p == self.named || named.is_some() && std::fs::canonicalize(p).ok() == named;
-        let names: Vec<String> = services
-            .iter()
-            .filter(|(_, p)| p.as_deref().is_some_and(runs_named))
-            .map(|(n, _)| n.clone())
-            .collect();
+        let names = self.services_running_named(services);
         if names.is_empty() {
             return None;
         }
         let restart = restart(&names)?;
         let install = (root_version().as_deref() != Some(wanted)).then(|| self.command());
         Some(RootStep { install, restart })
+    }
+
+    /// The names of the registered login services (as [`Self::root_step`] takes them) that run the program the profile names.
+    pub(crate) fn services_running_named(
+        &self,
+        services: &[(String, Option<PathBuf>)],
+    ) -> Vec<String> {
+        services_running(services, &self.named)
     }
 
     /// The exact command that gives confined agents their namespaces again.

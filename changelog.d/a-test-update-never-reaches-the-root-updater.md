@@ -1,0 +1,1 @@
+- On Linux, `agora update` now hands a release to the machine's root updater only when it runs under the Agora folder the login services run. Running Agora's own tests on a machine with the root updater no longer sends it a test release, which it refused but which left `agora doctor` warning until the next update.

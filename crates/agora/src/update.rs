@@ -675,11 +675,51 @@ pub(crate) fn typed_key_missing(say: &Say, o: &Opts) -> Option<ExitCode> {
 #[derive(Debug, PartialEq, Eq)]
 enum RootSubmission {
     Manual,
+    /// t-10452: the login services that run the root copy run another Agora folder than this update's.
+    OtherFolder(PathBuf),
+    /// t-10452: the Agora folder those login services run cannot be read from their registration.
+    FolderUnknown,
     InboxUnwritable,
     WatcherInactive,
     Busy,
     Incomplete,
     Queued,
+}
+
+/// t-10452: where these login services (by name, the ones that run the root copy) stand to the Agora folder `home`, as `home_of`
+/// reads each one's folder from its registration. The machine's root updater serves the folder its login services run, so `agora
+/// update` asks it only for that folder; one run under another folder, such as a test's scratch one, leaves the machine's updater
+/// alone. Nothing here can send a submission elsewhere: a folder that matches no service only turns it off.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ServiceFolder {
+    /// One of them runs `home`, written however it is (through a link too).
+    This,
+    /// They run another folder: the first one that can be read.
+    Other(PathBuf),
+    /// None of their folders can be read (or there are none).
+    Unknown,
+}
+
+pub(crate) fn service_folder(
+    services: &[String],
+    home: &Path,
+    home_of: impl Fn(&str) -> Option<PathBuf>,
+) -> ServiceFolder {
+    let same = |a: &Path, b: &Path| {
+        a == b
+            || std::fs::canonicalize(a)
+                .is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+    };
+    let home = std::path::absolute(home).unwrap_or_else(|_| home.to_path_buf());
+    let folders: Vec<PathBuf> = services.iter().filter_map(|name| home_of(name)).collect();
+    if folders.iter().any(|folder| same(folder, &home)) {
+        ServiceFolder::This
+    } else {
+        folders
+            .into_iter()
+            .next()
+            .map_or(ServiceFolder::Unknown, ServiceFolder::Other)
+    }
 }
 
 fn submit_root_update(base: &str, version: &str, download: &DownloadedProgram) -> RootSubmission {
@@ -997,25 +1037,34 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             // an administrator, then the restart.
             // ADR-0151 Amendment A: and leaves the step in a note the node reports, so the owner's window shows it too.
             let moved = crate::confinementcmd::ProfileMoved::here();
+            let services = crate::servicecmd::registered_programs();
             let step = moved.as_ref().and_then(|m| {
                 m.root_step(
-                    &crate::servicecmd::registered_programs(),
+                    &services,
                     || installed_version(m.named()),
                     &wanted,
                     agora_platform::service_restart_command,
                 )
             });
-            let submission = if step
-                .as_ref()
-                .is_some_and(crate::confinementcmd::RootStep::needs_install)
-                && moved.as_ref().is_some_and(|profile| {
-                    profile.named() == Path::new(agora_protocol::ROOT_STEP_PROGRAM)
-                }) {
-                submit_root_update(&base, &wanted, &download)
-            } else {
-                RootSubmission::Manual
+            // t-10452: the machine's root updater is asked only for the Agora folder its login services run: an update run under
+            // another folder (a test's scratch one) never reaches it, and says so before the manual step.
+            let submission = match moved.as_ref().filter(|profile| {
+                step.as_ref()
+                    .is_some_and(crate::confinementcmd::RootStep::needs_install)
+                    && profile.named() == Path::new(agora_protocol::ROOT_STEP_PROGRAM)
+            }) {
+                None => RootSubmission::Manual,
+                Some(profile) => match service_folder(
+                    &profile.services_running_named(&services),
+                    &home(),
+                    agora_platform::service_home,
+                ) {
+                    ServiceFolder::This => submit_root_update(&base, &wanted, &download),
+                    ServiceFolder::Other(folder) => RootSubmission::OtherFolder(folder),
+                    ServiceFolder::Unknown => RootSubmission::FolderUnknown,
+                },
             };
-            match submission {
+            match &submission {
                 RootSubmission::Queued => say.out(
                     key!("cli-root-update-queued"),
                     &[("version", wanted.clone().into())],
@@ -1025,6 +1074,16 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                 }
                 RootSubmission::WatcherInactive => {
                     say.out(key!("cli-root-update-watcher-inactive"), &[])
+                }
+                RootSubmission::OtherFolder(folder) => say.out(
+                    key!("cli-root-update-other-folder"),
+                    &[
+                        ("folder", folder.display().to_string().into()),
+                        ("home", home().display().to_string().into()),
+                    ],
+                ),
+                RootSubmission::FolderUnknown => {
+                    say.out(key!("cli-root-update-folder-unknown"), &[])
                 }
                 RootSubmission::Busy => say.out(key!("cli-root-update-busy"), &[]),
                 RootSubmission::Incomplete => say.out(key!("cli-root-update-submit-failed"), &[]),
@@ -1172,6 +1231,54 @@ fn desktop_installer(os: &str, arch: &str, app: &Path) -> Option<&'static str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// t-10452: the root updater is asked for the Agora folder a login service running the root copy runs, written however it is
+    /// (through a link too); for another folder the update names the services' one, and with none readable it says so.
+    #[test]
+    fn the_root_updater_is_asked_only_for_the_folder_its_login_services_run() {
+        let base = std::env::temp_dir().join(format!("agora-update-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (home, scratch) = (base.join("home"), base.join("scratch"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let linked = base.join("linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&home, &linked).unwrap();
+        let node = |name: &str| (name == "agora-node").then(|| home.clone());
+        let services = ["agora-node".to_owned()];
+        let other = ServiceFolder::Other(home.clone());
+
+        // A real update, under the services' own folder (or a link to it): the updater is asked.
+        assert_eq!(service_folder(&services, &home, node), ServiceFolder::This);
+        #[cfg(unix)]
+        assert_eq!(
+            service_folder(&services, &linked, node),
+            ServiceFolder::This
+        );
+        // And a service registered through the link, for an update under the folder itself.
+        #[cfg(unix)]
+        assert_eq!(
+            service_folder(&services, &home, |_| Some(linked.clone())),
+            ServiceFolder::This
+        );
+        // An update under another folder (a test's scratch home): never; it is told the services' folder.
+        assert_eq!(service_folder(&services, &scratch, node), other);
+        assert_eq!(
+            service_folder(&services, &base.join("missing"), node),
+            other
+        );
+        // A service whose folder cannot be read, or none: never, and said so.
+        assert_eq!(
+            service_folder(&["agora-standby".to_owned()], &home, node),
+            ServiceFolder::Unknown
+        );
+        assert_eq!(
+            service_folder(&services, &home, |_| None),
+            ServiceFolder::Unknown
+        );
+        assert_eq!(service_folder(&[], &home, node), ServiceFolder::Unknown);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_refused_signed_list_and_an_unnamed_version_are_told_in_plain_words() {
