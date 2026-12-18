@@ -232,6 +232,17 @@
 /* t-5499: the main area that holds the Board's columns keeps its margin but never scrolls; the title and filter stay, and each lane
    scrolls its cards (BoardView's `data-board-frame`). Team and Workspaces, and an empty board, scroll as pages. */
 .shell-scroll:has(> [data-board-frame]) { display: flex; flex-direction: column; overflow: hidden; }
+/* The Board in the main area (ADR-0024 Amendment B, S5; K3: no card inside a card): the filter row and the columns sit on the main
+   area's own surface, not in a darker well; a column is a titled group (its head's hairline, no frame), and its tasks are the window's
+   cards, as Home's tiles. The columns part by space. High contrast brings the column frames back. Elsewhere (the phone, the right
+   sidebar, the Office) the board keeps its well, whose tone its cards stand out from. */
+.shell-main [data-board-tools] { padding: var(--space-3) 0; border-bottom: 0; background: none; }
+.shell-main [data-board-lanes] { gap: var(--space-4); margin-inline: -2px; padding: 2px 2px var(--space-2); background: none; }
+.shell-main [data-board-lanes] > section { padding-inline: 0; border-color: transparent; }
+.shell-main [data-board-frame] > [data-board-none] { background: none; }
+@media (prefers-contrast: more) {
+  .shell-main [data-board-lanes] > section { padding-inline: var(--space-2); border-color: var(--border); }
+}
 
 /* Machines: one machine per full-width row; what is open on it wraps under its details on a narrow window. */
 .shell-machines { display: grid; gap: var(--space-3); }

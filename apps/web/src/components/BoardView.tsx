@@ -632,7 +632,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
       {onOpenFlow && <BoardFlowLine flowKey={flowKeyOf(board)} tasks={board.tasks} onOpen={onOpenFlow} />}
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={id => { setReviewMove(undefined); setLaneTab(id); }} />}
       {moveStatus && <p role="status" className="m-0 px-3 text-caption text-muted">{moveStatus}</p>}
-      {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
+      {matching === 0 ? <div data-board-none="" className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
       </div> : <div data-board-lanes="" className={tabLane
