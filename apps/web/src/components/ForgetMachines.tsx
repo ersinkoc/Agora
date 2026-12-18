@@ -5,6 +5,7 @@ import { forgetMachineReasonKey } from '../net/forget';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button, Pill } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { isolated } from './pairChoice';
 
@@ -12,18 +13,19 @@ import { isolated } from './pairChoice';
 // running there then (ticked, in a clean-up); one more box also refuses them if they connect again (they would need a new join code).
 // The answer for each machine is its error code, or undefined when the hub forgot it. A destructive dialog (ADR-0102): a danger icon
 // chip, the safe answer first and focused, and the action itself in red, named for what it forgets.
-export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
+export function ForgetMachines({ machines, now, cleanup, onForget, onClose, returnFocus, fallbackFocus }: {
   machines: readonly MachineModel[];
   now: number;
   cleanup: boolean;
   onForget: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>;
   onClose: () => void;
-}) {
+} & DialogReturnFocus) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(machines.map((m) => m.id)));
   const [refuse, setRefuse] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Map<string, string>>(new Map());
   const mounted = useRef(true);
+  const forgotten = useRef(false);
   const busyRef = useRef(false);
   // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; busyRef.current = false; }; }, []);
@@ -37,7 +39,10 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
       const answers = await onForget(selectedIds, refuse);
       if (!mounted.current) return;
       const left = new Map([...answers].filter((e): e is [string, string] => e[1] !== undefined));
-      if (left.size === 0) onClose(); else setFailed(left);
+      if (left.size === 0) {
+        forgotten.current = true;
+        onClose();
+      } else setFailed(left);
     } catch {
       // rejection leaves the dialog open for retry
     } finally {
@@ -54,6 +59,10 @@ export function ForgetMachines({ machines, now, cleanup, onForget, onClose }: {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="forget-machines-explain"
+          onCloseAutoFocus={(event) => {
+            if (forgotten.current) restoreDialogFocus(event, fallbackFocus, returnFocus);
+            else restoreDialogFocus(event, returnFocus, fallbackFocus);
+          }}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onInteractOutside={(e) => { if (busy) e.preventDefault(); }}

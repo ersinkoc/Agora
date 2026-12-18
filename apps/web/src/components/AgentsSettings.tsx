@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { MachineModel } from '../net/view';
 import { ago } from '../net/time';
@@ -82,15 +82,17 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
   // M2.9: the machine's signed list as its InstallList loaded it; a card of a kind that is on it, and installable, offers Install, which
   // opens the same plan and signature as the list's own button.
   const [listed, setListed] = useState<Package[]>([]);
-  const [opening, setOpening] = useState<Package>();
+  const [opening, setOpening] = useState<{ pkg: Package; opener: HTMLButtonElement }>();
+  const group = useRef<HTMLDivElement>(null);
   const [reload, setReload] = useState(0);
   const canInstall = !!installs && canInstallAgents(machine);
   const entryOf = (kind: string) => (canInstall ? listed.find((p) => p.name === kind && installable(p)) : undefined);
   return (
-    <div className="set-kinds-wrap" aria-label={plainText(machine.name)} role="group">
+    <div ref={group} tabIndex={-1} className="set-kinds-wrap" aria-label={plainText(machine.name)} role="group">
       {/* ADR-0142: a machine that installs from its own signed list offers it first. */}
       {installs && canInstall && <InstallList machine={machine} actions={installs} finished={installsFinished} onList={setListed} reload={reload} />}
-      {installs && opening && <InstallDialog machine={machine} pkg={opening} actions={installs} finished={installsFinished}
+      {installs && opening && <InstallDialog machine={machine} pkg={opening.pkg} actions={installs} finished={installsFinished}
+        returnFocus={() => opening.opener} fallbackFocus={() => group.current}
         onClose={() => { setOpening(undefined); setReload((n) => n + 1); }} />}
       {/* ADR-0166: a machine that runs agents' own updaters offers Check and Update for the agents it has (not the public list's). */}
       {/* t-5518 step 2: they are run from the machine's own view, Machines › this machine. */}
@@ -113,7 +115,7 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
           {missing.length > 0 && <FoldGroup id={`add-${machine.id}`} title={t('agents-group-add')} desc={t('agents-group-add-desc')} count={missing.length} searching={!!q}>
             <ul className="set-kinds">{missing.map((k) => {
               const entry = entryOf(k.kind);
-              return <KindCard key={k.kind} k={k} os={machine.os} suggested={suggested.includes(k.kind)} onInstall={entry ? () => setOpening(entry) : undefined} />;
+              return <KindCard key={k.kind} k={k} os={machine.os} suggested={suggested.includes(k.kind)} onInstall={entry ? opener => setOpening({ pkg: entry, opener }) : undefined} />;
             })}</ul>
           </FoldGroup>}
         </>}
@@ -153,7 +155,7 @@ function registryFacts(reg: RegistryInfo) {
   ];
 }
 
-function KindCard({ k, os, suggested, onInstall }: { k: KindInfo; os?: string; suggested?: boolean; onInstall?: () => void }) {
+function KindCard({ k, os, suggested, onInstall }: { k: KindInfo; os?: string; suggested?: boolean; onInstall?: (opener: HTMLButtonElement) => void }) {
   const { settings, options } = kindChoices(k);
   const untested = isRegistryKind(k.kind);
   const reg = registryInfo(k.kind);
@@ -202,7 +204,7 @@ function KindCard({ k, os, suggested, onInstall }: { k: KindInfo; os?: string; s
         <div className="set-kind__more">
           <KeyValue items={facts} />
           {onInstall && <p className="m-0 flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" onClick={onInstall}>{t('agents-install-from-list')}</Button>
+            <Button size="sm" variant="primary" onClick={(event) => onInstall(event.currentTarget)}>{t('agents-install-from-list')}</Button>
             <span className="muted text-sm">{t('agents-install-from-list-desc')}</span>
           </p>}
           {outside ? <p className="muted m-0">{t(...outside)}</p>

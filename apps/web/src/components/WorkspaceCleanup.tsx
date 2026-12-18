@@ -5,6 +5,7 @@ import { bytesLabel } from '../net/view';
 import { agentWorkspace, buildOutputOnly, keptKey, removable, workspacesErrorKey, type AgentWorkspace, type Workspace, type WorkspaceOutcome } from '../net/workspaces';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { isolated } from './pairChoice';
 
 /** What the dialog asks of the machine: its listing, and a clean-up of exact paths (signed by this device in the caller). */
@@ -20,7 +21,7 @@ const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?
 // would be lost) and what stays and why; the person picks among the first, and the window sends exactly those paths. Build output can
 // go on its own, from any workspace not in use. A destructive dialog (ADR-0102): the safe answer first and focused, the removal in red,
 // named with how much it frees.
-export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
+export function WorkspaceCleanup({ machine, actions, onClose, initial, only, returnFocus, fallbackFocus }: {
   machine: { id: string; name: string };
   actions: WorkspaceActions;
   onClose: () => void;
@@ -29,7 +30,7 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
   /** A closed agent's Remove workspace: only that agent's own workspace (its branch and folder; the machine's listing decides whether
    * it made one). */
   only?: AgentWorkspace;
-}) {
+} & DialogReturnFocus) {
   const [list, setList] = useState<Workspace[] | undefined>(initial);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set((initial ?? []).filter(removable).map((w) => w.path)));
   const [failure, setFailure] = useState<string>();
@@ -100,6 +101,7 @@ export function WorkspaceCleanup({ machine, actions, onClose, initial, only }: {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="workspaces-explain"
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onInteractOutside={(e) => { if (busy) e.preventDefault(); }}

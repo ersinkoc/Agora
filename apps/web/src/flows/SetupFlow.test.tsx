@@ -49,8 +49,13 @@ describe('Set up a flow (t-6005)', () => {
     const root = createRoot(host);
     act(() => root.render(<SetupFlowButton source={fixedFlowSource('p', AT)} flowKey="p" label="Start" />));
     expect(q('[data-flow-setup]')).toBeNull();
-    await act(async () => { q<HTMLButtonElement>('[data-flow-setup-open]')!.click(); });
+    const opener = q<HTMLButtonElement>('[data-flow-setup-open]')!;
+    opener.focus();
+    await act(async () => { opener.click(); });
     expect(q('[data-flow-setup]')).not.toBeNull();
+    act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(q('[data-flow-setup]')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
     act(() => root.unmount());
   });
 
@@ -686,6 +691,10 @@ describe('Set up a flow (t-6005)', () => {
     await act(async () => { q<HTMLButtonElement>('[data-review-confirm-go]')!.click(); });
     expect(oldTurnOn).toHaveBeenCalledTimes(1);
     expect(q<HTMLButtonElement>('[data-flow-review-on]')!.disabled).toBe(true);
+    const cancel = [...q('[data-flow-setup]')!.querySelectorAll<HTMLButtonElement>('.flow-setup__actions button')]
+      .find(button => button.textContent === 'Cancel');
+    expect(cancel).toBeDefined();
+    await vi.waitFor(() => expect(document.activeElement).toBe(cancel));
 
     act(() => root.render(<SetupFlowDialog source={makeSrc(newTurnOn)} flowKey="p2" onClose={() => {}} />));
     expect(q<HTMLButtonElement>('[data-flow-review-on]')!.disabled).toBe(false);

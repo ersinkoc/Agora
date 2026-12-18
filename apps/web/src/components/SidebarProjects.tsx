@@ -3,6 +3,7 @@
 // machine the ordinary way (the machine resolves it, nothing on it changes, no agent starts), removing never deletes a file, stops an
 // agent or changes a board.
 import * as Dialog from '@radix-ui/react-dialog';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
@@ -79,7 +80,8 @@ export const projectRowActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-f
  * list's top.
  */
 export function useProjectRemoval(runningIn: (key: string) => number, lineClassName = 'm-0 mx-1 mb-1.5') {
-  const [removing, setRemoving] = useState<{ key: string; name: string }>();
+  const [removing, setRemoving] = useState<{ key: string; name: string; opener: HTMLElement | null }>();
+  const undo = useRef<HTMLButtonElement>(null);
   const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry }>();
   useEffect(() => {
     if (!removed) return;
@@ -92,11 +94,19 @@ export function useProjectRemoval(runningIn: (key: string) => number, lineClassN
     setRemoving(undefined);
     setRemoved({ key: row.key, name: row.name, before });
   };
-  const ask = (row: { key: string; name: string }) => { if (runningIn(row.key) > 0) setRemoving(row); else remove(row); };
-  const dialog = removing ? <RemoveProjectDialog name={removing.name} agents={runningIn(removing.key)} onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} /> : null;
+  const ask = (row: { key: string; name: string }) => {
+    if (runningIn(row.key) > 0) {
+      const focused = document.activeElement;
+      const opener = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+      setRemoving({ ...row, opener });
+    } else remove(row);
+  };
+  const dialog = removing && <RemoveProjectDialog name={removing.name} agents={runningIn(removing.key)}
+    returnFocus={() => removing.opener} fallbackFocus={() => undo.current}
+    onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} />;
   const line = removed ? <p role="status" data-project-removed className={`${lineClassName} flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs`}>
     <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
-    <button type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
+    <button ref={undo} type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
   </p> : null;
   return { ask, dialog, line };
 }
@@ -110,11 +120,14 @@ export function pinnedFirst<T>(rows: readonly T[], list: ProjectList, key: (r: T
 }
 
 /** The question before removing a project that agents still run in: Keep it is the answer in focus. */
-export function RemoveProjectDialog({ name, agents, onKeep, onRemove }: { name: string; agents: number; onKeep: () => void; onRemove: () => void }) {
+export function RemoveProjectDialog({ name, agents, onKeep, onRemove, returnFocus, fallbackFocus }: {
+  name: string; agents: number; onKeep: () => void; onRemove: () => void;
+} & DialogReturnFocus) {
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onKeep(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content data-project-remove=""
+        onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
         className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
         <span aria-hidden className="kit-chip row-span-2"><Icon name="folder" /></span>
         <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{t('project-remove-title', { name: visible(name) })}</Dialog.Title>
@@ -147,7 +160,8 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const asked = useRef(0);
   const busyRef = useRef(false);
   useEffect(() => () => { asked.current++; busyRef.current = false; }, []);
-  const forgetting = useKnownFolderForget(adding.forgetFolder);
+  const closeControl = useRef<HTMLButtonElement>(null);
+  const forgetting = useKnownFolderForget(adding.forgetFolder, () => closeControl.current);
   const known = knownFolders(adding.known, node, online.find((m) => m.id === node)?.os).filter((p) => forgetting.shown(node, p.path));
   const changeNode = (id: string) => { asked.current++; busyRef.current = false; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
   const choose = async (at = path.trim()) => {
@@ -190,7 +204,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
         <div className="flex items-center gap-2.5 px-5 pb-1 pt-4">
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="folder" /></span>
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{t('project-add')}</Dialog.Title>
-          <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
+          <Dialog.Close ref={closeControl} className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
         {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
           <div className="grid gap-2">

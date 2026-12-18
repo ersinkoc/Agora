@@ -7,6 +7,7 @@ import { updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { isolated } from './pairChoice';
 
 /** Why an update of `offer` did not go through, in words: a refusal (`update.*` and the others), a put-back (`put_back`), a release the
@@ -25,7 +26,7 @@ export function updateFailureText(code: string, offer: UpdateOffer, hubVersion: 
 // the machine runs the new version, or says why it refused; the machine checks everything again itself. The window does not know which
 // machine runs the hub unless the hub marked it, so without that mark the dialog says what an update does there (ADR-0019 Amendment A,
 // decision 9); with it, only that machine's dialog says it.
-export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMachine, actions, onClose }: {
+export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMachine, actions, onClose, returnFocus, fallbackFocus }: {
   machine: MachineModel;
   /** The window's agents, for those of this machine that stop (F2662: confined ones). */
   agents?: readonly AgentTileModel[];
@@ -35,7 +36,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
   hubMachine?: string;
   actions: UpdateActions;
   onClose: () => void;
-}) {
+} & DialogReturnFocus) {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -93,6 +94,7 @@ export function MachineUpdate({ machine, agents = [], offer, hubVersion, hubMach
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="machine-update-explain"
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}

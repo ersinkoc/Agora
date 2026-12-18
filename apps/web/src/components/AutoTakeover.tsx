@@ -9,6 +9,7 @@ import { when } from '../net/time';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 
 // ADR-0086 Amendment E (t-3558 S3b): automatic take-over on the owner's Machines place, under the summary. Shown only where the window
 // can sign it (the owner of the whole hub, with this device's key, and a hub that states `hub.auto_takeover.v1`) and only when it is on
@@ -20,8 +21,8 @@ const nameOf = (machines: readonly MachineModel[], id: string) => visible(machin
 export function AutoTakeoverStrip({ machines, now, onSet, onOff, host: given }: {
   machines: readonly MachineModel[];
   now: number;
-  onSet: () => void;
-  onOff: () => void;
+  onSet: (opener: HTMLButtonElement) => void;
+  onOff: (opener: HTMLButtonElement) => void;
   // The gallery's own example; by default the window's registered one.
   host?: AutoTakeoverHost;
 }) {
@@ -47,8 +48,8 @@ export function AutoTakeoverStrip({ machines, now, onSet, onOff, host: given }: 
         : <p className="m-0 text-xs text-muted">{t('auto-takeover-off', { count: able.length })}</p>}
     </div>
     <div className="flex flex-wrap items-center gap-2">
-      {state.on && <Button size="sm" onClick={onOff}>{t('auto-takeover-turn-off')}</Button>}
-      <Button size="sm" variant={state.on ? 'secondary' : 'primary'} onClick={onSet}>{t(state.on ? 'auto-takeover-change' : 'auto-takeover-set-up')}</Button>
+      {state.on && <Button size="sm" onClick={(event) => onOff(event.currentTarget)}>{t('auto-takeover-turn-off')}</Button>}
+      <Button size="sm" variant={state.on ? 'secondary' : 'primary'} onClick={(event) => onSet(event.currentTarget)}>{t(state.on ? 'auto-takeover-change' : 'auto-takeover-set-up')}</Button>
     </div>
   </section>;
 }
@@ -69,13 +70,13 @@ export function startRows(machines: readonly MachineModel[], listed: readonly Li
 }
 
 /** The dialog: set the list (machines, order, roles, how long) or take it off. Cancel first with the focus; sent only on the press. */
-export function AutoTakeoverDialog({ machines, now, off, onClose, host: given }: {
+export function AutoTakeoverDialog({ machines, now, off, onClose, host: given, returnFocus, fallbackFocus }: {
   machines: readonly MachineModel[];
   now: number;
   off?: boolean;
   onClose: () => void;
   host?: AutoTakeoverHost;
-}) {
+} & DialogReturnFocus) {
   const registered = useAutoTakeover();
   const host = given ?? registered;
   const access = host?.access;
@@ -126,6 +127,7 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given }:
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content ref={content} data-auto-takeover-dialog aria-describedby="auto-takeover-body"
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onOpenAutoFocus={(e) => { e.preventDefault(); content.current?.querySelector<HTMLButtonElement>('[data-auto-takeover-cancel]')?.focus({ focusVisible: true } as FocusOptions); }}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}

@@ -46,6 +46,8 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
   const [downloaded, setDownloaded] = useState<string>();
   const [busy, setBusy] = useState<'download' | 'reset'>();
   const [confirming, setConfirming] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState<Said>();
   const [asked, setAsked] = useState(0);
   const gen = useRef(0);
@@ -117,9 +119,9 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
   const message = said && <p role={said.tone === 'danger' ? 'alert' : 'status'} data-recover-said={said.key}
     className={`m-0 text-caption ${said.tone === 'danger' ? 'text-danger' : 'text-muted'}`}>{t(said.key, said.count === undefined ? undefined : { count: said.count })}</p>;
   if (!saved) return said?.key === 'board-recover-started'
-    ? <div className="px-3 pt-3" data-board-recover=""><Callout tone="success" icon="check" title={t('board-recover-started', { count: said.count ?? 0 })} /></div>
+    ? <div ref={notice} tabIndex={-1} className="px-3 pt-3" data-board-recover=""><Callout tone="success" icon="check" title={t('board-recover-started', { count: said.count ?? 0 })} /></div>
     : null;
-  return <div className="px-3 pt-3" data-board-recover="">
+  return <div ref={notice} tabIndex={-1} className="px-3 pt-3" data-board-recover="">
     {/* The buttons sit under the words, wrapping, so a narrow Board panel (a phone) keeps the words readable: the kit's actions column
         would take the width two buttons need and leave none for them. */}
     <Callout tone="danger" icon="warn" title={t('board-recover-title')}>
@@ -130,7 +132,7 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
         <Button size="sm" variant={downloaded ? 'secondary' : 'primary'} disabled={!!busy} aria-busy={busy === 'download' || undefined} onClick={download}>
           {t(busy === 'download' ? 'board-recover-downloading' : 'board-recover-download')}
         </Button>
-        <Button size="sm" variant="danger-ghost" disabled={!downloaded || !!busy} aria-busy={busy === 'reset' || undefined}
+        <Button ref={opener} size="sm" variant="danger-ghost" disabled={!downloaded || !!busy} aria-busy={busy === 'reset' || undefined}
           title={downloaded ? undefined : t('board-recover-start-first')} onClick={() => setConfirming(true)}>
           {t(busy === 'reset' ? 'board-recover-starting' : 'board-recover-start')}
         </Button>
@@ -138,6 +140,7 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
     </Callout>
     <ConfirmDialog open={confirming} icon="board" title={t('board-recover-confirm-title', { project: visible(project) })}
       body={t('board-recover-confirm-body')} cancel={t('board-recover-cancel')} confirm={t('board-recover-confirm')}
+      returnFocus={() => opener.current} fallbackFocus={() => notice.current}
       onCancel={() => setConfirming(false)} onConfirm={reset} />
   </div>;
 }

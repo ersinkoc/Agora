@@ -462,6 +462,23 @@ it('shows only a known return reason on a failed assignment or take-back', async
   ]);
 });
 
+it('falls back to the board when the task detail opener is still mounted but disabled', async () => {
+  const b = board([]);
+  const draw = (open: boolean) => <div data-board-focus="" tabIndex={-1}>
+    <button disabled={open}>Find a task</button>
+    {open && <BoardTaskDialog board={b} lookup api={{}} onClose={() => {}}
+      returnFocus={host.querySelector('button') ?? undefined} fallbackFocus={() => host.querySelector('[data-board-focus]')} />}
+  </div>;
+  act(() => root.render(draw(false)));
+  const opener = host.querySelector('button')!;
+  opener.focus();
+  act(() => root.render(draw(true)));
+  expect(opener.disabled).toBe(true);
+  act(() => root.render(<div data-board-focus="" tabIndex={-1}><button disabled>Find a task</button></div>));
+  expect(opener.isConnected).toBe(true);
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[data-board-focus]')));
+});
+
 it('resets TaskDetails busy and ignores stale onClose when taskId changes while action is in flight', async () => {
   let resolveFirst!: () => void;
   const edit = vi.fn().mockImplementationOnce(() => new Promise<void>(res => { resolveFirst = res; }));

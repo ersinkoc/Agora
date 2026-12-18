@@ -196,6 +196,8 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
     void read();
     return () => { generation.current++; clearTimeout(next); refreshBusy.current = false; boardBusy.current = false; disconnectBusy.current = false; setAdding(false); setRefresh('idle'); setDisconnect(d => d === 'busy' ? undefined : d); };
   }, [command, live, projectId, reread]);
+  const disconnectOpener = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const summary = result?.summary;
   const checkedAt = num(summary?.checkedAtMs);
   const checkVersion = useRef(0);
@@ -236,7 +238,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
     : result.conflictingBindings ? 'github-conflict' : 'github-unbound';
   const connectable = empty === 'github-unbound' && source?.owner && source.device && command
     ? connectMachines(folderNodes, source.machines ?? []) : [];
-  if (!summary) return <div className="grid flex-1 place-content-center justify-items-center gap-4 p-4">
+  if (!summary) return <div ref={panel} tabIndex={-1} className="grid flex-1 place-content-center justify-items-center gap-4 p-4">
     <EmptyState icon="folder" title={t(empty)} line={empty === 'github-unbound'
       ? <CommandLine text={t(offered && connectable.length > 0 ? 'github-unbound-short' : 'github-unbound-ways')} /> : undefined} />
     {connectable.length > 0 && command && source?.device && <GitHubConnect projectId={projectId} machines={connectable} command={command}
@@ -269,7 +271,7 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
     : summary.state === State.GIT_HUB_POLL_STATE_UNAUTHORIZED && result.readOnly ? 'github-unauthorized'
     : summary.state === State.GIT_HUB_POLL_STATE_UNAVAILABLE ? 'github-unavailable' : !checkedAt ? 'github-first-check'
     : summary.state === State.GIT_HUB_POLL_STATE_WAITING || Date.now() - checkedAt > 6 * 60_000 || checkedAt - Date.now() > 2 * 60_000 ? 'github-stale' : undefined;
-  return <div className="mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
+  return <div ref={panel} tabIndex={-1} className="mx-auto grid w-full max-w-5xl content-start gap-4 p-4">
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div className="grid min-w-0 gap-1">
         {repository && <a className="break-all font-semibold text-accent" href={repository} target="_blank" rel="noreferrer noopener">{summary.repository}</a>}
@@ -280,11 +282,12 @@ export function ProjectGitHub({ projectId, onInvestigated, showDrafts, folderNod
       <div className="flex flex-wrap gap-2">
         {result.canRefresh && live && <button className="kit-btn kit-btn--sm" type="button" disabled={refresh === 'pending'} onClick={() => void request()}>{t('github-check-now')}</button>}
         {disconnects && <button className="kit-btn kit-btn--sm" type="button" data-github-disconnect="" disabled={disconnect === 'busy'}
-          onClick={() => setDisconnect('asking')}>{t('github-disconnect')}</button>}
+          ref={disconnectOpener} onClick={() => setDisconnect('asking')}>{t('github-disconnect')}</button>}
       </div>
     </header>
     {disconnects && <ConfirmDialog open={disconnect === 'asking'} icon="close" title={t('github-disconnect-title', { repository: summary.repository ?? '', machine: bindingMachine })}
       body={t('github-disconnect-body')} cancel={t('github-disconnect-keep')} confirm={t('github-disconnect-confirm')}
+      returnFocus={() => disconnectOpener.current} fallbackFocus={() => panel.current}
       onCancel={() => setDisconnect(undefined)} onConfirm={() => void disconnects()} />}
     {disconnect === 'failed' && <p className="m-0 text-xs text-danger" role="alert">{t('github-disconnect-failed')}</p>}
     {refresh === 'queued' && <p className="m-0 text-xs text-muted" role="status">{t('github-check-queued')}</p>}

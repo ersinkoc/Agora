@@ -43,10 +43,11 @@ describe('StopFlowButton double-submit guard', () => {
     const root = createRoot(div);
 
     await act(async () => {
-      root.render(<StopFlowButton source={source} flow={flow} />);
+      root.render(<section tabIndex={-1}><StopFlowButton source={source} flow={flow} fallbackFocus={() => div.querySelector('section')} /></section>);
     });
 
     const openBtn = div.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!;
+    openBtn.focus();
     await act(async () => { openBtn.click(); });
 
     const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-danger] button.kit-btn--danger')!;
@@ -56,6 +57,7 @@ describe('StopFlowButton double-submit guard', () => {
     });
     expect(stop).toHaveBeenCalledTimes(1);
     expect(openBtn.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(div.querySelector('section')));
 
     await act(async () => { rejectFirst(new Error('offline')); });
     expect(openBtn.disabled).toBe(false);

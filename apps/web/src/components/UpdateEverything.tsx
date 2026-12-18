@@ -10,6 +10,7 @@ import { confinedStopping, updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { updateFailureText } from './MachineUpdate';
 import { isolated } from './pairChoice';
 
@@ -22,7 +23,7 @@ interface Part { state: PartState; text?: string }
 // by its own word (`follow`, as for one machine), and your Agora by the version it answers after the restart (`hubVerdict`). The first
 // part that fails stops the rest and says why; your Agora that did not start on the new version went back, with its machine. Once your
 // Agora runs the new version the other machines are handed to the whole-fleet run (`onMachines`), which starts at once.
-export function UpdateEverything({ version, kept, hubVersion, home, machines, agents = [], live, actions, onMachines, onClose, timing = HUB_TIMING }: {
+export function UpdateEverything({ version, kept, hubVersion, home, machines, agents = [], live, actions, onMachines, onClose, timing = HUB_TIMING, returnFocus, fallbackFocus }: {
   /** The version to update to, newer than your Agora. */
   version: string;
   /** Whether your Agora keeps it already. */
@@ -41,7 +42,7 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
   onMachines: (entries: { machine: MachineModel; offer: UpdateOffer }[], hubVersion: string) => void;
   onClose: () => void;
   timing?: HubTiming;
-}) {
+} & DialogReturnFocus) {
   const [phase, setPhase] = useState<'choose' | 'running' | 'ended'>('choose');
   const [keep, setKeep] = useState<Part>({ state: kept ? 'skipped' : 'waiting' });
   const [homePart, setHomePart] = useState<Part>({ state: 'waiting' });
@@ -174,6 +175,7 @@ export function UpdateEverything({ version, kept, hubVersion, home, machines, ag
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="everything-explain"
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (running) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (running) e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}

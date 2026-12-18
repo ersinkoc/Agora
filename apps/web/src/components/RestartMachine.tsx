@@ -6,6 +6,7 @@ import { RESTART_BACK_WITHIN_MS, restartAgentsLines, restartErrorKey, restartabl
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { isolated } from './pairChoice';
 
 /** Where a restart from the window stands, from what the window sees of the machine after it was sent: its link went away, then a newer
@@ -24,7 +25,7 @@ export function restartStage(
 // from its card, without an update. Before anything is sent the dialog says what happens to its agents (D4: kept on Linux and macOS
 // but the confined ones, F2662; ended and resumed on Windows); Cancel is the focused answer. Once sent, the dialog follows the machine or hub link going away and
 // coming back ("Restarted"), or says after 2 minutes that it is not back yet and where to look.
-export function RestartMachine({ machine, agents = [], hubCanPlainRestart = false, linkLive = true, onRestart, onClose }: {
+export function RestartMachine({ machine, agents = [], hubCanPlainRestart = false, linkLive = true, onRestart, onClose, returnFocus, fallbackFocus }: {
   machine: MachineModel;
   /** The window's agents, for those of this machine that stop (F2662: confined ones). */
   agents?: readonly AgentTileModel[];
@@ -32,7 +33,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
   linkLive?: boolean;
   onRestart: (node: string) => Promise<void>;
   onClose: () => void;
-}) {
+} & DialogReturnFocus) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ code: string; retry?: number }>();
   const [sent, setSent] = useState<{ gen: number; atMs: number; away: boolean }>();
@@ -86,6 +87,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="machine-restart-explain"
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}

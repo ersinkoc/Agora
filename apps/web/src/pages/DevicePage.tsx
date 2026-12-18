@@ -107,6 +107,8 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
   useEffect(() => { removeGen.current++; removingRef.current.clear(); setRemovingIds(new Set()); setRemoveFailedIds(new Set()); }, [onRemove]);
   useEffect(() => () => { removeGen.current++; removingRef.current.clear(); }, []);
   const [confirming, setConfirming] = useState<MyDevice | undefined>();
+  const removeOpener = useRef<HTMLButtonElement>(null);
+  const otherDevices = useRef<HTMLUListElement>(null);
   const name = (id: string) => visible(machines?.find((m) => m.id === id)?.name ?? id);
   const missing = (machines ?? []).filter((m) => !trustedOn?.includes(m.id));
   const canVouch = (trustedOn?.length ?? 0) > 0;
@@ -261,7 +263,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
             {on('sign-in') && sessions}
             {others && others.length > 0 && on('devices') && (
               <SettingsCard id="devices" icon="globe" title={t('device-others')} description={t('device-others-desc')}>
-                <ul className="set-list">
+                <ul ref={otherDevices} tabIndex={-1} aria-label={t('device-others')} className="set-list">
                   {others.map((d) => {
                     const label = deviceLabel(d.name, d.id);
                     return (
@@ -277,7 +279,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                             : d.trustedOn.length ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('device-trusted-on', { machines: d.trustedOn.map(name).join(', ') })}</Pill>
                             : <Pill>{t('device-trusted-nowhere')}</Pill>}
                           {onRemove && canVouch && !d.removed && (
-                            <Button variant="danger-ghost" size="sm" aria-label={t('device-remove-named', { name: label })} disabled={removingIds.has(d.id)} onClick={() => setConfirming(d)}>
+                            <Button variant="danger-ghost" size="sm" aria-label={t('device-remove-named', { name: label })} disabled={removingIds.has(d.id)} onClick={(event) => { removeOpener.current = event.currentTarget; setConfirming(d); }}>
                               <Icon name="trash" className="size-3.5" />{t('device-remove')}
                             </Button>
                           )}
@@ -299,6 +301,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
         </div>
       </div>
       <ConfirmDialog open={!!confirming} title={t('device-remove-title', { name: isolated(confirming ? deviceLabel(confirming.name, confirming.id) : '') })} body={t('device-remove-body')}
+        returnFocus={() => removeOpener.current} fallbackFocus={() => otherDevices.current}
         cancel={t('device-remove-keep')} confirm={t('device-remove-confirm')} onCancel={() => setConfirming(undefined)} onConfirm={remove} />
     </div>
   );

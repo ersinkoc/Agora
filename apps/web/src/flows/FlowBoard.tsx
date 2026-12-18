@@ -4,6 +4,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
+import type { DialogFocusTarget, DialogReturnFocus } from '../components/kit/dialogFocus';
 import { t } from '../i18n';
 import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
@@ -66,19 +67,21 @@ export function flowEndLine(flow: ProjectFlow, now: number): string {
 }
 
 /** Stop's one question: the whole flow, or one task's run. */
-export function StopFlowDialog({ open, flow, task, onCancel, onStop }: {
+export function StopFlowDialog({ open, flow, task, onCancel, onStop, returnFocus, fallbackFocus }: {
   open: boolean; flow: ProjectFlow; task?: { title: string; holder?: string }; onCancel: () => void; onStop: () => void;
-}) {
-  return <ConfirmDialog open={open} icon="stopCircle"
+} & DialogReturnFocus) {
+  return <ConfirmDialog open={open} icon="stopCircle" returnFocus={returnFocus} fallbackFocus={fallbackFocus}
     title={task ? t('flow-stop-task-title') : t('flow-stop-title', { name: flow.name })}
     body={task ? (task.holder ? t('flow-stop-task-body-held', { title: visible(task.title), agent: visible(task.holder) }) : t('flow-stop-task-body', { title: visible(task.title) })) : t('flow-stop-body')}
     cancel={t('give-cancel')} confirm={t(task ? 'flow-stop-task' : 'flow-stop')} onCancel={onCancel} onConfirm={onStop} />;
 }
 
 /** Stop as a button with its question, for the owner while the flow runs. */
-export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
+export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallbackFocus }: {
   source: FlowSource; flow: ProjectFlow; task?: { id: string; title: string; holder?: string }; size?: 'sm' | 'md'; wide?: boolean;
+  fallbackFocus: DialogFocusTarget;
 }) {
+  const opener = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -107,18 +110,19 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide }: {
       .finally(() => { if (genRef.current === gen) { busyRef.current = false; setBusy(false); } });
   };
   return <>
-    <Button size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}
+    <Button ref={opener} size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}
       disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(false); setAsking(true); }}>
       <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
     </Button>
     {failed && <span role="alert" className="text-caption text-danger">{t('flow-stop-failed')}</span>}
-    <StopFlowDialog open={asking} flow={flow} task={task} onCancel={() => setAsking(false)} onStop={confirm} />
+    <StopFlowDialog open={asking} flow={flow} task={task} returnFocus={() => opener.current} fallbackFocus={fallbackFocus} onCancel={() => setAsking(false)} onStop={confirm} />
   </>;
 }
 
 /** The board's flow line: the flow in force, or the one that just ended, over the columns. */
 export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly { flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
   const { source, flow } = useProjectFlow(flowKey);
+  const flowControl = useRef<HTMLButtonElement>(null);
   if (!source || !flow || flow.state === 'replaced') return null;
   const now = source.now ?? hubNow();
   const running = flow.state === 'enabled';
@@ -136,9 +140,9 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
         <FlowStatePill state={flow.state} />
         <span className={`flow-line__facts${full.tasks || full.checks ? ' flow-line__facts--full' : ''}`} title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
       </span>
-      <Button size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
-      <StopFlowButton source={source} flow={flow} />
-      {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
+      <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
+      <StopFlowButton source={source} flow={flow} fallbackFocus={() => flowControl.current} />
+      {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} fallbackFocus={() => flowControl.current} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
       {!running && source.dismiss && <Button size="sm" variant="ghost" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
   </>;
@@ -182,6 +186,7 @@ function backEdgeInto(flow: ProjectFlow, stepId: string): FlowEdge | undefined {
 export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow } = useProjectFlow(flowKey);
+  const heading = useRef<HTMLHeadingElement>(null);
   const run = task.flowRun;
   const blocked = blockedByFlow(task);
   // Set aside by the flow, with no run this window knows (an ended run is no longer on its card): it says so.
@@ -199,9 +204,9 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
   return (
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
       <div className="flex min-w-0 items-center gap-2">
-        <h3 className="m-0 flex flex-1 items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
+        <h3 ref={heading} tabIndex={-1} className="m-0 flex flex-1 items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
         {/* An ended run has nothing left to stop. */}
-        {sameFlow && source && task.taskId && run.state !== 'ended' && <StopFlowButton source={source} flow={sameFlow} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
+        {sameFlow && source && task.taskId && run.state !== 'ended' && <StopFlowButton source={source} flow={sameFlow} fallbackFocus={() => heading.current} task={{ id: task.taskId, title: task.title, holder: task.owner || undefined }} />}
       </div>
       <dl className="flow-kv">
         <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{t(`flow-run-state-${run.state}`)}</Pill></dd>

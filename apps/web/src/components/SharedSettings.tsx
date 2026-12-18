@@ -112,6 +112,8 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [removing, setRemoving] = useState<SharedItem | undefined>();
+  const removeOpener = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const [fileNote, setFileNote] = useState<{ key: string; name: string } | undefined>();
   const choices = useMemo(() => kinds ?? knownKindChoices(readKnown(storage())), [kinds]);
   const id = useId();
@@ -245,7 +247,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
 
   return (
     <SettingsCard id="shared" icon="puzzle" title={t('settings-shared')} description={t('shared-desc')}
-      end={!draft && canSign ? <Button size="sm" onClick={() => { filesGen.current++; setFileNote(undefined); setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
+      end={!draft && canSign ? <Button ref={addButton} size="sm" onClick={() => { filesGen.current++; setFileNote(undefined); setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
         : list.length > 0 ? <Pill>{t('shared-count', { count: list.length })}</Pill> : undefined}>
       {Array.isArray(items) && canSign && !draft && guide.state !== 'current' && <SettingsBlock>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2" data-shared-guide={guide.state}>
@@ -280,7 +282,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
                   {x.refused.length === 0 ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('shared-no-refusals')}</Pill>
                     : <Pill tone="plain" icon={<Icon name="warn" className="size-3" />}>{t('shared-refused-count', { count: x.refused.length })}</Pill>}
                   {canSign && <Button size="sm" variant="ghost" disabled={busy} onClick={() => edit(x)}>{t('shared-change')}</Button>}
-                  {canSign && <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => setRemoving(x)} aria-label={t('shared-remove-named', { name: x.name })}><Icon name="trash" className="size-3.5" /></Button>}
+                  {canSign && <Button size="sm" variant="danger-ghost" disabled={busy} onClick={(event) => { removeOpener.current = event.currentTarget; setRemoving(x); }} aria-label={t('shared-remove-named', { name: x.name })}><Icon name="trash" className="size-3.5" /></Button>}
                 </span>
                 {x.refused.map((r) => {
                   const w = refusalWords(r);
@@ -397,6 +399,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds }
       )}
       {error && <SettingsBlock><p role="alert" className="m-0 text-danger">{t(error)}</p></SettingsBlock>}
       <ConfirmDialog open={!!removing} title={t('shared-remove-title', { name: removing?.name ?? '' })} body={t('shared-remove-body')}
+        returnFocus={() => removeOpener.current} fallbackFocus={() => addButton.current}
         cancel={t('shared-remove-keep')} confirm={t('shared-remove-confirm')} onCancel={() => setRemoving(undefined)} onConfirm={() => void remove()} />
     </SettingsCard>
   );

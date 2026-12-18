@@ -145,6 +145,17 @@ describe('Settings > Keyboard', () => {
     expect(mem.m.has(KEYS_KEY)).toBe(false);
   });
 
+  it('focuses Search after Reset disables its own button', async () => {
+    store.set({ entries: [{ command: 'go.home', keys: ['f2'] }] });
+    draw();
+    const opener = button(host, t('keys-reset-all'));
+    opener.focus();
+    act(() => opener.click());
+    act(() => button(document.querySelector('.kit-dialog') as Element, t('keys-reset-confirm')).click());
+    expect(opener.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('input[type="search"]')));
+  });
+
   it('imports a file through the same checks, listing every problem, and changes nothing when refused', () => {
     draw();
     act(() => button(host, t('keys-import')).click());

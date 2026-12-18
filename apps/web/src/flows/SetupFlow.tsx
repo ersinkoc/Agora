@@ -5,6 +5,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ReviewConfirm, reviewRefusal } from '../components/BoardReviewSwitch';
+import { restoreDialogFocus, type DialogReturnFocus } from '../components/kit/dialogFocus';
 import { Icon } from '../components/Icon';
 import { Button, SegmentedControl } from '../components/kit';
 import { t } from '../i18n';
@@ -249,9 +250,12 @@ interface PendingSign {
 
 const bindingValue = (b: FlowBinding | undefined): string => (!b ? '' : 'role' in b ? `role:${b.role}` : agentChoice(b.agent));
 
-export function SetupFlowDialog({ source, flowKey, current, onClose }: {
+export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus, fallbackFocus }: {
   source: FlowSource; flowKey: string; current?: ProjectFlow; onClose: () => void;
-}) {
+} & DialogReturnFocus) {
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const supportsSpecialists = source.specialistsOffered?.(flowKey);
   const existing = current?.specialists;
   const [pinned, setPinned] = useState(() => new Map(existing?.pins.map(p => [p.slot, p])));
@@ -468,6 +472,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
       {/* The start window's levels (StartAgent): a role's start opened from a part, later in the page, comes over it. */}
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content ref={setDialogEl} aria-describedby={undefined} data-flow-setup="" aria-busy={busy || undefined}
+        onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
         onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }} onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
         className="kit-dialog flow-setup z-50 w-[min(66rem,calc(100vw-1rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <div className="col-span-2 grid min-w-0 gap-4">
@@ -595,7 +600,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
             <span className="flow-setup__note"><Icon name="lock" className="size-3.5 flex-none" />{t('flow-setup-only-these')}</span>
             {reason && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
             {reviewError && <span role="alert" className="text-caption text-danger">{reviewError}</span>}
-            <ReviewConfirm enabled open={askingReview} onCancel={() => setAskingReview(false)} onConfirm={() => {
+            <ReviewConfirm enabled open={askingReview} returnFocus={() => reviewButton.current} fallbackFocus={() => cancelButton.current} onCancel={() => setAskingReview(false)} onConfirm={() => {
               if (!turnOn || turningReviewRef.current) return;
               turningReviewRef.current = true;
               const gen = ++reviewGen.current;
@@ -612,9 +617,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
               });
             }} />
             <span className="flow-setup__actions">
-              {turnOn && <Button disabled={locked || turningReview} data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
-              <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
-              <Button variant="primary" disabled={locked || !!reason || !source.enable} data-flow-start="" onClick={openSignConfirm}>{t('flow-setup-start')}</Button>
+              {turnOn && <Button ref={reviewButton} disabled={locked || turningReview} data-flow-review-on="" onClick={() => setAskingReview(true)}>{t('board-review-turn-on')}</Button>}
+              <Button ref={cancelButton} disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
+              <Button ref={startButton} variant="primary" disabled={locked || !!reason || !source.enable} data-flow-start="" onClick={openSignConfirm}>{t('flow-setup-start')}</Button>
             </span>
           </div>
           {pendingSign && (
@@ -623,6 +628,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
               project={visible(source.project?.(flowKey) ?? flowKeyParts(flowKey).projectId)}
               device={source.device ? visible(source.device) : undefined}
               busy={busy}
+              returnFocus={() => startButton.current}
+              fallbackFocus={() => cancelButton.current}
               onCancel={() => { if (!busy) clearPending(); }}
               onConfirm={signAndStart}
             />
@@ -634,14 +641,14 @@ export function SetupFlowDialog({ source, flowKey, current, onClose }: {
 }
 
 /** Separate signing confirmation step derived from the exact frozen bytes passed to FlowEnable (t-6976). */
-function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm }: {
+function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, returnFocus, fallbackFocus }: {
   pending: PendingSign;
   project: string;
   device?: string;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
-}) {
+} & DialogReturnFocus) {
   const { flow, sha8, takes, parts, checks, messages, edgeNotes, machines, machineWarnings, limits, issuedAtMs, expiresAtMs, includeSkipPermissions, replacing } = pending;
   const endTime = resetShortText(expiresAtMs, issuedAtMs);
   const stateKey = replacing ? `flow-state-${replacing.state.replace('_', '-')}` : undefined;
@@ -657,9 +664,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm }
       <Dialog.Portal>
         <Dialog.Overlay className="kit-overlay" />
         <Dialog.Content className="kit-dialog w-[min(42rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-2rem)]" data-flow-sign-confirm="" aria-busy={busy || undefined}
-          // "Start flow" is disabled while this confirmation is open, so the dialog saw the page body as the opener: put the keyboard back
-          // on the button by hand, however the confirmation was closed (t-10406).
-          onCloseAutoFocus={(e) => { const start = document.querySelector<HTMLElement>('[data-flow-start]'); if (start) { e.preventDefault(); start.focus(); } }}
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }} onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}>
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="lock" /></span>
           <Dialog.Title className="kit-dialog__title">{t('flow-sign-title', { name: visible(flow.name) })}</Dialog.Title>

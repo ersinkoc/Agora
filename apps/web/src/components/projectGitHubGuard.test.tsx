@@ -51,6 +51,7 @@ describe('ProjectGitHub disconnect guard', () => {
     });
 
     const disconnectBtn = div.querySelector<HTMLButtonElement>('[data-github-disconnect]')!;
+    disconnectBtn.focus();
     await act(async () => { disconnectBtn.click(); });
 
     const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-danger] button.kit-btn--danger')!;
@@ -59,6 +60,8 @@ describe('ProjectGitHub disconnect guard', () => {
       confirmBtn.click();
     });
     expect(disconnectCount).toBe(1);
+    expect(disconnectBtn.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(div.firstElementChild));
 
     await act(async () => { rejectFirst(new Error('offline')); });
 

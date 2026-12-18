@@ -2,7 +2,7 @@
 // Settings › About and updates has the rows and "Check now"; Machines says it in its notice area; the toast says it once per version on
 // this device. A release kept on it waits for `agora update` on the machine that runs it, since no machine is offered a release newer
 // than your Agora (decision 9), unless your Agora can restart into it (C3c): then Machines offers "Update everything" instead.
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { t } from '../i18n';
 import { checkNow, keepRelease, laterVersion, remindLater, useHubRelease, type HubReleaseView } from '../net/hubRelease';
 import type { MachineModel } from '../net/view';
@@ -60,9 +60,10 @@ export function CheckNow() {
 
 /** Machines, in its notice area: the same notice, with "Get it" for an available release. With `onEverything` (ADR-0019 Amendment C,
  *  C3c: your Agora can restart into an update, its machine takes updates) one button updates everything instead, getting it first. */
-export function MachinesReleaseLine({ machines, onEverything }: {
+export function MachinesReleaseLine({ machines, onEverything, everythingButton }: {
   machines: readonly MachineModel[];
   onEverything?: (version: string, kept: boolean, hubVersion: string) => void;
+  everythingButton?: Ref<HTMLButtonElement>;
 }) {
   const view = useHubRelease();
   const version = view?.ready ?? view?.available;
@@ -73,7 +74,7 @@ export function MachinesReleaseLine({ machines, onEverything }: {
       {view.ready && !onEverything && <span className="muted"> {readyNext(view, machines, version)}</span>}
     </span>
     {onEverything
-      ? <Button variant="primary" size="sm" disabled={view.phase === 'keeping'} data-release-everything={version}
+      ? <Button ref={everythingButton} variant="primary" size="sm" disabled={view.phase === 'keeping'} data-release-everything={version}
         onClick={() => onEverything(version, !!view.ready, view.hubVersion)}><Icon name="download" />{t('everything-open')}</Button>
       : !view.ready && <GetIt view={view} version={version} />}
     {view.failure && <span role="alert" className="text-xs text-danger">{t(view.failure)}</span>}

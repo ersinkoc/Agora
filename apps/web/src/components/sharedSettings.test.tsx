@@ -117,6 +117,18 @@ describe('Settings → Shared', () => {
     expect(f.removed).toEqual(['docs-search']);
   });
 
+  it('focuses Add while a Stop sharing request disables the row actions', async () => {
+    const { source } = fake([docs]);
+    source.remove = () => new Promise<never>(() => {});
+    await render(source);
+    const opener = button('Remove docs-search')!;
+    opener.focus();
+    await click(opener);
+    await click(button('Stop sharing'));
+    expect(opener.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(button('Add')));
+  });
+
   it('without a device key shows the list and offers no change', async () => {
     await render(fake([docs]).source, false);
     expect(button('Add')).toBeUndefined();

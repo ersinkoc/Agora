@@ -5,6 +5,7 @@ import { ARCHIVE_TREE, installable, installErrorKey, planHolds, sourceHost, type
 import { plainText } from '../net/agentKinds';
 import { Icon } from './Icon';
 import { Button, KeyValue, Pill, Tag } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { isolated } from './pairChoice';
 import { agora } from '../gen/agora.js';
 
@@ -90,7 +91,8 @@ export function InstallList({ machine, actions, finished, onList, reload = 0 }: 
   const [list, setList] = useState<Package[]>();
   const [failure, setFailure] = useState<string>();
   // The entry, and the version to go back to when that is what was asked (the list's own one, or one the machine keeps).
-  const [open, setOpen] = useState<{ pkg: Package; goBack?: string }>();
+  const [open, setOpen] = useState<{ pkg: Package; opener: HTMLButtonElement; goBack?: string }>();
+  const section = useRef<HTMLElement>(null);
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     setList(undefined);
@@ -103,7 +105,7 @@ export function InstallList({ machine, actions, finished, onList, reload = 0 }: 
     return () => { live = false; };
   }, [actions, machine.id, asked, reload, onList]);
   return (
-    <section className="set-kinds-add" aria-labelledby={`install-${machine.id}`}>
+    <section ref={section} tabIndex={-1} className="set-kinds-add" aria-labelledby={`install-${machine.id}`}>
       <div className="set-kinds-add__head">
         <h4 id={`install-${machine.id}`} className="set-kinds-add__title">{t('install-list-title')}</h4>
         <p className="muted m-0">{t('install-list-desc')}</p>
@@ -122,19 +124,20 @@ export function InstallList({ machine, actions, finished, onList, reload = 0 }: 
               </span>
               {p.yours && p.state === 'missing' ? <Pill tone="finished">{t('install-personal')}</Pill>
                 : <Pill tone={STATE_TONE[p.state] ?? 'plain'}>{t(`install-state-${p.state}`, { version: plainText(p.installedVersion, 24) })}</Pill>}
-              {installable(p) && <Button size="sm" variant={p.yours && p.state === 'missing' ? 'secondary' : 'primary'} onClick={() => setOpen({ pkg: p })}>{t(p.state === 'outdated' ? 'install-update' : 'install-install')}</Button>}
-              {p.state === 'newer' ? <Button size="sm" onClick={() => setOpen({ pkg: p, goBack: p.version })}>{t('install-go-back', { version: plainText(p.version, 24) })}</Button>
-                : p.state !== 'broken' && p.kept[0] && <Button size="sm" onClick={() => setOpen({ pkg: p, goBack: p.kept[0] })}>{t('install-go-back', { version: plainText(p.kept[0], 24) })}</Button>}
+              {installable(p) && <Button size="sm" variant={p.yours && p.state === 'missing' ? 'secondary' : 'primary'} onClick={(event) => setOpen({ pkg: p, opener: event.currentTarget })}>{t(p.state === 'outdated' ? 'install-update' : 'install-install')}</Button>}
+              {p.state === 'newer' ? <Button size="sm" onClick={(event) => setOpen({ pkg: p, opener: event.currentTarget, goBack: p.version })}>{t('install-go-back', { version: plainText(p.version, 24) })}</Button>
+                : p.state !== 'broken' && p.kept[0] && <Button size="sm" onClick={(event) => setOpen({ pkg: p, opener: event.currentTarget, goBack: p.kept[0] })}>{t('install-go-back', { version: plainText(p.kept[0], 24) })}</Button>}
             </li>
           ))}
         </ul>}
-      {open && <InstallDialog machine={machine} pkg={open.pkg} goBack={open.goBack} actions={actions} finished={finished} onClose={() => { setOpen(undefined); setAsked((n) => n + 1); }} />}
+      {open && <InstallDialog machine={machine} pkg={open.pkg} goBack={open.goBack} actions={actions} finished={finished}
+        returnFocus={() => open.opener} fallbackFocus={() => section.current} onClose={() => { setOpen(undefined); setAsked((n) => n + 1); }} />}
     </section>
   );
 }
 
 /** The machine's plan for one entry, every field the signature covers, then Install. */
-export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose, initial }: {
+export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose, initial, returnFocus, fallbackFocus }: {
   machine: { id: string; name: string };
   pkg: Package;
   /** Going back to this version, named in the plan and the signature (ADR-0142 item 6 and Amendment A). */
@@ -144,7 +147,7 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
   onClose: () => void;
   /** The gallery: a plan to show at once, without asking a machine. */
   initial?: InstallPlan;
-}) {
+} & DialogReturnFocus) {
   // ADR-0142 item 6: going back (to the list's own lower version, or to one the machine keeps) names that version in the plan and the
   // signature.
   const goingBack = !!goBack;
@@ -243,6 +246,11 @@ export function InstallDialog({ machine, pkg, goBack, actions, finished, onClose
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="install-explain"
+          onCloseAutoFocus={(event) => {
+            // A successful installation reloads the list, which can remove the Install button just after dismissal.
+            if (done && !done.code) restoreDialogFocus(event, fallbackFocus, returnFocus);
+            else restoreDialogFocus(event, returnFocus, fallbackFocus);
+          }}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onInteractOutside={(e) => { if (busy) e.preventDefault(); }}

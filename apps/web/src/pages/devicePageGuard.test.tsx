@@ -38,6 +38,7 @@ describe('DevicePage remove guard (F516967)', () => {
     ) as HTMLButtonElement;
 
     await act(async () => {
+      getRemoveBtn().focus();
       getRemoveBtn().click();
     });
 
@@ -55,6 +56,8 @@ describe('DevicePage remove guard (F516967)', () => {
     });
 
     expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(getRemoveBtn().disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(getRemoveBtn().closest('ul')));
 
     await act(async () => {
       resolveRemove(false);

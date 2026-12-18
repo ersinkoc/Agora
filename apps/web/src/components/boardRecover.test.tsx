@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import { boardNoticeApi, type BoardNoticeApi, type BoardRecoverApi, type Fetched, type SavedCopy } from '../net/boardRecover';
+import { boardNoticeApi, type BoardNoticeApi, type BoardRecoverApi, type Fetched, type ResetDone, type SavedCopy } from '../net/boardRecover';
 import { BoardNoticeContext, BoardRecoverContext, BoardRecoverNotice, BoardUnreadableNotice, asksRecovery } from './BoardRecover';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -80,6 +80,17 @@ describe('the recovery notice', () => {
     expect(calls).toEqual(['status', 'download', `reset ${SHA}`]);
     expect(host.textContent).toContain('2 saved copies');
     expect(button(/Download the saved copy/)).toBeUndefined();
+  });
+
+  it('keeps focus in the recovery notice while both controls are disabled', async () => {
+    await show(fake({ reset: () => new Promise<ResetDone>(() => {}) }).api);
+    await click(button(/Download the saved copy/));
+    const opener = button(/Start a new board/)!;
+    opener.focus();
+    await click(opener);
+    await click(button(/^Start the new board$/));
+    expect(opener.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[data-board-recover]')));
   });
 
   it('asks again when the record changed under the window, and never sets aside what was not downloaded', async () => {

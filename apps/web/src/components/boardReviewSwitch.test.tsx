@@ -38,6 +38,20 @@ describe('the Review switch (t-6479)', () => {
     expect(set).toHaveBeenCalledWith('p', true);
   });
 
+  it('returns to the switch on cancel and to the Review setting while a change is pending', async () => {
+    mount({ set: () => new Promise<void>(() => {}) }, false);
+    const opener = q<HTMLButtonElement>('[data-board-review-switch]')!;
+    opener.focus();
+    act(() => opener.click());
+    act(() => q<HTMLButtonElement>('[data-review-confirm] button')!.click());
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+
+    act(() => opener.click());
+    act(() => q<HTMLButtonElement>('[data-review-confirm-go]')!.click());
+    expect(opener.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(q('[data-board-review]')));
+  });
+
   it('turns it off, and words a refusal that names a waiting task', async () => {
     const set = vi.fn(async () => { throw new CommandError('task.review_pending', { task_id: 't-7' }); });
     mount({ set }, true);

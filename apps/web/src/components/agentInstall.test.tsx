@@ -70,6 +70,29 @@ describe('installing an agent from the window', () => {
     expect(buttons).toEqual(['Install', 'Update']);
   });
 
+  it('returns to the install list when a refresh removes the opener', async () => {
+    let offered = [pkg('opencode', 'missing')];
+    const actions: InstallActions = {
+      list: async () => offered,
+      plan: async () => PLAN,
+      install: async () => 'install-1',
+    };
+    act(() => root.render(<InstallList machine={MACHINE} actions={actions} finished={[]} reload={0} />));
+    await settle();
+    const opener = button(/^Install$/)!;
+    opener.focus();
+    act(() => opener.click());
+    await settle();
+    offered = [pkg('opencode', 'installed')];
+    act(() => root.render(<InstallList machine={MACHINE} actions={actions} finished={[]} reload={1} />));
+    await settle();
+    expect(opener.isConnected).toBe(false);
+    expect(document.querySelector('.install-dialog')).not.toBeNull();
+    act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.querySelector('.install-dialog')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('section')));
+  });
+
   it('labels a personal install and explains what new agents will use before confirmation', async () => {
     const actions: InstallActions = {
       list: async () => [pkg(PLAN.action.name, 'missing', { yours: true })], plan: async () => PLAN, install: vi.fn(),
@@ -251,6 +274,8 @@ describe('installing an agent from the window', () => {
     expect(plan).toHaveBeenCalledWith('laptop', 'registry-goose', '');
     await until('Install');
     expect(document.querySelector('[role=alertdialog]')).not.toBeNull();
+    act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await vi.waitFor(() => expect(document.activeElement).toBe(install));
   });
 
   it('ignores a stale plan response when the package changes before it resolves (F516904)', async () => {

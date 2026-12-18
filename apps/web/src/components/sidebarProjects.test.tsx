@@ -113,7 +113,7 @@ describe('the left list by project', () => {
     expect(host.querySelector('[data-project-removed]')).toBeNull();
   });
 
-  it('asks first while agents run in it, Keep it in focus; removed, its agents stay under Other agents', () => {
+  it('asks first while agents run in it, Keep it in focus; removed, its agents stay under Other agents', async () => {
     addProject('id:shop', 'web-shop', { node: 'laptop', path: '/w/shop' });
     const fleet = [agent('a1', 'id:shop', { state: 'working' }), agent('a2', 'id:other')];
     render(fleet);
@@ -129,6 +129,7 @@ describe('the left list by project', () => {
     click([...document.querySelectorAll<HTMLButtonElement>('[data-project-remove] button')].find((b) => b.textContent === 'Remove from list'));
     expect(projectListSnapshot().get('id:shop')?.removed).toBe(true);
     expect(groups()).toEqual(['id:other']);
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[data-project-removed] button')));
     const other = host.querySelector('[data-sidebar-other]');
     expect(other?.getAttribute('aria-label')).toBe('Other agents');
     expect(other?.textContent).toContain('a1');

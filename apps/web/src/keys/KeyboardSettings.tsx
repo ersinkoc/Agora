@@ -56,6 +56,8 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
   const [refused, setRefused] = useState<{ id: string; text: string } | undefined>();
   const [importing, setImporting] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const clash = useMemo(() => conflicts(state.map), [state.map]);
@@ -109,10 +111,10 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
     <SettingsCard id="keyboard" icon="keyboard" title={t('keys-title')} description={t('keys-desc')}
       end={own.size > 0 ? <Pill tone="plain">{t('keys-changed-count', { count: own.size })}</Pill> : undefined}>
       <div className="keys-bar">
-        <FilterField value={query} onChange={setQuery} label={t('keys-search')} className="keys-search" />
+        <FilterField inputRef={search} value={query} onChange={setQuery} label={t('keys-search')} className="keys-search" />
         <Button size="sm" variant="ghost" onClick={() => setImporting(true)}><Icon name="upload" className="size-3.5" />{t('keys-import')}</Button>
         <Button size="sm" variant="ghost" onClick={() => download(writeKeys(state.file))}><Icon name="download" className="size-3.5" />{t('keys-export')}</Button>
-        <Button size="sm" variant="ghost" disabled={own.size === 0} onClick={() => setResetting(true)}>{t('keys-reset-all')}</Button>
+        <Button ref={resetButton} size="sm" variant="ghost" disabled={own.size === 0} onClick={() => setResetting(true)}>{t('keys-reset-all')}</Button>
       </div>
       {state.unreadable && <SettingsBlock><p role="status" className="m-0">{t('keys-unreadable')}</p></SettingsBlock>}
       {state.unknown.some((u) => !isPluginCommandId(u)) && (
@@ -154,6 +156,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
       </SettingsBlock></MoreRows>
       {importing && <ImportKeys onImport={(file, unknown) => { store.set(file, unknown); setImporting(false); }} onClose={() => setImporting(false)} />}
       <ConfirmDialog open={resetting} icon="history" title={t('keys-reset-title')} body={t('keys-reset-body')} cancel={t('keys-reset-keep')} confirm={t('keys-reset-confirm')}
+        returnFocus={() => resetButton.current} fallbackFocus={() => search.current}
         onCancel={() => setResetting(false)} onConfirm={() => { setResetting(false); setRefused(undefined); store.reset(); }} />
     </SettingsCard>
   );

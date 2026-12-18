@@ -8,6 +8,7 @@ import { updateAgentsLines } from '../net/nodeRestart';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 import { updateFailureText } from './MachineUpdate';
 
 // ADR-0019 Amendment A decision 8 (t-645 step 3): updating the whole fleet from the window. The dialog lists the machines that can move
@@ -17,7 +18,7 @@ import { updateFailureText } from './MachineUpdate';
 // machine goes last (`hubMachine`); while the window cannot tell which machine that is, the dialog says what an update does there.
 // The machines and offers are frozen when the dialog opens; each machine is checked against its live self again before it is asked.
 // `autoStart` (ADR-0019 Amendment C, C3c): the rest of "Update everything", already confirmed there, starts at once with every machine.
-export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMachine, actions, onClose, autoStart = false }: {
+export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMachine, actions, onClose, autoStart = false, returnFocus, fallbackFocus }: {
   /** The live machines (their progress and versions as they come). */
   machines: readonly MachineModel[];
   /** The window's agents, for those of each machine that stop (F2662: confined ones). */
@@ -30,7 +31,7 @@ export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMac
   actions: UpdateActions;
   onClose: () => void;
   autoStart?: boolean;
-}) {
+} & DialogReturnFocus) {
   const [steps, setSteps] = useState<FleetStep[]>(() => fleetOrder(entries, hubMachine).map((e) => ({ ...e, state: 'waiting' })));
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(entries.map((e) => e.machine.id)));
   const [phase, setPhase] = useState<'choose' | 'running' | 'ended'>('choose');
@@ -140,6 +141,7 @@ export function FleetUpdate({ machines, agents = [], entries, hubVersion, hubMac
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
         <Dialog.Content role="alertdialog" aria-describedby="fleet-update-explain"
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (phase === 'running') e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (phase === 'running') e.preventDefault(); }}
           onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-keep]')?.focus(); }}

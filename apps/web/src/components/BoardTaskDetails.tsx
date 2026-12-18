@@ -17,6 +17,7 @@ import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, RoleBadge, StatusPill, Tag } from './kit';
+import { restoreDialogFocus } from './kit/dialogFocus';
 import { useAgentRoles } from './useAgentRole';
 import { useFormerLeader } from './useFormerLeader';
 import { AgentMenuContext } from './agentMenu';
@@ -475,8 +476,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
         onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) event.stopPropagation(); }}
         onCloseAutoFocus={event => {
           if (navigated.current) { event.preventDefault(); return; }
-          const focus = returnFocus?.isConnected ? returnFocus : fallbackFocus?.();
-          if (focus) { event.preventDefault(); focus.focus(); }
+          restoreDialogFocus(event, () => returnFocus ?? null, fallbackFocus);
         }}
         className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-l border border-line bg-surface-raised p-4 shadow-pop sm:p-5">
         <header className="flex items-start gap-3">

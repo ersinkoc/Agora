@@ -185,7 +185,8 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const isGone = (n: string, p: string) => gone.has(`${n}\n${p}`) || !!machines.find((m) => m.id === n)?.missingProjects?.includes(p);
   // ADR-0157 Amendment B: the owner's Forget on a known folder row.
-  const forgetting = useKnownFolderForget(forgetFolder);
+  const closeControl = useRef<HTMLButtonElement>(null);
+  const forgetting = useKnownFolderForget(forgetFolder, () => closeControl.current);
   // The folder filled in for machine `n`: its first known folder not found gone (and not `skip`).
   const firstKnown = (n: string, skip = '') => projects.find((p) => p.node === n && !!p.path && p.path !== skip && !isGone(n, p.path))?.path ?? '';
   const [path, setPath] = useState(preset && initialPath ? initialPath : initialProject && initialProject.node === (preset ?? initialProject.node) ? firstKnown(initialProject.node) : '');
@@ -600,7 +601,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
         <div className="start-top flex items-center gap-2.5 px-5 py-3">
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="terminal" /></span>
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title>
-          <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
+          <Dialog.Close ref={closeControl} className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
         {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="start-scroll flex min-h-0 flex-col overflow-y-auto border-t border-line min-[56rem]:flex-1">
           {ready && <p data-start-ready-intro="" className="m-0 px-5 py-3 text-body text-muted">{t(readyIntro ?? (ready.role ? 'team-start-intro' : 'ready-start-intro'), { name: readyName(ready) })}</p>}

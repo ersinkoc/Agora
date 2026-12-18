@@ -1,21 +1,41 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { useKnownFolderForget, type ForgetFolder } from './KnownFolderForget';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-function Harness({ forgetFolder }: { forgetFolder: ForgetFolder | undefined }) {
-  const f = useKnownFolderForget(forgetFolder);
+function Harness({ forgetFolder, gone = true }: { forgetFolder: ForgetFolder | undefined; gone?: boolean }) {
+  const fallback = useRef<HTMLButtonElement>(null);
+  const f = useKnownFolderForget(forgetFolder, () => fallback.current);
   return <div>
-    {f.shown('n1', '/a') ? f.button('n1', { path: '/a', label: 'a' }, true, false) : null}
+    {f.shown('n1', '/a') ? f.button('n1', { path: '/a', label: 'a' }, gone, false) : null}
+    <button ref={fallback} data-folder-fallback="">Choose a folder</button>
     {f.error}
     {f.dialog}
   </div>;
 }
 
 describe('useKnownFolderForget', () => {
+  it('uses the parent control when the folder is forgotten and its opener disappears', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Harness forgetFolder={async () => undefined} gone={false} />));
+      const opener = host.querySelector<HTMLButtonElement>('button[aria-label]')!;
+      opener.focus();
+      act(() => opener.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-danger] .kit-btn--danger')!.click());
+      expect(opener.isConnected).toBe(false);
+      await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[data-folder-fallback]')));
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
   it('resets busy and ignores stale rejections when forgetFolder drops and recovers while in flight', async () => {
     let rejectFirst!: (err: unknown) => void;
     let resolveSecond!: (v: string | undefined) => void;

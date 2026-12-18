@@ -81,28 +81,31 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   /** The machine that runs the hub, when known otherwise than by the snapshot's mark: an update takes it last and says so. */
   hubMachine?: string;
 }) {
+  const view = useRef<HTMLDivElement>(null);
+  const releaseOpener = useRef<HTMLButtonElement>(null);
+  const machineFocus = (id: string) => document.getElementById(`machine-${id}`) ?? view.current;
   const [ticked, setTicked] = useState(() => Date.now());
-  const [cleaning, setCleaning] = useState<MachineModel>();
+  const [cleaning, setCleaning] = useState<{ machine: MachineModel; opener?: HTMLElement }>();
   // The release each machine can be updated to (from the hub's list, never newer than the hub), and the update opened from a machine's
   // menu: frozen when it is opened (the machine, the release and the hub's version), so the dialog outlives the machine's restart, a new
   // list and a put-back, and closes only when the person closes it.
   // `noneKept` (ADR-0019 Amendment C, C0): the hub answered and keeps no release, so no machine can be updated from here.
   const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer>; noneKept: boolean }>();
-  const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string }>();
+  const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string; opener?: HTMLElement }>();
   // ADR-0086 Amendment B (t-947): a machine's permission to take over this Agora, being changed (the owner's window with this device's key).
   const takeOver = useTakeOverAccess();
   const [takingOver, setTakingOver] = useState<TakeOverAsk>();
   // ADR-0170 (t-5861 step 4): what the owner asked for on a card, and that card's list to read again after the change.
   const [starting, setStarting] = useState<{ ask: StartGrantAsk; reload: () => void }>();
   // ADR-0086 Amendment E (t-3558 S3b): automatic take-over being set up or turned off.
-  const [autoTakeover, setAutoTakeover] = useState<'set' | 'off'>();
+  const [autoTakeover, setAutoTakeover] = useState<{ off: boolean; opener: HTMLButtonElement }>();
   // The whole fleet (t-645 step 3): the machines with an offer, frozen when the dialog opens.
   const [fleet, setFleet] = useState<{ entries: { machine: MachineModel; offer: UpdateOffer }[]; hubVersion: string; autoStart?: boolean;
-    actions?: UpdateActions }>();
+    actions?: UpdateActions; opener?: HTMLButtonElement | null }>();
   // ADR-0019 Amendment C, C3c (t-5509): "Update everything", frozen when it opens (the version, whether it is kept, your Agora's version,
   // its machine and the actions), so it outlives the restart: the window forgets the hub's offers from the drop until the new `Welcome`.
   const [everything, setEverything] = useState<{ version: string; kept: boolean; hubVersion: string; home: MachineModel;
-    actions: UpdateActions & Required<Pick<UpdateActions, 'keep' | 'restartHub'>> }>();
+    actions: UpdateActions & Required<Pick<UpdateActions, 'keep' | 'restartHub'>>; opener: HTMLButtonElement | null }>();
   const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
   useEffect(() => {
     if (!updates || !updateKey) { setOffers(undefined); return; }
@@ -137,11 +140,11 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   useEffect(() => { if (clock !== undefined) return; const id = setInterval(() => setTicked(Date.now()), 5000); return () => clearInterval(id); }, [clock]);
   const [adding, setAdding] = useState(false);
   const addPanel = useRef<HTMLElement>(null);
-  const [forgetting, setForgetting] = useState<{ list: MachineModel[]; cleanup: boolean } | undefined>();
+  const [forgetting, setForgetting] = useState<{ list: MachineModel[]; cleanup: boolean; opener?: HTMLElement }>();
   const [renaming, setRenaming] = useState<MachineModel | undefined>();
   // The machine whose restart dialog is open, by id: the dialog follows the live machine (its link going away and coming back).
-  const [restarting, setRestarting] = useState<string | undefined>();
-  const restartingMachine = restarting === undefined ? undefined : all.find((x) => x.id === restarting);
+  const [restarting, setRestarting] = useState<{ id: string; opener?: HTMLElement }>();
+  const restartingMachine = restarting && all.find((x) => x.id === restarting.id);
   // t-6183: a machine that needs to join again is the owner's to act on, so it stays among the cards however long it has been away.
   const isOldHere = (m: MachineModel) => isOld(m, now) && m.certEndedMs === undefined;
   const machines = all.filter((m) => !isOldHere(m));
@@ -164,11 +167,12 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   const selected = all.find((m) => m.id === focus);
   const focusedOnline = selected?.online ? selected : undefined;
   const canAdd = owner ?? !!pairing;
-  return <div className="machines">
+  return <div ref={view} tabIndex={-1} className="machines">
     {!selected && <>
       <div className="machines__head">
         <p className="muted m-0 min-w-0 flex-1">{t('machines-intro')}</p>
-        {offers && offers.byMachine.size > 1 && <Button onClick={() => setFleet({
+        {offers && offers.byMachine.size > 1 && <Button onClick={(event) => setFleet({
+          opener: event.currentTarget,
           entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
           hubVersion: offers.hubVersion,
         })}><Icon name="download" />{t('fleet-update-open')}</Button>}
@@ -177,7 +181,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       </div>
 
       {/* ADR-0019 Amendment C, C2 (t-5509 slice 3): a newer Agora your Agora knows of or keeps; the owner of the whole hub only. */}
-      <MachinesReleaseLine machines={all} onEverything={everythingFrom && ((version, kept, hubVersion) => setEverything({ version, kept, hubVersion, ...everythingFrom }))} />
+      <MachinesReleaseLine machines={all} everythingButton={releaseOpener}
+        onEverything={everythingFrom && ((version, kept, hubVersion) => setEverything({ version, kept, hubVersion, opener: releaseOpener.current, ...everythingFrom }))} />
       {/* ADR-0151 Amendment A (t-6046): the machines with one step as administrator left after an update. */}
       <RootStepLines machines={all} />
       {/* ADR-0019 Amendment C, C0 (t-5509): with no release kept the update items never show; this says why and what gives one. */}
@@ -210,17 +215,17 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       </section>
       {/* ADR-0086 step 4 (t-947 4d-4): under the summary, only when no standby machine is up to date. */}
       <StandbyWarning machines={machines} />
-      <AutoTakeoverStrip machines={machines} now={now} onSet={() => setAutoTakeover('set')} onOff={() => setAutoTakeover('off')} />
+      <AutoTakeoverStrip machines={machines} now={now} onSet={opener => setAutoTakeover({ off: false, opener })} onOff={opener => setAutoTakeover({ off: true, opener })} />
 
     </>}
     <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
       {(selected ? [selected] : machines).map((m) => <li key={m.id}>
         <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
-          onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
+          onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onRename={rename ? () => setRenaming(m) : undefined}
-          onRestart={restart && restartable(m, hubCanPlainRestart) ? () => setRestarting(m.id) : undefined}
-          onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
-          updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
+          onRestart={restart && restartable(m, hubCanPlainRestart) ? opener => setRestarting({ id: m.id, opener }) : undefined}
+          onCleanUp={workspaces && canCleanWorkspaces(m) ? opener => setCleaning({ machine: m, opener }) : undefined}
+          updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? opener => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion, opener }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
           takeOverItems={takeOverItems(m, takeOver, setTakingOver)}
           onStartGrant={(ask, reload) => setStarting({ ask, reload })}
@@ -241,24 +246,30 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
           <OsTile os={m.os} />
           <span className="grid min-w-0 flex-1"><MachineName m={m} /><span className="text-xs text-muted"><MachineFacts m={m} now={now} /></span></span>
           <a className="kit-btn kit-btn--sm" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
-          {onForget && <Button size="sm" variant="danger-ghost" onClick={() => setForgetting({ list: [m], cleanup: false })}><Icon name="trash" className="size-3.5" />{t('forget-machine-action')}</Button>}
+          {onForget && <Button size="sm" variant="danger-ghost" onClick={(event) => setForgetting({ list: [m], cleanup: false, opener: event.currentTarget })}><Icon name="trash" className="size-3.5" />{t('forget-machine-action')}</Button>}
         </li>)}
       </ul>
-      {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
+      {onForget && <div className="flex justify-end"><Button onClick={(event) => setForgetting({ list: old, cleanup: true, opener: event.currentTarget })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
-    {opened && updating && updates && <MachineUpdate machine={updating} agents={agents} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setOpened(undefined)} />}
-    {fleet && fleetActions && <FleetUpdate machines={all} agents={agents} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={fleetActions} autoStart={fleet.autoStart} onClose={() => setFleet(undefined)} />}
+    {opened && updating && updates && <MachineUpdate machine={updating} agents={agents} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates}
+      returnFocus={() => opened.opener ?? null} fallbackFocus={() => machineFocus(updating.id)} onClose={() => setOpened(undefined)} />}
+    {fleet && fleetActions && <FleetUpdate machines={all} agents={agents} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={fleetActions} autoStart={fleet.autoStart}
+      returnFocus={() => fleet.opener ?? null} fallbackFocus={() => view.current} onClose={() => setFleet(undefined)} />}
     {everything && <UpdateEverything {...everything} machines={all} agents={agents} live={linkLive}
-      onMachines={(entries, hubVersion) => { setFleet({ entries, hubVersion, autoStart: true, actions: everything.actions }); setEverything(undefined); }}
-      onClose={() => setEverything(undefined)} />}
-    {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
+      onMachines={(entries, hubVersion) => { setFleet({ entries, hubVersion, autoStart: true, actions: everything.actions, opener: everything.opener }); setEverything(undefined); }}
+      returnFocus={() => everything.opener} fallbackFocus={() => view.current} onClose={() => setEverything(undefined)} />}
+    {cleaning && workspaces && <WorkspaceCleanup machine={cleaning.machine} actions={workspaces}
+      returnFocus={() => cleaning.opener ?? null} fallbackFocus={() => machineFocus(cleaning.machine.id)} onClose={() => setCleaning(undefined)} />}
     {takingOver && <TakeOverConfirm ask={takingOver} onClose={() => setTakingOver(undefined)} />}
     {starting?.ask.what === 'set' && <StartGrantDialog ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
     {starting && starting.ask.what !== 'set' && <StartGrantConfirm ask={starting.ask} onClose={() => setStarting(undefined)} onDone={starting.reload} />}
-    {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover === 'off'} onClose={() => setAutoTakeover(undefined)} />}
+    {autoTakeover && <AutoTakeoverDialog machines={machines} now={now} off={autoTakeover.off}
+      returnFocus={() => autoTakeover.opener} fallbackFocus={() => view.current} onClose={() => setAutoTakeover(undefined)} />}
     {renaming && rename && <RenameMachine m={renaming} onRename={rename} onClose={() => setRenaming(undefined)} />}
-    {restartingMachine && restart && <RestartMachine machine={restartingMachine} agents={agents} hubCanPlainRestart={hubCanPlainRestart} linkLive={linkLive} onRestart={restart} onClose={() => setRestarting(undefined)} />}
-    {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
+    {restartingMachine && restart && <RestartMachine machine={restartingMachine} agents={agents} hubCanPlainRestart={hubCanPlainRestart} linkLive={linkLive} onRestart={restart}
+      returnFocus={() => restarting?.opener ?? null} fallbackFocus={() => machineFocus(restartingMachine.id)} onClose={() => setRestarting(undefined)} />}
+    {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget}
+      returnFocus={() => forgetting.opener ?? null} fallbackFocus={() => view.current} onClose={() => setForgetting(undefined)} />}
   </div>;
 }
 
@@ -312,9 +323,9 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
   owner: boolean; linkLive: boolean; hubMachineName?: string;
   /** ADR-0174: each project's name, as all the window's agents give it (closed ones too), for a team this machine keeps newer. */
   keptNames?: ReadonlyMap<string, string>;
-  onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
+  onForget?: (opener: HTMLElement) => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: (opener?: HTMLElement) => void;
   /** ADR-0019 Amendment A (t-645): the release this machine can be updated to, and opening its update. */
-  updateTo?: string; onUpdate?: () => void;
+  updateTo?: string; onUpdate?: (opener?: HTMLElement) => void;
   /** ADR-0113 amendment: the machine's frame colour, when the window shows one (two machines or more). */
   colour?: MachineColour;
   held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void>; live: boolean };
@@ -325,7 +336,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
   /** ADR-0073 Amendment A (t-6196): the owner gives the machine a name of their own. */
   onRename?: () => void;
   /** ADR-0019 Amendment D (t-6297): opening the machine's restart. */
-  onRestart?: () => void;
+  onRestart?: (opener?: HTMLElement) => void;
 }) {
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
@@ -374,9 +385,9 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
         {m.online && <MachineSection title={t('machine-section-maintenance')}>
           {maintenance}
           <div className="machine-card__actions">
-            {onUpdate && updateTo && <Button size="sm" onClick={onUpdate}>{t('machine-update-menu', { version: updateTo })}</Button>}
-            {onRestart && <Button size="sm" onClick={onRestart}>{t('machine-restart-menu')}</Button>}
-            {onCleanUp && <Button size="sm" onClick={onCleanUp}>{t('machine-clean-up')}</Button>}
+            {onUpdate && updateTo && <Button size="sm" onClick={(event) => onUpdate(event.currentTarget)}>{t('machine-update-menu', { version: updateTo })}</Button>}
+            {onRestart && <Button size="sm" onClick={(event) => onRestart(event.currentTarget)}>{t('machine-restart-menu')}</Button>}
+            {onCleanUp && <Button size="sm" onClick={(event) => onCleanUp(event.currentTarget)}>{t('machine-clean-up')}</Button>}
           </div>
           {!onUpdate && !onRestart && !onCleanUp && <p className="m-0 text-xs text-muted">{t('machine-maintenance-unavailable')}</p>}
         </MachineSection>}
@@ -424,7 +435,7 @@ function MachineCard({ m, now, focused, agents, keptNames, share, onForget, onSt
       {!focused && <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={keptNames} />}
       {focused && onForget && <div className="machine-card__foot machine-card__foot--away">
         <span className="text-xs text-muted">{t('machine-not-back')}</span>
-        <Button size="sm" variant="danger-ghost" onClick={onForget}><Icon name="trash" className="size-3.5" />{t('forget-machine-action')}</Button>
+        <Button size="sm" variant="danger-ghost" onClick={(event) => onForget(event.currentTarget)}><Icon name="trash" className="size-3.5" />{t('forget-machine-action')}</Button>
       </div>}
     </>}
   </article>;

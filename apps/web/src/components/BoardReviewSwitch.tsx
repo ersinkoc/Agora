@@ -7,6 +7,7 @@ import { CommandError } from '../net/live';
 import { errorText } from '../net/errorText';
 import { Icon } from './Icon';
 import { Button } from './kit';
+import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
 
 export interface BoardReviewSwitchApi {
   /** Turns the project's Review on or off; rejects with the hub's refusal. Left out while the link is not live. */
@@ -15,12 +16,15 @@ export interface BoardReviewSwitchApi {
 export const BoardReviewSwitchContext = createContext<BoardReviewSwitchApi | undefined>(undefined);
 
 /** Says what turning Review on (`enabled`) or off changes, and asks; neither answer is destructive, so neither is red. */
-export function ReviewConfirm({ enabled, open, onCancel, onConfirm }: { enabled: boolean; open: boolean; onCancel: () => void; onConfirm: () => void }) {
+export function ReviewConfirm({ enabled, open, onCancel, onConfirm, returnFocus, fallbackFocus }: {
+  enabled: boolean; open: boolean; onCancel: () => void; onConfirm: () => void;
+} & DialogReturnFocus) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => { if (!o) onCancel(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="kit-overlay" />
-        <Dialog.Content className="kit-dialog" data-review-confirm={enabled ? 'on' : 'off'}>
+        <Dialog.Content className="kit-dialog" data-review-confirm={enabled ? 'on' : 'off'}
+          onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}>
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="check" /></span>
           <Dialog.Title className="kit-dialog__title">{t(enabled ? 'board-review-on-title' : 'board-review-off-title')}</Dialog.Title>
           <Dialog.Description className="kit-dialog__body">{t(enabled ? 'board-review-on-body' : 'board-review-off-body')}</Dialog.Description>
@@ -42,6 +46,8 @@ export function reviewRefusal(e: unknown): string {
 /** The switch on a shared board's settings: whether reported tasks wait for the owner's decision, and a button to change it. */
 export function BoardReviewSwitch({ projectId, enabled }: { projectId: string; enabled: boolean }) {
   const api = useContext(BoardReviewSwitchContext);
+  const opener = useRef<HTMLButtonElement>(null);
+  const setting = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -69,16 +75,16 @@ export function BoardReviewSwitch({ projectId, enabled }: { projectId: string; e
     );
   };
   return (
-    <div className="grid min-w-0 gap-1 text-xs" data-board-review={enabled ? 'on' : 'off'}>
+    <div ref={setting} tabIndex={-1} className="grid min-w-0 gap-1 text-xs" data-board-review={enabled ? 'on' : 'off'}>
       <span className="text-muted">{t('board-review-label')}</span>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1">{t(enabled ? 'board-review-on-now' : 'board-review-off-now')}</span>
-        <Button size="sm" disabled={!api.set || busy} data-board-review-switch="" onClick={() => setAsking(true)}>
+        <Button ref={opener} size="sm" disabled={!api.set || busy} data-board-review-switch="" onClick={() => setAsking(true)}>
           {t(enabled ? 'board-review-turn-off' : 'board-review-turn-on')}
         </Button>
       </div>
       {error && <p role="alert" className="m-0 text-caption text-danger">{error}</p>}
-      <ReviewConfirm enabled={!enabled} open={asking} onCancel={() => setAsking(false)} onConfirm={go} />
+      <ReviewConfirm enabled={!enabled} open={asking} returnFocus={() => opener.current} fallbackFocus={() => setting.current} onCancel={() => setAsking(false)} onConfirm={go} />
     </div>
   );
 }
