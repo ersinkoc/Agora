@@ -202,6 +202,28 @@ describe('the engine', () => {
     expect(laptop.themes.active().id).toBe('slate');
   });
 
+  // A choice made in the same clock tick as the one this device just took from the hub still wins here and on the other device: the
+  // merge takes the hub's choice on a tie, so the time of a changed choice must be later than the one it replaces (as a removal's is).
+  it('keeps a choice made in the same clock tick as the one just received', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_795_600_000_000);
+    try {
+      const hub = fakeHub();
+      const laptop = device();
+      laptop.themes.import(night('Harbour'));
+      laptop.sync.attach(hub.ask);
+      await laptop.tick();
+      const phone = device();
+      phone.sync.attach(hub.ask);
+      await phone.tick();
+      expect(phone.themes.active().name).toBe('Harbour');
+      phone.themes.choose('slate');
+      await phone.tick();
+      expect(phone.themes.active().id).toBe('slate');
+      await laptop.sync.refresh();
+      expect(laptop.themes.active().id).toBe('slate');
+    } finally { clock.mockRestore(); }
+  });
+
   it('writes once after a burst of changes (debounced), and only what differs', async () => {
     const hub = fakeHub();
     const d = device();

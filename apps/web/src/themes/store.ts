@@ -168,9 +168,11 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
   // A theme made or changed here: a new one gets a lasting id; both get this moment as their last edit.
   const edited = (id: string) => { meta.set(id, { uid: meta.get(id)?.uid ?? newUid(), edited: now() }); };
   const persistRemoved = () => write(env.kv, REMOVED_KEY, removed.length ? JSON.stringify(removed) : undefined);
-  // The choice's time moves only when the choice changes (removing a theme that was not chosen is no new choice).
+  // The choice's time moves only when the choice changes (removing a theme that was not chosen is no new choice). A changed choice
+  // is newer than the one it replaces even in the same clock tick: the merge takes the hub's choice on a tie, so a choice made in the
+  // tick of one just received would be undone (as for a removal's mark below).
   const persistChoice = (choice: Record<Scheme, string>, at?: number) => {
-    choiceAt = at ?? (choice.dark !== state.choice.dark || choice.light !== state.choice.light ? now() : choiceAt);
+    choiceAt = at ?? (choice.dark !== state.choice.dark || choice.light !== state.choice.light ? Math.max(now(), Math.min(choiceAt + 1, Number.MAX_SAFE_INTEGER)) : choiceAt);
     write(env.kv, CHOICE_AT_KEY, choiceAt ? String(choiceAt) : undefined);
     write(env.kv, CHOICE_KEY, choice.dark === DEFAULT_THEME.dark && choice.light === DEFAULT_THEME.light ? undefined : JSON.stringify(choice));
   };
