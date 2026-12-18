@@ -92,6 +92,10 @@ impl Board {
     }
 
     fn checkpoint(&self, now_ms: u64) {
+        self.checkpoint_for(&AgentId::new("a"), now_ms);
+    }
+
+    fn checkpoint_for(&self, holder: &AgentId, now_ms: u64) {
         let mut boards = self.server.local_boards.lock().unwrap();
         boards
             .as_mut()
@@ -101,7 +105,7 @@ impl Board {
                 &local_board::CheckpointWrite {
                     project: "p",
                     task: &self.task,
-                    holder: &AgentId::new("a"),
+                    holder,
                     summary: "parser written; tests left",
                     commits: &[COMMIT.to_owned()],
                     branch: "feature/parser",
@@ -379,6 +383,65 @@ fn a_transfer_whose_prompt_is_not_delivered_leaves_the_task_open_with_its_record
         .and_then(|row| row.last_transfer)
         .unwrap();
     assert_eq!(record.claim_revision, done.claim_revision);
+}
+
+#[test]
+fn giving_back_the_second_transfer_keeps_the_first_receipt_and_the_latest_history() {
+    let b = board("second-back");
+    let first_target = AgentId::new("b");
+    let second_target = AgentId::new("c");
+    let initial = b.revision();
+    b.checkpoint(5);
+    let first = b
+        .transfer(3, initial, &first_target, 0xb1, Ok(None))
+        .unwrap();
+    b.checkpoint_for(&first_target, 1_005);
+    let second = b
+        .transfer(4, first.claim_revision, &second_target, 0xc1, Ok(None))
+        .unwrap();
+    let record = last_row(&b.server, &b.task).last_transfer.unwrap();
+    assert_eq!(record.claim_revision, second.claim_revision);
+    assert_eq!(record.from_agent_id, "n/b");
+    assert_eq!(record.to_agent_id, "n/c");
+
+    // Delivery to c failed. Only the receipt for that move must disappear.
+    b.server.give_back(&crate::task_dispatch::Given {
+        agent: second_target,
+        task_id: b.task.clone(),
+        shared: false,
+        anchor: second.anchor,
+        leader: None,
+    });
+    let expected = (
+        transfer_id(3),
+        agora_core::task_transfer::TransferRequest {
+            task_id: b.task.clone(),
+            claim_revision: initial,
+            target: identity("b", 2),
+            target_run: agora_core::RunId::new(transfer_id(0xb1)),
+        },
+        agora_core::task_transfer::TransferOutcome {
+            claim_revision: first.claim_revision,
+        },
+    );
+    let check = |server: &MeshServer| {
+        let row = last_row(server, &b.task);
+        assert!(row.claimed_by_agent_id.is_empty() && row.checkpoint.is_none());
+        assert_eq!(row.claim_revision, 0);
+        assert_eq!(row.last_transfer.as_ref(), Some(&record));
+        let boards = server.local_boards.lock().unwrap();
+        let view = boards
+            .as_ref()
+            .unwrap()
+            .transfer_view("p", &b.task)
+            .unwrap();
+        assert_eq!(view.receipts.entries(), std::slice::from_ref(&expected));
+    };
+    check(&b.server);
+    drop(b.server.local_boards.lock().unwrap().take());
+    let fresh = MeshServer::new(&b.dir.join("m2"), Limits::default()).unwrap();
+    fresh.open_local_boards(&b.dir, "n", &["p".to_owned()].into());
+    check(&fresh);
 }
 
 /// The last public row of card `task` (the board's newest event for it).
