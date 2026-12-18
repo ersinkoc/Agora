@@ -524,8 +524,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   loopback only (`crates/agora-hub/tests/preview_priority.rs`: p95 2.8 ms at 1.9 GB/s toward the node); over a slow link the kernel's
   send buffer can still hold preview bytes ahead of a command (bounded by the credit windows). Measured over a shaped 10 Mbit/s link on
   2026-12-18 (`preview_priority.rs`, `a_command_over_a_slow_link_waits_for_what_the_kernel_holds_of_a_preview`, t-10803): p95 244 ms
-  with one preview connection, 1.47 s with six (42.6 ms alone); the fix (cap the unsent bytes) waits on
-  [ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md).
+  with one preview connection, 1.47 s with six (42.6 ms alone); the fix (cap the unsent bytes,
+  [ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md), Accepted 2026-12-18) is next, after t-10801.
 - The default budgets are "no limit" for the rate and the forward's total (only the chunk, the window and the connection caps hold):
   choose real defaults once previews run against real dev servers.
 

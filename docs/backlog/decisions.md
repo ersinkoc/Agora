@@ -28,14 +28,6 @@ A pin cleared or edited with no restart pauses a shared flow's run on the hub an
 recommended), B reuse `FlowStop` with `task_id` (no: it means the owner's Stop), C do nothing (the loss is bounded). Needs the maintainer's
 schema OK for A. See [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md).
 
-### 2026-12-18 · A keystroke is not held behind a preview on a slow link (ADR-0193, t-10803)
-
-Over a 10 Mbit/s link a command waits behind one 256 KiB credit window per open preview connection (p95 244 ms with one, 1.47 s with
-six; 42.6 ms alone), because the kernel holds what the credit allows. Capping the unsent bytes (`TCP_NOTSENT_LOWAT`, 16 KiB) makes it a
-constant 123 ms at the same preview rate. Options: **1** the cap on both ends, with a new crate edge `agora-hub` → `agora-platform`
-(recommended), 2 the same through a hook the binary passes (no edge), 3 pace preview frames in user space, 4 the node's side only for
-now. See [ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md).
-
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
@@ -44,6 +36,13 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-18 · A keystroke is not held behind a preview on a slow link (ADR-0193, t-10803)
+
+The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
+[ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md) is Accepted with option 1: `TCP_NOTSENT_LOWAT` at 16 KiB on both
+ends of a link (the hub's accepted sockets and the node's dial), through `agora-platform`, with the new edge `agora-hub` →
+`agora-platform`. Windows keeps today's behaviour. Built by agent-279 after t-10801; reader agent-249, numbers before and after.
 
 ### 2026-12-18 · A machine says whether its confined agents get namespaces of their own (ADR-0151, t-10724)
 

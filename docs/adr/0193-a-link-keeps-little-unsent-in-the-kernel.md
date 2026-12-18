@@ -1,5 +1,5 @@
 # 0193. A link keeps little unsent in the kernel, so a keystroke is not held behind a preview
-Status: Proposed
+Status: Accepted 2026-12-18 (the maintainer, about 23:35, relayed by agent-224: "adr ler için önerilerini onaylıyorum"), option 1 at 16 KiB
 Date: 2026-12-18
 Task: t-10803
 
@@ -7,6 +7,9 @@ Proposed by blackview/agent-279 for the project leader (agent-224), from the fol
 [ADR-0088](0088-preview-an-agents-local-web-server-in-the-window.md) (`docs/backlog/follow-ups.md`, Previews): "over a slow link the kernel's send
 buffer can still hold preview bytes ahead of a command (bounded by the credit windows): measure on a real remote node and, if needed,
 cap the link's send buffer or pace preview frames". It adds a crate dependency edge, which AGENTS.md puts to the maintainer.
+
+**Decided:** option 1 at 16 KiB, the edge `agora-hub` → `agora-platform` allowed. Built by agent-279 after t-10801, read by agent-249,
+with numbers before and after in the commit.
 
 ## Context
 
