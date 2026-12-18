@@ -28,8 +28,10 @@ export function reviewMayDecide(api: ReviewApi | undefined, writer: string | und
  *  (Backlog). The person still decides with that button; `n` grows with each request. */
 export type ReviewAsk = { decision: 'accept' | 'return'; n: number; /** ADR-0163: what follows a Return this ask led to (To do's stage). */ then?: () => Promise<void> };
 
-export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: {
+export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline }: {
   projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
+  /** t-10701: read in a list's row (Accept several): no rule above it, and a small Read report. */
+  inline?: boolean;
 }) {
   const api = useContext(BoardReviewContext);
   const hasApi = !!(api && (!writer || api.readLocal));
@@ -112,8 +114,8 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask }: 
   // t-3918: focus can land here from the card's "Move to" while Enter is still down; a held key's repeats never press the button, so
   // the decision is always a fresh press.
   const noRepeat = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (event.repeat) event.preventDefault(); };
-  return <div className="grid min-w-0 gap-1.5 border-t border-line pt-1.5 text-sm">
-    {!report && <button type="button" className="kit-btn kit-btn--ghost min-h-11 w-fit" disabled={busy}
+  return <div className={`grid min-w-0 gap-1.5 text-sm ${inline ? '' : 'border-t border-line pt-1.5'}`}>
+    {!report && <button type="button" className={`kit-btn kit-btn--ghost w-fit ${inline ? 'kit-btn--sm -ms-2' : 'min-h-11'}`} disabled={busy}
       onClick={() => void read()}>{t('board-review-read')}</button>}
     {report && <>
       <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{visible(report.summary ?? '')}</p>

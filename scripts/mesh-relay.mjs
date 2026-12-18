@@ -2,7 +2,7 @@
 // carries the test's connections from inside its tree, on `<home>/r/<agent>.sock`; the agent's own is `<home>/m/<agent>.sock`).
 // The relay is an AF_UNIX socket. Node cannot open one by path on Windows (`net.connect(path)` is a named pipe there: ENOTSOCK), so the
 // lines go through `agora mesh stdio --socket <path>` as a child process, the same on every system (t-6803).
-// Used by e2e-flow, e2e-flow-shared, e2e-team, e2e-machine-board-edit and screenshots-office-states.
+// Used by e2e-flow, e2e-flow-shared, e2e-team, e2e-machine-board-edit, e2e-review-accept-several and screenshots-office-states.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';

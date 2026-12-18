@@ -21,6 +21,9 @@ In Review, **Read report** opens the summary and references. The owner chooses *
 Returning makes the task open again. An agent that wants to continue must claim it again. The return itself sends
 no task prompt. An agent can include `status: "review"` in `task_list` to see items waiting for a decision.
 
+To accept several reports at once, choose **Choose several** at the head of Review, choose the cards (or **Choose all**), then
+**Accept N…**: the list shows each report before you confirm, and a report that changed after you chose it is not accepted.
+
 ## Give a task
 
 On a Backlog card, choose **Give to an agent**. Pick a running agent from the project on a connected machine that

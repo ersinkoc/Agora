@@ -179,6 +179,17 @@ parent's accepted subtasks, and under the columns the files the project's agents
 accepted tasks are posted, whether whoever gave a task hears it was accepted, whether idle agents take marked tasks and from which
 machines and kinds, with why either is paused), each change saved and read back from the hub as the web card does.
 
+**Accept several** (t-10701). With two or more reports waiting, the Review column's head has **Choose several** for the person who
+decides there. Each Review card then has a box, and a click on the card or its box chooses it (Shift chooses the run from the last one
+in the column's order). A bar under the columns says how many are chosen, with **Choose all** (the reports waiting at that moment; later
+ones are never added), **Clear** and **Accept N…**; the column's head has **Cancel**. Accept lists the chosen reports, each readable in
+place, and says what follows (they move to Done, tasks that wait on them can start, agents get no prompt) before **Accept N tasks**. The
+window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had when it was chosen:
+a report that changed since then is not accepted unread (it is skipped, or its board refuses it as stale). The dialog counts the run,
+and **Stop** keeps what is already accepted; closing it leaves the run going, with its count in the bar. The result says how many were
+accepted and why each other one was not, and those stay chosen. Return stays one card at a time. A machine's own board signs each
+decision right before its own send, as its card's Accept does.
+
 Members see accepted-task notices in **Team chat** for the shared projects they can access. The owner chooses each project's channel
 in **Board settings**. Reading the report still uses the shared board's report action.
 [Light theme](../screenshots/member-notices-2026-12-09/member-notices-light.png) ·

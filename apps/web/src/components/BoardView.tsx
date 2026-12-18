@@ -19,6 +19,7 @@ import { assignMachineColours, defaultMachineColour, machineColourVar, useMachin
 import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview, BoardReviewContext, reviewMayDecide, type ReviewAsk } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
+import { useReviewBatch, type ReviewChoose } from './ReviewBatch';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { BoardReviewSwitch, BoardReviewSwitchContext } from './BoardReviewSwitch';
 import { ProjectWorkspaces } from './ProjectBoard';
@@ -158,7 +159,7 @@ export function createdByText(createdBy: string, machine?: string): string {
   return t('board-task-created-by-on-machine', { name: visible(createdBy), machine: visible(machine) });
 }
 
-function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale }: {
+function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale, choose }: {
   task: BoardCard;
   /** The column it shows in. */
   at: ColumnId;
@@ -186,6 +187,8 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   dragging?: boolean;
   dropEdge?: 'before' | 'after';
   stale?: boolean;
+  /** t-10701: while the person chooses reports to accept together, this card's box. */
+  choose?: ReviewChoose;
 }) {
   const actions = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLLIElement>(null);
@@ -223,15 +226,22 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
-    <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
+    <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected || choose?.on ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined} data-review-chosen={choose ? choose.on : undefined}
       {...mergeHandlers(contextMenu(t('board-menu', { title }), menuItems), { onClick: (event: ReactMouseEvent<HTMLLIElement>) => {
-        if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) onSelect();
+        if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) {
+          if (choose) choose.toggle(event.shiftKey); else onSelect();
+        }
       } })}>
-      <button type="button" className="min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
+      {choose ? <div className="flex min-w-0 items-start gap-2">
+        <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
+          onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />
+        <span className="min-w-0 text-strong font-semibold wrap-anywhere" dir="auto" title={title}>{plain(title, TITLE_MAX)}</span>
+      </div>
+      : <button type="button" className="min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
         dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
           onSelect();
           if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
-        }}>{plain(title, TITLE_MAX)}</button>
+        }}>{plain(title, TITLE_MAX)}</button>}
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
@@ -292,7 +302,7 @@ function AddToTodo({ onAdd, row }: { onAdd: (trigger: HTMLElement) => void; /** 
     onClick={event => onAdd(event.currentTarget)}><Icon name="plus" /></button>;
 }
 
-function LaneHead({ lane, id, colours, onAdd }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void }) {
+function LaneHead({ lane, id, colours, onAdd, action }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void; /** t-10701: the Review column's Choose several. */ action?: ReactNode }) {
   const look = lane.by === 'column' ? COLUMN_LOOK[lane.column]
     : lane.by === 'machine' ? { tone: 'plain', icon: 'monitor' } as const
     : lane.agent ? { tone: 'working', icon: 'terminal' } as const : { tone: 'plain', icon: 'stack' } as const;
@@ -304,6 +314,7 @@ function LaneHead({ lane, id, colours, onAdd }: { lane: Lane; id: string; colour
       {lane.by === 'machine' && lane.machine.id && <MachineDot id={lane.machine.id} colours={colours} />}
       <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
       {onAdd && <AddToTodo onAdd={onAdd} />}
+      {action}
     </h3>
   );
 }
@@ -514,6 +525,9 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     setLaneTab(`col:${columnOf(parent, todo)}`);
   };
   const lanes = lanesOf(tasks, activeQuery, shown, board.reviewEnabled, reveal?.id, todo);
+  // t-10701: several reports in Review chosen and accepted together; Shift chooses a run of them in the column's order.
+  const reviewLane = lanes.find(lane => lane.by === 'column' && lane.column === 'review');
+  const batch = useReviewBatch(board, useMemo(() => reviewLane?.cards.map(card => card.id) ?? [], [reviewLane]));
   // ADR-0095 Amendment A (t-2315): a local board's card is given on its writer's machine, while the hub published that machine's link with
   // `task.dispatch.local_writer.v1`.
   const canGive = useCanGive(board.writer && !offersLocalGive(board.writer.id) ? '' : board.projectId, board.writer?.id);
@@ -630,7 +644,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
         if (columns === 0 || !(event.target instanceof Element)) return;
         const card = event.target.closest<HTMLElement>('[data-task-id]');
         const task = card && tasks.find(item => item.id === card.dataset.taskId);
-        if (card && task) { setMoveStatus(''); drag.start(event, task, card, plain(visible(task.title), TITLE_MAX)); }
+        if (card && task && !batch.chooseFor(task.id)) { setMoveStatus(''); drag.start(event, task, card, plain(visible(task.title), TITLE_MAX)); }
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
@@ -652,7 +666,9 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
               className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-line p-2 ${tabLane ? '' : columns > 0 ? 'flex-[1_0_15rem]' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
-              {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined} />}
+              {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined}
+                action={lane === reviewLane ? batch.head : undefined} />}
+              {tabLane && lane === reviewLane && batch.head && <div className="flex justify-end">{batch.head}</div>}
               {/* A phone's tabs draw no head: the To do tab's panel has the add at its top. */}
               {tabLane && lane.by === 'column' && lane.column === 'todo' && addTodo && <AddToTodo onAdd={addTodo} row />}
               {lane.by === 'column' && lane.column === 'done' && board.shared && !board.frozen && api?.edit && <ArchiveDone projectId={board.projectId} ids={archivableDone(board.tasks)} edit={api.edit} />}
@@ -665,7 +681,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
                   const position = found < 0 ? undefined : found;
                   const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
                   return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} writerName={board.writer?.name} flowKey={flowKeyOf(board)} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
-                  stale={taskIsStale(task, now)}
+                  stale={taskIsStale(task, now)} choose={batch.chooseFor(task.id)}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
                   moveRights={moveRights} onMove={(move, target, trigger) => runMove(task, move, target, trigger)}
@@ -685,6 +701,8 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
           );
         })}
       </div>}
+      {batch.bar}
+      {batch.dialog}
       {activeDialog}
       {drag.view && <div aria-hidden data-board-drag-ghost className="kit-card pointer-events-none fixed z-50 max-w-64 border-line bg-surface-raised p-2 text-sm text-strong shadow-lg"
         style={{ left: drag.view.at.x + 12, top: drag.view.at.y + 12 }} dir="auto">{drag.view.title}</div>}

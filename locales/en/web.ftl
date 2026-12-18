@@ -3995,6 +3995,58 @@ board-review-return = Return to Backlog
 board-review-accept = Accept
 board-review-read-failed = Could not load this report. Try again.
 board-review-decision-failed = Could not save this decision. Check the task and try again.
+board-batch-choose = Choose several
+board-batch-cancel = Cancel
+board-batch-bar = Accept several
+board-batch-choose-card = Choose { $title }
+board-batch-chosen = { $count } chosen
+board-batch-all = Choose all { $count }
+board-batch-clear = Clear
+board-batch-show = Show
+board-batch-accept =
+    { $count ->
+        [one] Accept 1…
+       *[other] Accept { $count }…
+    }
+board-batch-confirm-title =
+    { $count ->
+        [one] Accept 1 task?
+       *[other] Accept { $count } tasks?
+    }
+board-batch-confirm-body = Each report is accepted as it was when you chose it. A report that changed since then is skipped, not accepted.
+board-batch-note-done =
+    { $count ->
+        [one] This task moves to Done.
+       *[other] These { $count } tasks move to Done.
+    }
+board-batch-note-waits = Tasks that wait on them can start.
+board-batch-note-quiet = Agents get no prompt. Return stays one task at a time.
+board-batch-keep = Keep choosing
+board-batch-go =
+    { $count ->
+        [one] Accept 1 task
+       *[other] Accept { $count } tasks
+    }
+board-batch-running = Accepting… { $done } of { $total }
+board-batch-running-body = You can close this; the rest go on. Stop keeps what is already accepted.
+board-batch-stop = Stop
+board-batch-row-accepted = Accepted
+board-batch-row-not = Not accepted
+board-batch-row-next = Waiting
+board-batch-result-title = { $done } of { $total } accepted
+board-batch-result-body =
+    { $count ->
+        [one] 1 was not accepted and stays chosen.
+       *[other] { $count } were not accepted and stay chosen.
+    }
+board-batch-result-all = All of them are in Done.
+board-batch-why-stale = A newer report came in after you chose it. Read it first.
+board-batch-why-gone = It is no longer in Review.
+board-batch-why-grant = Its machine asks you to allow this first. Answer it, then accept again.
+board-batch-why-refused = You cannot decide on this board.
+board-batch-why-failed = It could not be saved. Try again.
+board-batch-why-unsent = Not sent: you stopped before it.
+board-batch-close = Close
 
 # Live 3D office
 office-view = 3D Office

@@ -1,0 +1,178 @@
+// t-10701 end to end: the owner chooses several reports in Review and accepts them together, against a real hub and two real nodes
+// with a fake agent (agora-fake-agent). No real coding agent or account is used.
+// - The project has a clone on each of two machines, `desk` and `lap`, so its board is the hub's shared board; the owner turns its
+//   Review on in the board's settings (ADR-0125 Amendment C).
+// - Agent A on desk creates, claims and reports three tasks, which wait in Review.
+// - The owner chooses all three (Choose several, then Choose all), and Accept 3 lists them for a confirm.
+// - While the confirm is open, a second window of the owner returns the middle task and A reports it again: its report is newer than
+//   the one chosen. Accept then takes the first and the third to Done, never the middle one (its newer report was not read), says so,
+//   and leaves it chosen after Close.
+// - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
+// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
+// AGORA_SCREENSHOTS=<dir> also saves screenshots of choosing, the confirm and the result in both themes.
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { startStack } from './browser-harness.mjs';
+import { meshRelay } from './mesh-relay.mjs';
+import { goPlace, shellShown } from './e2e-frame.mjs';
+
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const flat = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+// The project, made before the stack: one repository and a clone of it for each machine (the same project id, so one shared board).
+const own = mkdtempSync(join(tmpdir(), 'agt-accept-several-'));
+const origin0 = join(own, 'origin');
+const uuid = randomUUID();
+const pid = `id:${uuid}`;
+mkdirSync(origin0);
+const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+const gitIn = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { env: genv, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+writeFileSync(join(origin0, '.agent-project.json'), JSON.stringify({ project_id: uuid }) + '\n');
+gitIn(origin0, 'init', '-q', '-b', 'main');
+gitIn(origin0, 'add', '.');
+gitIn(origin0, 'commit', '-q', '-m', 'init');
+const deskDir = join(own, 'desk-clone');
+const lapDir = join(own, 'lap-clone');
+for (const d of [deskDir, lapDir]) execFileSync('git', ['clone', '-q', origin0, d], { env: genv, stdio: 'ignore' });
+
+let stack;
+const clients = [];
+try {
+  stack = await startStack({ groupBy: 'project', logDir: own, ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
+  const { page, bin, home, addNode, origin } = stack;
+  page.setDefaultTimeout(15000);
+  const fake = join(dirname(bin), 'agora-fake-agent');
+  writeFileSync(join(home, 'manifests/probe.toml'), `kind = "probe"\ndisplay_name = "probe"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter", "--relay-session"]\n`);
+  const desk = await addNode({ id: 'desk', project: deskDir, hostname: 'desk' });
+  await addNode({ id: 'lap', project: lapDir, hostname: 'lap' });
+  const a = desk.run(['agent', 'start', 'probe', '--cwd', deskDir]).match(/agent-\d+/)?.[0];
+  check(!!a, `agent A starts on desk (${a})`);
+  const ma = await meshRelay(bin, desk.home, a, 'e2e-accept-several');
+  clients.push(ma);
+  const until = async (ok, ms = 20000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await ok();
+      if (v) return v;
+      if (Date.now() > end) return false;
+      await sleep(300);
+    }
+  };
+  const task = async (taskId) => (await ma.tool('task_list', { task_id: taskId }))?.[0];
+  const said = (x) => JSON.stringify(x).slice(0, 200);
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name, target, on = page) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await on.emulateMedia({ colorScheme: theme });
+      await on.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await on.waitForTimeout(300);
+      await (target ?? on).screenshot({ path: join(shots, `accept-several-${name}-${theme}.png`), animations: 'disabled' });
+    }
+    await on.emulateMedia({ colorScheme: null });
+  };
+  const openBoard = async (on) => {
+    await on.goto(`${origin}/#/`);
+    for (let i = 0; i < 3 && (await on.getByRole('dialog').count()); i++) await on.keyboard.press('Escape');
+    await sleep(1000);
+    if (!(await shellShown(on))) throw new Error('e2e-review-accept-several needs the window shell (AGORA_E2E_FRAME=shell or unset)');
+    await goPlace(on, 'Board');
+    await on.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ }).first().click();
+    const button = on.locator(`button[data-project-id="${pid}"]:visible`).first();
+    await button.waitFor({ timeout: 30000 });
+    await button.click();
+    await on.locator('[data-project-tab="tasks"]').waitFor();
+  };
+
+  // ---- Review on, from the board's settings.
+  await openBoard(page);
+  await page.locator('[data-project-tab="settings"]').click();
+  await page.locator('[data-board-review-switch]').click();
+  await page.locator('[data-review-confirm="on"] [data-review-confirm-go]').click();
+  check(!!await until(async () => (await page.locator('[data-board-review]').getAttribute('data-board-review').catch(() => null)) === 'on'),
+    'the owner turns the shared board\'s Review on');
+
+  // ---- Three reports from A.
+  const titles = ['e2e accept several: one', 'e2e accept several: two', 'e2e accept several: three'];
+  const ids = [];
+  for (const title of titles) {
+    const id = (await ma.tool('task_create', { title }))?.task_id;
+    const claimed = id && await ma.tool('task_claim', { task_id: id });
+    const reported = id && await ma.tool('task_complete', { task_id: id, summary: `report of ${title}` });
+    check(!!id && !claimed?.error && !reported?.error, `A reports ${title} (${said(reported)})`);
+    ids.push(id);
+  }
+  check(!!await until(async () => (await Promise.all(ids.map(task))).every((x) => x?.status === 'review')), 'the three tasks wait in Review');
+
+  // ---- Choose all three, then Accept 3.
+  await page.locator('[data-project-tab="tasks"]').click();
+  const review = page.locator('[data-column="review"]');
+  const choose = page.locator('[data-review-batch="choose"]');
+  await choose.waitFor({ timeout: 30000 });
+  await until(async () => (await review.locator('li[data-task-id]').count()) === 3);
+  await choose.click();
+  await page.locator('[data-review-batch="all"]').click();
+  const bar = page.locator('[data-review-batch-bar]');
+  check(/3 chosen/.test(flat(await bar.innerText())), `Choose all chooses the three reports (${flat(await bar.innerText())})`);
+  await shoot('chosen', page.locator('[data-board-frame]'));
+  await page.locator('[data-review-batch="accept"]').click();
+  const confirm = page.locator('[data-review-batch-dialog="confirm"]');
+  await confirm.waitFor();
+  check((await confirm.locator('[data-review-batch-row]').count()) === 3 && /Accept 3 tasks\?/.test(await confirm.innerText()),
+    'Accept 3 lists the three reports and asks first');
+  check(/Tasks that wait on them can start/.test(await confirm.innerText()), 'the confirm says that waiting tasks can start');
+  await shoot('confirm', confirm);
+
+  // ---- Meanwhile, from a second window: the owner returns the middle task, and A reports it again (a newer report).
+  const other = await page.context().newPage();
+  await openBoard(other);
+  const middle = other.locator('li[data-task-id]').filter({ hasText: titles[1] }).first();
+  await middle.waitFor({ timeout: 30000 });
+  await middle.getByRole('button', { name: 'Read report', exact: true }).click();
+  await middle.getByRole('button', { name: 'Return to Backlog', exact: true }).click();
+  check(!!await until(async () => (await task(ids[1]))?.status === 'open'), 'a second window returns the middle task');
+  await other.close();
+  const again = await ma.tool('task_claim', { task_id: ids[1] });
+  const rereported = await ma.tool('task_complete', { task_id: ids[1], summary: 'a newer report' });
+  check(!again?.error && !rereported?.error && !!await until(async () => (await task(ids[1]))?.status === 'review'),
+    `A reports the middle task again (${said(rereported)})`);
+  await sleep(1500); // the window's board takes the newer report
+
+  // ---- Accept: the first and the third are accepted, the middle one is not, and stays chosen.
+  await confirm.locator('[data-review-batch="go"]').click();
+  const result = page.locator('[data-review-batch-dialog="result"]');
+  await result.waitFor({ timeout: 30000 });
+  const text = flat(await result.innerText());
+  check(/2 of 3 accepted/.test(text), `the result says 2 of 3 accepted (${text})`);
+  check(/A newer report came in after you chose it/.test(text) && (await result.locator(`[data-review-batch-row="${ids[1]}"]`).count()) === 1,
+    'the middle task is named with its reason');
+  await shoot('result', result);
+  const states = await until(async () => {
+    const all = await Promise.all(ids.map(task));
+    return all[0]?.status === 'done' && all[2]?.status === 'done' ? all : false;
+  });
+  check(!!states, `the first and the third are Done (${said(states)})`);
+  check((await task(ids[1]))?.status === 'review', 'the middle task, whose newer report was not read, still waits in Review');
+  await result.locator('[data-review-batch="close"]').click();
+  await result.waitFor({ state: 'detached' });
+  const left = review.locator('li[data-task-id]').filter({ hasText: titles[1] }).first();
+  check(await left.getAttribute('data-review-chosen') === 'true', 'after Close the middle task stays chosen');
+  check(/1 chosen/.test(flat(await bar.innerText())), `the bar says 1 chosen (${flat(await bar.innerText())})`);
+  const errors = stack.errors ?? [];
+  check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(' | ')})`);
+} catch (e) {
+  console.log(`FAIL ${e.stack ?? e}`);
+  failed++;
+} finally {
+  for (const c of clients) c.close();
+  await stack?.close();
+  rmSync(own, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} check(s) failed` : 'e2e-review-accept-several: all checks passed');
+process.exit(failed ? 1 : 0);

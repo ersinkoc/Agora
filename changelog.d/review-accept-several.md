@@ -1,0 +1,1 @@
+- The board's Review column can accept several reports at once: **Choose several**, choose the cards or **Choose all**, then **Accept**. Each report is accepted as it was when you chose it; one that changed since then is left for you to read (t-10701).

@@ -971,6 +971,8 @@
 /* A touch screen (a phone, a tablet at any width): everything a finger presses has a hit area of at least --tap, buttons, tabs, rows,
    icon buttons, chips that act and the menu tiles. They grow on touch only; with a mouse they keep their dense size. */
 @media (pointer: coarse) {
+  /* t-10701: the Review card's box takes a finger (the card around it toggles too). */
+  .review-choose { width: 1.375rem; height: 1.375rem; }
   /* An iPhone zooms the page into a field whose text is under 16px and leaves it zoomed. The size is set here, not a limit on zooming in
      the viewport tag, which would take pinching from those who need it. */
   input:not([type='checkbox'], [type='radio'], [type='color'], [type='range']), select, textarea, [contenteditable='true'] { font-size: max(16px, 1rem) !important; }
@@ -1626,6 +1628,20 @@
   .kit-dialog__title { @apply m-0 font-semibold normal-case tracking-normal text-ink; font-size: var(--text-title); }
   .kit-dialog__body { @apply col-start-2 m-0 text-muted; }
   .kit-dialog__actions { @apply col-span-2 mt-4 flex flex-wrap justify-end gap-2; }
+
+  /* t-10701: accept several reports in Review. The bar docks under the columns while the person chooses; the dialog lists the chosen
+     reports (each readable in place), then the run, then what was not accepted. */
+  .review-batch-bar { @apply flex flex-none flex-wrap items-center gap-2 border-t border-line bg-surface-1 px-3 py-2 text-sm; }
+  .review-batch-bar > [data-review-batch='accept'] { margin-inline-start: auto; }
+  .review-choose { @apply mt-0.5 size-4 shrink-0 cursor-pointer; accent-color: var(--accent); }
+  .review-batch.kit-dialog { width: min(36rem, calc(100vw - 2rem)); }
+  .review-batch__progress { @apply col-span-2 mt-2 h-1.5 w-full appearance-none overflow-hidden rounded-full bg-surface-0; }
+  .review-batch__progress::-webkit-progress-bar { background: var(--surface-0); }
+  .review-batch__progress::-webkit-progress-value { background: var(--state-finished); }
+  .review-batch__progress::-moz-progress-bar { background: var(--state-finished); }
+  .review-batch__rows { @apply col-span-2 m-0 mt-3 grid list-none overflow-y-auto overscroll-contain p-0 text-sm; max-height: min(22rem, 50vh); }
+  .review-batch__row { @apply grid min-w-0 gap-1 border-t border-line py-2; }
+  .review-batch__notes { @apply col-span-2 m-0 mt-2 grid list-disc gap-0.5 rounded-s bg-surface-1 py-2 pe-3 ps-7 text-caption text-muted; }
 }
 
 /* Settings (redesign PR 8): each section as a card with setting rows. Built from the kit; these are its layout only. */
