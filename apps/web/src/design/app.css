@@ -1340,6 +1340,9 @@
   .kit-avatar--s { @apply rounded-xs; width: 1.125rem; height: 1.125rem; font-size: 0.625rem; }
   .kit-avatar--l { width: 2.25rem; height: 2.25rem; font-size: var(--text-strong); }
   .kit-avatar__icon { width: 62%; height: 62%; background-color: currentColor; mask: var(--icon) center / contain no-repeat; -webkit-mask: var(--icon) center / contain no-repeat; }
+  /* S7 on WHITE: forced colours set a background to Canvas, so the mark (a background through its mask) was the page's own colour and
+     gone, in rings and everywhere else; it takes the text's system colour there. */
+  @media (forced-colors: active) { .kit-avatar__icon { forced-color-adjust: none; background-color: CanvasText; } }
   .kit-avatar__dot { @apply absolute rounded-full bg-needs-you; inset-block-start: -3px; inset-inline-end: -3px; width: 0.5625rem; height: 0.5625rem; box-shadow: 0 0 0 2px var(--surface-1); }
 
   .kit-card { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink; }
