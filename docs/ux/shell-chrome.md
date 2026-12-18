@@ -130,6 +130,8 @@ The old right rail's five places as tabs, beside the main area, never over it (t
   the Needs you place. It never repeats a request the main area shows: on Home it leaves out Home's first and lists the others, or
   "Nothing else waits" (t-4267; `screens/sidebar-{home,needs}-{1440,1280}-{dark,light}.png`). On the Needs you place it has no Needs
   you tab, as the main area is that place: it opens on the next subject, and the subject this browser chose stays saved (t-5470).
+- **Projects** lists the person's list as Board does (ADR-0157): a project removed from the left list is not offered here, and each
+  row has the same ⋯ (Pin, Colour, Remove from list, with Undo) (t-10620).
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 

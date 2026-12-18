@@ -16,6 +16,7 @@ import type { StartChoice } from './StartApproval';
 import { EmptyState } from './EmptyState';
 import { Icon } from './Icon';
 import { SharedBoards } from './SharedBoards';
+import { isProjectRemoved, useProjectList } from '../net/projectList';
 import { StateBadge } from './StateBadge';
 import { ChannelNotices, TeamChat } from './TeamChat';
 import { TeamChatComposer } from './TeamChatComposer';
@@ -187,6 +188,9 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   // While this list is on screen the attention toast is hidden: it would be a third copy of what is here.
   useEffect(() => (tab === 'needs' ? needsPanel.show() : undefined), [tab]);
   const notices = useContext(ChannelNotices);
+  // t-10620 (ADR-0157): the projects listed here are the person's list, as Board's: a project removed from it is not offered again.
+  const list = useProjectList();
+  const kept = boards.filter((b) => !isProjectRemoved(list, b.projectId));
   // An agent is listed once: by its request's card when it has one (the card opens the agent: a start's and a switch's too, redesign PR 5),
   // else by its row (it waits in its terminal). A switch's card of a shape this window does not understand can be dismissed here, so its
   // agent keeps its row.
@@ -220,13 +224,13 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
           {loadChanges && a.workspaceRef && <ChangeFilesDisclosure key={`${a.workspaceRef.node}/${a.workspaceRef.id}`} agent={a} load={loadChanges} />}
         </li>)}
       </ul>)}
-    {tab === 'board' && boards.length > 0 && <SharedBoards boards={boards} />}
-    {tab === 'board' && <MissingProjects machines={machines ?? []} below={boards.length > 0} />}
+    {tab === 'board' && kept.length > 0 && <SharedBoards boards={kept} menus={fleet} />}
+    {tab === 'board' && <MissingProjects machines={machines ?? []} below={kept.length > 0} />}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
     {tab === 'messages' && <TeamChatComposer fleet={fleet} />}
     {tab === 'clipboard' && <ClipboardPanel now={now} />}
     {tab === 'usage' && <SideUsage fleet={fleet} machines={machines ?? []} />}
-    {tab === 'board' && boards.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
+    {tab === 'board' && kept.length === 0 && !machines?.some((m) => m.missingProjects?.length) && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;
 }
 

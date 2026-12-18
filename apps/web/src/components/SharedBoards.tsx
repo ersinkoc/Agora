@@ -5,6 +5,9 @@ import { BoardView } from './BoardView';
 import { Icon } from './Icon';
 import { ProjectBoard } from './ProjectBoard';
 import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
+import { ProjectMenu, projectRowActions, useProjectRemoval } from './SidebarProjects';
+import { runningInProject, useProjectList } from '../net/projectList';
+import type { AgentTileModel } from '../model';
 
 export const ShowAcceptedTasks = createContext(false);
 
@@ -34,7 +37,11 @@ export function acceptedTaskNotices(boards: readonly BoardModel[]): AcceptedTask
   return notices.slice(0, NOTICE_LIMIT);
 }
 
-export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
+// t-10620: `menus` (the right sidebar's Projects, given the agents): each row has the project's ⋯ as the left list's rows (Pin, Colour,
+// Remove from list), and a removal shows its Undo line over the list.
+export function SharedBoards({ boards, menus }: { boards: readonly BoardModel[]; menus?: readonly AgentTileModel[] }) {
+  const list = useProjectList();
+  const removal = useProjectRemoval(runningInProject(menus ?? []), 'm-0');
   const owner = useContext(ShowAcceptedTasks);
   const notices = useMemo(() => owner ? acceptedTaskNotices(boards) : [], [boards, owner]);
   const [opened, setOpened] = useState<{ key: string; trigger: HTMLButtonElement }>();
@@ -72,7 +79,17 @@ export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
         })}
       </ul>
     </details>}
-    {boards.map(board => <ProjectBoard key={boardKey(board)} board={board} showIdentity={(nameCounts.get(board.project) ?? 0) > 1} onOpen={trigger => open(board, trigger)} />)}
+    {menus && removal.line}
+    {boards.map(board => {
+      const row = <ProjectBoard key={boardKey(board)} board={board} showIdentity={(nameCounts.get(board.project) ?? 0) > 1} onOpen={trigger => open(board, trigger)} />;
+      if (!menus) return row;
+      const item = { key: board.projectId, name: board.project, pinned: !!list.get(board.projectId)?.pinned };
+      return <div key={boardKey(board)} className="group relative rounded-m bg-surface-0" data-side-project={board.projectId}>
+        {row}
+        <span className={projectRowActions} data-group-actions><ProjectMenu row={item} onRemove={() => removal.ask(item)} className="ide-iconbtn size-6" /></span>
+      </div>;
+    })}
+    {menus && removal.dialog}
     {active && <BoardView key={boardKey(active)} board={active} machines={machines} onClose={() => setOpened(undefined)} returnFocus={opened?.trigger} />}
   </div>;
 }

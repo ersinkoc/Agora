@@ -1,0 +1,40 @@
+// @vitest-environment jsdom
+// t-10620 (the maintainer, 2026-12-18): the right sidebar's Projects tab follows the person's list (ADR-0157) and each row has the
+// project's ⋯, so a project removed from the left list is not offered again and one can be removed here.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import { removeProject, resetProjectList } from '../net/projectList';
+import type { BoardModel } from '../net/view';
+import type { AgentTileModel } from '../model';
+import { Details } from './Inspector';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); localStorage.clear(); resetProjectList(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.replaceChildren(); localStorage.clear(); resetProjectList(); });
+
+const board = (projectId: string, project: string): BoardModel => ({ projectId, project, folders: [{ nodeId: 'laptop', machine: 'Laptop', path: `~/src/${project}` }], tasks: [], leases: [] });
+const none = { attention: [], approvals: [], changed: [], boards: [], messages: [], onOpen: () => {} };
+const agent: AgentTileModel = { id: 'laptop/a', name: 'codex · teal', accent: 'var(--agent-teal)', machine: 'Laptop', machineId: 'laptop', workspace: 'shop', project: 'shop', projectId: 'p-shop', state: 'working', preview: '' };
+
+describe("the right sidebar's Projects tab", () => {
+  it('leaves out a project removed from the list, and each row has its ⋯', () => {
+    const boards = [board('p-shop', 'shop'), board('p-docs', 'docs')];
+    act(() => root.render(<Details tab="board" {...none} fleet={[agent]} boards={boards} />));
+    expect([...host.querySelectorAll('[data-side-project]')].map((r) => r.getAttribute('data-side-project'))).toEqual(['p-shop', 'p-docs']);
+    expect(host.querySelector('[data-side-project="p-docs"] button[aria-label="Actions for docs"]')).not.toBeNull();
+    act(() => removeProject('p-docs'));
+    expect([...host.querySelectorAll('[data-side-project]')].map((r) => r.getAttribute('data-side-project'))).toEqual(['p-shop']);
+  });
+
+  it('says there is nothing when every project was removed', () => {
+    act(() => removeProject('p-shop'));
+    act(() => root.render(<Details tab="board" {...none} fleet={[agent]} boards={[board('p-shop', 'shop')]} />));
+    expect(host.querySelector('[data-side-project]')).toBeNull();
+    expect(host.textContent).toContain('No projects');
+  });
+});
