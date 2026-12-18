@@ -6631,6 +6631,44 @@ fn root_update_publisher_idle(directory: &std::path::Path) -> io::Result<()> {
     }
 }
 
+/// t-8317: whether a claimed submission still waits in the inbox, which makes every publisher refuse (`WouldBlock`). This is the
+/// publisher's own check, so doctor's advice matches what `agora update` meets.
+pub(crate) fn root_update_submission_waiting(inbox: &fs::File) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    let directory = std::path::PathBuf::from(format!("/proc/self/fd/{}", inbox.as_raw_fd()));
+    match root_update_publisher_idle(&directory) {
+        Ok(()) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// t-8317: remove the stages publishers stopped before their cleanup left in the inbox, named by `unique_tmp_suffix` for another
+/// process. The caller holds the publish lock, so none of them belongs to a publisher still running. A link is removed, never
+/// followed, and `remove_dir_all` does not follow the links inside a stage. Best effort: what stays is never read.
+fn remove_stopped_root_update_stages(directory: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let own = std::process::id();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name
+            .to_str()
+            .and_then(super::split_temporary)
+            .is_some_and(|(base, pid)| base.is_empty() && pid != own)
+        {
+            continue;
+        }
+        let _ = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => fs::remove_dir_all(entry.path()),
+            Ok(_) => fs::remove_file(entry.path()),
+            Err(_) => continue,
+        };
+    }
+}
+
 pub(crate) fn publish_root_update_assets(
     inbox: &fs::File,
     source: &std::path::Path,
@@ -6659,6 +6697,7 @@ pub(crate) fn publish_root_update_assets(
     let _lock = PublishLock(inbox);
     let directory = std::path::PathBuf::from(format!("/proc/self/fd/{fd}"));
     root_update_publisher_idle(&directory)?;
+    remove_stopped_root_update_stages(&directory);
     let stage = directory.join(super::unique_tmp_suffix());
     fs::DirBuilder::new().mode(0o700).create(&stage)?;
     let result = (|| {
@@ -6706,7 +6745,10 @@ pub(crate) fn publish_root_update_assets(
     result
 }
 
-pub(crate) fn read_root_update_status(path: &std::path::Path, max: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_root_update_status(
+    path: &std::path::Path,
+    max: u64,
+) -> io::Result<(Vec<u8>, std::time::SystemTime)> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
 
@@ -6715,7 +6757,8 @@ pub(crate) fn read_root_update_status(path: &std::path::Path, max: u64) -> io::R
     }
     let parent = root_update_dir(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     let input = open_root_update_input(&parent, "status.json", 0, max)?;
-    if input.metadata()?.mode() & 0o7777 != 0o644 {
+    let meta = input.metadata()?;
+    if meta.mode() & 0o7777 != 0o644 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let mut bytes = Vec::new();
@@ -6723,7 +6766,8 @@ pub(crate) fn read_root_update_status(path: &std::path::Path, max: u64) -> io::R
     if bytes.len() as u64 > max {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(bytes)
+    // The updater replaces the record whole, so its modification time is when this report was written.
+    Ok((bytes, meta.modified()?))
 }
 
 pub(crate) fn write_root_update_status(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
@@ -6935,7 +6979,8 @@ fn root_update_units(uid: u32) -> io::Result<[(&'static str, String); 3]> {
     if matches!(uid, 0 | 65535 | u32::MAX) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let apply = "[Unit]\n\
+    let apply = format!(
+        "[Unit]\n\
         Description=Verify and apply a signed Agora release\n\
         After=local-fs.target\n\
         StartLimitIntervalSec=30s\n\
@@ -6951,9 +6996,11 @@ fn root_update_units(uid: u32) -> io::Result<[(&'static str, String); 3]> {
         RestrictAddressFamilies=AF_UNIX\n\
         ReadWritePaths=/usr/libexec/agora-step /var/lib/agora-root-update\n\
         UMask=0077\n\
-        TimeoutStartSec=90s\n\n\
+        TimeoutStartSec={}s\n\n\
         [Install]\n\
-        WantedBy=multi-user.target\n";
+        WantedBy=multi-user.target\n",
+        crate::ROOT_UPDATE_APPLY_TIMEOUT_SECS
+    );
     let watch = "[Unit]\n\
         Description=Watch for a submitted signed Agora release\n\n\
         [Path]\n\
@@ -6978,7 +7025,7 @@ fn root_update_units(uid: u32) -> io::Result<[(&'static str, String); 3]> {
         RestrictAddressFamilies=AF_UNIX\n\
         TimeoutStartSec=45s\n");
     Ok([
-        (ROOT_UPDATE_APPLY_UNIT, apply.into()),
+        (ROOT_UPDATE_APPLY_UNIT, apply),
         (ROOT_UPDATE_WATCH_UNIT, watch.into()),
         (ROOT_UPDATE_LOGIN_UNIT, login),
     ])
@@ -7062,8 +7109,15 @@ mod root_update_tests {
 
     #[test]
     fn root_updater_restart_uses_a_fixed_service_and_unprivileged_account() {
-        let [(apply, _), (watch_path, watch), (login, handoff)] = root_update_units(1000).unwrap();
+        let [(apply, service), (watch_path, watch), (login, handoff)] =
+            root_update_units(1000).unwrap();
         assert_eq!(apply, ROOT_UPDATE_APPLY_UNIT);
+        // Doctor dates a stopped run from this timeout (managed::APPLYING_EXPIRES).
+        assert!(service.contains(&format!(
+            "TimeoutStartSec={}s\n",
+            crate::ROOT_UPDATE_APPLY_TIMEOUT_SECS
+        )));
+        assert!(!service.contains("TimeoutStopSec"));
         assert_eq!(watch_path, ROOT_UPDATE_WATCH_UNIT);
         assert_eq!(login, ROOT_UPDATE_LOGIN_UNIT);
         assert!(watch.contains("PathChanged=/var/lib/agora-root-update/inbox/ready\n"));
@@ -7196,6 +7250,66 @@ mod root_update_tests {
     }
 
     #[test]
+    fn a_retried_publish_removes_what_an_interrupted_one_left_in_the_inbox() {
+        let path = std::env::temp_dir().join(format!(
+            "agora-root-retry-{}{}",
+            std::process::id(),
+            super::super::unique_tmp_suffix()
+        ));
+        let source = path.join("source");
+        let inbox = path.join("inbox");
+        let outside = path.join("outside");
+        fs::create_dir_all(&source).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&inbox).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("kept"), b"unchanged").unwrap();
+        let first = "agora-fixture";
+        let last = "agora-fixture.sig";
+        fs::write(source.join(first), b"binary").unwrap();
+        fs::write(source.join(last), b"signed").unwrap();
+        let assets = [(first.to_owned(), 8), (last.to_owned(), 8)];
+
+        // A publisher killed before its cleanup leaves its private stage: a partly copied asset, a link to a folder
+        // outside the inbox inside it, and a stage name that is itself such a link.
+        let other = std::process::id().wrapping_add(1);
+        let stale = inbox.join(format!(".tmp-{other}-3"));
+        fs::DirBuilder::new().mode(0o700).create(&stale).unwrap();
+        fs::write(stale.join(first), b"bin").unwrap();
+        symlink(&outside, stale.join("linked")).unwrap();
+        symlink(&outside, inbox.join(format!(".tmp-{other}-4"))).unwrap();
+        // A name no publisher makes is not the publisher's to remove.
+        fs::write(inbox.join("notes"), b"left alone").unwrap();
+
+        publish_root_update_assets(&fs::File::open(&inbox).unwrap(), &source, &assets).unwrap();
+        let mut names: Vec<String> = fs::read_dir(&inbox)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [first, last, "notes", "ready"]);
+        assert_eq!(fs::read(inbox.join(first)).unwrap(), b"binary");
+        assert_eq!(fs::read(inbox.join(last)).unwrap(), b"signed");
+        assert_eq!(fs::read(outside.join("kept")).unwrap(), b"unchanged");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+
+        // A run stopped after its claim leaves `processing`: doctor sees what the publisher meets, a link included.
+        let handle = fs::File::open(&inbox).unwrap();
+        assert!(!root_update_submission_waiting(&handle).unwrap());
+        fs::rename(inbox.join("ready"), inbox.join("processing")).unwrap();
+        assert!(root_update_submission_waiting(&handle).unwrap());
+        assert_eq!(
+            publish_root_update_assets(&handle, &source, &assets)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        fs::remove_file(inbox.join("processing")).unwrap();
+        symlink(&outside, inbox.join("processing")).unwrap();
+        assert!(root_update_submission_waiting(&handle).unwrap());
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
     #[ignore = "requires root in an isolated container and a private AGORA_ROOT_UPDATE_TEST_DIR"]
     fn linux_root_update_copies_privately_and_replaces_the_fixed_program() {
         use std::os::unix::ffi::OsStrExt;
@@ -7209,7 +7323,7 @@ mod root_update_tests {
         );
         write_root_update_status(&status, b"authenticated fixture report").unwrap();
         assert_eq!(
-            read_root_update_status(&status, 128).unwrap(),
+            read_root_update_status(&status, 128).unwrap().0,
             b"authenticated fixture report"
         );
         fs::remove_file(&status).unwrap();

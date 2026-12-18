@@ -267,7 +267,7 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
             });
         }
     }
-    let status = match status {
+    let (status, written) = match status {
         Ok(status) => status,
         Err(error)
             if inbox.is_err()
@@ -310,22 +310,52 @@ pub(crate) fn doctor() -> Vec<agora_node::doctor::Check> {
             args: Vec::new(),
         });
     }
-    let (id, severity, detail) = match status.phase {
-        Phase::Current {} => return checks,
-        Phase::Applying { version } => ("root-update-applying", Status::Warn, version),
-        Phase::RestartPending { version } => ("root-update-restart-pending", Status::Warn, version),
-        Phase::Blocked { code } if code == "root_update.marker_blocked" => {
-            ("root-update-marker-blocked", Status::Warn, code)
-        }
-        Phase::Blocked { code } => ("root-update-blocked", Status::Warn, code),
-    };
-    checks.push(Check {
-        id,
-        status: severity,
-        detail,
-        args: Vec::new(),
-    });
+    // Only an inbox known to be free lets `agora update` queue the release again; one that cannot be read is not known free.
+    let inbox_free = inbox
+        .as_ref()
+        .is_ok_and(|inbox| inbox.submission_waiting().is_ok_and(|waiting| !waiting));
+    if let Some((id, detail)) = phase_check(
+        status.phase,
+        written,
+        std::time::SystemTime::now(),
+        inbox_free,
+    ) {
+        checks.push(Check {
+            id,
+            status: Status::Warn,
+            detail,
+            args: Vec::new(),
+        });
+    }
     checks
+}
+
+/// The doctor check a reported phase stands for, if any. `inbox_free`: no claimed submission waits in the inbox.
+fn phase_check(
+    phase: Phase,
+    written: std::time::SystemTime,
+    now: std::time::SystemTime,
+    inbox_free: bool,
+) -> Option<(&'static str, String)> {
+    Some(match phase {
+        Phase::Current {} => return None,
+        // t-8317: systemd ended the run that wrote this (or the machine stopped) before it reported again. A run stopped after its
+        // claim leaves the submission waiting, and every publisher is refused as busy until an administrator starts the updater
+        // again (or the machine restarts) and it takes that submission up. With the inbox free, `agora update --version` queues it.
+        Phase::Applying { version } if managed::applying_expired(written, now) => {
+            if inbox_free {
+                ("root-update-applying-stopped", version)
+            } else {
+                ("root-update-applying-stopped-waiting", version)
+            }
+        }
+        Phase::Applying { version } => ("root-update-applying", version),
+        Phase::RestartPending { version } => ("root-update-restart-pending", version),
+        Phase::Blocked { code } if code == "root_update.marker_blocked" => {
+            ("root-update-marker-blocked", code)
+        }
+        Phase::Blocked { code } => ("root-update-blocked", code),
+    })
 }
 
 pub(crate) fn run(args: &[OsString], say: &Say) -> ExitCode {
@@ -378,6 +408,68 @@ mod tests {
 
     fn parse_words(args: &[&str]) -> Option<Command> {
         parse(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn doctor_tells_an_apply_that_stopped_from_one_that_runs() {
+        use std::time::{Duration, SystemTime};
+
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let second = Duration::from_secs(1);
+        let limit = managed::APPLYING_EXPIRES;
+        let applying = || Phase::Applying {
+            version: "0.3.86".into(),
+        };
+        let running = Some(("root-update-applying", "0.3.86".to_owned()));
+        let stopped = Some(("root-update-applying-stopped", "0.3.86".to_owned()));
+        let waiting = Some(("root-update-applying-stopped-waiting", "0.3.86".to_owned()));
+        // Inside the unit's start timeout, at the start timeout, and until systemd's stop timeout has passed: a run may still hold it.
+        for age in [
+            Duration::ZERO,
+            Duration::from_secs(agora_platform::ROOT_UPDATE_APPLY_TIMEOUT_SECS) + second,
+            limit - second,
+            limit,
+        ] {
+            for free in [true, false] {
+                assert_eq!(
+                    phase_check(applying(), now - age, now, free),
+                    running,
+                    "{age:?}"
+                );
+            }
+        }
+        // A stopped run's claimed submission blocks `agora update`, so only a free inbox gets that advice.
+        for age in [limit + second, Duration::from_secs(86_400)] {
+            assert_eq!(
+                phase_check(applying(), now - age, now, true),
+                stopped,
+                "{age:?}"
+            );
+            assert_eq!(
+                phase_check(applying(), now - age, now, false),
+                waiting,
+                "{age:?}"
+            );
+        }
+        // A clock that went back never makes a fresh report look old.
+        assert_eq!(
+            phase_check(applying(), now + limit * 2, now, false),
+            running
+        );
+        // Only the applying phase is a run in progress; the others wait for the person whatever their age.
+        let old = now - Duration::from_secs(86_400);
+        assert_eq!(
+            phase_check(
+                Phase::RestartPending {
+                    version: "0.3.86".into()
+                },
+                old,
+                now,
+                false
+            ),
+            Some(("root-update-restart-pending", "0.3.86".to_owned()))
+        );
+        assert_eq!(phase_check(Phase::Current {}, old, now, true), None);
     }
 
     #[test]

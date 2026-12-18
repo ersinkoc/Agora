@@ -1070,6 +1070,10 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("version", _) => key!("doctor-version"),
         ("root-update-current", _) => key!("doctor-root-update-current"),
         ("root-update-applying", _) => key!("doctor-root-update-applying"),
+        ("root-update-applying-stopped", _) => key!("doctor-root-update-applying-stopped"),
+        ("root-update-applying-stopped-waiting", _) => {
+            key!("doctor-root-update-applying-stopped-waiting")
+        }
         ("root-update-restart-pending", _) => key!("doctor-root-update-restart-pending"),
         ("root-update-marker-blocked", _) => key!("doctor-root-update-marker-blocked"),
         ("root-update-blocked", _) => key!("doctor-root-update-blocked"),

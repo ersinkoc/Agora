@@ -1556,6 +1556,17 @@ impl RootUpdateInbox {
         }
     }
 
+    /// Whether a submission the updater claimed still waits here: until it goes, every publish is refused as busy.
+    pub fn submission_waiting(&self) -> io::Result<bool> {
+        #[cfg(target_os = "linux")]
+        return linux::root_update_submission_waiting(&self.0);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = &self.0;
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
     /// Publish this release after all its files have been verified or retained for root verification.
     pub fn publish(self, source: &std::path::Path, assets: &[(String, u64)]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
@@ -1576,8 +1587,14 @@ pub fn root_update_watcher_active() -> bool {
     false
 }
 
-/// Read the fixed small status file through its protected parent, without following a link.
-pub fn read_root_update_status(path: &std::path::Path, max: u64) -> io::Result<Vec<u8>> {
+/// `TimeoutStartSec` of the root updater's apply unit (ADR-0151 Amendment B): systemd stops a run that takes longer.
+pub const ROOT_UPDATE_APPLY_TIMEOUT_SECS: u64 = 90;
+
+/// Read the fixed small status file through its protected parent, without following a link, with the time it was written.
+pub fn read_root_update_status(
+    path: &std::path::Path,
+    max: u64,
+) -> io::Result<(Vec<u8>, std::time::SystemTime)> {
     #[cfg(target_os = "linux")]
     return linux::read_root_update_status(path, max);
     #[cfg(not(target_os = "linux"))]

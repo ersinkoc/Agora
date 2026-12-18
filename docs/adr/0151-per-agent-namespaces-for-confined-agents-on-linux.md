@@ -274,3 +274,11 @@ and has no network access. The release key and the system administrator remain t
    and interruption between replacement and restart. The maintainer performs the real gmktec root install.
 4. Publish the release from the normal signed update path and report the helper's decisions in doctor and the window. Update the manual
    and install instructions. Any protocol fields or codes requiring schema changes get their own approval before implementation.
+
+Stopped runs (t-8317, 2026-12-18). The status record keeps the phase its last run wrote. Doctor reads its write time: an applying
+phase older than the apply unit's start timeout plus systemd's default stop timeout (the unit sets none) belongs to a run that was
+stopped, and is reported as stopped rather than as in progress. A run stopped after its claim leaves `processing` in the inbox, and
+every publisher is refused as busy until an administrator starts the apply unit again or the machine restarts; doctor says which of
+the two cases holds. Letting the account drop a claimed submission would change this amendment and is not done. A publisher stopped
+before its cleanup can leave its private stage in the inbox; the next publisher, holding the publish lock, removes such stages of
+other processes without following links.
