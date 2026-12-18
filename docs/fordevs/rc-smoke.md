@@ -16,6 +16,18 @@ The runner needs Bash, Git, Node.js, Chromium and `playwright-core` in
 `$PW_DIR/node_modules`. Set `AGORA_FAKE_AGENT` to an existing fake executable to
 skip the build or use a different target directory. There is no web build step.
 
+On Windows, run the script itself with Node.js, naming both executables, with Git for
+Windows installed (the Usage check's status line runs through its Bash) and Chrome or
+Edge as `CHROME`:
+
+```powershell
+$env:PW_DIR = 'C:\path\to\folder\containing\node_modules'
+$env:CHROME = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+node scripts\rc-smoke.mjs C:\path\to\unpacked\agora.exe target\debug\agora-fake-agent.exe
+```
+
+There the executables are copied into the scratch folder instead of linked.
+
 The runner prints the screenshot directory and a PASS or FAIL for each check.
 A nonzero exit means the candidate or the test setup needs attention.
 The directory stays under the system temporary directory for inspection.

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -14,8 +14,12 @@ assert(!process.env.AGORA_REMOTE_ORIGIN, 'Only local smoke tests are supported')
 const shots = mkdtempSync(join(tmpdir(), 'rc-shots-'));
 console.log('Screenshots', shots);
 const scratch = mkdtempSync(join(tmpdir(), 'rc-'));
-const binary = join(scratch, 'agora');
-const fake = join(scratch, 'agora-fake-agent');
+// On Windows the executables keep their .exe and are copied: a symlink there needs Developer Mode (t-10488).
+const windows = process.platform === 'win32';
+const exe = windows ? '.exe' : '';
+const binary = join(scratch, 'agora' + exe);
+const fake = join(scratch, 'agora-fake-agent' + exe);
+const place = windows ? copyFileSync : symlinkSync;
 const project = join(scratch, 'release');
 const projectId = randomUUID();
 let stack;
@@ -66,9 +70,11 @@ function quotaFixture(home) {
     rate_limits: { five_hour: { used_percentage: 43, resets_at: Math.floor(Date.now() / 1000) + 3600 } } });
   writeFileSync(script, '[[frame]]\ntext = "sample"\nstatusline = ' + JSON.stringify(input) + '\ninput = true\n');
   writeFileSync(join(home, 'manifests/sample.toml'), [
-    'kind = "sample"', 'display_name = "Sample limits"', 'version = "1"', 'min_engine = 10',
+    // Windows runs a status line through Git Bash only for a manifest that names how to find it (engine 18).
+    'kind = "sample"', 'display_name = "Sample limits"', 'version = "1"', 'min_engine = ' + (windows ? 18 : 10),
     '[process]', 'launch = ' + JSON.stringify([fake, '--script', script]),
-    '[status_line]', 'format = "claude_settings_json"', 'flag = ["--settings", "{settings_file}"]',
+    '[status_line]', ...(windows ? ['windows_bash_env = "CLAUDE_CODE_GIT_BASH_PATH"'] : []),
+    'format = "claude_settings_json"', 'flag = ["--settings", "{settings_file}"]',
     'config_dir_env = "FAKE_CC_HOME"', 'user_settings = "settings.json"',
     '[[status_line.window]]', 'percent = "rate_limits.five_hour.used_percentage"', 'resets = "rate_limits.five_hour.resets_at"', 'minutes = 300',
     '[[rules]]', 'id = "never"', 'state = "working"', 'priority = 1', 'region = "bottom_lines(2)"', 'contains = "NEVER-ON-SCREEN"',
@@ -77,8 +83,8 @@ function quotaFixture(home) {
 
 async function smoke() {
   process.env.HOME = scratch;
-  symlinkSync(resolve(process.argv[2]), binary);
-  symlinkSync(resolve(process.argv[3]), fake);
+  place(resolve(process.argv[2]), binary);
+  place(resolve(process.argv[3]), fake);
   initProject(project);
   stack = await startStack({ binary, web: null, localAlias: true, viewport: desktop, hostname: 'desk', meshRelay: true,
     projects: [project], nodePolicy: 'board.local_review = id:' + projectId + '\n' });
