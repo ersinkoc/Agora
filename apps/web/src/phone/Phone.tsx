@@ -60,7 +60,7 @@ import { Details } from '../components/Inspector';
 import { PhoneChat, usePhoneChatTitle } from './PhoneChat';
 import { teamUnread } from '../components/UnreadChip';
 import { changedFolders } from '../net/paneTools';
-import { usePlanFact } from '../shell/places/usage';
+import { PhoneUsage, usePlanFact } from '../shell/places/usage';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
 import { heldFiles } from '../net/fileview';
@@ -750,6 +750,7 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'messages' && onChat ? <PhoneChat item={item} {...(message !== undefined ? { message } : {})} fleet={agents} messages={chatMessages} onFolder={onChat} onBack={onBack} onOpen={onOpen} />
         : tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} machines={machines ?? []} />
+        : tab === 'usage' ? <div className="phone-details"><PhoneUsage fleet={agents} machines={machines ?? []} /></div>
         : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={tab === 'changes' ? changedFolders(agents) : []} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>
     </PhoneShell>

@@ -77,7 +77,7 @@ function UsageStatus({ state, nav }: PlaceProps) {
   </button>;
 }
 
-function useUsage({ state }: Pick<PlaceProps, 'state'>) {
+function useUsage({ state }: { state: Pick<PlaceProps['state'], 'fleet' | 'machines' | 'now'> }) {
   const { plans, cards, now } = usePlans(state);
   const v = useMemo(() => usageView(state.fleet, state.now), [state.fleet, state.now]);
   const projects = useMemo(() => projectsOf(v), [v]);
@@ -137,11 +137,12 @@ function UsageSecond(props: PlaceProps) {
   </>;
 }
 
-function AllPlans({ cards, projects, v, now, chosen }: ReturnType<typeof useUsage> & { chosen?: string }) {
+function AllPlans({ cards, projects, v, now, chosen, phone }: ReturnType<typeof useUsage> & { chosen?: string; phone?: boolean }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
-  return <div className="shell-scroll shell-usage">
-    <header className="shell-usage__head"><h2 className="shell-main__title">{t('shell-usage-all')}</h2><span className="shell-meta">{t('shell-usage-reported')}</span></header>
+  // t-10263 S6: the phone draws the same page under its own top bar, which already says Usage, so it keeps only the source line.
+  return <div className={`shell-usage${phone ? ' shell-usage--phone' : ' shell-scroll'}`} data-usage-all="">
+    <header className="shell-usage__head">{!phone && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
     {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
       // Under a group head as Home's state groups are: the name and how many (ADR-0024 Amendment B S5).
       <section className="fleet-home-group" aria-label={t('shell-usage-plans')}>
@@ -232,6 +233,15 @@ function UsageMain(props: PlaceProps) {
     }
   }
   return <AllPlans {...u} chosen={item} />;
+}
+
+/** The phone's Usage screen (t-10263 S6, ADR-0024 Amendment B): the window's All plans page, its plans as cards under a Plans head,
+ *  then tokens by project and the fullest contexts, in place of the old side panel's Usage (machines, stat tiles, per-machine rows):
+ *  a machine's CPU, memory and disk are Machines', reached from More as in the window. */
+export function PhoneUsage({ fleet, machines }: { fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {
+  const { now } = useQuota();
+  const u = useUsage({ state: { fleet, machines, now } });
+  return <AllPlans {...u} phone />;
 }
 
 export const usagePlace: Place = {
