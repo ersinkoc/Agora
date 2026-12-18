@@ -14,7 +14,10 @@ export function toHex(css: string): string | undefined {
   if (/^#[0-9a-f]{3}$/.test(v)) return `#${[...v.slice(1)].map((c) => c + c).join('')}`;
   const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(v);
   if (!m) return undefined;
-  return `#${[m[1], m[2], m[3]].map((n) => Math.max(0, Math.min(255, Math.round(Number(n)))).toString(16).padStart(2, '0')).join('')}`;
+  // A component that is not a number (`1.2.3`, a lone `.`) makes it not a colour: never `#NaN…`.
+  const parts = [m[1], m[2], m[3]].map(Number);
+  if (!parts.every(Number.isFinite)) return undefined;
+  return `#${parts.map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')).join('')}`;
 }
 
 /** `a` laid over `b` at `share` (0–1), as opaque `#rrggbb`. */

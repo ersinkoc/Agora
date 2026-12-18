@@ -15,6 +15,14 @@ describe('terminal search colours', () => {
     expect(toHex('')).toBeUndefined();
   });
 
+  it('refuses an rgb() whose components are not numbers, never giving #NaN', () => {
+    expect(toHex('rgb(1.2.3, 0, 0)')).toBeUndefined();
+    expect(toHex('rgb(0, ., 0)')).toBeUndefined();
+    expect(toHex('rgba(10, 20, 1..5, 1)')).toBeUndefined();
+    // Fractions and out-of-range values stay colours, rounded and clamped.
+    expect(toHex('rgb(10.4, 300, 0)')).toBe('#0aff00');
+  });
+
   it('mixes two colours into an opaque #rrggbb', () => {
     expect(mixHex('#ffffff', '#000000', 0)).toBe('#000000');
     expect(mixHex('#ffffff', '#000000', 1)).toBe('#ffffff');
