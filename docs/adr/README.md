@@ -208,3 +208,4 @@ Date: YYYY-MM-DD
 | 0189 | A repository transfer keeps its projects | Accepted |
 | 0190 | A host protocol for terminal agents | Accepted |
 | 0191 | A paused flow run ends its running check | Proposed |
+| 0192 | A message to every agent | Proposed |
