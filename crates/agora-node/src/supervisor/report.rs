@@ -195,6 +195,23 @@ impl Supervisor {
         Ok((previous, entry.worktree.clone(), source))
     }
 
+    /// t-10311: `id`, just taken up from the holder, may run under `session`, the id the node before launched it under (forked from
+    /// the session the ledger holds) and ended before it recorded ([`crate::ledger::Entry::launch_fork_of_held`]). Bound to the
+    /// terminal taken up: the run's own report naming it moves the held id there ([`Self::report_hook`]); a later run of the agent
+    /// never takes it.
+    pub fn take_launch_fork(&mut self, id: &AgentId, session: &str) {
+        let Some(entry) = self.agents.get_mut(id) else {
+            return;
+        };
+        let Some(launch) = entry.terminal.as_ref().map(TerminalHandle::launch) else {
+            return;
+        };
+        if crate::session_files::is_uuid(session) && entry.agent.session.as_deref() != Some(session)
+        {
+            entry.launch_fork = Some((session.to_string(), launch));
+        }
+    }
+
     fn session_held_elsewhere(&self, id: &AgentId, session: &str) -> bool {
         let owns =
             |known: Option<&str>| known.is_some_and(|known| known.eq_ignore_ascii_case(session));
@@ -244,6 +261,14 @@ impl Supervisor {
             && report
                 .session
                 .is_some_and(|session| self.session_held_elsewhere(id, session));
+        // t-10311: the id the node before launched this run under (taken up before its tick recorded it), held by no other agent.
+        let launched_fork = report.session.is_some_and(|session| {
+            self.agents
+                .get(id)
+                .and_then(|e| e.launch_fork.as_ref())
+                .is_some_and(|(fork, _)| fork == session)
+                && !self.session_held_elsewhere(id, session)
+        });
         let entry = self.agents.get_mut(id).ok_or("token")?;
         let kind = self.kinds.get(&entry.agent.kind);
         // The token is also given for a status line reporter (ADR-0091 step 4): only a kind with `[hooks]`, or a run in host mode
@@ -266,6 +291,7 @@ impl Supervisor {
         if !same_token(expected, report.token) {
             return Err("token");
         }
+        let launch = term.launch();
         let run = &mut entry.report_run;
         if run.launch != Some(term.launch()) {
             *run = ReportRun {
@@ -292,6 +318,7 @@ impl Supervisor {
         // Decision 6: only the agent's own conversation. A kind whose node chose the id takes only that id; a kind that learns it takes
         // the first one no other agent holds, and never another.
         let mut new_session = None;
+        let mut fork_from = None;
         if let Some(sid) = report.session {
             let held = entry.agent.session.as_deref();
             let own = crate::session_files::argv_safe(sid)
@@ -306,11 +333,23 @@ impl Supervisor {
                     && !another_holds
                     && crate::session_files::is_uuid(sid)
             });
-            if !own && !switch {
+            // t-10311: the run's own report names the id it was launched under, forked from the held one, by a node that ended before
+            // it recorded the run: the held id moves there with the pair, as that node's tick would have written it. The node chose that
+            // id (`[resume] fork_args`), so it needs no `[session] id_args` of its kind.
+            let forked = launched_fork
+                && crate::session_files::is_uuid(sid)
+                && entry
+                    .launch_fork
+                    .as_ref()
+                    .is_some_and(|(fork, at)| fork == sid && *at == launch);
+            if !own && !switch && !forked {
                 return Err("session");
             }
-            if held.is_none() || switch {
+            if held.is_none() || switch || forked {
                 new_session = Some(sid.to_string());
+            }
+            if forked {
+                fork_from = held.map(str::to_string);
             }
         }
         if report.seq <= run.last_seq {
@@ -319,6 +358,10 @@ impl Supervisor {
         run.last_seq = report.seq;
         let mut events = Vec::new();
         if let Some(sid) = new_session {
+            if let Some(from) = fork_from {
+                entry.fork = Some((sid.clone(), from));
+                entry.launch_fork = None;
+            }
             entry.agent.session = Some(sid);
             events.extend(session_report(&entry.agent));
         }

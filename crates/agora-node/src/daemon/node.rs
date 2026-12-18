@@ -411,6 +411,16 @@ impl Node {
                     record.note(id, p, before_ms);
                 }
             }));
+            // t-10311: a forked resume or restart's id, in the ledger before its process exists.
+            let forks = Arc::clone(&ledger);
+            sup.set_fork_hook(Arc::new(move |id, launch| match launch {
+                crate::supervisor::ForkLaunch::Starting { session, from } => {
+                    forks.set_launch_fork(id.as_str(), session, from, now_ms());
+                }
+                crate::supervisor::ForkLaunch::Failed { session } => {
+                    forks.clear_launch_fork(id.as_str(), session, now_ms());
+                }
+            }));
         }
         // #932: only an agent just taken up has a session to show again; every other kept session is an earlier process's (also when
         // there is no holder to attach to).

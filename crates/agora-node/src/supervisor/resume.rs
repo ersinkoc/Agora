@@ -278,7 +278,8 @@ impl Supervisor {
             .and_then(|extras| {
                 let plan = self
                     .plan_terminal(id, &project, &kind, &argv, &worktree, &extras)?
-                    .stamped();
+                    .stamped()
+                    .forked(&next);
                 Ok((plan, extras))
             });
         let (plan, extras) = match planned {

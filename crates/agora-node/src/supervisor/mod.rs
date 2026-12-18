@@ -182,6 +182,20 @@ type RunHook = Box<dyn Fn(&AgentId, &str, Option<[u8; 16]>) + Send>;
 /// ([`crate::spawn_record`]). Called without the supervisor's lock.
 pub type ProcessHook = Arc<dyn Fn(&AgentId, u32, u64) + Send + Sync>;
 
+/// t-10311: told of a forked resume or restart without the supervisor's lock: just before its spawn, so the node writes the id it chose
+/// down before the process exists ([`crate::ledger::Ledger::set_launch_fork`]), and again when that spawn failed, so the ledger only
+/// ever names an id a process was started with.
+pub type ForkHook = Arc<dyn Fn(&AgentId, ForkLaunch<'_>) + Send + Sync>;
+
+/// t-10311: what a [`ForkHook`] is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForkLaunch<'a> {
+    /// About to be spawned under `session`, forked from `from`.
+    Starting { session: &'a str, from: &'a str },
+    /// The spawn under `session` failed: no process runs under it.
+    Failed { session: &'a str },
+}
+
 /// t-9709: [`Supervisor::held_adapter_snapshot`].
 #[derive(Debug, Clone)]
 pub struct HeldAdapterSnapshot {
@@ -1686,6 +1700,10 @@ struct Entry {
     /// ADR-0118 Amendment D: the node resumed this agent under an id it chose, `(that id, the id it was resumed from)`. It holds only
     /// while that id is still the agent's session ([`Entry::fork_of`]).
     fork: Option<(String, String)>,
+    /// t-10311: a run taken up from the holder that the node before launched forked, under this id, from the session the ledger holds,
+    /// and ended before it recorded: `(that id, the terminal's launch)`. The run's own report naming it moves the held id there, as
+    /// the earlier node's tick would have ([`Supervisor::take_launch_fork`]).
+    launch_fork: Option<(String, u64)>,
     /// ADR-0059: the options it was started with (their arguments are in `extras.options`).
     launch: LaunchChoice,
     /// A selected folder (ADR-0052): its path as its start held it. A restart or resume holds it again and starts in it, or not at all
@@ -1751,6 +1769,7 @@ pub struct Supervisor {
     abort_hook: Option<AbortHook>,
     run_hook: Option<RunHook>,
     process_hook: Option<ProcessHook>,
+    fork_hook: Option<ForkHook>,
     /// ADR-0047: reached only per agent ([`crate::sandbox::Sandboxes::for_agent`]): an agent's level depends on its project and kind.
     sandbox: crate::sandbox::Sandboxes,
     /// ADR-0084: the secrets this node holds and which kind may receive which.
@@ -1876,6 +1895,7 @@ impl Supervisor {
             abort_hook: None,
             run_hook: None,
             process_hook: None,
+            fork_hook: None,
             sandbox: Default::default(),
             credentials: Default::default(),
             accounts: None,

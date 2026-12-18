@@ -162,6 +162,9 @@ pub(super) struct Planned {
     pub(super) stamp: bool,
     /// t-6465: told of the process as it is spawned.
     pub(super) spawned: Option<ProcessHook>,
+    /// t-10311: a forked resume or restart, `(the id the node chose, the id it forks)`, and the hook told of it before the spawn.
+    pub(super) fork: Option<(String, String)>,
+    pub(super) fork_hook: Option<ForkHook>,
 }
 
 /// t-6088 B: a terminal agent's launch judged and prepared under the supervisor's lock, to spawn without it. Dropped without being
@@ -211,6 +214,14 @@ impl SpawnPlan {
         self
     }
 
+    /// t-10311: the run is a forked resume or restart ([`NextSession::Forked`]): its id is written down before the spawn.
+    pub(super) fn forked(mut self, next: &NextSession) -> Self {
+        if let (Some(p), NextSession::Forked { session, from }) = (&mut self.planned, next) {
+            p.fork = Some((session.clone(), from.clone()));
+        }
+        self
+    }
+
     /// Starts the process, without the supervisor's lock: through the holder when the plan says so and it can (ADR-0079), else by the
     /// node itself. A start that fails takes back the private temp folder its profile made.
     pub(crate) fn spawn(
@@ -236,9 +247,29 @@ impl SpawnPlan {
             .spawned
             .clone()
             .map(|hook| (hook, planned.id.clone()));
+        // t-10311: a forked run's id is written down before its process exists, so a node that ends before its tick records the run
+        // still left it for the node that takes the run up.
+        let fork =
+            planned
+                .fork_hook
+                .clone()
+                .zip(planned.fork.clone())
+                .map(|(hook, (session, from))| {
+                    hook(
+                        &planned.id,
+                        ForkLaunch::Starting {
+                            session: &session,
+                            from: &from,
+                        },
+                    );
+                    (hook, planned.id.clone(), session)
+                });
         let started = spawn_planned(*planned, folder);
         if started.is_err() {
             self.temp.take_back();
+            if let Some((hook, id, session)) = &fork {
+                hook(id, ForkLaunch::Failed { session });
+            }
         }
         if let (Ok(t), Some((hook, id))) = (&started, told) {
             let before_ms = before
@@ -320,6 +351,8 @@ fn spawn_planned(
         program,
         stamp: _,
         spawned: _,
+        fork: _,
+        fork_hook: _,
     } = p;
     if let Some(hub) = &holder {
         let terminal_agent = kind != crate::manifests::SHELL_KIND;

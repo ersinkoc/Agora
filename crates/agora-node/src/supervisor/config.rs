@@ -2420,6 +2420,11 @@ impl Supervisor {
         self.process_hook = Some(hook);
     }
 
+    /// t-10311: installs the hook told of a forked resume or restart just before its spawn.
+    pub fn set_fork_hook(&mut self, hook: ForkHook) {
+        self.fork_hook = Some(hook);
+    }
+
     /// Lets go of the launch and abort hooks, for a node that has stopped: they hold the node's mesh, which holds what holds this
     /// supervisor, so in a process that goes on (a test, an embedding) the mesh, and the agents' endpoints it locks, would never be
     /// let go otherwise.
@@ -2428,6 +2433,7 @@ impl Supervisor {
         self.abort_hook = None;
         self.run_hook = None;
         self.process_hook = None;
+        self.fork_hook = None;
     }
 }
 

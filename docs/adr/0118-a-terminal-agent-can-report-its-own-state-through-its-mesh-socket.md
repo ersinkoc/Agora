@@ -537,5 +537,36 @@ in that window has started the forked run without recording it. The holder keeps
 old id held. The run's `SessionStart` came before the take-up, so Amendment B never sees it. Every later report names the new id
 and is refused, with the doctor's `session_mismatch` noted. The next resume forks the held id again, so the turns taken under the
 unrecorded id leave that agent's conversation. Their transcript stays on disk, and the person can continue it by picking it
-(ADR-0154). This is accepted for now (the leader, 2026-12-17). Recovering such a fork at a take-up, by proof that the transcript
-continues the held one, is card t-10311. It needs an interactive capture, its own note here, and the maintainer's word.
+(ADR-0154). This was accepted at first (the leader, 2026-12-17). t-10311 closes the window (below).
+
+**t-10311 (2026-12-18): the forked id is written down before the spawn.** Option 1 already said the node "writes the new id into
+the ledger before the launch". The tick's pair came after the spawn, so the build left that window open. Now a forked resume or
+restart writes the id it chose (`launch_fork`) and the id it forks (`launch_fork_of`) to the session ledger, and flushes it, just
+before the spawn, without the supervisor's lock. This is one ledger write per forked launch, of a kind with `fork_args` only.
+
+The id moves nothing by itself:
+- the held id and the pair stay as they were;
+- it holds only while the session it forks is still the held one;
+- the run's own record (the tick's pair) clears it, and so does a failed spawn under it, so the ledger names only ids a process
+  was started with.
+
+A node that takes the run up from the holder while the ledger still holds that id binds it to the terminal it took up. The run's
+own report, with that run's token, naming that id moves the held id there, with the pair. That is what the earlier node's tick would
+have written. This is one more case Amendment B's check accepts: the recorded fork of the held id. It is the node's own id, chosen
+for that launch, so no transcript is read and no other check of Amendment B applies. It is no new decision: it keeps Amendment D's
+(the leader, 2026-12-18).
+
+The id is still refused when:
+- the report names any other id;
+- a later run of the agent names it;
+- the spawn failed, so no run names it.
+
+The card's first proposal, a transcript proof (the fork's first entry uuid), is not built. It needed an interactive capture and the
+maintainer's word.
+
+Not covered:
+- a picked conversation's first start, which has no ledger entry before its spawn;
+- a ledger from before this change;
+- a run the earlier node left running outside the holder, which the next node adopts from its spawn record (t-6465), not takes up.
+
+The next resume still forks the held id for those.

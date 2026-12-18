@@ -397,6 +397,8 @@ impl Supervisor {
             program: self.program_of(kind),
             stamp: false,
             spawned: self.process_hook.clone(),
+            fork: None,
+            fork_hook: self.fork_hook.clone(),
         })
     }
 
@@ -1069,7 +1071,8 @@ impl Supervisor {
                 }
                 let plan = self
                     .plan_terminal(id, &project, &kind, &argv, &worktree, &extras)?
-                    .stamped();
+                    .stamped()
+                    .forked(&next);
                 Ok((plan, held))
             });
         let Some(entry) = self.agents.get_mut(id) else {
@@ -1580,6 +1583,7 @@ impl Supervisor {
                 picked: r.picked,
                 // ADR-0118 Amendment D: the pair holds while its session is still the agent's.
                 fork,
+                launch_fork: None,
                 // A cold resume revalidates the ledger's options before spawning.
                 launch: LaunchChoice::default(),
             },

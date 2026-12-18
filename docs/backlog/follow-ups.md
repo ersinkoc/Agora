@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A stand before the first report after a forked take-up is refused** (t-10311, agent-249, 2026-12-18). A run taken up under the id
+  its launch wrote down (ADR-0118 Amendment D's t-10311 note) moves the held id at its first report; a Stop-hook stand that names
+  that id before any report is still refused (`session`). One refused stand, since state reports come with every turn. If a capture
+  ever shows a run whose first contact after a take-up is a stand and that then never reports, add the same `forked` case to
+  `stand_facts`, bound to the same launch and with the same token check.
 - **Linux `worktree-offline` refuses TCP only** (t-10728, 2026-12-18). Landlock has no right for UDP, raw sockets or pathname unix
   sockets, so DNS, QUIC and any UDP still leave a confined agent, and a docker socket or SSH agent it finds reopens the network;
   localhost TCP is refused with the rest (rules name ports, not addresses), unlike macOS. A full block would be an empty network

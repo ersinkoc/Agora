@@ -8,11 +8,13 @@ use agora_adapters::Manifest;
 use agora_core::{AgentId, NodeId};
 use agora_node::accounts::AccountStore;
 use agora_node::supervisor::{
-    HookReport, NodeLimits, RestartPolicy, Restore, StartRequest, Supervisor, SupervisorConfig,
+    ForkLaunch, HookReport, NodeLimits, RestartPolicy, Restore, StartRequest, Supervisor,
+    SupervisorConfig,
 };
 use agora_node::terminal::TerminalOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const HELD: &str = "11111111-2222-4333-8444-555555555555";
@@ -446,10 +448,10 @@ fn a_program_that_reports_another_id_leaves_the_fork_behind() {
     assert_eq!(fork_of(&sup, &id), Some((new, other.to_string())));
 }
 
-/// The leader's take-up case, as far as the node goes today (ADR-0118 D build plan; t-10311 for the rest): the node forked the held id
-/// into another and went before it recorded that, so the next node holds the old id while the process runs under the new one. Its
-/// reports naming the new id are refused (`session`, the doctor's mismatch), the held id stays and nothing forks while it runs; the
-/// next resume forks the held id again.
+/// The leader's take-up case when the next node does not know the id the run was launched under (a ledger from before t-10311, or
+/// another id): the node forked the held id into another and went before it recorded that, so the next node holds the old id while
+/// the process runs under the new one. Its reports naming the new id are refused (`session`, the doctor's mismatch), the held id stays
+/// and nothing forks while it runs; the next resume forks the held id again.
 #[test]
 fn a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_forks_the_held_one() {
     let e = Env::new("unrecorded");
@@ -490,5 +492,159 @@ fn a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_fork
     let (from, new) = forked(launches[0].split(" --settings").next().unwrap(), "R");
     assert_eq!(from, HELD);
     assert_ne!(new, unrecorded);
+    sup.stop(&id).unwrap();
+}
+
+/// A supervisor of [`Env::supervisor_with`] with `[hooks]`, whose runs reach the mesh and so are given a token for their reports.
+fn reporting(e: &Env, tool: Tool) -> Supervisor {
+    let mut sup = e.supervisor_with(tool, true, true, true);
+    let socket = e.root.join("mesh.sock");
+    sup.set_launch_hook(Box::new(move |launch| {
+        Some(agora_adapters::inject::Endpoint {
+            command: launch.worktree.join("agora"),
+            socket: socket.clone(),
+        })
+    }));
+    sup
+}
+
+fn idle_report<'a>(token: &'a str, seq: u64, session: &'a str) -> HookReport<'a> {
+    HookReport {
+        token,
+        state: "idle",
+        seq,
+        session: Some(session),
+    }
+}
+
+/// t-10311: a forked resume and a forked restart tell the node the id they run under before their process exists (so it is written
+/// down first); a resume of a kind without fork arguments tells nothing.
+#[test]
+fn a_forked_launch_names_its_id_before_its_process_exists() {
+    let e = Env::new("told");
+    e.conversation(HELD);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let hook = |sup: &mut Supervisor, log: PathBuf| {
+        let told = Arc::clone(&told);
+        sup.set_fork_hook(Arc::new(move |id, launch| {
+            let ForkLaunch::Starting { session, from } = launch else {
+                panic!("a spawn failed: {launch:?}");
+            };
+            // The process logs its launch first thing: nothing is logged yet when the hook runs.
+            let launched = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count();
+            told.lock().unwrap().push((
+                id.as_str().to_string(),
+                session.to_string(),
+                from.to_string(),
+                launched,
+            ));
+        }));
+    };
+    let mut sup = e.supervisor(Tool::FailsLater, true, true);
+    hook(&mut sup, e.log());
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let launches = e.wait_for(&mut sup, 2);
+    assert_eq!(launches.len(), 2, "{launches:?}");
+    let (from, first) = forked(&launches[0], "R");
+    let (again, second) = forked(&launches[1], "R");
+    // The restart's run never took a turn: it forks the held id again (ADR-0118 Amendment D).
+    assert_eq!((from.as_str(), again.as_str()), (HELD, HELD));
+    let id = id.as_str().to_string();
+    assert_eq!(
+        *told.lock().unwrap(),
+        vec![
+            (id.clone(), first, HELD.to_string(), 0),
+            (id.clone(), second, HELD.to_string(), 1),
+        ]
+    );
+    sup.stop(&AgentId::new(id)).unwrap();
+    // A kind without fork arguments is resumed under its own id: nothing to tell.
+    told.lock().unwrap().clear();
+    let e = Env::new("told-plain");
+    e.conversation(HELD);
+    let mut sup = e.supervisor(Tool::Runs, false, true);
+    hook(&mut sup, e.log());
+    let id = e.resumed(&mut sup, HELD, None, false);
+    assert_eq!(e.wait_for(&mut sup, 1).len(), 1);
+    assert!(told.lock().unwrap().is_empty());
+    sup.stop(&id).unwrap();
+}
+
+/// t-10311: the leader's take-up case, recovered. The node before launched the run forked, under an id it wrote down before the spawn,
+/// and went before it recorded the run: the next node takes the run up holding the old id and that launch's id. The run's own report
+/// naming that id moves the held id there with the pair (as the earlier node's tick would have); a report naming any other id is
+/// still refused, and the next resume continues the run's conversation.
+#[test]
+fn a_taken_up_run_under_the_id_its_launch_wrote_down_is_followed_with_its_pair() {
+    let e = Env::new("recovered");
+    e.conversation(HELD);
+    let mut sup = reporting(&e, Tool::Runs);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let launches = e.wait_for(&mut sup, 1);
+    let (_, launched) = forked(launches[0].split(" --settings").next().unwrap(), "R");
+    // What the next node knows: the held id from before the fork, no pair, and the launch's id (the ledger's, written before the spawn).
+    sup.report_session(&id, HELD).unwrap();
+    assert_eq!(fork_of(&sup, &id), None);
+    sup.take_launch_fork(&id, &launched);
+    let token = sup.report_token(&id).expect("a token for its reports");
+    let other = "33333333-2222-4333-8444-555555555555";
+    assert_eq!(
+        sup.report_hook(&id, &idle_report(&token, 1, other), Instant::now()),
+        Err("session")
+    );
+    assert_eq!(sup.session_of(&id).as_deref(), Some(HELD));
+    let wrong = "0".repeat(token.len());
+    assert_eq!(
+        sup.report_hook(&id, &idle_report(&wrong, 2, &launched), Instant::now()),
+        Err("token")
+    );
+    assert_eq!(sup.session_of(&id).as_deref(), Some(HELD));
+    assert!(sup
+        .report_hook(&id, &idle_report(&token, 3, &launched), Instant::now())
+        .is_ok());
+    assert_eq!(sup.session_of(&id).as_deref(), Some(launched.as_str()));
+    assert_eq!(
+        fork_of(&sup, &id),
+        Some((launched.clone(), HELD.to_string()))
+    );
+    // Its turns are its conversation now: the next resume continues it.
+    e.conversation(&launched);
+    sup.stop(&id).unwrap();
+    let _ = std::fs::remove_file(e.log());
+    sup.resume(&id, Instant::now()).unwrap();
+    let launches = e.wait_for(&mut sup, 1);
+    let (from, _) = forked(launches[0].split(" --settings").next().unwrap(), "R");
+    assert_eq!(from, launched);
+    sup.stop(&id).unwrap();
+}
+
+/// t-10311: the launch's id is bound to the run taken up. A later run of the agent (its own resume) never takes it, and an id that is
+/// another agent's is never taken.
+#[test]
+fn a_launch_id_binds_only_the_run_taken_up() {
+    let e = Env::new("bound");
+    e.conversation(HELD);
+    let mut sup = reporting(&e, Tool::Runs);
+    let id = e.resumed(&mut sup, HELD, None, false);
+    let launches = e.wait_for(&mut sup, 1);
+    let (_, launched) = forked(launches[0].split(" --settings").next().unwrap(), "R");
+    sup.report_session(&id, HELD).unwrap();
+    sup.take_launch_fork(&id, &launched);
+    // Its next run is another: it runs under a new id, and the earlier launch's id is not its own.
+    sup.stop(&id).unwrap();
+    let _ = std::fs::remove_file(e.log());
+    sup.resume(&id, Instant::now()).unwrap();
+    let launches = e.wait_for(&mut sup, 1);
+    let (from, next) = forked(launches[0].split(" --settings").next().unwrap(), "R");
+    assert_eq!(from, HELD);
+    let token = sup.report_token(&id).expect("a token for its reports");
+    assert_eq!(
+        sup.report_hook(&id, &idle_report(&token, 1, &launched), Instant::now()),
+        Err("session")
+    );
+    assert_eq!(sup.session_of(&id).as_deref(), Some(next.as_str()));
     sup.stop(&id).unwrap();
 }

@@ -193,6 +193,12 @@ pub struct Entry {
     /// there is none, and in an entry from before.
     pub fork_session: String,
     pub fork_of: String,
+    /// t-10311: the id the node chose for a forked resume or restart (`launch_fork`) and the id it forks (`launch_fork_of`), written
+    /// before that run's spawn, so a node that ended before its tick wrote the run still left it. Read only through
+    /// [`Self::launch_fork_of_held`]: a node that takes the run up accepts that id from the run's own reports. Never moves the held id
+    /// by itself. Both empty when there is none, and in an entry from before.
+    pub launch_fork: String,
+    pub launch_fork_of: String,
     /// ADR-0182. The digest of a locally retained signed prompt revision, never its instructions.
     pub prompt_revision: String,
     /// Saved conversation associations survive a fresh restart with the same agent id.
@@ -526,7 +532,12 @@ pub const CONFINED_BY_SEATBELT: &str = "seatbelt";
 
 /// ADR-0118 Amendment D: the fork pair as written, both ids safe on a command line, or neither.
 fn fork_pair(v: &Value) -> (String, String) {
-    let (session, of) = (field(v, "fork_session"), field(v, "fork_of"));
+    pair_of(v, "fork_session", "fork_of")
+}
+
+/// A pair of ids as written under `session` and `of`, both safe on a command line and not the same, or neither.
+fn pair_of(v: &Value, session: &str, of: &str) -> (String, String) {
+    let (session, of) = (field(v, session), field(v, of));
     if crate::session_files::argv_safe(&session)
         && crate::session_files::argv_safe(&of)
         && session != of
@@ -695,6 +706,11 @@ impl Entry {
             if !self.fork_of.is_empty() {
                 o.insert("fork_session".into(), json!(self.fork_session));
                 o.insert("fork_of".into(), json!(self.fork_of));
+            }
+            // t-10311: only while a forked launch is not yet confirmed by the run it started.
+            if !self.launch_fork.is_empty() {
+                o.insert("launch_fork".into(), json!(self.launch_fork));
+                o.insert("launch_fork_of".into(), json!(self.launch_fork_of));
             }
             if let Some(reason) = self.resume_permission_reason {
                 o.insert("resume_permission_reason".into(), json!(reason));
@@ -959,6 +975,8 @@ impl Entry {
             // ADR-0118 Amendment D: both ids go on a command line at a resume, so both must be safe there, or neither is kept.
             fork_session: fork_pair(v).0,
             fork_of: fork_pair(v).1,
+            launch_fork: pair_of(v, "launch_fork", "launch_fork_of").0,
+            launch_fork_of: pair_of(v, "launch_fork", "launch_fork_of").1,
             prompt_revision: field(v, "prompt_revision"),
             prior_prompts: v
                 .get("prior_prompts")
@@ -988,6 +1006,15 @@ impl Entry {
             && self.fork_session == self.session_id
             && self.fork_of != self.fork_session)
             .then_some(self.fork_of.as_str())
+    }
+
+    /// t-10311: the id a forked resume or restart of the held session was launched under, while the held session is still the one it
+    /// forked (the run's own record, the tick's, would have moved it): what a node taking that run up accepts from the run's reports.
+    pub fn launch_fork_of_held(&self) -> Option<&str> {
+        (!self.launch_fork.is_empty()
+            && self.launch_fork_of == self.session_id
+            && self.launch_fork != self.session_id)
+            .then_some(self.launch_fork.as_str())
     }
 
     /// When it stops being offered or kept.
@@ -1499,7 +1526,13 @@ impl Ledger {
         let Some(e) = st.entries.get_mut(agent_id) else {
             return false;
         };
-        if e.fork_session == session && e.fork_of == from {
+        // t-10311: the run's own record confirms the launch's.
+        let confirmed = e.launch_fork == session;
+        if confirmed {
+            e.launch_fork.clear();
+            e.launch_fork_of.clear();
+        }
+        if e.fork_session == session && e.fork_of == from && !confirmed {
             return true;
         }
         e.fork_session = session.to_string();
@@ -1509,6 +1542,51 @@ impl Ledger {
         drop(st);
         let _ = self.flush();
         true
+    }
+
+    /// t-10311: a forked resume or restart of `agent_id` is about to be spawned under `session`, forked from `from`: written, and the
+    /// ledger flushed, before the spawn, without the supervisor's lock, so a node that ends before its tick records the run leaves the
+    /// id behind for the next ([`Entry::launch_fork_of_held`]). `false` when the ledger does not hold the agent yet (a first start, which
+    /// is never taken up by its fork); an id that could be read as an option, or a session that is its own fork, is not written.
+    pub fn set_launch_fork(&self, agent_id: &str, session: &str, from: &str, now_ms: u64) -> bool {
+        if !crate::session_files::argv_safe(session)
+            || !crate::session_files::argv_safe(from)
+            || session == from
+        {
+            return true;
+        }
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if e.launch_fork == session && e.launch_fork_of == from {
+            return true;
+        }
+        e.launch_fork = session.to_string();
+        e.launch_fork_of = from.to_string();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// t-10311: the spawn under `session` failed: its launch id goes (only that one; a later launch's stays), so the ledger names only
+    /// ids a process was started with.
+    pub fn clear_launch_fork(&self, agent_id: &str, session: &str, now_ms: u64) {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return;
+        };
+        if session.is_empty() || e.launch_fork != session {
+            return;
+        }
+        e.launch_fork.clear();
+        e.launch_fork_of.clear();
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
     }
 
     /// t-577: the confinement level the agent's current run was launched with (`None`: this node did not launch it, so what was written
@@ -2937,6 +3015,91 @@ mod tests {
         let l = Ledger::open(&dir, 30).unwrap();
         let e = l.get("agent-1").unwrap();
         assert_eq!((e.fork_of(), e.fork_session.as_str()), (None, ""));
+    }
+
+    /// t-10311: a forked launch's id is kept, through a restart of the node, until the run's own record (the tick's pair) confirms it.
+    /// It is inert: it never moves the held id or makes a pair, it holds only while the session it forks is still the held one, and
+    /// an id that could be read as an option is never kept.
+    #[test]
+    fn a_forked_launch_is_written_before_its_run_and_moves_nothing_by_itself() {
+        let dir = temp("launch-fork");
+        let l = Ledger::open(&dir, 1).unwrap();
+        let report = |id: &str, session: &str| {
+            Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.into(),
+                session_id: session.into(),
+            })
+        };
+        assert!(
+            !l.set_launch_fork("agent-1", "b", "a", 1),
+            "not in the ledger yet"
+        );
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&report("agent-1", "a"), 2);
+        assert!(l.set_launch_fork("agent-1", "b", "a", 3));
+        assert!(
+            l.set_launch_fork("agent-1", "-b", "a", 3),
+            "refused, not retried"
+        );
+        assert!(
+            l.set_launch_fork("agent-1", "a", "a", 3),
+            "never its own fork"
+        );
+        drop(l);
+        // Written before the spawn: a node that ends now leaves it for the next.
+        let l = Ledger::open(&dir, 10).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(e.launch_fork_of_held(), Some("b"));
+        assert_eq!(
+            (e.session_id.as_str(), e.fork_of()),
+            ("a", None),
+            "it moves nothing"
+        );
+        // Another session held since: it no longer holds.
+        l.observe(&report("agent-1", "c"), 11);
+        assert_eq!(l.get("agent-1").unwrap().launch_fork_of_held(), None);
+        l.observe(&report("agent-1", "a"), 12);
+        assert_eq!(l.get("agent-1").unwrap().launch_fork_of_held(), Some("b"));
+        // The run's own record (the tick's pair) confirms it: the launch's id goes, the pair stays.
+        l.observe(&report("agent-1", "b"), 13);
+        assert_eq!(l.get("agent-1").unwrap().launch_fork_of_held(), None);
+        assert!(l.set_fork("agent-1", "b", "a", 14));
+        let e = l.get("agent-1").unwrap();
+        assert_eq!((e.fork_of(), e.launch_fork.as_str()), (Some("a"), ""));
+        drop(l);
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("launch_fork"), "{text}");
+        // A failed spawn takes back only its own launch id.
+        let l = Ledger::open(&dir, 15).unwrap();
+        l.observe(&report("agent-1", "a"), 15);
+        assert!(l.set_launch_fork("agent-1", "f", "a", 16));
+        l.clear_launch_fork("agent-1", "g", 17);
+        assert_eq!(l.get("agent-1").unwrap().launch_fork_of_held(), Some("f"));
+        l.clear_launch_fork("agent-1", "f", 18);
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.launch_fork.as_str(), e.launch_fork_of.as_str()),
+            ("", "")
+        );
+        drop(l);
+        // An id that could be read as an option is dropped with its pair.
+        let l = Ledger::open(&dir, 20).unwrap();
+        l.observe(&report("agent-1", "a"), 21);
+        assert!(l.set_launch_fork("agent-1", "d", "a", 22));
+        drop(l);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replace("\"launch_fork\":\"d\"", "\"launch_fork\":\"--d\""),
+        )
+        .unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.launch_fork_of_held(), e.launch_fork_of.as_str()),
+            (None, "")
+        );
     }
 
     /// ADR-0155: only a first start names the first run; restarts, resumes and a restart of the node keep it, a process taken up without

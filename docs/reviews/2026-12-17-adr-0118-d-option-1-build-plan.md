@@ -123,4 +123,5 @@ any code. The problem is in the [first capture](2026-12-17-claude-resume-forks-t
   tick, about 100 ms, leaves the run unrecorded. The next node takes it up with the old id held, refuses the run's reports naming
   the new id (`session_mismatch`), and its next resume forks the old id again. The unrecorded transcript stays on disk; the person
   can pick it (ADR-0154). Accepted for now and covered at supervisor level (not a real take-up from the holder) by
-  `a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_forks_the_held_one`; recovering it is t-10311.
+  `a_run_under_an_id_the_node_never_recorded_is_refused_and_the_next_resume_forks_the_held_one`; recovering it is t-10311 (built
+  2026-12-18: the forked id is written to the ledger before the spawn; see ADR-0118 Amendment D's build note).

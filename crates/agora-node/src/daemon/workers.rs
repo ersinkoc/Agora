@@ -1585,6 +1585,10 @@ pub(super) fn take_up_held(
             continue;
         }
         take_up_confinement(sup, ledger, cfg, &entry, held_pid, session.pid);
+        // t-10311: the node before may have launched this run forked, under an id it wrote before the spawn and ended before recording.
+        if let Some(fork) = entry.launch_fork_of_held() {
+            sup.take_launch_fork(&AgentId::new(id.clone()), fork);
+        }
         sup.seed_reattached_state(&AgentId::new(id.clone()), ledger_state(&entry.last_state));
         sup.set_kept_launch(
             &AgentId::new(id.clone()),
