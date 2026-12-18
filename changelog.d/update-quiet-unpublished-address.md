@@ -1,1 +1,0 @@
-- `agora update` no longer prints "could not be fetched whole" for a release address that has not published the release yet (such as the project's new address before the repository moves there), when another address provides it. If no address provides the release, each one is still named; an address that serves files that do not check out is still named every time.

@@ -1,1 +1,0 @@
-- On Home, an agent's name stays on one line in a narrow card: when its state does not fit beside it (often in Turkish), the state moves under the name instead.

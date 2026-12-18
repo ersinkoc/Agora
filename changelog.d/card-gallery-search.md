@@ -1,1 +1,0 @@
-- Search agent card designs by name, field or style. Compare two designs with the same agent, pin favourites, filter by line count or see just your own designs and drafts (ADR-0024). New designs show run results in Closed, machine resources and overdue changes.

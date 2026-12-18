@@ -1,1 +1,0 @@
-- On a phone, Usage now shows your plans as cards, as the window's Usage does, then tokens by project and the fullest contexts; each machine's CPU, memory and disk are in Machines.

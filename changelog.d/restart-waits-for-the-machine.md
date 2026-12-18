@@ -1,1 +1,0 @@
-- After "Restart Agora on this machine" or "Update everything" on the machine your Agora runs on, the window says that machine is back only once it has connected again, so a prompt sent then goes through; if it takes more than a minute, it says so calmly, and its agents keep running.

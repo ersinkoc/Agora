@@ -1,1 +1,0 @@
-- Closing a confirmation returns keyboard focus to its opener or a nearby control when the opener is disabled or gone.

@@ -1,1 +1,0 @@
-- Move whole lines in an agent card design and undo or redo edits independently for each design.

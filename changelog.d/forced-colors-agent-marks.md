@@ -1,1 +1,0 @@
-- With a high-contrast (forced colours) theme, each agent's tool mark is drawn again on Home, in the agent list and on requests; it had disappeared into the background.

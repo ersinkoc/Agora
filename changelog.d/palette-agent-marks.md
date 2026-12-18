@@ -1,1 +1,0 @@
-- The command palette shows each agent with its tool's mark, as the Agents list does, instead of a letter for most of them.

@@ -1,1 +1,0 @@
-- When macOS supports it, stopping an agent's leftover jobs checks each process's identity at signal delivery.

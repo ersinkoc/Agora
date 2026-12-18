@@ -1,1 +1,0 @@
-- Saved projects, project colours, and usual agent choices follow a repository to its new address.

@@ -1,1 +1,0 @@
-- While an agent's machine is not connected (for example just after Agora restarts there), its prompt box says it waits for that machine and keeps what you type, instead of sending a prompt that cannot go through.

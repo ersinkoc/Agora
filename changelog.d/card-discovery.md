@@ -1,1 +1,0 @@
-- Choose an agent card design in Settings under Appearance, or search for “Agent card designs” in the command palette (ADR-0024).

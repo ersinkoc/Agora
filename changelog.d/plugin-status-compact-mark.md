@@ -1,1 +1,0 @@
-- Plugin lines at the bottom of the window show their icon and text again when several plugins add one: they now get the free room of the line, and the "Plugin" mark in each is only an icon, with its words in the tooltip (ADR-0114).

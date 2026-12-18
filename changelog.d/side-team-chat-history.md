@@ -1,1 +1,0 @@
-- The right sidebar's Team chat shows up to 50 messages, not the last 5, with the box to write in at the top.

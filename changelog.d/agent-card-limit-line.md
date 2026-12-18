@@ -1,1 +1,0 @@
-- In the Agents list, plan limit warnings now appear on their own line below the details in every card design (ADR-0091).

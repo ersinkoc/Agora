@@ -1,1 +1,0 @@
-- The machine log now reports checkpoint references that Git packed and kept. The board manual explains how to check them.

@@ -1,1 +1,0 @@
-- A project with more than 500 cards on this machine's own board can be shared again: the oldest done cards are left out instead of the whole share being refused.

@@ -1,1 +1,0 @@
-- A project whose address is written in another letter case, or with a trailing .git, now shows as one project everywhere in the window: lists, boards, colours, the office and the phone view.

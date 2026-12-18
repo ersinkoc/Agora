@@ -1,1 +1,0 @@
-- In the narrowest right sidebar, a request in the Needs you card that is just too long for one line now continues on a second line instead of being cut.

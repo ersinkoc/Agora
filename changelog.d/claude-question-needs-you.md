@@ -1,1 +1,0 @@
-- A Claude Code agent that asks you a question with choices (one answer or several) shows as needing you again (Claude Code 2.1.351 changed the question's wording).

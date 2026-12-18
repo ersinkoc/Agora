@@ -6,6 +6,75 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.86
+
+- Your Agora's store is still at version 29, as in 0.3.85, 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The owner can message running agents across projects from Everyone in Team chat, the terminal’s Team chat panel or the command line. Filter by project, machine or agent kind. The window shows how many agents are reachable before sending and keeps a history of sent messages. A machine that is offline gets the message when it comes back, within the time you choose (an hour unless you pick another).
+- Reading GitHub with a machine's own GitHub login works again for a repository Agora knows is about to move (Agora's own): 0.3.85
+  asked GitHub for its new address, which does not exist yet, so Connect said "Something went wrong. Reference: github.read."
+- A Claude Code agent that asks you a question with choices (one answer or several) shows as needing you again (Claude Code 2.1.351 changed the question's wording).
+- Agent cards: choose a design in Settings under Appearance, from the command palette (search for "Agent card designs"), or from an agent's ⋯ menu with a preview before applying it to the agent, its project or its machine. Search designs by name, field or style, compare two with the same agent, pin favourites, and in the editor move whole lines and undo or redo edits for each design; new designs show run results, machine resources and overdue changes.
+- The window's cards and groups are calmer: the top of an agent's pane is no longer a box in the pane, the Board's columns stand on the page as titled groups with their tasks as cards, Changes shows each agent's changes as one card with its files inside, Team chat's title wraps and an open message loses its extra lines and boxes, and the Office's camera caption has rounded corners again. With more contrast asked for, the frames come back.
+- A tab in a narrow pane no longer cuts its agent's name while it still shows the agent's number: the number now really gives way first.
+- On a phone the 3D Office keeps its buildings' tags apart: Time and Labels fold behind one **Time and labels** button, each choice is one field, and the opened legend takes the whole stage instead of sliding under the controls.
+- An agent that was just started or brought back no longer shows in the window as unable to receive mail, or without its unread
+  count, when the machine noted either before it recorded the agent's start.
+- While an agent's machine is not connected (for example just after Agora restarts there), its prompt box says it waits for that machine and keeps what you type, instead of sending a prompt that cannot go through.
+- An agent whose run ended by itself is brought back for a message addressed to it only, never for a Team chat or channel post.
+- After "Restart Agora on this machine" or "Update everything" on the machine your Agora runs on, the window says that machine is back only once it has connected again, so a prompt sent then goes through; if it takes more than a minute, it says so calmly, and its agents keep running.
+- In a narrow Team chat reading pane, Reply, Mark unread and Archive wrap onto a second line instead of running off the edge, and a thread's messages show their subject under the sender instead of a few letters. On a touch screen a machine's frame colours are larger and easier to tap.
+- After Agora restarts on a machine, an agent's page no longer keeps saying "Could not read or change the helper permissions." until
+  you open it again: it waits until that agent's machine is back and reads its helper permissions then.
+- The login service names its Agora folder by the folder's real path, also when the folder is reached through a link: on Linux
+  its unit file named the link in one place and the real path in another.
+- On Linux, `agora doctor` no longer reports the root updater as still applying a version after its run was stopped (by its
+  timeout or a restart): it says the run stopped and what brings the release in, `agora update --version` when nothing waits, or an
+  administrator starting the updater again when the stopped run's submission still waits. An update that was interrupted while it
+  was handing the release to the root updater no longer leaves its temporary folder behind: the next update removes it.
+- On a phone, Settings and Machines have the same top bar as every other phone screen: a Back arrow and the screen's title, without the
+  desktop window's page links.
+- The right sidebar's Team chat shows up to 50 messages, not the last 5, with the box to write in at the top.
+- The right sidebar's Projects tab no longer offers a project you removed from your list, and each project there has the same ⋯ menu
+  as the left list (Pin, Colour, Remove from list).
+- Saved projects, project colours, and usual agent choices follow a repository to its new address.
+- In the Clipboard tab, Remove on an item from another device now takes it off all your devices, not only this window, and each
+  item says which device it came from, also after a reload.
+- A project with more than 500 cards on this machine's own board can be shared again: the oldest done cards are left out instead of the whole share being refused.
+- `agora agent start KIND --option ID` starts an agent with a launch option its kind offers, for example
+  `--option skip-permissions` so it acts without asking. The machine's `skip_permissions` setting still decides and refuses it
+  where it is forbidden. `--prompt TEXT` gives the new agent its first instruction once it is ready.
+- A shared project's flow now gives its agent the note of the step that led to the give, and a failing check's output, for every give, not only a reopened card; only words the project's owner signed are shown.
+- Plugin lines at the bottom of the window show their icon and text again when several plugins add one: they now get the free room of the line, and the "Plugin" mark in each is only an icon, with its words in the tooltip.
+- When a machine cannot read one of its device trust files, approving or removing a device there now says which machine and
+  which file, that a device you removed may still be trusted there, and how to fix the file, instead of "Something went wrong".
+- Closing a confirmation returns keyboard focus to its opener or a nearby control when the opener is disabled or gone.
+- On a machine’s board, readers with limited access can still see flow steps and reopens. History hides notes tied to people or agents and the text of checkpoints and transfers.
+- The Board shows a project's Tasks, Team, Flow and Workspaces as views under its title, with GitHub and Board settings in More, instead of rows at the bottom of the side list; GitHub and Board settings open in the window for the first time.
+- On a narrow phone the Board's column tabs keep their names whole and the row scrolls, instead of squeezing the names into each other;
+  choosing a column by key or tap brings its tab whole into view.
+- The machine log now reports checkpoint references that Git packed and kept. The board manual explains how to check them.
+- A line you wrote by hand in a machine's device revocations or owner devices file, or one that got damaged, is no longer lost
+  the next time Agora rewrites that file: it is kept as it was (and still not used), and Agora's log says how many such lines it kept.
+- When macOS supports it, stopping an agent's leftover jobs checks each process's identity at signal delivery.
+- Flow setup shows **Status unavailable** for an offline machine and waits until all machine permissions are known before showing project-wide warnings.
+- In the Agents list, plan limit warnings now appear on their own line below the details in every card design.
+- Flow setup warnings name the permission to choose in Machines for the affected task or check.
+- With a high-contrast (forced colours) theme, each agent's tool mark is drawn again on Home, in the agent list and on requests; it had disappeared into the background.
+- The command palette shows each agent with its tool's mark, as the Agents list does, instead of a letter for most of them.
+- On Home, an agent's name stays on one line in a narrow card: when its state does not fit beside it (often in Turkish), the state moves under the name instead.
+- The Needs you card is calmer and shows what the agent wants in full: the request's change sits in the card's own body with a thin line instead of a second box, and a request that does not fit (often in Turkish, in the narrow right sidebar) continues on a second line with the time and the machine below it, instead of being cut.
+- In Turkish, the clipboard tab is now called "Kopyalar", so it is no longer named like the Board ("Pano"), and an agent's effort is called "Efor" everywhere.
+- Usage shows your plans as cards in the right sidebar and on the phone, as the Usage page does, and every machine's subscription logins show in all three; each machine's CPU, memory and disk are on the Machines page.
+- A pane's tab in a narrow window no longer cuts the agent's name while still showing its number: the tabs measure again once the window's font has loaded.
+- `agora update` no longer prints "could not be fetched whole" for a release address that has not published the release yet, when another address provides it. If no address provides the release, each one is still named; an address that serves files that do not check out is still named every time.
+- Every card in the main area (Home's tiles and counts, the Board's tasks, Usage's plans, Settings' sections, Needs you, Changes and
+  Machines) is now one tone, a step darker than the page, as the window's design has it; before, some were the page's own colour with
+  only a line around them and others were darker. A theme that colours cards still decides their colour.
+- On Linux, `agora update` hands a release to the machine's root updater only from the Agora folder its login services run, so a test or scratch run can no longer leave a refused release (and an `agora doctor` warning) behind.
+- A flow's check allowance per hour now counts a project once, whichever spelling of its address asks (an old and a new address of a moved repository, or another letter case).
+- A project whose address is written in another letter case, or with a trailing .git, now shows as one project everywhere in the window: lists, boards, colours, the office and the phone view.
+
 ## 0.3.85
 
 - Your Agora's store is still at version 29, as in 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
