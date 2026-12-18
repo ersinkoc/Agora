@@ -36,7 +36,7 @@ import { AgentNumber } from './AgentNumber';
 import { saveFixedOrder, useFixedOrder } from '../net/fleetPrefs';
 import { CardThemes } from './CardThemes';
 import { CardFace, useCardWork } from './CardFace';
-import { cardViews, layoutOf, useCards } from './cardLayouts';
+import { cardViews, layoutOf, showsEnd, useCards } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 import { onFontsLoaded } from '../design/fontsLoaded';
@@ -520,17 +520,24 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
         </div>
         {(forgetError || !folded.has('~closed')) && <div className="ide-group__body">
         {forgetError && <p role="alert" className="m-0 px-2 py-1 text-xs text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</p>}
-        {!folded.has('~closed') && <ExplorerRows {...rowWindow} items={closed} idOf={agentId} renderRow={a => <li key={a.id} className="group flex items-center">
-            <button type="button" className="ide-row min-w-0 flex-1" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
+        {!folded.has('~closed') && <ExplorerRows {...rowWindow} items={closed} idOf={agentId} renderRow={a => {
+          const design = viewOf(a).layout;
+          const layout = showsEnd(design) ? design : undefined;
+          return <li key={a.id} className="group flex items-center">
+            <button type="button" data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={endedWithError(a) ? 'failed' : a.state}
+              className={layout ? 'ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap' : 'ide-row min-w-0 flex-1'} aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
+              {layout ? <CardFace layout={layout} facts={{ agent: a, machine: machineOf.get(machineKey(a)), number: numbers.get(a.id), role: roles.get(a.id), now, stale }} /> : <>
               <span className="opacity-60"><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span>
               <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
               <AgentNumber label={numbers.get(a.id)} />
               <span className="flex-none text-xs font-normal text-muted">{a.endedMs ? agoShort(a.endedMs, now) : ''}</span>
               <StatusMark state="finished" failed={endedWithError(a)} />
+              </>}
             </button>
             <RestartClosed agent={a} compact />
             <button type="button" className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onDismiss([a.id])} aria-label={t(everyone ? 'closed-forget' : 'closed-dismiss')} title={t(everyone ? 'closed-forget' : 'closed-dismiss')}><Icon name="close" className="size-3.5" /></button>
-          </li>} />}
+          </li>;
+        }} />}
         </div>}
       </section>}
       {fleet.length > 0 && (by === 'machine' ? tree.size === 0 : rows ? rows.pinned.length + rows.recent.length + rows.other.length === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}

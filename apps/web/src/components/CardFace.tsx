@@ -1,10 +1,10 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { agentKind, type AgentTileModel } from '../model';
+import { agentKind, endedWithError, shownExitCode, type AgentTileModel } from '../model';
 import type { AgentNumberLabel } from '../net/agentNumber';
 import type { AgentRoleV } from '../net/team';
-import { agoShort } from '../net/time';
-import { kindWords, visible, type BoardModel, type MachineModel } from '../net/view';
+import { agoShort, agoWords, duration } from '../net/time';
+import { bytesLabel, kindWords, visible, type BoardModel, type MachineModel } from '../net/view';
 import { plain } from './boardColumns';
 import type { Field, Layout } from './cardLayouts';
 import { Icon, type IconName } from './Icon';
@@ -54,6 +54,7 @@ export interface Facts {
 }
 const glyphs: Partial<Record<Field, IconName>> = {
   machine: 'machine', branch: 'branch', files: 'files', project: 'folder', folder: 'folder', title: 'history',
+  running: 'agents', terminals: 'terminal', held: 'files', commits: 'branch',
   claims: 'board', reviews: 'check', leases: 'lock', mail: 'chat', time: 'clock', tokens: 'gauge', confined: 'lock', parent: 'agents', step: 'step', path: 'code',
 };
 
@@ -79,9 +80,21 @@ export function cardValue(field: Field, f: Facts): string | undefined {
       const label = contextLabel(s);
       return label && t(label.key, { percent: label.percent });
     }
-    case 'state': return t(`state-${a.state}`);
+    case 'state': return endedWithError(a) ? t('closed-failed-signal') : t(`state-${a.state}`);
     case 'time': return since(a.since);
-    case 'age': return since(a.startedMs);
+    case 'age':
+      if (!a.closed) return since(a.startedMs);
+      return a.startedMs && a.endedMs && a.endedMs >= a.startedMs ? duration(a.endedMs - a.startedMs) : undefined;
+    case 'exit': {
+      const code = shownExitCode(a);
+      return a.closed && code !== undefined ? t('fleet-exit-code', { code }) : undefined;
+    }
+    case 'ended': return a.closed && a.endedMs && !stale ? agoWords(a.endedMs, now) : undefined;
+    case 'memory': return m?.memoryBytes ? t('cards-memory-used', { size: bytesLabel(m.memoryBytes) }) : undefined;
+    case 'terminals': return count(m?.terminalsOpen);
+    case 'last-seen': return m?.lastSeenMs && !stale ? t('cards-last-report', { time: agoWords(m.lastSeenMs, now) }) : undefined;
+    case 'files-age': return since(a.heldTooLong?.filesSinceMs);
+    case 'commits-age': return since(a.heldTooLong?.commitsSinceMs);
     case 'doing': return f.doing;
     case 'title': return f.title;
     case 'project': return a.project;
@@ -133,6 +146,8 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     const label = visible(plain(raw, 160));
     const icon = field === 'role' && role ? roleIcons[role.role] : glyphs[field];
     const count = field === 'files' ? a.filesChanged : field === 'mail' ? a.unreadMessages
+      : field === 'running' ? facts.machine?.agentsRunning : field === 'terminals' ? facts.machine?.terminalsOpen
+      : field === 'held' ? a.heldTooLong?.files : field === 'commits' ? a.heldTooLong?.commits
       : field === 'claims' || field === 'reviews' || field === 'leases' ? facts.work?.[field] : undefined;
     return <span key={field} data-featured={field === layout.featured || undefined} data-fact={field} title={field === 'number' ? facts.number?.full : label}>
       {icon && <Icon name={icon} className="size-3" />}<bdi className="truncate">{label}</bdi>
@@ -146,10 +161,10 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&
         <span className="card-line" data-request><span className="truncate">{visible(facts.doing || t('state-needs-you'))}</span></span>}
-      {!preview && <LimitChip agent={a} compact fit />}
+      {!preview && !a.closed && <LimitChip agent={a} compact fit />}
     </span>
     <NoAskBadge agent={skip ? { skipsPermissions: true } : a} session={skip} nested bare />
-    {!preview && <FinishedMark agentId={a.id} compact />}
-    <StatusMark state={a.state} />
+    {!preview && !a.closed && <FinishedMark agentId={a.id} compact />}
+    <StatusMark state={a.state} failed={endedWithError(a)} />
   </>;
 }

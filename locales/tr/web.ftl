@@ -5827,6 +5827,19 @@ cards-leases = Dosya kilitleri
 cards-preset-board = Görev panosu
 cards-preset-cockpit = Canlı etkinlik
 cards-preset-delivery = Proje ve görevler
+cards-preset-outcome = Çalışma özeti
+cards-preset-resources = Makine kaynakları
+cards-preset-backlog = Geciken değişiklikler
+cards-exit = Çıkış kodu
+cards-ended = Kapanıştan beri
+cards-memory = Yerel hizmetin bellek kullanımı
+cards-memory-used = Hizmet · { $size }
+cards-terminals = Açık terminaller
+cards-last-seen = Makinenin son bildirimi
+cards-last-report = Son bildirim { $time }
+cards-files-age = Geciken en eski değişiklik
+cards-commits-age = Bekleyen commitlerin süresi
+cards-end-hint = Bu tasarım kapanan ajanlara da uygulanır. Çıkış kodu yalnızca programın kod bildirdiği hatalarda görünür.
 cards-preset-dossier = Oturum ayrıntıları
 cards-copy-name = { $name } (kopya)
 cards-preview-source = Önizleme ajanı
@@ -5872,3 +5885,27 @@ cards-target-empty = Tasarım atamak için bir ajan açın.
 cards-target-conflict = Başka bir pencerede atama değişti veya tasarımı silindi. Güncel ayarları görmek için düzenleyiciyi yeniden açın.
 cards-row-design = Kart tasarımı seç
 cards-row-hint = Bu ajan, projesi veya makinesi için tasarım seçin. Durum kuralları önceliklidir. Ana tema değişmez.
+cards-find-design = Tasarım ve alan ara
+cards-filter-design = Tasarımları süz
+cards-all-designs = Tümü
+cards-my-designs = Tasarımlarım
+cards-line-count = { $count } satır
+cards-results =
+    { $count ->
+        [0] Eşleşme yok
+       *[other] { $count } tasarım
+    }
+cards-clear-filters = Filtreleri temizle
+cards-permission-terms = İzinler
+cards-pin = { $name } tasarımını başa sabitle
+cards-unpin = { $name } tasarımını baştan kaldır
+cards-pinned = Sabitlenenler
+cards-compare = Karşılaştır
+cards-compare-heading = Kart tasarımlarını karşılaştır
+cards-compare-hint = İki düzenlenebilir tasarımı aynı verilerle karşılaştırın. Önizlemeler ekrana sığacak şekilde daralır. Seçiminizi kaydetmek için düzenleyicide uygulayın.
+cards-compare-width = Önizleme genişliği üst sınırı
+cards-width-px = { $count } px
+cards-compare-side = Tasarım { $count }
+cards-compare-extra = Yalnız bu tasarımdaki alanlar
+cards-compare-no-extra = Yok
+cards-compare-pick = Bu tasarımı seç

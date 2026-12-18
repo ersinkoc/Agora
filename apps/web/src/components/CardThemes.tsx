@@ -3,7 +3,7 @@ import { createContext, useContext, useRef, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
-import { machineKey } from '../model';
+import { endedWithError, machineKey } from '../model';
 import { agentNumberLabels } from '../net/agentNumber';
 import { projectBoard, type ApprovalModel, type MachineModel } from '../net/view';
 import { agentDoing } from '../office/model';
@@ -12,21 +12,23 @@ import { useAgentRoles } from './useAgentRole';
 import { CardBoards, CardFace, cardValue, useCardWork, type Facts } from './CardFace';
 import {
   cardFileBytes, cardLimit, cardStates, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
-  presets, saveCards, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
+  presets, saveCards, showsEnd, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
 } from './cardLayouts';
 import { Icon } from './Icon';
-import { Button, StatusMark } from './kit';
+import { Button, FilterField, StatusMark } from './kit';
+import { foldName } from './startPins';
 
 function example(): Facts {
   return {
     work: { claims: 1, reviews: 2, leases: 3, taskId: 'T-41', task: t('cards-example-title') },
     now: 1000000, number: { text: '#42', full: 'studio/agent-42' }, role: { role: 'developer' },
     doing: t('cards-example-step'), title: t('cards-example-title'),
-    machine: { id: 'studio', name: 'Studio', os: 'Linux', online: true, agentsRunning: 5, build: '1.2.0', lastSeenMs: 999000 },
+    machine: { id: 'studio', name: 'Studio', os: 'Linux', online: true, agentsRunning: 5, terminalsOpen: 8, memoryBytes: 67108864, build: '1.2.0', lastSeenMs: 999000 },
     agent: {
       id: 'studio/agent-42', name: 'Nova', kind: 'codex', machine: 'Studio', workspace: '~/Atlas', project: 'Atlas',
       state: 'working', since: 880000, startedMs: 400000, preview: '', accent: 'var(--agent-violet)', model: 'GPT-5', effort: 'high',
-      provider: 'OpenAI', branch: 'feat/search', filesChanged: 4, tokens: 12400, unreadMessages: 2, shared: true,
+      provider: 'OpenAI', branch: 'feat/search', filesChanged: 4, tokens: 12400, unreadMessages: 2, unreadSinceMs: 910000, shared: true,
+      heldTooLong: { files: 2, commits: 1, filesSinceMs: 360000, commitsSinceMs: 500000 },
       activity: { tool: 'Edit', path: 'search.ts', step: t('cards-example-step'), cut: false, sinceMs: 880000 },
       session: { modes: [], models: [], currentMode: 'Auto', currentModel: '', contextTokens: 42000, contextWindow: 100000 },
       confinement: 'worktree', terminal: true, skipsPermissions: true,
@@ -35,9 +37,20 @@ function example(): Facts {
 }
 
 function Preview({ layout, facts, live }: { layout: Layout; facts: Facts; live?: boolean }) {
-  return <span className="ide-row ide-card card-preview" data-frame={layout.frame} data-fill={layout.fill} data-logo={layout.logo} data-state={facts.agent.state}>
+  return <span className="ide-row ide-card card-preview" data-frame={layout.frame} data-fill={layout.fill} data-logo={layout.logo} data-state={endedWithError(facts.agent) ? 'failed' : facts.agent.state}>
     <CardFace layout={layout} facts={facts} preview={!live} />
   </span>;
+}
+
+function waitingSample(facts: Facts): Facts {
+  return { ...facts, agent: { ...facts.agent, id: 'studio/agent-17', name: 'Vega', kind: 'claude', state: 'needs-you', skipsPermissions: false, accent: 'var(--agent-teal)' },
+    role: { role: 'leader' }, number: { text: '#17', full: 'studio/agent-17' }, doing: t('cards-example-request') };
+}
+
+function closedSample(facts: Facts): Facts {
+  return { ...facts, doing: undefined, work: undefined, number: { text: '#35', full: 'studio/agent-35' },
+    agent: { ...facts.agent, id: 'studio/agent-35', name: 'Atlas', state: 'finished', closed: true,
+      activity: undefined, since: 940000, endedMs: 940000, exitCode: 1, skipsPermissions: false } };
 }
 
 interface PreviewSource {
@@ -82,6 +95,25 @@ export function CardThemes({ designFor, closeDesign, ...source }: PreviewSource 
 
 const options = { frame: frames, fill: fills, logo: logos, rail: rails, spacing };
 type Draft = { name: string; layout: Layout };
+// Search the design, never the values supplied by the preview agent.
+export function designMatches(query: string, name: string, layout?: Layout) {
+  const words = foldName(query).trim().split(/\s+/);
+  if (!words[0]) return true;
+  const keys = layout ? [
+    ...layout.lines.flat(), ...(layout.lines.some(line => line.includes('permissions')) ? ['permission-terms'] : []), layout.frame, layout.fill, layout.spacing ?? 'normal',
+    ...(layout.logo === 'none' ? [] : ['logo', layout.logo]),
+    ...(layout.rail === 'off' ? [] : ['rail', layout.rail]),
+  ] : ['name', 'number', 'role', 'parent', 'model', 'effort', 'kind', 'context', 'doing', 'logo'];
+  const haystack = foldName([visible(name), ...keys.map(key => t(`cards-${key}`))].join(' '));
+  return words.every(word => haystack.includes(word));
+}
+
+function AgentChoices({ agents }: { agents: PreviewSource['fleet'] }) {
+  return agents.map(a => <option key={a.id} value={a.id}>
+    {visible(a.name)} · {visible(a.machine)} · {visible(a.id.split('/').at(-1) ?? '')}{a.closed && ` · ${t('closed-section')}`}
+  </option>);
+}
+
 function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { width: number; close: () => void }) {
   const prefs = useCards();
   const [base] = useState(prefs);
@@ -91,6 +123,13 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [id, setId] = useState(prefs.selected);
+  const [pinned, setPinned] = useState(base.pinned ?? []);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('');
+  function clearSearch() {
+    setSearch('');
+    setFilter('');
+  }
   const [imports, setImports] = useState<Preferences['custom']>([]);
   const custom = [...imports, ...base.custom.filter(c => !removed.has(c.id))];
   const [edits, setEdits] = useState(new Map<string, Draft>());
@@ -102,7 +141,8 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   }
   const [agentId, setAgentId] = useState(current ?? '');
   const agents = fleet.filter(a => !a.closed);
-  const agent = agents.find(a => a.id === agentId);
+  const sources = fleet.filter(a => !a.interrupted);
+  const agent = sources.find(a => a.id === agentId);
   const user = custom.find(c => c.id === id);
   const edit = edits.get(id);
   const name = edit?.name ?? user?.name ?? '';
@@ -110,7 +150,11 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   const facts = example();
   // The picker lists board data even when the design does not use any yet.
   const work = useCardWork(presets.board);
-  const live = agent && { ...factsOf(agent), work: work?.get(agent.id) };
+  function previewFacts(a: Facts['agent']) {
+    const data = factsOf(a);
+    return a.closed ? { ...data, doing: undefined, title: undefined } : { ...data, work: work?.get(a.id) };
+  }
+  const live = agent && previewFacts(agent);
   const fromFile = imports.some(c => c.id === id);
   const changes = edits.size + imports.filter(c => !edits.has(c.id)).length;
   function addDesigns(designs: Draft[]) {
@@ -119,10 +163,12 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     if (!added[0]) return;
     setError(undefined);
     setImports([...added, ...imports]);
+    clearSearch();
     setId(added[0].id);
   }
   function remove() {
     reset();
+    setPinned(pinned.filter(key => key !== id));
     setTargets(Object.fromEntries(Object.entries(targets).filter(([, value]) => value !== id)));
     setRules(Object.fromEntries(Object.entries(rules).filter(([, value]) => value !== id)));
     if (fromFile) setImports(imports.filter(c => c.id !== id));
@@ -137,7 +183,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
   async function apply(copy: boolean) {
     if (saving) return;
     const byState = { ...rules };
-    const next: Preferences = { selected: id, custom: [], byState, targets: { ...targets } };
+    const next: Preferences = { selected: id, custom: [], pinned, byState, targets: { ...targets } };
     const pending = new Map(edits);
     for (const design of imports) if (!pending.has(design.id)) pending.set(design.id, design);
     if (copy && draft) pending.set(id, { name, layout: draft });
@@ -151,6 +197,7 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       if (key === id) next.selected = selected;
       // Edited presets become named designs. A copy leaves the original assignments intact.
       if (!existing) {
+        next.pinned = next.pinned?.map(pin => pin === key ? selected : pin);
         for (const state of cardStates) if (byState[state] === key) byState[state] = selected;
         for (const target of Object.keys(targets)) if (targets[target] === key) next.targets![target] = selected;
       }
@@ -166,6 +213,33 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
     setEdits(new Map(edits).set(id, { name: nextName, layout }));
   }
   const choices = designChoices(custom);
+  const gallery: GalleryItem[] = [
+    { id: 'classic', name: t('cards-classic') },
+    ...choices.map(c => {
+      const edit = edits.get(c.id);
+      return { id: c.id, name: visible(edit?.name.trim() || c.name), layout: edit?.layout ?? c.layout, pending: !!edit || imports.includes(c) };
+    }),
+  ];
+  const rank = new Map(pinned.map((key, index) => [key, index]));
+  const results = gallery.filter(c => {
+    if (filter === 'pinned') {
+      if (!rank.has(c.id)) return false;
+    } else if (filter === 'mine') {
+      if (!c.id.startsWith('user-') && !c.pending) return false;
+    } else if (filter && (c.layout?.lines.length ?? 2) !== Number(filter)) return false;
+    return designMatches(search, c.name, c.layout);
+  }).sort((a, b) => (rank.get(a.id) ?? pinned.length) - (rank.get(b.id) ?? pinned.length));
+  function togglePin(key: string, button: HTMLButtonElement) {
+    setPinned(rank.has(key) ? pinned.filter(pin => pin !== key) : [key, ...pinned]);
+    const list = button.closest('.card-gallery');
+    requestAnimationFrame(() => {
+      const target = button.isConnected ? button : list?.querySelector<HTMLButtonElement>('[data-design-pin]');
+      if (target) {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } else list?.closest('.card-library')?.querySelector<HTMLElement>('[data-design-filter]')?.focus();
+    });
+  }
   return <Dialog.Portal>
     <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
     <Dialog.Content className="kit-dialog card-editor" aria-describedby={undefined}>
@@ -175,19 +249,47 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
           selected={draft && { layout: draft, name: name.trim() || user?.name || t(`cards-preset-${id}`) }} />
         <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
         <div className="flex flex-wrap gap-2">
+          <CompareCards gallery={gallery} pinned={pinned} current={id} fleet={sources} initialAgent={agent?.id}
+            factsOf={previewFacts}
+            choose={(design, source) => { clearSearch(); setId(design); setAgentId(source); }} />
           <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} />
           <TargetCards agents={agents} current={agentId} rules={rules} targets={targets} change={setTargets}
-            fallback={id} choices={choices} edits={edits} factsOf={a => ({ ...factsOf(a), work: work?.get(a.id) })} />
+            fallback={id} choices={choices} edits={edits} factsOf={previewFacts} />
         </div>
       </div>
       <div className="card-studio">
-        <div className="card-gallery">
-          <button type="button" aria-pressed={id === 'classic'} onClick={() => setId('classic')}>{t('cards-classic')}</button>
-          {choices.map(c => <button type="button" key={c.id} data-preset={c.id} aria-pressed={id === c.id} onClick={() => setId(c.id)}>
-            <span className="flex items-center justify-between gap-2"><span className="truncate">{visible(edits.get(c.id)?.name || c.name)}{(edits.has(c.id) || imports.includes(c)) && ' •'}</span>
-              <span className="flex-none font-normal text-muted">{t('cards-lines', { count: (edits.get(c.id)?.layout ?? c.layout).lines.length })}</span></span>
-            <Preview layout={edits.get(c.id)?.layout ?? c.layout} facts={facts} />
-          </button>)}
+        <div className="card-library">
+          <div className="card-filter-row">
+            <FilterField data-design-search="" label={t('cards-find-design')} value={search} onChange={setSearch} />
+            <select data-design-filter="" aria-label={t('cards-filter-design')} value={filter} onChange={e => setFilter(e.target.value)}>
+              <option value="">{t('cards-all-designs')}</option>
+              <option value="pinned">{t('cards-pinned')}</option>
+              <option value="mine">{t('cards-my-designs')}</option>
+              {Array.from({ length: maxLines }, (_, i) => <option key={i} value={i + 1}>{t('cards-line-count', { count: i + 1 })}</option>)}
+            </select>
+          </div>
+          {(search || filter) && <div className="card-result-count">
+            <span role="status">{t('cards-results', { count: results.length })}</span>
+            <Button size="sm" variant="ghost" data-clear-designs="" onClick={clearSearch}>{t('cards-clear-filters')}</Button>
+          </div>}
+          <div className="card-gallery" key={search + '/' + filter}>
+            {results.map(c => {
+              const pinned = rank.has(c.id);
+              const label = t(pinned ? 'cards-unpin' : 'cards-pin', { name: c.name });
+              return <div key={c.id} className="card-choice">
+                <button type="button" className="card-choice-main" data-preset={c.layout ? c.id : undefined}
+                  aria-pressed={id === c.id} onClick={() => setId(c.id)}>
+                  <span className="card-choice-name">
+                    <span className="truncate">{c.name}{c.pending && ' •'}</span>
+                    {c.layout && <span className="flex-none font-normal text-muted">{t('cards-lines', { count: c.layout.lines.length })}</span>}
+                  </span>
+                  {c.layout && <Preview layout={c.layout} facts={showsEnd(c.layout) ? closedSample(facts) : facts} />}
+                </button>
+                <button type="button" className="ide-iconbtn card-choice-pin" data-design-pin={c.id} data-pinned={pinned}
+                  aria-label={label} title={label} onClick={e => togglePin(c.id, e.currentTarget)}><Icon name="pin" /></button>
+              </div>;
+            })}
+          </div>
         </div>
         <div className="grid min-w-0 content-start gap-3 overflow-auto pe-1">
           {fromFile && <p role="status" className="m-0 text-muted">{t('cards-import-pending', { count: imports.length })}</p>}
@@ -202,18 +304,18 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
               <label>{t('cards-preview-source')}
                 <select data-preview-source="" value={agent?.id ?? ''} onChange={e => setAgentId(e.target.value)}>
                   <option value="">{t('cards-preview')}</option>
-                  {agents.map(a => <option key={a.id} value={a.id}>{visible(a.name)} · {visible(a.machine)} · {visible(a.id.split('/').at(-1) ?? '')}</option>)}
+                  <AgentChoices agents={sources} />
                 </select>
               </label>
             </div>
             <div className="card-preview-area" data-live={live ? true : undefined}>
               <div className="mx-auto w-full min-w-0" style={{ maxWidth: width }}>
               <Preview layout={draft} facts={live ?? facts} live={!!live} />
-              {!live && <Preview layout={draft} facts={{ ...facts, agent: { ...facts.agent, name: 'Vega', kind: 'claude', state: 'needs-you', skipsPermissions: false, accent: 'var(--agent-teal)' },
-                role: { role: 'leader' }, number: { text: '#17', full: 'studio/agent-17' }, doing: t('cards-example-request') }} />}
+              {!live && <Preview layout={draft} facts={showsEnd(draft) ? closedSample(facts) : waitingSample(facts)} />}
               </div>
             </div>
-            <label>{t('cards-design-name')}<input maxLength={48} value={name} placeholder={user?.name ?? t(`cards-preset-${id}`)}
+            {showsEnd(draft) && <p className="m-0 text-muted">{t('cards-end-hint')}</p>}
+            <label>{t('cards-design-name')}<input data-design-name="" maxLength={48} value={name} placeholder={user?.name ?? t(`cards-preset-${id}`)}
               onChange={e => update(draft, e.target.value)} /></label>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(options) as (keyof typeof options)[]).map(k => <label key={k}>{t(`cards-${k}`)}
@@ -265,6 +367,85 @@ function Editor({ close, width, fleet, current, factsOf }: PreviewSource & { wid
       </div>
     </Dialog.Content>
   </Dialog.Portal>;
+}
+
+type GalleryItem = { id: string; name: string; layout?: Layout; pending?: boolean };
+
+function CompareCards({ gallery, current, pinned, fleet, initialAgent, factsOf, choose }: {
+  gallery: GalleryItem[]; current: string; pinned: string[]; initialAgent?: string;
+  fleet: PreviewSource['fleet']; factsOf: PreviewSource['factsOf']; choose: (design: string, agent: string) => void;
+}) {
+  const [pair, setPair] = useState<[string, string]>();
+  const [source, setSource] = useState('');
+  const [width, setWidth] = useState(288);
+  function open() {
+    const first = current !== 'classic' ? current : pinned.find(id => id !== 'classic') ?? 'minimal';
+    const second = pinned.find(id => id !== first && id !== 'classic') ?? (first === 'cockpit' ? 'minimal' : 'cockpit');
+    setSource(initialAgent ?? '');
+    setPair([first, second]);
+  }
+  const agent = pair && fleet.find(a => a.id === source);
+  const sample = example();
+  const layouts = gallery.filter((c): c is GalleryItem & { layout: Layout } => !!c.layout);
+  const columns = pair?.map(id => layouts.find(c => c.id === id)!);
+  const rows = agent ? [factsOf(agent)] : [sample, columns?.some(c => showsEnd(c.layout)) ? closedSample(sample) : waitingSample(sample)];
+  const fieldsOf = (layout: Layout) => new Set([...layout.lines.flat(), ...(layout.rail === 'off' ? [] : [layout.rail])]);
+  return <Dialog.Root open={!!pair} onOpenChange={show => show ? open() : setPair(undefined)}>
+    <Dialog.Trigger asChild><Button size="sm" data-card-compare="">{t('cards-compare')}</Button></Dialog.Trigger>
+    {pair && columns && <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-surface-0/70" />
+      <Dialog.Content className="kit-dialog card-states card-compare">
+        <div className="flex items-center justify-between">
+          <Dialog.Title className="kit-dialog__title">{t('cards-compare-heading')}</Dialog.Title>
+          <Dialog.Close asChild><button type="button" className="ide-iconbtn" aria-label={t('team-cancel')}><Icon name="close" /></button></Dialog.Close>
+        </div>
+        <Dialog.Description className="m-0 text-muted">{t('cards-compare-hint')}</Dialog.Description>
+        <div className="grid min-w-0 grid-cols-1 content-start gap-3 overflow-auto pe-1">
+          <div className="card-compare-options">
+            <label>{t('cards-preview-source')}
+              <select data-compare-source="" value={agent?.id ?? ''} onChange={e => setSource(e.target.value)}>
+                <option value="">{t('cards-preview')}</option>
+                <AgentChoices agents={fleet} />
+              </select>
+            </label>
+            <label>{t('cards-compare-width')}
+              <select data-compare-width="" value={width} onChange={e => setWidth(Number(e.target.value))}>
+                {[220, 288, 390].map(px => <option key={px} value={px}>{t('cards-width-px', { count: px })}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="card-compare-grid">
+            {columns.map((c, i) => {
+              const other = fieldsOf(columns[1 - i]!.layout);
+              const extra = [...fieldsOf(c.layout)].filter(f => !other.has(f));
+              return <section key={i} className="card-compare-column">
+                <label>{t('cards-compare-side', { count: i + 1 })}
+                  <select data-compare-side={i} value={c.id} onChange={e => {
+                    const next: [string, string] = [...pair];
+                    next[i] = e.target.value;
+                    setPair(next);
+                  }}>
+                    {layouts.map(item => <option key={item.id} value={item.id} disabled={item.id === pair[1 - i]}>{item.name}{item.pending && ' •'}</option>)}
+                  </select>
+                </label>
+                <div className="card-compare-samples" style={{ maxWidth: width }}>
+                  {rows.map(f => <Preview key={f.agent.id} layout={c.layout} facts={f} live={!!agent} />)}
+                </div>
+                <div className="grid gap-1">
+                  <strong>{t('cards-line-count', { count: c.layout.lines.length })}</strong>
+                  <span className="text-muted">{t('cards-compare-extra')}</span>
+                  <div className="flex flex-wrap gap-1" data-extra-fields={i}>
+                    {extra.length ? extra.map(f => <span key={f} className="card-extra-field">{t(`cards-${f}`)}</span>) : t('cards-compare-no-extra')}
+                  </div>
+                </div>
+                <Button data-compare-choose={i} onClick={() => { setPair(undefined); choose(c.id, agent?.id ?? ''); }}>{t('cards-compare-pick')}</Button>
+              </section>;
+            })}
+          </div>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>}
+  </Dialog.Root>;
 }
 
 function designChoices(custom: Preferences['custom']) {
@@ -325,7 +506,7 @@ function TargetCards({ agents, current, factsOf, rules, targets, change, fallbac
           {agent ? <>
             {direct ? <strong className="truncate">{visible(agent.name)} · {visible(agent.machine)}</strong> : <label>{t('cards-preview-source')}
               <select data-card-subject="" value={agent.id} onChange={event => setSelected(event.target.value)}>
-                {agents.map(a => <option key={a.id} value={a.id}>{visible(a.name)} · {visible(a.machine)} · {visible(a.id.split('/').at(-1) ?? '')}</option>)}
+                <AgentChoices agents={agents} />
               </select>
             </label>}
             <div className="card-target-preview grid gap-2" aria-live="polite">
@@ -394,7 +575,7 @@ function StateCards({ rules, change, fallback, choices, edits }: {
           {cardStates.map(state => {
             const choice = choices.find(c => c.id === (draft[state] ?? fallback));
             const layout = choice && (edits.get(choice.id)?.layout ?? choice.layout);
-            const sample = example();
+            const sample = state === 'finished' && showsEnd(layout) ? closedSample(example()) : example();
             sample.agent.state = state;
             if (state !== 'working') {
               sample.doing = state === 'needs-you' ? t('cards-example-request') : undefined;

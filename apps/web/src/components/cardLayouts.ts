@@ -5,7 +5,8 @@ import { replaceHidden } from '../net/hidden';
 
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
   'title', 'mode', 'provider', 'window', 'cost', 'age', 'tool', 'path', 'step', 'reach', 'waiting', 'permissions',
-  'confined', 'allowed', 'held', 'commits', 'os', 'online', 'build', 'running', 'interface', 'source', 'auto', 'items', 'missing', 'task', 'task-id', 'claims', 'reviews', 'leases'] as const;
+  'confined', 'allowed', 'held', 'commits', 'os', 'online', 'build', 'running', 'interface', 'source', 'auto', 'items', 'missing', 'task', 'task-id', 'claims', 'reviews', 'leases',
+  'exit', 'ended', 'memory', 'terminals', 'last-seen', 'files-age', 'commits-age'] as const;
 export type Field = typeof fields[number];
 export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket'] as const;
 export const logos = ['none', 'small', 'large', 'end'] as const;
@@ -53,6 +54,9 @@ export const presets: Record<string, Layout> = {
   cockpit: { ...card('stripe', 'small', ['name', 'number', 'role'], ['model', 'effort', 'context'], ['state', 'time', 'mail'], ['doing']), fill: 'status' },
   delivery: { ...card('panel', 'none', ['name', 'role'], ['project', 'machine'], ['branch', 'files'], ['task-id', 'task'], ['claims', 'reviews', 'leases']), rail: 'number' },
   dossier: { ...card('ticket', 'none', ['name', 'number'], ['kind', 'model', 'effort'], ['state', 'time', 'mail'], ['title'], ['project', 'branch', 'files'], ['tokens', 'context', 'cost']), rail: 'role', fill: 'tinted' },
+  outcome: { ...card('ticket', 'small', ['name', 'number'], ['state'], ['age', 'exit'], ['ended'], ['branch', 'files']), rail: 'kind' },
+  resources: { ...card('panel', 'none', ['machine', 'online'], ['name', 'number'], ['running', 'terminals'], ['memory'], ['last-seen']), fill: 'tinted' },
+  backlog: { ...card('ledger', 'none', ['name', 'branch'], ['held', 'files-age'], ['commits', 'commits-age']), rail: 'number' },
   full: card('ticket', 'small', ['number', 'name', 'role'], ['model', 'effort', 'context'], ['project', 'branch', 'files']),
 };
 
@@ -73,7 +77,7 @@ export function targetMatch(targets: TargetDesigns, a: AgentTileModel) {
   }
 }
 
-export interface Preferences { targets?: TargetDesigns; byState?: StateDesigns; selected: string; custom: { id: string; name: string; layout: Layout }[] }
+export interface Preferences { pinned?: string[]; targets?: TargetDesigns; byState?: StateDesigns; selected: string; custom: { id: string; name: string; layout: Layout }[] }
 const key = 'fleet.cardThemes.v1';
 function valid(layout: Layout) {
   return layout && fills.includes(layout.fill) && rails.includes(layout.rail) && frames.includes(layout.frame) && logos.includes(layout.logo) &&
@@ -138,6 +142,10 @@ export function readCards(raw: string | null): Preferences {
     }
     const known = (id: unknown): id is string => typeof id === 'string' && (id === 'classic' || Object.hasOwn(presets, id) || seen.has(id));
     const prefs: Preferences = { selected: known(data.selected) ? data.selected : 'classic', custom };
+    if (Array.isArray(data.pinned)) {
+      const pinned = [...new Set(data.pinned.filter(known))];
+      if (pinned.length) prefs.pinned = pinned;
+    }
     for (const state of cardStates) {
       const id = data.byState?.[state];
       if (known(id)) (prefs.byState ??= {})[state] = id;
@@ -216,6 +224,14 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
       if (!known(id)) return 'cards-target-conflict';
       (next.targets ??= {})[key] = id;
     }
+    // A window only changes the pins it added or removed. Keep unrelated pins from newer saves.
+    const before = new Set(base.pinned);
+    const wanted = new Set(changes.pinned ?? base.pinned);
+    const added = [...wanted].filter(id => !before.has(id));
+    if (added.some(id => !known(id) && !removed.has(id))) return 'cards-conflict';
+    const kept = (latest.pinned ?? []).filter(id => !before.has(id) || wanted.has(id));
+    const pinned = [...new Set([...added, ...kept])].filter(known);
+    if (pinned.length) next.pinned = pinned;
     localStorage.setItem(key, JSON.stringify(next));
     current = next;
     listeners.forEach(fn => fn());
@@ -229,6 +245,10 @@ export function useCards() { return useSyncExternalStore(subscribe, load, load);
 export function layoutOf(prefs: Preferences, state?: UiState): Layout | undefined {
   const id = (state && prefs.byState?.[state]) ?? prefs.selected;
   return prefs.custom.find(c => c.id === id)?.layout ?? presets[id];
+}
+
+export function showsEnd(layout?: Layout) {
+  return layout?.lines.some(line => line.includes('exit') || line.includes('ended'));
 }
 
 export function cardViews(prefs: Preferences) {

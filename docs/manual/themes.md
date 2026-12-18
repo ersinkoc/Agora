@@ -5,6 +5,11 @@ network. The web window and the terminal client read the same file, with the sam
 both. Write format 2 (below); format 1 files are still read.
 
 For the Agents list, open **Settings → Appearance → Agent card designs** or search for **Agent card designs** in the command palette.
+Search by a field such as **Git branch** or **Session title**, or filter by line count. Pin frequent designs to the top.
+**Compare** shows two designs with the same sample or live agent. Pick a width and check which fields only one design includes.
+Choose **Run summary** for the exit code and run time of closed agents. **Machine resources** shows the local service’s memory
+use across the machine. **Overdue changes** shows how long files and commits have been waiting.
+Apply saves your changes on this device. You can also choose a design from an agent’s **⋯** menu for that agent, project or machine.
 
 ## Where it goes
 

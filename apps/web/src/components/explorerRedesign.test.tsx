@@ -18,6 +18,7 @@ import { LAYOUT_VERSION } from '../layout/tree';
 import { panelRegistry, type PanelDef, type PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { AnswerGuard } from './useAnswerGuard';
+import { saveCards } from './cardLayouts';
 import { Explorer } from './Explorer';
 import { FileManager } from './FileManager';
 
@@ -51,6 +52,22 @@ function useStateRef(ws: WorkspaceState): [WorkspaceState, (a: Action) => void] 
 describe('an Agents-list row', () => {
   const render = () => act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={fleet} machines={machines} open={['laptop/a1']} current="laptop/a1"
     projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+
+  it('uses the result layout in Closed only when requested, preserving the failure mark and dismiss action', async () => {
+    const classic = { selected: 'classic', custom: [] };
+    const outcome = { selected: 'outcome', custom: [] };
+    render();
+    try {
+      await act(async () => { await saveCards(classic, outcome, new Set()); });
+      const row = host.querySelector('section[aria-label="Closed"] li')!;
+      expect(row.querySelector('[data-fact=exit]')?.textContent).toContain('1');
+      expect(row.querySelector('.kit-tone-danger')).not.toBeNull();
+      expect(row.querySelectorAll('button').length).toBeGreaterThan(1);
+      expect(host.querySelector('[data-agent-row] [data-fact=exit]')).toBeNull();
+    } finally {
+      await act(async () => { await saveCards(outcome, classic, new Set()); });
+    }
+  });
 
   it('leads with the avatar and trails the bare red bolt and the state; the changed files are words in its tooltip (t-4238)', () => {
     render();

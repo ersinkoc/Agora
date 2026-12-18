@@ -6152,6 +6152,19 @@ cards-leases = File locks
 cards-preset-board = Task board
 cards-preset-cockpit = Live activity
 cards-preset-delivery = Project and tasks
+cards-preset-outcome = Run summary
+cards-preset-resources = Machine resources
+cards-preset-backlog = Overdue changes
+cards-exit = Exit code
+cards-ended = Time since exit
+cards-memory = Local service memory
+cards-memory-used = Service · { $size }
+cards-terminals = Open terminals
+cards-last-seen = Last machine report
+cards-last-report = Seen { $time }
+cards-files-age = Oldest overdue change
+cards-commits-age = Time ahead of remote
+cards-end-hint = This design also applies to Closed. Only errors with a program exit code show the code.
 cards-preset-dossier = Session details
 cards-copy-name = { $name } (copy)
 cards-preview-source = Preview agent
@@ -6197,3 +6210,32 @@ cards-target-empty = Open an agent to assign a design.
 cards-target-conflict = Another window changed an assignment or removed its design. Reopen the editor to see the latest settings.
 cards-row-design = Choose card design
 cards-row-hint = Choose a design for this agent, its project or its machine. State rules take priority. The default stays the same.
+cards-find-design = Search designs and fields
+cards-filter-design = Filter designs
+cards-all-designs = All designs
+cards-my-designs = My designs
+cards-line-count =
+    { $count ->
+        [one] 1 line
+       *[other] { $count } lines
+    }
+cards-results =
+    { $count ->
+        [0] No matches
+        [one] 1 design
+       *[other] { $count } designs
+    }
+cards-clear-filters = Clear filters
+cards-permission-terms = Skip permissions
+cards-pin = Pin { $name } to the top
+cards-unpin = Unpin { $name }
+cards-pinned = Pinned
+cards-compare = Compare
+cards-compare-heading = Compare card designs
+cards-compare-hint = Compare two editable designs using the same data. The previews fit the available space. Apply in the editor to save your choice.
+cards-compare-width = Maximum preview width
+cards-width-px = { $count } px
+cards-compare-side = Design { $count }
+cards-compare-extra = Fields unique to this design
+cards-compare-no-extra = None
+cards-compare-pick = Choose this design

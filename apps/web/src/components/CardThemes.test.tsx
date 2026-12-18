@@ -7,8 +7,8 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { sessionsOf } from '../net/sessions';
 import type { BoardModel } from '../net/view';
-import { CardThemes } from './CardThemes';
-import { CardFace } from './CardFace';
+import { CardThemes, designMatches } from './CardThemes';
+import { CardFace, cardValue } from './CardFace';
 import { cardFileBytes, cardViews, designFile, fields, layoutOf, parseDesignFile, placeField, presets, readCards, saveCards, type Layout } from './cardLayouts';
 import { CardSessionSource, heldTitle, useCardSessions } from './CardSession';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
@@ -27,6 +27,23 @@ const agent: AgentTileModel = {
 };
 
 describe('agent card designs', () => {
+  it('finds designs by name, fields, rail and appearance without searching agent data', () => {
+    expect(designMatches('git files', 'Team', presets.git)).toBe(true);
+    expect(designMatches('Team title', 'Team', presets.git)).toBe(false);
+    expect(designMatches('vertical number stripe', 'Team', presets.spine)).toBe(true);
+    expect(designMatches('logo', 'Plain', presets.minimal)).toBe(false);
+    expect(designMatches('Café', 'CAFE', presets.minimal)).toBe(true);
+    expect(designMatches('Nova', 'Studio', presets.session)).toBe(false);
+    expect(designMatches('session title', 'Studio', presets.session)).toBe(true);
+    expect(designMatches('model', 'Classic')).toBe(true);
+    try {
+      setLanguage('tr');
+      expect(designMatches('OTURUM basligi', 'Test', presets.session)).toBe(true);
+      expect(designMatches('izinler', 'Test', presets.guard)).toBe(true);
+      expect(designMatches('GİT DOSYA', 'Test', presets.git)).toBe(true);
+    } finally { setLanguage('en'); }
+  });
+
   it('keeps identity, state, requests and the permission warning with sparse data in every layout', () => {
     expect(Object.keys(presets).length).toBeGreaterThanOrEqual(20);
     for (const [id, layout] of Object.entries(presets)) {
@@ -39,6 +56,26 @@ describe('agent card designs', () => {
       expect(html).toContain(t('state-needs-you'));
     }
     for (const field of fields) expect(t(`cards-${field}`)).not.toBe('cards-' + field);
+  });
+
+  it('stops the run clock at exit, keeps error codes distinct from signals and omits unavailable measurements', () => {
+    const facts = { agent: { ...agent, closed: true, startedMs: 1000, endedMs: 43000, exitCode: 7 }, now: 90000 };
+    expect(cardValue('age', facts)).toBe('42 s');
+    expect(cardValue('age', { ...facts, now: 180000, stale: true })).toBe('42 s');
+    expect(cardValue('age', { ...facts, agent: { ...facts.agent, endedMs: undefined } })).toBeUndefined();
+    expect(cardValue('exit', facts)).toBe(t('fleet-exit-code', { code: 7 }));
+    expect(cardValue('exit', { ...facts, agent: { ...facts.agent, exitCode: -11 } })).toBeUndefined();
+    expect(cardValue('state', facts)).toBe(t('closed-failed-signal'));
+    expect(cardValue('ended', { ...facts, stale: true })).toBeUndefined();
+    expect(cardValue('memory', facts)).toBeUndefined();
+    const machine = { id: 'm', name: 'm', online: true, agentsRunning: 2, memoryBytes: 67108864, os: 'Linux', lastSeenMs: 85000, terminalsOpen: 0 };
+    expect(cardValue('memory', { ...facts, machine })).toContain('64 MB');
+    expect(cardValue('terminals', { ...facts, machine })).toContain('0');
+    expect(cardValue('last-seen', { ...facts, machine, stale: true })).toBeUndefined();
+    const heldTooLong = { files: 1, filesSinceMs: 30000, commits: 2, commitsSinceMs: 10000 };
+    const held = { ...facts, agent: { ...agent, heldTooLong } };
+    expect(cardValue('files-age', held)).toBe('1 min');
+    expect(cardValue('commits-age', { ...held, stale: true })).toBeUndefined();
   });
 
   it('moves and swaps fields without duplicating them or dropping the name', () => {
@@ -145,6 +182,30 @@ describe('agent card designs', () => {
       expect(await saveCards(empty, { ...empty, targets: { 'machine/m': 'git' } }, new Set())).toBe('cards-target-conflict');
       await saveCards(read(), { ...read(), custom: [] }, new Set(['user-test']));
       expect(read().targets).toEqual({ 'project/p': 'board' });
+    } finally {
+      if (before === null) localStorage.removeItem(key); else localStorage.setItem(key, before);
+    }
+  });
+
+  it('deduplicates pins and merges changes from stale tabs without reviving removed designs', async () => {
+    const key = 'fleet.cardThemes.v1';
+    const before = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    const empty = readCards(null);
+    const read = () => readCards(localStorage.getItem(key));
+    expect(readCards(JSON.stringify({ pinned: ['classic', 'git', 'git', 'constructor', 'user-missing', null] })).pinned)
+      .toEqual(['classic', 'git']);
+    try {
+      const custom = [{ id: 'user-test', name: 'Test', layout: presets.session! }];
+      await saveCards(empty, { ...empty, custom, pinned: ['user-test', 'git'] }, new Set());
+      const stale = read();
+      await saveCards(empty, { ...empty, pinned: ['board'] }, new Set());
+      expect(read().pinned).toEqual(['board', 'user-test', 'git']);
+      await saveCards(stale, { ...stale, custom: [], pinned: ['user-test'] }, new Set());
+      expect(read().pinned).toEqual(['board', 'user-test']);
+      await saveCards(read(), { ...read(), custom: [] }, new Set(['user-test']));
+      expect(read().pinned).toEqual(['board']);
+      expect(read().selected).toBe('classic');
     } finally {
       if (before === null) localStorage.removeItem(key); else localStorage.setItem(key, before);
     }

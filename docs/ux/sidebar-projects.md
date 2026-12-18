@@ -156,8 +156,14 @@ against the app itself, with the same checks.
 ## Agent card themes
 
 The palette beside the agent filter opens a gallery. **Agent card designs** in the command palette or under **Settings → Appearance** opens the same editor, even with the list hidden. Classic keeps the existing rows. The other designs change the live
-cards inside each group. They leave the group order, helper tree, search, stopped agents and restart controls alone.
-Choose a sample or a live agent for the preview. The editor uses the width of the list when it opened.
+cards inside each group. They leave the group order, helper tree, search and restart controls alone.
+Closed keeps its compact rows unless the matching design includes **Exit code** or **Time since exit**.
+**Run summary** includes both. Run time stops at exit. Only a positive program exit code appears, never a signal number.
+**Machine resources** shows open terminals, local service memory (not the agent’s memory) and the last report from that machine.
+**Overdue changes** pairs the file and commit counts with the age of the oldest held change and the time ahead of the remote when available.
+Search the gallery by design name, field, border, spacing, logo or vertical label. Each word must match. Filter by configured line count or choose **My designs** for saved designs and drafts. Filters leave the selection unchanged. Pin designs to move them to the top without selecting them. Choose **Pinned** to see only those designs. Apply saves pins in this browser and Cancel discards pending changes. Design files omit pins.
+**Compare** shows two editable designs with the same sample or live data, side by side or stacked on narrow screens. Pick a width limit and see which configured fields are unique to each, including vertical labels. Choosing a design returns to the editor. Apply saves it.
+Choose samples, a live agent or a closed agent for the preview. The editor uses the width of the list when it opened.
 Choose a frame, background, logo and vertical label, then up to three fields on each of six lines. Select a slot
 to search field names and values or show only fields available for this agent. Selecting a field already in use
 moves or swaps it. The name stays on the card. Empty facts
