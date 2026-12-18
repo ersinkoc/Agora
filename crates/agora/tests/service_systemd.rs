@@ -206,6 +206,7 @@ impl Scratch {
 /// the same spelling of it, the folder's real path (systemd reads `WorkingDirectory=` only in its plain form), so a person reading
 /// the unit is not puzzled by two paths for one folder.
 #[test]
+#[cfg(unix)] // a symlink of a folder, and systemd: Linux only (the body also returns early off Linux)
 fn a_linked_agora_folder_is_named_by_its_real_path_in_both_places() {
     if std::env::consts::OS != "linux" {
         return;
