@@ -273,6 +273,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   GPU on the Mac, five flooding give 34–39/71–81, nearly all of it the page, and drawing the other terminals less often does not
   help. Left: the graphics-card renderer (Settings → Terminal, `gpu`), which `perf-panes.mjs` cannot measure, and Chromium with the
   GPU on blackview.
+  Re-measured on the Mac at 0.3.85 tip, release-lto, headless Chromium (t-10629, 2026-12-18; 40 MB a pane so the floods outlast the keys,
+  62 MB/s together): a key's echo is p50 28.2 / p95 45.4 ms with five panes flooding against 33.8 / 36.2 quiet. The wire is not the
+  cost: key to the node's output 0.1 / 0.2 ms, output back at the page 0.7 / 7.6 ms (quiet 1.6 / 2.1), and the page's drawing the echo
+  25.4 / 39.8 ms (quiet 31.8 / 34.3, the headless frame pacing). Input does not queue behind the other panes' output in the node or the
+  hub; no change.
 
 - **Board handoffs and members** (narrowed; kept as it is by K21, 2026-12-03): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's
