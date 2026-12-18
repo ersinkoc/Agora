@@ -80,6 +80,7 @@ fn lines(file: &Path, n: usize) -> Vec<String> {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only): macOS holds confined terminal agents (StartConfined), not adapters; t-10675")]
 fn a_node_whose_program_was_replaced_still_starts_confined_agents() {
     if !agora_platform::START_STEP_SUPPORTED || !agora_platform::sandbox_supported() {
         eprintln!("skipped: no start step or no confinement on this machine");
@@ -190,6 +191,7 @@ fn children_running(parent: u32, exe: &Path) -> Vec<u32> {
 /// file means nothing to a fork): the proof that the node's adapters go through the step is that this test fails when the step's
 /// pipes mode skips its steps (`linuxstep::become_agent`'s `pre_exec` reduced to `Ok(())`: the `NoNewPrivs` assertion fails).
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only): macOS holds confined terminal agents (StartConfined), not adapters; t-10675")]
 fn a_node_starts_its_confined_adapters_through_the_step() {
     if !agora_platform::START_STEP_SUPPORTED || !agora_platform::sandbox_supported() {
         eprintln!("skipped: no start step or no confinement on this machine");
@@ -931,6 +933,7 @@ fn mesh_said(repo: &Path) -> String {
 /// still does after the next node took it up: the endpoint made again at the same path admits it, from inside its confinement (and
 /// its own namespaces, where the machine gives them: CI's namespace job).
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only): macOS holds confined terminal agents (StartConfined), not adapters; t-10675")]
 fn a_held_confined_agent_reaches_its_mesh_before_and_after_its_take_up() {
     if !agora_platform::START_STEP_SUPPORTED
         || !agora_platform::sandbox_supported()
@@ -1144,6 +1147,7 @@ fn held_adapter_taken_up(
 /// before the take-up judges it), the ledger keeps its record, a prompt reaches it and its states come back through the holder's
 /// pipes, and its stop ends it and removes its Git file.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only): macOS holds confined terminal agents (StartConfined), not adapters; t-10675")]
 fn the_next_node_takes_up_a_held_confined_adapter_still_confined_and_removes_its_git_file_at_its_end(
 ) {
     if !agora_platform::START_STEP_SUPPORTED
@@ -1216,6 +1220,7 @@ fn the_next_node_takes_up_a_held_confined_adapter_still_confined_and_removes_its
 /// `AGORA_TEST_TAKE_UP_UNCONFINED`) counts as unconfined from the take-up on: its level is `off`, the record goes, and an adapter
 /// that acts without asking is refused under `skip_permissions = confined_only`, as an unconfined one is.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only): macOS holds confined terminal agents (StartConfined), not adapters; t-10675")]
 fn a_taken_up_adapter_whose_confinement_does_not_check_out_counts_as_unconfined() {
     if !agora_platform::START_STEP_SUPPORTED
         || !agora_platform::sandbox_supported()
@@ -1254,6 +1259,7 @@ fn a_taken_up_adapter_whose_confinement_does_not_check_out_counts_as_unconfined(
 /// agent-246's read of t-6584 step 4, for an adapter: a `Keep` the holder made whose answer the node never got. The start fails and
 /// what the holder kept is ended: no adapter is left running that the node does not know.
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "needs the confining start step (agora_platform::START_STEP_SUPPORTED, Linux only): macOS holds confined terminal agents (StartConfined), not adapters; t-10675")]
 fn a_held_confined_adapter_whose_keep_answer_was_lost_is_ended_not_left_untracked() {
     if !agora_platform::START_STEP_SUPPORTED
         || !agora_platform::sandbox_supported()

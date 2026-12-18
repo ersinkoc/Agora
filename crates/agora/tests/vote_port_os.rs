@@ -1,6 +1,7 @@
 //! ADR-0086 Amendment E (t-6793, S8): what the vote on UDP 7446 needs of the operating system, checked on the machine that runs it, with
 //! no Agora process: the port can be bound on every IPv4 address; a datagram sent to this machine's own LAN address (not loopback)
-//! and a broadcast (limited or directed, from a socket bound to each address, as the vote sends it) reach that socket; and the IPv6 group `ff02::7446` can be joined on an interface.
+//! and a broadcast (limited or directed, from a socket bound to each address, as the vote sends it) reach that socket; and the IPv6
+//! group `ff02::7446` can be joined on an interface.
 //! These are the parts the process drills (`takeover_auto_drill.rs`) cannot show, because they run on loopback ports of one host: a
 //! Windows firewall that blocks inbound UDP, macOS's Local Network permission, a Wi-Fi that drops broadcast, a host that has IPv6
 //! switched off. A refused one says which, in words, and nothing else of the machine is touched.
@@ -103,6 +104,14 @@ fn the_vote_port_binds_on_every_address_and_takes_a_datagram_at_this_machines_ow
     }
 }
 
+/// Reads and drops what is waiting on `listener`, without waiting for more.
+fn drain(listener: &UdpSocket) {
+    let _ = listener.set_nonblocking(true);
+    let mut buf = [0u8; 64];
+    while listener.recv_from(&mut buf).is_ok() {}
+    let _ = listener.set_nonblocking(false);
+}
+
 /// Sends `payload` from a socket bound to `from` (as the vote's round does, `vote_ask::sockets`) to `to`, and reads it back on `listener`.
 fn arrives_from(
     listener: &UdpSocket,
@@ -110,6 +119,8 @@ fn arrives_from(
     to: SocketAddr,
     payload: &[u8],
 ) -> Result<SocketAddr, String> {
+    // A late or duplicate datagram of an earlier send (a broadcast heard on two interfaces) must not be read as this one's.
+    drain(listener);
     let sender = UdpSocket::bind((from, 0)).map_err(|e| format!("bind {from}: {e}"))?;
     sender
         .set_broadcast(true)
@@ -160,7 +171,7 @@ fn a_broadcast_reaches_the_vote_port_of_this_machine() {
             &listener,
             ip,
             SocketAddr::from((Ipv4Addr::BROADCAST, port())),
-            b"agora-vote-os-limited",
+            format!("agora-vote-os-limited-{ip}").as_bytes(),
         );
         match limited {
             Ok(from) => {
@@ -174,7 +185,7 @@ fn a_broadcast_reaches_the_vote_port_of_this_machine() {
                 &listener,
                 ip,
                 SocketAddr::from((b, port())),
-                b"agora-vote-os-directed",
+                format!("agora-vote-os-directed-{ip}").as_bytes(),
             ) {
                 Ok(from) => {
                     directed_ok = true;
