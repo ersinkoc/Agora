@@ -1,0 +1,1 @@
+- `agora node untrust` says which trust file cannot be read, in your language, when it refuses to rewrite one; before, it showed the node's English sentence with the whole path.

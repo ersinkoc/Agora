@@ -160,8 +160,16 @@ pub fn node_untrust(say: &Say, o: &Opts) -> ExitCode {
             say.out(key!("cli-untrust-unknown"), &[("id", id.clone().into())]);
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            say.err(key!("cli-trust-failed"), &[("reason", e.into())]);
+        Err(device_trust::UntrustError::BadId) => {
+            say.err(key!("cli-untrust-bad-id"), &[]);
+            ExitCode::from(1)
+        }
+        Err(device_trust::UntrustError::FileUnreadable { file }) => {
+            say.err(key!("cli-trust-file-unreadable"), &[("file", file.into())]);
+            ExitCode::from(1)
+        }
+        Err(device_trust::UntrustError::Failed(reason)) => {
+            say.err(key!("cli-trust-failed"), &[("reason", reason.into())]);
             ExitCode::from(1)
         }
     }

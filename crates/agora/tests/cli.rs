@@ -2567,3 +2567,71 @@ fn attach_keeps_a_programs_control_strings_from_the_users_terminal() {
     );
     assert!(leaked.is_empty(), "{leaked:?}: {}", shown(&seen, 4000));
 }
+
+#[test]
+fn untrust_names_a_trust_file_that_cannot_be_read_in_the_languages_own_words() {
+    // t-10555 named the file for the window; the command line still printed the node's English sentence, with the file's whole path,
+    // inside "Could not trust that device".
+    let home = std::env::temp_dir().join(format!("agora-untrust-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let key = format!("04{}", "ab".repeat(64));
+    let run = |lang: &str, args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
+            .args(args)
+            .env("AGORA_HOME", &home)
+            .env("AGORA_LANG", lang)
+            .output()
+            .unwrap()
+    };
+    assert!(run("en", &["node", "trust", "phone", &key])
+        .status
+        .success());
+    assert!(run("en", &["node", "untrust", "phone"]).status.success());
+    let revocations = home.join("data/device-revocations");
+    assert!(revocations.exists(), "an untrust is remembered");
+    {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&revocations)
+            .unwrap()
+            .write_all(b"\xff\xfe\n")
+            .unwrap();
+    }
+    let before = std::fs::read(&revocations).unwrap();
+
+    let out = run("en", &["node", "untrust", "tablet"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("device-revocations") && err.contains("cannot be read whole"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("Could not trust") && !err.contains("nothing was changed;"),
+        "not the node's sentence: {err}"
+    );
+    // The node's log line (stderr too) names the path; the sentence the person is told does not.
+    let said = err.lines().last().unwrap_or_default();
+    assert!(
+        said.contains("device-revocations") && !said.contains(home.to_str().unwrap()),
+        "the file's name, never its path: {said}"
+    );
+    let tr = run("tr", &["node", "untrust", "tablet"]);
+    let err = String::from_utf8_lossy(&tr.stderr);
+    assert!(
+        err.contains("device-revocations") && err.contains("bütün olarak okunamıyor"),
+        "{err}"
+    );
+    // A bad id is said in the language's words too.
+    let bad = run("en", &["node", "untrust", "bad id!"]);
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert_eq!(bad.status.code(), Some(1), "{err}");
+    assert!(err.contains("only letters, digits"), "{err}");
+    assert_eq!(
+        std::fs::read(&revocations).unwrap(),
+        before,
+        "nothing was rewritten"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

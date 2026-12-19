@@ -600,27 +600,60 @@ fn confirm_at(
     Ok(revokers)
 }
 
+/// Why [`untrust`] changed nothing. The command line says each in its own words (`locales/<lang>/cli.ftl`); this type holds no
+/// sentence meant for a person.
+#[derive(Debug)]
+pub enum UntrustError {
+    /// The device id has a character a device id never has.
+    BadId,
+    /// A trust file of this machine cannot be read whole, so nothing was rewritten (t-10555). `file` is its name, never its path.
+    FileUnreadable { file: String },
+    /// Any other failure (the lock, a full disk), as the system words it.
+    Failed(String),
+}
+
+impl std::fmt::Display for UntrustError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadId => f.write_str("bad device id"),
+            Self::FileUnreadable { file } => write!(f, "{file} cannot be read whole"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for UntrustError {}
+
+fn untrust_failed(e: std::io::Error) -> UntrustError {
+    match e.get_ref().and_then(|r| r.downcast_ref::<Unreadable>()) {
+        Some(u) => UntrustError::FileUnreadable {
+            file: u.file.clone(),
+        },
+        None => UntrustError::Failed(e.to_string()),
+    }
+}
+
 /// The owner on the machine stops trusting `id` (`agora node untrust`): removed with every device it endorsed, and remembered as
 /// revoked now so the hub cannot bring it back with an endorsement it carried before. `Ok(false)`: it was not trusted (it is remembered
 /// as revoked all the same).
-pub fn untrust(file: &Path, id: &str, now_ms: u64) -> Result<bool, String> {
+pub fn untrust(file: &Path, id: &str, now_ms: u64) -> Result<bool, UntrustError> {
     if !valid_device_id(id) {
-        return Err("the device id may contain only letters, digits, '.', '_' and '-'".into());
+        return Err(UntrustError::BadId);
     }
-    let _lock = FileLock::take(file).map_err(|e| e.to_string())?;
-    read_text_for_write(file).map_err(|e| e.to_string())?;
-    read_text_for_write(&owners_path(file)).map_err(|e| e.to_string())?;
+    let _lock = FileLock::take(file).map_err(untrust_failed)?;
+    read_text_for_write(file).map_err(untrust_failed)?;
+    read_text_for_write(&owners_path(file)).map_err(untrust_failed)?;
     let (entries, _) = read_entries(file);
     let was = entries.iter().any(|e| e.id == id);
     // Remembered before it is removed (as `revoke` does): a failure in between never leaves it gone but not remembered, which an
     // older endorsement the hub sends again would undo.
     remember_revocation(&file.with_file_name(REVOCATIONS_FILE), id, now_ms, now_ms)
-        .map_err(|e| e.to_string())?;
+        .map_err(untrust_failed)?;
     if was {
-        write_entries(file, &without(&entries, id)).map_err(|e| e.to_string())?;
+        write_entries(file, &without(&entries, id)).map_err(untrust_failed)?;
     }
     // ADR-0086 step 2: its owner mark goes with it.
-    set_owner(file, id, &[], false).map_err(|e| e.to_string())?;
+    set_owner(file, id, &[], false).map_err(untrust_failed)?;
     audit(
         &file.with_file_name(AUDIT_FILE),
         now_ms,
@@ -2413,7 +2446,18 @@ mod tests {
 
         assert!(trust.endorse(&e, t0 + 2).is_err());
         assert!(trust.owner_signer("dev-owner", t0 + 2).is_err());
-        assert!(untrust(&file, "dev-other", t0 + 2).is_err());
+        // The command line says it in its own words: the error names the file and holds no sentence (t-10555 left this open).
+        assert!(
+            matches!(
+                untrust(&file, "dev-other", t0 + 2),
+                Err(UntrustError::FileUnreadable { ref file }) if file == REVOCATIONS_FILE
+            ),
+            "an unreadable revocations file is named"
+        );
+        assert!(matches!(
+            untrust(&file, "bad id!", t0 + 2),
+            Err(UntrustError::BadId)
+        ));
         assert_eq!(std::fs::read(&rev_path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&d);
     }
