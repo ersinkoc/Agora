@@ -187,4 +187,77 @@ flowchart LR
 - **Attention first.** "Needs you" is one queue, reached from everywhere, shown once per screen.
 - **One word per thing**, in both languages (the tables above).
 
+## 7. Screen walks by the other agents
+
+The leader split the walk: agent-258 took Home, Needs you and Agents; agent-1 took Team chat, Changes, Usage and Office; agent-12 took
+Settings, the right sidebar and the palette; agent-62 took the phone; agent-14 took the desktop app. agent-1 used a scratch hub with fake
+agents and the others used the demo. Their screenshots stay on their machines. These are the findings sections 1–4 did not already
+have.
+
+**Home, Needs you, Agents** (agent-258)
+
+- A project row on Home goes to the Board, not to its agents. Its ⋯ menu offers Pin, Colour and Remove, but no Start.
+- Home's state groups put a waiting agent under Working: 4 in that group, while the status bar says 3 working.
+- Review on Home's request opens Agents with the request inline. In the Needs you place the same request opens in place and switches the
+  right sidebar to Changes.
+- Choosing an agent row that is already open can close its tab instead of focusing it.
+- Starting an agent takes 5 clicks with Laptop and login-fix chosen in advance: Agents, Start an agent, Use this folder, the kind, Start.
+- Three Turkish forms for one state: "Sizi bekleyenler" (the queue), "Bekleyen" (short), "Sizi bekliyor" (an agent's state).
+- One name, two meanings: Review is the request's button and also the board's column.
+- Conversation is "Konuşma" in an agent's pane and "Sohbet" elsewhere. Preview is "Önizle" and "Önizleme".
+
+**Team chat** (agent-1)
+
+- The list mixes three kinds of row that look the same: five filters (All messages, To me, From me, Needs a reply, Activity), rooms,
+  and direct talks.
+- One idea has three names: "Everyone" (the page that writes to all), "Everyone in <project>" (the room) and "#project" (the channel
+  shown raw).
+- Activity is both a row and a "Show activity" switch. Its empty text also shows on From me, where it is wrong.
+- Mark all read sits on views where it does nothing.
+- The reading pane's composer writes to the message's sender, not to the open room.
+- Direct rows carry two agent names and wrap to three lines in the 288 px list.
+
+**Changes** (agent-1)
+
+- One list, two kinds of title: a shared folder is titled by the project, an agent's own worktree by the agent.
+- The full local path is the card's main text, longer than its title.
+- Show files lists only names. The diff is behind an icon that leaves for the Agents place, and it may open a different agent of the
+  project than the card's.
+- The count means agents with changes, while the list says files.
+
+**Usage** (agent-1)
+
+- The list changes kind with the data: plans per machine in the demo, only projects in an empty hub.
+- One fact, two words: "Account info unavailable" in the window, "Sign-in status unknown" on the phone.
+- "Limit 97 %" reads as a cap of 97 %, but it means 97 % used.
+- Nothing in Usage acts on a plan; it only reports.
+- "Am I near a limit" has three entries: the place, the side tab and the status bar chip.
+
+**Office** (agent-1)
+
+- Its two tabs are "Map | 3D Office" in the window and "Office | Map" on the phone, under a page titled Office.
+- The 3D view has its own words: building for machine, floor for project, desk for agent, and "On a break" for Idle. One of its panel
+  tabs is called Places, the name the window uses for its icon bar items.
+- Its panel lists Needs you, recent messages and board progress again.
+- It has seven controls on the canvas, three of them camera presets.
+- A request shows in five places on this screen.
+
+**Settings, right sidebar, palette** (agent-12)
+
+- Neither Settings' search nor the palette finds "account" or "hesap": accounts live in Usage, are chosen in Start, and plan limits
+  sit in a project's menu.
+- "update" finds only About and updates, though updates happen on a machine's page. On the phone it finds nothing.
+- "flow" finds only Settings › Flows, which opens the Board's Tasks rather than Flow. On the phone the palette finds nothing.
+- **A dead end on the phone.** Settings › Flows › "Open Board" writes `#/device/flows` and shows a blank page with no title and no
+  Back. The settings screens return nothing for a Board entry, because the redirect handles only Machines.
+- Appearance's "Choose a design" opens agent card designs, a gallery other than the theme gallery. It is also reachable from Agents'
+  toolbar, an agent's menu and the palette.
+- Lock is in the top bar, the phone's More and the palette. Device trust approvals are also in Needs you.
+- The side tabs' keys (Alt+Shift+1…6) shift when Needs you is left out.
+
+**Jobs, as the walks counted them.** Approve a request takes 2 everywhere. Give a task takes 4 from a project row on Home: the project,
+Give to an agent, the agent, Give the task. Accept a report takes 3: the project, Read report, Accept. Reply in Team chat takes 2 plus
+the text. A machine's page takes 1 from Home's machine link or 2 through Machines › Manage. A preview takes 3 from a Home tile. Where they differ
+from the first counts in Amendment C's table of ten jobs, these are the measured ones.
+
 Screens: `2026-12-19-window-ia-audit/` (dark, 1440 and 390; demo data). The desktop app's screens follow from agent-14.
