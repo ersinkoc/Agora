@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { goPlace } from './e2e-frame.mjs';
 import { checkA11y, startStack } from './browser-harness.mjs';
 
 const stack = await startStack({ meshRelay: true });
@@ -65,11 +66,15 @@ try {
       ['update', 'Machine updates', 'machines', 'machines'],
       ['flow', 'Flows', 'board', 'board/flow'],
     ]) {
-      await page.goto(`${origin}/#/settings`);
+      // A search can leave the shell. Inside it, use the bar to reopen Settings (including
+      // its search pane) instead of racing a second hash change against the previous click.
+      if (width !== 390 && await page.locator('nav.shell-bar').count()) await goPlace(page, 'Settings');
+      else await page.goto(`${origin}/#/settings`);
       await page.locator('input[data-settings-find]').fill(query);
       await page.locator('.settings-find-results').getByRole('button', { name: label, exact: true }).click();
       if (width === 390 || place === 'machines') await page.waitForURL(`**/#/${path}`);
       else await page.locator(`main[data-place="${place}"]`).waitFor();
+      if (place === 'machines') await page.locator('main .machines').waitFor();
       if (place === 'board') await page.locator('[data-flow-page]').first().waitFor();
       console.log('ok search', width, query, place);
     }
