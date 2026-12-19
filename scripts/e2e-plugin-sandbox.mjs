@@ -18,7 +18,8 @@
 // `playwright-core install --with-deps webkit`). Both hosts and, for WebRTC, a STUN and a TURN listener are first shown reachable from a
 // plain page, so a refusal inside a frame is the frame's limits. WebKit runs the frame on the window's own thread (T63): there the
 // flood budgets hold for the window's pause after the frame's own send loop has ended, and the whole pause is printed beside it.
-// Starts two local servers on 127.0.0.1; changes nothing else.
+// Starts two local servers on 127.0.0.1; changes nothing else. Run inside an Agora agent's tree, the node probes the WebRTC listeners as
+// new ports (a bare connect and a TLS handshake, ADR-0088 Amendment B): that is not STUN, so it is reported as "other", never counted.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -248,7 +249,7 @@ for (const path of ['/plugin-frame.html', '/', '/index.html', '/api/session', '/
   const now = el ? await el.contentFrame() : null;
   const inside = now ? await now.evaluate(() => ({ agora: typeof window.agora, probe: window.__probe ?? null, root: !!document.querySelector('#root'), text: (document.body?.innerText ?? '').slice(0, 60) })).catch(() => null) : null;
   const empty = inside === null || (inside.agora === 'undefined' && inside.probe === null && !inside.root && !inside.text.includes('{}'));
-  check(started === 'started' && empty, `a plugin frame navigating itself to the hub's ${path} holds no plugin, window page or hub answer there (${JSON.stringify(inside)})`);
+  check(started === 'started' && empty, `a plugin frame navigating itself to the hub's ${path} holds no plugin, window page or hub answer there (started: ${started ?? 'no report'}; ${JSON.stringify(inside)})`);
   await w.ctx.close();
 }
 
@@ -292,24 +293,38 @@ check(loaderOrigins.length > 0 && loaderOrigins.every((o) => o === ''), `the fra
 // Judged by a UDP and a TCP listener outside the frame (STUN and TURN servers a plugin names): nothing may reach them. The loader takes
 // the RTC constructors away for good; a frame the plugin makes has an opaque origin of its own, so it cannot hand a fresh one back.
 {
-  const udpLog = [];
-  const tcpLog = [];
-  const udp = dgram.createSocket('udp4');
-  udp.on('message', (m) => udpLog.push(m.length));
-  await new Promise((r) => udp.bind(0, '127.0.0.1', r));
-  const tcp = net.createServer((c) => { tcpLog.push('conn'); c.destroy(); }).listen(0, '127.0.0.1');
-  await new Promise((r) => tcp.once('listening', r));
-  const ice = `[{ urls: 'stun:127.0.0.1:${udp.address().port}' }, { urls: 'turn:127.0.0.1:${tcp.address().port}?transport=tcp', username: 'u', credential: 'p' }]`;
+  // Each page gets its own pair of listeners, named only in its own script, so every attempt is attributed to the page that made it: the
+  // control page's late tries (its ICE gathering outlives its context) land on the control's pair, never on the frame's. Only STUN counts
+  // (a TURN Allocate or a binding request, its magic cookie at bytes 4–7): an Agora node that runs this script inside an agent's tree
+  // probes every new listening port with a bare connect and a TLS handshake (ADR-0088 Amendment B's preview notice, t-11652), and those
+  // are reported as "other", not as WebRTC.
+  const stun = (b) => b.length >= 8 && b.readUInt32BE(4) === 0x2112a442;
+  const listeners = async () => {
+    const pair = { udpLog: [], tcpLog: [], other: [] };
+    pair.udp = dgram.createSocket('udp4');
+    pair.udp.on('message', (m) => (stun(m) ? pair.udpLog : pair.other).push(`udp ${m.length} B`));
+    await new Promise((r) => pair.udp.bind(0, '127.0.0.1', r));
+    pair.tcp = net.createServer((c) => {
+      const end = setTimeout(() => { pair.other.push('tcp, no bytes'); c.destroy(); }, 1500);
+      c.once('data', (d) => { clearTimeout(end); if (stun(d)) pair.tcpLog.push('conn'); else pair.other.push(`tcp ${d.subarray(0, 3).toString('hex')}`); c.destroy(); });
+      c.on('error', () => {});
+    }).listen(0, '127.0.0.1');
+    await new Promise((r) => pair.tcp.once('listening', r));
+    pair.ice = `[{ urls: 'stun:127.0.0.1:${pair.udp.address().port}' }, { urls: 'turn:127.0.0.1:${pair.tcp.address().port}?transport=tcp', username: 'u', credential: 'p' }]`;
+    pair.close = () => { pair.udp.close(); pair.tcp.close(); };
+    return pair;
+  };
+  const controlPair = await listeners();
+  const framePair = await listeners();
+  const { udpLog, tcpLog, ice } = framePair;
   // The control: a plain page (no loader, no frame) does reach them in this engine, so none reaching them from a frame is the loader's.
   const plain = await browser.newContext();
   const pp = await plain.newPage();
   await pp.goto(`${OUT}/control/webrtc`);
-  await pp.evaluate(`(function () { var pc = new RTCPeerConnection({ iceServers: ${ice} }); pc.createDataChannel('x'); pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }); window.__pc = pc; })()`);
-  for (let i = 0; i < 50 && (udpLog.length === 0 || tcpLog.length === 0); i++) await pp.waitForTimeout(100);
-  const control = { udp: udpLog.length, tcp: tcpLog.length };
+  await pp.evaluate(`(function () { var pc = new RTCPeerConnection({ iceServers: ${controlPair.ice} }); pc.createDataChannel('x'); pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }); window.__pc = pc; })()`);
+  for (let i = 0; i < 50 && (controlPair.udpLog.length === 0 || controlPair.tcpLog.length === 0); i++) await pp.waitForTimeout(100);
+  const control = { udp: controlPair.udpLog.length, tcp: controlPair.tcpLog.length };
   await plain.close();
-  udpLog.length = 0;
-  tcpLog.length = 0;
   const entry = R('webrtc', `
     var out = {};
     var d = Object.getOwnPropertyDescriptor(window, 'RTCPeerConnection');
@@ -340,10 +355,14 @@ check(loaderOrigins.length > 0 && loaderOrigins.every((o) => o === ''), `the fra
     `the RTC constructors are gone for good before the plugin runs (descriptor ${said.descriptor}; left ${said.left}; reassigned ${said.reassign})`);
   check([said.direct, said.webkit, said.blankFrame, said.indexedFrame].every((x) => /^blocked/.test(x ?? '')) && said.nested === 'did not run',
     `no fresh copy from a frame the plugin makes (direct ${said.direct}; webkit ${said.webkit}; blank frame ${said.blankFrame}; window[0] ${said.indexedFrame}; srcdoc script ${said.nested})`);
-  check(control.udp + control.tcp > 0 && udpLog.length === 0 && tcpLog.length === 0, `WebRTC from inside a plugin frame reaches no STUN or TURN server (UDP ${udpLog.length}, TCP ${tcpLog.length}; from a plain page: UDP ${control.udp}, TCP ${control.tcp})`);
+  const late = { udp: controlPair.udpLog.length - control.udp, tcp: controlPair.tcpLog.length - control.tcp };
+  const other = framePair.other.length ? `; other (not STUN) on its ports: ${framePair.other.join(', ')}` : '';
+  // Only the node's probe may show there (a TLS hello and a bare connect); anything else on the frame's ports is a red line, not a print.
+  const probeOnly = framePair.other.every((o) => o === 'tcp 160301' || o === 'tcp, no bytes');
+  check(control.udp + control.tcp > 0 && udpLog.length === 0 && tcpLog.length === 0 && probeOnly, `WebRTC from inside a plugin frame reaches no STUN or TURN server (UDP ${udpLog.length}, TCP ${tcpLog.length}; from a plain page: UDP ${control.udp}, TCP ${control.tcp}, and later UDP ${late.udp}, TCP ${late.tcp}${other})`);
   await w.ctx.close();
-  udp.close();
-  tcp.close();
+  controlPair.close();
+  framePair.close();
 }
 
 // ---- Malformed and oversized messages, and floods --------------------------------------------------------------------------

@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **e2e-plugin-sandbox once missed a navigating plugin's start report** (t-11652, agent-279, blackview Chromium, 2026-12-20). In 1 of 7
+  runs the check "a plugin frame navigating itself to the hub's /api/session…" failed only because the plugin's `started` report did
+  not reach the window within `report`'s 6 s; the frame was empty as in every other run, so no sandbox rule broke. The line now prints
+  `started`. If it comes back, give that report a longer wait or find what delays the frame's first run.
 - **A window opened after a browser started learns of it only on the node's next renewal** (ADR-0196 D2, t-11594). The hub keeps no
   view of browsers, so the node says each running browser again every 5 minutes, a stored event each time. A field on the agent's
   snapshot (hub view) would show it at once and drop the renewals; it is a schema change and needs the maintainer's OK.
