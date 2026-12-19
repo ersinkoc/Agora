@@ -871,8 +871,11 @@ What the table says and does not say:
   over 50 ms); macOS had none on 0.3.86. These are the same tasks that delay the echo above. What they spend was not traced here.
 - **The cached first load at CPU ×4 misses** (720 ms against 500 ms; macOS 193 ms). At CPU ×1 it is 147 ms, and cold loads are inside
   1.5 s at both rates. The ×4 rate is a slow laptop's stand-in on top of this CPU, not a measured slow laptop.
-  Measured again on the same build (t-10969), the reload after a cold load was 440 ms at ×4 on gmktec, and 289 ms for the reload after
-  that: see "Which load is the cached first load" below.
+  The 720 ms is not reproduced and not explained. A release build of deabf8ebe, not this row's v0.3.87 build, measured the reload after
+  a cold load at 440 ms at ×4 on gmktec and the reload after that at 289 ms (t-10969, "Which load is the cached first load" below).
+  This row's cold load was also about 1.6 times slower than that build's (1230 against 752 ms), the same ratio as 720 against 440, so
+  the code cache written on the first reload does not account for it. Running today's `perf-first-load.mjs` on the v0.3.87
+  `release-lto` build would settle the row.
 - **Twelve panes were not measured**, as on macOS: the window's layouts show at most six panes; more terminals are tabs, not drawn.
 - The hub start is of an empty hub. A hub with a large event log pays the replay (see "Hub cold start against history size" above).
 - The frame figures are software frames in headless Chrome (`PERF_HEADED=1` was not run: nobody was at the machine).
