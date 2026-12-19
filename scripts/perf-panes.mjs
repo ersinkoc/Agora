@@ -74,6 +74,24 @@ try {
     });
     await page.reload();
   }
+  // The moment each small frame from the hub reaches the page (the echo of a key), so a key's echo can be split into "until its bytes
+  // arrived" and "from arrival until drawn" (the arrival frame: was the echo drawn in the first frame after its bytes came?).
+  await page.addInitScript(() => {
+    const seen = new WeakSet();
+    window.__arrivals = [];
+    // Whether the code now running is an animation-frame callback: a change made there is painted in that same frame.
+    window.__inRaf = false;
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => raf((t) => { window.__inRaf = true; try { cb(t); } finally { queueMicrotask(() => { window.__inRaf = false; }); } });  // after the observers the callback's changes queued
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        this.addEventListener('message', (e) => { if (e.data instanceof ArrayBuffer && e.data.byteLength < 200 && window.__arrivals.length < 5000) window.__arrivals.push(e.timeStamp); });
+      }
+      return send.call(this, data);
+    };
+  });
   const gpu = process.env.PERF_GPU === '1';
   const hook = gpu || process.env.PERF_HOOK === '1';
   await page.addInitScript(([useHook, useGpu]) => {
@@ -230,13 +248,21 @@ try {
       const t0 = performance.now();
       const keyAt = performance.timeOrigin + t0;
       const shown = new Promise((resolve) => {
+        // `painted`: the frame whose paint carries the change: the current one when the change was made inside an animation-frame
+        // callback (xterm draws in one), else the next one. The reported figure waits for the frame after that, as before.
+        const settle = () => {
+          const inFrame = window.__inRaf;
+          const at = performance.now() - t0;
+          if (inFrame) window.__painted = at;
+          requestAnimationFrame(() => { const now = performance.now() - t0; if (!inFrame) window.__painted = now; resolve(now); });
+        };
         // Reading xterm's buffer: the echo is in once a draw (xterm's onRender) follows the change; else the drawn rows changing.
         if (term) {
-          const drawn = term.onRender(() => { if (text() !== before) { drawn.dispose(); requestAnimationFrame(() => resolve(performance.now() - t0)); } });
+          const drawn = term.onRender(() => { if (text() !== before) { drawn.dispose(); settle(); } });
           setTimeout(() => { drawn.dispose(); resolve(-1); }, 2000);
           return;
         }
-        const mo = new MutationObserver(() => { if (text() !== before) { mo.disconnect(); requestAnimationFrame(() => resolve(performance.now() - t0)); } });
+        const mo = new MutationObserver(() => { if (text() !== before) { mo.disconnect(); settle(); } });
         mo.observe(rows, { subtree: true, childList: true, characterData: true });
         setTimeout(() => { mo.disconnect(); resolve(-1); }, 2000);
       });
@@ -244,6 +270,7 @@ try {
       out.push(await shown);
       (window.__at ??= []).push([performance.now(), out.at(-1)]);
       (window.__keys ??= []).push([keyAt, out.at(-1)]);
+      { const arrived = (window.__arrivals ?? []).find((a) => a >= t0); (window.__arr ??= []).push(arrived === undefined || out.at(-1) < 0 ? null : [arrived - t0, t0 + out.at(-1) - arrived, t0 + (window.__painted ?? out.at(-1)) - arrived]); }
       await new Promise((r) => setTimeout(r, 30));
     }
     return out;
@@ -276,6 +303,16 @@ try {
     writeFileSync(file, JSON.stringify(all));
   };
   report(`the other ${quiet} quiet`, await echoes(60));
+  {
+    // The arrival frame: from the echo's bytes reaching the page to the frame that drew it. One display frame is the floor.
+    const arr = (await page.evaluate(() => { const r = window.__arr ?? []; window.__arr = []; return r; })).filter(Boolean);
+    const frame = await page.evaluate(() => new Promise((res) => { let n = 0; const t = []; const f = (x) => { t.push(x); if (++n < 31) requestAnimationFrame(f); else res((t[30] - t[0]) / 30); }; requestAnimationFrame(f); }));
+    const toArrive = arr.map((x) => x[0]);
+    const toDraw = arr.map((x) => x[1]);
+    const toPaint = arr.map((x) => x[2]);
+    const keyToPaint = arr.map((x) => x[0] + x[2]);
+    console.log(`key -> echo split, the other ${quiet} quiet (${arr.length} keys with an arrival seen; frame ${ms(frame)} ms): key -> bytes arrived p50 ${ms(pct(toArrive, 50))} p95 ${ms(pct(toArrive, 95))} max ${ms(Math.max(...toArrive))} ms; bytes arrived -> drawn p50 ${ms(pct(toDraw, 50))} p95 ${ms(pct(toDraw, 95))} max ${ms(Math.max(...toDraw))} ms; drawn within one frame (+2 ms) of arrival: ${toDraw.filter((x) => x <= frame + 2).length}/${toDraw.length}; bytes arrived -> the frame that paints the change p50 ${ms(pct(toPaint, 50))} p95 ${ms(pct(toPaint, 95))} max ${ms(Math.max(...toPaint))} ms, within one frame (+2 ms): ${toPaint.filter((x) => x <= frame + 2).length}/${toPaint.length}; KEY -> the frame that paints the echo p50 ${ms(pct(keyToPaint, 50))} p95 ${ms(pct(keyToPaint, 95))} max ${ms(Math.max(...keyToPaint))} ms`);
+  }
   await split('quiet');
   if (gridMode) {
     // PERF_FANOUT=1: every other pane prints a line a second and the pane the keys went to floods at the full rate; the page's frame clock

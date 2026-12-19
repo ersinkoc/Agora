@@ -973,14 +973,25 @@ work shared the machine (load average about 4).
 | 4 | card (GPU) | 35.8, 35.9, 35.4 | 19.1, 34.3, 33.3 |
 | 12 | card (GPU) | 35.4, 35.8, 35.5 | 30.8, 27.5, 28.9 |
 
-**The echo is two display frames at p95 on a real screen too, so it is not software frame pacing.** The Linux audit put send → reply at 1.5 ms
-(not measured again here); what the figure counts is the wait for the frame that follows the change. p50 sits
-at one frame (about 18 ms) or two (about 31 to 34 ms) from run to run, and p95 is always two frames (33.4 + a few ms): the step is
-quantised by a 60 Hz clock, so a p95 ≤ 16 ms is not reachable by measuring "key → the frame after the text changed" on this display. It
-is a measurement matter, not a window cost. The budget's meaning should be "the echo is drawn in the first frame after it arrives":
-t-9976 stays open for that reading (the page's frame-by-frame check of whether the change landed in the next frame, not the one after).
-The graphics-card renderer is not faster than the DOM one here (p95 the same, p50 mostly two frames): the card's renderer reads from
-xterm's buffer and waits for xterm's own draw, then the next frame.
+**The first reading above was wrong by one frame (the script's own).** The table's "key → echo frame" waits for the frame *after* the
+text changed, and xterm changes the rows inside an animation-frame callback, whose paint is that same frame: so every echo counted one
+frame too many, which is the 18 / 31 ms flip of the p50 and the 33 to 36 ms p95 (two 60 Hz frames) that looked like a window cost.
+The script now also splits each key by when the echo's bytes reach the page (`perf-panes.mjs`, 60 keys a run, three runs of each row, DOM and
+card):
+
+| Panes | Key → bytes at the page, p95 (ms) | Bytes → the frame that paints the echo, p95 (ms) | Echoes in the first frame after arrival | Key → painting frame, p95 (ms) |
+| --- | --- | --- | --- | --- |
+| 4, page (DOM) | 2.9 to 3.0 | 17.5 to 17.9 | 60 of 60, every run | 20.3 to 20.8 |
+| 12, page (DOM) | 2.2 to 2.8 | 17.9 to 18.0 | 60 of 60, every run | 20.2 |
+| 4, card (GPU) | 2.9 to 3.4 | 17.5 to 18.1 | 60 of 60, every run | 20.2 to 20.5 |
+| 12, card (GPU) | 3.0 to 3.6 | 18.3 to 18.4 | 59, 59 and 58 of 60 | 20.8 to 21.1 |
+
+**t-9976's arrival reading is met:** the echo is on the screen in the first frame after its bytes arrive (never later, except 1 to 2
+keys of 60 in the card renderer at 12 panes, which missed by under 1 ms past the 2 ms allowance). The key reaches the page in about
+2 to 3 ms (hub and node included), and the rest is the wait for the next 60 Hz frame (up to 16.7 ms), so the whole key → paint is
+p95 20 to 21 ms and p50 5 to 19 ms. A p95 ≤ 16 ms for the whole path is not reachable on a 60 Hz display without predictive echo (the
+budget table's own "with predictive echo" line): the wait for the frame alone is 16.7 ms. The graphics-card renderer is not faster than
+the page's drawing here. The budget's wording is unchanged (the leader's call).
 
 | 1 noisy pane and 19 ticking (one line a second) | Drawing | Frames a second | p95 / max frame (ms) | Frames over 25 ms | Long tasks |
 | --- | --- | --- | --- | --- | --- |
