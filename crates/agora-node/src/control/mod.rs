@@ -815,6 +815,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::SpecialistFlowEnable(_) => "flow.specialists.enable",
         Cmd::FlowStop(_) => "flow.stop",
         Cmd::FlowCheckRun(_) => "flow.check_run",
+        // ADR-0191: the writer's end of a check it asked for; taken from the hub's link only (the node step).
+        Cmd::FlowCheckEnd(_) => "flow.check_end",
         // ADR-0134 decision 4 (M3.10): answered once the node keeps its accounts' status for a window (step 2).
         Cmd::AgentAccounts(_) => "agent.accounts",
         Cmd::AgentDefaultLogin(_) => "agent.default_login",

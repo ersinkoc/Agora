@@ -170,6 +170,16 @@ message FlowCheckRun {
   FlowStatement statement = 7;
 }
 
+// ADR-0191 (`CommandRequest.flow_check_end`, capability `flow.check_end.v1`): the writer no longer waits for a check it asked a
+// machine to run (the run paused, was stopped or replaced, or the check was counted lost): end it. The node ends only its running check
+// with exactly this `run_id` for this project and flow, takes it only from its hub's link and under its policy `flow = give_and_check`,
+// and answers an empty `CommandOk`, an unknown or finished `run_id` too (a no-op). Not signed: it only narrows, as `FlowStop`.
+message FlowCheckEnd {
+  string project_id = 1;
+  bytes flow_sha256 = 2; // Exactly 32 bytes: the flow in force.
+  bytes run_id = 3; // The `FlowCheckRun`'s `run_id`, exactly its 16 bytes.
+}
+
 // ADR-0169 decision 4: a check's outcome (`CommandOk.flow_check_result`). A refused or timed-out check is an error answer instead
 // (`flow.check_refused`, `flow.check_timeout`).
 message FlowCheckResult {

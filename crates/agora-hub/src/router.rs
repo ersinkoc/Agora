@@ -1035,6 +1035,11 @@ impl Router {
             Some(command_request::Command::FlowCheckRun(_)) => {
                 Some(agora_protocol::handshake::FLOW_SHARED_V1)
             }
+            // ADR-0191 (t-11005): the writer's end of a check goes only to a node that ends it by its run id; to any other the check
+            // runs to its end.
+            Some(command_request::Command::FlowCheckEnd(_)) => {
+                Some(agora_protocol::handshake::FLOW_CHECK_END_V1)
+            }
             Some(command_request::Command::GithubPollNow(_)) => {
                 Some(agora_protocol::handshake::GITHUB_TRACKING_V1)
             }

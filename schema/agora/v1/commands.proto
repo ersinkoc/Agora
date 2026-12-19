@@ -318,6 +318,10 @@ message CommandRequest {
     // ADR-0192, mesh.broadcast.v1: the hub's owner writes one message to every running agent the scope matches. Window to hub only,
     // answered by the hub itself (`CommandOk.broadcast_posted`), never forwarded as itself.
     BroadcastPost broadcast_post = 232;
+    // ADR-0191 (t-11005), capability `flow.check_end.v1` (a node that offers it): the writer ends a check it asked the task holder's
+    // machine to run and no longer waits for (flow.proto). The writer's own, to a node: no client's is ever forwarded. Answered by an
+    // empty `CommandOk`.
+    FlowCheckEnd flow_check_end = 233;
   }
 }
 

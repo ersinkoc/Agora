@@ -1,0 +1,9 @@
+{
+  "requestId": "flow-4",
+  "targetNode": "blackview",
+  "flowCheckEnd": {
+    "projectId": "github.com/acme/shop",
+    "flowSha256": "RmUyFH12DJHkA21nkuG08oD3wcFMTs1f0L0IEQbVBhM=",
+    "runId": "EBESExQVFhcYGRobHB0eHw=="
+  }
+}

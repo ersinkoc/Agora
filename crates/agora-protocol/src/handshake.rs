@@ -243,6 +243,10 @@ pub const FLOW_CHECK_V1: &str = "flow.check.v1";
 /// release (whose `flow.give.v1` would read an unknown `flow_give` as a plain dispatch) never gets one. Named in the schema step;
 /// offered by neither side until the build steps.
 pub const FLOW_SHARED_V1: &str = "flow.shared.v1";
+/// ADR-0191 (t-11005): the node ends a check it runs for the writer when the writer sends `FlowCheckEnd` (the run paused, was stopped
+/// or replaced, or the check was counted lost). The hub sends it only to a node that agreed on it; to any other a check runs to its end
+/// and its answer is dropped. Named in the schema step; offered by neither side until the node and hub steps.
+pub const FLOW_CHECK_END_V1: &str = "flow.check_end.v1";
 /// ADR-0169 Amendment B (t-6526): a node tells the hub that its flow took a `message` step to the person on its own board
 /// (`Event.flow_person_message`), and the hub writes that person's notice from the statement in force (`FlowPersonNotice`). Both sides
 /// offer it; a node sends the event only to a hub that agreed. Named in the schema step; offered by neither side until the build steps.
@@ -405,6 +409,7 @@ pub const NAMED: &[&str] = &[
     FLOW_GIVE_V1,
     FLOW_CHECK_V1,
     FLOW_SHARED_V1,
+    FLOW_CHECK_END_V1,
     FLOW_PERSON_MESSAGE_V1,
     CHAT_EARLIER_HISTORY_V1,
     TEAM_V1,

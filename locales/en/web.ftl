@@ -1323,6 +1323,7 @@ audit-action-broadcastpost = Wrote a message to every agent
 audit-action-flowenable = Turned on a flow
 audit-action-flowstop = Stopped a flow
 audit-action-flowcheckrun = Ran a flow's check
+audit-action-flowcheckend = Ended a flow's check
 audit-action-projectgithubconnectplan = Checked a machine's GitHub login for a project
 audit-action-projectgithubconnect = Connected a project's GitHub through a machine's login
 audit-action-projectgithubdisconnect = Disconnected a project's GitHub from a machine's login

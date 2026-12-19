@@ -185,7 +185,7 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // check request is the board's writer's own, to the task holder's machine: no client's is ever forwarded, so the writer's
             // budget counts every check.
             && (!matches!(c, C::FlowEnable(_) | C::SpecialistFlowEnable(_) | C::FlowStop(_)) || unscoped_owner)
-            && !matches!(c, C::FlowCheckRun(_))
+            && !matches!(c, C::FlowCheckRun(_) | C::FlowCheckEnd(_))
             && !matches!(c, C::TaskDispatch(d) if d.leader_give.is_some())
             // t-3205 S11: nor a leader's hand-on, which only the hub fills on its own probe and dispatch (S11b).
             && !matches!(c, C::TaskDispatch(d) if d.leader_transfer.is_some())
@@ -342,6 +342,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::FlowEnable(_) | C::SpecialistFlowEnable(_) | C::FlowStop(_)) => Route::SharedFlow,
         Some(C::FlowCheckRun(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::FLOW_CHECK_V1)
+        }
+        // ADR-0191: nor the writer's end of a check (refused above as a client's).
+        Some(C::FlowCheckEnd(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::FLOW_CHECK_END_V1)
         }
         // t-3741: a person's Team chat post is the hub's to handle, window -> hub only, and never forwarded to a node as itself (the hub
         // hands it on as `MeshPost.from_person`). It names no machine.
@@ -1371,6 +1375,12 @@ mod tests {
                 let check = req(target_node, C::FlowCheckRun(v1::FlowCheckRun::default()));
                 assert!(
                     matches!(route(&who(role), None, &check), Route::Forbidden { .. }),
+                    "{role:?} {target_node:?}"
+                );
+                // ADR-0191: nor the writer's end of one.
+                let end = req(target_node, C::FlowCheckEnd(v1::FlowCheckEnd::default()));
+                assert!(
+                    matches!(route(&who(role), None, &end), Route::Forbidden { .. }),
                     "{role:?} {target_node:?}"
                 );
             }

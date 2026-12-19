@@ -4455,6 +4455,16 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   per `run_id`, from the machine it asked, once. For a shared project (ADR-0169 Amendment A decision 4) the hub's request is taken only
   on a link that agreed `flow.shared.v1` (the router sends one to no other, S3d-4b): the flow in force is the owner's statement the node keeps from the hub's relay, and the holder
   (`checkout`) is the agent this node recorded giving the task to under that flow (decision 2's record), never the hub's board.
+- **`FlowCheckEnd`** (233, [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md), capability `flow.check_end.v1`; the
+  writer to the machine it asked to run a check: `project_id`, `flow_sha256` 32 bytes, `run_id` the `FlowCheckRun`'s 16 bytes). The
+  writer no longer waits for that check (the run paused, was stopped or replaced, or the check was counted lost). The node ends only
+  its running check with exactly that `run_id` for that project and flow (its process group, as a Stop does; no result is sent), takes
+  it only from its hub's link and under its policy `flow = give_and_check`, and answers an empty `CommandOk`, an unknown or finished
+  `run_id` too. Not signed: it only narrows. A client's is never forwarded, whoever sends it (`auth.forbidden`), and the router sends
+  it only to a node that agreed `flow.check_end.v1`. An ended check is never a pass: "not signed, it only narrows" holds only because
+  no result is sent for it, so whichever side writes the board (the hub, or a node for its own board) counts that check as lost or not
+  passed, never as success (agent-249's read). Named in the schema step (t-11005); offered by neither side until the node and hub
+  steps.
 - **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
   person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. It goes where its board
   goes (a machine's own board to the windows holding that project on it, the hub's shared board to the windows that opted in). As for

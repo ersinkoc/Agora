@@ -1255,6 +1255,7 @@ audit-action-broadcastpost = Tüm ajanlara bir mesaj yazdı
 audit-action-flowenable = Bir akışı açtı
 audit-action-flowstop = Bir akışı durdurdu
 audit-action-flowcheckrun = Bir akışın denetimini çalıştırdı
+audit-action-flowcheckend = Bir akışın denetimini sonlandırdı
 audit-action-projectgithubconnectplan = Bir proje için bir makinenin GitHub girişini denetledi
 audit-action-projectgithubconnect = Bir projenin GitHub'ını bir makinenin girişiyle bağladı
 audit-action-projectgithubdisconnect = Bir projenin GitHub'ını bir makinenin girişinden ayırdı
