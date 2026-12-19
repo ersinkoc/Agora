@@ -3,6 +3,8 @@
 // one that signed it, so any live grant whose reach covers the agent counts. It mirrors the node's check (crates/agora-node/src/grants.rs
 // `gate`): a command pattern covering typing (any of the typing class: `terminal.input`, `agent.prompt`, `task.dispatch`, ADR-0041
 // Amendment A), a scope of this agent, its project or the whole machine, and an end still ahead.
+// (`projectIds.ts` imports this file's spelling fold and this file its move table: each uses the other only when called.)
+import { foldProjectId as foldMovedProjectId } from '../net/projectIds';
 
 /** What the machine says of one grant (agora.v1.GrantInfo). */
 export interface ListedGrant {
@@ -119,9 +121,10 @@ export function foldProjectId(id: string): string {
   return `${host}/${path}${id.slice(hash)}`;
 }
 
-/** Whether two project ids name one project, as the machine compares them. */
+/** Whether two project ids name one project, as the machine compares them: the spelling folds above, and a repository that moved
+ *  (ADR-0189) is its new name's project, so a grant signed under the old name still covers it. */
 export function sameProject(a: string, b: string): boolean {
-  return a === b || foldProjectId(a) === foldProjectId(b);
+  return a === b || foldMovedProjectId(a) === foldMovedProjectId(b);
 }
 
 /** Whether Extend may sign `grant` again as it is: only a grant of typing alone (every command one of the typing class, by name), so

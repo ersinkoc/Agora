@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
-import { GrantReads, extendable, foldProjectId, grantsChanged, lostOnReturn, machineReturned, minutesLeft, onGrantsChanged, ownLost, shownCommands, stillLost, typingGrantFor, type ListedGrant } from './typingGrant';
+import { describe, expect, it, vi } from 'vitest';
+import { GrantReads, extendable, foldProjectId, grantsChanged, lostOnReturn, machineReturned, minutesLeft, onGrantsChanged, ownLost, sameProject, shownCommands, stillLost, typingGrantFor, type ListedGrant } from './typingGrant';
 
 const NOW = 1_000_000;
 const MIN = 60_000;
@@ -67,6 +67,16 @@ describe('the live typing grant of an agent (t-3728)', () => {
     expect(foldProjectId('github.com/Ölçü/Ä#r')).toBe('github.com/Ölçü/Ä#r');
     expect(foldProjectId('github.com/AcmeÖ/X#r')).toBe('github.com/acmeÖ/x#r');
     expect(typingGrantFor(g('project:github.com/acme/Ölçü#r'), 'agent:a1', 'github.com/acme/ölçü#r', NOW)).toBeUndefined();
+  });
+
+  it('reads a repository that moved as one project (ADR-0189): a grant signed under the old name covers the new one, and the other way', () => {
+    const g = (scope: string) => [{ grantId: 'g', scope, commands: ['terminal.input'], expiresAtMs: NOW + MIN }];
+    expect(typingGrantFor(g('project:github.com/ersinkoc/agora#r'), 'agent:a1', 'github.com/agorawing/agora#r', NOW)?.reach).toBe('project');
+    expect(typingGrantFor(g('project:github.com/agorawing/agora#r'), 'agent:a1', 'github.com/ErsinKoc/Agora.git#r', NOW)?.reach).toBe('project');
+    // Another root commit is another repository, even at the old name.
+    expect(typingGrantFor(g('project:github.com/ersinkoc/agora#other'), 'agent:a1', 'github.com/agorawing/agora#r', NOW)).toBeUndefined();
+    expect(sameProject('github.com/ersinkoc/agora#r', 'github.com/agorawing/agora#r')).toBe(true);
+    expect(sameProject('github.com/ersinkoc/agora#r', 'github.com/agorawing/other#r')).toBe(false);
   });
 
   it('extends only a grant of typing alone (t-3816): nothing wider than the chip says is signed again', () => {
@@ -288,5 +298,15 @@ describe('the commands a machine lists a grant with (t-5452)', () => {
     const shown = rust.slice(rust.indexOf('    pub fn shown(&self) -> Vec<String> {'), rust.indexOf('\n    }\n', rust.indexOf('    pub fn shown(&self)')) + 6).replace(/\s+/g, ' ').trim();
     expect(shown).toBe('pub fn shown(&self) -> Vec<String> { let mut out = self.0.clone(); if TERMINAL_INPUT.iter().any(|m| self.requires_as(m, true)) { for m in TERMINAL_INPUT { if !self.0.iter().any(|p| matches(p, m)) { out.push(m.to_string()); } } } out }');
     expect(rust).toContain('commands: SignedCommands(x.info.commands.clone()).shown(),');
+  });
+});
+
+describe('the two project-id modules call each other only when used', () => {
+  it('reads the move table whichever of them loads first', async () => {
+    vi.resetModules();
+    const ids = await import('../net/projectIds');
+    const grant = await import('./typingGrant');
+    expect(ids.foldProjectId('github.com/ersinkoc/agora#r')).toBe('github.com/agorawing/agora#r');
+    expect(grant.sameProject('github.com/ersinkoc/agora#r', 'github.com/agorawing/agora#r')).toBe(true);
   });
 });
