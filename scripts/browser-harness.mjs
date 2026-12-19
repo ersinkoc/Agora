@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertScratchHome, scratchHomeEnv } from './scratch-home.mjs';
 
 // `fileURLToPath`, not `.pathname`: on Windows the latter is `/D:/...`, which `resolve` turns into `D:\D:\...`.
 export const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -150,7 +151,10 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   const home = join(work, 'h');
   const hubDir = join(work, 'hub');
   const proj = join(work, 'proj');
-  const env = { ...process.env, ...(hostname ? { HOSTNAME: hostname } : {}), AGORA_HOME: home, AGORA_LANG: 'en', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+  // t-10891: the node and its agents get a user home of their own, never the person's (whose ~/.claude a Windows run once showed).
+  const userHome = join(work, 'u');
+  const env = { ...process.env, ...scratchHomeEnv(userHome), ...(hostname ? { HOSTNAME: hostname } : {}), AGORA_HOME: home, AGORA_LANG: 'en', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+  assertScratchHome(env, userHome);
   const run = (args) => execFileSync(bin, args, { env }).toString();
   // `logDir`: the hub's and the first node's output go to <logDir>/{hub,node}.log (appended), and each `addNode` node's to
   // <logDir>/node-<id>.log, for a script that reads them afterwards.
@@ -223,7 +227,9 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       run(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', code, '--id', 'laptop']);
     }
     // `nodeEnv`: variables for the node alone, such as a HOME of the script's own whose files the node's readers find (e2e-terminal-chat).
-    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeEnv }, stdio: output('node') });
+    // A HOME of the script's own takes its Windows twins (USERPROFILE, HOMEDRIVE, HOMEPATH) with it, unless the script names them.
+    const nodeVars = nodeEnv.HOME && !nodeEnv.USERPROFILE ? { ...scratchHomeEnv(nodeEnv.HOME), ...nodeEnv } : nodeEnv;
+    const node = spawn(bin, ['node', 'run', '--project', proj, ...projects.flatMap(path => ['--project', path])], { env: { ...env, ...nodeVars }, stdio: output('node') });
     children.push(node);
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
@@ -373,7 +379,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       };
       return { run: nodeRun, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill(), restart };
     };
-    return { page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, stopHub, startHub };
+    return { page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, userHome, stopHub, startHub };
   } catch (e) {
     await close();
     throw e;

@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { startStack } from './browser-harness.mjs';
 import { goPlace } from './e2e-frame.mjs';
 import { meshRelay } from './mesh-relay.mjs';
+import { scratchHomeEnv } from './scratch-home.mjs';
 
 assert(!process.env.AGORA_REMOTE_ORIGIN, 'Only local smoke tests are supported');
 const shots = mkdtempSync(join(tmpdir(), 'rc-shots-'));
@@ -84,7 +85,8 @@ function quotaFixture(home) {
 }
 
 async function smoke() {
-  process.env.HOME = scratch;
+  // t-10891: HOME with its Windows twins, so nothing this script starts reads the person's own home.
+  Object.assign(process.env, scratchHomeEnv(scratch));
   place(resolve(process.argv[2]), binary);
   place(resolve(process.argv[3]), fake);
   initProject(project);
