@@ -94,7 +94,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const frame = useRef<HTMLIFrameElement>(null);
   const getTarget = useRef<() => InspectionTarget | undefined>(() => undefined);
   const [inspection, setInspection] = useState<InspectionState>({ phase: 'idle' });
-  const [bridge] = useState(() => new PreviewInspection(() => getTarget.current(), setInspection));
+  // Whether the framed page carries the inspector (asked when it loads, with no click): Select element acts only on one that does; on any
+  // other it stays, quiet, and leads to the note and "How to enable".
+  const [selectable, setSelectable] = useState<boolean | undefined>(undefined);
+  const [bridge] = useState(() => new PreviewInspection(() => getTarget.current(), setInspection, setSelectable));
   const inspectionOrigin = src ? new URL(src.url).origin : undefined;
   const device = state?.device;
   const fallbackSession = useMemo(createPreviewReviewSession, [device]);
@@ -396,7 +399,11 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         {!desktop && <button type="button" className="ide-iconbtn" onClick={() => void newTab()} aria-label={t('preview-new-tab')} title={t('preview-new-tab')}><Icon name="maximize" /></button>}
         <SegmentedControl label={t('preview-size')} value={size} onChange={(next) => { if (next !== size) bridge.invalidate(); setSize(next); }}
           items={[{ value: 'full', label: t('preview-size-full') }, { value: 'tablet', label: t('preview-size-tablet') }, { value: 'phone', label: t('preview-size-phone') }]} />
-        <Button id={`${id}-inspect`} size="sm" disabled={!frameKey || busy} aria-pressed={selecting} onClick={selectElement}
+        {/* Always here, so the setup steps stay one click away. While the probe still asks (about 3 s) it does nothing and says so to a
+            screen reader (aria-disabled); on a page that did not answer it is quiet but works: it leads to the one-line note and the steps. */}
+        <Button id={`${id}-inspect`} size="sm" variant={selectable === true || selecting || review ? undefined : 'ghost'} disabled={!frameKey || busy} aria-pressed={selecting}
+          aria-disabled={selectable === undefined && !selecting && !review ? true : undefined} title={selectable === false ? t('preview-inspect-unsupported') : undefined}
+          onClick={selectable === undefined && !selecting && !review ? undefined : selectElement}
           onKeyDown={(event) => { if (event.key === 'Escape' && selecting) { event.stopPropagation(); bridge.cancel(); } }}>
           {t('preview-inspect-select')}
         </Button>
@@ -407,7 +414,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
       <div className={current ? 'preview-stage' : 'preview-pane--empty preview-chooser'}>
         {current ? <>
           {src && src.key === keyOf(current) ? (
-            <iframe ref={frame} key={frameKey} onLoad={() => bridge.invalidate()} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
+            <iframe ref={frame} key={frameKey} onLoad={() => { bridge.invalidate(); bridge.probe(); }} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
               title={t('preview-forward', { machine: machineName(current.node), port: String(current.port) })}
               sandbox="allow-scripts allow-forms allow-same-origin allow-popups" referrerPolicy="no-referrer" />
           ) : refused === keyOf(current) ? (
@@ -419,7 +426,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
             </p>
           )}
           {inspectionMessage === 'unsupported' && <div className="preview-inspect-status preview-inspect-setup">
-            <p role="status">{t('preview-inspect-unsupported')}</p>
+            <div className="flex items-center gap-2">
+              <p role="status" className="m-0 flex-1">{t('preview-inspect-unsupported')}</p>
+              <button type="button" className="ide-iconbtn" onClick={() => bridge.cancel()} aria-label={t('preview-inspect-dismiss')} title={t('preview-inspect-dismiss')}><Icon name="close" /></button>
+            </div>
             <details>
               <summary>{t('preview-inspect-setup')}</summary>
               <p>{t('preview-inspect-setup-dev')}</p>

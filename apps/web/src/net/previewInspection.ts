@@ -5,6 +5,9 @@ import {
 } from '../../../../packages/preview-inspector/protocol.mjs';
 import { hasHidden } from './hidden';
 
+/** The second hello of a probe, for a page that installs the inspector a moment after it loads. */
+const PROBE_RETRY_MS = 1_000;
+
 export interface InspectionTarget {
   frame: HTMLIFrameElement;
   origin: string;
@@ -34,13 +37,53 @@ export class PreviewInspection {
   private session?: Session;
   private generation = 0;
 
+  private probing?: { stop: () => void };
+  private ended = false;
+
+  /** `supported` hears whether the framed page answered a probe (true), did not (false), or is not known yet (undefined: a new page). */
   constructor(
     private readonly target: () => InspectionTarget | undefined,
     private readonly update: (state: InspectionState) => void,
+    private readonly supported: (answer: boolean | undefined) => void = () => {},
   ) {}
 
+  /**
+   * Asks the framed page, without any click, whether it carries the inspector: a hello that only a page with it answers with `ready`.
+   * Nothing is armed and no port is made; the page's own bootstrap timer ends its side. A page that does not answer in time is
+   * "not supported": the pane keeps Select element, quiet, and pressing it leads to the note and "How to enable". Never while a selection is on, because a hello ends the page's own.
+   */
+  probe(): void {
+    this.stopProbe();
+    this.supported(undefined);
+    const target = this.target();
+    const source = target?.frame.contentWindow;
+    if (!target || !source || target.origin === window.origin || this.session) return;
+    const identity: InspectionIdentity = { bridge: BRIDGE, version: VERSION, generation: this.generation, session: inspectionNonce() };
+    const hello = () => source.postMessage({ ...identity, type: 'hello' }, target.origin);
+    const done = (answer: boolean) => { this.stopProbe(); this.supported(answer); };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== source || event.origin !== target.origin || !isPreviewInspectionWindowMessage(event.data)) return;
+      const message: unknown = event.data;
+      if (validatePreviewInspectionMessage(message) && message.type === 'ready' && message.session === identity.session
+        && message.generation === identity.generation) done(true);
+    };
+    window.addEventListener('message', onMessage);
+    // A page that installs the inspector after it loads gets a second hello; none of them answering within the window is "no".
+    const again = setTimeout(hello, PROBE_RETRY_MS);
+    const none = setTimeout(() => done(false), BOOTSTRAP_MS + PROBE_RETRY_MS);
+    this.probing = { stop: () => { window.removeEventListener('message', onMessage); clearTimeout(again); clearTimeout(none); } };
+    hello();
+  }
+
+  private stopProbe(): void {
+    this.probing?.stop();
+    this.probing = undefined;
+  }
+
   start(): void {
+    this.stopProbe();
     this.stop();
+    this.ended = false;
     const target = this.target();
     const source = target?.frame.contentWindow;
     if (!target || !source || target.origin === window.origin) return;
@@ -143,14 +186,18 @@ export class PreviewInspection {
   invalidate(): void {
     this.generation++;
     if (this.session) this.finish(this.session, 'navigation');
+    // A note that a selection ended (the page does not support it) is about the page that was there: a reload or a new page clears it.
+    else if (this.ended) this.cancel();
   }
 
   cancel(): void {
     this.stop();
+    this.ended = false;
     this.update({ phase: 'idle' });
   }
 
   stop(): void {
+    this.stopProbe();
     const session = this.session;
     if (!session) return;
     this.session = undefined;
@@ -167,6 +214,7 @@ export class PreviewInspection {
   private finish(session: Session, reason: InspectionReason): void {
     if (session !== this.session) return;
     this.stop();
+    this.ended = true;
     this.update({ phase: 'ended', reason });
   }
 }

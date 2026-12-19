@@ -79,6 +79,9 @@ try {
   const button = frame.getByRole('button', { name: 'Save widget' });
   const exact = pane.getByRole('textbox', { name: 'Exact feedback' });
   const instruction = pane.getByRole('textbox', { name: 'What should change?' });
+  // The pane asks the page whether it carries the inspector when it loads: Select element is quiet (aria-disabled) until it answers.
+  // A page with the inspector: the button acts (no aria-disabled) once the page answered.
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Select an element' && !b.hasAttribute('aria-disabled') && b.getAttribute('aria-pressed') === 'false' && !b.className.includes('ghost')), undefined, { timeout: 8000 });
   const arm = async () => {
     await select.click();
     await pane.getByText('Pick an element in the preview.', { exact: false }).waitFor();
@@ -191,9 +194,27 @@ try {
     await address.fill('/ordinary');
     await address.press('Enter');
     await app.waitFor();
+    // A page without the inspector: the button stays (the steps stay reachable) but is quiet, and says why.
+    // Does nothing while the probe runs (aria-disabled); once the page did not answer (about 3 s) it works again, quiet, with the title
+    // that says why, and leads to the note and the steps.
+    await page.waitForFunction(() => [...document.querySelectorAll('button:not([aria-disabled])')].some((b) => b.title === 'This page cannot select an element.'), undefined, { timeout: 8000 });
     await select.click();
-    await pane.getByText('This app or element does not support selection.').waitFor();
-    await pane.getByText('Set up element selection').focus();
+    const note = pane.getByText('This page cannot select an element.', { exact: true }).and(page.getByRole('status'));
+    await note.waitFor();
+    await pane.getByText('How to enable').focus();
+    await page.keyboard.press('Enter');
+    await pane.getByText(`installPreviewInspector({ parentOrigin: ${JSON.stringify(origin)} })`, { exact: true }).waitFor();
+    // One line with a dismiss; it comes back on the next try, and a reload of the page clears it.
+    await pane.getByRole('button', { name: 'Dismiss' }).click();
+    await note.waitFor({ state: 'detached' });
+    await select.click();
+    await note.waitFor();
+    await pane.getByRole('button', { name: 'Reload' }).click();
+    await note.waitFor({ state: 'detached' });
+    await app.waitFor();
+    await select.click();
+    await note.waitFor();
+    await pane.getByText('How to enable').focus();
     await page.keyboard.press('Enter');
     await pane.getByText(`installPreviewInspector({ parentOrigin: ${JSON.stringify(origin)} })`, { exact: true }).waitFor();
   };

@@ -1,0 +1,1 @@
+- Preview checks, when a page loads, whether it carries the selection tool. On a page that doesn't, "Select an element" stays quiet and leads to one short line you can dismiss, with the setup steps behind "How to enable". A reload clears it.

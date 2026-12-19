@@ -15,7 +15,8 @@ vi.mock('../net/previewInspection', async (importOriginal) => {
   return {
     ...actual,
     PreviewInspection: class {
-      constructor(_: unknown, private readonly update: (state: InspectionState) => void) {}
+      constructor(_: unknown, private readonly update: (state: InspectionState) => void, private readonly supported: (answer: boolean | undefined) => void) {}
+      probe() { this.supported(true); }
       start() {
         this.update({
           phase: 'review',
@@ -57,6 +58,8 @@ it.each(['switch apps', 'remount the pane'])('preserves the pending receipt when
   };
   const render = () => root.render(<PreviewPane state={state} actions={actions} machines={nodes} fleet={fleet} />);
   const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+  // The framed page has loaded (jsdom does not fire it): the pane asks it for the inspector and offers Select element on its answer.
+  const loaded = () => act(async () => { host.querySelector('iframe')?.dispatchEvent(new Event('load')); });
   const click = async (label: string) => {
     const control = button(label);
     expect(control, label).toBeDefined();
@@ -65,6 +68,7 @@ it.each(['switch apps', 'remount the pane'])('preserves the pending receipt when
   try {
     await act(async () => render());
     await click('View');
+    await loaded();
     await click('Select an element');
     const note = host.querySelector('textarea:not([readonly])')!;
     await act(async () => {
@@ -88,6 +92,7 @@ it.each(['switch apps', 'remount the pane'])('preserves the pending receipt when
     await act(async () => queued());
     expect(host.textContent).toContain('The feedback is queued.');
     await click('View');
+    await loaded();
     await click('Select an element');
     expect(host.textContent).toContain('This receipt is for the earlier note.');
     expect(button('Send to agent')).toBeUndefined();
@@ -105,4 +110,31 @@ it.each(['switch apps', 'remount the pane'])('preserves the pending receipt when
     await act(async () => root.unmount());
     host.remove();
   }
+});
+
+it('keeps Select element in the bar, quiet until the framed page has loaded and answered the probe', async () => {
+  setLanguage('en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const state: PreviewState = {
+    device: 'd', hostname: 'test.invalid', suggestions: [],
+    forwards: [{ node: 'n', id: 'p', creator: 'd', port: 5173, openedMs: 1, endsMs: 0 }],
+  };
+  const nodes = [{ id: 'n', name: 'Machine', os: '', online: true, agentsRunning: 1, lastSeenMs: 1, capabilities: [BOUND_PREVIEW_FEEDBACK] }];
+  const actions: PreviewActions = {
+    open: vi.fn(), close: vi.fn(), enter: vi.fn<PreviewActions['enter']>(async () => ({ ok: true, port: 7444, ticket: 'fixture' })),
+    feedback: { send: vi.fn(), status: vi.fn(), isAvailable: () => true },
+    reviewSession: createPreviewReviewSession(),
+  };
+  await act(async () => root.render(<PreviewPane state={state} actions={actions} machines={nodes} fleet={[]} />));
+  await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'View')?.click());
+  const select = () => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Select an element');
+  // While the probe asks: there, not lost (the steps behind it stay reachable), and marked as not acting yet.
+  expect(select()).toBeDefined();
+  expect(select()?.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => { host.querySelector('iframe')?.dispatchEvent(new Event('load')); });
+  expect(select()?.getAttribute('aria-disabled')).toBeNull();
+  root.unmount();
+  host.remove();
 });
