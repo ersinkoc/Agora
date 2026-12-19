@@ -1,0 +1,1 @@
+- The terminal client (`agora tui`) writes each agent's team role after its name, in the agent list and its pane's title. The leader reads "★ Leader", the others their role's word. The team's running leader, with its helpers, comes first in its group. (t-11227)

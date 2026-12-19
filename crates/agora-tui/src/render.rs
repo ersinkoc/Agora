@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use agora_i18n::{key, Arg};
-use agora_protocol::v1::{AgentSnapshot, AgentState, ChatEntry, ChatKind, ChatRole, Snapshot};
+use agora_protocol::v1::{
+    AgentSnapshot, AgentState, ChatEntry, ChatKind, ChatRole, Snapshot, TeamRole,
+};
 
 /// Looks a message up by id and fills its arguments (the binary passes its `Say`).
 pub type Text<'a> = &'a dyn Fn(&str, &[(&str, Arg)]) -> String;
@@ -105,6 +107,26 @@ pub fn badge(a: &AgentSnapshot, t: Text<'_>, sep: &str) -> String {
         asks_less(a, t).map_or_else(String::new, |l| format!("{next}[{l}]"))
     };
     inside + &asks
+}
+
+/// ADR-0155 (t-11227): the agent's role in its project's team, as the hub matched it (`AgentSnapshot.team_role`), written after its
+/// name: "★ Leader" for the leader, the role's word for the others; `None` without a role. The leader's mark is words, never a colour.
+pub fn role_mark(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
+    let id = match TeamRole::try_from(a.team_role).ok()? {
+        TeamRole::Unspecified => return None,
+        TeamRole::Leader => key!("tui-role-leader"),
+        TeamRole::Developer => key!("tui-role-developer"),
+        TeamRole::Reviewer => key!("tui-role-reviewer"),
+        TeamRole::Communications => key!("tui-role-communications"),
+        TeamRole::BoardKeeper => key!("tui-role-board-keeper"),
+    };
+    Some(format!("[{}]", t(id, &[])))
+}
+
+/// Whether `a` leads its project's team now: the leader whose run is live comes first in its group (a leader that is not running
+/// keeps its place, as in the window).
+fn leads(a: &AgentSnapshot) -> bool {
+    a.running && a.team_role == TeamRole::Leader as i32
 }
 
 /// ADR-0060: what an interrupted agent's row says: it stopped with its machine, and `u` resumes it (or `U` starts it again).
@@ -370,8 +392,10 @@ pub fn render(
             // ADR-0059: an agent started so that it acts without asking says so on its row, for its whole life (ADR-0101: else "asks
             // less" while it holds an "always" answer).
             let no_ask = badge(a, t, "  ");
+            // ADR-0155 (t-11227): its team role right after its name.
+            let role = role_mark(a, t).map_or_else(String::new, |r| format!(" {r}"));
             out.push(format!(
-                "{pointer} {indent}{on}{marker} {word:<10}{off} {}  {dim}{}  {}{by}{reset}{no_ask}",
+                "{pointer} {indent}{on}{marker} {word:<10}{off} {}{role}  {dim}{}  {}{by}{reset}{no_ask}",
                 visible(local(&a.agent_id)),
                 visible(shown_kind(a)),
                 visible(&a.node_id),
@@ -592,7 +616,7 @@ fn start_request(action: &str, detail: &str) -> Option<StartRequest> {
 }
 
 /// `agents` with each helper right after the agent that started it, and how deep it is. A helper whose parent is not in the list (another
-/// project, or gone) stays where it is, at depth 0.
+/// project, or gone) stays where it is, at depth 0. The team's leader, with its helpers, comes first (t-11227); the rest keep their order.
 pub(crate) fn helper_order<'a>(agents: &[&'a AgentSnapshot]) -> Vec<(&'a AgentSnapshot, usize)> {
     let present = |id: &str| agents.iter().any(|a| a.agent_id == id);
     let mut out = Vec::new();
@@ -613,7 +637,9 @@ pub(crate) fn helper_order<'a>(agents: &[&'a AgentSnapshot]) -> Vec<(&'a AgentSn
             add(c, depth + 1, agents, out);
         }
     }
-    for a in agents {
+    let (first, rest): (Vec<&&AgentSnapshot>, Vec<&&AgentSnapshot>) =
+        agents.iter().partition(|a| leads(a));
+    for a in first.into_iter().chain(rest) {
         if parent_key(a).is_none_or(|p| !present(&p)) {
             add(a, 0, agents, &mut out);
         }
@@ -2260,6 +2286,51 @@ mod tests {
             1,
             "{lines:?}"
         );
+    }
+
+    /// ADR-0155 (t-11227): the console writes each agent's team role after its name, the leader's as its own words ("★ Leader" in the
+    /// catalogue, never a colour alone, so the same with NO_COLOR), and lists the team's live leader first in its project.
+    #[test]
+    fn the_console_writes_the_team_role_and_lists_the_leader_first() {
+        let mut snap = snapshot();
+        let agent = |id: &str, role: TeamRole| AgentSnapshot {
+            agent_id: id.into(),
+            node_id: "laptop".into(),
+            project_id: "web".into(),
+            kind: "codex".into(),
+            running: true,
+            team_role: role as i32,
+            ..Default::default()
+        };
+        snap.agents
+            .push(agent("laptop/agent-4", TeamRole::Developer));
+        snap.agents
+            .push(agent("laptop/agent-5", TeamRole::BoardKeeper));
+        snap.agents.push(agent("laptop/agent-6", TeamRole::Leader));
+        for color in [false, true] {
+            let lines = render(&snap, color, false, "", "", 0, 0, &t);
+            let rows: Vec<&String> = lines
+                .iter()
+                .filter(|l| {
+                    ["agent-4", "agent-5", "agent-6"]
+                        .iter()
+                        .any(|a| l.contains(a))
+                })
+                .collect();
+            assert_eq!(rows.len(), 3, "{lines:?}");
+            assert!(rows[0].contains("agent-6 [tui-role-leader[]]"), "{rows:?}");
+            assert!(
+                rows[1].contains("agent-4 [tui-role-developer[]]"),
+                "{rows:?}"
+            );
+            assert!(
+                rows[2].contains("agent-5 [tui-role-board-keeper[]]"),
+                "{rows:?}"
+            );
+        }
+        // An agent with no role says nothing of a team.
+        let lines = render(&snapshot(), false, false, "", "", 0, 0, &t);
+        assert!(lines.iter().all(|l| !l.contains("tui-role")), "{lines:?}");
     }
 
     #[test]

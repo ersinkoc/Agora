@@ -262,6 +262,12 @@ option-ask = Önce sorsun
 tui-start-acts = Nasıl çalışsın? Numarasına basın; Enter ya da başka bir tuş önce sordurur.
 tui-start-confirm-skip = Ajan sormadan çalışsın mı? "{ $name }" seçiliyken çalıştığı sürece komut çalıştırır ve dosyaları size sormadan değiştirir. Sormadan başlatmak için y'ye basın; başka bir tuş sormaya devam ettirir.
 tui-badge-no-ask = sormuyor
+# ADR-0155 (t-11227): an agent's team role after its name; the leader's star is part of its words, never a colour alone.
+tui-role-leader = ★ Lider
+tui-role-developer = Geliştirici
+tui-role-reviewer = İnceleyen
+tui-role-communications = İletişim
+tui-role-board-keeper = Pano sorumlusu
 tui-badge-asks-less = daha az sorar
 # ADR-0154: which conversation a start in a folder begins with. Needs a native read.
 tui-session-question = Hangi konuşmayla başlasın? Numarasına basın; Enter yeni bir konuşma başlatır.

@@ -333,9 +333,10 @@ fn tree(v: &View<'_>, t: Text<'_>) -> Vec<Row> {
             };
             // ADR-0059: an agent that acts without asking says so in the tree too (ADR-0101: else "asks less").
             let no_ask = crate::render::badge(a, t, "  ");
+            let role = crate::render::role_mark(a, t).map_or_else(String::new, |r| format!(" {r}"));
             rows.push(Row {
                 text: format!(
-                    "  {lead}{m} {}  {}{note}{no_ask}{}",
+                    "  {lead}{m} {}{role}  {}{note}{no_ask}{}",
                     local(&a.agent_id),
                     a.kind,
                     model_chip(a, t).map_or_else(String::new, |c| format!("  {c}"))
@@ -704,9 +705,11 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
         let asks_always = own.is_some_and(|x| crate::client::always_offer(x).is_some());
         crate::app::Row {
             id: a.agent_id.clone(),
+            // ADR-0155 (t-11227): its team role right after its name, in the tree and so in its pane's title.
             label: format!(
-                " {lead}{}{no_ask}{}",
+                " {lead}{}{}{no_ask}{}",
                 agent_name(&a.agent_id, crate::render::shown_kind(a)),
+                crate::render::role_mark(a, t).map_or_else(String::new, |r| format!(" {r}")),
                 model_chip(a, t).map_or_else(String::new, |c| format!("  {c}"))
             ),
             state,
@@ -1741,6 +1744,80 @@ mod tests {
         assert_eq!(
             rows[1].label,
             format!(" {}", agent_name("mac2/agent-1", "claude-code"))
+        );
+    }
+
+    /// ADR-0155 (t-11227): each agent's team role is written after its name in the app's tree (and so in its pane's title, which reads
+    /// the row's label) and in the split tree; the team's live leader, with its helper, comes first in its machine and its folder, in
+    /// the order the keys walk too (`tree_order`); a leader that is not running keeps its place.
+    #[test]
+    fn the_team_role_follows_the_name_and_the_live_leader_comes_first() {
+        use agora_protocol::v1::TeamRole;
+        let mut s = snapshot();
+        s.agents[0].team_role = TeamRole::Leader as i32; // mac2/agent-2, listed after agent-1 by its number
+        s.agents[1].team_role = TeamRole::Reviewer as i32;
+        s.agents.push(AgentSnapshot {
+            agent_id: "mac2/agent-9".into(),
+            node_id: "mac2".into(),
+            kind: "codex".into(),
+            running: true,
+            parent_agent_id: "mac2/agent-2".into(),
+            ..Default::default()
+        });
+        let rows = app_rows(&s, 0, &text);
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "mac2",
+                "mac2/agent-2",
+                "mac2/agent-9",
+                "mac2/agent-1",
+                "win",
+                "win/agent-1"
+            ]
+        );
+        assert_eq!(
+            rows[1].label,
+            format!(" {} [tui-role-leader]", agent_name("mac2/agent-2", "codex"))
+        );
+        assert_eq!(
+            rows[3].label,
+            format!(
+                " {} [tui-role-reviewer]",
+                agent_name("mac2/agent-1", "claude-code")
+            )
+        );
+        // No role, no mark: the helper and the shell say nothing of a team.
+        assert!(!rows[2].label.contains("tui-role") && !rows[5].label.contains("tui-role"));
+        assert_eq!(
+            tree_order(&s),
+            vec![
+                "mac2/agent-2",
+                "mac2/agent-9",
+                "mac2/agent-1",
+                "win/agent-1"
+            ]
+        );
+        // A leader whose run ended keeps its mark and its place.
+        s.agents[0].running = false;
+        let rows = app_rows(&s, 0, &text);
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "mac2",
+                "mac2/agent-1",
+                "mac2/agent-2",
+                "mac2/agent-9",
+                "win",
+                "win/agent-1"
+            ]
+        );
+        assert!(
+            rows[2].label.ends_with("[tui-role-leader]"),
+            "{:?}",
+            rows[2]
         );
     }
 

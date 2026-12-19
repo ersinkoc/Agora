@@ -150,7 +150,9 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   accent crown on the corner opposite the needs-you dot at the middle and large sizes (Home cards, the map; the small row avatar
   would be too busy, its chip carries it there), and an avatar standing alone says "Leader" in its name; it comes first in Home's
   groups and the Agents list's groups. The chip is not filled: a filled chip reads as a button and would outshout the screen's one
-  primary action.
+  primary action. The terminal client (`agora tui`, t-11227) has no icons: it writes the role in brackets after the agent's name, in
+  its lists and so in a pane's title, "[★ Leader]" for the leader and the role's word for the others, the same with NO_COLOR; the
+  team's running leader, with its helpers, comes first in its group, as in the window.
 
 ### Signature visuals
 - **Live tiles:** fleet tiles show a miniature live preview of the agent's terminal or latest chat line,

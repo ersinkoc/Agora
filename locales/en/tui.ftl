@@ -274,6 +274,12 @@ option-ask = Ask before acting
 tui-start-acts = How should it act? Press its number; Enter or any other key asks before acting.
 tui-start-confirm-skip = Let the agent act without asking? With "{ $name }" it runs commands and changes files without asking you first, for as long as it runs. Press y to start without asking; any other key keeps asking.
 tui-badge-no-ask = does not ask
+# ADR-0155 (t-11227): an agent's team role after its name; the leader's star is part of its words, never a colour alone.
+tui-role-leader = ★ Leader
+tui-role-developer = Developer
+tui-role-reviewer = Reviewer
+tui-role-communications = Communications
+tui-role-board-keeper = Board keeper
 tui-badge-asks-less = asks less
 # ADR-0154: which conversation a start in a folder begins with.
 tui-session-question = Which conversation should it start with? Press its number; Enter starts a new one.
