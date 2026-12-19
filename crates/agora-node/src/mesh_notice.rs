@@ -175,8 +175,11 @@ pub enum Outcome {
 /// ADR-0190 decision 3 (slice 4): what became of a host-mode run's wake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostOutcome {
-    /// The host took it (`accepted: true`), and whether it started a turn for it.
-    Accepted { turn_started: bool },
+    /// The host took it (`accepted: true`), whether it started a turn for it, and its reason word (ADR-0190 decision 3).
+    Accepted {
+        turn_started: bool,
+        reason: crate::host_notice::Reason,
+    },
     /// The host answered without taking it, and why (`busy`, `approval_pending`, `disabled`, `rate_limited`).
     Declined(crate::host_notice::Reason),
     /// A connection of the run wrote it, and neither it nor its one retry was acknowledged in time.
@@ -188,13 +191,21 @@ pub enum HostOutcome {
 }
 
 impl HostOutcome {
-    /// The word of the `host_notice` audit line: `accepted`, the host's reason, `unreached` or `cleared`.
-    pub fn word(self) -> &'static str {
+    /// The words of the `host_notice` audit line (t-11064): `accepted turn_started` (the host took it and started a turn),
+    /// `accepted not_started reason=<word>` (the host took it and started no turn, with its reason word), the host's reason
+    /// word when it declined, `unreached`, or `cleared`.
+    pub fn words(self) -> String {
         match self {
-            Self::Accepted { .. } => "accepted",
-            Self::Declined(reason) => reason.word(),
-            Self::Unanswered | Self::NoReader => "unreached",
-            Self::Cleared => "cleared",
+            Self::Accepted {
+                turn_started: true, ..
+            } => "accepted turn_started".to_owned(),
+            Self::Accepted {
+                turn_started: false,
+                reason,
+            } => format!("accepted not_started reason={}", reason.word()),
+            Self::Declined(reason) => reason.word().to_owned(),
+            Self::Unanswered | Self::NoReader => "unreached".to_owned(),
+            Self::Cleared => "cleared".to_owned(),
         }
     }
 }
@@ -312,7 +323,7 @@ impl Outcome {
                 return format!("stand ended={} secs={secs}", end.word())
             }
             Self::StandRefused(word) => return format!("stand refused={word}"),
-            Self::Host(host) => return host.word().into(),
+            Self::Host(host) => return host.words(),
             Self::Skipped(Skip::Busy) => ("busy", None),
             Self::Skipped(Skip::NotReady(c)) => (
                 "not_ready",
@@ -1360,7 +1371,10 @@ impl Notices {
                             | Outcome::Host(HostOutcome::Accepted { .. } | HostOutcome::Cleared) => {
                                 "not_read"
                             }
-                            Outcome::Host(host) => host.word(),
+                            Outcome::Host(HostOutcome::Declined(reason)) => reason.word(),
+                            Outcome::Host(HostOutcome::Unanswered | HostOutcome::NoReader) => {
+                                "unreached"
+                            }
                         },
                     ));
                 }
@@ -1405,16 +1419,20 @@ impl Notices {
         let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(path) = path.filter(|_| !clearing) {
             match outcome {
-                // ADR-0190 decision 3: `host_notice <agent> count=<n> <accepted|reason|unreached>`; `unread: 0` is not a wake.
+                // ADR-0190 decision 3, t-11064: `host_notice <agent> count=<n> <accepted turn_started|accepted not_started
+                // reason=<word>|reason|unreached>`; `unread: 0` is not a wake.
                 Outcome::Host(HostOutcome::Cleared) => {}
-                Outcome::Host(host) => audit_line(
-                    &path,
-                    crate::daemon::now_ms(),
-                    "host_notice",
-                    &attempt.agent,
-                    attempt.count,
-                    host.word(),
-                ),
+                Outcome::Host(host) => {
+                    let words = host.words();
+                    audit_line(
+                        &path,
+                        crate::daemon::now_ms(),
+                        "host_notice",
+                        &attempt.agent,
+                        attempt.count,
+                        &words,
+                    );
+                }
                 outcome => audit(
                     &path,
                     crate::daemon::now_ms(),
@@ -1460,6 +1478,22 @@ fn audit_line(path: &Path, now_ms: u64, tag: &str, agent: &AgentId, count: usize
     }
 }
 
+/// The outcome words of a `host_notice` audit line (`<ms> host_notice <agent> count=<n> <outcome...>`, t-11064).
+fn host_notice_outcome(line: &str) -> Option<&str> {
+    line.split(' ').nth(4)
+}
+
+/// Whether a `host_notice` line names an accepted wake: `accepted`, `accepted turn_started` or
+/// `accepted not_started reason=<word>` (the first two and the old `accepted` line all start with this outcome word).
+fn host_notice_accepted(line: &str) -> bool {
+    host_notice_outcome(line) == Some("accepted")
+}
+
+/// Whether a `host_notice` line names an unreached wake.
+fn host_notice_unreached(line: &str) -> bool {
+    host_notice_outcome(line) == Some("unreached")
+}
+
 /// ADR-0167, for `agora doctor`: the agents whose standby wakes stopped at the budget within the last [`STANDBY_WINDOW`] before
 /// `now_ms` and that have had no notice sent (`sent`, or for a terminal agent `confirmed`) since, read from the audit file in `data_dir`, sorted.
 pub fn over_budget(data_dir: &Path, now_ms: u64) -> Vec<String> {
@@ -1483,8 +1517,9 @@ pub fn over_budget(data_dir: &Path, now_ms: u64) -> Vec<String> {
             held.insert(id.to_string());
         } else if line.ends_with(" sent")
             || line.ends_with(" confirmed")
-            // ADR-0190: a host-mode run's wake its host took.
-            || (tag == "host_notice" && line.ends_with(" accepted"))
+            // ADR-0190: a host-mode run's wake its host took (`accepted`, `accepted turn_started` or
+            // `accepted not_started reason=<word>`, t-11064).
+            || (tag == "host_notice" && host_notice_accepted(line))
         {
             held.remove(id);
         }
@@ -1509,7 +1544,7 @@ pub fn host_unreached(data_dir: &Path, now_ms: u64) -> Vec<String> {
             continue;
         };
         if at.parse::<u64>().is_ok_and(|at| at >= since) {
-            last.insert(id.to_string(), line.ends_with(" unreached"));
+            last.insert(id.to_string(), host_notice_unreached(line));
         }
     }
     last.into_iter()
@@ -1833,6 +1868,7 @@ fn host(
             Waited::Unanswered => continue,
             Waited::Acked(ack) if ack.accepted => HostOutcome::Accepted {
                 turn_started: ack.turn_started,
+                reason: ack.reason,
             },
             Waited::Acked(ack) => HostOutcome::Declined(ack.reason),
             Waited::NoReader => HostOutcome::NoReader,
@@ -2189,7 +2225,8 @@ mod tests {
 
     /// ADR-0190 decision 3 (slice 4): a host-mode run is told through its host. A host that declines (or does not answer) is tried
     /// again only after the 5 minute gap, never at the next idle moment; one that took the notice is told `unread: 0` once, when the
-    /// run has read its mail. The audit says `host_notice <agent> count=<n> <accepted|reason|unreached>`, and `unread: 0` writes none.
+    /// run has read its mail. The audit says `host_notice <agent> count=<n> <accepted turn_started|accepted not_started
+    /// reason=<word>|reason|unreached>`, and `unread: 0` writes none.
     #[test]
     fn a_host_wake_is_not_posted_to_another_run_a_declined_standby_run_or_one_a_person_types_in() {
         let n = Notices::default();
@@ -2334,7 +2371,10 @@ mod tests {
         assert_eq!(got.len(), 1);
         n.finished(
             &got[0],
-            Outcome::Host(HostOutcome::Accepted { turn_started: true }),
+            Outcome::Host(HostOutcome::Accepted {
+                turn_started: true,
+                reason: crate::host_notice::Reason::Ok,
+            }),
             at,
         );
         assert_eq!(n.tried(&agent.id), Some(("host", "not_read")));
@@ -2356,12 +2396,43 @@ mod tests {
             lines,
             [
                 "host_notice agent-1 count=2 busy",
-                "host_notice agent-1 count=2 accepted"
+                "host_notice agent-1 count=2 accepted turn_started"
             ]
         );
         // A run that is not in host mode is never told so: the other routes are untouched.
         assert!(Route::Host.is_terminal() && Route::Terminal.is_terminal());
         assert!(!Route::Structured.is_terminal());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-11064: a host that takes a wake without starting a turn is audited with its reason word.
+    #[test]
+    fn a_host_wake_accepted_without_a_turn_is_audited_with_its_reason() {
+        let dir = std::env::temp_dir().join(format!("agora-host-waiting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = on();
+        n.set_audit_dir(&dir);
+        let t0 = Instant::now();
+        let mut agent = seen(AgentState::Idle, unread(1, 4, 0));
+        agent.route = Some(Route::Host);
+        n.tick(std::slice::from_ref(&agent), t0, 0);
+        let got = n.tick(std::slice::from_ref(&agent), t0 + 30 * SEC, 30_000);
+        assert_eq!(got.len(), 1);
+        n.finished(
+            &got[0],
+            Outcome::Host(HostOutcome::Accepted {
+                turn_started: false,
+                reason: crate::host_notice::Reason::Busy,
+            }),
+            t0 + 31 * SEC,
+        );
+        let audit = std::fs::read_to_string(dir.join(AUDIT_FILE)).unwrap();
+        let line = audit.lines().last().unwrap();
+        assert_eq!(
+            line.split_once(' ').unwrap().1,
+            "host_notice agent-1 count=1 accepted not_started reason=busy"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2377,12 +2448,20 @@ mod tests {
             "1000 host_notice agent-2 count=1 unreached\n1000 host_notice agent-3 count=1 busy\n",
         );
         assert_eq!(host_unreached(&dir, 2_000), ["agent-2"]);
+        write("1000 host_notice agent-2 count=1 unreached\n1500 host_notice agent-2 count=2 accepted turn_started\n");
+        assert!(host_unreached(&dir, 2_000).is_empty());
+        write("1000 host_notice agent-2 count=1 unreached\n1500 host_notice agent-2 count=2 accepted not_started reason=busy\n");
+        assert!(host_unreached(&dir, 2_000).is_empty());
         write("1000 host_notice agent-2 count=1 unreached\n1500 host_notice agent-2 count=2 accepted\n");
         assert!(host_unreached(&dir, 2_000).is_empty());
         // Older than the window: no longer named.
         write("1000 host_notice agent-2 count=1 unreached\n");
         let later = 1000 + u64::try_from(STANDBY_WINDOW.as_millis()).unwrap() + 1;
         assert!(host_unreached(&dir, later).is_empty());
+        write("1000 mesh_notice agent-4 count=3 skipped reason=budget\n1200 host_notice agent-4 count=3 accepted turn_started\n");
+        assert!(over_budget(&dir, 2_000).is_empty());
+        write("1000 mesh_notice agent-4 count=3 skipped reason=budget\n1200 host_notice agent-4 count=3 accepted not_started reason=ok\n");
+        assert!(over_budget(&dir, 2_000).is_empty());
         write("1000 mesh_notice agent-4 count=3 skipped reason=budget\n1200 host_notice agent-4 count=3 accepted\n");
         assert!(over_budget(&dir, 2_000).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -2391,11 +2470,27 @@ mod tests {
     /// ADR-0190 decision 3: a host wake that reached no connection costs no budget and is held for the gap; the words are the ADR's.
     #[test]
     fn a_host_wake_without_a_reader_is_unreached_and_held() {
-        assert_eq!(HostOutcome::NoReader.word(), "unreached");
-        assert_eq!(HostOutcome::Unanswered.word(), "unreached");
+        assert_eq!(HostOutcome::NoReader.words(), "unreached");
+        assert_eq!(HostOutcome::Unanswered.words(), "unreached");
         assert_eq!(
-            HostOutcome::Declined(crate::host_notice::Reason::RateLimited).word(),
+            HostOutcome::Declined(crate::host_notice::Reason::RateLimited).words(),
             "rate_limited"
+        );
+        assert_eq!(
+            HostOutcome::Accepted {
+                turn_started: true,
+                reason: crate::host_notice::Reason::Ok,
+            }
+            .words(),
+            "accepted turn_started"
+        );
+        assert_eq!(
+            HostOutcome::Accepted {
+                turn_started: false,
+                reason: crate::host_notice::Reason::Busy,
+            }
+            .words(),
+            "accepted not_started reason=busy"
         );
         let n = on();
         let t0 = Instant::now();

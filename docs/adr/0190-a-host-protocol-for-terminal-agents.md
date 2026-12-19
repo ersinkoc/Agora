@@ -113,7 +113,8 @@ client byte for byte (the bridge never interprets lines from the node):
 - **The acknowledgement** is a request of its own on the report socket (a new connection, like a report, token first, no
   `initialize`): `agora/notify_ack` with `{token, notice_id, accepted, turn_started, reason}`, `reason` one of `ok`, `busy`,
   `approval_pending`, `disabled`, `rate_limited`. `accepted: true` with `turn_started: true` means the host started a turn because of
-  it. The node records the outcome in `mesh-notices.log` as `host_notice <agent> count=<n> <accepted|reason>` and answers
+  it. The node records the outcome in `mesh-notices.log` as `host_notice <agent> count=<n> <accepted|reason>` (t-11064: `accepted
+  turn_started` or `accepted not_started reason=<word>`, docs/specs/mesh-tools.md) and answers
   `{"accepted": true}` (or `agent.report_refused` for a stale `notice_id`, a wrong token or a peer outside the agent).
 - **No acknowledgement within 5 s is "unreached"**: the node sends once more (same `notice_id`) and, if that is not acknowledged
   either, records `unreached` and leaves the item to the next route (the typed wake is **not** used for a host-mode run: a host that

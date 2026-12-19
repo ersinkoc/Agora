@@ -204,13 +204,19 @@ fn a_host_is_woken_by_a_notice_it_acknowledges() {
     let ack = of(&lines, "ack")[0].clone();
     assert_eq!(ack["answer"]["result"]["accepted"], true, "{ack}");
     let end = Instant::now() + Duration::from_secs(20);
-    while !host_lines(&data).iter().any(|l| l.ends_with(" accepted")) {
+    while !host_lines(&data)
+        .iter()
+        .any(|l| l.ends_with(" accepted turn_started"))
+    {
         assert!(Instant::now() < end, "{:?}", host_lines(&data));
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(
         host_lines(&data),
-        [format!("host_notice {} count=1 accepted", agent.as_str())]
+        [format!(
+            "host_notice {} count=1 accepted turn_started",
+            agent.as_str()
+        )]
     );
     drop(c);
     drop(n);

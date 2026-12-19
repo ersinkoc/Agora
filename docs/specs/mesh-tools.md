@@ -171,9 +171,10 @@ with any text of a message or of the screen. The outcome is `typed`, `confirmed`
 | `no_leader` | Direct items wait under the leader rule and no bound leader is known. Recorded for both local and shared projects, once per newest item. |
 | `first_turn` | A standby run needs a first turn before a notice can be sent. Recorded once per newest item. |
 
-A wake of a run in host mode is recorded as `<ms> host_notice <agent> count=<n> <outcome>` instead (ADR-0190): `accepted` (the host
-took it), the host's reason word (`busy`, `approval_pending`, `disabled`, `rate_limited`), or `unreached` (no acknowledgement after the
-retry, or no initialized mesh connection to send it on). The `"unread":0` line is not recorded.
+A wake of a run in host mode is recorded as `<ms> host_notice <agent> count=<n> <outcome>` instead (ADR-0190, t-11064):
+`accepted turn_started` (the host took it and started a turn), `accepted not_started reason=<word>` (the host took it and started no
+turn, with its reason word), the host's reason word (`busy`, `approval_pending`, `disabled`, `rate_limited`) when it declined, or
+`unreached` (no acknowledgement after the retry, or no initialized mesh connection to send it on). The `"unread":0` line is not recorded.
 
 A box that shows something other than the kind's empty box is `not_ready`. Claude Code (2.1.346) draws a suggested next prompt dimmed in
 an empty box after a turn, which reads as a person's draft on the screen, so the node starts Claude Code with

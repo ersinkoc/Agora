@@ -249,13 +249,19 @@ fn the_owners_message_to_every_agent_wakes_a_host_only_when_it_asked_and_the_mac
         "{said}"
     );
     let end = Instant::now() + Duration::from_secs(20);
-    while !host_lines(&h.data).iter().any(|l| l.ends_with(" accepted")) {
+    while !host_lines(&h.data)
+        .iter()
+        .any(|l| l.ends_with(" accepted turn_started"))
+    {
         assert!(Instant::now() < end, "{:?}", host_lines(&h.data));
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(
         host_lines(&h.data),
-        [format!("host_notice {} count=1 accepted", h.agent.as_str())]
+        [format!(
+            "host_notice {} count=1 accepted turn_started",
+            h.agent.as_str()
+        )]
     );
     // Nothing was typed into it: its input saw no turn of a person.
     assert_eq!(
