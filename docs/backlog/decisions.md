@@ -24,6 +24,20 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
+### 2026-12-19 · The window's places (ADR-0024 Amendment C, t-11020)
+
+[ADR-0024 Amendment C](../adr/0024-simplicity-and-visual-quality.md#amendment-c-2026-12-19-t-11020-six-places-one-list-and-its-detail-a-things-settings-with-the-thing)
+(Proposed) follows the [window audit](../reviews/2026-12-19-window-ia-audit.md). It proposes six places, the same list-and-detail
+pattern in every place, and each thing's settings kept with the thing. The maintainer decides:
+
+- **C1.** Concept A, B or C. A is recommended: Home, Agents, Projects, Team chat, Machines, Settings.
+- **C2.** Whether Projects replaces Board. Recommended.
+- **C3.** Whether the right sidebar keeps only Needs you and Clipboard. Recommended.
+- **C4.** Whether the place panes leave Tools. Recommended.
+- **C5.** Whether the phone's bar becomes Home, Agents, Projects, Team chat, Machines. Recommended.
+
+Sheets of the target follow before the build.
+
 ### 2026-12-19 · A terminal that missed output while the window was away (ADR-0100 Amendment B, t-8862)
 
 After a reconnect the web window keeps its own history and misses what the program wrote meanwhile (only a reload brings it back).

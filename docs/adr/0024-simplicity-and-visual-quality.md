@@ -139,3 +139,119 @@ tokens-only rule, the kit, the complexity budget and Amendment A's shell.
   one motion token set; S2 the kit (press, card, row, avatar with its ring, segmented slide, switch, pill dose, the gallery); S3 the
   shell (rail slide, top bar, status bar, sidebar default); S4 one page skeleton (one page header, one filter field, no uppercase
   labels); S5 the places, one per push (Home's groups first); S6 the phone; S7 the desktop shells checked in WebView2 and WebKit.
+
+## Amendment C (2026-12-19, t-11020): six places, one list and its detail, a thing's settings with the thing
+
+Status: Proposed. Drafted by agent-272 for the maintainer ("we must gather the content and the UI into one complete system; ours is a
+tangle"), with t-11008 (the Board place) and t-11014 (Machines). Nothing is built on it before it is accepted. It amends Amendment A's
+list of places (item 1), its right sidebar (item 3, as t-3974 brought the sidebar back) and its phone bar, and keeps Amendment B whole.
+
+**Why.** The [window audit](../reviews/2026-12-19-window-ia-audit.md) counted 11 icon bar entries, 6 right sidebar tabs, 5 panes in
+Tools and 6 pages outside the shell for about 9 subjects. A request shows in up to 9 places (4 at once on Home), the projects in 8 and
+the machines in 9. A machine's Manage leaves the window, Health opens Office, a project's views are a faint strip with its settings
+behind More, and Board and Projects, Office and Map, Home and Fleet are each one thing with two names. Counts disagree between screens.
+Amendment A gave every subject a place; the places then grew copies (side tabs, panes, pages) instead of each owning its subject.
+
+**Rules.**
+
+1. **At most six places, and each subject has one.** Another surface may show a subject's count or a link to it, never a second copy
+   of its list.
+2. **One pattern in every place: a list, and the chosen item's detail beside it, in the same window.** The list's first row is the
+   place's overview ("All projects", "All machines"); filters are chips above the list, never rows in it; choosing rows shows bulk
+   actions. The detail has one header (name, state, the one primary action) and a tab bar of its sections, the overview first and the
+   item's **Settings** last. Nothing replaces the window: no page outside the shell.
+3. **A thing's settings live with the thing.** A project's in the project, a machine's in the machine, each with an "Applies to" line.
+   Global Settings holds only what belongs to the person (this window, sign-in, devices) and to the whole Agora.
+4. **Attention first, once per screen.** "Needs you" is one queue. Home leads with it, the right sidebar carries it everywhere else,
+   and the icon bar and status bar show only its count.
+5. **One address per place, item and section** (`#/projects/<id>/tasks`), so Back, links and notifications land inside the window.
+6. **One word per thing**, the same in the window, the phone, the desktop app and the terminal client, and one counting rule per number.
+
+**Ten jobs from Home** (the measure: each in at most 3 clicks, never leaving the window). Today's column is a first count from the
+code and the audit's survey, in the desktop window with the shell. The screen walks of the other agents refine it before the decision.
+
+| Job | Today | With concept A |
+| --- | --- | --- |
+| Approve a request | 2: Review on Home's card, Allow | 1: Allow on Home's queue row |
+| Start an agent | 4: Agents, Start an agent, choose, Start | 3: Agents, Start an agent, Start (project and machine from the chosen row) |
+| Give a task | 5: Board, the project, the task, Give to an agent, the agent | 3: Projects (the last project open), Give on the task's row, the agent |
+| Accept a report | 4: Board, the project, the card in Review, Accept; the Review column is cut off at 1440 with the sidebar open | 2: Home's Review row, Accept |
+| See what an agent changed | 3: Agents, the agent, Changes (or the Changes place, the project, the file) | 3: Agents, the agent, Changes; 2 from its row in Home's queue |
+| Change one machine's setting | 3, leaving the window: Machines, Manage, the setting; 5 for its agent settings, which leave again to Settings | 3: Machines, the machine, Settings |
+| Update all machines | 4, leaving the window twice: Machines, Manage, All machines, Update everything | 2: Machines (All machines open), Update all |
+| Open a web preview | 2: ⋯, Preview | 2: the agent's Preview, or ⋯, Preview |
+| Answer in Team chat | 3: Team chat, the talk, write | 3: the same |
+| Set up a flow | 3 and more: Board, the project, Flow, then its own controls (Settings' Flows only says "Set up per project in Board"); the machine's flow permission sits on its page outside the window | 3: Projects, the project, Flow; the permission is one tab of the machine |
+
+**Concepts.**
+
+- **A. Six places (recommended).** Home, Agents, Projects, Team chat, Machines, Settings. Needs you becomes Home's queue; Changes,
+  Board and Usage move into a project's or a machine's sections; Office and Health move into Machines.
+- **B. Needs you first.** Needs you replaces Home as the first place, and Home's agents by state move to Agents' overview. It is also
+  six places, but the window opens on a list that is empty most of the day.
+- **C. Projects hold the agents.** Agents fold into Projects (every agent works in a project): Home, Projects, Team chat, Machines,
+  Settings. It has five places, but an agent's panes across projects, today's main work surface, lose their place.
+
+**Concept A in detail.**
+
+| Place (en / tr) | List | Detail of the chosen item: its tabs |
+| --- | --- | --- |
+| Home / Ana sayfa | Needs you (requests, the one that runs out first on top), Review (tasks waiting for the person), Unread to me, Overview | A request with its actions; Overview is today's Home: agents by state |
+| Agents / Ajanlar | Today's list (grouped by machine, project, agent or state), Start an agent on top | The panes (terminal, conversation, files, changes, preview); one agent full size is a pane maximised, not a page |
+| Projects / Projeler | All projects, then each project; Quiet projects at the foot | Overview (Needs you and Review first, then working agents, tasks, changes, tokens), Tasks (the columns), Flow, Team, Workspaces, Changes, GitHub, Settings |
+| Team chat / Ekip sohbeti | Today's mailboxes, rooms and direct talks | The talk |
+| Machines / Makineler | All machines, then each machine (Hub, Standby, Machine) | All machines: Health (Needs a look, Fine, Offline), Plans, Map (flat or 3D). A machine: Overview (health, resources, agents), Plans, Updates (Update, Restart, Workspaces cleanup, Forget), Permissions (flow, typing, take over), Settings (name, frame colour, agent settings for this machine) |
+| Settings / Ayarlar | This window (Appearance with the gallery, Notifications, Terminal, Keyboard); You (Sign-in, Devices); Your Agora (Agents, Helpers, Shared with agents, Plugins, Audit log, About and updates, Advanced) | The section, with its "Applies to" line |
+
+**What moves and what goes.**
+
+| Today | Goes to |
+| --- | --- |
+| Needs you place | Home's queue; the right sidebar; counts elsewhere |
+| Board place, its views strip and its More | Projects, a project's tab bar; "Board settings" becomes the project's Settings tab |
+| Changes place | A project's Changes tab (All projects: every project's changes); an agent's Changes pane |
+| Usage place | Machines' Plans (all and per machine) and a project's tokens in its Overview; the quota warning stays in the status bar |
+| Office place, Health button | Machines: All machines' Health and Map |
+| Right sidebar: Changes, Projects, Team chat, Usage tabs | Removed. The sidebar keeps Needs you and Clipboard, starts as its rail when it has nothing new (Amendment B, 5), and stays folded on Home, which shows the queue itself |
+| Tools: Needs you, Projects, Team chat, Usage, Map as panes; pane kinds Fleet, Needs you, Projects, Team chat, Usage, Map, Theme | Removed. Tools keeps an agent's tools beside it (terminal, changes, files, file manager) and Preview. A saved layout (browser storage only, no schema) opens a removed pane as the empty pane with a link to its place |
+| `#/machines`, `#/machines/<id>` (Manage) | Machines, the machine chosen; "Manage" goes, choosing a row opens it |
+| `#/agent/<id>` (Focus) | Agents, that agent's pane maximised |
+| `#/catalog`, `#/catalog/plugins`, `#/audit`, the phone's `#/theme` | Settings › Appearance (gallery), Plugins, Audit log, Appearance |
+| The frame before the shell (`agora.shell=off`) | Removed, with the unit tests that draw it moved to the shell |
+
+**Addresses keep landing.** Every old address redirects to its new home, since older desktop apps, notifications, the desktop menu's
+Settings… (`#/device`) and links in messages carry them: `#/`, `#/needs`, `#/approvals/<id>` → Home; `#/board`, `#/changes` →
+Projects; `#/usage`, `#/office`, `#/machines…` → Machines; `#/agent/<id>` → Agents; `#/device/<section>`, `#/catalog…`, `#/audit`,
+`#/theme` → Settings; `#/messages` → Team chat.
+
+**The phone** shows the same places. Its bottom bar becomes Home (with the Needs you count), Agents, Projects, Team chat, Machines;
+Settings opens from Home's header; More goes. Start an agent sits in Agents' header, Clipboard and Preview in an agent's screen.
+
+**Words.** Projects / Projeler replaces Board / Pano everywhere, including the terminal client's "Board: …" titles and the manual
+(en and tr); the columns are a project's Tasks / Görevler. Map / Harita is the one name of the map (Office, Live Office and 3D Office
+go; "3D" is the map's switch). Fleet / Genel durum goes. Health / Sağlık is All machines' section. "Manage" / "Yönet" goes. The status
+bar, Home and a machine count by one rule each: machines online of all known, and agents not closed.
+
+**What it keeps.** Amendment A's frame (icon bar, second area, main area, status bar, the Hub and Standby roles), two levels of
+navigation (place → item; a tab is a section of the item, not a level), and all of Amendment B.
+
+**Consequences once accepted.**
+
+- `ux/visual-language.md` (vocabulary, budget), `ux/main-window.md`, `ux/shell-chrome.md`, `ux/phone.md`, `ux/settings.md`,
+  `ux/task-board.md` and `ux/sidebar-projects.md` change with the slices; the glossary gets Projects for the place.
+- Every visual baseline of a moved place changes; e2e scripts that reach a place by its old name move with it.
+- The desktop app's Connect screen moves onto the window's tokens and Fluent words, and its Help menu gets more than Safe Mode
+  (the audit's desktop part); that is a separate step under ADR-0048.
+- Build order, each slice pushed with shots of both themes at 1440, 1024 and phone width: S1 words and addresses (Projects, the
+  redirects, one counting rule); S2 the list-and-detail kit (list with its overview row, filter chips, bulk bar, detail header, tab
+  bar); S3 Machines (t-11014) with Health, Plans and Map; S4 Projects (t-11008) with its Overview and tabs, Changes and tokens in; S5
+  Home's queue, the sidebar trimmed, Tools trimmed, pane migration; S6 Settings scoped, gallery and audit inside, the old frame gone;
+  S7 the phone; S8 the desktop app's Connect screen and menus.
+
+**Decisions for the maintainer.**
+
+- C1: concept A (recommended), B or C.
+- C2: Projects / Projeler replaces Board / Pano (recommended).
+- C3: the right sidebar keeps only Needs you and Clipboard (recommended), or keeps its tabs as links to their places.
+- C4: the place panes leave Tools and the pane chooser (recommended), or stay as panes that show a place beside the terminals.
+- C5: the phone's bottom bar becomes Home, Agents, Projects, Team chat, Machines (recommended).
