@@ -495,6 +495,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const activeDialog = dialog && api && detailsApi && (!dialog.task || dialogTask) &&
     <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : dialog.todo ? 'create-todo' : 'create')} board={board} task={dialogTask} api={dialog.task ? detailsApi : api}
       lookup={dialog.lookup} intent={dialog.intent} todo={dialog.todo} returnFocus={dialog.trigger} fallbackFocus={() => root.current} onNavigate={onNavigate}
+      onOpenTask={id => setDialog(current => current === dialog ? { task: id, trigger: dialog.trigger } : current)}
       onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {
     const ids = new Set(board.folders.map(folder => folder.nodeId));

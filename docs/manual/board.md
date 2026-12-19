@@ -149,7 +149,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
 | Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens board settings. |
-| Details | **Details** reads the task description, dependencies, and history. | `d` reads task details. `t` in the details asks to take back the current assignment. |
+| Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. `t` in the details asks to take back the current assignment. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
 | Review | **Read report**, then **Accept** or **Return to Backlog**. **Choose several** accepts several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
 | Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |

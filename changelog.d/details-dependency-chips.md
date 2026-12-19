@@ -1,0 +1,1 @@
+- In a task's details, each task it depends on shows its title and number; click it to read that task's details.

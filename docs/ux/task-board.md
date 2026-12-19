@@ -114,6 +114,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   in `t-12.md`, `src/t-12` or an address) and only when the window knows exactly one task by it (in the details' own project); any
   other stays text. The Board place shows a quiet project in its main area as its side list marks it, and lets go of an ask for a
   board it cannot show, so it never opens on a later visit.
+- **Dependencies in the details** (t-10932): each task the shown one waits for is a chip with its title and number; a click shows that
+  task's details in place of these (their Close goes back where the first details would), and a task the board does not show stays a
+  plain tag with its number.
 - **The board's own chores** (ADR-0096 decision 6, step 3): search by words in the task's number ("t-6641" or "6641"), the title, parent title, agent or machine name,
   regardless of case and accents. Quick agent and machine chips can be combined with text search, and the board shows the matching
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.

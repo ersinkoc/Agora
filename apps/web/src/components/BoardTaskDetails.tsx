@@ -250,7 +250,30 @@ type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRe
 /** ADR-0163 Amendment A: a card dropped on Done or Review (or moved there) asks Mark done or Send to review here. */
 export type TaskIntent = 'take-back' | 'take-back-todo' | 'mark-done' | 'send-to-review';
 
-function TaskDetails({ api, board, task, close, intent, onOpened }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void; intent?: TaskIntent; onOpened: () => void }) {
+/** t-10932: a task this one waits for, by title and number: a chip that opens its details where the board shows it, else a plain tag. */
+function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; onOpen?: (id: string) => void }) {
+  const number = taskNumberOf(id);
+  const title = task ? visible(task.title).trim() || t('board-task-untitled') : undefined;
+  const words = <>
+    {title && <bdi className="min-w-0 wrap-anywhere">{title}</bdi>}
+    {number && <span dir="ltr" className="shrink-0 font-mono text-caption text-muted tabular-nums">{visible(number)}</span>}
+  </>;
+  if (!task || !onOpen || !title) return <Tag mono={!title}>{title ? words : <bdi>{visible(id)}</bdi>}</Tag>;
+  const label = t('palette-open-task', { id: visible(number ?? id), title });
+  return <button type="button" data-task-dependency={id} aria-label={label} title={label} onClick={() => onOpen(task.id)}
+    className="ide-chip max-w-full cursor-pointer text-start text-ink hover:border-accent hover:text-strong">{words}</button>;
+}
+
+function TaskDetails({ api, board, task, close, intent, onOpened, onOpenTask }: {
+  api: BoardEditApi;
+  board: BoardModel;
+  task: BoardTaskModel & { taskId: string };
+  close: () => void;
+  intent?: TaskIntent;
+  onOpened: () => void;
+  /** t-10932: opens another task's details in place of these (a dependency's chip). */
+  onOpenTask?: (id: string) => void;
+}) {
   const give = useContext(GiveContext);
   // ADR-0156 slice 2 (t-2155): where the task could go, when the hub answers it (the project shares plan limits).
   const quotaView = useQuotaViewAccess();
@@ -379,7 +402,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
       {!!detail.dependsOn?.length && <section className="grid gap-1">
         <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-field-dependencies')}</h3>
         <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
-          {detail.dependsOn.map(id => <li key={id}><Tag><bdi>{visible(board.tasks.find(item => item.taskId === id)?.title || id)}</bdi></Tag></li>)}
+          {detail.dependsOn.map(id => <li key={id} className="max-w-full"><Dependency id={id} task={board.tasks.find(item => item.taskId === id)} onOpen={onOpenTask} /></li>)}
         </ul>
       </section>}
     </>}
@@ -447,7 +470,7 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
   </form>;
 }
 
-export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, returnFocus, fallbackFocus }: {
+export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClose, onNavigate, onOpenTask, returnFocus, fallbackFocus }: {
   board: BoardModel;
   task?: BoardTaskModel;
   api: BoardEditApi;
@@ -458,6 +481,8 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   onClose: () => void;
   /** Called after the details opened something elsewhere (the holder): the place the board sits in makes way for it. */
   onNavigate?: () => void;
+  /** t-10932: shows another task of the board in place of this one (a dependency's chip); its Close goes back where this one would. */
+  onOpenTask?: (id: string) => void;
   returnFocus?: HTMLElement;
   fallbackFocus?: () => HTMLElement | null;
 }) {
@@ -470,7 +495,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
   const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   let body: ReactNode;
-  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} />;
+  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
   else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} {...(todo ? { stage: STAGE_TODO } : {})} onDone={onClose} onCancel={onClose} />;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
