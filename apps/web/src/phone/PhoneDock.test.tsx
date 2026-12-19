@@ -263,13 +263,14 @@ describe('the phone bar for what needs you', () => {
   });
 });
 
-// A phone has no side panel, so More in its bottom bar reaches Team chat and Usage (the board has its own place in the bar, t-4269), each a
-// screen of its own with Back. More is a page (t-4421, phoneMore.test.tsx).
-describe('the board, Team chat and Usage on a phone', () => {
-  it('are reached from the bottom bar: Board itself, the others from More', () => {
+// A phone has no side panel: Projects and Team chat are places of its bottom bar (S7a, t-11055), each a screen of its own; drawn without
+// the bar they have Back to the list.
+describe('Projects, Team chat and Usage on a phone', () => {
+  it('are reached from the bottom bar: Projects and Team chat; More is no tab', () => {
     home([]);
-    expect(host.querySelector('nav a[data-phone-tab="board"]')?.getAttribute('href')).toBe('#/board');
-    expect(host.querySelector('nav a[data-phone-tab="more"]')?.getAttribute('href')).toBe('#/more');
+    expect(host.querySelector('nav a[data-phone-tab="projects"]')?.getAttribute('href')).toBe('#/board');
+    expect(host.querySelector('nav a[data-phone-tab="chat"]')?.getAttribute('href')).toBe('#/messages');
+    expect(host.querySelector('nav a[data-phone-tab="more"]')).toBeNull();
   });
 
   it('draw what the side panel draws, under a title and Back', () => {
@@ -277,8 +278,14 @@ describe('the board, Team chat and Usage on a phone', () => {
     act(() => root.render(<PhoneDetails tab="messages" agents={[agent]} boards={[]} messages={[]} onOpen={() => undefined} onBack={onBack} />));
     expect(host.querySelector('h1')?.textContent).toBe('Team chat');
     expect(host.textContent).toContain('No messages yet');
-    act(() => { (host.querySelector('button[aria-label="Back to More"]') as HTMLButtonElement).click(); });
+    act(() => { (host.querySelector('button[aria-label="Back to the list"]') as HTMLButtonElement).click(); });
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no Back on Team chat's folders when they are the bar's place", () => {
+    act(() => root.render(<PhoneDetails tab="messages" agents={[agent]} boards={[]} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<a href="#/messages">Team chat</a>} />));
+    expect(host.querySelector('.phone__top button[aria-label^="Back"]')).toBeNull();
+    expect(host.querySelector('nav.phone__bottom')).not.toBeNull();
   });
 });
 
@@ -294,7 +301,7 @@ describe('Team chat on a phone', () => {
     expect(host.querySelector('h1')?.textContent).toBe('Team chat');
     expect(host.querySelector('[data-phone-chat="folders"]')).not.toBeNull();
     expect(host.querySelector('[aria-current]')).toBeNull();
-    expect(host.querySelector('button[aria-label="Back to More"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Back to the list"]')).not.toBeNull();
     const row = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement;
     // t-11057: the filters are chips above the messages, no longer folders in the list.
     expect(row('To me')).toBeUndefined();

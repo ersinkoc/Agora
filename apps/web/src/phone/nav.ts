@@ -21,13 +21,13 @@ export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board:
 export const chatHash = (item: string, message?: string) =>
   `${PHONE_DETAILS.messages}/${encodeURIComponent(item)}${message === undefined ? '' : `/${encodeURIComponent(message)}`}`;
 export const PHONE_PREVIEW = '#/preview';
-// t-4269 (the frame's bottom bar): Needs you and Agents, screens of their own beside Home and the board.
+// t-4269: Needs you and Agents, screens of their own; S7a (t-11055): Agents is a place of the bar and Needs you is Home's "N more".
 export const PHONE_NEEDS = '#/needs';
 export const PHONE_AGENTS = '#/agents';
 // The 3D Office as a screen of its own (the maintainer's option (b), 2026-12-06): it shows where agents work and who needs you, and its
 // Answer opens the agent's own screen, whose cards and bar answer. It is no second place to answer.
 export const PHONE_OFFICE = '#/office';
-// t-4421 (the frame `phoneMore`): More is a page of its own, the last tab of the bottom bar.
+// t-4421 (the frame `phoneMore`): More is a page of its own; S7a (t-11055) reaches it from Home's header until S7d removes it.
 export const PHONE_MORE = '#/more';
 
 function decode(s: string): string | undefined {
@@ -59,15 +59,15 @@ export function phoneScreen(hash: string): PhoneScreen {
   return { kind: 'home' };
 }
 
-// Where Back goes: a place opened from More (Team chat, Changes, Usage, the 3D Office) back to More (t-4421); a Team chat folder back to
-// Team chat's folders and a message back to its folder (t-6063); an agent, the board, More itself and every page back
-// to the list.
+// Where Back goes: a screen opened from More (Changes, Usage, the 3D Office) back to More (t-4421); a Team chat folder back to Team
+// chat's folders and a message back to its folder (t-6063); an agent, the Clipboard (opened from an agent, whose screen
+// App remembers), More itself and every page back to the list. Projects and Team chat's folders are places of the bar (S7a, t-11055).
 export function backOf(screen: PhoneScreen): string | undefined {
   if (screen.kind === 'home') return undefined;
   if (screen.kind === 'details' && screen.tab === 'messages' && screen.item !== undefined) {
     return screen.message !== undefined ? chatHash(screen.item) : PHONE_DETAILS.messages;
   }
-  return screen.kind === 'office' || (screen.kind === 'details' && screen.tab !== 'board') ? PHONE_MORE : '#/';
+  return screen.kind === 'office' || (screen.kind === 'details' && (screen.tab === 'changes' || screen.tab === 'usage')) ? PHONE_MORE : '#/';
 }
 
 export const agentHash = (id: string) => `#/agent/${encodeURIComponent(id)}`;

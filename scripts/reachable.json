@@ -56,9 +56,9 @@
   ],
   "phone": [
     {"id": "phone.home", "steps": [{"hash": "#/"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},
-    {"id": "phone.needs", "steps": [{"hash": "#/needs"}], "expect": "a[data-phone-tab=\"needs\"][aria-current=\"page\"]"},
+    {"id": "phone.needs", "steps": [{"hash": "#/needs"}], "expect": "[data-phone-needs]"},
     {"id": "phone.agents", "steps": [{"hash": "#/agents"}], "expect": "a[data-phone-tab=\"agents\"][aria-current=\"page\"]"},
-    {"id": "phone.projects", "steps": [{"hash": "#/board"}], "expect": "a[data-phone-tab=\"board\"][aria-current=\"page\"]"},
+    {"id": "phone.projects", "steps": [{"hash": "#/board"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"},
     {"id": "phone.chat", "steps": [{"hash": "#/messages"}], "expect": ".phone"},
     {"id": "phone.changes", "steps": [{"hash": "#/changes"}], "expect": ".phone"},
     {"id": "phone.clipboard", "steps": [{"hash": "#/clipboard"}], "expect": ".phone"},
@@ -66,6 +66,23 @@
     {"id": "phone.map", "steps": [{"hash": "#/office"}], "expect": ".phone, canvas"},
     {"id": "phone.more", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more]"},
     {"id": "phone.machines", "steps": [{"hash": "#/machines"}], "expect": ".page-frame main"},
-    {"id": "phone.settings", "steps": [{"hash": "#/settings"}], "expect": ".page-frame main"}
+    {"id": "phone.settings", "steps": [{"hash": "#/settings"}], "expect": ".page-frame main"},
+    {"id": "phone.bar.chat", "steps": [{"hash": "#/messages"}], "expect": "a[data-phone-tab=\"chat\"][aria-current=\"page\"]"},
+    {"id": "phone.bar.machines", "steps": [{"hash": "#/machines"}], "expect": "a[data-phone-tab=\"machines\"][aria-current=\"page\"]"},
+    {"id": "phone.needs.home", "steps": [{"hash": "#/needs"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},
+    {"id": "phone.more-from.home", "steps": [{"hash": "#/"}, {"click": "[data-phone-more-link]"}], "expect": "[data-phone-more]"},
+    {"id": "phone.more-from.agents", "steps": [{"hash": "#/agents"}, {"click": "[data-phone-more-link]"}], "expect": "[data-phone-more]"},
+    {"id": "phone.more-from.projects", "steps": [{"hash": "#/board"}, {"click": "[data-phone-more-link]"}], "expect": "[data-phone-more]"},
+    {"id": "phone.more-from.chat", "steps": [{"hash": "#/messages"}, {"click": "[data-phone-more-link]"}], "expect": "[data-phone-more]"},
+    {"id": "phone.more-from.machines", "steps": [{"hash": "#/machines"}, {"click": "[data-phone-more-link]"}], "expect": "[data-phone-more]"},
+    {"id": "phone.more.changes", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/changes\"]"},
+    {"id": "phone.more.clipboard", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/clipboard\"]"},
+    {"id": "phone.more.usage", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/usage\"]"},
+    {"id": "phone.more.map", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/office\"]"},
+    {"id": "phone.more.settings", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/device\"]"},
+    {"id": "phone.more.start", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] button[data-more-row]:has-text(\"Start an agent\")"},
+    {"id": "phone.more.lock", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] button[data-more-row]:has-text(\"Lock\")"},
+    {"id": "phone.settings.gear", "steps": [{"hash": "#/"}, {"click": "[data-phone-settings]"}], "expect": ".page-frame main"},
+    {"id": "phone.device", "steps": [{"hash": "#/device"}], "expect": ".page-frame main"}
   ]
 }

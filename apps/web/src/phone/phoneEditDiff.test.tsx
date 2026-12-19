@@ -103,8 +103,11 @@ describe("the phone's short request card (t-4419)", () => {
     expect(buttons().some((b) => b.textContent === 'Review')).toBe(false);
   });
 
-  it('says Needs you once on its own screen: the top bar names it, the list has no heading of its own', () => {
+  // t-11613: Needs you is Home's list; the top bar says Home, and the cards have no heading over them (t-4479), only the section's name.
+  it('puts no Needs you heading over the requests on Home', () => {
     draw(ask({}));
-    expect([...host.querySelectorAll('h1, h2')].filter((h) => h.textContent?.startsWith('Needs you'))).toHaveLength(1);
+    expect(host.querySelector('h1')?.textContent).toBe('Home');
+    expect([...host.querySelectorAll('h1, h2')].filter((h) => h.textContent?.startsWith('Needs you'))).toHaveLength(0);
+    expect(host.querySelector('.phone-section')?.getAttribute('aria-label')).toBe('Needs you');
   });
 });

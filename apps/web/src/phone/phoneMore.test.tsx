@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// t-4421 (UI round 5, R5-4; the round 4 close audit's gap 5, frame `phoneMore`): the phone's More is a page of its own, not a sheet over
-// the bar. It lists the places that do not fit the bottom bar in the icon bar's order, each with its live fact: Team chat (how many
-// unread), Changes (how many files), Usage (the fullest plan), Machines (how many online), then Office and Settings; Start and
-// Preview after them, Lock last. Search is not there a second time (the top bar has it, t-4361). Changes is a screen of its own.
+// t-4421 (UI round 5, R5-4): the phone's More is a page of its own, not a sheet over the bar. S7a (ADR-0024 Amendment C, t-11055): the
+// places it listed moved to the bar (Team chat, Machines), Home's header (Settings, and More itself), Agents' header (Start) and an
+// agent's screen (Clipboard, Preview). It keeps, until their slices, what has no phone place yet, each with its live fact: Changes (how
+// many files), Usage (the fullest plan), Map, then Lock. Search is not there a second time (the top bar has it, t-4361).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +38,7 @@ const machines = [
 ] as MachineModel[];
 const obs = (machineId: string, usedPercent: number): QuotaObs =>
   ({ machineId, tool: 'codex', window: 'five_hour', usedPercent, resetsAtMs: NOW + 3_600_000, observedAtMs: NOW - 60_000 });
-const draw = (o: readonly QuotaObs[] = [], extra: { onLock?: () => void; onStart?: () => void; onPreview?: () => void } = { onLock: () => undefined, onStart: () => undefined }) =>
+const draw = (o: readonly QuotaObs[] = [], extra: { onLock?: () => void; onStart?: () => void } = { onLock: () => undefined, onStart: () => undefined }) =>
   act(() => root.render(<QuotaProvider obs={o} machines={new Map([['n1', 'laptop']])} fixedNow={NOW}>
     <PhoneHome view="more" agents={fleet} machines={machines} approvals={[]} link="live" onOpen={() => undefined} onCommand={() => undefined} {...extra} />
   </QuotaProvider>));
@@ -51,50 +51,46 @@ describe("the phone's More", () => {
     expect(phoneScreen('#/changes')).toEqual({ kind: 'details', tab: 'changes' });
   });
 
-  it('is the last tab of the bottom bar, a link marked while its page shows', () => {
+  it("is reached from every place's header, leads back to Home, marks no tab and is none of the bottom bar", () => {
     draw();
-    const more = bar().querySelector('[data-phone-tab="more"]') as HTMLAnchorElement;
-    expect(more.getAttribute('href')).toBe('#/more');
-    expect(more.getAttribute('aria-current')).toBe('page');
-    expect(bar().querySelector('[aria-haspopup="menu"]')).toBeNull();
+    expect(bar().querySelector('[data-phone-tab="more"]')).toBeNull();
+    // agent-272's N3: opened from any place's ⋯, More marks none of them.
+    expect(bar().querySelector('[aria-current="page"]')).toBeNull();
+    expect(host.querySelector('.phone__top a[href="#/"]')?.getAttribute('aria-label')).toBe('Back to Home');
     expect(host.querySelector('h1')?.textContent).toBe('More');
   });
 
-  it("lists the frame's places in the icon bar's order with their live facts, then Start, then Lock; no second Search", () => {
-    draw([obs('n1', 84)], { onLock: () => undefined, onStart: () => undefined, onPreview: () => undefined });
-    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Team chat', 'Changes', 'Clipboard', 'Usage', 'Machines', 'Map', 'Settings', 'Start an agent', 'Preview', 'Lock']);
+  // t-11613: what More listed before S7a stays here, beside where it also went (Settings in Home's header, Start in Agents', Clipboard
+  // and Preview on an agent's screen); only Team chat and Machines left it, for the bar itself.
+  it('lists what it listed before with its live fact, then Lock; no second Search', () => {
+    draw([obs('n1', 84)], { onLock: () => undefined, onStart: () => undefined });
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings', 'Start an agent', 'Lock']);
     const fact = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.querySelector('[data-more-fact]')?.textContent;
-    expect(fact('Team chat')).toBe('5 unread');
     // The shared folder's 4 files once, and the other folder's 6.
     expect(fact('Changes')).toBe('10 files changed');
     expect(fact('Usage')).toBe('laptop 84 %');
-    expect(fact('Machines')).toBe('1 of 2 machines online');
     expect(host.querySelector('[data-phone-more]')?.textContent).not.toContain('Search');
     const href = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.getAttribute('href');
-    expect(['Team chat', 'Changes', 'Clipboard', 'Usage', 'Machines', 'Map', 'Settings'].map(href)).toEqual(['#/messages', '#/changes', '#/clipboard', '#/usage', '#/machines', '#/office', '#/device']);
+    expect(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings'].map(href)).toEqual(['#/changes', '#/clipboard', '#/usage', '#/office', '#/device']);
   });
 
-  it('says no fact where there is none: nothing unread, nothing changed, no plan reported', () => {
+  it('says no fact where there is none: nothing changed, no plan reported', () => {
     act(() => root.render(<QuotaProvider obs={[]} machines={new Map()} fixedNow={NOW}>
       <PhoneHome view="more" agents={[agent('d')]} machines={machines} approvals={[]} link="live" onOpen={() => undefined} />
     </QuotaProvider>));
-    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Team chat', 'Changes', 'Clipboard', 'Usage', 'Machines', 'Map', 'Settings']);
-    expect(rows().slice(0, 4).map((r) => r.querySelector('[data-more-fact]'))).toEqual([null, null, null, null]);
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings']);
+    expect([0, 2].map((i) => rows()[i]?.querySelector('[data-more-fact]'))).toEqual([null, null]);
   });
 
   it('names the fullest plan even under 80 %, and leaves out a plan whose machines are all offline', () => {
     draw([obs('n1', 40), obs('n2', 99)]);
-    expect(rows()[3]?.querySelector('[data-more-fact]')?.textContent).toBe('laptop 40 %');
+    expect(rows()[2]?.querySelector('[data-more-fact]')?.textContent).toBe('laptop 40 %');
   });
 
-  it('Lock and Start are buttons that run their action', () => {
+  it('Lock is a button that runs its action', () => {
     const onLock = vi.fn();
-    const onStart = vi.fn();
-    draw([], { onLock, onStart });
-    const button = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name) as HTMLButtonElement;
-    act(() => { button('Start an agent').click(); });
-    act(() => { button('Lock').click(); });
-    expect(onStart).toHaveBeenCalledTimes(1);
+    draw([], { onLock });
+    act(() => { (rows().find((r) => r.querySelector('b')?.textContent === 'Lock') as HTMLButtonElement).click(); });
     expect(onLock).toHaveBeenCalledTimes(1);
   });
 });

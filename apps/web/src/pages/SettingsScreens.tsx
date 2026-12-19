@@ -6,7 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { AppliesTo, ListRow } from '../components/kit';
-import { PHONE_DETAILS, PHONE_MORE, PHONE_QUERY } from '../phone/nav';
+import { PHONE_DETAILS, PHONE_QUERY } from '../phone/nav';
 import type { SettingsHost } from '../shell/place';
 import { FindSettings, useSettingsReveal } from '../settings/FindSettings';
 import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
@@ -51,7 +51,7 @@ const isPhone = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHO
 function SettingsList({ host, go, base }: { host: SettingsHost; go: (hash: string) => void; base: string }) {
   const phone = useSyncExternalStore(subscribePhone, isPhone, () => false);
   return (
-    <PageFrame title={t('settings-title')} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined}>
+    <PageFrame title={t('settings-title')} onBack={() => go('#/')} backLabel={phone ? t('phone-back-home') : undefined}>
       <div className="set-screens" data-settings-list="">
         <FindSettings entries={settingsSearchEntries({ reach: host.reach })} onChoose={(entry) => go(`${base}/${settingsEntryPath(entry)}`)}>
           <nav className="set-screens__list" aria-label={t('shell-settings-sections')}>

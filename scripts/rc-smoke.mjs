@@ -146,7 +146,7 @@ async function smoke() {
     assert.equal((await task()).status, 'review');
     await goto('');
     await page.setViewportSize(phone);
-    await page.locator('[data-phone-tab="board"]').click();
+    await page.locator('[data-phone-tab="projects"]').click();
     await page.locator('[data-phone-board-project]').selectOption({ label: 'release · desk' });
     await page.locator('[data-lane-tab="review"]').click();
     const card = page.locator('li[data-task-id]').filter({ hasText: 'Review release notes' });

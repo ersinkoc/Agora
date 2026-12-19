@@ -1,14 +1,16 @@
 // Real-browser check of the phone as the frame draws it (t-4269, UI round 3, R3-8), on the demo window on a touch screen (the web app's own
 // Vite dev server, which keeps the demo data at every address, so Needs you and Agents open as they do with a hub):
-//   1. The bottom bar is Home, Needs you (with its count), Agents, Board and More; its five places fit the width (none wider than its
-//      cell, nothing past the screen) and each takes a finger (44 px), at 360 × 740, 390 × 844 and 844 × 390, in English and Turkish, and
-//      in the Large text theme.
-//   2. Home starts with the first request once, as its card with its first answer (Allow, or Review on a card with something to read,
+//   1. The bottom bar is the six places' five (ADR-0024 Amendment C, S7a, t-11055): Home (with the Needs you count), Agents, Projects,
+//      Team chat and Machines; they fit the width (none wider than its cell, nothing past the screen) and each takes a finger (44 px),
+//      at 360 × 740, 390 × 844 and 844 × 390, in English and Turkish, and in the Large text theme.
+//   2. Home starts with every request (the first three, then "Show N more" in place: t-11613), each its card with its first answer (Allow, or Review on a card with something to read,
 //      which starts short: t-4419), on the first screen and above the bars at the bottom; there is no bar repeating it and there are no
 //      stat tiles. A low disk is one line under the agents, its machine link 44 px.
-//   3. Needs you lists every request as a card; Agents lists the agents and no request; More (t-4421) is a page of the frame's places in
-//      the icon bar's order (Team chat, Changes, Usage, Machines, Map, Settings), each row a finger tall and none cut, with no
-//      Search; Team chat opens from it and its Back returns to More.
+//   3. Home's header has Settings and More, and every place of the bar has More (t-11613); More (t-4421) keeps what it listed before
+//      S7a but Team chat and Machines (Changes, Clipboard, Usage, Map, Settings, then Start, Preview and Lock where offered), each row a
+//      finger tall and none cut, with no Search; Changes opens from it and its Back returns to More, and More's to Home; More marks no place of the bar. Needs you
+//      (#/needs) is Home with every request as a card, Home marked, no Back. Agents lists the agents and no request. Team chat and
+//      Machines are places of the bar, marked and with no Back. An agent's screen has the Clipboard, whose Back returns to the agent.
 //   4. Board's top bar is the other tabs' bar (t-4501): its title, Search and the theme button, no Back, as tall as Agents'.
 //      Agents' has one button more, the + that starts an agent.
 //   5. Agents' grouping tabs and Board's column tabs each take a finger, 44 px both ways (t-5395).
@@ -20,7 +22,7 @@
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
-//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-phone-frame.mjs   # also writes phone-frame-{home,needs,agents,more,board}-{dark,light}.png
+//   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-phone-frame.mjs   # also writes phone-frame-{home,needs,agents,more,board,chat,machines}-{dark,light}.png
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -76,7 +78,7 @@ try {
           });
           return { cells, wide: nav.scrollWidth > nav.clientWidth + 1, right: box.right, screen: document.documentElement.clientWidth };
         });
-        check(bar.cells.map((c) => c.tab).join(',') === 'home,needs,agents,board,more', `${tag}: the bar is Home, Needs you, Agents, Board, More`);
+        check(bar.cells.map((c) => c.tab).join(',') === 'home,agents,projects,chat,machines', `${tag}: the bar is Home, Agents, Projects, Team chat, Machines (S7a)`);
         check(!bar.wide && bar.right <= bar.screen + 0.5 && bar.cells.every((c) => c.inside), `${tag}: the bar fits the width`);
         check(bar.cells.every((c) => c.w >= 43.5 && c.h >= 43.5), `${tag}: every place takes a finger (${bar.cells.map((c) => `${Math.round(c.w)}×${Math.round(c.h)}`).join(' ')})`);
         const cut = bar.cells.filter((c) => c.cut).map((c) => c.text);
@@ -88,7 +90,7 @@ try {
           const a = allows[0]?.getBoundingClientRect();
           const link = document.querySelector('[data-disk-line] a.link')?.getBoundingClientRect();
           return { allows: allows.length, above: !!a && !!foot && a.bottom <= foot.top + 0.5, dock: !!document.querySelector('.phone-dock'), tiles: document.querySelectorAll('.kit-stat').length,
-            more: !!document.querySelector('a.phone-more[href="#/needs"]'), disk: link ? { w: link.width, h: link.height } : undefined };
+            disk: link ? { w: link.width, h: link.height } : undefined };
         });
         check(home.allows === 1 && !home.dock && home.tiles === 0, `${tag}: Home shows the request once, as its card (its answer ${home.allows}, bar ${home.dock}, tiles ${home.tiles})`);
         check(home.above, `${tag}: the request's answer is on the first screen, above the bars at the bottom`);
@@ -97,27 +99,52 @@ try {
           if (shots) await page.screenshot({ path: join(shots, `phone-frame-home-${scheme}.png`) });
           // The other places are reached through the bar, as a person does.
           const go = async (tab) => { await page.locator(`.phone__bottom [data-phone-tab="${tab}"]`).click(); await page.waitForTimeout(500); return page; };
-          const more = await go('more');
+          // S7a (t-11055): More and Settings are in Home's header, and More leads back to Home; Needs you is Home's list (t-11613).
+          const hashOf = (p) => p.evaluate(() => location.hash);
+          const currentOf = (p) => p.evaluate(() => document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab'));
+          const backHome = async (p) => { await p.locator('.phone__top a[href="#/"]').click(); await p.waitForTimeout(400); return hashOf(p); };
+          await page.locator('.phone__top [data-phone-more-link]').click();
+          await page.waitForTimeout(500);
+          const more = page;
           const m = await more.evaluate(() => {
             const rows = [...document.querySelectorAll('[data-phone-more] [data-more-row]')];
             return { names: rows.map((r) => r.querySelector('b')?.textContent), facts: rows.map((r) => r.querySelector('[data-more-fact]')?.textContent ?? ''),
               short: rows.filter((r) => r.getBoundingClientRect().height < 43.5).length, cut: rows.flatMap((r) => [...r.querySelectorAll('b, [data-more-fact]')]).filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent),
               search: (document.querySelector('[data-phone-more]')?.textContent ?? '').includes('Search'), current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') };
           });
-          check(m.names.slice(0, 7).join(',') === 'Team chat,Changes,Clipboard,Usage,Machines,Map,Settings' && !m.search && m.current === 'more', `${tag}: More is a page of the frame's places, marked in the bar (${m.names.join(' | ')})`);
-          check(!!m.facts[0] && !!m.facts[1] && !!m.facts[3], `${tag}: Team chat, Changes and Machines say their live facts (${m.facts.join(' | ')})`);
+          check(m.names.slice(0, 5).join(',') === 'Changes,Clipboard,Usage,Map,Settings' && !m.search && !m.current, `${tag}: More keeps what it listed before S7a and marks no place (t-11613, N3; ${m.names.join(' | ')}, ${m.current})`);
+          check(!!m.facts[0], `${tag}: Changes says its live fact (${m.facts.join(' | ')})`);
           check(m.short === 0 && m.cut.length === 0, `${tag}: every row takes a finger and none is cut${m.cut.length ? ` (${m.cut.join(', ')})` : ''}`);
           if (shots) await more.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });
           await more.locator('[data-phone-more] [data-more-row]').first().click();
           await more.waitForTimeout(400);
-          const chat = await more.evaluate(() => location.hash);
+          const changes = await hashOf(more);
           await more.locator('.phone__top button.phone-iconbtn').first().click();
           await more.waitForTimeout(400);
-          check(chat === '#/messages' && await more.evaluate(() => location.hash) === '#/more', `${tag}: Team chat opens from More and its Back returns to More (${chat})`);
-          const needs = await go('needs');
+          check(changes === '#/changes' && await hashOf(more) === '#/more', `${tag}: Changes opens from More and its Back returns to More (${changes})`);
+          check(await backHome(more) === '#/', `${tag}: More's Back returns to Home`);
+          await page.locator('.phone__top [data-phone-settings]').click();
+          await page.waitForTimeout(500);
+          check(await hashOf(page) === '#/device', `${tag}: Settings opens from Home's header`);
+          await page.goto(`${base}#/`);
+          await page.waitForTimeout(400);
+          await page.evaluate(() => { location.hash = '#/needs'; });
+          await page.waitForTimeout(500);
+          const needs = page;
           const n = await needs.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab'), dock: !!document.querySelector('.phone-dock') }));
-          check(n.cards >= 1 && n.current === 'needs' && !n.dock, `${tag}: Needs you lists its requests as cards (${n.cards}), marked in the bar`);
+          const nb = await needs.evaluate(() => ({ title: document.querySelector('.phone__top h1')?.textContent, back: !!document.querySelector('.phone__top a[href="#/"]') }));
+          check(n.cards >= 1 && n.current === 'home' && !n.dock && nb.title === 'Home' && !nb.back, `${tag}: Needs you (#/needs) is Home with its requests as cards (${n.cards}, ${nb.title}), Home marked, no Back`);
           if (shots) await needs.screenshot({ path: join(shots, `phone-frame-needs-${scheme}.png`) });
+          await page.goto(`${base}#/`);
+          await page.waitForTimeout(400);
+          for (const [tab, hash] of [['chat', '#/messages'], ['machines', '#/machines']]) {
+            const p = await go(tab);
+            const back = await p.locator('.phone__top button[aria-label^="Back"], .page-frame__phonebar button[aria-label^="Back"]').count();
+            check(await hashOf(p) === hash && await currentOf(p) === tab && back === 0, `${tag}: ${tab} is a place of the bar, marked, with no Back (${await hashOf(p)})`);
+            // t-11613: More is one tap away on every place of the bar, in its header.
+            check(await p.locator('.phone__top [data-phone-more-link], .page-frame__phonebar [data-phone-more-link]').count() === 1, `${tag}: ${tab} has More in its header`);
+            if (shots) await p.screenshot({ path: join(shots, `phone-frame-${tab}-${scheme}.png`) });
+          }
           const agents = await go('agents');
           const g = await agents.evaluate(() => ({ cards: document.querySelectorAll('[id^="phone-ask-"]').length, rows: document.querySelectorAll('[data-agent-row]').length, current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') }));
           check(g.cards === 0 && g.rows > 0 && g.current === 'agents', `${tag}: Agents lists ${g.rows} agents and no request, marked in the bar`);
@@ -129,14 +156,29 @@ try {
           const topOf = (p) => p.evaluate(() => ({ h: Math.round(document.querySelector('.phone__top')?.getBoundingClientRect().height ?? 0),
             buttons: [...document.querySelectorAll('.phone__top button')].map((b) => b.getAttribute('aria-label')) }));
           const agentsTop = await topOf(agents);
-          const board = await go('board');
+          check(await agents.locator('.phone__top [data-phone-more-link]').count() === 1, `${tag}: agents has More in its header`);
+          const board = await go('projects');
           check(await board.locator('[data-phone-board] [data-project-view="team"]').count() === 0, `${tag}: the demo without a team source offers no Team view`);
           const b = await topOf(board);
+          check(await board.locator('.phone__top [data-phone-more-link]').count() === 1, `${tag}: projects has More in its header`);
           check(agentsTop.buttons[0] === 'Start an agent' && b.buttons.join(',') === agentsTop.buttons.slice(1).join(',') && b.buttons.includes('Search') && b.h === agentsTop.h,
             `${tag}: Board's top bar is the other tabs' bar (${b.buttons.join(' | ')}, ${b.h} px; Agents ${agentsTop.buttons.join(' | ')}, ${agentsTop.h} px)`);
           const laneTabs = await tapsOf(board, '.board-lane-tabs [role="tab"]');
           check(laneTabs.length > 0 && laneTabs.every(([w, h]) => w >= 44 && h >= 44), `${tag}: Board's column tabs take a finger (${laneTabs.map(([w, h]) => `${w}×${h}`).join(' ')})`);
           if (shots) await board.screenshot({ path: join(shots, `phone-frame-board-${scheme}.png`) });
+          // S7a: Clipboard and Preview sit in an agent's screen; the Clipboard's Back returns to that agent.
+          await page.goto(`${base}#/agent/a1`);
+          await page.waitForSelector('.phone-tools [data-phone-clipboard]', { timeout: 60000 }).catch(() => {});
+          const tools = await page.evaluate(() => [...document.querySelectorAll('.phone-tools [data-phone-clipboard], .phone-tools [data-phone-preview]')].map((b) => { const r = b.getBoundingClientRect(); return [b.getAttribute('aria-label'), Math.round(r.width), Math.round(r.height)]; }));
+          check(tools.length >= 1 && tools[0][0] === 'Clipboard' && tools.every(([, w, h]) => w >= 44 && h >= 44), `${tag}: an agent's screen has the Clipboard (and Preview where offered), a finger wide (${tools.map((x) => x.join(' ')).join(', ')})`);
+          if (tools.length) {
+            await page.locator('.phone-tools [data-phone-clipboard]').click();
+            await page.waitForTimeout(400);
+            const clip = await hashOf(page);
+            await page.locator('.phone__top button.phone-iconbtn').first().click();
+            await page.waitForTimeout(400);
+            check(clip === '#/clipboard' && await hashOf(page) === '#/agent/a1', `${tag}: the Clipboard opens from the agent and its Back returns there (${clip})`);
+          }
         }
   // t-6613: All messages lists a flow's message to the person and an accepted task's notice among the messages, newest first, as
   // the window's side panel does, and no row is wider than the screen, at every size and in both languages.

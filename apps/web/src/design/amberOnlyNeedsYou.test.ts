@@ -41,7 +41,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/Inspector.tsx': { uses: 1, why: 'the Needs you list in the side panel' },
   'layout/TabStrip.tsx': { uses: 1, why: 'the dot on a tab whose agent needs you' },
   'layout/Workspace.tsx': { uses: 1, why: "the top ring of a pane whose agent needs you" },
-  'phone/Phone.tsx': { uses: 2, why: 'the Needs you count on the bar over an agent (its request cards are ApprovalRequest; Home has no heading over them since t-4479), and the needs tone of a request folded to one line' },
+  'phone/Phone.tsx': { uses: 2, why: 'the needs tone of a request folded to one line, and the count of the bar for a request on an agent\'s screen (the Needs you count on the bottom bar is phone.css\'s badge since S7a, t-11055; request cards are ApprovalRequest)' },
   'phone/phone.css': { uses: 7, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, a request folded to one line on an agent (its tint, hairline and icon), and the count on Needs you in the bottom bar (t-4269)' },
   'pages/DevicePage.tsx': { uses: 1, why: 'Settings: another device of yours waiting for your approval (redesign PR 8)' },
   'shell/places/usage/usage.css': { uses: 2, why: 'the Usage place: a plan window or context meter and its percentage from 80 % (the quota warning, as the plan limits elsewhere; t-3703)' },
@@ -73,7 +73,7 @@ const TAB_ID: Record<string, { uses: number; why: string }> = {
   'App.tsx': { uses: 1, why: "the phone's Needs you screen given to PhoneHome (t-4269)" },
   'net/placeAddress.ts': { uses: 3, why: 'the old and new address words: the old Needs you addresses and a request\'s address open Home (t-11050, t-11053)' },
   'phone/nav.ts': { uses: 2, why: "the phone's Needs you screen: its kind in PhoneScreen and the address that opens it (t-4269)" },
-  'phone/Phone.tsx': { uses: 6, why: "the phone's Needs you screen and bottom-bar tab: the tab id and its entry, the view's type, its title, and what it lists (t-4269, t-4361)" },
+  'phone/Phone.tsx': { uses: 2, why: "the phone's Needs you address: the view's type, and that address drawn as Home with every request card unfolded (t-4269, t-11613)" },
 };
 
 const SRC = 'src';

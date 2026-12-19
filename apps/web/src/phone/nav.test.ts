@@ -45,9 +45,11 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
   it('goes back to the list from an agent or a page, and nowhere from the list', () => {
     expect(backOf({ kind: 'agent', id: 'x' })).toBe('#/');
     expect(backOf({ kind: 'page' })).toBe('#/');
-    // t-4421: the places opened from More go back to More; the board is a tab of the bar, More itself goes back to the list.
+    // t-4421: the screens opened from More go back to More; S7a (t-11055): Projects and Team chat are tabs of the bar, the Clipboard
+    // (opened from an agent) and More itself go back to the list.
     expect(backOf({ kind: 'office' })).toBe('#/more');
-    expect(backOf({ kind: 'details', tab: 'messages' })).toBe('#/more');
+    expect(backOf({ kind: 'details', tab: 'messages' })).toBe('#/');
+    expect(backOf({ kind: 'details', tab: 'clipboard' })).toBe('#/');
     expect(backOf({ kind: 'details', tab: 'messages', item: 'to-me' })).toBe('#/messages');
     expect(backOf({ kind: 'details', tab: 'messages', item: 'to-me', message: 'p:1' })).toBe('#/messages/to-me');
     expect(backOf({ kind: 'details', tab: 'changes' })).toBe('#/more');

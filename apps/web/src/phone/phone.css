@@ -102,8 +102,12 @@ html:has(.phone) body { overscroll-behavior: none; }
   line-height: 18px;
   text-align: center;
 }
-/* Home: "N more in Needs you" under its one request card, and a low disk as one quiet line under the agents. */
+/* A page that is a place of the bar (Machines) keeps the bar at the bottom of the screen while its page scrolls. */
+.page-frame__phonenav { position: sticky; bottom: 0; z-index: 10; }
+/* Home: "Show N more" under its first three request cards, and a low disk as one quiet line under the agents. */
 .phone-more { display: flex; align-items: center; min-height: var(--tap); padding: 0 var(--space-1); color: var(--accent); font-size: var(--text-14); text-decoration: none; }
+/* t-11613: "Show N more" unfolds Home's request cards in place; a button, as wide as the cards. */
+button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-diskline { padding: var(--space-2) var(--space-3) var(--space-4); }
 /* More: a menu button in the bar, as wide as its neighbours; its rows take a finger (the menu is drawn over the page, outside .phone). */
 .phone__bottom > span { display: flex; }

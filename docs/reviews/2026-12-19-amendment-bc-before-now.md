@@ -46,6 +46,26 @@ counts from any place in the window with the mouse. Read from the commits on mai
 | C S7a, the phone's bottom bar (agent-62) | Needs you and More as bar tabs | Reworked so nothing gets harder: Home keeps the count and lists every request at its top (1 tap); More is ⋯ in every bar place's header (1 tap) and keeps Clipboard, Preview and Start. Lands only after the leader's OK |
 | C S3's next step (agent-272) | The Usage and Map icons in the icon bar | Cancelled |
 
+### S7a on the phone, before → now (agent-62, t-11055)
+
+Read and approved by the maintainer, 2026-12-20 ("evet, S7a girsin", relayed by agent-224). Taps are counted from a screen other
+than Home. Every row is the same or easier; the reachability e2e checks each one
+(`phone.*` in `scripts/reachable.json`).
+
+| # | What | Before | Now | Taps |
+|---|---|---|---|---|
+| P1 | Needs you, every request | A bar tab | The Home tab: Home lists every request card at its top, past three folded to "Show N more" in place. #/needs lands on Home with every card unfolded | 1 → 1 |
+| P2 | The Needs you count | On the Needs you tab | On the Home tab, the bar's only count | Same |
+| P3 | Board | A bar tab | The same screen (#/board), named Projects | 1 → 1 |
+| P4 | Team chat | More → row | A bar tab | 2 → 1 |
+| P5 | Machines | More → row | A bar tab, with the bar under the page | 2 → 1 |
+| P6 | More | A bar tab | ⋯ in the header of Home, Agents, Projects, Team chat and Machines | 1 → 1 |
+| P7 | More's rows | Team chat, Changes, Clipboard, Usage, Machines, Map, Settings, Start an agent, Preview, Lock | The same, without Team chat and Machines (P4, P5) | 2 → 2 |
+| P8 | Settings | More → row | Still there, and also the gear in Home's header | 2 → 2 (1 on Home) |
+| P9 | Start an agent | More → row | Still there, and also the + in Agents' header | 2 → 2 |
+| P10 | Clipboard, Preview | More → row | Still there, and also buttons on an agent's screen | 2 → 2 (1 there) |
+| P11 | Changes, Usage, Map, Lock | More → row | Unchanged | 2 → 2 |
+
 ## 4. Open questions for the maintainer
 
 - **Q1** (L3): Bring the Needs you place back beside Home's queue, as a list of every request as full cards? Recommended: yes, as Home's

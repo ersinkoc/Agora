@@ -16,12 +16,14 @@ pinch zoom stays on.
 ## The flow
 
 1. **The list screens** (t-4269, UI round 3, the frame in `docs/ux/mockups/2026-12-shell/notes-199.md`):
-   - **Home** (`#/`) starts with the first thing that needs you, once, as its card with the wide **Allow**, and "N more in Needs you"
-     under it; no "Needs you" heading over the card (t-4479: the bottom bar has the count).
+   - **Home** (`#/`) starts with everything that needs you, each as its card with the wide **Allow**, so Needs you is one tap on the
+     bar away, as the desktop Home's queue is since S5c (t-11613, agent-272's decision). Past three cards the rest fold to **Show N
+     more**, which unfolds them in place, never on another screen. There's no "Needs you" heading over the cards (t-4479: the bottom bar
+     has the count).
    - Then every machine (online first) with its agents, most urgent first and closed ones last.
    - A disk running low is one quiet line under them (each machine a link to its card).
    - There are no stat tiles, and no second copy of the request in a bar at the bottom.
-   - **Needs you** (`#/needs`) lists every request as its card.
+   - **Needs you** (`#/needs`) stays an address: it lands on Home with every card unfolded, and says "All calm" when nothing waits.
    - **Agents** (`#/agents`) is the window's agent list (t-4361): its filter, the four groupings (Machine, Project, Agent, State) and its
      short rows, without the rows' hover actions (an agent's own screen has them). The **+** in its top bar opens Start an agent, for a
      device that may start one ([main-window.md](main-window.md#start-an-agent-adr-0052) says what that window is on a phone).
@@ -35,11 +37,11 @@ pinch zoom stays on.
    file, how many lines it adds and removes, then the removed lines (red, "−") and the added ones (green, "+"), read from the request's
    own input only, with the input as it came one tap away under **Full request**; any other input, a cut one included, is shown as it
    came (screens `docs/ux/screens/phone-edit-lines-{dark,light}.png`).
-   On Home and Needs you a request that is not plain (the fleet console's rule, `decidableInline`; a start or a switch keeps its own
+   On Home a request that is not plain (the fleet console's rule, `decidableInline`; a start or a switch keeps its own
    card) starts **short** (t-4419, round 5): the title, the machine and how long it has waited on one line ("laptop · asked 8 min ago", as Needs you says it
    since t-4479, with no "·" when either is missing), the ask as one line with an edit's counts ("Edit · src/auth.rs +2 −1"), then **Review** and **Deny**. Review unfolds the card whole in place, and only
    then is **Allow** beside it; the unfold restarts the dwell, so a second tap where Review was never lands on Allow. Deny needs no
-   reading. Needs you has no heading of its own under the top bar's title (screens `docs/ux/screens/home-request-review/`).
+   reading. The requests have no heading of their own under the top bar's title (screens `docs/ux/screens/home-request-review/`).
    When the agent offers an answer it remembers (ADR-0101), **Allow always** sits between them, with the note and the agent's own words;
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
@@ -54,7 +56,7 @@ pinch zoom stays on.
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.
    **What needs you stays in reach of the thumb**: on an agent's screen a bar at the bottom shows the first thing that needs you there
-   and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Needs you; t-4269). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
+   and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Home; t-4269, t-11613). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
    short line each of action and detail, no hidden character, never a request to start an agent, never one that offers only an answer the
    agent remembers, ADR-0101) is drawn as the same request component in its row size (who, where, the ask as one chip) with **Deny**
    and **Allow** (the primary, last, as on every request) as 52 px buttons inside the safe area, and its card above does not repeat them. Everything else (a request to start an agent, long or
@@ -75,22 +77,40 @@ pinch zoom stays on.
    A phone has no card over the window (that is the desktop's, [main-window.md](main-window.md#needs-you-loudly)); this bar is its way of keeping Needs you in reach.
    While the link is down Allow and Deny are disabled everywhere on the phone and say why. The state of the link has a row of its own
    under the title bar (it no longer pushes the buttons off a 390 px screen); that row is the one banner for the link, and the bar adds only the reason next to its disabled buttons.
-3. The bottom bar (t-4269) has five places, the one shown marked:
-   - **Home**;
-   - **Needs you**, with its count;
-   - **Agents**;
-   - **Board** (`#/board`, which keeps the bar and the other tabs' top bar: its title, Search and the theme, t-4501; screens
-     `screens/phone-frame-board-{dark,light}.png`): a project's tasks as the window's Board draws them (t-4361). The project is a choice
-     (the last one chosen on this device, else the first), the columns are tabs with their counts, and Add task is there where the
-     board can be written. When a project has multiple boards, the machine name identifies each local board.
-     When the selected project offers **Team** in the window, **Team** in the board header opens
-     that same page with the same permissions. The button with the project name takes you back to its tasks (t-9589).
-   - **More** (`#/more`, t-4421, the frame `phoneMore`): a page, not a sheet over the bar. It lists the places that do not fit the
-     bar in the icon bar's order, each with its live fact while there is one: **Team chat** (`#/messages`, how many unread, as the
-     badge counts them), **Changes** (`#/changes`, the files changed in every folder, a shared folder once), **Usage** (`#/usage`, the
-     fullest plan with its percentage, leaving out a plan whose machines are all offline), **Machines** (how many online), then
-     **3D Office** and **Settings**; **Start an agent** and **Preview** follow where the window offers them, and **Lock** is last. Search is not
-     there a second time. Team chat, Changes, Usage and the 3D Office go **Back to More**.
+3. The bottom bar (t-4269; ADR-0024 Amendment C, S7a, t-11055) holds five of the six places, the one shown marked. The sixth,
+   Settings, is the gear in Home's header. Every place of the bar has no Back: the bar is its way back.
+   - **Home** (`#/`), with the Needs you count. This is the bar's one count, its attention badge; the other places carry none, so the
+     amber number is the only one there (ADR-0024 Amendment C principle 4, agent-272's read). Needs you is Home's own list. More,
+     opened from any place's ⋯, marks no place of the bar and goes **Back to Home**.
+   - **Agents** (`#/agents`).
+   - **Projects** (`#/board`, which keeps the bar and the other tabs' top bar: its title, Search and the theme, t-4501; screens
+     `screens/phone-frame-board-{dark,light}.png`). It shows a project's
+     tasks as the window's Board draws them (t-4361).
+     - The project is a choice: the last one chosen on this device, else the first.
+     - The columns are tabs with their counts, and Add task is there where the board can be written.
+     - When a project has multiple boards, the machine name identifies each local board.
+     - When the selected project offers **Team** in the window, **Team** in the board header opens that same page with the same
+       permissions. The button with the project name takes you back to its tasks (t-9589).
+   - **Team chat** (`#/messages`). Its list of folders is the
+     place itself; a folder or a message goes back to it.
+   - **Machines** (`#/machines`), the window's Machines page with the bar under it in place of Back.
+   - No count shows at 0.
+
+   **More** (`#/more`, t-4421, the frame `phoneMore`) is no longer a tab. It is the ⋯ in the header of every place of the bar (Home,
+   Agents, Projects, Team chat, Machines), so it stays one tap away (t-11613), and is a page, not a sheet over the bar. It keeps
+   everything it listed before S7a except the two places now in the bar, each with its live fact while there is one:
+   - **Changes** (`#/changes`): the files changed in every folder, a shared folder once.
+   - **Clipboard** (`#/clipboard`).
+   - **Usage** (`#/usage`): the fullest plan with its percentage, leaving out a plan whose machines are all offline.
+   - **3D Office**.
+   - **Settings** (`#/device`).
+   - **Start an agent**, **Preview** (with "New suggestion" while it has one) and **Lock**, where this window offers them.
+
+   Search is not there a second time. Changes, Clipboard, Usage and the 3D Office go **Back to More**. Team chat and Machines left More
+   for the bar. Some rows also have a second place, closer to where they're used:
+   - Settings is the gear in Home's header.
+   - Start an agent is the + in Agents' header.
+   - **Clipboard** and **Preview** are buttons on an agent's screen. The Clipboard opened from there goes back to that agent.
 
    **Team chat** is the window's mailbox (t-5993) as a stack (t-6063): `#/messages` lists All messages with its count, then its rooms and
    its direct threads, none marked as open (t-11057: To me, From me and Needs a reply are the mailbox's chips, Activity its switch). Tapping one

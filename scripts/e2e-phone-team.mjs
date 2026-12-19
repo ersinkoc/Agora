@@ -43,12 +43,12 @@ try {
   } finally {
     client.close();
   }
-  await page.locator('[data-phone-tab="board"]').waitFor();
+  await page.locator('[data-phone-tab="projects"]').waitFor();
   for (const language of ['en', 'tr']) {
     await page.evaluate(lang => localStorage.setItem('ui.language', lang), language);
     await page.reload();
     await page.waitForFunction(lang => document.documentElement.lang === lang, language);
-    await page.locator('[data-phone-tab="board"]').click();
+    await page.locator('[data-phone-tab="projects"]').click();
     const pick = page.locator('[data-phone-board-project]');
     await pick.selectOption(`id:${id}`);
     assert.equal(await page.locator('[data-phone-board] [data-project-view="team"]').count(), 0);

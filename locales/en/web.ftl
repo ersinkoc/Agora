@@ -831,7 +831,7 @@ files-menu-reveal = Reveal in the tree
 files-menu-copy-path = Copy path
 files-title = Files of { $name }
 files-tree = Folders and files
-files-pick = Pick a file on the left to read it.
+files-pick = Pick a file to read it.
 files-binary = This file is not text, so it is not shown.
 files-too-large = This file could not be read (it may be too large).
 files-secret = Kept private: it may hold a secret
@@ -2558,6 +2558,14 @@ phone-start = Start an agent
 phone-machines = Machines
 phone-back = Back to the list
 phone-back-more = Back to More
+# ADR-0024 Amendment C, S7a (t-11055): the phone bar's Home with its count, and Back to Home from More and Settings.
+phone-back-home = Back to Home
+phone-bar-home = Home, { $count } { $count ->
+    [one] needs you
+   *[other] need you
+}
+# t-11613: Home folds its request cards after the first three; this unfolds the rest in place.
+phone-needs-show-more = Show { $count } more
 # t-6063: from a Team chat folder on a phone back to its folders.
 phone-back-chat = Back to Team chat
 phone-offline = offline
@@ -5622,7 +5630,7 @@ clipboard-tab = Clipboard
 clipboard-keep = Keep a history of copies
 clipboard-clear = Clear
 clipboard-empty-title = Nothing copied yet
-clipboard-empty-hint = Text you copy in this window shows here. Click one to paste it into the terminal you used last.
+clipboard-empty-hint = Text you copy in this window shows here. Choose one to paste it into the terminal you used last.
 clipboard-off-title = History is off
 clipboard-off-hint = Turn on “Keep a history of copies” to list what you copy in this window.
 clipboard-from-window = This window

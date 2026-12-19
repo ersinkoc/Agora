@@ -152,7 +152,8 @@ import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
 import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, usePhone } from './phone/Phone';
-import { PHONE_DETAILS, PHONE_MORE, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, needsYou, phoneScreen } from './phone/nav';
+import { PageBarContext } from './pages/PageFrame';
+import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
@@ -1055,6 +1056,8 @@ export function App() {
     return [...byId].map(([projectId, label]) => ({ projectId, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [live]);
   const previewFrom = useRef<{ hash: string; node?: string }>({ hash: '#/' });
+  // S7a (t-11055): the agent's screen the phone's Clipboard was opened from, where its Back returns (none after a reload: the list).
+  const clipboardFrom = useRef<string | undefined>(undefined);
   const [consoleProject, selectConsoleProject] = useState<ConsoleProject>();
   useLayoutEffect(() => { selectConsoleProject(undefined); }, [hub?.url, hub?.token, role, device?.id]);
   // The phone's Preview route inherits the launch context. Resizing keeps it, navigating elsewhere replaces it.
@@ -1633,6 +1636,8 @@ export function App() {
   // Home is what Console / PhoneHome draw (the chain below); any other page gets requests as queued floating cards.
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
+  // The phone bar's Home count (S7a, t-11055): what Needs you lists, as Home counts it.
+  const phoneNeeds = needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length;
   const phonePreview = phone && screenNow.kind === 'preview';
   const openPhonePreview = () => {
     if (phonePreview) return;
@@ -2006,14 +2011,16 @@ export function App() {
     <CardBoards.Provider value={boardList}><CardSessionSource.Provider value={loadAgentSessions}>
     <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
+    {/* S7a (t-11055): on a phone, Machines is a place of the bottom bar, so its page draws the bar. */}
+    <PageBarContext.Provider value={phone && isMachinesHash(hash) ? <PhoneBar current="machines" needs={phoneNeeds} /> : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
-        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
+      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
+        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
           heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
-          // t-4269: the board is a place of the phone's bottom bar; More is a page of its own (t-4421).
-          bottom={phoneDetails === 'board' ? <PhoneBar current="board" needs={needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length} /> : undefined} />
+          // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
+          bottom={phoneDetails === 'board' || (phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined) ? <PhoneBar current={phoneDetails === 'board' ? 'projects' : 'chat'} needs={phoneNeeds} /> : undefined} />
         : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], approvals: approvalsNow, boards: boardList,
           messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
@@ -2023,7 +2030,8 @@ export function App() {
         ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
-          {...(previews ? { previews, onPreview: openPhonePreview } : {})} />
+          {...(previews ? { previews, onPreview: openPhonePreview } : {})}
+          onClipboard={() => { clipboardFrom.current = hash; go(PHONE_DETAILS.clipboard); }} />
         : current !== undefined
         ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
@@ -2089,6 +2097,7 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
+    </PageBarContext.Provider>
     </ProjectStartContext.Provider></ProjectAddContext.Provider>
     </FlowContext.Provider></LeaderMenu></TeamContext.Provider>
     </CardSessionSource.Provider></CardBoards.Provider>

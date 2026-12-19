@@ -59,7 +59,7 @@ describe("the phone's top bar on every tab", () => {
   const controls = () => [...top().querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
   it('is the same on Board as on Home, Needs you, Agents and More: the title, Search and the theme', () => {
     const onCommand = vi.fn();
-    for (const view of ['needs', 'agents', 'more'] as const) {
+    for (const view of ['agents', 'more'] as const) {
       act(() => root.render(<PhoneHome view={view} agents={fleet} machines={machines} approvals={asks} link="live" onOpen={() => undefined} onCommand={onCommand} />));
       expect(controls()).toEqual(['Search', 'Choose theme']);
     }
@@ -71,6 +71,25 @@ describe("the phone's top bar on every tab", () => {
     expect(onCommand).toHaveBeenCalledTimes(1);
   });
 
+  // t-11613 (the maintainer: nothing he used gets harder to reach): More left the bar, so every place of the bar has it in its header,
+  // one tap away as the bar's tab was; More itself leads back to Home instead, and Needs you is Home.
+  it('has More on every place of the bar, Home, Agents, Projects and Team chat', () => {
+    const more = () => top().querySelector('[data-phone-more-link]')?.getAttribute('href');
+    for (const view of ['home', 'needs', 'agents'] as const) {
+      act(() => root.render(<PhoneHome view={view} agents={fleet} machines={machines} approvals={asks} link="live" onOpen={() => undefined} />));
+      expect(more()).toBe('#/more');
+    }
+    act(() => root.render(<PhoneHome view="more" agents={fleet} machines={machines} approvals={asks} link="live" onOpen={() => undefined} />));
+    expect(more()).toBeUndefined();
+    for (const tab of ['board', 'messages'] as const) {
+      act(() => root.render(<PhoneDetails tab={tab} agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
+        bottom={<a href="#/board">Board</a>} />));
+      expect(more()).toBe('#/more');
+    }
+    act(() => root.render(<PhoneDetails tab="usage" agents={fleet} machines={machines} boards={[]} messages={[]} onOpen={() => undefined} onBack={() => undefined} />));
+    expect(more()).toBeUndefined();
+  });
+
   it('keeps Back, and no Search, on the screens More opens', () => {
     act(() => root.render(<PhoneDetails tab="usage" agents={fleet} machines={machines} boards={[]} messages={[]} onOpen={() => undefined} onBack={() => undefined} onCommand={() => undefined} />));
     expect(controls()).toEqual(['Back to More']);
@@ -78,31 +97,48 @@ describe("the phone's top bar on every tab", () => {
 });
 
 describe("the phone's bottom bar", () => {
-  it('is Home, Needs you with its count, Agents, Board and More, the screen shown marked', () => {
+  // ADR-0024 Amendment C, S7a (t-11055): the six places' five, Settings in Home's header, More out of the bar.
+  it('is Home with the Needs you count, Agents, Projects, Team chat and Machines, the screen shown marked', () => {
     draw('agents');
     const items = [...bar().children] as HTMLElement[];
-    // More is a page of its own (t-4421, phoneMore.test.tsx), the last of the five.
-    expect(items.map((el) => el.getAttribute('data-phone-tab'))).toEqual(['home', 'needs', 'agents', 'board', 'more']);
-    expect(items.map((el) => el.getAttribute('href'))).toEqual(['#/', '#/needs', '#/agents', '#/board', '#/more']);
-    expect(items[1]?.textContent).toContain('3');
-    expect(items[1]?.getAttribute('aria-label')).toBe('Needs you · 3');
-    expect(items[2]?.getAttribute('aria-current')).toBe('page');
+    expect(items.map((el) => el.getAttribute('data-phone-tab'))).toEqual(['home', 'agents', 'projects', 'chat', 'machines']);
+    expect(items.map((el) => el.getAttribute('href'))).toEqual(['#/', '#/agents', '#/board', '#/messages', '#/machines']);
+    // Home carries the one count, the attention badge (agent-272's read, F1: principle 4); the other places carry none, however many
+    // agents run.
+    expect(items[0]?.getAttribute('aria-label')).toBe('Home, 3 need you');
+    expect(items[0]?.querySelector('.phone__badge')?.textContent).toBe('3');
+    expect(items.slice(1).map((el) => el.querySelector('.phone__badge'))).toEqual([null, null, null, null]);
+    expect(items.slice(1).map((el) => el.getAttribute('aria-label'))).toEqual([null, null, null, null]);
+    expect(items[1]?.getAttribute('aria-current')).toBe('page');
     expect(items[0]?.getAttribute('aria-current')).toBeNull();
-    // Search, Start, Machines and Settings are inside More, no longer in the bar.
+    // Search and Settings are in the screens' headers, not in the bar; More is not a tab any more.
     expect(bar().textContent).not.toContain('Search');
-    expect(bar().textContent).not.toContain('Machines');
+    expect(bar().textContent).not.toContain('More');
+  });
+
+  it("marks no place on More, which leads back to Home, and puts Settings and More in Home's header", () => {
+    draw('home');
+    const top = host.querySelector('.phone__top') as HTMLElement;
+    expect(top.querySelector('[data-phone-settings]')?.getAttribute('href')).toBe('#/device');
+    expect(top.querySelector('[data-phone-more-link]')?.getAttribute('href')).toBe('#/more');
+    expect(top.querySelector('a[href="#/"]')).toBeNull();
+    act(() => root.render(<PhoneHome view="more" agents={fleet} machines={machines} approvals={asks} link="live" onOpen={() => undefined} />));
+    expect(bar().querySelector('[aria-current="page"]')).toBeNull();
+    expect(host.querySelector('.phone__top a[href="#/"]')?.getAttribute('aria-label')).toBe('Back to Home');
+    expect(host.querySelector('[data-phone-settings]')).toBeNull();
   });
 });
 
 describe('phone Home', () => {
-  it('starts with the first request once, as a card with Allow, then how many more wait in Needs you, then the agents', () => {
+  // t-11613 (agent-272's decision B): Needs you is Home's list, one tap on the bar away, as the desktop Home's queue since S5c.
+  it('starts with every request, each a card with Allow, then the agents', () => {
     draw('home');
-    expect(cards()).toHaveLength(1);
-    expect(allows()).toHaveLength(1);
+    expect(cards()).toHaveLength(3);
+    expect(allows()).toHaveLength(3);
     expect(host.querySelector('.phone-dock')).toBeNull();
     expect(host.querySelector('.fleet-summary')).toBeNull();
-    const more = host.querySelector('a[href="#/needs"].phone-more') as HTMLAnchorElement;
-    expect(more.textContent).toBe('2 more in Needs you');
+    expect(host.querySelector('[data-phone-needs-unfold]')).toBeNull();
+    expect(host.querySelector('a[href="#/needs"]')).toBeNull();
     // The first section is the requests, with no heading over the card (t-4479: the frame starts with it); the agents follow.
     expect(host.querySelector('.phone-section')?.getAttribute('aria-label')).toBe('Needs you');
     expect(host.querySelector('.phone-section > .phone-section__title')?.textContent ?? '').not.toMatch(/^Needs you/);
@@ -115,7 +151,7 @@ describe('phone Home', () => {
     const line = host.querySelector('[data-disk-line]') as HTMLElement;
     expect(line.textContent).toContain('laptop');
     const order = [...host.querySelectorAll('[id^="phone-ask-"], .phone-list, [data-disk-line]')].map((el) => el.matches('[data-disk-line]') ? 'disk' : el.matches('.phone-list') ? 'agents' : 'ask');
-    expect(order).toEqual(['ask', 'agents', 'disk']);
+    expect(order).toEqual(['ask', 'ask', 'ask', 'agents', 'disk']);
   });
 
   it('a tap right after the shown request was swapped answers nothing; after the dwell it answers the new one', async () => {
@@ -134,13 +170,40 @@ describe('phone Home', () => {
 });
 
 describe('phone Needs you and Agents', () => {
-  it('Needs you lists every request as a card with its own Allow, and no bar repeats one', () => {
-    draw('needs');
+  it('folds more than three requests to three and "Show N more", which unfolds them in place', () => {
+    const five = ['a', 'b', 'c', 'd', 'e'];
+    const many = five.map((x) => agent(`m${x}`, { state: 'needs-you' }));
+    const draw5 = (view: 'home' | 'needs') => act(() => root.render(<PhoneHome view={view} agents={many} machines={machines} approvals={five.map((x) => ask(`q${x}`, `n1/m${x}`))}
+      onResolve={vi.fn(async () => undefined)} link="live" onOpen={() => undefined} />));
+    draw5('home');
     expect(cards()).toHaveLength(3);
-    expect(allows()).toHaveLength(3);
+    const unfold = host.querySelector('[data-phone-needs-unfold]') as HTMLButtonElement;
+    expect(unfold.textContent).toBe('Show 2 more');
+    act(() => unfold.click());
+    expect(cards()).toHaveLength(5);
+    expect(host.querySelector('[data-phone-needs-unfold]')).toBeNull();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('opens Needs you (#/needs) as Home with every request unfolded: no Back, Home marked, no bar repeats one', () => {
+    act(() => root.unmount()); root = createRoot(host);
+    const five = ['a', 'b', 'c', 'd', 'e'];
+    const many = five.map((x) => agent(`m${x}`, { state: 'needs-you' }));
+    act(() => root.render(<PhoneHome view="needs" agents={many} machines={machines} approvals={five.map((x) => ask(`q${x}`, `n1/m${x}`))}
+      onResolve={vi.fn(async () => undefined)} link="live" onOpen={() => undefined} />));
+    expect(cards()).toHaveLength(5);
+    expect(allows()).toHaveLength(5);
+    expect(host.querySelector('h1')?.textContent).toBe('Home');
+    expect(host.querySelector('.phone__top a[href="#/"]')).toBeNull();
+    expect(bar().querySelector('[aria-current="page"]')?.getAttribute('data-phone-tab')).toBe('home');
     expect(host.querySelector('.phone-dock')).toBeNull();
     expect(host.textContent).not.toContain('Answer with the buttons at the bottom');
-    expect(host.querySelector('.phone-list li')).toBeNull();
+  });
+
+  it('says on Needs you (#/needs) that nothing needs you when nothing waits', () => {
+    act(() => root.render(<PhoneHome view="needs" agents={[agent('d')]} machines={machines} approvals={[]} link="live" onOpen={() => undefined} />));
+    expect(cards()).toHaveLength(0);
+    expect(host.textContent).toContain('Nothing needs you');
   });
 
   it('Agents lists the agents and no request', () => {

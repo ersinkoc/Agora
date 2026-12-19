@@ -39,7 +39,7 @@ if (process.env.AGORA_E2E_SPECIALISTS !== '1') {
             document.documentElement.lang === language && document.documentElement.dataset.theme === scheme, [lang, theme]);
           if (phone) {
             assert(await page.evaluate(() => matchMedia('(pointer: coarse)').matches));
-            await page.locator('[data-phone-tab="board"]').click();
+            await page.locator('[data-phone-tab="projects"]').click();
           }
           // No editor mounted by the test. A missing phone route must fail acceptance.
           const board = page.locator(phone ? '.phone' : '[data-project-views]');
