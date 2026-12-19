@@ -831,6 +831,50 @@ it 46–68 ms (median 55).
 The first start after a boot is the row still missed. What it spends is not known until it is measured after a reboot. The warm split
 suggests where to look: the first `git.exe` launches and Defender's first scan of each program.
 
+### Measured on Linux for 0.3.87 (gmktec, 2026-12-19, t-10967)
+
+One real machine: gmktec (AMD Ryzen 7 PRO 6850H, 16 CPUs, 27 GB, Ubuntu 26.04.1, Linux 7.0), the `release-lto` build of the `v0.3.87`
+tag (`886991040`, the profile the published binary uses) of `agora`, `agora-fake-agent` and `agora-bench`, and Chrome for Testing 159
+headless at 1440 × 900 for the window steps (the tag's own scripts and web build). Not a quiet machine: other agents' sessions kept
+the load average between 3 and 7 (11 at the very end), with no cargo or browser run of theirs during the window.
+
+| Metric | Result | Budget |
+| --- | --- | --- |
+| Binary with the web build | 41,380,600 bytes | ≤ 41,000,000 on Linux: **over** (known; see "Binary size with web assets" below and ADR-0022 Amendment C) |
+| Node cold start (`agora-bench footprint`, 50 terminals, 3 runs; warm 10 terminals) | 120 to 129 ms (warm 133 ms) | ≤ 200 ms |
+| Node base memory | 15.8 to 16.9 MB (warm 15.8) | ≤ 50 MB |
+| Memory per idle / busy terminal | 0.18 to 0.19 / 3.92 to 3.93 MB | ≤ 10 MB |
+| Idle CPU | 0.00 to 0.20 % | ≤ 1 % |
+| Keystroke → echo, node on the same machine (`footprint`) | 0.04 to 0.05 ms | ≤ 16 ms |
+| Hub start to its first HTTPS answer (`scripts/perf-hub-start.py`, an empty hub) | new hub dir: median 150 ms (145 to 170, 7 rounds); existing dir: median 95 ms (87 to 110, 14) | ≤ 500 ms |
+| Frames with 1, 4 and 6 panes flooding (`perf-panes.mjs`, 4, 8 and 32 MB per pane, 10 runs) | p50 16.7 ms; p95 16.7 to 16.8 (1 pane), 16.8 to 50 ms (4 and 6); 1 to 10 frames of about 100 over 33 ms, 1 to 3 over 50 ms; **main-thread tasks of 70 to 106 ms** with 4 or 6 panes flooding | steady 60 fps, **no task > 50 ms: missed** |
+| Key → echo drawn, 4 panes on screen, the other three quiet (`PERF_ECHO_PANES=4`, 4 runs) | p50 15.5 to 16.7 ms, p95 33.2 to 34.5 ms, max 33.7 to 36.6 ms | p95 ≤ 16 ms + headless frame pacing |
+| Same, while the other three keep flooding (32 MB per pane, 3 of 3 still flooding at the end, 2 runs) | p50 30 to 50 ms, **p95 67 to 109 ms**, max 71 to 140 ms | **missed** |
+| Key → echo drawn, 6 panes, the other five quiet (7 runs) | p50 13.9 to 16.3 ms, p95 32.3 to 33.7 ms, max 32.7 to 36.5 ms | p95 ≤ 16 ms + headless frame pacing |
+| Same, while the other five keep flooding (32 MB per pane, 5 of 5 still flooding at the end, 2 runs) | p50 37 to 42 ms, **p95 92 to 97 ms**, max 98 to 118 ms | **missed** |
+| Window first load, cold (`scripts/perf-first-load.mjs`, 7 rounds, CPU ×1 / ×4) | first drawn element 376 / 1230 ms; FCP 392 / 1264 ms; LCP 472 / 1264 ms | ≤ 1.5 s |
+| Window first load, cached, CPU ×1 / ×4 | 147 / **720** ms; FCP 168 / 764 ms; LCP 224 / 948 ms | ≤ 500 ms (**missed at ×4**) |
+| Page JS heap, six panes after 244 to 1952 MB drawn | 41 to 75 MB | — |
+
+What the table says and does not say:
+
+- **Every node and hub budget holds.** The cold start (120 to 133 ms) is above macOS's 71 to 92 ms on 0.3.86 and the 10 ms of the
+  Phase 2 exit, still well inside 200 ms; it was not split here. The node's memory (16 MB) is between the Phase 2 figure (4 MB) and
+  macOS's 20 MB.
+- **The echo against flooding panes misses.** The runs at 4 and 8 MB per pane gave p95 32 to 44 ms "while five flood", but their
+  floods had ended before the keys were typed (the script prints "0 of 5 still flooding at the end"): this machine drains 8 MB per
+  pane in under two seconds, so those runs time a quiet window. At 32 MB per pane every flood was still running at the end, and the
+  echo's p95 is 67 to 109 ms with four panes and 92 to 97 ms with six, two to three headless frames over the budget's 16 ms plus pacing.
+  macOS on 0.3.86 measured p95 40 to 44 ms with 5 of 5 still flooding at 8 MB per pane, at 6 to 41 MB/s together against 75 to 90 MB/s
+  here, so the two are not the same load. The window credits (ADR-0139) bound each pane's bytes, not the page's main-thread time.
+- **Main-thread tasks over 50 ms.** With four or six panes flooding, every run had 2 or 3 tasks of 70 to 106 ms (the budget is none
+  over 50 ms); macOS had none on 0.3.86. These are the same tasks that delay the echo above. What they spend was not traced here.
+- **The cached first load at CPU ×4 misses** (720 ms against 500 ms; macOS 193 ms). At CPU ×1 it is 147 ms, and cold loads are inside
+  1.5 s at both rates. The ×4 rate is a slow laptop's stand-in on top of this CPU, not a measured slow laptop.
+- **Twelve panes were not measured**, as on macOS: the window's layouts show at most six panes; more terminals are tabs, not drawn.
+- The hub start is of an empty hub. A hub with a large event log pays the replay (see "Hub cold start against history size" above).
+- The frame figures are software frames in headless Chrome (`PERF_HEADED=1` was not run: nobody was at the machine).
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
