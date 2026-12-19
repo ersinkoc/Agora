@@ -214,3 +214,4 @@ Date: YYYY-MM-DD
 | 0195 | A reported dependency lets the next task start | Accepted |
 | 0196 | A link or a browser-open from a machine's terminal opens where the person is | Accepted |
 | 0197 | Agora runs agents' heavy jobs and shows what each agent uses | Accepted |
+| 0198 | A web browser inside the desktop app: any address, or the person's own browser | Proposed |
