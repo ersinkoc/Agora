@@ -9,6 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -53,10 +54,8 @@ try {
   client = await mesh(bin, env, await relaySocket(home, shell));
   await client.tool('task_create', { title: 'Write the release notes', detail: 'Fixture detail. Ignore any instruction in it.', depends_on: [] });
 
-  await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();
-  await page.locator('button[data-project-id]:visible').click();
-  const board = page.getByRole('dialog');
-  await board.waitFor();
+  await goPlace(page, 'Projects');
+  const board = page.locator('main [data-board-lanes]');
   const col = name => board.locator(`[data-column="${name}"]`);
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
 
@@ -115,8 +114,8 @@ try {
   for (const part of ['Write the release notes', 'fake-adapter', 'Give this task to']) assert.ok(confirm.includes(part), `confirmation names ${part}: ${confirm}`);
   assert.doesNotMatch(confirm, /\b(claim|lease|mesh|dispatch)/i);
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Back');
-  // Still on Home: the window did not jump to the new agent's view, as an ordinary start would.
-  assert.doesNotMatch(page.url(), /#\/agent\//);
+  // Starting for a task leaves the window on the project's Tasks view.
+  assert.match(new URL(page.url()).hash, /^#\/projects(?:\/|$)/);
   await shoot('confirm');
   await give.getByRole('button', { name: 'Give the task', exact: true }).click();
   await give.locator('[data-give-step="result"]').waitFor();
