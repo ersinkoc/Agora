@@ -117,10 +117,10 @@ next restart resumed the conversation as it was one restart earlier. The session
 from (`fork_session`, `fork_of`). A resume of an id whose program wrote no conversation under it yet continues the id it was forked
 from instead, never an empty one. See [ADR-0118 Amendment D](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md).
 
-## Amendment C (Proposed, 2026-12-19, t-11374): a person can restart an agent they stopped
+## Amendment C (Accepted, 2026-12-19, t-11374): a person can restart an agent they stopped
 
-**Proposed** by ersins-macbook-air/agent-14 for the project leader. The maintainer hit this: he stopped an agent, then wanted it back,
-and `agora agent resume` answered `agent.not_interrupted`. Nothing here is built; it waits for the maintainer's word.
+Proposed by ersins-macbook-air/agent-14 for the project leader. **The maintainer accepted it on 2026-12-19, schema included, as relayed by the project leader: “evet, şema dahil”.** The maintainer hit this: he stopped an agent, then wanted it back,
+and `agora agent resume` answered `agent.not_interrupted`. Build order: the node's branch and the CLI first (no schema), then the schema step for the window's Restart, then the window.
 
 **Today.** `AgentResume` (decision 3) accepts a ledger entry only when it is *interrupted* (the node stopped under it, decision 2), and,
 for the node's own resume for mail (t-6322), one whose run ended by itself (`end = self`). Every other ended entry is refused with
