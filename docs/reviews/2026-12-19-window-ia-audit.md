@@ -268,6 +268,28 @@ have.
 - Lock is in the top bar, the phone's More and the palette. Device trust approvals are also in Needs you.
 - The side tabs' keys (Alt+Shift+1…6) shift when Needs you is left out.
 
+**The phone** (agent-62; 390 in both themes, 320 dark, Turkish 390; 44 screens, every control's name and size)
+
+- **Back always goes Home from an agent.** Agents → agent → Back lands on Home, and so does More → Changes → row → Back. The phone has
+  seven Back labels: "Back to the list" (it means Home), "Back to More", "Back to Team chat", "Back to messages", "All machines",
+  "Back" and "Close".
+- **Two frames.** Machines and Settings are the window's pages: no bottom bar, no Search, their own top bar. Every screen under More
+  drops the bar too, and with it the Needs-you count.
+- **Setting up a flow is impossible** on a phone: Board › Flow says "use a wider window". Its first step says "To do" while the column
+  is called Backlog.
+- **Two Mores** on the Board: the views row's overflow and the bar's More ("Diğer" both).
+- Home and Agents list the same agents twice, by machine and by project; Agents' rows show the state as an icon only.
+- A Changes row opens the agent's screen, not the diff.
+- Search opens a screen titled "Command palette". The phone shows keyboard words ("Click one to paste", Ctrl F, Settings › Keyboard).
+  Clipboard is "Kopyalar".
+- Small faults:
+  - at 320 the terminal key bar cuts Paste to "P";
+  - at 390 the Machines intro wraps one word per line beside "Update machines…";
+  - unnamed controls: 9 agent links on Machines, Clipboard's switch, Preview's manual form, the theme editor's 51 hex fields;
+  - the t-N copy button is 22 px wide.
+- Taps from Home: approve 2, start 4, give 4 + Done, accept 4, see changes 2, a machine setting 4 (most are commands to run on the
+  machine), update all 4, preview 3, answer Team chat 6 plus typing, set up a flow: not possible.
+
 **Jobs, as the walks counted them.** Approve a request takes 2 everywhere. Give a task takes 4 from a project row on Home: the project,
 Give to an agent, the agent, Give the task. Accept a report takes 3: the project, Read report, Accept. Reply in Team chat takes 2 plus
 the text. A machine's page takes 1 from Home's machine link or 2 through Machines › Manage. A preview takes 3 from a Home tile. Where they differ
