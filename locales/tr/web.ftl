@@ -47,6 +47,10 @@ palette-hint = Aramak için Ctrl+K veya ⌘K, sizi bekleyen sıradaki ajan için
 focus-back = Ana sayfaya dön
 focus-terminal = Terminal
 terminal-reconnected = Yeniden bağlandı · Kesinti sırasındaki çıktılar eksik olabilir
+terminal-history-may-be-missing = Buradan önceki çıktılar eksik olabilir
+terminal-load-missed = Yeniden bağlandı · Makinenin geçmişinde { $given } satır var, bu terminalde { $own }.
+    Yüklemek en eski satırların yerini alır.
+terminal-load-missed-action = Eksik olanları yükle
 terminal-input-label = Terminal girişi
 focus-terminal-placeholder = Bu pencere makinelerinize bağlandığında canlı terminal burada görünür.
 focus-why = Bu neden gösteriliyor?

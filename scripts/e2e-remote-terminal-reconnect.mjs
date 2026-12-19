@@ -97,7 +97,7 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
     await note.waitFor({ timeout });
     if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'terminal-reconnect-alt.png') });
     await note.waitFor({ state: 'hidden', timeout });
-  } else {
+  } else if (!overflow) {
     const screen = page.locator('.xterm-screen:visible').first();
     await screen.hover();
     await page.mouse.wheel(0, -300);

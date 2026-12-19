@@ -28,6 +28,9 @@ export interface TerminalSession {
   pasteShared?(bytes: Uint8Array): Promise<boolean>;
   resize(cols: number, rows: number): void;
   close(): void;
+  /** ADR-0100 Amendment B: what the last history replay gave back (its lines, and whether it reached the node's caps), once one came
+   *  with a screen; undefined when the last screen came without history. The window reads it to tell a complete rebuild from a cut one. */
+  historyGiven?(): { lines: number; capped: boolean } | undefined;
   /** Present when the machine may ask for the owner's OK before it takes typing (the hub's sessions). */
   typing?: TypingGate;
 }

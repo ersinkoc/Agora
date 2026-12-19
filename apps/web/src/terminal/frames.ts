@@ -8,7 +8,8 @@ export type TerminalEvent =
   // `done` (ADR-0139): called once the terminal has taken these bytes, so the window pays the hub for them only then.
   | { type: 'data'; bytes: Uint8Array; done?: () => void }
   // `history`: the kind 4 frames of the same subscription that came before it, joined (`historyPairing`); painted with it.
-  | { type: 'snapshot'; bytes: Uint8Array; history?: Uint8Array; reconnected?: boolean }
+  // `dropped`: the replay was larger than could be held, so it is cut: what came earliest may be missing.
+  | { type: 'snapshot'; bytes: Uint8Array; history?: Uint8Array; dropped?: boolean; reconnected?: boolean }
   | { type: 'resize'; cols: number; rows: number }
   | { type: 'exit'; code: number };
 
@@ -79,8 +80,18 @@ function joined(parts: Uint8Array[]): Uint8Array {
 // The most history held for one snapshot: one replay, as the node caps it (512 KiB, docs/specs/protocol.md, kind 4).
 export const HISTORY_PENDING_MAX = 512 * 1024;
 
+/** How many lines a history replay holds (ADR-0100 Amendment B): one per line feed that ends a line, plus the last line when the replay
+ *  does not end with one. A count for a decision, not an exact terminal measure: a wrapped line counts twice, and the node writes every
+ *  replayed line with a line break. */
+export function countLines(bytes: Uint8Array): number {
+  let n = 0;
+  for (const b of bytes) if (b === 0x0a) n++;
+  return bytes.length > 0 && bytes[bytes.length - 1] !== 0x0a ? n + 1 : n;
+}
+
 // Pairs the history frames (kind 4) of one subscription with the snapshot they come before (ADR-0100 decision 2): `frame` gives what to
-// hand on (the snapshot then carries the history, joined), or nothing for a history frame, which is held. Nothing ever waits for
+// hand on (the snapshot then carries the history, joined, or `dropped: true` when it was larger than could be held), or nothing for a
+// history frame, which is held. Nothing ever waits for
 // history: a snapshot with none before it (an older node, a window that asked for none) is handed on as it is. Held history belongs to
 // one subscription, so the source calls `reset` whenever one ends without its snapshot (the connection lost, the relay ended) and
 // before the next starts, and any other frame in between drops it too: its frames never reach a later subscription's snapshot (Codex review of #964). More than one replay
@@ -103,7 +114,9 @@ export function historyPairing(): { frame(f: TerminalFrame): TerminalEvent | und
       // A subscription boundary calls `reset()` itself, which starts the next replay fresh.
       if (f.type !== 'snapshot') { parts = []; size = 0; return f; }
       const history = parts.length ? joined(parts) : undefined;
+      const dropped = over;
       reset();
+      if (dropped) return { type: 'snapshot', bytes: f.bytes, dropped: true };
       return history ? { type: 'snapshot', bytes: f.bytes, history } : f;
     },
     reset,

@@ -31,6 +31,11 @@ export interface TerminalRenderer {
   /** Repaints from an ANSI snapshot, in one paint (after a reconnect or when the client fell behind), after the history the node sent
    * before it (kind 4, ADR-0100), when there is one. */
   reset(snapshot: Uint8Array, history?: Uint8Array): void;
+  /** How many lines the terminal's own history holds (ADR-0100 Amendment B: `buffer.normal.length` less the screen), for deciding
+   *  whether a replay would replace any of them. */
+  historyLines(): number;
+  /** The program is on the alternate screen: it has no scrollback of its own to keep, so a replay replaces nothing. */
+  onAlternateScreen(): boolean;
   /** Shows the terminal at the size the node reports (which may be smaller than the element: it is shared, see sizing.ts). */
   resize(cols: number, rows: number): void;
   /** Size that fits the mounted element, to report to the node. Measures only: the terminal keeps its size. */
@@ -563,6 +568,16 @@ export class XtermRenderer implements TerminalRenderer {
 
   resize(cols: number, rows: number): void {
     if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
+  }
+
+  // ADR-0100 Amendment B: the lines in this terminal's scrollback (xterm counts the screen in `normal.length`, so it is taken out).
+  historyLines(): number {
+    const buffer = this.term.buffer.normal;
+    return Math.max(0, buffer.length - this.term.rows);
+  }
+
+  onAlternateScreen(): boolean {
+    return this.term.buffer.active.type === 'alternate';
   }
 
   measure(): { cols: number; rows: number } | undefined {

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { binaryBytes, inputBytes, snapshotAfterSize } from './frames';
-import { reconnectLine } from './reconnectLine';
+import { historyCapLine, reconnectLine } from './reconnectLine';
 import { TerminalFloat } from './TerminalFloat';
 import { ClipboardShare, fitsClipboardText } from '../components/clipboardShare';
 import { FindBar } from './FindBar';
@@ -95,6 +95,10 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
   const [pluginHint, setPluginHint] = useState<string | undefined>();
   const [pluginNote, setPluginNote] = useState<string | undefined>();
   const [gapNote, setGapNote] = useState(false);
+  // ADR-0100 Amendment B: a reconnect whose replay would replace the pane's oldest lines offers to load it, with what it holds.
+  const [loadNote, setLoadNote] = useState<{ given: number; own: number } | undefined>(undefined);
+  // The held replay behind that offer (ADR-0100 Amendment B): its lines and screen, loaded only on the person's click.
+  const missedRef = useRef<{ given: number; own: number; bytes: Uint8Array; screen: Uint8Array } | undefined>(undefined);
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
     if (!pluginNote) return;
@@ -196,14 +200,36 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
       if (e.type === 'data') r.write(e.bytes, e.done);
       else if (e.type === 'snapshot') {
         setDrawn(true);
-        const gap = e.reconnected && !e.history;
-        const line = gap ? reconnectLine(e.bytes, t('terminal-reconnected')) : undefined;
-        if (gap) {
-          window.clearTimeout(gapTimer);
+        // ADR-0100 Amendment B, option (c): after a reconnect the node's replay is taken when the pane's own history fits in it
+        // (nothing is lost: the replay has at least as many lines as the pane holds), and offered otherwise, since taking it would
+        // drop the pane's oldest lines. No line is dropped without the person's click. A program on the alternate screen has no
+        // scrollback of its own to lose, so its replay is taken as a first open's.
+        const alt = r.onAlternateScreen();
+        const own = alt ? 0 : r.historyLines();
+        const given = e.history ? (s?.historyGiven?.() ?? { lines: 0, capped: false }) : undefined;
+        const take = !!e.history && given !== undefined && given.lines >= own;
+        const offer = e.reconnected && !!e.history && !take ? { given: given?.lines ?? 0, own, bytes: e.history, screen: e.bytes } : undefined;
+        missedRef.current = offer;
+        setLoadNote(offer ? { given: offer.given, own } : undefined);
+        window.clearTimeout(gapTimer);
+        if (offer) {
+          // The pane keeps its history; its oldest lines are replaced only on the person's click.
+        } else if (take) {
+          // Nothing the pane had is lost: the replay holds at least as many lines as it. The cap line ("output before this may be
+          // missing") goes last, above the live prompt, when the node no longer had it all: written before the screen, the screen's
+          // own clear would erase it.
+          r.reset(e.bytes, e.history);
+          if (given?.capped) r.write(historyCapLine(t('terminal-history-may-be-missing')));
+          setGapNote(false);
+        } else if (e.reconnected) {
+          const line = reconnectLine(e.bytes, t('terminal-reconnected'));
           setGapNote(!line);
           if (!line) gapTimer = window.setTimeout(() => setGapNote(false), 6000);
+          r.reset(e.bytes, line);
+        } else {
+          setGapNote(false);
+          r.reset(e.bytes);
         }
-        r.reset(e.bytes, e.history ?? line);
       }
       else if (e.type === 'resize') sizing.resized({ cols: e.cols, rows: e.rows });
     });
@@ -252,6 +278,8 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
       window.clearTimeout(bell.current);
       window.clearTimeout(gapTimer);
       setGapNote(false);
+      missedRef.current = undefined;
+      setLoadNote(undefined);
       delete el.dataset.bell;
       window.removeEventListener('agora-terminal-size', onSize);
       window.removeEventListener('agora-theme', onSize);
@@ -300,7 +328,19 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
           if (sourceNow.current === offer.source) share?.({ text: offer.text, source: offer.agent ? { agent: offer.agent } : undefined });
         } : undefined}
         onCopy={copyOffer} offerCopyFailed={offerCopyFailed}
-        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined)} />
+        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={pluginNote ?? (dropNote && t(dropNoteKey(dropNote))) ?? (gapNote ? t('terminal-reconnected') : undefined)}
+        load={loadNote ? { given: loadNote.given, own: loadNote.own, text: t('terminal-load-missed', { given: loadNote.given, own: loadNote.own }) }
+          : undefined}
+        onLoad={() => {
+          const m = missedRef.current;
+          const r = renderer.current;
+          if (!m || !r) return;
+          // The person asked: the pane's own older lines are replaced by the node's replay (ADR-0100 Amendment B).
+          missedRef.current = undefined;
+          setLoadNote(undefined);
+          r.reset(m.screen, m.bytes);
+          r.focus();
+        }} />
     </div>
   );
   if (!touch) return view;

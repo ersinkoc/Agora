@@ -5,7 +5,7 @@ import { offerLines } from './clipboard';
 // What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", a note
 // about a file dropped on it that was not pasted (net/desktopDrop.ts), and the address of the link under the pointer (last, nearest the
 // edge). It never reaches into the text above: the column is only as tall as what it holds.
-export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgnore, link, note, offerCopyFailed }: {
+export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgnore, link, note, offerCopyFailed, load, onLoad }: {
   atBottom: boolean;
   onJump: () => void;
   offer?: string;
@@ -15,6 +15,9 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgno
   link?: string;
   note?: string;
   offerCopyFailed?: boolean;
+  /** ADR-0100 Amendment B: a reconnect's replay would replace this pane's oldest lines; the person may load it anyway. */
+  load?: { given: number; own: number; text: string };
+  onLoad?: () => void;
 }) {
   return (
     <div className="terminal-float">
@@ -22,6 +25,12 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onShare, onIgno
         <button type="button" className="terminal-jump" onClick={onJump}>
           <Icon name="chevron" className="size-4 rotate-90" />{t('terminal-jump-bottom')}
         </button>
+      )}
+      {load !== undefined && onLoad && (
+        <p className="terminal-offer m-0 flex flex-wrap items-center gap-2" role="status" data-load-note="">
+          <span>{load.text}</span>
+          <button type="button" className="button" onClick={onLoad} data-load-missed="">{t('terminal-load-missed-action')}</button>
+        </p>
       )}
       {offer !== undefined && (
         <OfferCard offer={offer} onCopy={onCopy} onShare={onShare} onIgnore={onIgnore} copyFailed={offerCopyFailed} />

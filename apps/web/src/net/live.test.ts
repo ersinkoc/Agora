@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_CLOSE, STREAM_COMMANDS, STREAM_CONTROL, STREAM_EVENTS } from './frame';
-import { connectLive, CREDIT_EVERY, CREDIT_WITHIN_MS, PAY_WITHIN_MS, type LinkState, type Socket } from './live';
+import { connectLive, CREDIT_EVERY, CREDIT_WITHIN_MS, NODE_HISTORY_LINES, PAY_WITHIN_MS, type LinkState, type Socket } from './live';
 import { HISTORY_PENDING_MAX, snapshotAfterSize, type TerminalEvent } from '../terminal/frames';
 import { boards, costByProject, applyEvent, emptyView, fromSnapshot, machines, recentMessages, machinesOnline, projectChoices, tiles, type View } from './view';
 
@@ -918,7 +918,7 @@ describe('terminal history (ADR-0100 decision 2)', () => {
     return { live, sockets, asked, deliver, reconnect };
   }
 
-  it('asks for the window\'s own history when its terminal has none, and 0 once it painted a screen', async () => {
+  it('asks for the window\'s own history when its terminal has none, and what the node keeps on a reconnect (ADR-0100 Amendment B)', async () => {
     const { live, sockets, asked, deliver, reconnect } = open();
     const first = sockets[0] as FakeSocket;
     const events: string[] = [];
@@ -930,12 +930,13 @@ describe('terminal history (ADR-0100 decision 2)', () => {
     deliver(second, 3, 4, new TextEncoder().encode('old lines'));
     deliver(second, 3, 1, new TextEncoder().encode('screen'));
     expect(events).toEqual(['snapshot']); // the history travels with its snapshot
-    // From now on it keeps its own (longer) history: a reconnect, or the hub ending the relay (falling behind), asks for none.
+    // Painted: a reconnect asks for what the node keeps, so the node can rebuild the pane when the window's history is shorter
+    // than that (option (c)); a longer window history keeps its oldest lines, since only that many can come back.
     const third = await reconnect();
-    expect(asked(third)).toEqual([0]);
+    expect(asked(third)).toEqual([NODE_HISTORY_LINES]);
     deliver(third, 3, STREAM_CLOSE, new Uint8Array());
     await new Promise((r) => setTimeout(r, 600));
-    expect(asked(third)).toEqual([0, 0]);
+    expect(asked(third)).toEqual([NODE_HISTORY_LINES, NODE_HISTORY_LINES]);
     live.close();
   });
 
@@ -1019,9 +1020,10 @@ describe('terminal history (ADR-0100 decision 2)', () => {
     const a = source.connect(() => {}, { historyLines: 2000 });
     deliver(first, 3, 1, new TextEncoder().encode('screen'));
     a.close();
+    // A remount asks again, capped at what the node keeps (ADR-0100 Amendment B: the node can rebuild it).
     source.connect(() => {}, { historyLines: 2000 });
     live.terminal('laptop', 't-2').connect(() => {});
-    expect(asked(first)).toEqual([2000, 2000, 0]);
+    expect(asked(first)).toEqual([2000, NODE_HISTORY_LINES, 0]);
     live.close();
   });
 });

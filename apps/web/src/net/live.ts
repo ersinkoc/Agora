@@ -5,7 +5,7 @@
 import { agora } from '../gen/agora.js';
 import { chatLine, type ChatLine, type ChatSource } from './chat';
 const CHAT_KIND = { SNAPSHOT: 10, ENTRY: 11 } as const;
-import { decodeTerminalFrame, historyPairing, type TerminalEvent } from '../terminal/frames';
+import { countLines, decodeTerminalFrame, historyPairing, type TerminalEvent } from '../terminal/frames';
 import type { TerminalSource } from '../terminal/source';
 import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_COMMANDS, STREAM_CLOSE, STREAM_CONTROL, STREAM_EVENTS } from './frame';
 import { decodePairFrame, type PairNote } from './pairing';
@@ -95,10 +95,14 @@ function paramsOf(p: { [k: string]: agora.v1.IParamValue } | null | undefined): 
   return out;
 }
 
-// The history a terminal subscription asks for (ADR-0100 decision 2): the window's own setting while its terminal has no screen yet
-// (a first open, a reload, a remount: a new stream), 0 once it has one (a reconnect, or after falling behind), where it keeps its own.
+// The history a terminal subscription asks for (ADR-0100 decision 2, Amendment B): the window's own setting while its terminal has no
+// screen yet (a first open, a reload, a remount: a new stream), and what the node keeps once it has one (a reconnect, or after falling
+// behind). The node sends at most min(asked, kept) lines, so asking for its cap lets it rebuild a pane whose history is shorter than
+// that (option (c)), while a longer window history keeps its oldest lines: only the node's newest can come back.
+export const NODE_HISTORY_LINES = 2000;
 export function historyToAsk(t: { history: number; painted: boolean }): number {
-  return t.painted ? 0 : Math.max(0, Math.floor(t.history));
+  if (!t.painted) return Math.max(0, Math.floor(t.history));
+  return Math.min(Math.max(0, Math.floor(t.history)), NODE_HISTORY_LINES);
 }
 
 const browserSocket: SocketFactory = (url, protocols) => new WebSocket(url, protocols) as unknown as Socket;
@@ -233,9 +237,11 @@ export function connectLive(o: LiveOptions): Live {
   // `due`: the connection (generation) on which a resubscription is already scheduled for the stream, when it fires, and its timer.
   // `history`: the lines of history the window asked for (ADR-0100); `painted`: a screen (kind 1) arrived on the stream, so the window
   // has a terminal with history of its own and every later subscription (a reconnect, the hub ending a relay that fell behind) asks
-  // for none (`historyToAsk`). `pairing`: the history frames of the current subscription, held for its snapshot; reset whenever a
-  // subscription starts or ends, so history never reaches another subscription's snapshot.
-  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; reconnecting?: boolean; pairing: ReturnType<typeof historyPairing> } & Due>();
+  // for at most what the node keeps (`historyToAsk`, Amendment B). `historyReceived`: what the last replay gave back (its lines and
+  // whether it reached the node's caps), for the window's own decision whether to rebuild. `pairing`: the history frames of the
+  // current subscription, held for its snapshot; reset whenever a subscription starts or ends, so history never reaches another
+  // subscription's snapshot.
+  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; reconnecting?: boolean; historyReceived?: { lines: number; capped: boolean }; pairing: ReturnType<typeof historyPairing> } & Due>();
 
   const chats = new Map<number, { node: string; agentId: string; onLines: (lines: ChatLine[], replace: boolean) => void } & Due>();
 
@@ -518,6 +524,12 @@ export function connectLive(o: LiveOptions): Live {
           if (t.reconnecting && !e.history) e.reconnected = true;
           t.reconnecting = false;
           t.painted = true;
+          // What the replay gave back (ADR-0100 Amendment B): its lines, and whether it was cut (the window could not hold it, or it
+          // reached the node's line cap), so the window can tell whether all the missed output came back.
+          if (e.history) {
+            const lines = countLines(e.history);
+            t.historyReceived = { lines, capped: !!e.dropped || lines >= NODE_HISTORY_LINES };
+          } else t.historyReceived = e.dropped ? { lines: NODE_HISTORY_LINES, capped: true } : undefined;
         }
         if (later) {
           if (e?.type === 'data') e.done = owing(s, f.payload.length);
@@ -680,6 +692,7 @@ export function connectLive(o: LiveOptions): Live {
             t.size = { cols, rows };
             if (isOpen) sendSize(node, terminalId, { cols, rows });
           },
+          historyGiven: () => terminals.get(stream)?.historyReceived,
           close() {
             if (!forget(terminals, stream)) return;
             if (isOpen && sock) sock.send(encodeFrame({ streamId: stream, kind: STREAM_CLOSE, payload: new Uint8Array() }));

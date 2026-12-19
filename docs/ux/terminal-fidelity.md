@@ -258,8 +258,11 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
    window rewraps it. A program on the alternate screen gets none (the backend cannot read the main screen under it), and a resync
    never carries history. Measured with `agora-bench history`; the figures are in `docs/design/performance.md`.
    **Step 3 is done** (the clients, ADR-0100 decisions 2 and 4). The web window asks for its own history setting (1000 to 20 000
-   lines) when its terminal has none of its own (a first open, a reload, a remount), and for none on a reconnect or after falling
-   behind, where it keeps its own (`apps/web/src/net/live.ts`, `historyToAsk`). It holds the kind 4 frames with the snapshot, which
+   lines) when its terminal has none of its own (a first open, a reload, a remount), and at most the node's 2000 lines on a reconnect
+   or after falling behind (ADR-0100 Amendment B, option (c)): the replay is taken when it holds at least as many lines as the pane's
+   own history (nothing is lost, the gap is filled), and otherwise the pane keeps its history and offers "Load what was missed" with
+   both counts, which replaces its oldest lines only on a click. When the replay was cut at the node's cap, the line "Output before
+   this may be missing" is written above the live screen. It holds the kind 4 frames with the snapshot, which
    already waits for its size frame (`frames.ts`, `snapshotAfterSize`), and writes history and repaint in one synchronized write (mode
    2026, `renderer.ts`, `reset`), so a reload is one paint at the node's width. It never waits for history: an older node sends none and
    the snapshot is painted as before. History is paired with the snapshot of its own subscription only (`frames.ts`,

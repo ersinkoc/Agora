@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeTerminalFrame, HISTORY_PENDING_MAX, historyPairing, inputBytes, snapshotAfterSize, SNAPSHOT_WAIT_MS, type TerminalEvent } from './frames';
+import { countLines, decodeTerminalFrame, HISTORY_PENDING_MAX, historyPairing, inputBytes, snapshotAfterSize, SNAPSHOT_WAIT_MS, type TerminalEvent } from './frames';
 
 const u16x2 = (a: number, b: number) => new Uint8Array(new Uint16Array([a, b]).buffer); // little-endian hosts
 const i32 = (v: number) => new Uint8Array(new Int32Array([v]).buffer);
@@ -102,6 +102,18 @@ describe('history (kind 4) is paired with the snapshot it comes before (ADR-0100
     // The snapshot ends the dropped replay; the next one is paired as usual.
     p.frame({ type: 'history', bytes: bytes('ok') });
     expect(shape([p.frame({ type: 'snapshot', bytes: bytes('t') })])).toEqual(['snapshot(ok)']);
+  });
+  it('says a replay it could not hold was dropped, and counts a replay\'s lines', () => {
+    const p = historyPairing();
+    p.frame({ type: 'history', bytes: new Uint8Array(HISTORY_PENDING_MAX) });
+    p.frame({ type: 'history', bytes: bytes('overflow') }); // past the cap
+    const cut = p.frame({ type: 'snapshot', bytes: bytes('s') });
+    expect(cut).toMatchObject({ type: 'snapshot', dropped: true });
+    expect(cut?.type === 'snapshot' && cut.history).toBeFalsy();
+    expect(shape([p.frame({ type: 'snapshot', bytes: bytes('t') })])).toEqual(['snapshot(-)']);
+    expect(countLines(bytes('a\nb\n'))).toBe(2);
+    expect(countLines(bytes('a\nb'))).toBe(2);
+    expect(countLines(new Uint8Array())).toBe(0);
   });
   it('paints a snapshot with its history after the size that follows it', () => {
     const out: TerminalEvent[] = [];

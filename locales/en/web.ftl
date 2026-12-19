@@ -47,6 +47,10 @@ palette-hint = Press Ctrl+K or ⌘K to search, N for the next agent that needs y
 focus-back = Back to Home
 focus-terminal = Terminal
 terminal-reconnected = Reconnected · Output while offline may be missing
+terminal-history-may-be-missing = Output before this may be missing
+terminal-load-missed = Reconnected · The machine's history has { $given } lines, this terminal holds { $own }.
+    Loading it replaces the oldest lines.
+terminal-load-missed-action = Load what was missed
 terminal-input-label = Terminal input
 focus-terminal-placeholder = The live terminal appears here once this window is connected to your machines.
 focus-why = Why is this shown?

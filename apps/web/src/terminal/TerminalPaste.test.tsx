@@ -30,6 +30,8 @@ vi.mock('./renderer', () => ({ XtermRenderer: class {
   onPasteConfirm(cb: PasteRequest) { this.confirm = cb; }
   onInput(cb: (data: string, binary?: boolean) => void) { this.input = cb; }
   mount() {} write() {} reset() {} resize() {}
+  historyLines() { return 0; }
+  onAlternateScreen() { return false; }
   measure() { return { cols: 80, rows: 24 }; }
   setPrefs() {} setFontSize() {} onScrollState() {} onClipboardOffer() {} onLinkHover() {} onFindRequest() {} onMenuRequest() {} selectAll() {} onBell() {}
   applicationCursor() { return false; }
