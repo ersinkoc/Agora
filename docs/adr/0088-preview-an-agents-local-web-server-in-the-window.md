@@ -241,9 +241,11 @@ approval. No schema change: `PreviewSuggested` already carries an agent's id and
    checks are one function, `Previews::refusal`. The policy key is `preview.notice_ports`. Tests:
    `crates/agora-node/tests/preview_notice.rs` covers an agent's server and a confined agent's, a denied port, the key off, and
    another program's port. macOS done (2026-12-19, `8a3ece786`: the agents' processes' descriptors every round, `macos::listening`).
-   Windows built (2026-12-19, t-10926): `windows::tcp_listeners` reads `GetExtendedTcpTable(TCP_TABLE_OWNER_MODULE_LISTENER)` for IPv4
+   Windows done (2026-12-19, t-10926, `5aca57b09`): `windows::tcp_listeners` reads `GetExtendedTcpTable(TCP_TABLE_OWNER_MODULE_LISTENER)` for IPv4
    and IPv6, and a new (pid, port) pair is taken only when its pid is in the agents' trees read in that round and the process under
-   it started no later than the socket was made (the row's creation time against the process's, both FILETIMEs). Checked on Linux
-   with clippy for `x86_64-pc-windows-gnu` only; its tests run in CI's Windows job, and the round is measured on a Windows machine
-   (`measure_a_windows_round`) before this item says done.
+   it started no later than the socket was made (the row's creation time against the process's, both FILETIMEs). Its two Windows
+   tests passed in CI's Windows job (run 50450905122). Measured on WHITE (Windows 11 Pro 26300, `measure_a_windows_round`, the machine
+   under its ordinary load of a node and six agents, three runs): 101 listening sockets, none without a creation time; a release round
+   with nothing new p50 0.28 to 0.31 ms (max 0.53), with one new listener p50 0.30 to 0.33 ms (max 1.1). About five times Linux's 65 µs,
+   still small for a round every 5 seconds.
 
