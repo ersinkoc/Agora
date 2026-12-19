@@ -86,7 +86,8 @@ import { PLACES } from '../shell/places';
 import { addressOfPlace } from '../net/placeAddress';
 import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
-import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
+import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost } from '../shell/place';
+import { openBoardPage } from '../shell/boardProject';
 
 const MAX_AUTO_PINNED = 4;
 // The tools' and panels' icons in the menus (t-3977), as the palette draws them (keys/commands.ts).
@@ -560,7 +561,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     openAgent: (id: string) => { openFromFleet(id); goPlace('agents', id); },
     openFromHome: (id: string) => { openFromFleet(id); goPlace('agents', id); },
     openTool: (panel: ToolPanel, agentId?: string) => { openTool(panel, agentId); goPlace('agents'); },
-    showNeeds: () => goPlace('needs'), showChanges: () => goPlace('changes'),
+    showNeeds: () => goPlace('needs'), showChanges: () => { openBoardPage(ALL_BOARDS, 'changes'); goPlace('board', ALL_BOARDS); },
     showMessages: (id: string) => { setChatFocus(id); goPlace('chat', id); },
     showPreview: previews ? () => { goPlace('agents'); showPanel('preview'); } : undefined,
   }) : panelActions;

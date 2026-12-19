@@ -18,7 +18,8 @@ import { isOwnPost, useMineVersion } from '../net/teamChatPost';
 import { TEAM_CHANNEL, type MessageModel } from '../net/view';
 import type { NoticeRowModel } from '../net/notices';
 import type { PanelState } from '../layout/panels';
-import type { Place, PlaceProps } from './place';
+import { ALL_BOARDS, type Place, type PlaceProps } from './place';
+import { openBoardPage } from './boardProject';
 import { SideHead } from './sideHead';
 
 const LAST_KEY = 'agora.shell.chat.last';
@@ -230,7 +231,7 @@ function ChatMain(p: PlaceProps) {
       scope={scope}
       onOpenAgent={(id) => nav.go('agents', id)}
       onOpenBoard={() => nav.go('board')}
-      onOpenChanges={() => nav.go('changes')}
+      onOpenChanges={() => { openBoardPage(ALL_BOARDS, 'changes'); nav.go('board', ALL_BOARDS); }}
     />
   );
 }

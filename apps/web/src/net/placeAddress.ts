@@ -3,7 +3,7 @@
 // translated) are the ones the shell writes (S2, `addressOfPlace`): an old one is replaced by its new form, and every move to a place or an
 // item writes its address, so Back, a reload and a copied link come back to it. S3 to S6 move places into others (Needs you into Home, Changes into
 // Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
-import type { PlaceId } from '../shell/place';
+import { ALL_BOARDS, type PlaceId } from '../shell/place';
 
 export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
 
@@ -35,7 +35,7 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
     case 'needs': return target(NEEDS_YOU);
     case 'approvals': return target(NEEDS_YOU, decode(first));
     case 'board': return target('board');
-    case 'changes': return target('changes');
+    case 'changes': return target('board', ALL_BOARDS, 'changes');
     case 'usage': return target('usage');
     case 'office': return target('office');
     case 'messages': return target('chat', decode(first));
@@ -50,8 +50,8 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
 
 const withItem = (base: string, item: string | undefined): string => (item ? `${base}/${encodeURIComponent(item)}` : base);
 
-/** The address the shell writes for a place and its item (S2), which `placeOfAddress` reads back. Changes, Usage and Office keep their
- *  old address until S3 and S4 move them into other places (it still lands); Machines and Settings have the window's own until S3 and S6,
+/** The address the shell writes for a place and its item (S2), which `placeOfAddress` reads back. Usage and Office keep their old
+ *  address until S3 moves them into Machines (it still lands); Machines and Settings have the window's own until S3 and S6,
  *  because their pages still have handling of their own (`#/machines` is its page, `#/settings` turns into the place and back). */
 export function addressOfPlace(place: PlaceId, item?: string): string {
   switch (place) {
@@ -60,7 +60,6 @@ export function addressOfPlace(place: PlaceId, item?: string): string {
     case 'agents': return withItem('#/agents', item);
     case 'board': return withItem('#/projects', item);
     case 'chat': return withItem('#/chat', item);
-    case 'changes': return '#/changes';
     case 'usage': return '#/usage';
     case 'office': return '#/office';
     default: return '#/';

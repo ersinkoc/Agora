@@ -150,7 +150,9 @@ describe('the Board scrolls its columns, never itself (t-5499)', () => {
     expect(frame).toMatch(/flex-direction: column/);
     expect(frame).toMatch(/overflow: hidden/);
     const places = readFileSync('src/shell/places.tsx', 'utf8');
-    expect(places).toMatch(/<div className="shell-scroll">\s*<div className="flex min-w-0 items-baseline gap-3">\s*<h2 className="shell-main__title">\{board\.project\}/);
+    // The project's head, tabs and columns are the scroll area's direct children, so the columns fill its height.
+    expect(places).toMatch(/<div className="shell-scroll">\s*<MainHead title=\{board\.project\}/);
+    expect(places).toMatch(/<DetailTabs[^]*?<BoardColumns board=\{board\}/);
     const phone = readFileSync('src/phone/phone.css', 'utf8');
     expect(rule(phone, '.phone-board')).toMatch(/flex: 1/);
     expect(rule(phone, '.phone-board')).toMatch(/overflow: hidden/);

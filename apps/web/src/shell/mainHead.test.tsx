@@ -18,7 +18,7 @@ const state = (over: Partial<PanelState> = {}): PanelState => ({
   fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: [], changed, messages: [], boards: [], projects: [],
   now: 0, link: 'live', ...over,
 });
-const draw = (place: 'changes' | 'machines', item?: string, over: Partial<PanelState> = {}) => {
+const draw = (place: 'machines', item?: string, over: Partial<PanelState> = {}) => {
   const Main = PLACES.find((p) => p.id === place)?.Main;
   if (!Main) throw new Error(place);
   const props: PlaceProps = {
@@ -31,16 +31,6 @@ const head = (html: string) => html.match(/<header class="shell-main-head"><h2 c
 const addButton = /<button[^>]*aria-expanded="(true|false)"[^>]*>(?:(?!<\/button>).)*Add a machine<\/button>/;
 
 describe('a place head', () => {
-  it('heads Changes with how many agents changed how many files, for all projects or the chosen one', () => {
-    const files = changed.reduce((n, a) => n + (a.filesChanged ?? 0), 0);
-    expect(changed.length).toBeGreaterThan(1);
-    expect(head(draw('changes'))).toEqual(['Changes', `${changed.length} agents · ${files} files`]);
-    const one = changed.filter((a) => a.projectId === 'demo-login');
-    expect(head(draw('changes', 'demo-login'))).toEqual(['login-fix', `${one.length} agents · ${one.reduce((n, a) => n + (a.filesChanged ?? 0), 0)} files`]);
-    // Nothing changed: the title alone, over the empty state.
-    expect(head(draw('changes', undefined, { changed: [] }))).toEqual(['Changes', undefined]);
-  });
-
   it('heads Machines with how many are online, and a chosen machine with its own state', () => {
     const online = demoMachines.filter((m) => m.online).length;
     expect(head(draw('machines'))).toEqual(['Machines', `${online} of ${demoMachines.length} online`]);
@@ -83,6 +73,5 @@ describe('a place head', () => {
   it('says it in Turkish too', () => {
     setLanguage('tr');
     expect(head(draw('machines'))?.[1]).toMatch(/çevrimiçi/);
-    expect(head(draw('changes'))?.[1]).toMatch(/dosya/);
   });
 });

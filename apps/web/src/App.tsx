@@ -168,6 +168,7 @@ import { requestPanel, requestPlace, requestProject, requestTool } from './layou
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, panelAvailable } from './layout/panels';
 import { addressOfPlace, placeOfAddress } from './net/placeAddress';
+import { boardPageOf, openBoardPage } from './shell/boardProject';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
 import { SettingsScreens } from './pages/SettingsScreens';
 import { themeStore } from './themes/store';
@@ -1673,8 +1674,10 @@ export function App() {
     const own = ownAddress(hash);
     const to = shellDrawn ? placeOfAddress(hash) : undefined;
     if (!to || own) return;
+    // A project's tab (#/projects/<id>/<tab>, and #/changes: All projects' Changes) opens before the place does.
+    const page = to.place === 'board' && to.item ? boardPageOf(to.section) : undefined;
+    if (page && to.item) openBoardPage(to.item, page);
     writeAddress(addressOfPlace(to.place, to.item), true);
-    // The section of a #/projects/<id>/<tab> address is not used yet: the project's tabs read it with S4.
     requestPlace(to.place, to.item);
   }, [hash, shellDrawn]);
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;

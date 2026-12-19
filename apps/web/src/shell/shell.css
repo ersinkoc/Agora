@@ -361,7 +361,6 @@
 .shell-main__title, .fleet-home-head__title, .needs-page__title { margin: 0; font-size: var(--text-20); font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
 .shell-main__title { margin-bottom: var(--space-3); }
 .shell-main[data-place='board'] .shell-main__title { min-width: 0; overflow-wrap: anywhere; }
-.shell-main[data-place='board'] [data-board-task-count] { flex: none; }
 /* t-4422: a place's main-area head, its title and one fact line (Changes, Machines). */
 .shell-main-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; margin-bottom: var(--space-3); }
 .shell-main-head .shell-main__title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

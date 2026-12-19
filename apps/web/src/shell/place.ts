@@ -9,7 +9,10 @@ import type { GroupBy } from '../net/fleet';
 import type { MessageModel } from '../net/view';
 
 /** The places, in the bar's order (Settings sits at the bar's foot). */
-export type PlaceId = 'home' | 'needs' | 'agents' | 'board' | 'chat' | 'changes' | 'usage' | 'machines' | 'office' | 'settings';
+/** Projects' item for All projects: every board, the boards other people write included, as the side panel lists them. */
+export const ALL_BOARDS = '*';
+
+export type PlaceId = 'home' | 'needs' | 'agents' | 'board' | 'chat' | 'usage' | 'machines' | 'office' | 'settings';
 
 /** Where the window is: a place and, in it, the item the second area chose (an agent's key, a project id, a settings section, …). */
 export interface ShellNav {

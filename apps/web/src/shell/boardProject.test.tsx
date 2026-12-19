@@ -66,72 +66,91 @@ const draw = (p: PlaceProps, opts: { team?: TeamSource; more?: boolean } = {}) =
       <TeamContext.Provider value={opts.team}><aside><Second {...p} /></aside><main><Main {...p} /></main></TeamContext.Provider>
     </BoardReviewSwitchContext.Provider>
   </ProjectGitHubContext.Provider>));
-const views = () => host.querySelector('main [data-project-views]');
-const view = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('main [data-project-views] [data-project-view]')].find((b) => b.textContent === name);
-const pressed = () => [...host.querySelectorAll<HTMLButtonElement>('main [data-project-views] [aria-pressed="true"]')].map((b) => b.textContent);
-const more = () => host.querySelector<HTMLButtonElement>('main [data-project-views-more] button');
+const tabs = () => host.querySelector('main .kit-tabs');
+const tab = (name: string) => [...host.querySelectorAll<HTMLElement>('main .kit-tabs [data-project-view]')].find((b) => b.textContent?.startsWith(name));
+const current = () => [...host.querySelectorAll<HTMLElement>('main .kit-tabs [aria-current="page"]')].map((b) => b.getAttribute('data-project-view'));
+const order = () => [...host.querySelectorAll<HTMLElement>('main .kit-tabs [data-project-view]')].map((b) => b.getAttribute('data-project-view'));
 
-describe('the shown project\'s views under its title (t-10507)', () => {
-  it('has Tasks and Workspaces under the title, opens Workspaces in place of the columns, and goes back from Tasks', () => {
+describe('the shown project\'s tabs under its head (ADR-0024 Amendment C, S4)', () => {
+  it('has Overview, Tasks, Workspaces and Changes under the head, opens Workspaces in place of the columns, and goes back from Tasks', () => {
     draw(props('demo-login'));
-    expect(views()).not.toBeNull();
-    expect(views()?.previousElementSibling?.querySelector('.shell-main__title')?.textContent).toBe('login-fix');
-    expect(pressed()).toEqual([t('projects-tab-tasks')]);
-    expect(view(t('projects-tab-team'))).toBeUndefined();
-    act(() => { view(t('projects-tab-workspaces'))?.click(); });
-    expect(pressed()).toEqual([t('projects-tab-workspaces')]);
+    expect(tabs()).not.toBeNull();
+    expect(tabs()?.previousElementSibling?.querySelector('.shell-main__title')?.textContent).toBe('login-fix');
+    expect(order()).toEqual(['overview', 'columns', 'workspaces', 'changes']);
+    expect(current()).toEqual(['columns']);
+    expect(tab(t('projects-tab-team'))).toBeUndefined();
+    act(() => { tab(t('projects-tab-workspaces'))?.click(); });
+    expect(current()).toEqual(['workspaces']);
     expect(host.querySelector('main')?.textContent).toContain(t('board-project-folders', { count: 2 }));
     expect(host.querySelector('main [data-board-lanes]')).toBeNull();
     expect(host.querySelector('main .shell-main__title')?.textContent).toBe('login-fix');
-    act(() => { view(t('projects-tab-tasks'))?.click(); });
+    act(() => { tab(t('projects-tab-tasks'))?.click(); });
     expect(host.querySelector('main [data-board-lanes]')).not.toBeNull();
   });
 
-  it('goes back to the columns from the project\'s own row too', () => {
+  it('opens a project on its Overview, with what needs the person first', () => {
+    act(() => { openBoardPage('demo-login', 'overview'); });
     draw(props('demo-login'));
-    act(() => { view(t('projects-tab-workspaces'))?.click(); });
+    expect(current()).toEqual(['overview']);
+    const tiles = [...host.querySelectorAll('main [data-project-overview] .kit-stat')].map((x) => x.querySelector('.kit-stat__label')?.textContent);
+    expect(tiles).toEqual([t('attention-title'), t('board-col-review')]);
+    expect(host.querySelector('main [data-board-lanes]')).toBeNull();
+  });
+
+  it('opens the project\'s Overview from its row, and Tasks from the Overview', () => {
+    draw(props('demo-login'));
+    act(() => { tab(t('projects-tab-workspaces'))?.click(); });
     const project = [...host.querySelectorAll<HTMLButtonElement>('aside button')].find((b) => b.textContent?.startsWith('login-fix'));
     act(() => { project?.click(); });
-    expect(host.querySelector('main [data-board-lanes]')).not.toBeNull();
+    expect(current()).toEqual(['overview']);
   });
 
   it('has Team where the team is offered, and opens it', () => {
     draw(props('demo-login'), { team: source(new Map([[teamKey('demo-login', undefined), team]])) });
-    act(() => { view(t('projects-tab-team'))?.click(); });
+    expect(order()).toEqual(['overview', 'columns', 'team', 'workspaces', 'changes']);
+    act(() => { tab(t('projects-tab-team'))?.click(); });
     expect(host.querySelector('main [data-board-lanes]')).toBeNull();
     expect(host.querySelector('main [data-project-team]')).not.toBeNull();
   });
 
-  it('keeps GitHub and Board settings in More, and More names the one chosen from it', () => {
+  it('keeps GitHub and the project\'s settings in the row, settings last, with its Applies to line', () => {
     draw(props('demo-login'), { more: true });
-    expect(view(t('projects-tab-github'))).toBeUndefined();
-    expect(more()?.getAttribute('aria-label')).toBe(t('projects-tab-more'));
-    act(() => { more()?.click(); });
-    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitemradio"]')];
-    expect(items.map((b) => b.textContent)).toEqual([t('projects-tab-github'), t('projects-tab-settings')]);
-    act(() => { items[1]?.click(); });
+    expect(order()).toEqual(['overview', 'columns', 'workspaces', 'changes', 'github', 'settings']);
+    expect(host.querySelector('main [data-project-views-more]')).toBeNull();
+    act(() => { tab(t('projects-tab-settings'))?.click(); });
     expect(host.querySelector('main [data-board-lanes]')).toBeNull();
     expect(host.querySelector('main')?.textContent).toContain(t('board-review-label'));
-    expect(more()?.getAttribute('aria-label')).toBe(t('projects-tab-more-on', { name: t('projects-tab-settings') }));
-    expect(more()?.className).toContain('project-views__btn--on');
-    expect(pressed()).toEqual([]);
+    expect(host.querySelector('main [data-applies-to]')?.textContent).toContain('login-fix');
+    expect(current()).toEqual(['settings']);
   });
 
-  it('shows the columns when the page kept for the project is no longer offered', () => {
+  it('shows the Overview when the tab kept for the project is no longer offered', () => {
     act(() => { openBoardPage('demo-login', 'settings'); });
     draw(props('demo-login'));
-    expect(more()).toBeNull();
-    expect(pressed()).toEqual([t('projects-tab-tasks')]);
-    expect(host.querySelector('main [data-board-lanes]')).not.toBeNull();
+    expect(tab(t('projects-tab-settings'))).toBeUndefined();
+    expect(current()).toEqual(['overview']);
+    expect(host.querySelector('main [data-project-overview]')).not.toBeNull();
   });
 
-  it('leaves the second area to the projects and Show, and has no views for All projects', () => {
+  it('puts Changes in the project, scoped to it, with its count', () => {
+    const p = props('demo-login');
+    const mine = demoAgents.filter((a) => a.projectId === 'demo-login').slice(0, 1).map((a) => ({ ...a, filesChanged: 3 }));
+    draw({ ...p, state: { ...p.state, changed: mine } });
+    expect(tab(t('ide-tab-changes'))?.textContent).toContain(String(mine.length));
+    act(() => { tab(t('ide-tab-changes'))?.click(); });
+    expect(current()).toEqual(['changes']);
+    expect(host.querySelector('main [data-board-lanes]')).toBeNull();
+  });
+
+  it('leaves the second area to the projects, and gives All projects Tasks and Changes only', () => {
     draw(props('demo-login'));
     expect(host.querySelector('aside')?.textContent).not.toContain(t('projects-tab-workspaces'));
     act(() => root.unmount());
     root = createRoot(host);
     draw(props(ALL_BOARDS));
-    expect(views()).toBeNull();
+    expect(order()).toEqual(['columns', 'changes']);
+    act(() => { tab(t('ide-tab-changes'))?.click(); });
+    expect(current()).toEqual(['changes']);
   });
 });
 

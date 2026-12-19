@@ -110,13 +110,6 @@ describe('the crumb past the place', () => {
     draw('needs', 'demo/2', { approvals: [demoStartApproval] as unknown as PanelState['approvals'] });
     expect(crumbs()).toEqual(['Needs you', 'claude · amber wants to start another agent']);
   });
-  it('names the chosen project in Changes, and the projectless group by its words', () => {
-    const changed = demoAgents.filter((a) => a.projectId === 'demo-login').slice(0, 1);
-    draw('changes', 'demo-login', { changed });
-    expect(crumbs()).toEqual(['Changes', 'login-fix']);
-    draw('changes', '', { changed: [{ ...demoAgents[0]!, projectId: undefined, project: undefined }] });
-    expect(crumbs()).toEqual(['Changes', 'No project']);
-  });
   it('names the Settings section the main area shows, also the first one when none was chosen', () => {
     draw('settings', undefined);
     expect(crumbs()).toHaveLength(2);

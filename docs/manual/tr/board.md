@@ -8,6 +8,12 @@ tıklayınca kopyalanır, süzgece kimliği (ya da yalnızca rakamlarını) yaza
 pencerenin her yerinden görevin ayrıntılarını Projeler'de açar; Ekip sohbetinde, bir ajanın yanıtında ya da görev ayrıntılarında yazılı bir
 görev numarasına tıklamak da aynısını yapar. Araçların aldığı değerler için `agora manual mesh` komutuna bakın.
 
+Bir proje **Genel bakış** ile açılır: önce sizi bekleyenler ve İnceleme'de bekleyen görevler, sonra projenin ajanları, görevlerin durumu,
+değişiklikler ve ajanların kullandığı token gelir. Proje adının altındaki sekmeler Genel bakış, Görevler, Akış, Ekip, Çalışma alanları,
+Değişiklikler, GitHub ve Proje ayarları'dır; projede olmayan sekme gösterilmez, Proje ayarları her zaman sonda durur. Sütunların üstündeki çipler
+sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerini belirler. Projenin yanındaki liste **Tüm projeler** ile başlar;
+**Tümü** ve **Benim** (kendi ajanlarınızdan birinin çalıştığı projeler) çipleri listeyi daraltır.
+
 **Görevler** üzerinde **Bu panonun kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan pano kullanılamaz.
 Üyeler ve izleyiciler Agora’nın sahibinden yardım isteyebilir. Sahip **Kayıtlı kopyayı indir** seçeneğini kullanabilir.
 İndirdiğiniz dosyayı saklayın. İndirilen kopya doğrulandıktan sonra **Yeni pano başlat…** ile boş bir pano açabilirsiniz.

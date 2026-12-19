@@ -24,7 +24,7 @@ const state = (over: Partial<PanelState> = {}): PanelState => ({
 
 describe('the shell places', () => {
   it('lists the places in the bar order, Settings at the foot', () => {
-    expect(PLACES.map((p) => p.id)).toEqual(['home', 'needs', 'agents', 'board', 'chat', 'changes', 'usage', 'machines', 'office', 'settings']);
+    expect(PLACES.map((p) => p.id)).toEqual(['home', 'needs', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings']);
     expect(PLACES.filter((p) => p.foot).map((p) => p.id)).toEqual(['settings']);
   });
   it('names every place in English and Turkish', () => {
@@ -147,11 +147,12 @@ describe('the Board place', () => {
     state: state({ boards: demoBoards }), sources: {}, actions: {} as HostActions, nav: { place: 'board', item, go: () => {} },
     host: { workspace: () => null, panel: () => null, agentList: () => null },
   });
-  it('shows the chosen project its columns with its own title, and only its tasks', () => {
+  it('shows the chosen project its own title and its Overview first, with its tabs under the title', () => {
     if (!Main) throw new Error('no Board place');
     const html = renderToStaticMarkup(<Main {...props('demo-login')} />);
     expect(html).toContain('class="shell-main__title">login-fix</h2>');
-    expect(html).toContain('Keep the session cookie across a restart');
+    expect(html).toContain('data-project-overview');
+    expect(html).toMatch(/aria-current="page" data-tab="overview"/);
     expect(html).not.toContain('Run the API suite against the new schema');
   });
   it('names a shared project as Home does, not after one machine\'s folder (t-3963)', () => {

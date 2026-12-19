@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentsTrail, changesForProject, changesLabel, PLACES, projectNames } from './places';
+import { agentsTrail, changesForProject, PLACES, projectNames } from './places';
 import type { PanelState } from '../layout/panels';
 import type { PlaceProps } from './place';
 
@@ -79,7 +79,7 @@ describe('places agentsTrail and board itemLabel fold projectId', () => {
     expect(boardPlace.itemLabel?.(state, 'github.com/acme/repo#root')).toBe('Acme Custom');
   });
 
-  it('folds projectId in changesLabel and changesForProject (F517098)', () => {
+  it('folds projectId in changesForProject (F517098)', () => {
     const state = {
       ...baseState(),
       changed: [
@@ -100,7 +100,6 @@ describe('places agentsTrail and board itemLabel fold projectId', () => {
         } as unknown as PanelState['changed'][number],
       ],
     };
-    expect(changesLabel(state, 'github.com/acme/repo#root')).toBe('Acme Repo');
     expect(changesForProject(state.changed, 'github.com/acme/repo#root').map((a) => a.id)).toEqual(['n1/a1']);
     expect(changesForProject(state.changed, '').map((a) => a.id)).toEqual(['n1/a2']);
   });

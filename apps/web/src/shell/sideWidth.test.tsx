@@ -103,7 +103,7 @@ describe('the second area of the window shell', () => {
   });
 
   it('has the fold button in every place\'s head', () => {
-    for (const place of ['home', 'needs', 'agents', 'board', 'chat', 'changes', 'usage', 'settings']) {
+    for (const place of ['home', 'needs', 'agents', 'board', 'chat', 'usage', 'settings']) {
       localStorage.setItem('agora.shell.place', place);
       draw();
       expect(host.querySelector('.shell-side__head [data-side-fold]'), place).not.toBeNull();

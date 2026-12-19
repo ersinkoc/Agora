@@ -25,7 +25,6 @@ describe.each(['en', 'tr'] as const)('an empty place in %s (t-4126)', (lang) => 
   beforeEach(() => setLanguage(lang));
   it.each([
     ['board', 'board-view-empty-title', 'board-view-empty-hint'],
-    ['changes', 'empty-changes-title', 'empty-changes-hint'],
   ] as const)('%s says it is calm and what appears there', (place, line, hint) => {
     expect(calm(draw(place, quiet()))).toEqual([t(line), t(hint)]);
     expect(t(hint)).not.toBe(hint);

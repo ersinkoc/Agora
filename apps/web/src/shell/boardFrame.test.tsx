@@ -60,8 +60,7 @@ const editing: BoardEditApi = { edit: vi.fn(async () => {}) };
 const draw = (api: BoardEditApi = editing) => act(() => root.render(<BoardEditContext.Provider value={api}>
   <aside><Second {...props()} /></aside><main><Main {...props()} /></main>
 </BoardEditContext.Provider>));
-const openShow = () => act(() => { host.querySelector<HTMLButtonElement>('aside [data-board-show-toggle]')?.click(); });
-const select = (label: string) => host.querySelector<HTMLSelectElement>(`aside [data-board-show] select[aria-label="${label}"]`);
+const select = (label: string) => host.querySelector<HTMLSelectElement>(`main [data-board-show] select[aria-label="${label}"]`);
 const login = () => boards().find((b) => b.projectId === 'demo-login');
 
 describe('the Board\'s second area is its frame (R4-1)', () => {
@@ -69,6 +68,7 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     const unreadable = vi.fn(async (id: string) => id === 'demo-login');
     const api = { unreadable };
     const show = async (id: string, writer?: BoardModel['writer']) => {
+      openBoardPage(id, 'columns');
       const p = props();
       const board = { ...login()!, projectId: id, writer, tasks: [], shared: false };
       await act(async () => root.render(<BoardNoticeContext.Provider value={api}>
@@ -98,6 +98,7 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     expect(host.querySelector('[data-board-unreadable]')).toBeNull();
     const p = props();
     const other = { ...login()!, projectId: 'other', tasks: [] };
+    openBoardPage('other', 'columns');
     await act(async () => root.render(<BoardRecoverContext.Provider value={api}>
       <Main {...p} state={{ ...p.state, boards: [other] }} nav={{ ...p.nav, item: 'other' }} />
     </BoardRecoverContext.Provider>));
@@ -105,23 +106,24 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     expect(host.querySelector('[data-board-recover]')).toBeNull();
   });
 
-  it('puts Add task in the side head, the one primary action, and none in the main bar', () => {
+  it('puts Add task in the project\'s head, the one primary action, and none in the list', () => {
     draw();
-    const add = host.querySelector<HTMLButtonElement>('aside [data-board-add-task]');
+    const add = host.querySelector<HTMLButtonElement>('main [data-board-add-task]');
     expect(add?.textContent).toBe(t('board-task-add'));
-    expect([...host.querySelectorAll('main button')].some((b) => b.textContent === t('board-task-add'))).toBe(false);
+    expect(host.querySelectorAll('main [data-board-add-task]').length).toBe(1);
+    expect(host.querySelector('aside [data-board-add-task]')).toBeNull();
   });
 
-  it('opens the new-task dialog over the columns from the side head', () => {
+  it('opens the new-task dialog over the columns from the head', () => {
     draw();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    act(() => { host.querySelector<HTMLButtonElement>('aside [data-board-add-task]')?.click(); });
+    act(() => { host.querySelector<HTMLButtonElement>('main [data-board-add-task]')?.click(); });
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it('has no Add task where the board cannot be edited', () => {
     draw({});
-    expect(host.querySelector('aside [data-board-add-task]')).toBeNull();
+    expect(host.querySelector('main [data-board-add-task]')).toBeNull();
   });
 
   it('says under each project row how many tasks it has and how many are being done', () => {
@@ -130,20 +132,19 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     const b = login();
     const line = t('shell-board-project-line', { count: b?.tasks.length ?? 0, doing: b?.tasks.filter((x) => x.status === 'claimed').length ?? 0 });
     expect(rows.find((r) => r.textContent?.includes('login-fix'))?.textContent).toContain(line);
-    expect(host.querySelector('aside [data-board-projects]')?.previousElementSibling?.textContent).toBe(t('shell-group-projects'));
+    expect(host.querySelector('aside [data-board-projects] .kit-group')?.textContent).toContain(t('shell-group-projects'));
   });
 
   it('names the project in the main area with its task count', () => {
     draw();
-    expect(host.querySelector('main [data-board-task-count]')?.textContent).toBe(t('projects-task-count', { count: login()?.tasks.length ?? 0 }));
+    expect(host.querySelector('main .shell-meta')?.textContent).toContain(t('projects-task-count', { count: login()?.tasks.length ?? 0 }));
   });
 
-  it('keeps only the search in the main bar; the order and the grouping are in Show, and they change the columns', () => {
+  it('keeps only the search in the tool bar; the order and the grouping are chips above the columns, and they change the columns', () => {
     draw();
     expect(host.querySelector(`main [role="radiogroup"][aria-label="${t('board-sort-label')}"]`)).toBeNull();
     expect(host.querySelector(`main [role="radiogroup"][aria-label="${t('board-group-label')}"]`)).toBeNull();
     expect(host.querySelector('main [data-board-tools] input[type="search"]')).not.toBeNull();
-    openShow();
     expect(select(t('board-sort-label'))).not.toBeNull();
     const group = select(t('board-group-label'));
     expect([...(group?.options ?? [])].map((o) => o.value)).toContain('agent');

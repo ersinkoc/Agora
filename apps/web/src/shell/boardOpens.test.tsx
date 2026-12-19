@@ -53,7 +53,7 @@ describe('the Board place opens on a project\'s columns (R3-9)', () => {
   it('opens on the first project when none was opened before, and names it in the crumb', () => {
     draw(props());
     expect(title()).toBe('login-fix');
-    expect(host.textContent).toContain('Keep the session cookie across a restart');
+    expect(host.querySelector('main [data-project-overview]')).not.toBeNull();
     expect(went).toEqual(['demo-login']);
     expect(place.itemLabel?.(state(), 'demo-login')).toBe('login-fix');
   });
@@ -78,19 +78,19 @@ describe('the Board place opens on a project\'s columns (R3-9)', () => {
     expect(title()).toBe('login-fix');
   });
 
-  it('lists the projects first, the one shown marked, and All projects last, which shows every board', () => {
+  it('lists All projects first, then the projects with the one shown marked; All projects shows every board', () => {
     draw(props('demo-login'));
     const labels = rows().map((r) => r.textContent ?? '');
-    expect(labels[0]).toContain('login-fix');
-    expect(labels.at(-1)).toContain(t('shell-all-projects'));
-    expect(rows()[0]?.getAttribute('aria-current')).toBeTruthy();
-    act(() => { rows().at(-1)?.click(); });
+    expect(labels[0]).toContain(t('shell-all-projects'));
+    expect(labels[1]).toContain('login-fix');
+    expect(rows()[1]?.getAttribute('aria-current')).toBeTruthy();
+    act(() => { rows()[0]?.click(); });
     expect(went.at(-1)).toBe(ALL_BOARDS);
     went = [];
     draw(props(ALL_BOARDS));
-    expect(title()).toBeUndefined();
+    expect(title()).toBe(t('shell-all-projects'));
     expect(went).toEqual([]);
-    expect(rows().at(-1)?.getAttribute('aria-current')).toBeTruthy();
+    expect(rows()[0]?.getAttribute('aria-current')).toBeTruthy();
     expect(place.itemLabel?.(state(), ALL_BOARDS)).toBe(t('shell-all-projects'));
   });
 

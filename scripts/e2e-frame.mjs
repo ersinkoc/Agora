@@ -27,6 +27,16 @@ export async function goPlace(page, name) {
   const icon = page.locator('nav.shell-bar').getByRole('button', { name: new RegExp(`^${name}\\b`) });
   const here = (await icon.getAttribute('aria-current')) === 'page';
   if (!here || (await icon.getAttribute('aria-expanded')) === 'false') await icon.click();
+  // A project opens on its Overview (ADR-0024 Amendment C, S4); the scripts that go to Projects mean its tasks.
+  if (name === 'Projects') await openProjectTab(page, 'columns');
+}
+
+/** Opens one of the shown project's tabs (`columns` is Tasks, `overview`, `workspaces`, `changes`, `flow`, `team`, `github`, `settings`) when the
+ *  window has the tab bar; the phone's frame and a window with no project have none. */
+export async function openProjectTab(page, id) {
+  const tab = page.locator(`main [data-project-view="${id}"]`).first();
+  if (!(await tab.waitFor({ timeout: 4000 }).then(() => true, () => false))) return;
+  if ((await tab.getAttribute('aria-current')) !== 'page') await tab.click();
 }
 
 /** Opens the Layout menu: the old frame's title bar button, or under the shell the Layout row of the top bar's More (⋯) menu, a submenu

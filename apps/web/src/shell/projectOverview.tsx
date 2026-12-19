@@ -1,0 +1,78 @@
+// A project's Overview tab (ADR-0024 Amendment C, S4): what needs the person in this project first (Needs you and Review), then who is
+// working in it, how its tasks stand, what changed and what it used. Every part reads what the window already knows; each one opens
+// the tab or place that has the rest. Pure reading: nothing here changes state.
+import { useMemo } from 'react';
+import { t } from '../i18n';
+import { Icon } from '../components/Icon';
+import { AgentAvatar, Card, KeyValue, ListRow, StatTile, StatusPill } from '../components/kit';
+import { agentKindOf } from '../net/fleet';
+import { shortCount } from '../components/sessionChoice';
+import { needsAttention } from '../model';
+import { visible } from '../net/hidden';
+import { sameProject } from '../terminal/typingGrant';
+import { usageView } from '../net/usageView';
+import { changesForProject } from './places';
+import { projectsOf } from './places/usage/plans';
+import type { PanelState } from '../layout/panels';
+import type { BoardModel } from '../net/view';
+import type { BoardPage } from './boardProject';
+
+/** The agents of a project: the ones whose folder is in it, and not yet closed (`ended`: the closed ones too, for what they used). */
+export const agentsOfProject = (fleet: PanelState['fleet'], projectId: string, ended = false) =>
+  fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectId) && (ended || !a.closed));
+
+/** What waits for the person in a project: the agents that wait in their terminals and the requests of its agents. */
+export function projectNeeds(state: Pick<PanelState, 'fleet' | 'approvals'>, projectId: string): number {
+  const own = agentsOfProject(state.fleet, projectId);
+  const waiting = needsAttention([...own]);
+  const ids = new Set(own.map((a) => a.id));
+  return waiting.length + state.approvals.filter((x) => ids.has(x.agentId) && !waiting.some((a) => a.id === x.agentId)).length;
+}
+
+export const reviewOf = (board: Pick<BoardModel, 'tasks'>) => board.tasks.filter((x) => x.status === 'review').length;
+
+export function ProjectOverview({ board, state, onNeeds, onOpen }: {
+  board: BoardModel; state: PanelState; onNeeds: () => void; onOpen: (page: BoardPage) => void;
+}) {
+  const own = useMemo(() => agentsOfProject(state.fleet, board.projectId), [state.fleet, board.projectId]);
+  const needs = projectNeeds(state, board.projectId);
+  const review = reviewOf(board);
+  const count = (status: string) => board.tasks.filter((x) => x.status === status).length;
+  const changed = changesForProject(state.changed, board.projectId);
+  const files = changed.reduce((n, a) => n + (a.filesChanged ?? 0), 0);
+  const tokens = useMemo(() => projectsOf(usageView(agentsOfProject(state.fleet, board.projectId, true), state.now)).reduce((n, p) => n + p.tokens, 0), [state.fleet, board.projectId, state.now]);
+  return <div className="mt-3 grid gap-4" data-project-overview="">
+    <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+      <StatTile value={needs} label={t('attention-title')} tone="needs" onPress={onNeeds} />
+      <StatTile value={review} label={t('board-col-review')} onPress={() => onOpen('columns')} />
+    </div>
+    <div className="grid gap-4 md:grid-cols-2">
+      <Card label={t('shell-place-agents')}>
+        <h3 className="m-0 mb-2 text-sm font-semibold">{t('shell-place-agents')}</h3>
+        {own.length === 0 ? <p className="m-0 text-sm text-muted">{t('project-overview-agents-empty')}</p>
+          : <div className="shell-list">{own.slice(0, 6).map((a) => <ListRow key={a.id} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
+            label={visible(a.name)} sub={a.machine} meta={<StatusPill state={a.state} />} />)}</div>}
+      </Card>
+      <Card label={t('projects-tab-tasks')}>
+        <h3 className="m-0 mb-2 text-sm font-semibold">{t('projects-tab-tasks')}</h3>
+        <KeyValue items={[
+          { label: t('board-col-backlog'), value: count('open') },
+          { label: t('board-col-doing'), value: count('claimed') },
+          { label: t('board-col-review'), value: review },
+          { label: t('board-col-done'), value: count('done') },
+        ]} />
+        <button type="button" className="ide-chip mt-2 w-fit text-ink" onClick={() => onOpen('columns')}>{t('projects-tab-tasks')}<Icon name="chevron" className="size-3 rtl:rotate-180" /></button>
+      </Card>
+      <Card label={t('ide-tab-changes')}>
+        <h3 className="m-0 mb-2 text-sm font-semibold">{t('ide-tab-changes')}</h3>
+        {changed.length === 0 ? <p className="m-0 text-sm text-muted">{t('empty-changes-title')}</p>
+          : <p className="m-0 text-sm">{[t('ide-status-agents', { count: changed.length }), ...(files > 0 ? [t('shell-changes-files', { count: files })] : [])].join(' · ')}</p>}
+        <button type="button" className="ide-chip mt-2 w-fit text-ink" onClick={() => onOpen('changes')}>{t('ide-tab-changes')}<Icon name="chevron" className="size-3 rtl:rotate-180" /></button>
+      </Card>
+      <Card label={t('project-overview-tokens')}>
+        <h3 className="m-0 mb-2 text-sm font-semibold">{t('project-overview-tokens')}</h3>
+        <p className="m-0 text-sm">{tokens > 0 ? t('project-overview-tokens-count', { tokens: shortCount(tokens) }) : t('shell-usage-tokens-none')}</p>
+      </Card>
+    </div>
+  </div>;
+}

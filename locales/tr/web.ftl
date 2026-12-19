@@ -378,6 +378,16 @@ projects-task-count = { $count } görev
 projects-tabs = Proje görünümleri
 projects-tab-tasks = Görevler
 projects-tab-workspaces = Çalışma alanları
+projects-tab-overview = Genel bakış
+projects-chip-all = Tümü
+projects-chip-mine = Benim
+project-row-waiting = { $count ->
+    [one] 1 görev sizi bekliyor
+   *[other] { $count } görev sizi bekliyor
+}
+project-overview-agents-empty = Bu projede şu an çalışan ajan yok.
+project-overview-tokens = Kullanılan token
+project-overview-tokens-count = { $tokens } token
 projects-tab-settings = Proje ayarları
 projects-tab-more = Diğer
 projects-tab-more-on = Diğer: { $name }
@@ -5027,7 +5037,6 @@ shell-board-quiet = Sessiz projeler
 shell-board-removed = Çıkarılanlar
 # t-5494: listeden çıkarılmış bir projenin panosu bir bağlantıyla açıldığında üstünde.
 shell-board-not-listed = Listende değil
-shell-board-show-active = { $count } filtre uygulanıyor
 shell-board-every-agent = Tüm ajanlar
 shell-board-every-machine = Tüm makineler
 shell-board-every-role = Tüm roller

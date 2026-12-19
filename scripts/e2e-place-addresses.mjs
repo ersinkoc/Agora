@@ -20,7 +20,7 @@ try {
   const here = () => page.locator('nav.shell-bar [aria-current="page"]').first().innerText().then((s) => s.split('\n')[0].trim(), () => '');
   const hashNow = () => page.evaluate(() => window.location.hash);
   // Old and new addresses, each from Home: the place it names is the one marked, and the address is the place's new one.
-  const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Changes', '#/changes'],
+  const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects'],
     ['#/messages', 'Team chat', '#/chat'], ['#/chat', 'Team chat', '#/chat'], ['#/usage', 'Usage', '#/usage'], ['#/office', 'Map', '#/office'],
     ['#/needs', 'Needs you', '#/home/needs'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents']];
   for (const [address, place, written] of table) {
@@ -33,6 +33,7 @@ try {
     const reads = (h) => h === written || (written === '#/projects' && h.startsWith('#/projects/'));
     await page.waitForFunction(([w, p]) => window.location.hash === w || (p && window.location.hash.startsWith(`${w}/`)), [written, written === '#/projects'], { timeout: 3000 }).catch(() => {});
     check(reads(await hashNow()), `${address} then reads ${written} (${await hashNow()})`);
+    if (address === '#/changes') check(await page.locator('main [data-project-view="changes"][aria-current="page"]').count() === 1, '#/changes opens All projects on its Changes tab');
   }
   // S2: a move through the icon bar writes the place's address, and Back and Forward walk them, the place following.
   await goPlace(page, 'Home');

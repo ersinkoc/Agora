@@ -7,7 +7,7 @@ describe('placeOfAddress', () => {
   it('names the place of each old address', () => {
     expect(placeOfAddress('#/needs')).toEqual({ place: 'needs' });
     expect(placeOfAddress('#/board')).toEqual({ place: 'board' });
-    expect(placeOfAddress('#/changes')).toEqual({ place: 'changes' });
+    expect(placeOfAddress('#/changes')).toEqual({ place: 'board', item: '*', section: 'changes' });
     expect(placeOfAddress('#/usage')).toEqual({ place: 'usage' });
     expect(placeOfAddress('#/office')).toEqual({ place: 'office' });
     expect(placeOfAddress('#/messages')).toEqual({ place: 'chat' });
@@ -58,12 +58,14 @@ describe('addressOfPlace (S2: the address the shell writes)', () => {
     }
     expect(addressOfPlace('board', 'id:4f2c')).toBe('#/projects/id%3A4f2c');
     expect(addressOfPlace('needs', 'ap-7')).toBe('#/home/needs/ap-7');
+    // S4: Changes is a tab of Projects now; #/changes lands on All projects (item `*`), written as #/projects/*.
+    expect(addressOfPlace('board', '*')).toBe('#/projects/*');
+    expect(placeOfAddress('#/projects/*')).toEqual({ place: 'board', item: '*' });
   });
   it('keeps the old address of the places that move later, and the window’s for Machines and Settings', () => {
-    expect(addressOfPlace('changes', 'x')).toBe('#/changes');
     expect(addressOfPlace('usage')).toBe('#/usage');
     expect(addressOfPlace('office')).toBe('#/office');
-    for (const place of ['changes', 'usage', 'office'] as const) expect(placeOfAddress(addressOfPlace(place))).toEqual({ place });
+    for (const place of ['usage', 'office'] as const) expect(placeOfAddress(addressOfPlace(place))).toEqual({ place });
     expect(addressOfPlace('machines', 'laptop')).toBe('#/');
     expect(addressOfPlace('settings', 'appearance')).toBe('#/');
   });

@@ -38,7 +38,7 @@ try {
     await shot('board');
     if (!await heading.evaluate(el => {
       const area = el.closest('.shell-scroll');
-      const count = area.querySelector('[data-board-task-count]');
+      const count = area.querySelector('.shell-main-head .shell-meta');
       return area.scrollWidth <= area.clientWidth + 1 && count.getBoundingClientRect().right <= area.getBoundingClientRect().right;
     })) failures.push('board ' + width);
     await nav.getByRole('button', { name: /^Agents/ }).press('Enter');

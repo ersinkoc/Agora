@@ -18,7 +18,8 @@ import { flowKey, useProjectFlow } from '../flows/flowSource';
 import type { BoardModel } from '../net/view';
 import type { BoardPage } from './boardProject';
 
-export type ProjectView = BoardPage;
+/** The views the phone's frame still draws as a strip; the window's project has tabs (`useProjectTabs`) instead. */
+export type ProjectView = Exclude<BoardPage, 'overview' | 'changes'>;
 
 const VIEW: Record<ProjectView, { key: string; icon: IconName }> = {
   columns: { key: 'projects-tab-tasks', icon: 'board' },
@@ -52,6 +53,18 @@ export function useProjectViews(board: BoardModel): ProjectView[] {
   // ADR-0125 Amendment C: the owner turns a shared board's Review on or off there, so the page is there with Review off too.
   const settings = !!review || (!!board.reviewEnabled && (!!notices || !!pickup));
   return projectViewsOf(board, { team: !!team, flow, github, settings });
+}
+
+/** A tab's word. */
+export const projectTabWord = (page: BoardPage): string => (page === 'overview' ? t('projects-tab-overview') : page === 'changes' ? t('ide-tab-changes') : t(VIEW[page].key));
+
+/** The window's project tabs, in the order of ADR-0024 Amendment C: Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub, Settings. A
+ *  section the project does not have is not there. */
+export function useProjectTabs(board: BoardModel): BoardPage[] {
+  const views = useProjectViews(board);
+  const has = (v: ProjectView) => views.includes(v);
+  return ['overview', 'columns', ...(has('flow') ? ['flow' as const] : []), ...(has('team') ? ['team' as const] : []), 'workspaces', 'changes',
+    ...(has('github') ? ['github' as const] : []), ...(has('settings') ? ['settings' as const] : [])];
 }
 
 /** How many of the strip's own views fit in `room` px, given each one's width, More's width, and whether More is drawn anyway. The

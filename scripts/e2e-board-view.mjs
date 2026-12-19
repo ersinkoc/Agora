@@ -7,6 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { openProjectTab } from './e2e-frame.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -176,6 +177,7 @@ try {
   await page.setViewportSize({ width: 800, height: 844 });
   const bar = page.locator('nav.shell-bar').getByRole('button', { name: /^Projects/ });
   if ((await bar.getAttribute('aria-current')) !== 'page') await bar.click();
+  await openProjectTab(page, 'columns');
   const lanes = '[data-board-frame] [data-board-lanes]';
   await page.waitForFunction((l) => document.querySelector(`${l} [data-task-id]`), lanes);
   for (const listed of [true, false]) {

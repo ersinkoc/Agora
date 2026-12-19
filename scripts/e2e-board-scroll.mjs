@@ -20,6 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { openProjectTab } from './e2e-frame.mjs';
 
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(process.env.AGORA_SCREENSHOTS) : '';
 if (shots) mkdirSync(shots, { recursive: true });
@@ -137,6 +138,7 @@ try {
       await page.waitForSelector('nav.shell-bar', { timeout: 30000 });
       const b = page.locator('nav.shell-bar').getByRole('button', { name: /^Projects/ });
       if ((await b.getAttribute('aria-current')) !== 'page') await b.click();
+      await openProjectTab(page, 'columns');
     }
     await page.waitForFunction(() => {
       const f = document.querySelector('[data-board-frame]');

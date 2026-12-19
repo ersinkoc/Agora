@@ -401,6 +401,16 @@ projects-task-count =
 projects-tabs = Project views
 projects-tab-tasks = Tasks
 projects-tab-workspaces = Workspaces
+projects-tab-overview = Overview
+projects-chip-all = All
+projects-chip-mine = Mine
+project-row-waiting = { $count ->
+    [one] 1 waits for you
+   *[other] { $count } wait for you
+}
+project-overview-agents-empty = No agent works in this project now.
+project-overview-tokens = Tokens used
+project-overview-tokens-count = { $tokens } tokens
 projects-tab-settings = Project settings
 projects-tab-more = More
 projects-tab-more-on = More: { $name }
@@ -5275,10 +5285,6 @@ shell-board-quiet = Quiet projects
 shell-board-removed = Removed
 # t-5494: above a board whose project the person removed from their list, opened by a link.
 shell-board-not-listed = Not in your list
-shell-board-show-active = { $count ->
-    [one] 1 filter in force
-   *[other] { $count } filters in force
-}
 shell-board-every-agent = Every agent
 shell-board-every-machine = Every machine
 shell-board-every-role = Every role

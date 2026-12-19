@@ -78,7 +78,7 @@ import { typingPlaces } from '../terminal/typingChoice';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
-import { BoardProjectPage, type BoardPage } from '../shell/boardProject';
+import { BoardProjectPage, type ProjectSection } from '../shell/boardProject';
 import { ProjectViews, useProjectViews } from '../shell/projectViews';
 import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
@@ -790,7 +790,7 @@ function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machi
     setChosen(phoneBoardId(next));
     try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
   };
-  const [detail, setDetail] = useState<{ project: string; page: Exclude<BoardPage, 'columns'> }>();
+  const [detail, setDetail] = useState<{ project: string; page: ProjectSection }>();
   const views = useProjectViews(board ?? PHONE_NO_BOARD);
   const selected = board && phoneBoardId(board);
   // The first role replaces the empty copy with a machine board for this team alone.

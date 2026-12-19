@@ -7,6 +7,12 @@ click it to copy it, and type it (or only its digits) in the filter to find the 
 opens the task's details in Projects from anywhere in the window, and so does a click on a task's number written in Team chat, an
 agent's reply or a task's details. Use `agora manual mesh` for tool arguments.
 
+A project opens on its **Overview**: what needs you and what waits for Review come first, then its agents, how its tasks stand,
+its changes and the tokens its agents used. The tabs under the project's name are Overview, Tasks, Flow, Team, Workspaces,
+Changes, GitHub and Project settings; a tab the project does not have is not shown, and Project settings is always last. Above the columns, chips set
+the sort order, the grouping and the agent, machine, role, label and priority filters. The list beside the project starts with
+**All projects**; its chips **All** and **Mine** (projects where one of your own agents works) narrow it.
+
 If **This board's saved copy could not be read** appears above **Tasks**, the shared board is unavailable.
 Members and viewers can ask the hub owner for help. The owner can choose **Download the saved copy**.
 Keep that file. **Start a new board…** starts an empty board after the download has been checked.
