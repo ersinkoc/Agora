@@ -482,6 +482,9 @@ message AgentUnreadChanged {
   repeated fixed64 keys = 4;
   // ADR-0180. A current reason for waiting direct mail, only with mesh.unread_wake.v1.
   UnreadWakeReason wake_reason = 5;
+  // ADR-0190 Amendment B (t-11064): the latest host wake's outcome; sent only with mesh.unread_wake_outcome.v1, and cleared when
+  // the count drops to 0 as wake_reason is.
+  UnreadWakeOutcome wake_outcome = 6;
 }
 
 enum UnreadWakeReason {
@@ -491,6 +494,14 @@ enum UnreadWakeReason {
   UNREAD_WAKE_REASON_FIRST_TURN = 3;
   UNREAD_WAKE_REASON_BUSY = 4;
   UNREAD_WAKE_REASON_LOCAL_POLICY = 5;
+}
+
+// ADR-0190 Amendment B (t-11064): what the bound host's acknowledgement said for the latest wake of this agent, only with
+// mesh.unread_wake_outcome.v1 and while count > 0. Words only, no message id, body or host text.
+enum UnreadWakeOutcome {
+  UNREAD_WAKE_OUTCOME_UNSPECIFIED = 0;
+  UNREAD_WAKE_OUTCOME_STARTED = 1;
+  UNREAD_WAKE_OUTCOME_ACCEPTED_WAITING = 2;
 }
 
 message AgentSessionReported {

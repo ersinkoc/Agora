@@ -1,0 +1,8 @@
+{
+  "to": "agent-224",
+  "body": "notice=started count=2 route=host reason=ok",
+  "origin": "gmktec",
+  "fromAgent": "agent-40",
+  "nodeNotice": "outcome",
+  "replyTo": "m-42"
+}

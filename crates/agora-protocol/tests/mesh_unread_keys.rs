@@ -133,6 +133,7 @@ fn sixty_four_keys_cost_at_most_512_bytes_more() {
         oldest_at_ms: 1_796_479_700_000,
         keys: Vec::new(),
         wake_reason: 0,
+        wake_outcome: 0,
     };
     let with = v1::AgentUnreadChanged {
         keys: vec![u64::MAX; 64],

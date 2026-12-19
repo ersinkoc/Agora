@@ -106,10 +106,11 @@ pub fn for_link<'a, S: AsRef<str>>(payload: &'a [u8], agreed: &[S]) -> Cow<'a, [
         Some(handshake::MESH_UNREAD_V1) => {
             let keys = has(handshake::MESH_UNREAD_KEYS_V1);
             let wake = has(handshake::MESH_UNREAD_WAKE_V1);
-            if keys && wake {
+            let outcome = has(handshake::MESH_UNREAD_WAKE_OUTCOME_V1);
+            if keys && wake && outcome {
                 Cow::Borrowed(payload)
             } else {
-                filter_unread(payload, keys, wake)
+                filter_unread(payload, keys, wake, outcome)
             }
         }
         Some(_) => Cow::Borrowed(payload),
@@ -145,20 +146,25 @@ pub fn without_items_not_given(payload: &[u8]) -> Cow<'_, [u8]> {
 /// ADR-0147 Amendment B: an unread count without its keys, as a link that did not agree on `mesh.unread_keys.v1` gets it; any other
 /// event, or a count that carries none, unchanged (borrowed).
 pub fn without_unread_keys(payload: &[u8]) -> Cow<'_, [u8]> {
-    filter_unread(payload, false, true)
+    filter_unread(payload, false, true, true)
 }
 
-fn filter_unread(payload: &[u8], keys: bool, wake: bool) -> Cow<'_, [u8]> {
+fn filter_unread(payload: &[u8], keys: bool, wake: bool, outcome: bool) -> Cow<'_, [u8]> {
     match Event::decode(payload) {
         Ok(mut ev) => match ev.body.as_mut() {
             Some(Body::AgentUnreadChanged(u))
-                if (!keys && !u.keys.is_empty()) || (!wake && u.wake_reason != 0) =>
+                if (!keys && !u.keys.is_empty())
+                    || (!wake && u.wake_reason != 0)
+                    || (!outcome && u.wake_outcome != 0) =>
             {
                 if !keys {
                     u.keys.clear();
                 }
                 if !wake {
                     u.wake_reason = 0;
+                }
+                if !outcome {
+                    u.wake_outcome = 0;
                 }
                 Cow::Owned(ev.encode_to_vec())
             }
@@ -403,6 +409,7 @@ mod tests {
                 oldest_at_ms: 5,
                 keys,
                 wake_reason: 0,
+                wake_outcome: 0,
             })))
         };
         let full = count(vec![7, 8]).encode_to_vec();
@@ -448,6 +455,38 @@ mod tests {
         .encode_to_vec();
         assert!(tricky.windows(2).any(|w| w == [0xEA, 0x07]));
         assert_eq!(needed_capability(&tricky), None);
+    }
+
+    /// ADR-0190 Amendment B: an unread count carries the host wake's outcome only to a hub that agreed on
+    /// `mesh.unread_wake_outcome.v1` too; one that agreed on the count alone gets it without the outcome.
+    #[test]
+    fn an_unread_count_carries_its_wake_outcome_only_on_a_link_that_agreed_on_it() {
+        let count = |outcome: i32| {
+            event(Some(Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+                agent_id: "agent-3".into(),
+                count: 3,
+                oldest_at_ms: 5,
+                wake_outcome: outcome,
+                ..Default::default()
+            })))
+        };
+        let full = count(v1::UnreadWakeOutcome::Started as i32).encode_to_vec();
+        let both = [
+            handshake::MESH_UNREAD_V1,
+            handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
+        ];
+        assert!(matches!(for_link(&full, &both), Cow::Borrowed(b) if b == full.as_slice()));
+        let older = [handshake::MESH_UNREAD_V1];
+        assert_eq!(
+            Event::decode(for_link(&full, &older).as_ref()).unwrap(),
+            count(0)
+        );
+        // Outcome alone agreed: the count itself is not, so the body goes.
+        assert_eq!(
+            Event::decode(for_link(&full, &[handshake::MESH_UNREAD_WAKE_OUTCOME_V1]).as_ref())
+                .unwrap(),
+            event(None)
+        );
     }
 
     #[test]

@@ -118,6 +118,10 @@ pub const MESH_UNREAD_V1: &str = "mesh.unread.v1";
 pub const MESH_UNREAD_KEYS_V1: &str = "mesh.unread_keys.v1";
 /// ADR-0180. Bounded wake reasons on unread counts.
 pub const MESH_UNREAD_WAKE_V1: &str = "mesh.unread_wake.v1";
+/// ADR-0190 Amendment B (t-11064): the node sends `AgentUnreadChanged.wake_outcome` (the bound host's acknowledgement outcome,
+/// words only) only on a link that negotiated this together with `mesh.unread.v1`; the hub keeps the last in
+/// `AgentSnapshot.unread_wake_outcome`. Named in the schema step; offered by nobody until the node and hub steps.
+pub const MESH_UNREAD_WAKE_OUTCOME_V1: &str = "mesh.unread_wake_outcome.v1";
 /// ADR-0175 decision 6 (t-6332): the node sends `AgentReachChanged` (how mail reaches an agent, in words) only on a link that negotiated
 /// this; the hub keeps the last in `AgentSnapshot.mesh_reach` and `mesh_reach_reason`. Named in the schema step; offered by nobody until
 /// the node and hub steps.
@@ -129,6 +133,10 @@ pub const FLOW_USE_V1: &str = "flow.use.v1";
 /// machine), and the hub carries it only between two nodes that agreed on this. Named in the schema step; offered by nobody until the
 /// node and hub steps.
 pub const MESH_NOTICE_V1: &str = "mesh.notice.v1";
+/// ADR-0190 Amendment B (t-11064): a node's `delivery_outcome` notice about its host-mode agent to a sender on another machine
+/// travels as `MeshPost.node_notice` word `outcome` and is relayed only between two nodes that agreed on this. Named in the schema
+/// step; offered by nobody until the node and hub steps.
+pub const MESH_WAKE_NOTICE_V1: &str = "mesh.wake_notice.v1";
 /// ADR-0161: the node sends `AgentActivity` frames (an agent's one-line activity, kind `AGENT_ACTIVITY` on the events stream, memory
 /// only) only on a link that negotiated this; the hub keeps the last line in `AgentSnapshot.activity` and lists it to windows.
 pub const AGENT_ACTIVITY_V1: &str = "agent.activity.v1";
@@ -401,9 +409,11 @@ pub const NAMED: &[&str] = &[
     MESH_UNREAD_V1,
     MESH_UNREAD_KEYS_V1,
     MESH_UNREAD_WAKE_V1,
+    MESH_UNREAD_WAKE_OUTCOME_V1,
     MESH_REACH_V1,
     FLOW_USE_V1,
     MESH_NOTICE_V1,
+    MESH_WAKE_NOTICE_V1,
     AGENT_ACTIVITY_V1,
     TEAM_CHAT_POST_V1,
     MESH_BROADCAST_V1,

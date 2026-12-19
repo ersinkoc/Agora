@@ -1243,6 +1243,7 @@ pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -
         oldest_at_ms: now.oldest_at_ms,
         keys: now.keys,
         wake_reason: now.wake_reason as i32,
+        wake_outcome: 0,
     })
 }
 

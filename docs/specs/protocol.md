@@ -3519,6 +3519,16 @@ The hub clears an unnegotiated or unknown reason before storing the row and clea
 The window shows a short explanation in the pane header and the full one in the unread tooltip.
 An older producer or a missing observation leaves the usual count alone.
 
+**Wake outcome (ADR-0190 Amendment B).** On a node link that negotiated `mesh.unread.v1` and `mesh.unread_wake_outcome.v1`,
+`AgentUnreadChanged.wake_outcome` (6) names what the bound host's acknowledgement said for the latest wake:
+`UNREAD_WAKE_OUTCOME_STARTED` (the host started a turn) or `UNREAD_WAKE_OUTCOME_ACCEPTED_WAITING` (it accepted the wake without
+starting a turn). Words only, no message id, body or host text. A change to the outcome follows the same five-second limit as a
+count change, and it is cleared when the count drops to 0 as `wake_reason` is; on any other link `gated_events::for_link` strips
+the field. The hub keeps the last outcome in `AgentSnapshot.unread_wake_outcome` (69), cleared with the unread state; an older hub
+or window ignores the field. For a sender on another machine, the outcome notice uses `MeshPost.node_notice` word `outcome` only
+between nodes that agreed on `mesh.wake_notice.v1`; its body shape is in `docs/specs/mesh-tools.md`. Fixtures:
+`schema/fixtures/mesh-unread-wake-outcome/` (`crates/agora-protocol/tests/mesh_unread_wake_outcome.rs`).
+
 ### How mail reaches an agent (ADR-0175 decision 6)
 
 So that the window can say an agent cannot receive mail, and a sender on another machine can be told its message waits unread, the

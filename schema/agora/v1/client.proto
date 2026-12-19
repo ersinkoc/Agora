@@ -227,6 +227,9 @@ message AgentSnapshot {
   UnreadWakeReason unread_wake_reason = 67;
   // ADR-0060 Amendment B: AgentStarted.resume_permission_reason for this run.
   optional string resume_permission_reason = 68;
+  // ADR-0190 Amendment B (t-11064): the last AgentUnreadChanged.wake_outcome kept for a window that opens later; cleared with
+  // unread_messages, absent when no host outcome is known.
+  UnreadWakeOutcome unread_wake_outcome = 69;
   // ADR-0197 (t-11275): the agent's latest `AgentResources` while it runs; unset when none was sent (an older node, one that does not
   // offer `agent.resources.v1`) and cleared when it stops.
   AgentResources resources = 70;

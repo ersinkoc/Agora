@@ -1237,6 +1237,7 @@ pub(crate) mod tests {
                     oldest_at_ms: 900,
                     keys,
                     wake_reason: 0,
+                    wake_outcome: 0,
                 })),
             }
             .encode_to_vec()

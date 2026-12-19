@@ -1,0 +1,12 @@
+{
+  "producerId": "node-fixture",
+  "seq": "46",
+  "atMs": "1796480002000",
+  "agentUnreadChanged": {
+    "agentId": "agent-1",
+    "count": 2,
+    "oldestAtMs": "1796480000000",
+    "wakeReason": "UNREAD_WAKE_REASON_BUSY",
+    "wakeOutcome": "UNREAD_WAKE_OUTCOME_STARTED"
+  }
+}
