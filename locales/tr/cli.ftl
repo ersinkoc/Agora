@@ -969,7 +969,10 @@ doctor-root-update-watcher = Root güncelleyicisinin izleyicisi çalışmıyor (
 doctor-root-update-service-folder = Oturum açma hizmetlerinin çalıştırdığı Agora klasörü kayıtlarından okunamıyor ({ $detail }), bu yüzden agora update sürümleri root güncelleyicisine iletmiyor. Onları agora service install ile yeniden kurun.
 doctor-host-events-unknown = Son bir saatte buradaki host kipindeki ajanlar Agora'nın bilmediği { $count } olay adı bildirdi, her ajan çalışması için bir kez sayıldı (en yenisi: { $detail }); hiçbiri bir şey değiştirmedi. Ajanın daha yeni bir sürümü, Agora'nın bu sürümünün henüz bilmediği adlar kullanıyor olabilir.
 doctor-host-protocol = { $mode ->
-    [host] { $detail } host kipinde çalışıyor: programı kendi durumunu bildiriyor ve uyandırmayı bir bildirim olarak alıyor (protokol { $protocol }; araç { $version } diyor).
+    [host] { $detail } host kipinde çalışıyor: programı kendi durumunu bildiriyor ve uyandırmayı bir bildirim olarak alıyor (protokol { $protocol }; araç { $version } diyor).{ $standby ->
+        [true] { " " }Bu araç, uyandırıldığında yeni bir tur başlatmayı desteklediğini bildiriyor.
+       *[false] { "" }
+    }
    *[screen] { $detail } ekran kurallarıyla ve yazılan uyandırmayla çalışıyor: programı { $why ->
         [missing] bulunamadı
         [failed] host denetimine zamanında yanıt vermedi

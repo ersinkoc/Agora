@@ -1027,7 +1027,10 @@ doctor-host-events-unknown = In the last hour, agents in host mode here reported
        *[other] { $count } event names
     } Agora does not know, counted once per agent run (the newest: { $detail }); each changed nothing. A newer version of the agent may use names this version of Agora does not know yet.
 doctor-host-protocol = { $mode ->
-    [host] { $detail } runs in host mode: its program reports its own state and takes its wake as a notification (protocol { $protocol }; the tool says { $version }).
+    [host] { $detail } runs in host mode: its program reports its own state and takes its wake as a notification (protocol { $protocol }; the tool says { $version }).{ $standby ->
+        [true] { " " }This host advertises support for starting a turn on wake.
+       *[false] { "" }
+    }
    *[screen] { $detail } runs on its screen rules and the typed wake: its program { $why ->
         [missing] was not found
         [failed] did not answer the host check in time

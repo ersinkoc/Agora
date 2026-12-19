@@ -30,7 +30,8 @@ How the machine decides, step by step:
    `[host]`, ADR-0190 decision 1).
 2. **The choice.** If `agoraVersions` holds a version the machine speaks, from `min = 1` up to the machine's highest, the start
    command gets `--from-agora`. Otherwise WrongStack runs as a screen agent, as before. `agora doctor` says which was chosen: its
-   `host-protocol` line names the kind, the version the tool reported, and `host` or `screen`.
+   `host-protocol` line names the kind, the version the tool reported, and `host` or `screen`. It also says when the host advertises
+   support for starting a turn on wake.
 3. **The version.** The machine speaks version 2 (ADR-0190 Amendment A). A tool that lists `[1, 2]` gets 2. One that lists only `[1]`
    gets 1.
 4. **The four variables.** A host run gets exactly these (`HOST_ENV`, `crates/agora-node/src/supervisor/host_launch.rs`):
@@ -152,7 +153,8 @@ it):
 
 With `turn`, the agent reads and answers its mail by itself, with no person at the terminal. It is set on all four machines today.
 WrongStack's next release (1.8.17, on its main, not tagged yet) makes `turn` the default under `--from-agora`, and lists the feature
-word `standby` in its probe answer (ADR-0190 Amendment B, W0). A notification never answers or approves anything, and it cannot change
+word `standby` in its probe answer (ADR-0190 Amendment B, W0). The machine reads this exact word through the manifest’s
+`[host] features_path`. An older host can still receive notifications. Only the acknowledgement says whether a turn started. A notification never answers or approves anything, and it cannot change
 permissions, tools, the model or policy. WrongStack takes it only from the mesh server it adopted, and writes each one and its outcome
 to its session journal as a `host_notice` event.
 
@@ -247,9 +249,6 @@ These are the project's rules for people and agents that work beside a WrongStac
   - the job wrapper on Windows;
   - no per-cargo posts;
   - the `doctor` checks.
-- **The `standby` feature word.** The machine does not read the probe's `features` yet. ADR-0190 Amendment B (W0) adds
-  `features_path` to the manifest's `[host]` so the machine can see `standby`. Until then the wake works as section 2 says, and the
-  feature only tells WrongStack's own behaviour.
 - **`agora_work` on blackview.** WrongStack's `agora_work` tool cannot push on blackview: it answers "Restart this Agora session…". It
   also wants an `AGORA_LEADER_ID` variable, which Agora never sets. A host learns its id from `workspace_status`, and the leader from
   `team_status`.

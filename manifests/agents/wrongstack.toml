@@ -1,8 +1,8 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.19.1"
-# Engine 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
-min_engine = 45
+version = "2026.12.20.1"
+# Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
+min_engine = 46
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -73,6 +73,7 @@ args = ["--from-agora"]
 probe = ["--version", "--json"]
 version_path = "hostProtocol.version"
 versions_path = "hostProtocol.agoraVersions"
+features_path = "hostProtocol.features"
 min = 1
 
 [skills]

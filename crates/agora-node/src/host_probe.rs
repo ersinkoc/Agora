@@ -55,7 +55,11 @@ impl NotHost {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     /// Host mode, speaking `protocol` (`AGORA_HOST_PROTOCOL`); `reported` is the tool's own host protocol version.
-    Host { reported: u64, protocol: u32 },
+    Host {
+        reported: u64,
+        protocol: u32,
+        standby: bool,
+    },
     /// Screen rules and the typed wake; `reported` when the tool said a version at all.
     Screen { reported: Option<u64>, why: NotHost },
 }
@@ -96,6 +100,18 @@ pub fn choose(spec: &HostSpec, answer: Result<&[u8], NotHost>) -> Choice {
         Some(protocol) => Choice::Host {
             reported: version,
             protocol,
+            standby: spec
+                .features_path
+                .as_deref()
+                .and_then(|path| at(&value, path))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|words| {
+                    words.len() <= 16
+                        && words
+                            .iter()
+                            .all(|word| word.as_str().is_some_and(|s| s.len() <= 32))
+                        && words.iter().any(|word| word == "standby")
+                }),
         },
         None => screen(Some(version), NotHost::NoCommonVersion),
     }
@@ -134,10 +150,11 @@ fn stamp(program: &Path) -> Option<(u64, SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
-type Key = (PathBuf, Vec<String>);
+// The same probe can be interpreted through different manifest paths or minimum versions.
+type Key = (PathBuf, HostSpec);
 type Kept = HashMap<Key, ((u64, SystemTime), Choice)>;
 
-/// The probes' answers, kept per program file (and probe arguments) while the file is unchanged, and the probes running now.
+/// The probes' answers, kept per program file and host specification while the file is unchanged, and the probes running now.
 #[derive(Default)]
 pub struct Probes {
     kept: Mutex<Kept>,
@@ -159,7 +176,7 @@ impl Probes {
                 why: NotHost::Missing,
             });
         };
-        let key = (program.to_path_buf(), spec.probe.clone());
+        let key = (program.to_path_buf(), spec.clone());
         locked(&self.kept)
             .get(&key)
             .filter(|(at, _)| *at == now)
@@ -181,7 +198,7 @@ impl Probes {
         if self.cached(program, spec).is_some() {
             return;
         }
-        let key = (program.to_path_buf(), spec.probe.clone());
+        let key = (program.to_path_buf(), spec.clone());
         if !locked(&self.running).insert(key.clone()) {
             return;
         }
@@ -212,10 +229,7 @@ impl Probes {
         };
         let answer = probe(program, spec);
         let choice = choose(spec, answer.as_deref().map_err(|why| *why));
-        locked(&self.kept).insert(
-            (program.to_path_buf(), spec.probe.clone()),
-            (before, choice),
-        );
+        locked(&self.kept).insert((program.to_path_buf(), spec.clone()), (before, choice));
         choice
     }
 }
@@ -266,10 +280,11 @@ pub fn doctor_checks(
 
 /// The doctor line for one kind's choice.
 fn check_of(kind: &str, choice: Choice) -> crate::doctor::Check {
+    let standby = matches!(choice, Choice::Host { standby: true, .. });
     let (mode, version, protocol, why) = match choice {
-        Choice::Host { reported, protocol } => {
-            ("host", reported.to_string(), protocol.to_string(), "")
-        }
+        Choice::Host {
+            reported, protocol, ..
+        } => ("host", reported.to_string(), protocol.to_string(), ""),
         Choice::Screen { reported, why } => (
             "screen",
             reported.map(|v| v.to_string()).unwrap_or_default(),
@@ -286,6 +301,7 @@ fn check_of(kind: &str, choice: Choice) -> crate::doctor::Check {
             ("version", version),
             ("protocol", protocol),
             ("why", why.to_string()),
+            ("standby", standby.to_string()),
         ],
     }
 }
@@ -301,7 +317,36 @@ mod tests {
             probe: vec!["--version".into(), "--json".into()],
             version_path: "hostProtocol.version".into(),
             versions_path: "hostProtocol.agoraVersions".into(),
+            features_path: None,
             min,
+        }
+    }
+
+    #[test]
+    fn standby_requires_the_exact_word_in_a_valid_feature_list() {
+        use serde_json::json;
+        let mut spec = spec(1);
+        let probe = |spec: &HostSpec, words| {
+            let answer = json!({"hostProtocol":{"version":1,"agoraVersions":[1,2]}, "optional":{"words":words}});
+            let Choice::Host { standby, .. } = choose(spec, Ok(answer.to_string().as_bytes()))
+            else {
+                panic!("optional features must not change host negotiation")
+            };
+            standby
+        };
+        assert!(!probe(&spec, json!(["standby"])));
+        spec.features_path = Some("optional.words".into());
+        assert!(probe(&spec, json!(["unknown", "standby", "a".repeat(32)])));
+        assert!(probe(&spec, json!(vec!["standby"; 16])));
+        for invalid in [
+            json!(null),
+            json!("standby"),
+            json!(["Standby", "standby ", "standby.turn"]),
+            json!(["standby", false]),
+            json!(["standby", "é".repeat(17)]),
+            json!(vec!["standby"; 17]),
+        ] {
+            assert!(!probe(&spec, invalid));
         }
     }
 
@@ -309,7 +354,11 @@ mod tests {
     #[test]
     fn the_probe_answer_chooses_host_mode_or_the_screen() {
         let choose = |text: &str| choose(&spec(1), Ok(text.as_bytes()));
-        let host = |reported, protocol| Choice::Host { reported, protocol };
+        let host = |reported, protocol| Choice::Host {
+            reported,
+            protocol,
+            standby: false,
+        };
         let screen = |reported, why| Choice::Screen { reported, why };
         assert_eq!(
             choose(r#"{"hostProtocol":{"version":1,"agoraVersions":[1,2]}}"#),
@@ -420,10 +469,15 @@ mod tests {
         let host = Choice::Host {
             reported: 1,
             protocol: 2,
+            standby: false,
         };
         assert_eq!(probes.choice(&program, &spec(1)), host);
         assert_eq!(probes.choice(&program, &spec(1)), host);
         assert_eq!(ran(), 1, "kept while the file is unchanged");
+
+        let mut other = spec(1);
+        other.features_path = Some("hostProtocol.features".into());
+        assert_eq!(probes.cached(&program, &other), None);
 
         // Changed (another size): asked again.
         write(r#"printf '{"name":"older-tool"}\n'"#);
@@ -503,6 +557,7 @@ mod tests {
         let host = Choice::Host {
             reported: 1,
             protocol: 1,
+            standby: false,
         };
         assert_eq!(probes.cached(&program, &spec(1)), Some(host));
         probes.warm(&program, &spec(1));
@@ -529,13 +584,15 @@ mod tests {
         .unwrap();
         let spec = manifest.host.unwrap();
         assert_eq!(spec.args, ["--from-agora"]);
+        assert_eq!(spec.features_path.as_deref(), Some("hostProtocol.features"));
         let answer =
             include_bytes!("../../../manifests/agents/fixtures/wrongstack/host_probe_1_8_16.json");
         assert_eq!(
             choose(&spec, Ok(answer)),
             Choice::Host {
                 reported: 1,
-                protocol: 2
+                protocol: 2,
+                standby: false,
             }
         );
     }
@@ -585,11 +642,21 @@ mod tests {
 
     #[test]
     fn the_doctor_line_says_the_mode_the_version_and_why() {
+        let capable = check_of(
+            "fake",
+            Choice::Host {
+                reported: 2,
+                protocol: 2,
+                standby: true,
+            },
+        );
+        assert!(capable.args.contains(&("standby", "true".to_string())));
         let c = check_of(
             "wrongstack",
             Choice::Host {
                 reported: 1,
                 protocol: 1,
+                standby: false,
             },
         );
         assert_eq!((c.id, c.detail.as_str()), ("host-protocol", "wrongstack"));
@@ -600,6 +667,7 @@ mod tests {
                 ("version", "1".to_string()),
                 ("protocol", "1".to_string()),
                 ("why", String::new()),
+                ("standby", "false".to_string()),
             ]
         );
         let c = check_of(

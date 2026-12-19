@@ -45,7 +45,8 @@ use serde::Deserialize;
 /// (`[accounts] config_dir_env`, ADR-0134), else the kind's `[sessions] config_dir` (t-6641).
 /// 44: `[accounts] credential_fd_env` may name two logins (t-6741): a start still passes one, the others are set nowhere.
 /// 45: `[[launch.option]] off_args`, what a resume adds for a permission-skipping option it does not restore (ADR-0060 Amendment B, t-11427).
-pub const ENGINE_VERSION: u32 = 45;
+/// 46: optional `[host] features_path` for a host probe (ADR-0190 Amendment B).
+pub const ENGINE_VERSION: u32 = 46;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -403,7 +404,7 @@ pub enum McpMethod {
 /// `--version --json`, a fixed argv): its JSON answer holds the tool's host protocol version at `version_path` and the list of Agora
 /// protocol versions it speaks at `versions_path`. The node hosts it when that list holds a version from `min` up to the highest the
 /// node speaks; otherwise the kind runs as without the section (screen rules, the typed wake).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostSpec {
     /// Added to the launch command in host mode (WrongStack: `--from-agora`).
@@ -414,6 +415,8 @@ pub struct HostSpec {
     pub version_path: String,
     /// Dotted path in the probe's JSON to the Agora protocol versions the tool can speak (a list of integers).
     pub versions_path: String,
+    /// Optional dotted path to the host features array (engine 46).
+    pub features_path: Option<String>,
     /// The lowest protocol version the node will host (at least 1).
     pub min: u32,
 }
@@ -448,6 +451,7 @@ impl HostSpec {
             && words(&self.probe)
             && path(&self.version_path)
             && path(&self.versions_path)
+            && self.features_path.as_deref().is_none_or(path)
             && self.min >= 1
     }
 }
@@ -1956,7 +1960,10 @@ impl Manifest {
         }
         // ADR-0190: an engine that does not know `[host]` refuses the manifest by its `min_engine`, so none half-reads it.
         if let Some(h) = &self.host {
-            if !h.valid() || self.min_engine < 42 {
+            if !h.valid()
+                || self.min_engine < 42
+                || (h.features_path.is_some() && self.min_engine < 46)
+            {
                 return Err(invalid("host"));
             }
         }
@@ -5323,6 +5330,28 @@ mod host_tests {
     }
 
     const GOOD: &str = "args = [\"--from-agora\"]\nprobe = [\"--version\", \"--json\"]\nversion_path = \"hostProtocol.version\"\nversions_path = \"hostProtocol.agoraVersions\"\nmin = 1\n";
+
+    #[test]
+    fn features_path_is_optional_bounded_and_versioned() {
+        let parse = |engine, path: &str| {
+            Manifest::parse(&with(engine, &format!("{GOOD}features_path = {path:?}")))
+        };
+        let path = "hostProtocol.features";
+        assert!(parse(45, path).is_err());
+        assert_eq!(
+            parse(46, path)
+                .unwrap()
+                .host
+                .unwrap()
+                .features_path
+                .as_deref(),
+            Some(path)
+        );
+        assert!(parse(46, &"a".repeat(128)).is_ok());
+        for bad in ["", "a..b", "features[0]", &"a".repeat(129)] {
+            assert!(parse(46, bad).is_err());
+        }
+    }
 
     /// ADR-0190 slice 1: the section parses at engine 42 and is refused below it (an older engine would ignore it); an unknown key, a
     /// shell word in `probe` or `args`, a bad path and `min = 0` are refused; a kind without it has none.
