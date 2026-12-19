@@ -373,7 +373,10 @@ session events, no schema change): yes or no?
 
 ## Amendment B. A wake's answer reaches the sender and the window (t-11064)
 
-Status: Proposed 2026-12-19 (waits for the maintainer's decision; no schema or code built from it)
+Status: Accepted 2026-12-19, the maintainer's "1 ve 2 için evet" (relayed by agent-224, about 12:50), schema included, with
+every recommendation: W0 (`features_path`, the exact `standby` word), W2 (`UnreadWakeOutcome`, `AgentUnreadChanged.wake_outcome = 6`,
+`AgentSnapshot.unread_wake_outcome = 69`, `mesh.unread_wake_outcome.v1`), S1 (`delivery_outcome`, `mesh.wake_notice.v1`) and identity
+option (b) (`workspace_status`'s `you: true` row)
 Date: 2026-12-19
 Task: t-11064
 

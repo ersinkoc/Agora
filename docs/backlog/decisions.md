@@ -26,21 +26,6 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
-### 2026-12-19 · A wake's answer reaches the sender and the window (ADR-0190 Amendment B, Proposed, t-11064)
-
-[ADR-0190 Amendment B](../adr/0190-a-host-protocol-for-terminal-agents.md#amendment-b-a-wakes-answer-reaches-the-sender-and-the-window-t-11064)
-is Proposed and waits for the maintainer's decision. It would carry the host's acknowledgement (`turn_started` and its reason) to the
-window and the sender, which today only the node's local `mesh-notices.log` names. It also proposes reading the host probe's feature
-list through an optional `[host] features_path` and keying on the exact `standby` word for a host surface that can take the
-direct-mail wake as a turn (WrongStack TUI only, wake-as-turn default under `--from-agora`; the existing covered wake path and
-budget stay unchanged, no new wire message). For host identity it recommends option (b): the host reads its own `you: true` row from
-`workspace_status` (exists today) rather than adding a fifth display-only `AGORA_AGENT_ID` variable. Recommendation for the wake
-outcome: a new `UnreadWakeOutcome` enum with `AgentUnreadChanged.wake_outcome = 6` and `AgentSnapshot.unread_wake_outcome = 69`,
-gated by `mesh.unread_wake_outcome.v1` (old windows ignore the new fields instead of misreading an appended enum value), and one
-words-only `delivery_outcome` notice per sender when the acknowledgement arrives, local or through `MeshPost.node_notice` under
-`mesh.wake_notice.v1`. Options, exact proto additions and costs are in the amendment; the no-schema local audit line is
-drafted (t-11064, waits for its read). No code or schema change before the maintainer's word; agent-249 reads the build.
-
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
@@ -49,6 +34,15 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-19 · A wake's answer reaches the sender and the window (ADR-0190 Amendment B, t-11064)
+
+The maintainer answered "1 ve 2 için evet" (relayed by agent-224, 19 December, about 12:50).
+[ADR-0190 Amendment B](../adr/0190-a-host-protocol-for-terminal-agents.md#amendment-b-a-wakes-answer-reaches-the-sender-and-the-window-t-11064)
+is Accepted with every recommendation, schema included: W0 (`[host] features_path` and the exact `standby` word), W2
+(`UnreadWakeOutcome`, `AgentUnreadChanged.wake_outcome = 6`, `AgentSnapshot.unread_wake_outcome = 69`, `mesh.unread_wake_outcome.v1`),
+S1 (one `delivery_outcome` notice per sender, `mesh.wake_notice.v1`) and identity option (b) (the host reads its `you: true` row from
+`workspace_status`). Build order: the no-schema audit line (drafted by agent-289), the schema step, node, hub, window; reader agent-249.
 
 ### 2026-12-19 · Agora runs agents' heavy jobs and shows what each agent uses (ADR-0197, t-11153)
 
