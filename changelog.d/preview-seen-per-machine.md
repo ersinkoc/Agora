@@ -1,0 +1,1 @@
+- The dot on More ⋯ for a new preview suggestion follows each machine's own clock, so a machine whose clock runs ahead no longer hides another machine's later suggestion.

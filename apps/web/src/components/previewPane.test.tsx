@@ -171,7 +171,7 @@ describe('the Preview pane', () => {
       ] })} actions={a} machines={machines} fleet={fleet} />);
     });
     // Shown: the suggestions up to the newest are seen (More ⋯ drops its dot).
-    expect(seen).toHaveBeenLastCalledWith(2);
+    expect(seen).toHaveBeenLastCalledWith('mac', 2);
     const cards = [...host.querySelectorAll('.preview-suggestion')].map((c) => c.textContent);
     expect(cards[1]).toContain('claude-1 started a server on port 5173 (mac)');
     expect(cards[0]).toContain('claude-1 says its app is on port 3000 (mac)');

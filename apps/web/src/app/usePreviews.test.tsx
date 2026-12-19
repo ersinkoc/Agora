@@ -139,13 +139,13 @@ it('says whether a suggestion is unseen until the pane shows it or it is dismiss
   let live = { forwards: [], previewSuggestions: [first] } as unknown as View;
   await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
   expect(got?.state.unseen).toBe(true);
-  await act(async () => { got?.actions.seen?.(5); });
+  await act(async () => { got?.actions.seen?.('laptop', 5); });
   expect(got?.state.unseen).toBe(false);
   // The pane showing an older time never marks a newer one seen.
   const newer = { ...first, atMs: 9 };
   live = { forwards: [], previewSuggestions: [newer] } as unknown as View;
   await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
-  await act(async () => { got?.actions.seen?.(5); });
+  await act(async () => { got?.actions.seen?.('laptop', 5); });
   expect(got?.state.unseen).toBe(true);
   await act(async () => { got?.actions.dismiss?.(newer); });
   expect(got?.state.suggestions).toEqual([]);
@@ -154,5 +154,20 @@ it('says whether a suggestion is unseen until the pane shows it or it is dismiss
   live = { forwards: [], previewSuggestions: [{ ...first, atMs: 12 }] } as unknown as View;
   await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
   expect(got?.state.suggestions.map((s) => s.atMs)).toEqual([12]);
+  expect(got?.state.unseen).toBe(true);
+});
+
+// t-10963: the times are each machine's own clock, so "seen" is kept per machine: a machine whose clock runs ahead never hides a later
+// suggestion of a machine whose clock runs behind.
+it('keeps what the pane has shown per machine, since their clocks differ', async () => {
+  const api = { command: vi.fn() } as unknown as Live;
+  const fast = { node: 'fast', agentId: 'fast/agent-1', port: 3000, note: '', atMs: 9_000 };
+  const slow = { node: 'slow', agentId: 'slow/agent-1', port: 5173, note: '', atMs: 100 };
+  let live = { forwards: [], previewSuggestions: [fast] } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="fast,slow" />); });
+  await act(async () => { got?.actions.seen?.('fast', 9_000); });
+  expect(got?.state.unseen).toBe(false);
+  live = { forwards: [], previewSuggestions: [fast, slow] } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="fast,slow" />); });
   expect(got?.state.unseen).toBe(true);
 });

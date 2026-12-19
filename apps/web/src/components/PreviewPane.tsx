@@ -141,8 +141,16 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   // Shown: now the machines are asked which forwards they hold (`usePreviews`).
   useEffect(() => { if (hasActions) actionsRef.current?.want?.(); }, [hasActions]);
   // Shown: the suggestions on it are seen (More ⋯ drops its dot).
-  const newestSuggestion = state?.suggestions.reduce((m, s) => Math.max(m, s.atMs), 0) ?? 0;
-  useEffect(() => { if (hasActions && newestSuggestion > 0) actionsRef.current?.seen?.(newestSuggestion); }, [hasActions, newestSuggestion]);
+  // The newest suggestion of each machine, by that machine's own time (one string, so the effect runs when one of them changes).
+  const newest = [...(state?.suggestions ?? []).reduce((m, s) => m.set(s.node, Math.max(m.get(s.node) ?? 0, s.atMs)), new Map<string, number>())]
+    .map(([node, ms]) => `${ms}:${node}`).sort().join('\n');
+  useEffect(() => {
+    if (!hasActions) return;
+    for (const line of newest.split('\n')) {
+      const at = line.indexOf(':');
+      if (at > 0) actionsRef.current?.seen?.(line.slice(at + 1), Number(line.slice(0, at)));
+    }
+  }, [hasActions, newest]);
   useEffect(() => {
     const f = currentRef.current;
     const act = actionsRef.current;

@@ -134,8 +134,8 @@ export interface PreviewActions {
   readonly reviewSession?: PreviewReviewSession;
   /** Hides a suggestion's card in this window; a newer suggestion for the same machine and port shows again. */
   readonly dismiss?: (suggestion: PreviewSuggestion) => void;
-  /** The pane showed the suggestions up to this time (a suggestion's `atMs`): those are no longer unseen. */
-  readonly seen?: (upToMs: number) => void;
+  /** The pane showed the suggestions of a machine up to this time (their `atMs`, that machine's clock): those are no longer unseen. */
+  readonly seen?: (node: string, upToMs: number) => void;
 }
 
 /** Reading what a node holds for an agent, each undefined when this window cannot (no hub, an older one). Reads only. */

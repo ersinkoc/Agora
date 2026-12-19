@@ -25,9 +25,10 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
   // Suggestions the person dismissed in this window, by machine, port and time: a newer one for the port shows again.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const dismiss = useCallback((s: PreviewSuggestion) => setDismissed((d) => new Set(d).add(suggestionKey(s))), []);
-  // The newest suggestion the pane has shown, by its own time (the machine's clock, so no clock is compared with this window's).
-  const [seenMs, setSeenMs] = useState(0);
-  const markSeen = useCallback((upTo: number) => setSeenMs((s) => Math.max(s, upTo)), []);
+  // The newest suggestion the pane has shown, per machine and by the suggestion's own time: that is the machine's clock, so no clock is
+  // compared with this window's or with another machine's (t-10963).
+  const [seenMs, setSeenMs] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const markSeen = useCallback((node: string, upTo: number) => setSeenMs((m) => (upTo > (m.get(node) ?? 0) ? new Map(m).set(node, upTo) : m)), []);
   const mayPreview = !!(hub && api && viewed && ownsMachines(role));
   const canSend = mayPreview && role === 'owner' && hubBoundFeedback;
   const feedbackAuthority = useRef({ api, canSend, device, live });
@@ -82,7 +83,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
     };
     const suggestions = (live.previewSuggestions ?? []).filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, suggestions, unseen: suggestions.some((s) => s.atMs > seenMs), device: device?.id, hostname: window.location.hostname },
+      state: { forwards, suggestions, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), device: device?.id, hostname: window.location.hostname },
       actions: {
         open: async (node: string, port: number, expiresSeconds: number) => {
           if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };
