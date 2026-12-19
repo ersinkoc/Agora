@@ -109,6 +109,14 @@ export function KitGallery() {
               <RoleBadge role={role} />
             </span>)}
         </Row>
+        {/* t-11062: the leader's crown is on the avatar at the middle and large sizes only, dashed while its run is away; a helper's corner mark. */}
+        <Row>
+          <AgentAvatar accent="var(--agent-amber)" kind="claude-code" size="s" role={{ role: 'leader' }} />
+          <AgentAvatar accent="var(--agent-amber)" kind="claude-code" role={{ role: 'leader' }} />
+          <AgentAvatar accent="var(--agent-amber)" kind="claude-code" size="l" role={{ role: 'leader' }} />
+          <AgentAvatar accent="var(--agent-amber)" kind="claude-code" size="l" role={{ role: 'leader', away: 'not-running' }} />
+          <span className="text-sm text-muted" data-helper-mark=""><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: 'claude-code · amber' })}</span>
+        </Row>
       </Section>
       <Section title={t('kit-cards')}>
         <div className="grid gap-3 sm:grid-cols-3">
