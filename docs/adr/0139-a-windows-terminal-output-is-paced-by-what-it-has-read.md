@@ -76,3 +76,81 @@ below that is at most 32 KiB of the budget, so the hub never stops for it). Benc
 `a_keys_echo_while_five_other_panes_of_the_window_flood`, a window reading 10 MB/s: echo p95 501 ms unpaced, 27 ms paying credits
 (30 MB/s: 187 and 17 ms); `a_paced_window_is_sent_no_more_than_its_credit` holds the bound, the resumption on a credit and the cap.
 Real browser (`scripts/perf-panes.mjs`, headless Chromium, five panes flooding the same window): p95 358–411 ms before, 94 ms after.
+
+## Amendment A. A key's echo may pass the credit right after the key (t-10990)
+
+Status: Proposed
+Date: 2026-12-19
+Task: t-10990
+
+Proposed by gmktec-ubuntu/agent-59 for the project leader (agent-224), from t-10970's traces (`docs/design/performance.md`, "What
+the window's main thread does while other panes flood"). It changes this ADR's one bound, "at most `RELAY_BUDGET` of relayed payload in
+flight to a paced window", so it needs the maintainer's word. **No `schema/` or protocol change**: the window pays as today; only the hub
+decides what it may send. Nothing is built before that word.
+
+**Why.** With three other panes of the window flooding (headless Chrome on gmktec, `perf-panes.mjs 32`, `PERF_SPLIT`, four runs), a key's
+echo takes p50 2 to 6 ms and p95 25 to 60 ms from leaving the page to coming back (out → back), against 1 to 4 ms quiet. The page pays
+for a terminal's output only once xterm has parsed it (the decision above, to keep the backlog on the hub where it is fair), and xterm
+parses in slices between draws, so the window's 256 KiB is often spent: the echo's frame then waits in the fair queue until a credit
+comes, although it is a few bytes and the person is waiting for it. The rest of out → back is the bytes already in flight ahead of it
+(at most the budget), which no reordering on the hub can pass, and the page taking its WebSocket messages in turn.
+
+**Not yet known: how much of out → back is the wait for room.** The traces time the page's side only. So the first step is to measure,
+not to build: a temporary hub build that notes, for each frame of the typed terminal, when the router queued it, when the relay pass sent
+it and the room at that moment, under `perf-panes.mjs 32` with `PERF_SPLIT` (the page notes when it arrived). If the wait for room is
+most of the 25 to 60 ms, the change below is worth building; if the bytes in flight are, it is not, and option 2 below (a smaller budget
+while a window types) is the lever instead. The measurement and its numbers are added here before the maintainer decides.
+
+**1. The change.** For a short time after a window sends input to a terminal, small output frames of that terminal to that window may go
+out even when the window has no room left, up to a small overdraft:
+
+- **Which frames.** Output (kind 0) of a terminal on a relay of the window whose `TerminalInput` for that same node and terminal the hub
+  forwarded within the last **250 ms** (`ECHO_WINDOW`). The hub sees each `TerminalInput` as it passes it on, and each relay records its
+  client and terminal (`router.rs` `Relay`), so the window's relays of that terminal are found without the node. A snapshot, history,
+  resize or exit frame never passes: those follow the credit as before. A frame from another window's input never counts for this one.
+- **How small.** At most **4 KiB** of payload (`ECHO_FRAME_MAX`). An echo is a few bytes; a shell's or an agent's redraw of its input line
+  is under 2 KiB. A larger frame waits for room as before, so typing into a flooding pane gives it nothing past the credit.
+- **How much.** The frame is counted against the room as every frame is, and may take the room down to **−32 KiB** (`ECHO_OVERDRAFT`),
+  never further. The window's next credits pay the overdraft back first, and no other frame is sent until the room is above 0 again. So
+  a paced window never has more than `RELAY_BUDGET + ECHO_OVERDRAFT` (288 KiB) in flight, whatever the window types or the terminals print.
+- **Where in the order.** In the input window, the head of the typed terminal's own queue is taken before the fair queue's turn (a lane
+  in front of it, `router.rs` `ClientQueue`), and only while that head qualifies. A terminal's own output never reorders: a small frame
+  behind one too large to qualify waits with it, since sending it first would scramble that terminal's byte stream. Only the order
+  across terminals changes, and their streams are independent. The fair queue is otherwise unchanged.
+- **What the hub keeps.** One "last input" instant per window and terminal, on the monotonic clock, dropped after 250 ms or when the
+  relay ends, so it cannot grow with idle subscriptions.
+
+**2. Why it cannot starve the others.** Every frame still counts: what the echo takes past the budget, the other terminals wait for once,
+by at most 32 KiB of the window's reading (about 3 ms at 10 MB/s). The overdraft cannot grow, so it is a fixed debt, not a rate. A frame
+passes only within 250 ms of a key into that very terminal, and only if it is small, so a flooding terminal cannot use it (its frames are
+large), and a terminal that prints many small frames gets at most 32 KiB ahead before it waits like the rest. A window can only overdraw its own budget:
+constant typing by a window allowed to type changes nothing for other windows, and costs the hub at most 32 KiB more in flight per
+paced window. A window that does not pay with credits (an older window) is not paced and is not changed. A window that stops reading still gets nothing past 288 KiB, and falls
+behind and is given a snapshot as before (ADR-0029). The hub refuses a viewer's `TerminalInput` before passing it on (`users.rs`
+`viewer_may`), so a viewer opens no window. An input the node then refuses (a typing grant, ADR-0020) still opens one, and that is
+harmless: it only lets the output of a terminal the window already watches, which it would receive anyway, go up to 32 KiB sooner.
+
+**3. Options weighed.**
+1. **The change above** (recommended if the measurement shows the wait for room). Hub only, a few lines in the relay pass and a lane in
+   the fair queue. It removes the wait for room and nothing else.
+2. **A smaller budget while a window types** (for example 64 KiB for 250 ms after its input). It shortens the bytes in flight ahead of
+   the echo, which option 1 cannot, but it slows every pane of the window while the person types, and the floods' throughput then follows
+   the page's round trip more closely. The lever if the measurement shows the bytes in flight.
+3. **The page pays on arrival for the other panes while an echo is awaited** (window only). This ADR's build measured paying on arrival
+   as moving the backlog into xterm's buffers (p95 300 ms in the browser), and t-3175 measured the page holding the other panes as no
+   change; not proposed.
+
+**4. The bench that proves it.** `crates/agora-hub/tests/flood_latency.rs`: (a) `a_keys_echo_while_five_other_panes_of_the_window_flood`
+with a window that pays credits only after a delay (as xterm does) gains a case with the change, its p95 against today's; (b)
+`a_paced_window_is_sent_no_more_than_its_credit` holds 288 KiB, the overdraft paid back first, and no frame other than the echo's sent
+while the room is below 0; (c) a typed terminal whose small frames keep coming gets at most 32 KiB past the credit; (d) 250 ms after the
+last key nothing passes; (e) on the typed terminal, a 6 KiB frame and then an echo leave in that order. Then `perf-panes.mjs 32` with `PERF_SPLIT` on gmktec and, with the graphics-card renderer, on the Mac
+(`PERF_HEADED=1 PERF_GPU=1`): out → back p95 and the floods' rate, interleaved with today's build. Hub hot path: the benchmark result
+goes in the commit message, and agent-249 reviews before the push.
+
+**5. Questions for the maintainer.**
+1. May a paced window have up to 32 KiB more than its budget in flight, for echoes only (this amendment's change to the bound)?
+2. Build only after the measurement shows the wait for room, or build option 1 at once? (Recommended, agent-249 and the author: only
+   after the measurement; if the bytes in flight dominate, option 1 adds a rule for nothing.)
+3. The values (250 ms, 4 KiB, 32 KiB): fixed as above, or taken from measurements once built? (Recommended: fixed as written for the
+   first build, revisited with the bench's numbers.)
