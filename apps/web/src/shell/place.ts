@@ -15,8 +15,9 @@ export type PlaceId = 'home' | 'needs' | 'agents' | 'board' | 'chat' | 'changes'
 export interface ShellNav {
   readonly place: PlaceId;
   readonly item?: string;
-  /** Go to a place, and to an item in it (undefined keeps none chosen). */
-  readonly go: (place: PlaceId, item?: string) => void;
+  /** Go to a place, and to an item in it (undefined keeps none chosen). `replace` for the place's own choice (the item it opens on when
+   *  none was chosen): its address then takes the place of the one before instead of adding a step to Back (ADR-0024 Amendment C, S2). */
+  readonly go: (place: PlaceId, item?: string, replace?: boolean) => void;
 }
 
 /** What only the window can draw for a place: the panes (Agents' main area), a built-in panel by id, the Agents list. */

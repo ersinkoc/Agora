@@ -1,7 +1,7 @@
 // t-11050 (ADR-0024 Amendment C, S1): the addresses of the window's places, old and new, and where each lands. Older desktop apps,
 // notifications, bookmarks and links in messages carry the old ones, so every one keeps landing. The new ones (English ids, never
-// translated) are the ones S2's router writes; until then both open today's place and the address goes back to the window (`App`), because
-// nothing yet keeps an address in step with the place a person moves to. S3 to S6 move places into others (Needs you into Home, Changes into
+// translated) are the ones the shell writes (S2, `addressOfPlace`): an old one is replaced by its new form, and every move to a place or an
+// item writes its address, so Back, a reload and a copied link come back to it. S3 to S6 move places into others (Needs you into Home, Changes into
 // Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
 import type { PlaceId } from '../shell/place';
 
@@ -20,7 +20,7 @@ export const MOVED_PANES: Readonly<Record<string, PlaceId>> = Object.freeze({
 /** The place a pane of `panel` now points to; none for a panel that is still offered. */
 export const movedPane = (panel: string): PlaceId | undefined => (Object.hasOwn(MOVED_PANES, panel) ? MOVED_PANES[panel] : undefined);
 
-/** The new address of each old one, for S2's router to write (the old ones keep landing; the address now written is the same bare `#/`). */
+/** The new address of each old one, once its place has moved (S3 to S5); until then the shell writes `addressOfPlace`'s (the old ones keep landing). */
 export const NEW_ADDRESS: Readonly<Record<string, string>> = {
   '#/needs': '#/home', '#/approvals': '#/home/needs', '#/board': '#/projects', '#/changes': '#/projects', '#/messages': '#/chat',
   '#/agent': '#/agents', '#/device': '#/settings', '#/usage': '#/machines', '#/office': '#/machines',
@@ -45,5 +45,24 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
     case 'projects': return target('board', decode(first), decode(second));
     case 'chat': return target('chat', decode(first));
     default: return undefined;
+  }
+}
+
+const withItem = (base: string, item: string | undefined): string => (item ? `${base}/${encodeURIComponent(item)}` : base);
+
+/** The address the shell writes for a place and its item (S2), which `placeOfAddress` reads back. Changes, Usage and Office keep their
+ *  old address until S3 and S4 move them into other places (it still lands); Machines and Settings have the window's own until S3 and S6,
+ *  because their pages still have handling of their own (`#/machines` is its page, `#/settings` turns into the place and back). */
+export function addressOfPlace(place: PlaceId, item?: string): string {
+  switch (place) {
+    case 'home': return '#/home';
+    case NEEDS_YOU: return withItem('#/home/needs', item);
+    case 'agents': return withItem('#/agents', item);
+    case 'board': return withItem('#/projects', item);
+    case 'chat': return withItem('#/chat', item);
+    case 'changes': return '#/changes';
+    case 'usage': return '#/usage';
+    case 'office': return '#/office';
+    default: return '#/';
   }
 }

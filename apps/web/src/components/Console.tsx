@@ -83,7 +83,8 @@ import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
 import { Shell } from '../shell/Shell';
 import { PLACES } from '../shell/places';
-import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
+import { addressOfPlace } from '../net/placeAddress';
+import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
 import type { PlaceId, PlaceProps, SettingsHost } from '../shell/place';
 
@@ -216,7 +217,18 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     return subscribePanelRequests(take);
   }, [dispatch]);
   const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string }>(() => ({ place: loadPlace(), item: loadItem() }));
-  const goPlace = useCallback((place: PlaceId, item?: string) => { setShellAt({ place, item }); savePlace(place, item); }, []);
+  // ADR-0024 Amendment C (S2): every move to a place or an item writes its address, so Back, a reload and a link come back to it; the
+  // place first shown (remembered from the last visit) replaces the bare window address instead of adding a step to Back.
+  const goPlace = useCallback((place: PlaceId, item?: string, replace = false) => {
+    setShellAt({ place, item }); savePlace(place, item);
+    if (shellOn) writeAddress(addressOfPlace(place, item), replace);
+  }, [shellOn]);
+  useEffect(() => {
+    if (shellOn && ['', '#/'].includes(window.location.hash)) writeAddress(addressOfPlace(shellAt.place, shellAt.item), true);
+    // Only when the shell comes up: later moves write their own address. A place's address the window opens on (a link, or a phone
+    // widening into the window: the phone's cut-off is the shell's narrow one, 699 px) is App's to open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shellOn]);
   // S5 (t-11053): where a saved pane of a subject that has its own place points (its place's name, and going there).
   const movedPlaces = useMemo(() => ({
     name: (place: PlaceId) => { const p = PLACES.find((x) => x.id === place); return p ? t(p.labelKey) : ''; },

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { shellWanted } from './nav';
+import { ownAddress, shellWanted, writeAddress } from './nav';
 
 const kv = (v: string | null) => ({ getItem: () => v });
 
@@ -49,5 +49,45 @@ describe('the window shell is the default (t-3703 S5)', () => {
     expect(css).toMatch(/\n\.shell-side \[data-region='sidebar'\] \{ border-width: 0; \}/);
     // The rule it outranks (two class/attribute parts against one), so a change there is seen here.
     expect(readFileSync('src/design/app.css', 'utf8')).toMatch(/\[data-region='sidebar'\] \{ border-inline-end-width:/);
+  });
+});
+
+describe('the shell writes its address (ADR-0024 Amendment C, S2)', () => {
+  // A stand-in address bar that logs how it was written.
+  const tracked = (start: string) => {
+    const log: string[] = [];
+    let hash = start;
+    const proxy = { get hash() { return hash; }, set hash(to: string) { log.push(`push ${to}`); hash = to; }, replace: (to: string) => { log.push(`replace ${to}`); hash = to; } };
+    return { proxy, log };
+  };
+  it('pushes a move from one place to another, so Back returns', () => {
+    const { proxy, log } = tracked('#/agents/a1');
+    writeAddress('#/projects/p1', false, proxy);
+    expect(log).toEqual(['push #/projects/p1']);
+    expect(ownAddress('#/projects/p1')).toBe(true);
+    expect(ownAddress('#/projects/p1')).toBe(false);
+  });
+  it('replaces the bare window address and when asked, and writes nothing over the demo page or the same address', () => {
+    for (const from of ['', '#/']) {
+      const { proxy, log } = tracked(from);
+      writeAddress('#/home', false, proxy);
+      expect(log, from).toEqual(['replace #/home']);
+    }
+    const asked = tracked('#/board');
+    writeAddress('#/projects', true, asked.proxy);
+    expect(asked.log).toEqual(['replace #/projects']);
+    for (const [from, to] of [['#/demo', '#/agents'], ['#/chat', '#/chat'], ['', '#/']] as const) {
+      const { proxy, log } = tracked(from);
+      ownAddress('');
+      writeAddress(to, false, proxy);
+      expect(log, `${from} → ${to}`).toEqual([]);
+      expect(ownAddress(to)).toBe(false);
+    }
+  });
+  it('counts only the address it wrote as its own', () => {
+    const { proxy } = tracked('#/agents');
+    writeAddress('#/chat', false, proxy);
+    expect(ownAddress('#/home')).toBe(false);
+    expect(ownAddress('#/chat')).toBe(false);
   });
 });

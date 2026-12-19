@@ -205,7 +205,7 @@ function ChatMain(p: PlaceProps) {
     const unreadIn = chatUnread(state.fleet, messages);
     return rooms.find((r) => (unreadIn.rooms.get(r.key) ?? 0) > 0)?.key ?? talks.find((x) => (unreadIn.talks.get(x.key) ?? 0) > 0)?.key;
   }, [item, rooms, talks, state.fleet, messages]);
-  useEffect(() => { if (opensOn !== undefined) go('chat', opensOn); }, [opensOn, go]);
+  useEffect(() => { if (opensOn !== undefined) go('chat', opensOn, true); }, [opensOn, go]);
 
   const mineV = useMineVersion();
   const { shown, shownNotices, title, facts, folderKey, machineTags, roomProjectId, hideComposer, filter, activity, scope } = useMemo(

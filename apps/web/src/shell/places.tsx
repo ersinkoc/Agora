@@ -198,7 +198,7 @@ function NeedsMain(p: PlaceProps) {
   const { item, go } = p.nav;
   const list = needsOrder(p.state);
   const one = list.find((x) => x.id === item) ?? list[0];
-  useEffect(() => { if (one && item !== one.id) go('needs', one.id); }, [one, item, go]);
+  useEffect(() => { if (one && item !== one.id) go('needs', one.id, true); }, [one, item, go]);
   const gives = useGiveNoticeCount();
   if (!one && (p.state.attention.length || p.actions.pairing?.cards.length || p.state.notice || gives)) return <DetailsMain {...p} tab="needs" />;
   if (!one) return <div className="shell-scroll" data-plugin-notice-needs="">
@@ -391,7 +391,7 @@ function BoardMain(p: PlaceProps) {
   useEffect(() => {
     if (!id) return;
     keepBoard(id);
-    if (item !== id) go('board', id);
+    if (item !== id) go('board', id, true);
   }, [id, item, go]);
   // t-10886: a task the palette asked for on a board this place cannot show is let go, so it never opens on a later visit.
   const asked = usePendingOpenTask();

@@ -1,0 +1,1 @@
+- Back, Forward, a reload and a copied link now come back to the place you were in, and to the project, agent or room chosen there.

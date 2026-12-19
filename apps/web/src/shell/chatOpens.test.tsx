@@ -51,7 +51,7 @@ describe('Team chat opens', () => {
   it('on the conversation that holds the unread messages when no room has any and none was chosen before', () => {
     const go = draw(undefined);
     // t-4476: wrongstack · rose's 2 unread are claude · amber's direct messages, so their conversation, never ui-polish's empty room.
-    expect(go).toHaveBeenCalledWith('chat', talkKey('a1', 'a4'));
+    expect(go).toHaveBeenCalledWith('chat', talkKey('a1', 'a4'), true);
   });
 
   it('on the room chosen last, over one with unread', () => {
@@ -60,7 +60,7 @@ describe('Team chat opens', () => {
     go.mockClear();
     draw(undefined, go);
     expect(go).toHaveBeenCalledTimes(1);
-    expect(go).toHaveBeenCalledWith('chat', roomKey('demo-api-tests'));
+    expect(go).toHaveBeenCalledWith('chat', roomKey('demo-api-tests'), true);
   });
 
   it('stays on All messages once that was chosen by hand', () => {
@@ -80,7 +80,7 @@ describe('Team chat opens', () => {
     draw(undefined, go, []);
     expect(go).not.toHaveBeenCalled();
     draw(undefined, go);
-    expect(go).toHaveBeenCalledWith('chat', roomKey('demo-api-tests'));
+    expect(go).toHaveBeenCalledWith('chat', roomKey('demo-api-tests'), true);
   });
 
   it('keeps the unread chip’s choice of an agent', () => {

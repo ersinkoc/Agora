@@ -15,6 +15,15 @@ so panes someone arranged before show in the Agents place, and a saved pane with
 overview now); it stays saved, for the old frame. A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
 default, the shell. A window narrower than 700 px keeps the phone's layout either way.
 
+**Addresses** (ADR-0024 Amendment C, S2): every place and its chosen item has an address the shell writes as a person moves:
+`#/home`, `#/home/needs[/<request>]`, `#/agents[/<agent>]`, `#/projects[/<project>]`, `#/chat[/<room or filter>]` (Changes, Usage and
+the Map keep `#/changes`, `#/usage` and `#/office` until they move into Projects and Machines; Machines and Settings keep their own pages'
+addresses until S3 and S6). A person's move adds a step to Back; the item a place opens on by itself (the first project, the first unread
+room, the oldest request) and the place first shown on a load replace the address instead, so Back never stops on them. Back, Forward,
+a reload and a copied link open the place and item the address names; an older address (`#/board`, `#/messages`, `#/needs`, …) still
+lands and takes its new form. The phone keeps its own screens' addresses, and a phone widened into the window opens the place its
+address names; with `agora.shell=off` nothing is written (`net/placeAddress.ts`, `shell/nav.ts` `writeAddress`).
+
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
   Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"
   for a plan at 80 % or more; Team chat and the status bar's unread count a post that reached several agents once, ADR-0147

@@ -23,6 +23,26 @@ export function savePlace(place: PlaceId, item?: string, kv: Pick<Storage, 'setI
   } catch { /* holds for this visit */ }
 }
 
+/** What the address bar may be written through: the page's location, or a test's. */
+export type AddressBar = Pick<Location, 'hash' | 'replace'>;
+let ownWrite: string | undefined;
+/** Writes the shell's address for where it now is (ADR-0024 Amendment C, S2): pushed for a person's move, so Back returns to the place
+ *  before; replaced for the window's own (the first place shown, an old address taking its new form) and over the bare window address,
+ *  which names no place to come back to. Nothing is written over the demo page's address, nor when the address is already this one. */
+export function writeAddress(address: string, replace = false, bar: AddressBar | undefined = typeof window === 'undefined' ? undefined : window.location): void {
+  if (!bar) return;
+  const now = bar.hash;
+  if (now === '#/demo' || now === address || (address === '#/' && now === '')) return;
+  ownWrite = address;
+  if (replace || now === '' || now === '#/') bar.replace(address); else bar.hash = address;
+}
+/** True, once, for the address change the shell's own write made: the window then leaves the place as it is, because it is there already. */
+export function ownAddress(hash: string): boolean {
+  const own = ownWrite !== undefined && ownWrite === hash;
+  ownWrite = undefined;
+  return own;
+}
+
 /** The icon bar: a short label under each icon (76 px), or icons only (52 px) where the hover gives the name. */
 export type BarVariant = 'labels' | 'icons';
 const BAR_KEY = 'agora.shell.bar';

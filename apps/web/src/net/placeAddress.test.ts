@@ -1,6 +1,7 @@
 // t-11050 (ADR-0024 Amendment C, S1): every old and new address of a place lands in that place.
 import { describe, expect, it } from 'vitest';
-import { NEW_ADDRESS, placeOfAddress } from './placeAddress';
+import type { PlaceId } from '../shell/place';
+import { NEW_ADDRESS, addressOfPlace, placeOfAddress } from './placeAddress';
 
 describe('placeOfAddress', () => {
   it('names the place of each old address', () => {
@@ -43,5 +44,27 @@ describe('placeOfAddress', () => {
     expect(NEW_ADDRESS['#/messages']).toBe('#/chat');
     expect(NEW_ADDRESS['#/agent']).toBe('#/agents');
     expect(NEW_ADDRESS['#/device']).toBe('#/settings');
+  });
+});
+
+describe('addressOfPlace (S2: the address the shell writes)', () => {
+  it('writes the new form, and reading it back gives the same place and item', () => {
+    const moves: [PlaceId, string | undefined][] = [['home', undefined], ['needs', undefined], ['needs', 'ap-7'], ['agents', undefined], ['agents', 'laptop:a1'],
+      ['board', undefined], ['board', 'id:4f2c'], ['chat', undefined], ['chat', 'm-12'], ['board', 'a/b c?#d']];
+    for (const [place, item] of moves) {
+      const address = addressOfPlace(place, item);
+      expect(address, `${place} ${item}`).toMatch(/^#\/(home|agents|projects|chat)(\/|$)/);
+      expect(placeOfAddress(address), address).toEqual(item === undefined ? { place } : { place, item });
+    }
+    expect(addressOfPlace('board', 'id:4f2c')).toBe('#/projects/id%3A4f2c');
+    expect(addressOfPlace('needs', 'ap-7')).toBe('#/home/needs/ap-7');
+  });
+  it('keeps the old address of the places that move later, and the window’s for Machines and Settings', () => {
+    expect(addressOfPlace('changes', 'x')).toBe('#/changes');
+    expect(addressOfPlace('usage')).toBe('#/usage');
+    expect(addressOfPlace('office')).toBe('#/office');
+    for (const place of ['changes', 'usage', 'office'] as const) expect(placeOfAddress(addressOfPlace(place))).toEqual({ place });
+    expect(addressOfPlace('machines', 'laptop')).toBe('#/');
+    expect(addressOfPlace('settings', 'appearance')).toBe('#/');
   });
 });

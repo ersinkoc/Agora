@@ -64,7 +64,7 @@ const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 describe('Needs you’s main area', () => {
   it('opens on the request that expires first, whole, and names it in the crumb', () => {
     const { go } = draw({ approvals: [later, ask()] });
-    expect(go).toHaveBeenCalledWith('needs', 'n1/p1');
+    expect(go).toHaveBeenCalledWith('needs', 'n1/p1', true);
     const page = main().querySelector('[data-needs-page]');
     expect(page?.querySelector('h2')?.textContent).toBe('claude · amber wants to run a command');
     expect(page?.textContent).toContain('cargo test -p agora-hub');
@@ -75,7 +75,7 @@ describe('Needs you’s main area', () => {
     const open = ask({ id: 'n1/p3', localId: 'p3', expiresAtMs: 0 });
     expect(needsOrder({ approvals: [open, later, ask()] }).map((x) => x.id)).toEqual(['n1/p1', 'n1/p2', 'n1/p3']);
     const { go } = draw({ approvals: [open, later] });
-    expect(go).toHaveBeenCalledWith('needs', 'n1/p2');
+    expect(go).toHaveBeenCalledWith('needs', 'n1/p2', true);
   });
 
   it('shows the chosen one, with the agent’s full text open, not one click away', () => {

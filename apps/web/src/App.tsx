@@ -157,7 +157,7 @@ import { CopyRefusedNotice } from './components/CopyRefusedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
 import { clearReloadDrafts } from './net/reloadDrafts';
-import { useShellOn } from './shell/nav';
+import { ownAddress, useShellOn, writeAddress } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
 import { soundPrefs } from './net/sounds';
@@ -167,7 +167,7 @@ import { attentionList } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, panelAvailable } from './layout/panels';
-import { placeOfAddress } from './net/placeAddress';
+import { addressOfPlace, placeOfAddress } from './net/placeAddress';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
 import { SettingsScreens } from './pages/SettingsScreens';
 import { themeStore } from './themes/store';
@@ -274,6 +274,10 @@ export function App() {
   const demoAgentUpdatesHere = useDemoAgentUpdates();
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
   const shellDrawn = shellOn && !phone;
+  // Under the shell a place's address (S2: `#/projects/<id>`, …) is the window itself, as the bare `#/` and the demo page's are: going "back
+  // to the window" from there moves nothing.
+  const inPlace = shellDrawn && placeOfAddress(hash) !== undefined;
+  const atWindow = inPlace || ['', '#/', '#/demo'].includes(hash);
   const [cardDesigns, setCardDesigns] = useState(false);
   const openCardDesigns = useCallback(() => setCardDesigns(true), []);
   const [palette, setPalette] = useState(false);
@@ -1062,7 +1066,7 @@ export function App() {
   const [consoleProject, selectConsoleProject] = useState<ConsoleProject>();
   useLayoutEffect(() => { selectConsoleProject(undefined); }, [hub?.url, hub?.token, role, device?.id]);
   // The phone's Preview route inherits the launch context. Resizing keeps it, navigating elsewhere replaces it.
-  const previewContext = JSON.stringify([consoleProject?.id, hash === PHONE_PREVIEW ? previewFrom.current.hash : hash || '#/']);
+  const previewContext = JSON.stringify([consoleProject?.id, hash === PHONE_PREVIEW ? previewFrom.current.hash : inPlace ? '#/' : hash || '#/']);
   const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes, link === 'live' && hubCapabilities.includes(BOUND_PREVIEW_FEEDBACK), previewContext);
   const previews = livePreviews ?? (hub || !demo ? undefined : { state: demo.demoPreviewState, actions: demo.demoPreviewActions, machines: demo.demoMachines });
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
@@ -1620,7 +1624,7 @@ export function App() {
     // t-3703: under the shell a request's one home is the Needs you place, with the request chosen there; an agent that waits opens in
     // Agents, and a request to join goes to Home, where the window for new machines is.
     if (shellDrawn) {
-      if (!['', '#/', '#/demo'].includes(hash)) go('#/');
+      if (!atWindow) go('#/');
       if (it.kind === 'approval') requestPlace('needs', it.approval.id);
       else if (it.kind === 'agent') requestPlace('agents', it.agent.id);
       else requestPlace('home');
@@ -1630,10 +1634,10 @@ export function App() {
     if (agent) { open(agent.id); return; }
     go('#/');
     if (!phone) requestPanel('fleet');
-  }, [go, open, phone, hash, shellDrawn]);
+  }, [go, open, phone, hash, shellDrawn, atWindow]);
   // The theme editor is a panel of the window: from any other page, back to the window first.
   // A phone has no panels: there the editor is a screen of its own (ADR-0067 rung 2).
-  const editTheme = useCallback(() => { if (phone) { go('#/theme'); return; } if (!['', '#/', '#/demo'].includes(hash)) go('#/'); requestPanel('theme'); }, [go, hash, phone]);
+  const editTheme = useCallback(() => { if (phone) { go('#/theme'); return; } if (!atWindow) go('#/'); requestPanel('theme'); }, [go, atWindow, phone]);
   // Home is what Console / PhoneHome draw (the chain below); any other page gets requests as queued floating cards.
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
@@ -1662,13 +1666,15 @@ export function App() {
     if (to && 'place' in to) requestPlace(to.place);
     else requestPlace('settings', to?.row ? `${to.section}/${to.row}` : to?.section);
   }, [hash, shellDrawn]);
-  // t-11050 (ADR-0024 Amendment C): the other places' old addresses (#/needs, #/board, #/changes, #/usage, #/office, #/messages,
-  // #/approvals/<id>) land the same way under the shell: the address goes back to the window and the place opens on its item.
+  // ADR-0024 Amendment C: under the shell a place's address opens that place on its item: a link, a notification, Back and Forward. An old
+  // address (#/needs, #/board, #/changes, #/usage, #/office, #/messages, #/approvals/<id>, t-11050) first takes its new form in place.
+  // The address the shell itself just wrote (a person's move, S2) is where it is already, so nothing is asked again.
   useEffect(() => {
+    const own = ownAddress(hash);
     const to = shellDrawn ? placeOfAddress(hash) : undefined;
-    if (!to) return;
-    window.location.replace('#/');
-    // The section of a #/projects/<id>/<tab> address is not used yet: S2's router opens the tab.
+    if (!to || own) return;
+    writeAddress(addressOfPlace(to.place, to.item), true);
+    // The section of a #/projects/<id>/<tab> address is not used yet: the project's tabs read it with S4.
     requestPlace(to.place, to.item);
   }, [hash, shellDrawn]);
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
@@ -1687,7 +1693,7 @@ export function App() {
     }, 50);
   }, [go, phone, shellDrawn]);
   // Back to the window (the panes live there); from the window itself (the demo included) nothing moves.
-  const toWindow = useCallback(() => { if (!['', '#/', '#/demo'].includes(hash)) go('#/'); }, [hash, go]);
+  const toWindow = useCallback(() => { if (!atWindow) go('#/'); }, [atWindow, go]);
   // The palette's searchable objects beside the commands: machines and projects by name (paletteExtras), and its three actions, which are
   // commands here (machines.allow, window.lock, go.settings) offered exactly where paletteExtras offers them.
   const extras = paletteExtras({ machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], projects: projectsOf(agents), hub: !!hub, phone, passwordSet: info.passwordSet, canPair: !!pairing.ui?.onOpen, go,
