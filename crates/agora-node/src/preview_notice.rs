@@ -45,23 +45,24 @@ pub struct Notice {
 impl Notice {
     /// One round. `roots` are the running agents' own processes; `scan(pids)` is the system's answer
     /// ([`agora_platform::ListenerScan::round`]), which asks `pids` for the agents' processes only when it found something new;
-    /// `tree(root)` is every process at or below `root`. The answer is the (agent, port) pairs that listen now and did not at the
+    /// `trees(roots)` is every process at or below each of `roots`, in their order, all from one reading of the process table
+    /// (t-11228). The answer is the (agent, port) pairs that listen now and did not at the
     /// last round. The trees are walked again when the running agents changed, and whenever `scan` asks.
     pub fn round(
         &mut self,
         roots: Vec<(AgentId, u32)>,
         scan: impl FnOnce(&mut dyn FnMut() -> Vec<u32>) -> io::Result<Vec<Listener>>,
-        tree: impl Fn(u32) -> Vec<u32>,
+        trees: impl Fn(&[u32]) -> Vec<Vec<u32>>,
     ) -> io::Result<Vec<(AgentId, u16)>> {
         if roots != self.roots {
-            self.owners = walk(&roots, &tree);
+            self.owners = walk(&roots, &trees);
             self.roots = roots;
         }
         let mut owners = std::mem::take(&mut self.owners);
         let listening = {
             let roots = &self.roots;
             let mut pids = || {
-                owners = walk(roots, &tree);
+                owners = walk(roots, &trees);
                 owners.keys().copied().collect()
             };
             scan(&mut pids)
@@ -86,11 +87,12 @@ impl Notice {
 /// Every process of every root's tree, with the agent it belongs to; `None` when two agents' trees reach it.
 fn walk(
     roots: &[(AgentId, u32)],
-    tree: &impl Fn(u32) -> Vec<u32>,
+    trees: &impl Fn(&[u32]) -> Vec<Vec<u32>>,
 ) -> HashMap<u32, Option<AgentId>> {
     let mut out: HashMap<u32, Option<AgentId>> = HashMap::new();
-    for (agent, root) in roots {
-        for pid in tree(*root) {
+    let pids: Vec<u32> = roots.iter().map(|(_, root)| *root).collect();
+    for ((agent, _), tree) in roots.iter().zip(trees(&pids)) {
+        for pid in tree {
             out.entry(pid)
                 .and_modify(|a| {
                     if a.as_ref() != Some(agent) {
@@ -125,6 +127,10 @@ mod tests {
         }
     }
 
+    fn trees(roots: &[u32]) -> Vec<Vec<u32>> {
+        roots.iter().map(|root| tree(*root)).collect()
+    }
+
     fn roots() -> Vec<(AgentId, u32)> {
         vec![(a(1), 10), (a(2), 20)]
     }
@@ -145,20 +151,23 @@ mod tests {
             n.round(
                 roots(),
                 scan(vec![l(11, 3000), l(99, 5432), l(21, 5173)]),
-                tree
+                trees
             )
             .unwrap(),
             [(a(1), 3000), (a(2), 5173)]
         );
         assert_eq!(
-            n.round(roots(), scan(vec![l(11, 3000), l(21, 5173)]), tree)
+            n.round(roots(), scan(vec![l(11, 3000), l(21, 5173)]), trees)
                 .unwrap(),
             []
         );
         // 3000 stopped, then listens again.
-        assert_eq!(n.round(roots(), scan(vec![l(21, 5173)]), tree).unwrap(), []);
         assert_eq!(
-            n.round(roots(), scan(vec![l(12, 3000), l(21, 5173)]), tree)
+            n.round(roots(), scan(vec![l(21, 5173)]), trees).unwrap(),
+            []
+        );
+        assert_eq!(
+            n.round(roots(), scan(vec![l(12, 3000), l(21, 5173)]), trees)
                 .unwrap(),
             [(a(1), 3000)]
         );
@@ -167,7 +176,7 @@ mod tests {
             n.round(
                 roots(),
                 scan(vec![l(12, 3000), l(12, 3000), l(21, 5173), l(21, 8080)]),
-                tree
+                trees
             )
             .unwrap(),
             [(a(2), 8080)]
@@ -180,9 +189,9 @@ mod tests {
     fn an_ended_agents_ports_are_forgotten_and_trees_are_walked_only_when_needed() {
         let mut n = Notice::default();
         let walks = std::cell::Cell::new(0);
-        let counted = |root: u32| {
+        let counted = |roots: &[u32]| {
             walks.set(walks.get() + 1);
-            tree(root)
+            trees(roots)
         };
         let quiet = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
         assert_eq!(
@@ -190,13 +199,17 @@ mod tests {
                 .unwrap(),
             [(a(1), 3000), (a(2), 5173)]
         );
-        assert_eq!(walks.get(), 2, "one walk per root when the agents change");
+        assert_eq!(
+            walks.get(),
+            1,
+            "one walk of every root when the agents change"
+        );
         assert_eq!(
             n.round(roots(), quiet(vec![l(11, 3000), l(21, 5173)]), counted)
                 .unwrap(),
             []
         );
-        assert_eq!(walks.get(), 2, "the same agents, nothing asked: no walk");
+        assert_eq!(walks.get(), 1, "the same agents, nothing asked: no walk");
         // agent-1 ended; its server 11 still listens.
         assert_eq!(
             n.round(
@@ -207,15 +220,20 @@ mod tests {
             .unwrap(),
             []
         );
-        assert_eq!(walks.get(), 3);
+        assert_eq!(walks.get(), 2);
         assert!(!n.handled.contains(&(a(1), 3000)));
         // A process in two agents' trees: whose its port is, is not clear, so it is never suggested; the other agent's still is.
-        let shared = |root: u32| {
-            if root == 20 {
-                vec![20, 11, 21]
-            } else {
-                tree(root)
-            }
+        let shared = |roots: &[u32]| {
+            roots
+                .iter()
+                .map(|root| {
+                    if *root == 20 {
+                        vec![20, 11, 21]
+                    } else {
+                        tree(*root)
+                    }
+                })
+                .collect()
         };
         let mut m = Notice::default();
         assert_eq!(
@@ -231,12 +249,12 @@ mod tests {
         let mut n = Notice::default();
         let ok = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
         assert_eq!(
-            n.round(roots(), ok(vec![l(11, 3000)]), tree).unwrap(),
+            n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(),
             [(a(1), 3000)]
         );
         let failed = |_: &mut dyn FnMut() -> Vec<u32>| Err(io::Error::other("no table"));
-        assert!(n.round(roots(), failed, tree).is_err());
-        assert_eq!(n.round(roots(), ok(vec![l(11, 3000)]), tree).unwrap(), []);
+        assert!(n.round(roots(), failed, trees).is_err());
+        assert_eq!(n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(), []);
     }
 
     #[test]

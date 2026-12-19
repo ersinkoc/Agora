@@ -174,6 +174,37 @@ pub(crate) fn children(pid: u32) -> io::Result<Vec<u32>> {
     Ok(out)
 }
 
+/// t-11228: every process's children from one pass over `/proc`, each `/proc/<pid>/stat` read once ([`crate::ProcessTable`]).
+pub(crate) struct Table(std::collections::HashMap<u32, Vec<u32>>);
+
+pub(crate) fn table() -> io::Result<Table> {
+    let mut kids: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for entry in fs::read_dir("/proc")? {
+        let Ok(entry) = entry else { continue };
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if let Some(parent) = ppid(pid) {
+            kids.entry(parent).or_default().push(pid);
+        }
+    }
+    for k in kids.values_mut() {
+        k.sort_unstable();
+    }
+    Ok(Table(kids))
+}
+
+impl Table {
+    /// [`children`] as the reading found them.
+    pub(crate) fn children(&self, pid: u32) -> io::Result<Vec<u32>> {
+        Ok(self.0.get(&pid).cloned().unwrap_or_default())
+    }
+}
+
 // ---- Landlock (ADR-0047): file-system confinement the kernel enforces on a process and everything it starts ----
 
 const SYS_LANDLOCK_CREATE_RULESET: libc::c_long = 444;

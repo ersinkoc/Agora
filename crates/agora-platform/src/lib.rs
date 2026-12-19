@@ -6278,9 +6278,55 @@ mod detached_tests {
 }
 
 /// The process and all its descendants, parents before children. Processes that exit while the tree is
-/// being walked are skipped.
+/// being walked are skipped. Each call reads the process table once ([`ProcessTable`]): to walk several trees in one round, read a
+/// table once and ask it for each.
 pub fn process_tree(root: u32) -> io::Result<Vec<ProcessInfo>> {
-    walk_tree(root, process_name, process_children)
+    ProcessTable::read()?.tree(root)
+}
+
+/// t-11228: one reading of the machine's process table, which walks any number of process trees ([`ProcessTable::tree`]).
+///
+/// Linux and Windows can only list a process's children by going through every process, so a tree walked one member at a time cost
+/// a pass over the whole table per member: 273 ms for one agent of 20 processes and 3.4 s for ten, on a machine with 800 to 1,000
+/// processes. A reading is one pass: one `/proc/<pid>/stat` per process on Linux, one process snapshot on Windows. macOS lists one
+/// process's children with one call, so its reading takes nothing up front and its walk asks each member.
+///
+/// A process that starts after the reading is not in it, so read a new one for each round.
+pub struct ProcessTable {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    table: procinfo::Table,
+}
+
+impl ProcessTable {
+    /// Reads the table now.
+    pub fn read() -> io::Result<Self> {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            Ok(Self {
+                table: procinfo::table()?,
+            })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        {
+            Err(unsupported())
+        }
+    }
+
+    /// [`process_tree`] from this reading: `root` and all its descendants, parents before children. A process that has ended since
+    /// the reading is skipped, and an ended `root` is an error. A parent and child relation is as old as the reading, so a caller that
+    /// ends the processes it finds reads its table right before (agent-249's read: a pid reused within those milliseconds would name
+    /// another program).
+    pub fn tree(&self, root: u32) -> io::Result<Vec<ProcessInfo>> {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            walk_tree(root, process_name, |pid| self.table.children(pid))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        {
+            let _ = root;
+            Err(unsupported())
+        }
+    }
 }
 
 /// [`process_tree`] over any process table. Each process is visited once: on Windows a process keeps the id of a parent that ended,
@@ -6883,6 +6929,16 @@ mod procinfo_tests {
         assert!(tree
             .iter()
             .any(|i| i.pid == fg && i.name == "sleep" && i.ppid == shell));
+
+        // t-11228: one reading walks several trees: the shell's, and this test's own, which holds the shell and its `sleep`.
+        let table = ProcessTable::read().expect("table");
+        let own = table.tree(std::process::id()).expect("own tree");
+        assert_eq!(own[0].pid, std::process::id());
+        assert!(own.iter().any(|i| i.pid == shell));
+        assert!(own.iter().any(|i| i.pid == fg && i.ppid == shell));
+        let again = table.tree(shell).expect("shell's tree");
+        assert!(again.iter().any(|i| i.pid == fg && i.ppid == shell));
+        assert!(table.tree(u32::MAX - 1).is_err());
 
         p.kill().expect("kill");
         p.wait().expect("wait");

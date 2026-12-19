@@ -6,12 +6,15 @@ use super::*;
 pub(super) const MEMORY_CHECK: Duration = Duration::from_secs(30);
 
 /// Resident memory of every process at or below `roots` (each running agent's own process tree), counted once each. A process that
-/// cannot be read (gone, or not ours to read) counts as nothing.
+/// cannot be read (gone, or not ours to read) counts as nothing. The trees come from one reading of the process table (t-11228).
 pub(super) fn agents_memory(roots: &[u32]) -> u64 {
+    let Ok(table) = agora_platform::ProcessTable::read() else {
+        return 0;
+    };
     let mut seen = std::collections::HashSet::new();
     let mut total = 0u64;
     for root in roots {
-        let Ok(tree) = agora_platform::process_tree(*root) else {
+        let Ok(tree) = table.tree(*root) else {
             continue;
         };
         for p in tree {
@@ -756,12 +759,21 @@ pub(super) fn notice_ports(
             agents.clone_from(&roots);
         }
         let began = Instant::now();
-        let tree = |root: u32| {
-            agora_platform::process_tree(root)
-                .map(|t| t.into_iter().map(|p| p.pid).collect())
-                .unwrap_or_default()
+        // t-11228: one reading of the process table for every agent's tree.
+        let trees = |roots: &[u32]| -> Vec<Vec<u32>> {
+            let table = agora_platform::ProcessTable::read().ok();
+            roots
+                .iter()
+                .map(|root| {
+                    table
+                        .as_ref()
+                        .and_then(|t| t.tree(*root).ok())
+                        .map(|t| t.into_iter().map(|p| p.pid).collect())
+                        .unwrap_or_default()
+                })
+                .collect()
         };
-        let new = notice.round(roots, |pids| scan.round(pids), tree);
+        let new = notice.round(roots, |pids| scan.round(pids), trees);
         // A round that looked for a new socket's owner reads the agents' processes' descriptors, rarely and in proportion to them;
         // the wait follows the rounds that did not.
         if !scan.looked() {

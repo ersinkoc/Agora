@@ -188,6 +188,39 @@ pub(crate) fn children(pid: u32) -> io::Result<Vec<u32>> {
     Ok(out)
 }
 
+/// t-11228: every process's listed children from one snapshot ([`crate::ProcessTable`]). [`children`] takes a snapshot of every
+/// process for each one asked about.
+pub(crate) struct Table(std::collections::HashMap<u32, Vec<u32>>);
+
+pub(crate) fn table() -> io::Result<Table> {
+    let mut kids: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (child, parent) in parent_table()? {
+        if child != parent {
+            kids.entry(parent).or_default().push(child);
+        }
+    }
+    for k in kids.values_mut() {
+        k.sort_unstable();
+    }
+    Ok(Table(kids))
+}
+
+impl Table {
+    /// [`children`] from the snapshot: a listed child counts only when it started after `pid`, both times read now (Windows keeps the
+    /// id of a parent that ended and reuses ids).
+    pub(crate) fn children(&self, pid: u32) -> io::Result<Vec<u32>> {
+        let Some(listed) = self.0.get(&pid) else {
+            return Ok(Vec::new());
+        };
+        let born = start_time(pid);
+        Ok(listed
+            .iter()
+            .copied()
+            .filter(|c| started_after(born, start_time(*c)))
+            .collect())
+    }
+}
+
 /// See [`crate::descends_from`]: one process snapshot, climbed through `th32ParentProcessID`. Windows keeps the id of a parent that
 /// ended and reuses ids, so a step up also needs the parent to have started no later than the child, both times read: a listed parent
 /// whose holder is younger (an earlier holder of that id was the parent), or whose time cannot be read (it ended), ends the walk as

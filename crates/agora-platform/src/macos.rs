@@ -93,6 +93,21 @@ pub(crate) fn cwd(pid: u32) -> io::Result<PathBuf> {
     Ok(PathBuf::from(path.to_string_lossy().into_owned()))
 }
 
+/// t-11228: macOS lists one process's children with one call (`proc_listchildpids`), so a tree costs a call per member and never a
+/// pass over every process: the reading takes nothing up front ([`crate::ProcessTable`]).
+pub(crate) struct Table;
+
+pub(crate) fn table() -> io::Result<Table> {
+    Ok(Table)
+}
+
+impl Table {
+    /// [`children`], asked now.
+    pub(crate) fn children(&self, pid: u32) -> io::Result<Vec<u32>> {
+        children(pid)
+    }
+}
+
 pub(crate) fn children(pid: u32) -> io::Result<Vec<u32>> {
     let mut buf = vec![0i32; 1024];
     loop {
