@@ -936,8 +936,17 @@ renderer's rows was the largest item (1.1 s of 6.5 s), then xterm's parsing (0.9
 then painting (about 0.6 s). `PERF_SPLIT` has both legs growing: out → back p50 2 to 6 ms, p95 25 to 60 ms (1 to 4 quiet). The echo waits
 behind the other panes' bytes in flight, which are paid for only once xterm has parsed them (ADR-0139). Back → drawn p50 22 to 31 ms,
 p95 50 to 93 ms (13 to 25 / 32 to 34 quiet). Holding or gathering the other panes was tried before and did not help (t-3175, t-3204).
-That leaves the graphics-card renderer, which has none of the rows' style, layout or paint, and which this script cannot measure
-yet (it reads the rows' text).
+That leaves the graphics-card renderer, which has none of the rows' style, layout or paint, and which this script could not measure
+then (it read the rows' text).
+
+**Reading the graphics-card renderer (t-10970 (c)).** `perf-panes.mjs` can now read a pane from xterm's own buffer: a page that defines
+`window.__agoraTerminals` as a Map before it loads is handed each terminal under its element (renderer.ts; without the Map nothing is
+kept), and the echo is timed to the frame after xterm drew it (`onRender`) instead of to the rows' change. `PERF_GPU=1` turns the
+graphics-card renderer on and reads that way; `PERF_HOOK=1` reads that way with the page's drawing. The first line names the drawing
+each pane really uses and the WebGL driver. On gmktec, headless, one run each under load 8 to 11, the two ways of reading the page's
+drawing agree (quiet p50 15.8 and 14.4 ms, p95 33.0 and 33.2; three flooding p95 80 and 88). There the graphics-card renderer drew all
+six panes, but with SwiftShader (software), so its figures say nothing about a real card. Those need `PERF_HEADED=1 PERF_GPU=1` on a
+machine with a screen, interleaved with `PERF_HEADED=1` alone.
 
 ### Which load is the cached first load (t-10969, 2026-12-19)
 

@@ -9,6 +9,10 @@
 // PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
 // stream came back, and when the row changed (wall-clock milliseconds, so they line up with an `strace -tt` of the hub or the node), and
 // writes them to <file> as JSON.
+// PERF_GPU=1 turns on the graphics-card renderer (Settings → Terminal) and reads the panes from xterm's own buffer, through the
+// terminals the window hands to a page that defines `window.__agoraTerminals` (renderer.ts); an echo is then timed to the frame after
+// xterm drew it. PERF_HOOK=1 reads the buffer that way with the page's drawing, to compare the two ways of reading. Headless Chromium on
+// Linux draws WebGL in software (SwiftShader, named in the first line): real graphics-card figures need PERF_HEADED=1 on a screen.
 // PERF_CHROME_TRACE=<prefix> writes a Chromium performance trace of the four-pane flood and of the keys typed while the others flood.
 // A step "while N flood" whose floods ended before its last key is refused (the exit status is 1): it would time a quiet window.
 // Uses only a throw-away project and shells. See browser-harness.mjs for prerequisites.
@@ -66,6 +70,28 @@ try {
     });
     await page.reload();
   }
+  const gpu = process.env.PERF_GPU === '1';
+  const hook = gpu || process.env.PERF_HOOK === '1';
+  await page.addInitScript(([useHook, useGpu]) => {
+    if (useGpu) {
+      try { const key = 'agora.terminal.prefs'; localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), gpu: true })); } catch { /* the page's default */ }
+    }
+    if (useHook) window.__agoraTerminals = new Map();
+    window.__paneTerm = (id) => { const el = document.querySelector(`#${id} .xterm`); return el ? window.__agoraTerminals?.get(el) : undefined; };
+    // What a pane shows, a line per row: from xterm's buffer when the window handed over its terminal, else from the drawn rows.
+    window.__paneText = (id) => {
+      const t = useHook ? window.__paneTerm(id) : undefined;
+      if (t) {
+        const b = t.buffer.active;
+        const out = [];
+        for (let y = b.viewportY; y < b.viewportY + t.rows; y++) out.push(b.getLine(y)?.translateToString(true) ?? '');
+        return out.join('\n');
+      }
+      return [...(document.querySelector(`#${id} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n');
+    };
+  }, [hook, gpu]);
+  // The page is already open (the harness signed it in): reload it so the script above runs before the window does.
+  await page.reload();
   await page.goto(`${origin}/#/`);
   // The window opens the Fleet panel beside the first agents (ADR-0129); close it so the panes hold only the shells.
   await page.waitForFunction(() => document.querySelectorAll('main [role=tab]').length >= 2);
@@ -82,7 +108,7 @@ try {
     const ids = await page.evaluate(() => [...document.querySelectorAll('[data-pane]')].filter((p) => p.querySelector('.xterm'))
       .map((p) => [p.id, p.getBoundingClientRect()]).sort(([, a], [, b]) => a.top - b.top || a.left - b.left).map(([id]) => id));
     for (const id of ids) {
-      await page.waitForFunction((x) => /\$\s*$/.test((document.querySelector(`#${x} .xterm-rows`)?.innerText ?? '').trim()), id, { timeout: 30000 }).catch(() => {});
+      await page.waitForFunction((x) => /\$\s*$/.test(window.__paneText(x).trim()), id, { timeout: 30000 }).catch(() => {});
     }
     return ids;
   };
@@ -103,11 +129,11 @@ try {
     await page.locator(`#${id} .xterm`).click();
     await page.keyboard.type(text, { delay: 0 });
   };
-  // Rows are read with `textContent`, never `innerText`: `innerText` makes the page compute style and layout, and polled every frame of a
-  // flood (as `waitForFunction` does) it added that work to the very frames being measured (t-10970).
-  const done = (ids, tag) => page.waitForFunction(([xs, t]) => xs.every((x) => [...(document.querySelector(`#${x} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n')
+  // Rows are read with `textContent` (`__paneText`), never `innerText`: `innerText` makes the page compute style and layout, and
+  // polled every frame of a flood (as `waitForFunction` does) it added that work to the very frames being measured (t-10970).
+  const done = (ids, tag) => page.waitForFunction(([xs, t]) => xs.every((x) => window.__paneText(x)
     .split('\n').some((line) => line.trim() === `${t}-DONE`)), [ids, tag], { timeout: 300000 }).catch(async (e) => {
-    for (const x of ids) console.log(`pane ${x} tail:`, JSON.stringify((await page.evaluate((y) => document.querySelector(`#${y} .xterm-rows`)?.innerText ?? '(none)', x)).slice(-300)));
+    for (const x of ids) console.log(`pane ${x} tail:`, JSON.stringify((await page.evaluate((y) => window.__paneText(y), x)).slice(-300)));
     await page.screenshot({ path: `${process.env.PERF_SHOT ?? '/tmp'}/perf-panes-timeout.png` });
     throw e;
   });
@@ -119,10 +145,20 @@ try {
   const traceStop = async () => { if (process.env.PERF_CHROME_TRACE) await page.context().browser().stopTracing(); };
   const clear = async (ids) => { for (const id of ids) await type(id, 'clear\n'); await page.waitForTimeout(300); };
 
-  console.log(`${process.env.PERF_HEADED === '1' ? 'Chromium in a window (GPU frames)' : 'headless Chromium (software frames)'}, terminals drawn by the page (DOM), viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
   // Idle baseline with six panes: what the frame clock gives with nothing to draw.
   await layout('Six (3 × 2)');
   await panes(6);
+  // Which drawing the panes really use: the graphics-card renderer goes back to the page's drawing where it cannot start.
+  const drawing = await page.evaluate(() => {
+    const panes = [...document.querySelectorAll('[data-pane] .xterm')];
+    const onCard = panes.filter((x) => x.querySelector('.xterm-screen canvas:not(.xterm-link-layer)')).length;
+    const gl = document.createElement('canvas').getContext('webgl2');
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    return { panes: panes.length, onCard, webgl: gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : 'none' };
+  });
+  const drawnBy = drawing.onCard ? `terminals drawn by the graphics card in ${drawing.onCard} of ${drawing.panes} panes (WebGL: ${drawing.webgl})` : 'terminals drawn by the page (DOM)';
+  console.log(`${process.env.PERF_HEADED === '1' ? 'Chromium in a window (GPU frames)' : 'headless Chromium (software frames)'}, ${drawnBy}, read ${hook ? "from xterm's buffer" : 'from the drawn rows'}, viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
+  if (gpu && drawing.onCard < drawing.panes) console.log(`NOTE: PERF_GPU=1 but ${drawing.panes - drawing.onCard} of ${drawing.panes} panes draw with the page`);
   await watch();
   await page.waitForTimeout(3000);
   const idle = await stop();
@@ -158,7 +194,8 @@ try {
   const echoes = (n) => page.evaluate(async ([id, count]) => {
     const input = document.querySelector(`#${id} .xterm-helper-textarea`);
     const rows = document.querySelector(`#${id} .xterm-rows`);
-    const text = () => [...rows.children].map((r) => r.textContent).join('\n');
+    const term = window.__paneTerm(id);
+    const text = () => window.__paneText(id);
     const key = (init) => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
     const out = [];
     for (let i = 0; i < count; i++) {
@@ -168,6 +205,12 @@ try {
       const t0 = performance.now();
       const keyAt = performance.timeOrigin + t0;
       const shown = new Promise((resolve) => {
+        // Reading xterm's buffer: the echo is in once a draw (xterm's onRender) follows the change; else the drawn rows changing.
+        if (term) {
+          const drawn = term.onRender(() => { if (text() !== before) { drawn.dispose(); requestAnimationFrame(() => resolve(performance.now() - t0)); } });
+          setTimeout(() => { drawn.dispose(); resolve(-1); }, 2000);
+          return;
+        }
         const mo = new MutationObserver(() => { if (text() !== before) { mo.disconnect(); requestAnimationFrame(() => resolve(performance.now() - t0)); } });
         mo.observe(rows, { subtree: true, childList: true, characterData: true });
         setTimeout(() => { mo.disconnect(); resolve(-1); }, 2000);
@@ -216,7 +259,7 @@ try {
     const t0 = performance.now();
     window.__t0 = t0;
     const poll = () => {
-      for (const x of xs) if (!window.__doneAt[x] && [...(document.querySelector(`#${x} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n').split('\n').some((l) => l.trim() === 'BG-DONE')) window.__doneAt[x] = performance.now() - t0;
+      for (const x of xs) if (!window.__doneAt[x] && window.__paneText(x).split('\n').some((l) => l.trim() === 'BG-DONE')) window.__doneAt[x] = performance.now() - t0;
       if (Object.keys(window.__doneAt).length < xs.length) requestAnimationFrame(poll);
     };
     requestAnimationFrame(poll);
@@ -227,7 +270,7 @@ try {
   await traceStart('echo');
   const busy = await echoes(60);
   await traceStop();
-  const still = await page.evaluate((xs) => xs.filter((x) => ![...(document.querySelector(`#${x} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n').split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
+  const still = await page.evaluate((xs) => xs.filter((x) => !window.__paneText(x).split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
   report(`while ${quiet} flood (${still} of ${others.length} still flooding at the end)`, busy);
   // A flood that ended before the last key leaves keys typed into a quiet window: the step would time the quiet case again under the
   // flooding one's name (a fast machine drains 4 MB per pane in under two seconds). Refuse it rather than report it.

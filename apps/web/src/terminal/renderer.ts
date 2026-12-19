@@ -456,6 +456,15 @@ export class XtermRenderer implements TerminalRenderer {
     this.listeners.signal.addEventListener('abort', subscribeLanguage(nameInput), { once: true });
     this.useGpu(this.gpu);
     const signal = this.listeners.signal;
+    // A measuring script (scripts/perf-panes.mjs) that defines `window.__agoraTerminals` as a Map before the page loads gets each
+    // terminal under its element, so it can read what a terminal drawn by the graphics card shows (that drawing puts no text in the
+    // page). Without such a Map nothing is kept.
+    const watched = (window as { __agoraTerminals?: unknown }).__agoraTerminals;
+    const element = this.term.element;
+    if (watched instanceof Map && element) {
+      watched.set(element, this.term);
+      signal.addEventListener('abort', () => watched.delete(element), { once: true });
+    }
     const screen = this.term.element?.querySelector('.xterm-screen');
     if (screen) {
       this.bindLinkPress(el, screen, signal);
