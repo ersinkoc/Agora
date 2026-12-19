@@ -213,16 +213,29 @@ impl MeshServer {
     /// when no flow is kept, or the one kept is stopped, paused at its budget or expired. A shared project's is the owner's statement
     /// this node keeps from the hub's relay (ADR-0169 Amendment A decisions 1 and 4, t-6269 S3d-4a); the check vouches for it again
     /// and refuses it once expired.
+    /// ADR-0169 Amendment D (t-11088 b4c): the flow of the hash asked for, among several in force; with none of that hash, the one
+    /// enabled last, which the check then finds stale (`flow.stale_version`, as for another flow before several were kept).
     pub(crate) fn flows_in_force(self: &Arc<Self>) -> crate::flow_checks::InForce {
         let me = Arc::downgrade(self);
-        Box::new(move |project: &str| {
+        Box::new(move |project: &str, sha256: &[u8]| {
             let me = me.upgrade()?;
             if me.hub_writes_team(project) {
                 let teams = me.hub_statements()?;
                 // ADR-0185 step 09b: a pinned flow of a hub-written project is in force too (its check vouches in the specialist domain).
-                let statement = match teams.shared_flow(project) {
-                    Some(kept) => kept.statement,
-                    None => teams.shared_specialist_flow(project)?.statement,
+                let by_hash = teams
+                    .shared_flow_by(project, sha256)
+                    .map(|kept| kept.statement)
+                    .or_else(|| {
+                        teams
+                            .shared_specialist_flow_by(project, sha256)
+                            .map(|kept| kept.statement)
+                    });
+                let statement = match by_hash {
+                    Some(statement) => statement,
+                    None => match teams.shared_flow(project) {
+                        Some(kept) => kept.statement,
+                        None => teams.shared_specialist_flow(project)?.statement,
+                    },
                 };
                 return Some((statement.team_version, statement));
             }
@@ -230,7 +243,11 @@ impl MeshServer {
                 return None;
             }
             let boards = me.local_boards.lock().unwrap_or_else(|e| e.into_inner());
-            let (kept, runtime) = boards.as_ref()?.flow(project)?;
+            let board = boards.as_ref()?;
+            let (kept, runtime) = <[u8; 32]>::try_from(sha256)
+                .ok()
+                .and_then(|sha| board.flow_by(project, &sha))
+                .or_else(|| board.flow(project))?;
             if runtime.state != FlowState::Enabled {
                 return None;
             }

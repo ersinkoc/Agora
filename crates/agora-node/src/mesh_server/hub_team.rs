@@ -31,6 +31,7 @@
 //! The owner drops one project's numbers with `agora team reset-kept` while the node is stopped ([`reset_kept`]), after the hub lost
 //! versions (a refusal for its version names both).
 
+use agora_protocol::flow::Enables;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -72,6 +73,18 @@ pub(crate) struct Kept {
     /// hub relayed it, hex. Absent from a file written before it: no flow is kept until the hub relays one again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<String>,
+    /// ADR-0169 Amendment D (t-11088 b4c): the other flows in force beside `flow` (which is the one enabled last), each as the hub relayed
+    /// it, hex, in the order enabled. Written under `many_projects` only, so an older node refuses the file instead of dropping them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flows: Vec<String>,
+    /// ADR-0169 Amendment D: the flows this node was told ended (stopped, expired, replaced), each by its hash (hex) and the team version
+    /// at or below which a statement of it is refused: a hub cannot bring back a flow the owner ended. The newest [`MAX_ENDED`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<(String, u64)>,
+    /// ADR-0169 Amendment D: the team version of the last statement kept that replaced every flow in force; a statement made before it
+    /// is refused, whichever flow it names.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub flows_floor: u64,
     /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3a): the statement's team, so a flow's give the hub carries here is held to the
     /// slot's role without asking the hub. Absent from a file written before it: no role-bound give is taken until the next statement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -139,6 +152,39 @@ pub(crate) fn pinned_run_of<'a>(
 /// The most gives of one kept flow remembered.
 pub(crate) const MAX_FLOW_GIVEN: usize = 256;
 
+/// ADR-0169 Amendment D: the most ended flows a project remembers ([`Kept::ended`]), four times the flows in force.
+pub(crate) const MAX_ENDED: usize = agora_core::team::MAX_FLOWS * 4;
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// ADR-0169 Amendment D: each flow record `kept` keeps with its statement, in the order enabled (the one enabled last last).
+fn kept_records(kept: &Kept) -> Vec<(Vec<u8>, v1::FlowStatement)> {
+    kept.flows
+        .iter()
+        .map(String::as_str)
+        .chain(kept.flow.as_deref())
+        .filter_map(|text| {
+            let record = unhex_up_to(text, MAX_FLOW_STATEMENT)?;
+            let statement = agora_protocol::flow::decode_record(&record)?
+                .statement()
+                .clone();
+            Some((record, statement))
+        })
+        .collect()
+}
+
+/// Sets the flows `kept` keeps to `records`, ordered by the team version that enabled each: the last is `flow`, the others `flows`.
+fn set_records(kept: &mut Kept, mut records: Vec<(Vec<u8>, v1::FlowStatement)>) {
+    records.sort_by_key(|(_, s)| s.team_version);
+    kept.flow = records.pop().map(|(record, _)| hex(&record));
+    kept.flows = records
+        .into_iter()
+        .map(|(record, _)| hex(&record))
+        .collect();
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved<T> {
@@ -146,13 +192,20 @@ struct Saved<T> {
     projects: Option<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
     specialist_projects: Option<T>,
+    /// ADR-0169 Amendment D (t-11088 b4c): the collection when a project keeps several flows, which an older node does not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    many_projects: Option<T>,
 }
 
 fn decode_projects(bytes: &[u8]) -> serde_json::Result<(BTreeMap<String, Kept>, bool)> {
     let saved: Saved<_> = serde_json::from_slice(bytes)?;
-    match (saved.projects, saved.specialist_projects) {
-        (Some(projects), None) => Ok((projects, true)),
-        (None, Some(projects)) => Ok((projects, false)),
+    match (
+        saved.projects,
+        saved.specialist_projects,
+        saved.many_projects,
+    ) {
+        (Some(projects), None, None) => Ok((projects, true)),
+        (None, Some(projects), None) | (None, None, Some(projects)) => Ok((projects, false)),
         _ => Err(serde::de::Error::custom(
             "expected one kept team collection",
         )),
@@ -169,10 +222,14 @@ fn has_pinned_flow(projects: &BTreeMap<String, Kept>) -> bool {
 
 fn encode_projects(projects: &BTreeMap<String, Kept>) -> serde_json::Result<Vec<u8>> {
     // Older readers require `projects`. An unfamiliar flow alone does not stop them rewriting it on a later restatement.
-    let protected = has_pinned_flow(projects);
+    // ADR-0169 Amendment D: several flows go under a key no older node reads, pinned ones among them or not (a node that reads several
+    // reads pinned ones too).
+    let many = projects.values().any(|kept| !kept.flows.is_empty());
+    let protected = !many && has_pinned_flow(projects);
     serde_json::to_vec(&Saved {
-        projects: (!protected).then_some(projects),
+        projects: (!protected && !many).then_some(projects),
         specialist_projects: protected.then_some(projects),
+        many_projects: many.then_some(projects),
     })
 }
 
@@ -359,9 +416,11 @@ impl HubTeams {
         &self,
         s: &v1::FlowStatement,
         now_ms: u64,
-    ) -> Result<Option<Vec<u8>>, Error> {
+    ) -> Result<Vec<Vec<u8>>, Error> {
         let record = prost::Message::encode_to_vec(s);
-        self.take_record(s, record, |grants| grants.flow_statement_vouched(s, now_ms))
+        self.take_record(s, record, |grants| {
+            grants.flow_statement_vouched_as(s, now_ms)
+        })
     }
 
     /// ADR-0185 step 05: [`Self::take_flow`] for the owner's pinned enable, as the hub relays it whole. The complete signed enable is
@@ -371,23 +430,34 @@ impl HubTeams {
         &self,
         enable: &v1::SpecialistFlowEnable,
         now_ms: u64,
-    ) -> Result<Option<Vec<u8>>, Error> {
+    ) -> Result<Vec<Vec<u8>>, Error> {
         let s = enable
             .statement
             .as_ref()
             .ok_or_else(|| invalid("statement"))?;
         let record = agora_protocol::flow::specialist_record(enable);
+        // A pinned enable replaces every flow in force (ADR-0169 Amendment D).
         self.take_record(s, record, |grants| {
-            grants.flow_specialist_vouched(enable, now_ms)
+            grants
+                .flow_specialist_vouched(enable, now_ms)
+                .map(|()| Enables::ReplacesAll)
         })
     }
 
+    /// ADR-0169 Amendment D (t-11088 b4c): the statement is kept as the domain of its signature says, from the hub's relay of every
+    /// flow in force (each as the owner signed it, in the order enabled). A statement replacing every flow keeps it alone; one added
+    /// beside them adds it; one replacing a flow drops that one, or, when that one is not kept here (a node that came late), is taken as
+    /// an addition only when it is newer than every flow kept. The same statement again changes nothing (a relay is sent again whole), and
+    /// an older one of a flow kept at a newer version neither. Refused as `flow.stale_version`: a statement made before the last that
+    /// replaced every flow, or of a flow this node was told ended at its version or later (a hub never brings back a flow the owner
+    /// ended), or more than [`agora_core::team::MAX_FLOWS`] in force (`flow.too_many`). Returns the hashes of the flows it no longer
+    /// keeps (and of a pinned flow whose record changed), whose running checks here the caller ends.
     fn take_record(
         &self,
         s: &v1::FlowStatement,
         record: Vec<u8>,
-        vouch: impl FnOnce(&crate::grants::Grants) -> Result<(), Error>,
-    ) -> Result<Option<Vec<u8>>, Error> {
+        vouch: impl FnOnce(&crate::grants::Grants) -> Result<Enables, Error>,
+    ) -> Result<Vec<Vec<u8>>, Error> {
         use agora_protocol::flow::{shape, FlowShape};
         // ADR-0189 (A): a statement the owner signed under a former id of the project (a repository that moved) is the project's; its
         // signature is checked over the bytes as signed, and it is kept under the project's id.
@@ -409,7 +479,7 @@ impl HubTeams {
         if record.len() > MAX_FLOW_STATEMENT {
             return Err(invalid("flow"));
         }
-        vouch(&self.grants)?;
+        let meaning = vouch(&self.grants)?;
         let pinned = record.first() == Some(&0);
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
         let Some(projects) = guard.as_mut() else {
@@ -417,43 +487,127 @@ impl HubTeams {
         };
         let stale = || Error::new(ErrorCode::FlowStaleVersion);
         let before = projects.get(&project).cloned().ok_or_else(stale)?;
-        if s.team_version > before.team_version {
+        let version = s.team_version;
+        let sha = hex(&s.flow_sha256);
+        if version > before.team_version
+            || version < before.flows_floor
+            || before
+                .ended
+                .iter()
+                .any(|(ended, at)| *ended == sha && version <= *at)
+        {
             return Err(stale());
         }
-        let old = kept_record(&before);
-        let old_statement = old
-            .as_ref()
-            .and_then(|r| agora_protocol::flow::decode_record(r).map(|f| f.statement().clone()));
-        if let (Some(old), Some(old_statement)) = (&old, &old_statement) {
-            if old_statement.team_version > s.team_version {
-                return Err(stale());
+        let records = kept_records(&before);
+        let same = records
+            .iter()
+            .find(|(_, k)| k.flow_sha256 == s.flow_sha256)
+            .cloned();
+        if let Some((old, kept)) = &same {
+            if kept.team_version > version {
+                return Ok(Vec::new());
             }
-            if old_statement.team_version == s.team_version {
+            if kept.team_version == version {
                 return if *old == record {
-                    Ok(None)
+                    Ok(Vec::new())
                 } else {
                     Err(invalid("flow"))
                 };
             }
         }
-        let after = Kept {
-            flow: Some(hex(&record)),
-            flow_given: Vec::new(),
-            ..before
+        // One statement makes one team version: another flow kept at this one is another statement at it.
+        if records
+            .iter()
+            .any(|(_, k)| k.team_version == version && k.flow_sha256 != s.flow_sha256)
+        {
+            return Err(invalid("flow"));
+        }
+        let newest_other = records
+            .iter()
+            .filter(|(_, k)| k.flow_sha256 != s.flow_sha256)
+            .map(|(_, k)| k.team_version)
+            .max()
+            .unwrap_or(0);
+        let others = || {
+            records
+                .iter()
+                .filter(|(_, k)| k.flow_sha256 != s.flow_sha256)
+                .cloned()
         };
+        let mut floor = before.flows_floor;
+        let (kept_now, ended): (Vec<_>, Vec<Vec<u8>>) = match meaning {
+            Enables::ReplacesAll => {
+                if newest_other > version {
+                    return Err(stale());
+                }
+                floor = version;
+                (Vec::new(), others().map(|(_, k)| k.flow_sha256).collect())
+            }
+            Enables::AddsBeside => (others().collect(), Vec::new()),
+            Enables::Replaces(replaced) => {
+                let kept_replaced = records
+                    .iter()
+                    .any(|(_, k)| k.flow_sha256.as_slice() == replaced.as_slice());
+                // A node that never kept the flow replaced takes this as an addition only when it is newer than every flow kept.
+                if !kept_replaced && newest_other > version {
+                    return Err(stale());
+                }
+                (
+                    others()
+                        .filter(|(_, k)| k.flow_sha256.as_slice() != replaced.as_slice())
+                        .collect(),
+                    vec![replaced.to_vec()],
+                )
+            }
+        };
+        let mut next_records: Vec<(Vec<u8>, v1::FlowStatement)> = kept_now;
+        next_records.push((record.clone(), s.clone()));
+        if next_records.len() > agora_core::team::MAX_FLOWS {
+            return Err(Error::new(ErrorCode::FlowTooMany)
+                .with("limit", agora_core::team::MAX_FLOWS.to_string().as_str()));
+        }
+        let mut after = before;
+        // Each flow that left is remembered ended at this version; a statement that brings it back must be newer.
+        for left in &ended {
+            let left = hex(left);
+            after.ended.retain(|(e, _)| *e != left);
+            after.ended.push((left, version));
+        }
+        let drop = after.ended.len().saturating_sub(MAX_ENDED);
+        after.ended.drain(..drop);
+        after.flows_floor = floor;
+        let in_force: Vec<String> = next_records
+            .iter()
+            .map(|(_, k)| hex(&k.flow_sha256))
+            .collect();
+        // The gives of the flows kept stay; those of a flow that left, or of this one at its new version, go.
+        after
+            .flow_given
+            .retain(|g| g.flow != sha && in_force.contains(&g.flow));
+        set_records(&mut after, next_records);
         let mut next = projects.clone();
         next.insert(project, after);
         self.write(&next)?;
         *projects = next;
-        let old_pinned = old.as_ref().is_some_and(|r| r.first() == Some(&0));
-        Ok(old_statement.map(|o| o.flow_sha256).filter(|sha| {
-            sha.as_slice() != s.flow_sha256.as_slice()
-                || ((pinned || old_pinned) && old.as_deref() != Some(record.as_slice()))
-        }))
+        // A pinned flow whose record changed ends its checks even at the same digest (the pins are part of what runs).
+        let changed_pinned = same
+            .as_ref()
+            .is_some_and(|(old, _)| (pinned || old.first() == Some(&0)) && *old != record);
+        let mut over: Vec<Vec<u8>> = records
+            .iter()
+            .map(|(_, k)| k.flow_sha256.clone())
+            .filter(|k| ended.contains(k))
+            .collect();
+        if changed_pinned {
+            over.push(s.flow_sha256.clone());
+        }
+        Ok(over)
     }
 
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the relayed `FlowStop` of the flow `sha256` for `project`: the flow kept is
     /// dropped, on disk before it returns, when it is that one (`true`); any other stop changes nothing (`false`). A stop only narrows.
+    /// ADR-0169 Amendment D (t-11088 b4c): that one of the flows kept, which is remembered ended at its version: the same statement
+    /// relayed again is refused, and only a newer one of the owner's brings it back.
     pub(crate) fn drop_flow(&self, project: &str, sha256: &[u8]) -> Result<bool, Error> {
         let project = agora_core::fold_project_id(project).into_owned();
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
@@ -463,21 +617,29 @@ impl HubTeams {
         let Some(before) = projects.get(&project).cloned() else {
             return Ok(false);
         };
-        if kept_record(&before)
-            .and_then(|r| agora_protocol::flow::decode_record(&r))
-            .is_none_or(|f| f.statement().flow_sha256.as_slice() != sha256)
-        {
+        let records = kept_records(&before);
+        let Some((_, stopped)) = records
+            .iter()
+            .find(|(_, k)| k.flow_sha256.as_slice() == sha256)
+        else {
             return Ok(false);
-        }
-        let mut next = projects.clone();
-        next.insert(
-            project,
-            Kept {
-                flow: None,
-                flow_given: Vec::new(),
-                ..before
-            },
+        };
+        let (sha, at) = (hex(sha256), stopped.team_version);
+        let mut after = before.clone();
+        after.ended.retain(|(e, _)| *e != sha);
+        after.ended.push((sha.clone(), at));
+        let drop = after.ended.len().saturating_sub(MAX_ENDED);
+        after.ended.drain(..drop);
+        after.flow_given.retain(|g| g.flow != sha);
+        set_records(
+            &mut after,
+            records
+                .into_iter()
+                .filter(|(_, k)| k.flow_sha256.as_slice() != sha256)
+                .collect(),
         );
+        let mut next = projects.clone();
+        next.insert(project, after);
         self.write(&next)?;
         *projects = next;
         Ok(true)
@@ -491,6 +653,53 @@ impl HubTeams {
             team_version: kept.team_version,
             members: kept.members,
         })
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c): the ordinary flow of hash `sha256` among the flows `project` keeps, with the team version and
+    /// the team it keeps (`None`: not kept, or a pinned one).
+    pub(crate) fn shared_flow_by(&self, project: &str, sha256: &[u8]) -> Option<SharedFlow> {
+        let kept = self.kept(project)?;
+        let statement = kept_records(&kept)
+            .into_iter()
+            .find(|(record, s)| s.flow_sha256.as_slice() == sha256 && record.first() != Some(&0))?
+            .1;
+        Some(SharedFlow {
+            statement,
+            team_version: kept.team_version,
+            members: kept.members,
+        })
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c): the pinned flow of hash `sha256` among the flows `project` keeps, as
+    /// [`Self::shared_specialist_flow`] gives the one enabled last.
+    pub(crate) fn shared_specialist_flow_by(
+        &self,
+        project: &str,
+        sha256: &[u8],
+    ) -> Option<SharedSpecialistFlow> {
+        let kept = self.kept(project)?;
+        kept_records(&kept).into_iter().find_map(|(record, s)| {
+            if s.flow_sha256.as_slice() != sha256 {
+                return None;
+            }
+            let (statement, enable) = agora_protocol::flow::record_parts(&record)?;
+            Some(SharedSpecialistFlow {
+                statement,
+                enable: enable?,
+                team_version: kept.team_version,
+                members: kept.members.clone(),
+            })
+        })
+    }
+
+    /// ADR-0169 Amendment D: each pinned enable among the flows `project` keeps.
+    pub(crate) fn shared_specialist_flows(&self, project: &str) -> Vec<v1::SpecialistFlowEnable> {
+        self.kept(project)
+            .map(|kept| kept_records(&kept))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(record, _)| agora_protocol::flow::record_parts(&record)?.1)
+            .collect()
     }
 
     /// ADR-0185 step 09a: the pinned flow `project` keeps (the owner's whole enable, as the hub relayed it), with the team version and
@@ -511,12 +720,15 @@ impl HubTeams {
     /// it keeps now (decision 2's record), the holder a shared project's check runs for; never the hub's word.
     pub(crate) fn flow_given_to(&self, project: &str, task: &str) -> Option<String> {
         let kept = self.kept(project)?;
-        // The flow kept, ordinary or pinned (ADR-0185 step 09b): the holder a check runs for is the agent this node gave the card to.
-        let (statement, _) = agora_protocol::flow::record_parts(&kept_record(&kept)?)?;
-        let flow = hex(&statement.flow_sha256);
+        // The flows kept, ordinary or pinned (ADR-0185 step 09b; ADR-0169 Amendment D: any of them): the holder a check runs for is the
+        // agent this node gave the card to.
+        let flows: Vec<String> = kept_records(&kept)
+            .iter()
+            .map(|(_, s)| hex(&s.flow_sha256))
+            .collect();
         kept.flow_given
             .into_iter()
-            .find(|g| g.task == task && g.flow == flow)
+            .find(|g| g.task == task && flows.contains(&g.flow))
             .map(|g| g.agent)
     }
 
@@ -537,9 +749,10 @@ impl HubTeams {
         let Some(before) = projects.get(&project).cloned() else {
             return Ok(false);
         };
-        if kept_record(&before)
-            .and_then(|r| agora_protocol::flow::record_parts(&r))
-            .is_none_or(|(f, _)| f.flow_sha256.as_slice() != sha256)
+        // ADR-0169 Amendment D: one of the flows kept.
+        if !kept_records(&before)
+            .iter()
+            .any(|(_, f)| f.flow_sha256.as_slice() == sha256)
         {
             return Ok(false);
         }
@@ -852,9 +1065,11 @@ impl super::MeshServer {
         s: &v1::FlowStatement,
         now_ms: u64,
     ) -> Result<(), Error> {
+        // ADR-0169 Amendment D: the kept flow of this statement's hash, among several.
         match self
-            .pinned_enable(&s.project_id)
-            .filter(|e| e.statement.as_ref() == Some(s))
+            .pinned_enables(&s.project_id)
+            .into_iter()
+            .find(|e| e.statement.as_ref() == Some(s))
         {
             Some(enable) => grants.flow_specialist_vouched(&enable, now_ms),
             None => grants.flow_statement_vouched(s, now_ms),
@@ -870,12 +1085,33 @@ impl super::MeshServer {
         agent: &str,
         run: Option<[u8; 16]>,
     ) -> bool {
-        self.pinned_enable(project)
-            .and_then(|e| pinned_run_of(&e, node, agent).map(<[u8]>::to_vec))
-            .is_none_or(|pinned| run.is_some_and(|r| r.as_slice() == pinned.as_slice()))
+        // ADR-0169 Amendment D: every pinned flow in force that pins this agent holds it to its run.
+        self.pinned_enables(project).iter().all(|e| {
+            pinned_run_of(e, node, agent)
+                .is_none_or(|pinned| run.is_some_and(|r| r.as_slice() == pinned))
+        })
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c): every pinned enable among the flows `project` keeps, whoever writes its team.
+    pub(crate) fn pinned_enables(&self, project: &str) -> Vec<v1::SpecialistFlowEnable> {
+        if self.hub_writes_team(project) {
+            return self
+                .hub_statements()
+                .map(|t| t.shared_specialist_flows(project))
+                .unwrap_or_default();
+        }
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .as_ref()
+            .map(|b| b.flows_of(project))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(kept, _)| agora_protocol::flow::record_parts(&kept.statement)?.1)
+            .collect()
     }
 
     /// ADR-0185 steps 09b and 09c: the owner's pinned enable `project` keeps, whoever writes its team (`None`: an ordinary flow or none). A flow check judges its statement against it, in the specialist domain.
+    #[cfg(test)]
     pub(crate) fn pinned_enable(&self, project: &str) -> Option<v1::SpecialistFlowEnable> {
         if self.hub_writes_team(project) {
             return Some(
@@ -951,7 +1187,7 @@ impl super::MeshServer {
                 result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
             });
         }
-        let ended = match req.command.as_ref() {
+        let ended: Vec<Vec<u8>> = match req.command.as_ref() {
             Some(C::FlowEnable(e)) => {
                 let s = e.statement.as_ref().ok_or_else(|| invalid("statement"))?;
                 teams.take_flow(s, crate::grants::now_ms())?
@@ -966,11 +1202,15 @@ impl super::MeshServer {
                 teams
                     .drop_flow(&project, &stop.flow_sha256)?
                     .then(|| stop.flow_sha256.clone())
+                    .into_iter()
+                    .collect()
             }
             _ => return Err(invalid("command")),
         };
-        if let (Some(sha256), Some(checks)) = (ended, self.flow_checks()) {
-            checks.end(&project, &sha256, None);
+        if let Some(checks) = self.flow_checks() {
+            for sha256 in ended {
+                checks.end(&project, &sha256, None);
+            }
         }
         Ok(v1::CommandOk {
             result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
@@ -1236,6 +1476,117 @@ mod tests {
         s
     }
 
+    /// [`flow_statement`] signed under `agora-flow-enable-v2` (ADR-0169 Amendment D): added beside the flows in force with `replaces`
+    /// empty, or replacing the flow of that hash.
+    fn flow_statement_v2(
+        key: &EcdsaKeyPair,
+        version: u64,
+        flow: &[u8],
+        expires: u64,
+        replaces: &[u8],
+    ) -> v1::FlowStatement {
+        let mut s = flow_statement(key, "d1", version, flow, expires);
+        s.replaces_flow_sha256 = replaces.to_vec();
+        s.signature = key
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::flow::message_v2_of(&s),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        s
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c, agent-249's rules): a node keeps every flow the hub relays, each as the owner signed it. A
+    /// node that came late takes a replacement of a flow it never kept as an addition, being newer than every flow kept; the same set
+    /// relayed again changes nothing; a flow told stopped or replaced never comes back as it was (only a newer statement of the
+    /// owner's brings it back), and one replacing every flow leaves nothing made before it. Several flows are kept where an older node
+    /// does not read them; each give is recorded and found under its own flow.
+    #[test]
+    fn a_node_keeps_every_flow_the_hub_relays_and_never_takes_back_one_that_ended() {
+        let d = dir("many-flows");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        t.take(&statement(6, None), NOW).unwrap();
+        let v1_at = |version: u64, flow: &[u8]| flow_statement(&owner, "d1", version, flow, hour);
+        let v2_at = |version: u64, flow: &[u8], replaces: &[u8]| {
+            flow_statement_v2(&owner, version, flow, hour, replaces)
+        };
+        let flows = |t: &HubTeams| -> Vec<Vec<u8>> {
+            kept_records(&t.kept("p").unwrap())
+                .into_iter()
+                .map(|(_, s)| s.flow)
+                .collect()
+        };
+        let stale = |r: Result<Vec<Vec<u8>>, Error>| {
+            assert_eq!(r.unwrap_err().code, ErrorCode::FlowStaleVersion);
+        };
+        let a = v1_at(2, b"a");
+        let b = v2_at(3, b"b", &[]);
+        let c = v2_at(4, b"c", &a.flow_sha256);
+        // Late: B added, then C replacing A, which this node never kept.
+        assert!(t.take_flow(&b, NOW).unwrap().is_empty());
+        assert!(t.take_flow(&c, NOW).unwrap().is_empty());
+        assert_eq!(flows(&t), [b"b".to_vec(), b"c".to_vec()]);
+        stale(t.take_flow(&a, NOW));
+        // Relayed again whole: nothing changes, not even the file.
+        let file = std::fs::read(d.0.join(FILE)).unwrap();
+        for again in [&b, &c] {
+            assert!(t.take_flow(again, NOW).unwrap().is_empty());
+        }
+        assert_eq!(std::fs::read(d.0.join(FILE)).unwrap(), file);
+        #[derive(Deserialize)]
+        struct LegacySaved {
+            #[serde(rename = "projects")]
+            _projects: BTreeMap<String, Kept>,
+        }
+        assert!(
+            serde_json::from_slice::<LegacySaved>(&file).is_err(),
+            "an older node refuses the file rather than keep one flow of several"
+        );
+        assert_eq!(
+            flows(&teams(&d.0)),
+            [b"b".to_vec(), b"c".to_vec()],
+            "read back"
+        );
+        // A give or a check names its flow: each is found by its hash.
+        assert_eq!(t.shared_flow_by("p", &b.flow_sha256).unwrap().statement, b);
+        assert!(t.shared_flow_by("p", &a.flow_sha256).is_none());
+        assert!(t
+            .record_flow_give("p", &b.flow_sha256, "t-1", "dev")
+            .unwrap());
+        assert!(t
+            .record_flow_give("p", &c.flow_sha256, "t-2", "dev2")
+            .unwrap());
+        assert!(!t
+            .record_flow_give("p", &a.flow_sha256, "t-3", "dev")
+            .unwrap());
+        assert_eq!(t.flow_given_to("p", "t-1").as_deref(), Some("dev"));
+        // One stopped: the other stays with its gives; the stopped one does not come back as it was, only newer.
+        assert!(t.drop_flow("p", &b.flow_sha256).unwrap());
+        assert_eq!(flows(&t), [b"c".to_vec()]);
+        assert_eq!(t.flow_given_to("p", "t-1"), None);
+        assert_eq!(t.flow_given_to("p", "t-2").as_deref(), Some("dev2"));
+        stale(t.take_flow(&b, NOW));
+        let b_again = v2_at(5, b"b", &[]);
+        assert!(t.take_flow(&b_again, NOW).unwrap().is_empty());
+        assert_eq!(flows(&t), [b"c".to_vec(), b"b".to_vec()]);
+        // A statement replacing every flow leaves it alone, and nothing made before it comes back.
+        let mut over = t.take_flow(&v1_at(6, b"d"), NOW).unwrap();
+        over.sort();
+        let mut expected = vec![b_again.flow_sha256.clone(), c.flow_sha256.clone()];
+        expected.sort();
+        assert_eq!(over, expected, "their checks end");
+        assert_eq!(flows(&t), [b"d".to_vec()]);
+        stale(t.take_flow(&v2_at(5, b"e", &[]), NOW));
+        let kept = teams(&d.0).kept("p").unwrap();
+        assert!(kept.flows.is_empty());
+        assert_eq!(kept.flows_floor, 6);
+    }
+
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow the hub relays for a shared project is kept, on disk, only as
     /// a device of the owner this machine trusts signed it and while it lasts, at a team version not above the team kept and never below
     /// the flow kept (at one version only the same bytes); a newer one replaces it (its hash said, so its checks end), a stop naming it
@@ -1248,7 +1599,7 @@ mod tests {
         let t = teams(&d.0);
         let hour = NOW + 60 * 60 * 1000;
         let at = |version: u64, flow: &[u8]| flow_statement(&owner, "d1", version, flow, hour);
-        let code = |r: Result<Option<Vec<u8>>, Error>| r.unwrap_err().code;
+        let code = |r: Result<Vec<Vec<u8>>, Error>| r.unwrap_err().code;
         assert_eq!(
             code(t.take_flow(&at(1, b"one"), NOW)),
             ErrorCode::FlowStaleVersion,
@@ -1278,8 +1629,11 @@ mod tests {
         assert_eq!(t.kept("p").unwrap().flow, None, "a refusal keeps nothing");
         // ES256 signatures differ each time: the statement taken is one value, relayed again as it is.
         let one = at(2, b"one");
-        assert_eq!(t.take_flow(&one, NOW).unwrap(), None);
-        assert_eq!(t.take_flow(&one, NOW).unwrap(), None, "again, unchanged");
+        assert!(t.take_flow(&one, NOW).unwrap().is_empty());
+        assert!(
+            t.take_flow(&one, NOW).unwrap().is_empty(),
+            "again, unchanged"
+        );
         assert_eq!(
             code(t.take_flow(&at(2, b"one"), NOW)),
             ErrorCode::ProtocolInvalidMessage,
@@ -1293,7 +1647,7 @@ mod tests {
         let three = at(3, b"three");
         assert_eq!(
             t.take_flow(&three, NOW).unwrap(),
-            Some(one.clone()),
+            std::slice::from_ref(&one),
             "replaced"
         );
         // A later team statement keeps the flow; a restart reads it back.
@@ -1837,7 +2191,8 @@ mod tests {
         .unwrap();
         // In force for the checks, with the statement the owner signed.
         let in_force = mesh.flows_in_force();
-        let (version, statement) = in_force("p").expect("a pinned flow is in force");
+        let (version, statement) =
+            in_force("p", &s.flow_sha256).expect("a pinned flow is in force");
         assert_eq!((version, &statement), (s.team_version, &s));
         // The give this node recorded names the holder, for the flow kept now only.
         assert_eq!(kept.flow_given_to("p", "t-1"), None);
@@ -1873,7 +2228,7 @@ mod tests {
         // Stopped: no holder, nothing in force, no pinned run to hold.
         assert!(kept.drop_flow("p", &s.flow_sha256).unwrap());
         assert_eq!(kept.flow_given_to("p", "t-1"), None);
-        assert!(in_force("p").is_none());
+        assert!(in_force("p", &s.flow_sha256).is_none());
         assert!(mesh.holds_pinned_run("p", "n2", "dev", run(8)));
     }
 
@@ -1949,11 +2304,10 @@ mod tests {
         );
         assert_eq!(kept.flow_given_to("p", "t-1"), None);
         // The same enable again keeps the same; another at its version is refused.
-        assert_eq!(
-            kept.take_specialist_flow(&first, crate::grants::now_ms())
-                .unwrap(),
-            None
-        );
+        assert!(kept
+            .take_specialist_flow(&first, crate::grants::now_ms())
+            .unwrap()
+            .is_empty());
         let other_pin = pinned_enable(&owner, "d1", 2, b"one", live, 8, false);
         assert_eq!(
             mesh.take_shared_flow(&request(&other_pin))
@@ -1966,7 +2320,7 @@ mod tests {
         assert_eq!(
             kept.take_specialist_flow(&newer, crate::grants::now_ms())
                 .unwrap(),
-            Some(newer.statement.as_ref().unwrap().flow_sha256.clone())
+            [newer.statement.as_ref().unwrap().flow_sha256.clone()]
         );
         assert_eq!(
             kept.kept("p").unwrap().flow,
@@ -1994,20 +2348,30 @@ mod tests {
         mesh.take_shared_flow(&stop(&newer.statement.as_ref().unwrap().flow_sha256))
             .unwrap();
         assert_eq!(kept.kept("p").unwrap().flow, None);
+        // ADR-0169 Amendment D (t-11088 b4c): a flow told stopped is ended here at its version: the hub cannot bring it back, as the
+        // same statement or an older one; only a newer one of the owner's does.
+        for back in [&newer, &first] {
+            assert_eq!(
+                mesh.take_shared_flow(&request(back)).unwrap_err().code,
+                ErrorCode::FlowStaleVersion
+            );
+        }
         // An ordinary flow replaced by a pinned one of the same text ends its checks too.
-        let ordinary = flow_statement(&owner, "d1", 2, b"one", live);
+        mesh.take_team_statement(&statement(6, None)).unwrap();
+        let ordinary = flow_statement(&owner, "d1", 4, b"one", live);
         mesh.take_shared_flow(&v1::CommandRequest {
             command: Some(C::FlowEnable(v1::FlowEnable {
-                expected_team_version: 1,
+                expected_team_version: 3,
                 statement: Some(ordinary),
             })),
             ..Default::default()
         })
         .unwrap();
+        let newest = pinned_enable(&owner, "d1", 5, b"one", live, 8, false);
         assert_eq!(
-            kept.take_specialist_flow(&newer, crate::grants::now_ms())
+            kept.take_specialist_flow(&newest, crate::grants::now_ms())
                 .unwrap(),
-            Some(newer.statement.as_ref().unwrap().flow_sha256.clone())
+            [newest.statement.as_ref().unwrap().flow_sha256.clone()]
         );
     }
 
@@ -2038,11 +2402,13 @@ mod tests {
         let legacy = serde_json::to_vec(&Saved {
             projects: Some(&projects),
             specialist_projects: None,
+            many_projects: None,
         })
         .unwrap();
         let both = serde_json::to_vec(&Saved {
             projects: Some(&projects),
             specialist_projects: Some(&projects),
+            many_projects: None,
         })
         .unwrap();
         assert!(decode_projects(&both).is_err());

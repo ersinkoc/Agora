@@ -1738,6 +1738,14 @@ fn flow_shared_capability(mesh: bool, policy: crate::daemon::FlowPolicy) -> Opti
     (mesh && policy.gives()).then_some(agora_protocol::handshake::FLOW_SHARED_V1)
 }
 
+/// ADR-0169 Amendment D (t-11088 b4c): a node with a mesh keeps several flows a project: its own board runs each, and it keeps every
+/// flow the hub relays for a shared project (`hub-teams.json`), checking each give and check against the one it names. Offered whatever
+/// its policy: the word says what this build understands, and a machine whose policy gives no flow takes none (the hub relays to one
+/// that agreed `flow.shared.v1` only); the hub adds a flow beside others only while every machine of the project's agents agreed it.
+fn flow_many_capability(mesh: bool) -> Option<&'static str> {
+    mesh.then_some(agora_protocol::handshake::FLOW_MANY_V1)
+}
+
 /// ADR-0191 (t-11005): the refusal of a writer's `FlowCheckEnd` on a link whose Welcome did not agree `flow.check_end.v1`
 /// (`protocol.capability_missing`); `None` for any other request, or once the link agreed it. A refused end never reaches the mesh.
 fn check_end_not_agreed(req: &CommandRequest, agreed: &[String]) -> Option<CommandResponse> {
@@ -1961,6 +1969,7 @@ where
         offers.flow,
     ));
     capabilities.extend(flow_shared_capability(mesh.is_some(), offers.flow));
+    capabilities.extend(flow_many_capability(mesh.is_some()));
     capabilities.extend(flow_check_end_capability(mesh.is_some(), offers.flow));
     // t-3205 S11a: an agent here can be the target of a leader's hand-on on a shared project, which this node checks itself; offered
     // only while its policy lets leaders give at all (the policy the node started with, checked again at each probe and dispatch).
@@ -4866,6 +4875,16 @@ mod tests {
         assert!(!CAPABILITIES.contains(&FLOW_SHARED_V1));
         // Transport alone is insufficient until both writers validate pins at every step.
         assert!(!CAPABILITIES.contains(&agora_protocol::handshake::FLOW_SPECIALISTS_V1));
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c): a node with a mesh offers several flows a project whatever its policy; one without a mesh
+    /// keeps no flow; never in the fixed list.
+    #[test]
+    fn a_node_with_a_mesh_offers_several_flows_a_project() {
+        use agora_protocol::handshake::FLOW_MANY_V1;
+        assert_eq!(flow_many_capability(true), Some(FLOW_MANY_V1));
+        assert_eq!(flow_many_capability(false), None);
+        assert!(!CAPABILITIES.contains(&FLOW_MANY_V1));
     }
 
     /// ADR-0191 (t-11005): a node with a mesh offers to end a shared project's check by its run id only while its policy runs checks

@@ -2838,7 +2838,7 @@ mod hub_tests {
         let answer = |node: &str, stated: u64, response: Option<v::CommandResponse>| {
             runtime.block_on(async {
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                hub.await_statement_answer(node, "p", stated, rx, None);
+                hub.await_statement_answer(node, "p", stated, rx, Vec::new());
                 match response {
                     Some(r) => tx.send(r).unwrap(),
                     None => drop(tx),
@@ -2917,7 +2917,7 @@ mod hub_tests {
         let answer = |hub: &Hub, node: &str, stated: u64, response: v::CommandResponse, at: u64| {
             runtime.block_on(async {
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                hub.await_statement_answer(node, "github.com/acme/shop", stated, rx, None);
+                hub.await_statement_answer(node, "github.com/acme/shop", stated, rx, Vec::new());
                 tx.send(response).unwrap();
                 for _ in 0..50 {
                     tokio::task::yield_now().await;
@@ -3752,6 +3752,140 @@ mod hub_tests {
         }
     }
 
+    /// ADR-0169 Amendment D (t-11088 b4c, agent-249's gate): with a team statement the hub relays to a machine that agreed
+    /// `flow.many.v1` every flow in force, in the order enabled and each as the owner signed it (one stopped as its `FlowStop`), and to
+    /// one that did not the flow enabled last only, exactly as before several flows were kept.
+    #[test]
+    fn the_hub_relays_every_flow_to_a_machine_that_keeps_several_and_the_last_to_an_older_one() {
+        use agora_protocol::handshake::{FLOW_MANY_V1, FLOW_SHARED_V1, TEAM_LEADER_GIVE_V1};
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let runtime = ManyFlows::runtime();
+        let _entered = runtime.enter();
+        let words = |caps: &[&str]| caps.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let mut many = ManyFlows::open(
+            "relay",
+            Some(words(&[TEAM_LEADER_GIVE_V1, FLOW_SHARED_V1, FLOW_MANY_V1])),
+        );
+        // n1 keeps the project's checkout and runs none of its agents: an older machine.
+        let (_n1, mut rx1) = many
+            .hub
+            .router()
+            .register_with_capabilities("n1", words(&[TEAM_LEADER_GIVE_V1, FLOW_SHARED_V1]));
+        // What a machine was sent since the last look, its team statements answered (`answer`) or left without one.
+        let sent = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+                    answer: bool| {
+            runtime.block_on(async {
+                let mut got = Vec::new();
+                for _ in 0..4 {
+                    while let Ok(sent) = rx.try_recv() {
+                        let crate::router::ToNode::Command { request, reply, .. } = sent else {
+                            continue;
+                        };
+                        if matches!(request.command, Some(Cmd::TeamStatement(_))) && answer {
+                            let _ = reply.send(v::CommandResponse {
+                                result: Some(v::command_response::Result::Ok(v::CommandOk {
+                                    result: Some(v::command_ok::Result::Empty(v::Empty {})),
+                                })),
+                                ..Default::default()
+                            });
+                        }
+                        got.push(*request);
+                    }
+                    for _ in 0..50 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                got
+            })
+        };
+        let told = |got: &[v::CommandRequest]| -> Vec<(&'static str, String)> {
+            got.iter()
+                .map(|r| match &r.command {
+                    Some(Cmd::TeamStatement(_)) => ("statement", String::new()),
+                    Some(Cmd::FlowEnable(e)) => {
+                        let s = e.statement.as_ref().unwrap();
+                        ("enable", s.name.clone())
+                    }
+                    Some(Cmd::FlowStop(stop)) => {
+                        let label = ["bug", "feature", "chore"]
+                            .into_iter()
+                            .find(|l| ManyFlows::sha(l).as_slice() == stop.flow_sha256.as_slice())
+                            .unwrap_or("?");
+                        ("stop", format!("{label}s"))
+                    }
+                    _ => ("other", String::new()),
+                })
+                .collect()
+        };
+        many.enable("bug", None).unwrap();
+        many.enable("feature", Some(Vec::new())).unwrap();
+        let chore = many.enable("chore", Some(Vec::new())).unwrap();
+        let stop = v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: chore.flow_sha256.clone(),
+                task_id: String::new(),
+            })),
+            ..Default::default()
+        };
+        many.hub
+            .shared_flow_command(&stop, "owner", many.now)
+            .unwrap()
+            .unwrap();
+        let rx2 = &mut many._link.as_mut().unwrap().1;
+        // What each change carried is left unanswered: only the Welcomes below are looked at.
+        sent(rx2, false);
+        sent(&mut rx1, false);
+        many.hub.give_team_statements("n2");
+        let n2 = sent(rx2, true);
+        assert_eq!(
+            told(&n2),
+            [
+                ("statement", String::new()),
+                ("enable", "bugs".into()),
+                ("enable", "features".into()),
+                ("stop", "chores".into()),
+            ],
+            "every flow in force, in the order enabled"
+        );
+        let signed = |label: &str| {
+            many.hub
+                .boards
+                .flows("p")
+                .into_iter()
+                .map(|(kept, _)| {
+                    agora_protocol::flow::record_parts(&kept.statement)
+                        .unwrap()
+                        .0
+                })
+                .find(|s| s.name == format!("{label}s"))
+                .unwrap()
+        };
+        for (request, label) in n2[1..3].iter().zip(["bug", "feature"]) {
+            let Some(Cmd::FlowEnable(e)) = &request.command else {
+                unreachable!()
+            };
+            assert_eq!(
+                e.statement.as_ref(),
+                Some(&signed(label)),
+                "as the owner signed it"
+            );
+        }
+        many.hub.give_team_statements("n1");
+        let n1 = sent(&mut rx1, true);
+        assert_eq!(
+            told(&n1),
+            [("statement", String::new()), ("stop", "chores".into())],
+            "the flow enabled last only"
+        );
+        assert_eq!(
+            n1[1].command,
+            many.hub.flow_relay("p").and_then(|r| r.command),
+            "as flow_relay gives it (the router names the request)"
+        );
+    }
+
     /// ADR-0169 Amendment D (t-11088 b3b): what a statement does to the flows in force comes from the domain its signature holds in.
     /// A v2 one with no replaced hash adds its flow beside the others; one naming a flow in force puts it in that flow's place and the
     /// others go on; a v1 one replaces them all. A flow that could take a card one staying in force could take is refused, and so is a
@@ -3785,6 +3919,28 @@ mod hub_tests {
                 .unwrap_or_default()
         };
         assert_eq!(beside(&many), ["bugs"]);
+        // b4c: a machine that agreed `flow.many.v1` is relayed each flow in force as the owner signed it, in the order enabled; an older
+        // one the flow enabled last only.
+        let relayed = |requests: Vec<v1::CommandRequest>| {
+            requests
+                .into_iter()
+                .map(|r| match r.command {
+                    Some(v1::command_request::Command::FlowEnable(e)) => {
+                        let s = e.statement.unwrap_or_default();
+                        (s.name, s.replaces_flow_sha256.is_empty())
+                    }
+                    other => panic!("an enable: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            relayed(many.hub.flows_relay("p")),
+            [("bugs".to_string(), true), ("features".to_string(), true)]
+        );
+        assert_eq!(
+            relayed(many.hub.flow_relay("p").into_iter().collect()),
+            [("features".to_string(), true)]
+        );
         // The same label as a flow in force: refused before anything changes.
         let version = many.hub.boards.team("p").version();
         let refused = many.enable("bug", Some(Vec::new())).unwrap_err();

@@ -1772,8 +1772,18 @@ impl Grants {
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
     ) -> Result<(), Error> {
+        self.flow_statement_vouched_as(s, now).map(|_| ())
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4c): [`Self::flow_statement_vouched`], with what the statement does to the flows in force, as the
+    /// domain its signature holds in says (a relayed statement is kept as the owner signed it).
+    pub fn flow_statement_vouched_as(
+        &self,
+        s: &agora_protocol::v1::FlowStatement,
+        now: u64,
+    ) -> Result<agora_protocol::flow::Enables, Error> {
         self.flow_vouched(s, now, |verifies| {
-            agora_protocol::flow::enables(s, verifies).is_some()
+            agora_protocol::flow::enables(s, verifies)
         })
     }
 
@@ -1789,17 +1799,18 @@ impl Grants {
             .map_err(|_| flow_signature_invalid())?;
         // A replaced hash beside a pinned enable is not the owner's (Amendment D).
         self.flow_vouched(s, now, |verifies| {
-            s.replaces_flow_sha256.is_empty() && verifies(&message)
+            (s.replaces_flow_sha256.is_empty() && verifies(&message)).then_some(())
         })
     }
 
-    /// `holds` is given whether the owner's signature holds over some bytes, and says whether it holds over the statement's own.
-    fn flow_vouched(
+    /// `holds` is given whether the owner's signature holds over some bytes, and says what the statement's own bytes signed mean
+    /// (`None`: signed by nobody this node trusts).
+    fn flow_vouched<T>(
         &self,
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
-        holds: impl FnOnce(&mut dyn FnMut(&[u8]) -> bool) -> bool,
-    ) -> Result<(), Error> {
+        holds: impl FnOnce(&mut dyn FnMut(&[u8]) -> bool) -> Option<T>,
+    ) -> Result<T, Error> {
         if s.expires_at_ms <= now {
             return Err(Error::new(ErrorCode::FlowNotEnabled));
         }
@@ -1816,11 +1827,7 @@ impl Grants {
             self.owner_signed(device, message, &s.signature, now)
                 .is_ok()
         };
-        if holds(&mut verifies) {
-            Ok(())
-        } else {
-            Err(flow_signature_invalid())
-        }
+        holds(&mut verifies).ok_or_else(flow_signature_invalid)
     }
 
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,

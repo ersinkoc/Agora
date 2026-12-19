@@ -14,6 +14,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   resume in `mesh-notices.log` or `node.log`, so its own session host (or a person) most likely brought it back. A note for
   WrongStack's team: end the session host with its session. On Agora's side, check that a stopped agent's mesh endpoint refuses a
   re-register from a process the node did not start.
+- **Two tests owed to a node keeping several shared flows** (t-11088 b4c, agent-249's read, 2026-12-19). A give and a check of a flow
+  other than the one enabled last should be driven end to end through `hub_flow_dispatch` and `FlowChecks::start` on a node that keeps
+  several, and refused `flow.stale_version` on one that keeps only the last. The per-flow allowance of checks (`FlowChecks.started`, keyed
+  by project and flow hash) should get a test of its own: one flow spending its allowance leaves the others' whole.
 - **A project's open tab is not part of its address** (t-11052, agent-272's read of S4, 2026-12-19). The tab lives in `openBoardPage`'s store
   (`shell/boardProject.tsx`), while S2b writes `#/projects/<id>` for a project, so Back does not bring back the tab and a copied link
   opens the Overview. Move the tab into the item (`<id>/<tab>`, Overview leaves it out) and give `addressOfPlace` the Projects case

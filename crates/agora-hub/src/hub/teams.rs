@@ -605,6 +605,9 @@ impl Hub {
         // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow kept with the team follows the statement, to a machine that
         // agreed `flow.shared.v1`, once that machine answered the statement (so it keeps the team version the flow is checked against).
         let flow = self.flow_relay(project);
+        // ADR-0169 Amendment D (t-11088 b4c): a machine that agreed `flow.many.v1` is told every flow in force, an older one the flow
+        // enabled last only (it knows that one only).
+        let flows = self.flows_relay(project);
         for node in nodes {
             // ADR-0175 decision 5 (t-6332): a machine that only keeps statements (`team.statement.v1`) is stated to as a writer is.
             let keeps = |word| self.router().has_capability(node, word);
@@ -618,13 +621,25 @@ impl Hub {
                 command: Some(C::TeamStatement(statement.clone())),
                 ..Default::default()
             };
-            let then = flow_for_machine(
-                flow.clone(),
+            let (shared, specialists) = (
                 self.router()
                     .has_capability(node, agora_protocol::handshake::FLOW_SHARED_V1),
                 self.router()
                     .has_capability(node, agora_protocol::handshake::FLOW_SPECIALISTS_V1),
             );
+            let then: Vec<CommandRequest> = if self
+                .router()
+                .has_capability(node, agora_protocol::handshake::FLOW_MANY_V1)
+            {
+                flows
+                    .iter()
+                    .filter_map(|f| flow_for_machine(Some(f.clone()), shared, specialists))
+                    .collect()
+            } else {
+                flow_for_machine(flow.clone(), shared, specialists)
+                    .into_iter()
+                    .collect()
+            };
             if let Ok(answer) = self.router().send(node, request) {
                 self.await_statement_answer(node, project, statement.team_version, answer, then);
             }
@@ -723,7 +738,7 @@ impl Hub {
         project: &str,
         stated: u64,
         answer: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
-        then: Option<CommandRequest>,
+        then: Vec<CommandRequest>,
     ) {
         use std::sync::atomic::Ordering;
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -742,8 +757,11 @@ impl Hub {
             answers.waiting.fetch_sub(1, Ordering::AcqRel);
             // ADR-0169 Amendment A (t-6269 S3d-1b): the flow's relay, once the statement was answered (taken or not: the machine
             // judges the flow against what it keeps). Nothing waits for its answer; the next change or link relays it again.
-            if let (Some(request), Ok(Ok(_))) = (then, got.as_ref()) {
-                let _ = router.send_shared_flow(&node, request);
+            // ADR-0169 Amendment D: each flow in force, in the order enabled.
+            if let Ok(Ok(_)) = got.as_ref() {
+                for request in then {
+                    let _ = router.send_shared_flow(&node, request);
+                }
             }
             if let Ok(Ok(response)) = got {
                 answers.answered(

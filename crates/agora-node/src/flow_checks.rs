@@ -353,8 +353,8 @@ pub struct Holder {
     pub git_file: Option<crate::gitconfig::LaunchFile>,
 }
 
-/// The flow in force for a project: (team version, the owner's statement).
-pub type InForce = Box<dyn Fn(&str) -> Option<(u64, v1::FlowStatement)> + Send + Sync>;
+/// The flow in force for a project of a hash (ADR-0169 Amendment D: one of several): (team version, the owner's statement).
+pub type InForce = Box<dyn Fn(&str, &[u8]) -> Option<(u64, v1::FlowStatement)> + Send + Sync>;
 /// Whether the owner's device still vouches for a kept statement at a time.
 pub type Vouched = Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), Error> + Send + Sync>;
 /// The task's holder: (agent, project, task), or the reason it is not one (`checkout`, `confinement`).
@@ -402,13 +402,17 @@ struct Running {
 /// The answer to one check, called once on the check's own thread, never for a stopped one.
 pub type Done = Box<dyn FnOnce(Result<v1::FlowCheckResult, Error>) + Send>;
 
+/// A flow of a project: its folded id and the flow's hash.
+type FlowOf = (String, Vec<u8>);
+
 /// ADR-0169 decision 4 (t-6004 S4b): the node's flow checks. `start` takes a writer's `FlowCheckRun` (its own broker's, or the hub's for
 /// a shared project) and runs the check on a thread of its own; `end` ends a flow's checks when it is stopped, replaced or expires.
 pub struct FlowChecks {
     sources: Arc<Sources>,
     running: Arc<Mutex<BTreeMap<String, Running>>>,
-    /// When each project's checks started in the last hour (taken under `running`'s lock, after it).
-    started: Mutex<BTreeMap<String, VecDeque<u64>>>,
+    /// When each flow's checks started in the last hour, by project and flow (ADR-0169 Amendment D: each flow counts against its own
+    /// allowance), taken under `running`'s lock, after it.
+    started: Mutex<BTreeMap<FlowOf, VecDeque<u64>>>,
     /// F2640: the ends so far, counted under `running`'s lock (taken after it, or alone), so a check taken after an end of its flow
     /// that came since its read of the flow in force is refused. The flow in force cannot be read again under `running`'s lock: a
     /// node's runner ends a flow's checks while it holds the board that read takes.
@@ -519,7 +523,7 @@ impl FlowChecks {
         let now = (self.now)();
         // F2640: the stoppers drop the flow, then end its checks; an end from now on is seen when the check is taken below.
         let ends_before = self.ends_of(req);
-        let Some((_, kept)) = (src.in_force)(&req.project_id) else {
+        let Some((_, kept)) = (src.in_force)(&req.project_id, &req.flow_sha256) else {
             return Err(
                 Error::new(ErrorCode::FlowNotEnabled).with("project_id", req.project_id.as_str())
             );
@@ -574,7 +578,10 @@ impl FlowChecks {
                 !times.is_empty()
             });
             let times = started
-                .entry(agora_core::fold_project_id(&req.project_id).into_owned())
+                .entry((
+                    agora_core::fold_project_id(&req.project_id).into_owned(),
+                    req.flow_sha256.clone(),
+                ))
                 .or_default();
             if times.len() >= limit as usize {
                 return Err(Error::new(ErrorCode::FlowBudgetSpent).with("limit", "checks"));
@@ -1282,7 +1289,7 @@ mod tests {
         let checks = FlowChecks::new(
             Sources {
                 policy: Box::new(move || *p.lock().unwrap()),
-                in_force: Box::new(move |project| {
+                in_force: Box::new(move |project, _| {
                     k.lock()
                         .unwrap()
                         .clone()

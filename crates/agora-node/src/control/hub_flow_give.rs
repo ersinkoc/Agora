@@ -50,14 +50,19 @@ pub(crate) fn hub_flow_dispatch(
     let mesh = ctx.mesh.as_ref().ok_or_else(missing)?;
     let teams = mesh.hub_statements().ok_or_else(missing)?;
     // ADR-0185 step 09a: an ordinary flow is checked as ever; a pinned one in the specialist domain, with the pins the owner signed.
-    let (s, team_version, members, pinned) = match teams.shared_flow(&project) {
+    // ADR-0169 Amendment D (t-11088 b4c): the flow the give names, among the flows kept; with others kept but not that one, the hub's
+    // view is stale.
+    let (s, team_version, members, pinned) = match teams.shared_flow_by(&project, &sha256) {
         Some(k) => (k.statement, k.team_version, k.members, None),
-        None => {
-            let k = teams
-                .shared_specialist_flow(&project)
-                .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))?;
-            (k.statement, k.team_version, k.members, Some(k.enable))
-        }
+        None => match teams.shared_specialist_flow_by(&project, &sha256) {
+            Some(k) => (k.statement, k.team_version, k.members, Some(k.enable)),
+            None if teams.shared_flow(&project).is_some()
+                || teams.shared_specialist_flow(&project).is_some() =>
+            {
+                return Err(Error::new(ErrorCode::FlowStaleVersion))
+            }
+            None => return Err(Error::new(ErrorCode::FlowNotEnabled)),
+        },
     };
     let s = &s;
     if s.flow_sha256.as_slice() != sha256.as_slice() || give.team_version != team_version {
@@ -1224,8 +1229,10 @@ mod tests {
                 to: Some(To::Role(v1::TeamRole::Reviewer as i32)),
             },
         ];
-        let sign = |run: [u8; 16], domain_ordinary: bool| {
+        // ADR-0169 Amendment D (t-11088 b4c): at team version `version`; a flow told stopped comes back only newer.
+        let sign_at = |version: u64, run: [u8; 16], domain_ordinary: bool| {
             let mut s = pinned.clone();
+            s.team_version = version;
             let mut e = v1::SpecialistFlowEnable {
                 statement: Some(s.clone()),
                 pins: vec![v1::SpecialistFlowBinding {
@@ -1233,7 +1240,7 @@ mod tests {
                     role: Some(v1::SpecialistRevision { id: 1, revision: 1 }),
                     run_id: run.to_vec(),
                 }],
-                expected_team_version: 2,
+                expected_team_version: version - 1,
             };
             let message = if domain_ordinary {
                 agora_protocol::flow::message_of(&s)
@@ -1257,10 +1264,17 @@ mod tests {
                 false
             })
         };
+        // A give at the team version the hub keeps, the one each enable was made at here.
         let at = |slot: &str, agent: &str, e: &v1::SpecialistFlowEnable| {
-            give(e.statement.as_ref().unwrap(), slot, agent)
+            let s = e.statement.as_ref().unwrap();
+            let mut d = give(s, slot, agent);
+            if let Some(g) = d.flow_give.as_mut() {
+                g.team_version = s.team_version;
+            }
+            d
         };
         // Another run than the one the agent runs: refused for the run, with nothing spent.
+        let sign = |run: [u8; 16], domain_ordinary: bool| sign_at(3, run, domain_ordinary);
         let moved = sign([9; 16], false);
         teams.take_specialist_flow(&moved, NOW).unwrap();
         assert_eq!(
@@ -1269,10 +1283,12 @@ mod tests {
             "the pinned run is not the one running"
         );
         // The run it runs: every check passes and the rates are asked.
-        let good = sign(run, false);
+        let good = sign_at(4, run, false);
         assert!(teams
             .drop_flow(&project, &moved.statement.as_ref().unwrap().flow_sha256)
             .unwrap());
+        team.team_version = 4;
+        n.mesh.take_team_statement(&team).unwrap();
         teams.take_specialist_flow(&good, NOW + 1).unwrap();
         let mut same = good.clone();
         assert_eq!(
@@ -1304,7 +1320,7 @@ mod tests {
         );
         assert_eq!(spent.get(), 2, "only the two that passed every check");
         // The statement signed in the ordinary domain is not a pinned flow's: this node does not keep it, and the give stays as it was.
-        same.statement = sign(run, true).statement;
+        same.statement = sign_at(4, run, true).statement;
         assert!(teams.take_specialist_flow(&same, NOW + 2).is_err());
         assert_eq!(
             code(r(&at("pinned", &target, &good))),

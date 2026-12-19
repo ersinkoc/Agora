@@ -4519,8 +4519,8 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   The flow's bytes are signed through their hash: a checker hashes `flow` itself and compares it with `flow_sha256`. ES256 over those
   bytes. Vectors: `schema/fixtures/signing/flow-enable-v1.json` (written by a separate implementation).
 - **Several flows** ([ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088),
-  capability `flow.many.v1`; the schema step, t-11088: named; the hub agrees on it from its window step (b3c), a node offers it from its
-  node step).
+  capability `flow.many.v1`; the schema step, t-11088: named; the hub agrees on it from its window step (b3c), a node with a mesh offers
+  it from its node step, b4c).
   A project keeps up to 8 flows in force (`agora_protocol::flow::MAX_FLOWS_IN_FORCE`). `FlowStatement.replaces_flow_sha256` (14) is
   read only under the domain `agora-flow-enable-v2`, whose bytes are `agora-flow-enable-v2`, one NUL byte, the v1 fields above, then
   `F(hex replaces_flow_sha256)` (`flow::message_v2_of`; vectors `schema/fixtures/signing/flow-enable-v2.json`, written by a separate
@@ -4541,7 +4541,13 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   (`protocol.capability_missing` `capability` `flow.many.v1` otherwise); the flows in force whose run was stopped or expired (not one
   paused at its budget) leave the team with it, each told `REPLACED`, as is the flow replaced, before the new one is told `ENABLED`. It
   gives and checks for any flow but the one enabled last only on a machine that agreed `flow.many.v1`: an older machine knows only
-  the flow enabled last.
+  the flow enabled last. With a team statement it relays to a machine that agreed `flow.many.v1` every flow in force, in the order
+  enabled and each as the owner signed it (one stopped or expired as its `FlowStop`, one paused at its budget as its enable), and to
+  another the flow enabled last only. Such a node keeps each flow under the key `many_projects` of `hub-teams.json`, which an older node
+  refuses: a statement replacing a flow it does not keep is taken as an addition only when newer than every flow kept, the same flow at
+  the same or an older version changes nothing, a flow stopped or replaced stays ended at its version (`flow.stale_version` when relayed
+  again as it was), and a v1 statement replaces every flow, nothing older coming back. Each give and check is judged against the flow
+  its hash names (another flow kept but not that one: `flow.stale_version`).
 - **Shape** (`agora_protocol::flow::shape`, before any signature): the names and project as above, a flow of 1 byte to 64 KiB, a 32-byte
   hash, bindings sorted and each bound (a role other than unspecified; an agent with ids and a 16-byte run), at most 32 bindings, the
   budget within its caps, a team version, and a lifetime of at most 24 hours (`protocol.invalid_message` `field` `flow`); not past its

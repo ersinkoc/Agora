@@ -438,6 +438,12 @@ mod tests {
 
     const NONCE: &str = "00112233445566778899aabbccddeeff";
 
+    /// The flow enabled last on `n`'s board as its checks find it in force (ADR-0169 Amendment D: they look a flow up by its hash).
+    fn in_force_now(n: &Node) -> Option<(u64, v1::FlowStatement)> {
+        let sha = n.mesh.flow_info(P)?.flow_sha256;
+        n.mesh.flows_in_force()(P, &sha)
+    }
+
     /// The template of `docs/specs/flows.md`, with `ask` for `go_on` instead of the Review when `go_on`.
     fn template(go_on: bool) -> Vec<u8> {
         let ask = if go_on {
@@ -1016,7 +1022,7 @@ next = "take"
             );
         }
         // Its checks are in force (the driver sends one only while the pins hold).
-        assert!(n.mesh.flows_in_force()(P).is_some());
+        assert!(in_force_now(&n).is_some());
         // The owner's stop of the task ends its run, named from the flow (and the flow goes on).
         info(
             &n,
@@ -1112,7 +1118,7 @@ next = "take"
         );
         assert_eq!(stored["flows"][0]["state"], "enabled");
         let in_force = n.mesh.flows_in_force();
-        let (version, kept) = in_force(P).expect("the flow in force");
+        let (version, kept) = in_force(P, &flow.flow_sha256).expect("the flow in force");
         assert_eq!((version, kept.flow_sha256), (2, flow.flow_sha256.clone()));
         // A restart reads the flow back exactly.
         let again = Arc::new(
@@ -1204,7 +1210,7 @@ next = "take"
         );
         let stopped = info(&n, stop(&flow.flow_sha256)).unwrap();
         assert_eq!(stopped.state, FlowState::Stopped as i32);
-        assert!(n.mesh.flows_in_force()(P).is_none());
+        assert!(in_force_now(&n).is_none());
         let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
         assert_eq!(stored["flows"][0]["state"], "stopped");
         assert_eq!(
@@ -1221,7 +1227,7 @@ next = "take"
             (again.team_version, again.state),
             (3, FlowState::Enabled as i32)
         );
-        assert!(n.mesh.flows_in_force()(P).is_some());
+        assert!(in_force_now(&n).is_some());
     }
 
     /// t-6003 S3b-3a: a flow with no give or check, `take` → `message` to the leader → `move` to Blocked → `take`.
@@ -1330,7 +1336,7 @@ next = "take"
         assert!(flow_notices(&n, "b").is_empty(), "the leader only");
         let paused = n.mesh.flow_info(P).unwrap();
         assert_eq!(paused.state, FlowState::BudgetSpent as i32);
-        assert!(n.mesh.flows_in_force()(P).is_none());
+        assert!(in_force_now(&n).is_none());
         let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
         assert_eq!(stored["flows"][0]["state"], "budget_spent");
         assert_eq!(stored["flows"][0]["tasks_taken"], 2);
@@ -3405,7 +3411,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             restarted.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
             restarted.set_team_writer(true);
             assert_eq!(restarted.pinned_enable(P).as_ref(), Some(&again));
-            let (_, statement) = (restarted.flows_in_force())(P).unwrap();
+            let last = restarted.flow_info(P).unwrap().flow_sha256;
+            let (_, statement) = (restarted.flows_in_force())(P, &last).unwrap();
             let grants = n.ctx.local_review_grants.clone().unwrap();
             let now = crate::grants::now_ms();
             assert!(restarted.vouch_flow(&grants, &statement, now).is_ok());

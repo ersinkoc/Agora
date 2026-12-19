@@ -421,31 +421,52 @@ impl Hub {
     /// narrows, t-6451). `None` when the team keeps no flow.
     pub(super) fn flow_relay(&self, project: &str) -> Option<CommandRequest> {
         let (kept, flow) = self.boards.flow(project)?;
-        let command = match flow.run.state {
-            FlowState::Enabled => match agora_protocol::flow::decode_record(&kept.statement)? {
-                // ADR-0185 step 05: a pinned flow goes as the complete enable the owner signed, never as an ordinary one.
-                agora_protocol::flow::StoredFlow::Specialist(enable) => {
-                    C::SpecialistFlowEnable(enable)
-                }
-                agora_protocol::flow::StoredFlow::Ordinary(statement) => {
-                    C::FlowEnable(v1::FlowEnable {
-                        expected_team_version: kept.version.saturating_sub(1),
-                        statement: Some(statement),
-                    })
-                }
-            },
-            _ => C::FlowStop(v1::FlowStop {
-                project_id: project.to_string(),
-                flow_sha256: kept.sha256.to_vec(),
-                task_id: String::new(),
-            }),
-        };
-        Some(CommandRequest {
-            command: Some(command),
-            ..Default::default()
-        })
+        relay_of(project, &kept, flow.run.state == FlowState::Enabled)
     }
 
+    /// ADR-0169 Amendment D (t-11088 b4c): what the hub relays of `project`'s flows to a machine that agreed `flow.many.v1`: every flow
+    /// in force, in the order enabled (the one enabled last last), each as the owner signed it. One enabled or paused at its budget goes
+    /// as its enable (a paused one resumes by itself, and such a machine keeps a flow it is told stopped ended for good); one stopped or
+    /// expired goes as its stop. The machine keeps the set from these alone: the flows that left the team are those it is not told.
+    pub(super) fn flows_relay(&self, project: &str) -> Vec<CommandRequest> {
+        self.boards
+            .flows(project)
+            .into_iter()
+            .filter_map(|(kept, flow)| {
+                let ended = matches!(flow.run.state, FlowState::Stopped | FlowState::Expired);
+                relay_of(project, &kept, !ended)
+            })
+            .collect()
+    }
+}
+
+/// The relay of the kept flow `kept` of `project`: the owner's enable as signed (`enabled`), or its stop.
+fn relay_of(project: &str, kept: &KeptFlow, enabled: bool) -> Option<CommandRequest> {
+    let command = if enabled {
+        match agora_protocol::flow::decode_record(&kept.statement)? {
+            // ADR-0185 step 05: a pinned flow goes as the complete enable the owner signed, never as an ordinary one.
+            agora_protocol::flow::StoredFlow::Specialist(enable) => C::SpecialistFlowEnable(enable),
+            agora_protocol::flow::StoredFlow::Ordinary(statement) => {
+                C::FlowEnable(v1::FlowEnable {
+                    expected_team_version: kept.version.saturating_sub(1),
+                    statement: Some(statement),
+                })
+            }
+        }
+    } else {
+        C::FlowStop(v1::FlowStop {
+            project_id: project.to_string(),
+            flow_sha256: kept.sha256.to_vec(),
+            task_id: String::new(),
+        })
+    };
+    Some(CommandRequest {
+        command: Some(command),
+        ..Default::default()
+    })
+}
+
+impl Hub {
     /// ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): whether `req` is a `FlowEnable` or `FlowStop` for a project the hub's shared
     /// board writes (loaded or stored). A client's that names a machine is refused (`target_node`): only the hub relays a shared
     /// project's flow to its machines, so a node never keeps one the hub did not take.
