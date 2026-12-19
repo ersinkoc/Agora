@@ -181,8 +181,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `posix_spawn` no longer inherits it). `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of
   it.
 - **macOS session cleanup can fall back to PID-based signaling** (t-6236, t-6715). Where macOS allows audit-token signaling,
-  the kernel verifies the process identity when it delivers the signal. If the API is unavailable or refuses the signal, the walk
-  checks start time before and after the membership lookup. A small race remains in that fallback. In the 2026-12-18
+  the kernel verifies the process identity when it delivers the signal. On arm64 macOS 27.2.1 (t-10558, 2026-12-19), a
+  probe kept the PID of a disposable child and changed the token's process generation. The API returned `ESRCH`, and the child's
+  blocked `SIGUSR1` was not pending. The unchanged token delivered it. This exercised the identity check without waiting for PID
+  wraparound. If the API is unavailable or refuses the signal for another reason, the walk checks start time before and after
+  the membership lookup. A small race remains between the last check and the PID-based signal. In the 2026-12-18
   measurement, the first PID reuse followed 98,446 process starts (62 s at 1,580 starts/s). An ended process also keeps
   its PID until its parent collects it. A job that calls `setsid` leaves the session and would need separate containment.
 - **A process a node killed mid-start may outlive it unrecorded, in one instant, on macOS and on Linux without the start step**
