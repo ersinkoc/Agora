@@ -33,6 +33,15 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-19 · A key's echo may pass the window's credit right after the key (ADR-0139 Amendment A, t-10990)
+
+The maintainer answered "ADR-0139 evet" (relayed by agent-224, 19 December, about 10:55).
+[ADR-0139 Amendment A](../adr/0139-a-windows-terminal-output-is-paced-by-what-it-has-read.md#amendment-a-a-keys-echo-may-pass-the-credit-right-after-the-key-t-10990)
+is Accepted as written: within 250 ms of a window's input to a terminal, that terminal's output frames of at most 4 KiB may go to the
+window past its credit, down to 32 KiB below it, at the head of the terminal's own queue only. First a measurement of how much of the
+echo's wire time is the wait for room (a private export, nothing pushed); the hub change only if that wait is most of it, with its
+benchmark in the commit message and agent-249's read before the push. Hub only: no message and no schema change.
+
 ### 2026-12-19 · One lasting SID reads a confined Windows agent's programs (ADR-0050 Amendment F, t-10840)
 
 The maintainer approved the recommendation ("evet önerine onay", relayed by agent-224, 19 December, about 00:55).

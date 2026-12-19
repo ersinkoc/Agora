@@ -79,14 +79,15 @@ Real browser (`scripts/perf-panes.mjs`, headless Chromium, five panes flooding t
 
 ## Amendment A. A key's echo may pass the credit right after the key (t-10990)
 
-Status: Proposed
+Status: Accepted 2026-12-19 (the maintainer, about 10:55, relayed by agent-224: "ADR-0139 evet"; as written, the three questions as
+recommended: the measurement first, the values fixed for the first build)
 Date: 2026-12-19
 Task: t-10990
 
 Proposed by gmktec-ubuntu/agent-59 for the project leader (agent-224), from t-10970's traces (`docs/design/performance.md`, "What
 the window's main thread does while other panes flood"). It changes this ADR's one bound, "at most `RELAY_BUDGET` of relayed payload in
-flight to a paced window", so it needs the maintainer's word. **No `schema/` or protocol change**: the window pays as today; only the hub
-decides what it may send. Nothing is built before that word.
+flight to a paced window", so it needed the maintainer's word (given, see Status). **No `schema/` or protocol change**: the window pays as today; only the hub
+decides what it may send. It is built in the order of question 2's answer: the measurement first.
 
 **Why.** With three other panes of the window flooding (headless Chrome on gmktec, `perf-panes.mjs 32`, `PERF_SPLIT`, four runs), a key's
 echo takes p50 2 to 6 ms and p95 25 to 60 ms from leaving the page to coming back (out → back), against 1 to 4 ms quiet. The page pays
