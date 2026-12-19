@@ -1,0 +1,7 @@
+{
+  "agentId": "x",
+  "browserId": "x",
+  "kind": "BROWSER_KIND_CHROMIUM",
+  "headed": true,
+  "devtoolsPort": 1
+}

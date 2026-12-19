@@ -1,0 +1,15 @@
+{
+  "producerId": "gmktec-ubuntu",
+  "seq": "513",
+  "atMs": "1797680001000",
+  "openUrlOffered": {
+    "agentId": "agent-7",
+    "offerId": "o-4",
+    "scheme": "http",
+    "host": "localhost",
+    "port": 5173,
+    "path": "/",
+    "loopback": true,
+    "expiresAtMs": "1797680601000"
+  }
+}

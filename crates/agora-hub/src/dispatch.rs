@@ -214,6 +214,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::RemoteAccess(_)) || unscoped_owner)
             // ADR-0192: a message to every agent crosses projects: the unscoped owner's alone in version 1.
             && (!matches!(c, C::BroadcastPost(_)) || unscoped_owner)
+            // ADR-0196 (t-11156, the schema step): an agent's offered address and a browser in its tree are for the person who started
+            // that agent. Until the hub step checks that person (`Hub::started_by`), only the unscoped owner's are taken.
+            && (!matches!(c, C::OpenUrlTake(_) | C::BrowserClose(_)) || unscoped_owner)
             // ADR-0170: a machine's start grant (setting, ending it, stopping what it started) is its owner's, unscoped; the node checks
             // the grant's signature against its own owner devices.
             && (!matches!(c, C::StartGrantSet(_) | C::StartGrantEnd(_) | C::StartedAgentsStop(_))
@@ -2256,6 +2259,10 @@ mod tests {
             C::NodeUpdate(v1::NodeUpdate::default()),
             // ADR-0019 Amendment D (t-6297): so is restarting it.
             C::NodeRestart(v1::NodeRestart::default()),
+            // ADR-0196 (t-11156, the schema step): so are an agent's offered address and closing a browser in its tree, until the hub
+            // step lets the person who started that agent take them too.
+            C::OpenUrlTake(v1::OpenUrlTake::default()),
+            C::BrowserClose(v1::BrowserClose::default()),
         ] {
             let request = CommandRequest {
                 command: Some(c),

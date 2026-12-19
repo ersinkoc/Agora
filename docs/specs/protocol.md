@@ -1907,6 +1907,32 @@ frames are the lowest priority (section 6): they never delay terminal bytes, and
 - **Errors**: `preview.port_refused` (`port`, `reason`), `preview.limit` (`limit`), `preview.expired` (`forward_id`),
   `preview.unknown` (`forward_id`), `preview.unavailable` (`reason`); see `error-codes.md`.
 
+### Opening addresses and browsers on a machine (ADR-0196)
+
+`schema/agora/v1/open_url.proto`, [ADR-0196](../adr/0196-a-link-from-a-remote-terminal-opens-where-the-person-is.md) is the design.
+Named in the schema step (t-11156); offered by neither side until the node and hub steps. All additions; nothing published changed.
+
+- **`OpenUrlOffered`** (`Event` 143, capability `open_url.v1`): a program in an agent's process tree asked to open an `http` or
+  `https` address (`agora open-url`, the `BROWSER` launcher, or the `xdg-open` and `open` shims). The fields are `agent_id`,
+  `offer_id`, `scheme`, `host` (the browser's reading), `port`, `path` (at most 120 characters, never the query or fragment),
+  `loopback`, `callback_port` (a loopback `redirect_uri`, `redirect_url` or `callback` parameter's port, read after one
+  percent-decode; 0 when there is none or it does not parse) and `expires_at_ms` (at most 10 minutes on). The full address stays in
+  the node's memory: never in this event, the event store, an audit row or a log line. A repeated address renews its offer under the
+  same `offer_id`. The hub sends it, as `PreviewSuggested`, to the owner and to the person who started the agent.
+- **`OpenUrlTake`** (`CommandRequest` 234: `agent_id`, `offer_id`; to the agent's machine, only one that agreed `open_url.v1`),
+  answered by **`OpenUrlTaken`** (`CommandOk` 112: `url`, the full address). The node refuses an offer that expired or is another
+  agent's. Not signed: it opens nothing on the machine. The window opens the address on the person's own computer, or through Preview
+  for a loopback one. The hub relays the answer and never logs or stores it. Until the hub step checks the person who started the
+  agent, the hub takes it from the unscoped owner only.
+- **`BrowserSeen`** (`Event` 144, capability `browser.seen.v1`: `agent_id`, `browser_id`, `kind`
+  `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none) and **`BrowserGone`** (`Event` 145: `agent_id`,
+  `browser_id`): a browser's root process appeared in an agent's tree, and ended. The node tells it from the program's name and
+  arguments only, never its environment. These events reach the same people as an offer.
+- **`BrowserClose`** (`CommandRequest` 235: `agent_id`, `browser_id`; only to a node that agreed `browser.seen.v1`), answered by an
+  empty `CommandOk`. The node ends that browser's process tree after checking it is still in that agent's tree with the same start
+  time. It never stops the agent. The person's action: the hub never sends one on its own, and until the hub step it takes the
+  command from the unscoped owner only.
+
 ### Certificate renewal (ADR-0085)
 
 All additions; nothing published changed. A machine renews its client certificate itself, over a connection it opens with the certificate

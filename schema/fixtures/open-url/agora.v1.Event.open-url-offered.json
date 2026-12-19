@@ -1,0 +1,15 @@
+{
+  "producerId": "gmktec-ubuntu",
+  "seq": "512",
+  "atMs": "1797680000000",
+  "openUrlOffered": {
+    "agentId": "agent-7",
+    "offerId": "o-3",
+    "scheme": "https",
+    "host": "auth.example.com",
+    "port": 443,
+    "path": "/oauth/authorize",
+    "callbackPort": 1455,
+    "expiresAtMs": "1797680600000"
+  }
+}

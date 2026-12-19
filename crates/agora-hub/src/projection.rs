@@ -1054,6 +1054,10 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::AgentStartRefused(_)
         | Body::PreviewSuggested(_)
         | Body::PreviewChanged(_)
+        // ADR-0196: an agent of the producer's own.
+        | Body::OpenUrlOffered(_)
+        | Body::BrowserSeen(_)
+        | Body::BrowserGone(_)
         | Body::GithubStateReported(_)
         | Body::GithubDeliveryObserved(_)
         // ADR-0142: an install on the producer's own machine; it names no other node.
@@ -2942,6 +2946,10 @@ impl View {
             // ADR-0088: the preview events change no view yet (schema only).
             | Body::PreviewSuggested(_)
             | Body::PreviewChanged(_)
+            // ADR-0196: an offer and a browser change no view of the hub's (schema step).
+            | Body::OpenUrlOffered(_)
+            | Body::BrowserSeen(_)
+            | Body::BrowserGone(_)
             | Body::AgentStartRefused(_) => {}
         }
     }

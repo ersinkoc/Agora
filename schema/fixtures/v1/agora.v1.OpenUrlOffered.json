@@ -1,0 +1,11 @@
+{
+  "agentId": "x",
+  "offerId": "x",
+  "scheme": "x",
+  "host": "x",
+  "port": 1,
+  "path": "x",
+  "loopback": true,
+  "callbackPort": 1,
+  "expiresAtMs": "1"
+}

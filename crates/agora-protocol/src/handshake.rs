@@ -341,6 +341,17 @@ pub const TEAM_STATEMENT_V1: &str = "team.statement.v1";
 /// the board's keeper said it: the hub in its `Welcome`, a machine that writes a board of its own on its link (published to windows).
 pub const BOARD_REVIEW_DEPS_V1: &str = "board.review_deps.v1";
 
+/// ADR-0196 (t-11156): this node offers the addresses its agents' programs ask to open (`Event.open_url_offered`) and answers
+/// `OpenUrlTake` with the full address; it sets `BROWSER` and the opener shims on its agents' `PATH` while its `links.open_in` sends
+/// opens to the window. The hub sends `OpenUrlTake` only to a node that agreed. Named in the schema step; offered by neither side until
+/// the node and hub steps.
+pub const OPEN_URL_V1: &str = "open_url.v1";
+
+/// ADR-0196 D2 (t-11156): this node reports a browser in an agent's process tree (`Event.browser_seen`, `Event.browser_gone`) and ends
+/// one on `BrowserClose`. The hub sends `BrowserClose` only to a node that agreed. Named in the schema step; offered by neither side
+/// until the D2 build step.
+pub const BROWSER_SEEN_V1: &str = "browser.seen.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -436,6 +447,8 @@ pub const NAMED: &[&str] = &[
     TEAM_MOVE_ON_QUOTA_TARGET_V1,
     TEAM_STATEMENT_V1,
     BOARD_REVIEW_DEPS_V1,
+    OPEN_URL_V1,
+    BROWSER_SEEN_V1,
 ];
 
 /// What one side supports.

@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0196 (t-11156): a program on a machine asks to open an address, and a browser runs in an agent's process tree. Both are shown
+// in the window, which never opens anything by itself.
+//
+// Carriage: `OpenUrlOffered`, `BrowserSeen` and `BrowserGone` are `Event` arms (143, 144, 145). `OpenUrlTake` and `BrowserClose` are
+// `CommandRequest` arms (234, 235). `OpenUrlTake` is answered by `CommandOk.open_url_taken` (112), and `BrowserClose` by an empty
+// `CommandOk`. Capabilities: `open_url.v1` for the offers, and `browser.seen.v1` for the browsers. Everything here is new; nothing
+// published changed.
+
+// A program in an agent's process tree asked to open an `http` or `https` address (`agora open-url`, or the `BROWSER` launcher and
+// the `xdg-open`/`open` shims the node puts on the agent's `PATH`). The node keeps the full address in its memory only, until
+// `expires_at_ms`. It is never in this event, the event store, an audit row or a log line, because it can carry a sign-in's state or
+// a one-time code. These parts are the browser's reading of the address, never the program's own spelling. A program's address is
+// untrusted and is shown as text only. `Event` arm 143.
+message OpenUrlOffered {
+  // The node's own agent id (`agent-7`) whose process tree asked.
+  string agent_id = 1;
+  // The node's name for this offer, unique on the node while it lives. An address equal to one still waiting renews that offer, which
+  // is sent again with the same id and a later `expires_at_ms`.
+  string offer_id = 2;
+  // `http` or `https`.
+  string scheme = 3;
+  // The host as the browser reads it: lowercase, a punycode name, or an IP address (an IPv6 one without brackets).
+  string host = 4;
+  // The port: the address's own, or the scheme's default (80, 443).
+  uint32 port = 5;
+  // The path only, at most 120 characters. Never the query or the fragment, which can hold a code.
+  string path = 6;
+  // The host is this machine's loopback: `localhost`, a name under `.localhost`, `127.0.0.0/8`, `::1` or `0.0.0.0`.
+  bool loopback = 7;
+  // A sign-in that waits on this machine's loopback: the port of the address's `redirect_uri`, `redirect_url` or `callback`
+  // parameter. That parameter is percent-decoded once and parsed before it is read. 0 when there is none, or when it does not parse
+  // or names no port.
+  uint32 callback_port = 8;
+  // When the node forgets the offer (Unix milliseconds, the node's clock): at most 10 minutes after it was made or renewed.
+  uint64 expires_at_ms = 9;
+}
+
+// Asks the node for an offer's full address, to open it on the person's own computer. Only the person who started the agent may take
+// it (the rule of `PreviewSuggested`, ADR-0088 Amendment A point 7). It may be taken again while the offer lives, so a sign-in can be
+// tried again. Not signed: it opens nothing on the machine. `CommandRequest` arm 234, answered by `OpenUrlTaken`.
+message OpenUrlTake {
+  // The node's own agent id the offer is for. The node refuses an offer of another agent.
+  string agent_id = 1;
+  string offer_id = 2;
+}
+
+// The full address of a taken offer. The hub relays it and never logs or stores it. `CommandOk` arm 112.
+message OpenUrlTaken {
+  string url = 1;
+}
+
+enum BrowserKind {
+  // Unknown or not set. Receivers must treat an unrecognised value like this one.
+  BROWSER_KIND_UNSPECIFIED = 0;
+  // Chromium, Google Chrome, Microsoft Edge, Playwright's headless shell.
+  BROWSER_KIND_CHROMIUM = 1;
+  BROWSER_KIND_FIREFOX = 2;
+  // WebKit's MiniBrowser (Playwright's WebKit).
+  BROWSER_KIND_WEBKIT = 3;
+}
+
+// A browser's root process appeared in an agent's process tree. The node tells this from the program's name and its arguments only,
+// never from its environment. Each agent shows at most 4. `Event` arm 144.
+message BrowserSeen {
+  // The node's own agent id whose tree holds the browser.
+  string agent_id = 1;
+  // The node's name for this browser, unique on the node while it runs. It is never a bare process id.
+  string browser_id = 2;
+  BrowserKind kind = 3;
+  // It draws a window (no `--headless`).
+  bool headed = 4;
+  // The loopback port of its `--remote-debugging-port`, which Preview can open (ADR-0196 D3); 0 when there is none.
+  uint32 devtools_port = 5;
+}
+
+// A browser of `BrowserSeen` ended. `Event` arm 145.
+message BrowserGone {
+  string agent_id = 1;
+  string browser_id = 2;
+}
+
+// Ends a browser that `BrowserSeen` named: its root process and what that started. The node checks that it is still in that agent's
+// tree, with the same start time, before it ends anything. It never stops the agent. The person's action on their own agent's
+// process: the hub cannot send it on its own. `CommandRequest` arm 235, answered by an empty `CommandOk`.
+message BrowserClose {
+  string agent_id = 1;
+  string browser_id = 2;
+}

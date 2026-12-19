@@ -1700,6 +1700,17 @@ pub(super) fn preview_visible(hub: &Hub, event: &v1::Event, owner: bool, user: &
                 || (!s.agent_id.is_empty()
                     && hub.started_by(&event.producer_id, &s.agent_id).as_deref() == Some(user))
         }
+        // ADR-0196: an agent's offered address and the browsers in its tree go, as its suggestions do, to the owner and to the person
+        // who started that agent.
+        Some(
+            v1::event::Body::OpenUrlOffered(v1::OpenUrlOffered { agent_id, .. })
+            | v1::event::Body::BrowserSeen(v1::BrowserSeen { agent_id, .. })
+            | v1::event::Body::BrowserGone(v1::BrowserGone { agent_id, .. }),
+        ) => {
+            owner
+                || (!agent_id.is_empty()
+                    && hub.started_by(&event.producer_id, agent_id).as_deref() == Some(user))
+        }
         _ => true,
     }
 }

@@ -1040,6 +1040,13 @@ impl Router {
             Some(command_request::Command::FlowCheckEnd(_)) => {
                 Some(agora_protocol::handshake::FLOW_CHECK_END_V1)
             }
+            // ADR-0196 (t-11156): an offer's address and a browser's close go only to a node that keeps offers and reports browsers.
+            Some(command_request::Command::OpenUrlTake(_)) => {
+                Some(agora_protocol::handshake::OPEN_URL_V1)
+            }
+            Some(command_request::Command::BrowserClose(_)) => {
+                Some(agora_protocol::handshake::BROWSER_SEEN_V1)
+            }
             Some(command_request::Command::GithubPollNow(_)) => {
                 Some(agora_protocol::handshake::GITHUB_TRACKING_V1)
             }

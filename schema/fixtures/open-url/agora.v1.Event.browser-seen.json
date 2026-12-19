@@ -1,0 +1,12 @@
+{
+  "producerId": "gmktec-ubuntu",
+  "seq": "514",
+  "atMs": "1797680002000",
+  "browserSeen": {
+    "agentId": "agent-7",
+    "browserId": "b-1",
+    "kind": "BROWSER_KIND_CHROMIUM",
+    "headed": true,
+    "devtoolsPort": 9222
+  }
+}

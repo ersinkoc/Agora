@@ -6,6 +6,7 @@ import "agora/v1/board_join.proto";
 import "agora/v1/clipboard.proto";
 import "agora/v1/common.proto";
 import "agora/v1/github.proto";
+import "agora/v1/open_url.proto";
 import "agora/v1/devices.proto";
 import "agora/v1/enroll.proto";
 import "agora/v1/events.proto";
@@ -322,6 +323,12 @@ message CommandRequest {
     // machine to run and no longer waits for (flow.proto). The writer's own, to a node: no client's is ever forwarded. Answered by an
     // empty `CommandOk`.
     FlowCheckEnd flow_check_end = 233;
+    // ADR-0196 (open_url.proto), capability `open_url.v1` (a node that offers it): the full address of an agent's offer, for the person
+    // who started that agent. Answered by `CommandOk.open_url_taken`.
+    OpenUrlTake open_url_take = 234;
+    // ADR-0196 (open_url.proto), capability `browser.seen.v1`: ends a browser in an agent's tree, for the person who started that agent.
+    // Answered by an empty `CommandOk`.
+    BrowserClose browser_close = 235;
   }
 }
 
@@ -462,6 +469,7 @@ message CommandOk {
     AgentVersionsResult agent_versions = 109; // ADR-0181.
     RemoteAccessResult remote_access = 110; // ADR-0067 Amendment A3.
     BroadcastPosted broadcast_posted = 111; // ADR-0192.
+    OpenUrlTaken open_url_taken = 112; // ADR-0196: the full address of an agent's offer.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }

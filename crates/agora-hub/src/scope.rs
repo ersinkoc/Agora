@@ -866,6 +866,11 @@ impl Scope {
             // started that agent.
             Body::PreviewChanged(_) => true,
             Body::PreviewSuggested(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            // ADR-0196: as a suggestion: of an agent in the person's projects, and the connection lets it through only to the person who
+            // started that agent.
+            Body::OpenUrlOffered(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            Body::BrowserSeen(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            Body::BrowserGone(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentStarted(e) => {
                 let p = pq(node, &e.project_id);
                 self.agents.insert(q(&e.agent_id), p.clone());
