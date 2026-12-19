@@ -332,3 +332,9 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
     (t-6743). The reading misses those processes, as the kill does, so the figures for such an agent are low.
   - **Cost:** section 6 measured 39–133 µs per agent through the job. The opens by name add to that, and the code's commit gives the
     measured figure.
+- **Step 3, the hub** (t-11275): the hub agrees on `agent.resources.v1` and keeps a running agent's last `AgentResources` in
+  `AgentSnapshot.resources` (`agora_hub::projection::resources_kept`): a CPU share over 1000 permille is refused whole, and children beyond
+  3, with a name over 64 bytes or not plain, or a share over 1000, are dropped while the figures stay. It is taken only from the agent's own
+  machine and only while the agent runs, cleared at its exit, interruption or a node start that does not take it up, and scoped as the
+  agent: a window that does not see the agent gets neither the event nor the field (`scope` test). The replay checkpoint keeps it (its
+  format is 6). The window shows it from its own step.

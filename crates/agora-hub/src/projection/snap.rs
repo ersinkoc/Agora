@@ -232,12 +232,13 @@ use super::{
     WorktreeView,
 };
 use agora_protocol::v1::{
-    AgentActivity, AgentCommands, AgentSessionConfig, AgentSessionOptions, AgentState, DiskUsage,
-    NodeTyping,
+    AgentActivity, AgentCommands, AgentResources, AgentSessionConfig, AgentSessionOptions,
+    AgentState, DiskUsage, NodeTyping,
 };
 
 snap_pb!(
     AgentActivity,
+    AgentResources,
     AgentCommands,
     AgentSessionConfig,
     AgentSessionOptions,
@@ -360,6 +361,7 @@ snap_struct!(AgentView {
     unread_wake_reason,
     mesh_reach,
     mesh_reach_reason,
+    resources,
     carried_since,
     first_run,
     state_since_ms,

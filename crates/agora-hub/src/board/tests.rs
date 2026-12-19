@@ -558,6 +558,7 @@ mod board_tests {
                     unread_wake_reason: 0,
                     mesh_reach: String::new(),
                     mesh_reach_reason: String::new(),
+                    resources: None,
                     carried_since: None,
                     first_run: None,
                     state_since_ms: 0,

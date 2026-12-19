@@ -107,6 +107,33 @@ pub(crate) fn typing_kept(
     kept
 }
 
+/// ADR-0197 (t-11275): the most children an `AgentResources` names, and a child's name at most (bytes), as the node sends them.
+pub const RESOURCE_CHILDREN: usize = 3;
+pub const RESOURCE_CHILD_NAME: usize = 64;
+
+/// ADR-0197 step 3: an `AgentResources` as the hub keeps it, or `None` for one it refuses whole: a CPU share over all the machine's CPUs
+/// (1000 permille). Its children are kept only when there are at most [`RESOURCE_CHILDREN`], each with a visible name of at most
+/// [`RESOURCE_CHILD_NAME`] bytes and a share within 1000; else the figures stay and the children go (the node's own words are not
+/// trusted to be short or plain).
+pub(crate) fn resources_kept(
+    e: &agora_protocol::v1::AgentResources,
+) -> Option<agora_protocol::v1::AgentResources> {
+    if e.cpu_permille > 1000 {
+        return None;
+    }
+    let mut kept = e.clone();
+    let child_ok = |c: &agora_protocol::v1::ChildProcess| {
+        !c.name.is_empty()
+            && c.name.len() <= RESOURCE_CHILD_NAME
+            && agora_core::text::visible(&c.name) == c.name
+            && c.cpu_permille <= 1000
+    };
+    if kept.children.len() > RESOURCE_CHILDREN || !kept.children.iter().all(child_ok) {
+        kept.children.clear();
+    }
+    Some(kept)
+}
+
 /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
 /// uses it.
 pub const PUBLISHED_CAPABILITIES: &[&str] = &[
@@ -419,6 +446,10 @@ pub struct AgentView {
     /// Cleared with the unread count; empty from an older node or a link that did not agree on `mesh.reach.v1`.
     pub mesh_reach: String,
     pub mesh_reach_reason: String,
+    /// ADR-0197 step 3 (t-11275): the last `AgentResources` its node said of its running process (CPU share, memory, processes, those
+    /// that outlived its tree), as [`resources_kept`] keeps it; cleared with the unread count, so a stopped agent shows none. Kept
+    /// while its machine is offline, as its other last-known state; never from another machine.
+    pub resources: Option<agora_protocol::v1::AgentResources>,
     /// t-6322 (ADR-0167 Amendment B, step 2b-2b): a run started from dormancy (its node said `resume` for the agent, and it was
     /// resumed for mail) carries the claims of its dormant runs: the run position where it first went dormant. Cleared by a run that did
     /// not come from dormancy, a person's stop or a forget, so a carry never rides on past them.
@@ -1954,6 +1985,7 @@ impl View {
                     a.unread_wake_reason = 0;
                     a.mesh_reach.clear();
                     a.mesh_reach_reason.clear();
+                    a.resources = None;
                     // ADR-0161: an agent the node does not take up has no line any more. One it takes up keeps its line: the end of
                     // the old link already dropped what that link set, and this start can come after the new link sent the line
                     // again (read after a gap), which the node sends once per link.
@@ -2305,6 +2337,7 @@ impl View {
                         unread_wake_reason: 0,
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
+                        resources: None,
                         carried_since,
                         first_run: e.first_run_id.as_slice().try_into().ok(),
                         state_since_ms,
@@ -2366,6 +2399,7 @@ impl View {
                         unread_wake_reason: 0,
                         mesh_reach: String::new(),
                         mesh_reach_reason: String::new(),
+                        resources: None,
                         carried_since: None,
                         first_run: None,
                         state_since_ms: ev.at_ms,
@@ -2384,6 +2418,7 @@ impl View {
                     a.unread_wake_reason = 0;
                 a.mesh_reach.clear();
                 a.mesh_reach_reason.clear();
+                a.resources = None;
                 a.drop_activity(&mut self.activity_version);
                 a.session.config = None;
                 a.session.commands = None;
@@ -2575,6 +2610,7 @@ impl View {
                     a.unread_wake_reason = 0;
                     a.mesh_reach.clear();
                     a.mesh_reach_reason.clear();
+                    a.resources = None;
                     a.drop_activity(&mut self.activity_version);
                 }
             }
@@ -2781,7 +2817,20 @@ impl View {
             // ADR-0155 Amendment B (t-10723): a notice for the owner's open windows; the view keeps nothing of it.
             Body::TeamGiveRefused(_) => {}
             // ADR-0197 (schema step): nothing is kept of an agent's resources or a node's jobs in the view until the hub step.
-            Body::AgentResources(_) | Body::JobChanged(_) => {}
+            // ADR-0197 step 3 (t-11275): what a running agent of the producer's own machine uses, kept as [`resources_kept`] allows;
+            // a stopped agent or another machine's takes none. Jobs come with the runner's step.
+            Body::AgentResources(e) => {
+                if let Some(a) = self
+                    .agents
+                    .get_mut(&q(&e.agent_id))
+                    .filter(|a| a.node_id == producer && a.running)
+                {
+                    if let Some(kept) = resources_kept(e) {
+                        a.resources = Some(kept);
+                    }
+                }
+            }
+            Body::JobChanged(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),
@@ -5923,6 +5972,85 @@ pub(crate) mod tests {
             }),
         ));
         assert_eq!(shown(&v), "");
+    }
+
+    /// ADR-0197 step 3 (t-11275): what an agent uses, from `AgentResources`: kept for a running agent of the producer as
+    /// `resources_kept` allows (a CPU share over all CPUs is refused whole; children that are too many, too long or not plain go),
+    /// cleared with its process; another node cannot set it.
+    #[test]
+    fn an_agents_resources_are_kept_while_it_runs_and_bounded() {
+        use agora_protocol::v1::{AgentResources, ChildProcess};
+        let used = |agent: &str, cpu: u32, children: Vec<ChildProcess>| {
+            Body::AgentResources(AgentResources {
+                agent_id: agent.into(),
+                cpu_permille: cpu,
+                memory_bytes: 3 << 30,
+                processes: 7,
+                children,
+                at_ms: 1_000,
+                ..Default::default()
+            })
+        };
+        let child = |name: &str| ChildProcess {
+            name: name.into(),
+            age_s: 30,
+            cpu_permille: 100,
+        };
+        let shown = |v: &View| {
+            v.agents
+                .get("n1/a")
+                .and_then(|a| a.resources.clone())
+                .map(|r| (r.cpu_permille, r.children.len()))
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        assert_eq!(shown(&v), None);
+        v.apply(&ev(
+            "n1",
+            2,
+            used("a", 250, vec![child("cargo"), child("rustc")]),
+        ));
+        assert_eq!(shown(&v), Some((250, 2)));
+        // Another machine's word for the same id is not taken.
+        v.apply(&ev("n2", 3, used("a", 900, Vec::new())));
+        assert_eq!(shown(&v), Some((250, 2)), "another node's");
+        // More than all the CPUs: refused whole, the last reading stays.
+        v.apply(&ev("n1", 4, used("a", 1001, Vec::new())));
+        assert_eq!(shown(&v), Some((250, 2)));
+        // Children the hub cannot show plainly go; the figures stay.
+        let long = "x".repeat(RESOURCE_CHILD_NAME + 1);
+        for bad in [
+            vec![child("a"), child("b"), child("c"), child("d")],
+            vec![child(&long)],
+            vec![child("")],
+            vec![child("cargo\u{202e}gro")],
+            vec![ChildProcess {
+                cpu_permille: 1001,
+                ..child("cargo")
+            }],
+        ] {
+            v.apply(&ev("n1", 5, used("a", 300, bad.clone())));
+            assert_eq!(shown(&v), Some((300, 0)), "{bad:?}");
+        }
+        let fitting = "x".repeat(RESOURCE_CHILD_NAME);
+        v.apply(&ev("n1", 6, used("a", 300, vec![child(&fitting)])));
+        assert_eq!(shown(&v), Some((300, 1)));
+        // The end clears, and an ended agent takes none.
+        v.apply(&ev(
+            "n1",
+            7,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(shown(&v), None);
+        v.apply(&ev("n1", 8, used("a", 300, Vec::new())));
+        assert_eq!(shown(&v), None, "a stopped agent");
+        // A new run starts with none.
+        v.apply(&ev("n1", 9, started("a")));
+        assert_eq!(shown(&v), None);
     }
 
     /// ADR-0175 decision 6 (t-6332 slice C): how mail reaches an agent, from `AgentReachChanged`: kept for a running agent of the

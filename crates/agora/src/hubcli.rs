@@ -25,12 +25,9 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 /// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0170's `agent.start_grant.v1` left with t-5861 step 3 (the
 /// hub's relay); earlier, ADR-0100 Amendment A's `terminal.repaint.v1` with its hub step (t-4606 step 3), t-3741's
 /// `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step (t-3922 step 3), ADR-0161's
-/// `agent.activity.v1` with its hub step.
+/// `agent.activity.v1` with its hub step, ADR-0197's `agent.resources.v1` with its hub step (t-11275).
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[
-    // ADR-0197 (t-11275): a node says what its agents use from the measurement's node step; the hub agrees from its hub step.
-    agora_protocol::handshake::AGENT_RESOURCES_V1,
-];
+const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate).
@@ -244,6 +241,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // `AgentSnapshot.mesh_reach` and `mesh_reach_reason` and cleared with its process (`agora_hub::projection`); scoped as the agent.
     // No node offers it before its node step, so `an_agents_reach_is_kept_while_it_runs_in_words_only` is its own test.
     agora_protocol::handshake::MESH_REACH_V1,
+    // ADR-0197 step 3 (t-11275, the hub step): a running agent's last `AgentResources`, kept in `AgentSnapshot.resources` as
+    // `agora_hub::projection::resources_kept` allows (CPU within all the machine's CPUs, at most 3 children with short visible names) and
+    // cleared with its process; scoped as the agent. A node offers it from its measurement step on (09edde646).
+    agora_protocol::handshake::AGENT_RESOURCES_V1,
     // ADR-0176 (t-6467, the hub step): a board's writer's count of its flow's use, kept in `FlowInForce.use` only for the flow in force
     // named by its exact hash, never making one (`agora_hub::projection`), and scoped as the flow (`scope`). A node offers it from its
     // node step on (`agora_node::uplink_client::CAPABILITIES`).

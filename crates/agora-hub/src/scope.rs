@@ -3664,6 +3664,48 @@ mod tests {
         }
     }
 
+    /// ADR-0197 step 3 (t-11275, agent-249's ask): what an agent uses reaches a window exactly where its state does: a person granted
+    /// only another project gets none of it, and no agent the hub does not know.
+    #[test]
+    fn an_agents_resources_reach_only_a_window_that_sees_the_agent() {
+        let mut s = scope(&["n1/mine"]);
+        for e in [agent("n1", "a1", "mine"), agent("n1", "a2", "theirs")] {
+            s.admit(&e);
+        }
+        for id in ["a1", "a2", "a3"] {
+            let used = ev(
+                "n1",
+                Body::AgentResources(v1::AgentResources {
+                    agent_id: id.into(),
+                    cpu_permille: 250,
+                    memory_bytes: 1 << 30,
+                    ..Default::default()
+                }),
+            );
+            let state = ev(
+                "n1",
+                Body::AgentStateChanged(v1::AgentStateChanged {
+                    agent_id: id.into(),
+                    state: 0,
+                    reported: false,
+                }),
+            );
+            assert_eq!(s.admit(&used), s.admit(&state), "{id}");
+            assert_eq!(s.admit(&used), id == "a1", "{id}");
+        }
+        // A person granted only another project sees none of the first's agents' use.
+        let mut other = scope(&["n1/elsewhere"]);
+        other.admit(&agent("n1", "a1", "mine"));
+        let used = ev(
+            "n1",
+            Body::AgentResources(v1::AgentResources {
+                agent_id: "a1".into(),
+                ..Default::default()
+            }),
+        );
+        assert!(!other.admit(&used));
+    }
+
     #[test]
     fn a_member_sees_what_belongs_to_a_granted_project_and_nothing_of_another() {
         let mut s = scope(&["n1/mine"]);

@@ -719,6 +719,8 @@ fn fitted_window_snapshot(
                 // ADR-0175 decision 6 (65, 66): how mail reaches it, scoped like the agent itself.
                 mesh_reach: a.mesh_reach.clone(),
                 mesh_reach_reason: a.mesh_reach_reason.clone(),
+                // ADR-0197 step 3 (t-11275): the last reading its node said of its running process; none for a stopped agent.
+                resources: a.resources.clone(),
                 // The Office state-time supplement (62): when the agent entered `state`.
                 state_since_ms: a.state_since_ms,
                 // ADR-0161 (63): the last activity line the hub holds, scoped like the agent itself.
