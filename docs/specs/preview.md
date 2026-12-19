@@ -147,8 +147,37 @@ after its snapshot is one footer line, in the window's words, ending "Open it fr
 note and opens nothing. A machine and port said within the minute are not said again (the node's repeat that brings a note), and no line
 is put over a long notice open above the footer.
 
-## Not decided by the ADR (left open for the next steps)
-- How the per-forward token is minted and presented to the preview origin (an HTTP surface, not a protocol message here).
-- The exact subdomain or separate-port scheme and its configuration.
-- Who may see `PreviewSuggested` and `PreviewChanged` (until decided, the hub's scope filter sends them to nobody).
+## Remote preview measurement (2026-12-19, t-6735)
+
+Blackview ran headless Chromium and a scratch 0.3.87 hub. A scratch 0.3.87 node on gmktec-ubuntu reached it through an SSH
+reverse tunnel over Tailscale so both listeners stayed on loopback. A test shell started six Vite 8.3.8 servers on separate
+ports. The window opened all six forwards before the baseline. Each active tab loaded a page importing a 512 KiB JavaScript
+fixture. Load time runs from navigation to the test seeing the module's ready flag, eight parallel rounds per row with the
+servers warm. The tabs then repeatedly fetched the transformed module without caching (1,223,609 bytes per response).
+
+| Active tabs | Page load p50 / p95 (ms) | Total body MB/s | Key to echo frame p50 / p95 (ms) | Key to display p50 / p95 (ms) | PreviewList p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | — | 0 | 3.1 / 7.4 | 36.4 / 36.7 | 7.6 |
+| 1 | 53 / 121 | 32.93 | 2.6 / 4.8 | 34.7 / 36.6 | 7.5 |
+| 3 | 86 / 138 | 69.69 | 4.2 / 7.8 | 36.4 / 36.6 | 12.4 |
+| 6 | 140 / 226 | 93.67 | 7.8 / 11.3 | 36.5 / 36.7 | 13.2 |
+| 6, staggered | — | 59.06 | 3.1 / 6.0 | 35.3 / 36.6 | 6.9 |
+
+During each fetch loop the foreground terminal received 80 keys, with 30 ms between a displayed echo and the next key.
+In parallel the window issued 80 `PreviewList` commands, waiting 50 ms after each answer. All 400 echoes and 400 answers
+arrived. As in `scripts/perf-panes.mjs`, the echo frame is the first small terminal frame containing the typed letter.
+Display includes the next animation frame after the terminal rows changed. Throughput counts completed response bodies
+during the two probes (5–6 seconds). The last row kept the six pages open and staggered requests across tabs, starting
+at most one fetch per tab every 125 ms.
+
+At full load six tabs added 3.9 ms to the echo frame p95 and 5.6 ms to command p95 over idle. Display p95 was already
+36.7 ms at idle. This run cannot establish compliance with ADR-0022's remote echo target. It includes SSH buffering and
+browser scheduling, another project's tests ran on the node machine, and there was no independent network RTT sample.
+
+**Recommendation.** Keep the rate and total at zero. Each ordinary HTTP response closes its connection, so a fresh request
+can spend a fresh second's allowance. A per-connection cap above the module size would leave this burst intact. A lifetime
+quota would eventually cut off healthy reloads. The staggered row suggests testing pacing across the node's whole preview
+queue on a direct link before changing defaults. Only the test clients spaced requests here.
+
+## Still open
 - The owner's per-project port allow-list (the ADR allows it "later").

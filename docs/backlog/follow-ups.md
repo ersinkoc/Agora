@@ -619,8 +619,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Windows' sockets and ADR-0193's cap:** the hub caps only a machine's link. Capping every socket dropped no window in fanout rows 2
   and 4 (2026-12-19, see ADR-0193's build note) but cost the hub about 13 MiB more at 4,095 cards, and t-5252 saw full-speed windows
   dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.
-- The default budgets are "no limit" for the rate and the forward's total (only the chunk, the window and the connection caps hold):
-  choose real defaults once previews run against real dev servers.
+- [Remote Vite measurement](../specs/preview.md#remote-preview-measurement-2026-12-19-t-6735) (t-6735): keep the per-connection
+  rate and lifetime total unlimited. Six busy tabs took command p95 from 7.6 to 13.2 ms. Staggering requests brought it to
+  6.9 ms. Before changing the relay, repeat on a direct link with an RTT baseline and compare aggregate preview pacing
+  against the current queue, including the cost to page loads.
 
 ## Flaky tests (fix with a proof)
 
