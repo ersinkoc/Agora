@@ -48,7 +48,7 @@ it would hand the window that trust; that is why those ports are refused even fo
   is in more than one agent's tree is not suggested. It is said once while it keeps listening, and what the node remembered goes
   with the agent. A round that found nothing new and took over 5 ms doubles the wait, up to 60 s. `preview.notice_ports = off` in
   the policy turns it off (default `on`; read when the node starts, like the other preview keys); `preview_suggest` still works. Linux reads the kernel's socket diagnostics
-  (`/proc/net/tcp{,6}` as the fallback); Windows and macOS do not notice yet.
+  (`/proc/net/tcp{,6}` as the fallback); macOS walks the agents' processes' descriptors every round (`proc_pidinfo`, `proc_pidfdinfo`: about 0.05 ms for eight processes of 150 open files each); Windows does not notice yet.
 - At most 8 open forwards per node (`preview.limit`). Expiry default 28800 s, cap 86400 s. A forward ends at expiry, when closed, or
   when the node restarts; it is never restored (`preview.expired`, `preview.unknown`).
 - Through the hub, `PreviewClose` and `PreviewList` need no signature, whoever opened the forward: closing only removes access, and the

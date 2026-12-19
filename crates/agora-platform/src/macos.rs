@@ -3489,3 +3489,144 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
         }
     }
 }
+
+/// What `<sys/proc_info.h>` says of a socket descriptor (`struct socket_fdinfo`, 792 bytes: a 24-byte `proc_fileinfo`, then a 768-byte
+/// `socket_info`), read as bytes at the offsets the header gives (checked against the system's header with `offsetof`; `libc` has no
+/// binding for it). The Mac's header is stable across the releases this builds for, and a result that does not fit is skipped.
+mod sockinfo {
+    pub const SIZE: usize = 792;
+    /// `PROC_PIDFDSOCKETINFO`.
+    pub const FLAVOR: libc::c_int = 3;
+    /// `psi.soi_kind` and its values `SOCKINFO_IN` and `SOCKINFO_TCP`.
+    pub const KIND: usize = 24 + 232;
+    pub const SOCKINFO_TCP: i32 = 2;
+    /// `psi.soi_proto.pri_tcp` (`struct tcp_sockinfo`) begins here; its `tcpsi_ini` (`struct in_sockinfo`) is its first member.
+    const TCP: usize = 24 + 240;
+    pub const LPORT: usize = TCP + 4;
+    pub const VFLAG: usize = TCP + 24;
+    pub const LADDR: usize = TCP + 48;
+    pub const STATE: usize = TCP + 80;
+    /// `TSI_S_LISTEN`.
+    pub const TSI_S_LISTEN: i32 = 1;
+    /// `INI_IPV4` and `INI_IPV6`.
+    pub const INI_IPV4: u8 = 1;
+    pub const INI_IPV6: u8 = 2;
+}
+
+/// See [`crate::ListenerScan`]: the TCP sockets in the `LISTEN` state that each of `pids` holds, as (pid, local address). One
+/// `proc_pidinfo(PROC_PIDLISTFDS)` per process and one `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)` per socket descriptor; a process that has
+/// ended or cannot be read (not the caller's) adds nothing. The wildcard address is reported as it is (`0.0.0.0`, `::`).
+pub(crate) fn listening(pids: &[u32]) -> Vec<(u32, std::net::SocketAddr)> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    let mut out = Vec::new();
+    for &pid in pids {
+        let Ok(p) = libc::c_int::try_from(pid) else {
+            continue;
+        };
+        // SAFETY: a null buffer asks only for the size of the list.
+        let need =
+            unsafe { libc::proc_pidinfo(p, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        let entry = std::mem::size_of::<libc::proc_fdinfo>();
+        if need <= 0 {
+            continue;
+        }
+        // Room for a few more descriptors than counted: the list can grow between the two calls (the second reports what fit).
+        let mut fds: Vec<libc::proc_fdinfo> =
+            vec![unsafe { std::mem::zeroed() }; need as usize / entry + 16];
+        // SAFETY: the buffer is `fds.len() * entry` bytes of `proc_fdinfo`, which the call fills up to the size it is given.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                p,
+                libc::PROC_PIDLISTFDS,
+                0,
+                fds.as_mut_ptr().cast(),
+                (fds.len() * entry) as libc::c_int,
+            )
+        };
+        if got <= 0 {
+            continue;
+        }
+        for fd in &fds[..got as usize / entry] {
+            if fd.proc_fdtype != libc::PROX_FDTYPE_SOCKET as u32 {
+                continue;
+            }
+            let mut buf = [0u8; sockinfo::SIZE];
+            // SAFETY: the buffer is `socket_fdinfo`'s size, which the call fills up to the size it is given.
+            let n = unsafe {
+                libc::proc_pidfdinfo(
+                    p,
+                    fd.proc_fd,
+                    sockinfo::FLAVOR,
+                    buf.as_mut_ptr().cast(),
+                    buf.len() as libc::c_int,
+                )
+            };
+            if n as usize != buf.len() {
+                continue;
+            }
+            let word =
+                |at: usize| i32::from_ne_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]]);
+            if word(sockinfo::KIND) != sockinfo::SOCKINFO_TCP
+                || word(sockinfo::STATE) != sockinfo::TSI_S_LISTEN
+            {
+                continue;
+            }
+            // The port is kept in network order in the low 16 bits of an int.
+            let port = u16::from_be((word(sockinfo::LPORT) & 0xffff) as u16);
+            let raw = &buf[sockinfo::LADDR..sockinfo::LADDR + 16];
+            let ip = match buf[sockinfo::VFLAG] {
+                v if v & sockinfo::INI_IPV6 != 0 => {
+                    let mut o = [0u8; 16];
+                    o.copy_from_slice(raw);
+                    IpAddr::V6(Ipv6Addr::from(o))
+                }
+                v if v & sockinfo::INI_IPV4 != 0 => {
+                    IpAddr::V4(Ipv4Addr::new(raw[12], raw[13], raw[14], raw[15]))
+                }
+                _ => continue,
+            };
+            out.push((pid, SocketAddr::new(ip, port)));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod listening_ports_tests {
+    use std::net::{SocketAddr, TcpListener};
+
+    /// A listener of this process (v4 loopback, v4 wildcard, v6 loopback) is found with its own port and address; a connected socket and
+    /// a process that is not there are not.
+    #[test]
+    fn a_process_listening_ports_are_read_from_its_descriptors() {
+        let me = std::process::id();
+        let a = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = TcpListener::bind("0.0.0.0:0").unwrap();
+        let c = TcpListener::bind("[::1]:0").ok();
+        let _conn = std::net::TcpStream::connect(a.local_addr().unwrap()).unwrap();
+        let found: Vec<SocketAddr> = super::listening(&[me])
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+        assert!(found.contains(&a.local_addr().unwrap()), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|s| s.port() == b.local_addr().unwrap().port() && s.ip().is_unspecified()),
+            "{found:?}"
+        );
+        if let Some(c) = &c {
+            assert!(found.contains(&c.local_addr().unwrap()), "{found:?}");
+        }
+        // The connected end's port is not a listener.
+        assert!(
+            !found
+                .iter()
+                .any(|s| s.port() == _conn.local_addr().unwrap().port()),
+            "{found:?}"
+        );
+        assert!(super::listening(&[u32::MAX - 1]).is_empty());
+        assert!(super::listening(&[]).is_empty());
+    }
+}

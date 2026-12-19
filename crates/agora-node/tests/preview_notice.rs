@@ -1,8 +1,8 @@
 //! ADR-0088 Amendment B: a real node suggests the port an agent's process starts listening on (`PreviewSuggested` for that agent, with
 //! no note), and nothing else: not a port another program on the machine holds, not one the owner's policy denies, and nothing when
 //! the owner turned the noticing off. The "dev server" is a Python child of the agent's shell, as `npm run dev` is.
-//! Linux only until the Windows and macOS halves of the platform's listener scan are built.
-#![cfg(target_os = "linux")]
+//! Linux and macOS; the Windows half of the platform's listener scan is not built yet.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;

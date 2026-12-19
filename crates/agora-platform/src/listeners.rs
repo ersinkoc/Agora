@@ -7,8 +7,11 @@
 //!   inode, and only those: the kernel filters by state, so the cost follows the machine's listeners, not its connections
 //!   (`/proc/net/tcp` lists every connection and took about 3 ms for 700 of them; it stays the fallback). Only a socket inode the
 //!   last round did not have makes the scan read the processes' `fd` links to find its owner.
-//! - Elsewhere: unsupported for now (`Unsupported`): Windows (`GetExtendedTcpTable`) and macOS (`proc_pidfdinfo`) follow on their
-//!   own machines.
+//! - macOS: no socket table lists the owners, so every round walks the given processes' descriptors (`proc_pidinfo(PROC_PIDLISTFDS)`,
+//!   then `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)` for each socket) and keeps the TCP sockets in the listening state: about 0.05 ms for
+//!   eight processes of 150 open files each (release build, an M-series Mac), so [`ListenerScan::looked`] stays false and the node's
+//!   back-off follows the round's cost. Nothing is remembered between rounds.
+//! - Elsewhere: unsupported for now (`Unsupported`): Windows (`GetExtendedTcpTable`) follows on its own machine.
 
 use std::collections::HashMap;
 use std::io;
@@ -55,7 +58,22 @@ impl ListenerScan {
             };
             Ok(self.settle(table, pids, linux_owners))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            self.looked = false;
+            let mut out: Vec<Listener> = crate::macos::listening(&pids())
+                .into_iter()
+                .filter(|(_, addr)| reachable_ip(addr.ip()))
+                .map(|(pid, addr)| Listener {
+                    pid,
+                    port: addr.port(),
+                })
+                .collect();
+            out.sort();
+            out.dedup();
+            Ok(out)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = pids;
             Err(crate::unsupported())
@@ -354,6 +372,15 @@ fn reachable(hex: &str) -> bool {
 
 /// Whether an IPv6 address (network order) is one a forward reaches: `::1`, `::`, or `127.0.0.1` or `0.0.0.0` mapped.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
+/// An address a preview forward reaches: `127.0.0.1`, `0.0.0.0`, and what [`reachable_v6`] accepts.
+#[cfg(target_os = "macos")]
+fn reachable_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.octets() == [127, 0, 0, 1] || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => reachable_v6(v6.octets()),
+    }
+}
+
 fn reachable_v6(octets: [u8; 16]) -> bool {
     let v6 = std::net::Ipv6Addr::from(octets);
     v6.is_loopback()
@@ -515,7 +542,7 @@ mod tests {
     }
 
     /// On this machine: a listener this test makes is found for this process, and not for another.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_listener_is_found_for_the_process_that_holds_it() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
