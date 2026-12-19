@@ -23,6 +23,7 @@
 use agora_core::team::{AgentIdentity, KeptFlow, TeamChange, TeamError};
 use agora_core::{AgentId, NodeId, RunId};
 use agora_mesh::flow_drive::{FlowRuntime, Notice, Reach, StepIn};
+use agora_protocol::flow::Enables;
 use agora_protocol::v1::{self, command_request::Command as C, CommandRequest, FlowState};
 use agora_protocol::{Error, ErrorCode};
 
@@ -258,17 +259,20 @@ fn still_vouched(
     s: &v1::FlowStatement,
     pinned: Option<&v1::SpecialistFlowEnable>,
 ) -> bool {
-    let message = match pinned {
-        None => agora_protocol::flow::message_of(s),
-        Some(e) => match agora_protocol::flow::specialist_message(e, s.issued_at_ms) {
-            Ok(message) => message,
-            Err(_) => return false,
-        },
+    if by.is_empty() {
+        return false;
+    }
+    let Ok(key) = crate::devices::Devices::new(store).trusted_key_of(by, &s.signer_device_id)
+    else {
+        return false;
     };
-    !by.is_empty()
-        && crate::devices::Devices::new(store)
-            .trusted_key_of(by, &s.signer_device_id)
-            .is_ok_and(|key| crate::devices::verifies(&key, &message, &s.signature))
+    let mut verifies = |message: &[u8]| crate::devices::verifies(&key, message, &s.signature);
+    match pinned {
+        // ADR-0169 Amendment D (t-11088 b3b): in the domain it was taken in, v1 or v2.
+        None => agora_protocol::flow::enables(s, &mut verifies).is_some(),
+        Some(e) => agora_protocol::flow::specialist_message(e, s.issued_at_ms)
+            .is_ok_and(|message| verifies(&message)),
+    }
 }
 
 /// The complete enable a pinned kept flow record holds (`None`: an ordinary record, or one that does not decode).
@@ -338,28 +342,34 @@ fn flow_changed(project: &str, kept: &KeptFlow, state: FlowState, actor: &str) -
 /// statement's), and every slot bound; then its shape, its hash and the signature of a device `user` registered on this hub and did not
 /// revoke (a device the hub does not know as `user`'s is refused as a bad signature, so the answer names no device). The answers are the
 /// node's for its own board.
+///
+/// ADR-0169 Amendment D (t-11088 b3b): also what it does to the flows in force, from the domain its signature holds in
+/// ([`agora_protocol::flow::enables`]: a v1 signature replaces them all, a v2 one adds a flow beside them or replaces the one it names).
 fn statement_checked(
     store: &crate::store::SqliteStore,
     user: &str,
     expected: u64,
     s: &v1::FlowStatement,
     now_ms: u64,
-) -> Result<(KeptFlow, agora_core::flow::Flow), Error> {
-    statement_checked_as(store, user, expected, s, now_ms, || {
-        Ok(agora_protocol::flow::message_of(s))
+) -> Result<(KeptFlow, agora_core::flow::Flow, Enables), Error> {
+    statement_checked_as(store, user, expected, s, now_ms, |verifies| {
+        agora_protocol::flow::enables(s, verifies).ok_or(agora_protocol::flow::FlowShape::Signature)
     })
 }
 
-/// [`statement_checked`] with the bytes the owner's device signed given by `signed` (an ordinary enable signs [`message_of`]; a
-/// specialist enable signs its own domain, ADR-0185), asked for only once the statement's shape holds.
+/// [`statement_checked`] with the statement's meaning given by `meaning`, from whether the owner's device's signature holds over the
+/// bytes it is asked about (an ordinary enable: [`agora_protocol::flow::enables`]; a specialist enable signs its own domain, ADR-0185,
+/// and replaces every flow in force), asked for only once the statement's shape holds.
 fn statement_checked_as(
     store: &crate::store::SqliteStore,
     user: &str,
     expected: u64,
     s: &v1::FlowStatement,
     now_ms: u64,
-    signed: impl FnOnce() -> Result<Vec<u8>, agora_protocol::flow::FlowShape>,
-) -> Result<(KeptFlow, agora_core::flow::Flow), Error> {
+    meaning: impl FnOnce(
+        &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<Enables, agora_protocol::flow::FlowShape>,
+) -> Result<(KeptFlow, agora_core::flow::Flow, Enables), Error> {
     use agora_protocol::flow::{shape, FlowShape};
     if expected.checked_add(1) != Some(s.team_version) {
         return Err(invalid("statement"));
@@ -385,15 +395,14 @@ fn statement_checked_as(
     let key = crate::devices::Devices::new(store)
         .trusted_key_of(user, &s.signer_device_id)
         .map_err(|_| signature_invalid())?;
-    let message = signed().map_err(|e| match e {
-        FlowShape::Signature => signature_invalid(),
-        FlowShape::Expired => not_enabled(),
-        FlowShape::Invalid => flow_invalid(),
-    })?;
-    if !crate::devices::verifies(&key, &message, &s.signature) {
-        return Err(signature_invalid());
-    }
-    Ok((kept, flow))
+    let meaning =
+        meaning(&mut |message: &[u8]| crate::devices::verifies(&key, message, &s.signature))
+            .map_err(|e| match e {
+                FlowShape::Signature => signature_invalid(),
+                FlowShape::Expired => not_enabled(),
+                FlowShape::Invalid => flow_invalid(),
+            })?;
+    Ok((kept, flow, meaning))
 }
 
 /// The agent a binding names, as the team keeps its members (`None`: a first run not of 16 bytes).
@@ -567,13 +576,28 @@ impl Hub {
         if s.project_id != project {
             return Err(invalid("project_id"));
         }
-        let (mut kept, flow) = match pinned {
+        let (mut kept, flow, meaning) = match pinned {
             None => statement_checked(&self.store, user, expected_team_version, s, now_ms)?,
-            Some(e) => {
-                statement_checked_as(&self.store, user, expected_team_version, s, now_ms, || {
-                    agora_protocol::flow::specialist_message(e, now_ms)
-                })?
-            }
+            Some(e) => statement_checked_as(
+                &self.store,
+                user,
+                expected_team_version,
+                s,
+                now_ms,
+                |verifies| {
+                    // A pinned enable is signed in its own domain and replaces every flow in force (ADR-0169 Amendment D): a replaced
+                    // hash beside it would be unsigned.
+                    if !s.replaces_flow_sha256.is_empty() {
+                        return Err(agora_protocol::flow::FlowShape::Invalid);
+                    }
+                    let message = agora_protocol::flow::specialist_message(e, now_ms)?;
+                    if verifies(&message) {
+                        Ok(Enables::ReplacesAll)
+                    } else {
+                        Err(agora_protocol::flow::FlowShape::Signature)
+                    }
+                },
+            )?,
         };
         if let Some(e) = pinned {
             // Keep the complete verified enable, signature and pins, so a stripped statement can never run as an ordinary flow.
@@ -614,21 +638,70 @@ impl Hub {
             agora_mesh::specialists::pin_assignments(&team, s, &e.pins, |_, _| true)
                 .map_err(|_| invalid("pins"))?;
         }
-        // Every flow in force before (ADR-0169 Amendment D: a statement under today's domain replaces them all).
+        // Every flow in force before, and what the statement does to them (ADR-0169 Amendment D, t-11088 b3b).
         let old = self.boards.flows(project);
+        let change = match meaning {
+            // A statement under today's domain replaces them all.
+            Enables::ReplacesAll => TeamChange::FlowSet { flow: kept.clone() },
+            Enables::AddsBeside | Enables::Replaces(_) => {
+                self.many_flows_agreed(g, project)?;
+                // The flows whose run ended (stopped or expired) leave the team in this version. One paused at its budget is not ended:
+                // it resumes by itself the next hour.
+                let ended: Vec<[u8; 32]> = old
+                    .iter()
+                    .filter(|(o, f)| {
+                        Enables::Replaces(o.sha256) != meaning
+                            && matches!(f.run.state, FlowState::Stopped | FlowState::Expired)
+                    })
+                    .map(|(o, _)| o.sha256)
+                    .collect();
+                // The new flow never competes for a card with a flow staying in force (the one it replaces and the ended ones go).
+                let others: Vec<(String, agora_core::flow::Flow)> = old
+                    .iter()
+                    .filter(|(o, _)| {
+                        // The same flow in force is no other: the team refuses it as a stale view of the flows.
+                        Enables::Replaces(o.sha256) != meaning
+                            && !ended.contains(&o.sha256)
+                            && o.sha256 != kept.sha256
+                    })
+                    .filter_map(|(o, _)| {
+                        let statement = stored_statement(&o.statement)?;
+                        let flow = agora_core::flow::parse(&statement.flow).ok()?;
+                        Some((statement.name, flow))
+                    })
+                    .collect();
+                if let Some((other, step)) = agora_core::flow::overlap(
+                    &flow,
+                    others.iter().map(|(name, flow)| (name.as_str(), flow)),
+                ) {
+                    return Err(Error::new(ErrorCode::FlowOverlap)
+                        .with("flow", other.as_str())
+                        .with("step", step.as_str()));
+                }
+                match meaning {
+                    Enables::Replaces(replaces) => TeamChange::FlowReplace {
+                        flow: kept.clone(),
+                        replaces,
+                        ended,
+                    },
+                    _ => TeamChange::FlowAdd {
+                        flow: kept.clone(),
+                        ended,
+                    },
+                }
+            }
+        };
         let checkpoint = self.boards.checkpoint(project);
         let (before, after, _) = self
             .boards
-            .change_team(project, |team| {
-                team.apply(
-                    expected_team_version,
-                    &TeamChange::FlowSet { flow: kept.clone() },
-                )
-            })
+            .change_team(project, |team| team.apply(expected_team_version, &change))
             .map_err(|e| match e {
                 TeamError::StaleVersion { .. } | TeamError::VersionExhausted => {
                     invalid("team_version")
                 }
+                TeamError::FlowTooMany => Error::new(ErrorCode::FlowTooMany)
+                    .with("limit", agora_core::team::MAX_FLOWS.to_string().as_str()),
+                TeamError::FlowNotInForce => Error::new(ErrorCode::FlowStaleVersion),
                 _ => flow_invalid(),
             })?;
         // The same flow enabled again goes on with what it did (its paused run resumes); another one starts afresh.
@@ -645,13 +718,22 @@ impl Hub {
                 by: user.to_string(),
             }),
         );
-        // The runs of the flows it replaced are forgotten: the runner never steps a flow out of force.
-        self.boards.retain_flows(project, &[kept.sha256]);
-        // The team's new version is said as the hub's other team changes are; the flow's change beside it.
+        // The runs of the flows it replaced (or that ended) are forgotten: the runner never steps a flow out of force.
+        let in_force: Vec<[u8; 32]> = after.flows().iter().map(|f| f.sha256).collect();
+        self.boards.retain_flows(project, &in_force);
+        // So is a give one of them has on its way (agent-249's read): its claim is refused as any claim of a flow out of force is, and
+        // a check one of them has out is ended by `end_unwaited_checks`, which finds no flow waiting on it.
+        self.flow_gives
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(p, sha), _| p != project || in_force.contains(sha));
+        // The team's new version is said as the hub's other team changes are; the flows' changes beside it: each that left, then the
+        // new one.
         let mut bodies = vec![Body::TeamChanged(crate::board::teams::delta(
             project, &before, &after,
         ))];
-        for (old, _) in old.iter().filter(|(o, _)| o.sha256 != kept.sha256) {
+        for (old, _) in old.iter().filter(|(o, _)| !in_force.contains(&o.sha256)) {
             bodies.push(Body::FlowChanged(flow_changed(
                 project,
                 old,
@@ -1124,10 +1206,7 @@ impl Hub {
                 Some(agora_core::flow_run::Pause::Refused);
             return Some((self.flow_set(project, before, paused, Vec::new()), None));
         };
-        if !self
-            .router
-            .has_capability(&node, agora_protocol::handshake::FLOW_SHARED_V1)
-        {
+        if !self.runs_flow_there(&node, project, &before.run.sha256) {
             self.waits(project, name, &task, "check", "machine");
             return None;
         }
@@ -1614,6 +1693,63 @@ impl Hub {
             .map_err(|_| "a step with stale pins")
     }
 
+    /// Whether machine `node` can take a give or run a check of `project`'s flow of hash `sha256`: it agreed `flow.shared.v1`, and,
+    /// for any flow but the one enabled last, `flow.many.v1` (ADR-0169 Amendment D, t-11088 b3b, agent-249's read). An older machine
+    /// knows only the flow enabled last, as the relay gives it, so another flow's give or check would fail there: it waits for a
+    /// machine that knows the flow instead.
+    fn runs_flow_there(&self, node: &str, project: &str, sha256: &[u8; 32]) -> bool {
+        self.router
+            .has_capability(node, agora_protocol::handshake::FLOW_SHARED_V1)
+            && (self
+                .boards
+                .flow(project)
+                .is_some_and(|(last, _)| &last.sha256 == sha256)
+                || self
+                    .router
+                    .has_capability(node, agora_protocol::handshake::FLOW_MANY_V1))
+    }
+
+    /// The flows of `project` with a give on its way (tests only).
+    #[cfg(test)]
+    pub(crate) fn gives_on_the_way(&self, project: &str) -> Vec<[u8; 32]> {
+        self.flow_gives
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .filter(|(p, _)| p == project)
+            .map(|(_, sha)| *sha)
+            .collect()
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3b, agent-249's read): a flow added beside the others or put in the place of one is run only
+    /// where every machine online that runs one of `project`'s agents agreed `flow.many.v1`, and at least one does: an older machine
+    /// would never give for it, and a board with none online would gain a flow no window shows. A machine offline cannot be known; its
+    /// give or check for such a flow fails stale, which only narrows. Refused with `protocol.capability_missing` otherwise.
+    fn many_flows_agreed(&self, g: &Inner, project: &str) -> Result<(), Error> {
+        let machines: std::collections::BTreeSet<&str> = g
+            .view
+            .agents
+            .values()
+            .filter(|a| {
+                a.running && !a.forgotten && agora_core::same_project(&a.project_id, project)
+            })
+            .map(|a| a.node_id.as_str())
+            .filter(|node| self.router.is_connected(node))
+            .collect();
+        let agreed = !machines.is_empty()
+            && machines.iter().all(|node| {
+                self.router
+                    .has_capability(node, agora_protocol::handshake::FLOW_MANY_V1)
+            });
+        if agreed {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::FLOW_MANY_V1))
+        }
+    }
+
     /// ADR-0185 step 09b: the check of a pinned flow: the pins hold ([`Self::pins_hold`]) and the machine that runs it agreed
     /// `flow.specialists.v1`. `Err` names what stopped it, for the log.
     fn pinned_check(
@@ -1697,10 +1833,7 @@ impl Hub {
         let reachable: Vec<(&AgentIdentity, &crate::projection::AgentView)> = give
             .candidates
             .iter()
-            .filter(|i| {
-                self.router
-                    .has_capability(i.node.as_str(), agora_protocol::handshake::FLOW_SHARED_V1)
-            })
+            .filter(|i| self.runs_flow_there(i.node.as_str(), project, &kept.sha256))
             .filter_map(|i| {
                 let a = g.view.agents.get(&crate::projection::qualified(
                     i.node.as_str(),

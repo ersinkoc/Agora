@@ -3587,6 +3587,395 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0169 Amendment D (t-11088 b3b): a shared board with the owner's device, two machines (`n2` runs the leader, agreeing
+    /// `caps`, or with no link at all for `None`) and a statement maker for a flow taking cards of one label, signed under the v1 domain
+    /// (`replaces` `None`) or the v2 one (`Some`: empty adds the flow beside the others, else the hash of the flow it replaces).
+    struct ManyFlows {
+        hub: Hub,
+        _link: Option<(
+            crate::router::Registration,
+            tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>,
+        )>,
+        key: crate::devices::tests::Key,
+        real: u64,
+        now: u64,
+        dir: std::path::PathBuf,
+    }
+
+    impl ManyFlows {
+        /// The caller holds a runtime entered ([`ManyFlows::runtime`]) for as long as it uses the hub.
+        fn open(tag: &str, caps: Option<Vec<String>>) -> ManyFlows {
+            use agora_protocol::v1 as v;
+            let dir = std::env::temp_dir().join(format!("hub-many-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let support = support();
+            let real = crate::server::now_ms();
+            let now = real + crate::board::JOIN_WAIT_MS + 100;
+            let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+            let link = caps.map(|caps| hub.router().register_with_capabilities("n2", caps));
+            for node in ["n1", "n2"] {
+                let mut session = open_session(&hub, &support, node);
+                hub.ingest(&mut session, &online(node, 1)).unwrap();
+                let seen = Event {
+                    producer_id: node.into(),
+                    seq: 2,
+                    at_ms: 2,
+                    body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                        checkout_id: format!("c-{node}"),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        path: "/project".into(),
+                    })),
+                };
+                hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+                if node == "n2" {
+                    let mut started = Event::decode(agent("n2", 3, "lead").as_slice()).unwrap();
+                    if let Some(Body::AgentStarted(a)) = &mut started.body {
+                        a.first_run_id = vec![1; 16];
+                        a.run_id = vec![2; 16];
+                    }
+                    hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                }
+            }
+            let _ = hub.board_call(
+                "n2",
+                &v::BoardCall {
+                    from_agent: "lead".into(),
+                    project_id: "p".into(),
+                    tool: "task_list".into(),
+                    arguments_json: "{}".into(),
+                    ..Default::default()
+                },
+                now,
+            );
+            assert!(hub.boards.has("p"), "the shared board");
+            let key = crate::devices::tests::Key::new();
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            ManyFlows {
+                hub,
+                _link: link,
+                key,
+                real,
+                now,
+                dir,
+            }
+        }
+
+        fn runtime() -> tokio::runtime::Runtime {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        }
+
+        fn flow(label: &str) -> Vec<u8> {
+            format!(
+                "format = 1\nname = \"{label}s\"\nslots = []\n\n\
+                 [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"{label}\"\nnext = \"hold\"\n\n\
+                 [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            )
+            .into_bytes()
+        }
+
+        fn sha(label: &str) -> [u8; 32] {
+            ring::digest::digest(&ring::digest::SHA256, &Self::flow(label))
+                .as_ref()
+                .try_into()
+                .unwrap()
+        }
+
+        /// The owner's enable of the flow taking `label` cards, made against the team as it is now.
+        fn enable(
+            &self,
+            label: &str,
+            replaces: Option<Vec<u8>>,
+        ) -> Result<agora_protocol::v1::FlowInfo, agora_protocol::Error> {
+            use agora_protocol::v1 as v;
+            let flow = Self::flow(label);
+            let version = self.hub.boards.team("p").version();
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: format!("{label}s"),
+                flow_sha256: Self::sha(label).to_vec(),
+                flow,
+                team_version: version + 1,
+                issued_at_ms: self.real,
+                expires_at_ms: self.real + 30 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                replaces_flow_sha256: replaces.clone().unwrap_or_default(),
+                ..Default::default()
+            };
+            s.signature = self.key.sign(&match replaces {
+                None => agora_protocol::flow::message_of(&s),
+                Some(_) => agora_protocol::flow::message_v2_of(&s),
+            });
+            self.hub
+                .shared_flow_command(
+                    &v::CommandRequest {
+                        command: Some(v::command_request::Command::FlowEnable(v::FlowEnable {
+                            expected_team_version: version,
+                            statement: Some(s),
+                        })),
+                        ..Default::default()
+                    },
+                    "owner",
+                    self.now,
+                )
+                .unwrap()
+        }
+
+        /// The labels of the flows in force on the board, in the order the team keeps them, with their runs' states.
+        fn in_force(&self) -> Vec<(String, agora_protocol::v1::FlowState)> {
+            self.hub
+                .boards
+                .flows("p")
+                .into_iter()
+                .map(|(kept, f)| {
+                    let (statement, _) =
+                        agora_protocol::flow::record_parts(&kept.statement).unwrap();
+                    (
+                        statement.name.trim_end_matches('s').to_string(),
+                        f.run.state,
+                    )
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for ManyFlows {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3b): what a statement does to the flows in force comes from the domain its signature holds in.
+    /// A v2 one with no replaced hash adds its flow beside the others; one naming a flow in force puts it in that flow's place and the
+    /// others go on; a v1 one replaces them all. A flow that could take a card one staying in force could take is refused, and so is a
+    /// ninth flow.
+    #[test]
+    fn the_hub_adds_a_flow_beside_the_others_or_replaces_one_as_its_signature_says() {
+        use agora_protocol::v1::FlowState::{Enabled, Replaced};
+        use agora_protocol::{Error, ErrorCode};
+        let runtime = ManyFlows::runtime();
+        let _entered = runtime.enter();
+        let many = ManyFlows::open(
+            "add",
+            Some(vec![agora_protocol::handshake::FLOW_MANY_V1.to_string()]),
+        );
+        let sha = |label: &str| ManyFlows::sha(label).to_vec();
+        many.enable("bug", None).unwrap();
+        many.enable("feature", Some(Vec::new())).unwrap();
+        assert_eq!(
+            many.in_force(),
+            [("bug".into(), Enabled), ("feature".into(), Enabled)]
+        );
+        assert_eq!(many.hub.boards.enabled_flows().len(), 2, "both run");
+        // The same label as a flow in force: refused before anything changes.
+        let version = many.hub.boards.team("p").version();
+        let refused = many.enable("bug", Some(Vec::new())).unwrap_err();
+        assert_eq!(
+            refused,
+            Error::new(ErrorCode::FlowStaleVersion),
+            "the same flow twice"
+        );
+        assert_eq!(many.hub.boards.team("p").version(), version);
+        // Replaces one: the other goes on, the replaced one is told replaced.
+        many.enable("fix", Some(sha("bug"))).unwrap();
+        assert_eq!(
+            many.in_force(),
+            [("feature".into(), Enabled), ("fix".into(), Enabled)]
+        );
+        let replaced: Vec<Vec<u8>> = many
+            .hub
+            .store()
+            .events_after(0, 10_000)
+            .unwrap()
+            .iter()
+            .filter_map(
+                |row| match Event::decode(row.payload.as_slice()).unwrap().body {
+                    Some(Body::FlowChanged(c)) if c.state == Replaced as i32 => Some(c.flow_sha256),
+                    _ => None,
+                },
+            )
+            .collect();
+        assert_eq!(replaced, [sha("bug")]);
+        // A hash that is no flow in force is a stale view of the flows.
+        assert_eq!(
+            many.enable("chore", Some(vec![7; 32])).unwrap_err(),
+            Error::new(ErrorCode::FlowStaleVersion)
+        );
+        // A v1 statement replaces them all.
+        many.enable("all", None).unwrap();
+        assert_eq!(many.in_force(), [("all".into(), Enabled)]);
+        // Up to eight: the ninth is refused with the limit.
+        for n in 1..8 {
+            many.enable(&format!("l{n}"), Some(Vec::new())).unwrap();
+        }
+        assert_eq!(many.in_force().len(), 8);
+        assert_eq!(
+            many.enable("l8", Some(Vec::new())).unwrap_err(),
+            Error::new(ErrorCode::FlowTooMany).with("limit", "8")
+        );
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3b, agent-249's read): a flow whose take could take a card that a flow staying in force could take
+    /// is refused with that flow's name and the step. A stopped flow has ended, so it leaves the team as its successor comes and never
+    /// blocks it; a flow paused at its budget has not ended (it resumes by itself the next hour), so it stays and still blocks.
+    #[test]
+    fn an_overlapping_flow_is_refused_but_a_stopped_one_never_blocks_its_successor_and_a_budget_spent_one_is_not_ended(
+    ) {
+        use agora_protocol::v1::{self as v, FlowState::Enabled};
+        use agora_protocol::{Error, ErrorCode};
+        let runtime = ManyFlows::runtime();
+        let _entered = runtime.enter();
+        let many = ManyFlows::open(
+            "overlap",
+            Some(vec![agora_protocol::handshake::FLOW_MANY_V1.to_string()]),
+        );
+        many.enable("bug", None).unwrap();
+        // Another flow taking `bug` cards from To do, under another name.
+        let flow = b"format = 1\nname = \"triage\"\nslots = []\n\n\
+            [[steps]]\nid = \"pick\"\nkind = \"take\"\nlabel = \"bug\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"pick\"\n"
+            .to_vec();
+        let version = many.hub.boards.team("p").version();
+        let mut s = v::FlowStatement {
+            project_id: "p".into(),
+            name: "triage".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            team_version: version + 1,
+            issued_at_ms: many.real,
+            expires_at_ms: many.real + 30 * 60 * 1000,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        s.signature = many.key.sign(&agora_protocol::flow::message_v2_of(&s));
+        let triage = v::CommandRequest {
+            command: Some(v::command_request::Command::FlowEnable(v::FlowEnable {
+                expected_team_version: version,
+                statement: Some(s),
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            many.hub
+                .shared_flow_command(&triage, "owner", many.now)
+                .unwrap()
+                .unwrap_err(),
+            Error::new(ErrorCode::FlowOverlap)
+                .with("flow", "bugs")
+                .with("step", "pick")
+        );
+        assert_eq!(
+            many.hub.boards.team("p").version(),
+            version,
+            "nothing changed"
+        );
+        // Paused at its budget, the bug flow is still in force: still refused.
+        let (_, mut spent) = many
+            .hub
+            .boards
+            .flow_by("p", &ManyFlows::sha("bug"))
+            .unwrap();
+        spent.run.state = v::FlowState::BudgetSpent;
+        many.hub.boards.set_flow("p", Some(spent));
+        assert_eq!(
+            many.hub
+                .shared_flow_command(&triage, "owner", many.now)
+                .unwrap()
+                .unwrap_err()
+                .code,
+            ErrorCode::FlowOverlap
+        );
+        // Stopped, it has ended: the successor comes and the stopped flow leaves the team.
+        let (_, mut stopped) = many
+            .hub
+            .boards
+            .flow_by("p", &ManyFlows::sha("bug"))
+            .unwrap();
+        stopped.run.state = v::FlowState::Stopped;
+        many.hub.boards.set_flow("p", Some(stopped));
+        many.hub
+            .shared_flow_command(&triage, "owner", many.now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(many.in_force(), [("triage".into(), Enabled)]);
+        assert!(many
+            .hub
+            .boards
+            .flow_by("p", &ManyFlows::sha("bug"))
+            .is_none());
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3b, agent-249's read): the hub adds or replaces one flow among several only where every machine
+    /// online running the project's agents agreed `flow.many.v1`, and at least one does; a statement that replaces them all is taken
+    /// as before. A pinned enable replaces them all in its own domain, so a replaced hash beside it is refused.
+    #[test]
+    fn an_added_flow_needs_every_machine_online_with_the_projects_agents_to_have_agreed_flow_many_v1(
+    ) {
+        use agora_protocol::v1 as v;
+        use agora_protocol::{Error, ErrorCode};
+        let missing = Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::FLOW_MANY_V1);
+        let runtime = ManyFlows::runtime();
+        let _entered = runtime.enter();
+        for (tag, caps) in [
+            ("none", None),
+            ("older", Some(vec!["task.dispatch".to_string()])),
+        ] {
+            let many = ManyFlows::open(tag, caps);
+            many.enable("bug", None).unwrap();
+            assert_eq!(
+                many.enable("feature", Some(Vec::new())).unwrap_err(),
+                missing,
+                "{tag}"
+            );
+            assert_eq!(
+                many.enable("fix", Some(ManyFlows::sha("bug").to_vec()))
+                    .unwrap_err(),
+                missing,
+                "{tag}"
+            );
+            assert_eq!(many.in_force().len(), 1);
+        }
+        let many = ManyFlows::open("pinned", None);
+        let flow = ManyFlows::flow("bug");
+        let version = many.hub.boards.team("p").version();
+        let enable = v::SpecialistFlowEnable {
+            statement: Some(v::FlowStatement {
+                project_id: "p".into(),
+                name: "bugs".into(),
+                flow_sha256: ManyFlows::sha("bug").to_vec(),
+                flow,
+                team_version: version + 1,
+                issued_at_ms: many.real,
+                expires_at_ms: many.real + 30 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                signature: vec![0; 64],
+                replaces_flow_sha256: vec![7; 32],
+                ..Default::default()
+            }),
+            pins: Vec::new(),
+            expected_team_version: version,
+        };
+        let mut g = many.hub.lock();
+        assert_eq!(
+            many.hub
+                .shared_specialist_enable(&mut g, "p", &enable, "owner", many.now)
+                .unwrap_err(),
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow")
+        );
+    }
+
     /// ADR-0169 Amendment D (t-11088 b3a, agent-249's read) with ADR-0185: a pinned flow and an ordinary flow beside it each read their
     /// own record. Pins that went stale pause the pinned run only; the ordinary flow's run is not paused and keeps its card.
     #[test]
@@ -4708,6 +5097,175 @@ mod hub_tests {
         );
         assert_eq!(hub.end_unwaited_checks(now + 3_500), 0, "ended once");
         assert!(ends(&mut rx).is_empty());
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // ADR-0169 Amendment D (t-11088 b3b, agent-249's read): the flow put in another's place while the replaced one is mid-run. Its
+        // give on its way is forgotten (its claim moves nothing and the card stays on the board) and a check it has out is ended there;
+        // no run holds its card any more.
+        let mut many_caps = end_caps.clone();
+        many_caps.push(agora_protocol::handshake::FLOW_MANY_V1.to_string());
+        let replace = |hub: &Hub| {
+            let other = b"format = 1\nname = \"other\"\nslots = []\n\n\
+                [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"other\"\nnext = \"hold\"\n\n\
+                [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+                .to_vec();
+            let version = hub.boards.team("p").version();
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: "other".into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &other)
+                    .as_ref()
+                    .to_vec(),
+                flow: other,
+                team_version: version + 1,
+                issued_at_ms: real,
+                expires_at_ms: real + 30 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                replaces_flow_sha256: sha.clone(),
+                ..Default::default()
+            };
+            s.signature = key.sign(&agora_protocol::flow::message_v2_of(&s));
+            hub.shared_flow_command(
+                &v::CommandRequest {
+                    command: Some(Cmd::FlowEnable(v::FlowEnable {
+                        expected_team_version: version,
+                        statement: Some(s),
+                    })),
+                    ..Default::default()
+                },
+                "owner",
+                now + 3_000,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(hub
+                .boards
+                .flow_by("p", &<[u8; 32]>::try_from(sha.as_slice()).unwrap())
+                .is_none());
+        };
+        let (hub, _link, mut rx, dir) = open("replaced-give", many_caps.clone());
+        assert_eq!(hub.drive_shared_flows(now), 1);
+        let d = gives(&mut rx).remove(0);
+        assert_eq!(hub.gives_on_the_way("p").len(), 1);
+        replace(&hub);
+        assert!(hub.gives_on_the_way("p").is_empty(), "the give forgotten");
+        assert!(!ok(&claim(&hub, &d)), "its claim moves nothing");
+        assert_eq!(
+            hub.boards.board_task("p", "t-1").unwrap().status,
+            TaskStatus::Open
+        );
+        assert!(hub.boards.flow_runs_now("p").is_empty(), "no run holds it");
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+        let (hub, _link, mut rx, dir, c) = reported_with("replaced-check", many_caps.clone());
+        assert_eq!(
+            hub.end_unwaited_checks(now + 2_500),
+            0,
+            "the run waits on it"
+        );
+        replace(&hub);
+        assert_eq!(
+            hub.end_unwaited_checks(now + 3_000),
+            1,
+            "replaced: ended there"
+        );
+        assert_eq!(
+            ends(&mut rx)
+                .iter()
+                .map(|e| (e.flow_sha256.clone(), e.run_id.clone()))
+                .collect::<Vec<_>>(),
+            [(sha.clone(), c.run_id.clone())]
+        );
+        assert!(hub.boards.flow_runs_now("p").is_empty(), "no run holds it");
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // ADR-0169 Amendment D (t-11088 b3b, agent-249's read): a machine that was offline when a flow was added beside the others,
+        // back without `flow.many.v1`, knows only the flow enabled last (as the relay gives it): that flow gives there, the other's give
+        // waits, and goes once the machine agreed `flow.many.v1`.
+        let (hub, link, mut rx, dir) = open("older-many", shared.clone());
+        let _ = hub.board_call(
+            "n2",
+            &call(
+                "lead",
+                "task_create",
+                r#"{"title":"Focus","labels":["ux"]}"#,
+            ),
+            now,
+        );
+        let ux = b"format = 1\nname = \"ux\"\nslots = [\"developer\"]\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"ux\"\nnext = \"give\"\n\n\
+            [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            .to_vec();
+        let ux_sha: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, &ux)
+            .as_ref()
+            .try_into()
+            .unwrap();
+        let version = hub.boards.team("p").version();
+        let mut added = v::FlowStatement {
+            project_id: "p".into(),
+            name: "ux".into(),
+            flow_sha256: ux_sha.to_vec(),
+            flow: ux,
+            bindings: vec![v::FlowRoleBinding {
+                slot: "developer".into(),
+                to: Some(v::flow_role_binding::To::Role(
+                    v::TeamRole::Developer as i32,
+                )),
+            }],
+            team_version: version + 1,
+            issued_at_ms: real,
+            expires_at_ms: real + 30 * 60 * 1000,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            ..Default::default()
+        };
+        added.signature = key.sign(&agora_protocol::flow::message_v2_of(&added));
+        let kept = crate::board::teams::flow_from_statement(&prost::Message::encode_to_vec(&added))
+            .unwrap();
+        hub.boards
+            .change_team("p", |t| {
+                t.apply(
+                    version,
+                    &agora_core::team::TeamChange::FlowAdd {
+                        flow: kept,
+                        ended: Vec::new(),
+                    },
+                )
+            })
+            .unwrap();
+        hub.boards.set_flow(
+            "p",
+            Some(crate::board::teams::HubFlow {
+                run: agora_mesh::flow_drive::FlowRuntime::enabled(ux_sha),
+                by: "owner".into(),
+            }),
+        );
+        let _ = hub.drive_shared_flows(now);
+        assert_eq!(
+            gives(&mut rx)
+                .iter()
+                .map(|d| d.task_id.as_str())
+                .collect::<Vec<_>>(),
+            ["t-2"],
+            "only the flow enabled last gives there"
+        );
+        drop((link, rx));
+        let mut caps = shared.clone();
+        caps.push(agora_protocol::handshake::FLOW_MANY_V1.to_string());
+        let (_link, mut rx) = hub.router().register_with_capabilities("n2", caps);
+        let _ = hub.drive_shared_flows(now + 1_000);
+        assert_eq!(
+            gives(&mut rx)
+                .iter()
+                .map(|d| d.task_id.as_str())
+                .collect::<Vec<_>>(),
+            ["t-1"],
+            "the other once the machine agreed flow.many.v1"
+        );
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 

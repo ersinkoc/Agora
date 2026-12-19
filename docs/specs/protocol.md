@@ -4533,7 +4533,13 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   it too. A new flow whose `take` steps could take another flow's cards (the same column, and the same `label` or either without one;
   a flow it replaces is not compared) is refused with `flow.overlap` `flow` `step`, by the writer and by each node. A window that sets
   `Subscribe.many_flows` (6) gets every `FlowInForce` of a board in `Snapshot.flows`; another gets only the flow enabled last on each
-  board. ADR-0185's pinned enable stays a v1 statement inside its own domain, so it replaces every flow in force.
+  board. ADR-0185's pinned enable stays a v1 statement inside its own domain, so it replaces every flow in force, and one with a
+  replaced hash is refused (`protocol.invalid_message` `field` `flow`). The hub, writing a shared board, adds or replaces a flow only
+  where every machine online that runs one of the project's agents agreed `flow.many.v1`, and at least one does
+  (`protocol.capability_missing` `capability` `flow.many.v1` otherwise); the flows in force whose run was stopped or expired (not one
+  paused at its budget) leave the team with it, each told `REPLACED`, as is the flow replaced, before the new one is told `ENABLED`. It
+  gives and checks for any flow but the one enabled last only on a machine that agreed `flow.many.v1`: an older machine knows only
+  the flow enabled last.
 - **Shape** (`agora_protocol::flow::shape`, before any signature): the names and project as above, a flow of 1 byte to 64 KiB, a 32-byte
   hash, bindings sorted and each bound (a role other than unspecified; an agent with ids and a 16-byte run), at most 32 bindings, the
   budget within its caps, a team version, and a lifetime of at most 24 hours (`protocol.invalid_message` `field` `flow`); not past its

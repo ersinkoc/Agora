@@ -547,8 +547,19 @@ keeps the other flows' runs in `flow_runs` beside `team.flow`, so an older hub s
 flow in force of its own hash, a Stop names its flow by hash and one with no hash (an older window's) stops every flow, a flow paused at
 its budget included. A card one flow's run holds is out of the other flows' reach, a stopped or paused flow's card too (its run keeps
 the card so a re-enable goes on with it), until that flow is enabled again or replaced: one card is never in two runs, and the window
-can show the card as held by that flow (agent-249's read). Enabling a second flow beside the first (b3b), the nodes (b4) and the window
-(c) follow.
+can show the card as held by that flow (agent-249's read). The hub's enables (b3b): a statement's meaning comes from the domain its
+signature holds in (`flow::enables`): a v1 one replaces every flow in force, a v2 one adds its flow beside them or puts it in the place of
+the flow it names (one not in force: `flow.stale_version`); a pinned enable replaces them all in its own domain, so a replaced hash beside it
+is refused. An addition or a replacement is taken only where every machine online running the project's agents agreed `flow.many.v1`,
+and at least one does (`protocol.capability_missing` otherwise; the hub does not offer it before b3c, so none is taken yet). The flows
+whose run ended (stopped or expired; not one paused at its budget, which resumes by itself) leave the team with it; the new flow is
+compared with the flows staying in force (`flow.overlap`), and a ninth is refused (`flow.too_many`, limit 8). The flows that left are
+told replaced, then the new one enabled, so an older window's single flow ends on the new one; a give one of them had on its way is
+forgotten and a check it had out is ended. A machine that was offline at the enable and comes back without `flow.many.v1` knows only the
+flow enabled last, as the relay gives it: that flow gives and checks there, and every other flow's give or check waits for a machine
+that agreed `flow.many.v1`. The window's view of several flows (b3c: the hub's view keeps each flow of a board, `Snapshot.flows` sends
+them all to a window that asked with `many_flows`, the hub offers `flow.many.v1`; a window without `many_flows` sees the flow enabled
+last, and its Stop, which carries no hash, stops them all, so its button says so), the nodes (b4) and the window (c) follow.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

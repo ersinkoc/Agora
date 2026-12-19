@@ -77,11 +77,12 @@ pub(crate) fn person_row(
         .ok()
         .flatten()
         .ok_or(Dropped::SignerUnknown)?;
-    if !crate::devices::verifies(
-        &key,
-        &agora_protocol::flow::message_of(statement),
-        &statement.signature,
-    ) {
+    // ADR-0169 Amendment D (t-11088 b3b): signed under the v1 domain or the v2 one, as a flow is taken.
+    if agora_protocol::flow::enables(statement, |message: &[u8]| {
+        crate::devices::verifies(&key, message, &statement.signature)
+    })
+    .is_none()
+    {
         return Err(Dropped::Signature);
     }
     if agora_core::fold_project_id(&statement.project_id) != project {
