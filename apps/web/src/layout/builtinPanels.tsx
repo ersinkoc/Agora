@@ -18,6 +18,7 @@ import { NoMailChip, WakesOnMailChip } from '../components/NoMailChip';
 import { HeldTooLong } from '../components/HeldTooLong';
 import { AccountChip } from '../components/AccountChip';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
+import { PreviewNotice } from '../components/PreviewNotice';
 import { RunsInsideChip } from '../components/RunsInside';
 import { PromptInfo } from '../components/PromptInfo';
 import { ModelChip, SharedChip } from '../components/ModelChip';
@@ -135,6 +136,9 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}
       {!a.closed && <FirstMessageLeft agentKey={a.id} />}
+      {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
+      {!a.closed && <PreviewNotice agentId={a.id} state={ctx.state.previews} actions={ctx.actions.previews} onPreview={ctx.actions.showPreview}
+        machineName={(node) => ctx.state.machines.find((m) => m.id === node)?.name ?? node} />}
       {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. A viewer's
           window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
       {helperGrants && revokeGrant && !a.closed &&

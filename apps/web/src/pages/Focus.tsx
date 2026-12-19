@@ -5,6 +5,8 @@ import { ApprovalBanners } from '../components/ApprovalBanner';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
 import { AgentAddress } from '../components/AgentAddress';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
+import { PreviewNotice } from '../components/PreviewNotice';
+import type { PreviewActions, PreviewState } from '../layout/panels';
 import { ThemePicker } from '../components/ThemePicker';
 import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
 import { PublicReach } from '../components/SignedIn';
@@ -35,7 +37,7 @@ import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 // Focus: one agent, full size. The terminal arrives with the hub connection; until then a placeholder.
-export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack }: {
+export function Focus({ agent, approvals = [], onResolve, notice, stale = false, machineAway = false, machineSeenMs, source: live, chatSource, sendPrompt, chooseOption, helperGrants, revokeGrant, helpers = 0, onBack, previews, machines = [], onPreview }: {
   agent: AgentTileModel | undefined;
   // What this agent waits on, answered here as in the window (an agent shown full size must not be left waiting).
   approvals?: readonly ApprovalModel[];
@@ -59,6 +61,11 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   /** How many of its helpers run now: a change reads the permissions again (the remaining count). */
   helpers?: number;
   onBack: () => void;
+  /** t-10944: the previews this window may show, the machines' names, and bringing the window's Preview pane; absent where previews are
+   *  not offered. */
+  previews?: { state: PreviewState; actions: PreviewActions };
+  machines?: readonly { id: string; name: string }[];
+  onPreview?: () => void;
 }) {
   const preview = agent?.preview ?? '';
   const demo = useMemo(() => demoSource(preview), [preview]);
@@ -110,6 +117,9 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
         <AgentAddress key={agent.id} agent={agent} />
+        {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
+        {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
+          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} />}
         {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane; a viewer's
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&

@@ -1,7 +1,8 @@
 // The node notices an agent's web server by itself (ADR-0088 Amendment B, t-10930) in a real browser: a throw-away hub and node, an
 // agent (the Shell kind, here a small HTTP server) that starts listening on a port, and More ⋯ carrying a dot until the Preview pane
-// shows its card. The card says the agent started a server there, opens only when Open is pressed, and is then dismissed. A server
-// of another program on the same machine is never suggested.
+// shows its card. The agent's own pane says it in one line whose Preview brings the pane (t-10944). The card says the agent started a
+// server there, opens only when Open is pressed, and is then dismissed. A server of another program on the same machine is never
+// suggested.
 // Linux and macOS (the node notices nothing on Windows yet).
 //
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-preview-notice.mjs
@@ -52,6 +53,7 @@ try {
   };
 
   await start('Shell');
+  const agentUrl = page.url();
   console.log('ok   an agent that starts a web server is running');
 
   // Home, without the Preview pane: the suggestion arrives unseen, and More ⋯ says so with a dot (t-10930).
@@ -66,8 +68,18 @@ try {
   const item = page.getByRole('menu').getByRole('menuitem').filter({ hasText: 'Preview' });
   assert.match(await item.innerText(), /New suggestion/);
   await shoot('more');
-  await item.click();
-  console.log('ok   its Preview item says "New suggestion" and opens the Preview pane');
+  await page.keyboard.press('Escape');
+  console.log('ok   its Preview item says "New suggestion"');
+
+  // t-10944: the agent's own pane says it in one line, still unseen, with Preview; nothing opens by itself.
+  await page.goto(agentUrl);
+  const line = page.locator('[data-preview-notice]');
+  await line.waitFor();
+  assert.match(await line.innerText(), new RegExp(`Started a server on port ${port}\\b`));
+  assert.equal(await page.locator('iframe').count(), 0, 'the line opens nothing by itself');
+  await shoot('line');
+  await line.getByRole('button', { name: 'Preview', exact: true }).click();
+  console.log(`ok   the agent's pane says it started a server on port ${port}; its Preview brings the Preview pane`);
   const pane = page;
   // The cards of "Suggested apps" (the open previews are listed in rows of the same look above them).
   const suggested = pane.getByRole('list', { name: 'Suggested apps' }).locator('.preview-suggestion');
@@ -77,6 +89,8 @@ try {
   await card.waitFor();
   await page.getByRole('button', { name: 'More', exact: true }).waitFor();
   assert.equal(await page.locator('[data-preview-unseen]').count(), 0, 'the dot goes once the pane shows the card');
+  await line.waitFor({ state: 'detached' });
+  console.log("ok   the agent's line goes once the pane shows the card");
   assert.equal(await pane.locator('iframe').count(), 0, 'nothing opens by itself');
   console.log(`ok   the card says the agent started a server on port ${port}: "${(await card.innerText()).replace(/\s+/g, ' ')}"`);
   await shoot('card');

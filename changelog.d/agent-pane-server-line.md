@@ -1,0 +1,1 @@
+- When a machine notices that an agent started a web server, the agent's pane says so in one line, with Preview to open the Preview pane.

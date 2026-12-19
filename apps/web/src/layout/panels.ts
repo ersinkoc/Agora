@@ -121,6 +121,9 @@ export interface PreviewState {
   readonly hostname: string;
   /** A suggestion arrived that the Preview pane has not shown yet (More ⋯ and its Preview item carry a dot). */
   readonly unseen?: boolean;
+  /** The newest suggestion time (`atMs`, that machine's clock) the Preview pane has shown in this window, per machine (t-10963); an
+   *  agent's pane says the newer ones (t-10944). */
+  readonly seenMs?: ReadonlyMap<string, number>;
 }
 
 /** What the Preview pane may do: open a port on a machine (signed by the window), close a forward, enter one. */
@@ -164,6 +167,8 @@ export interface PanelActions {
   /** Bring the side panel's Needs you, or its Changes, into view. */
   readonly showNeeds: () => void;
   readonly showChanges: () => void;
+  /** Bring the Preview pane into view (t-10944: an agent's line about the server its machine noticed). */
+  readonly showPreview?: () => void;
   /** Bring Team chat into view at the messages written to an agent (its unread chip, t-2314). */
   readonly showMessages?: (agentId: string) => void;
   readonly dismiss: (agentIds: string[]) => void;

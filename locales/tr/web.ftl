@@ -1694,6 +1694,11 @@ preview-suggested-started = { $agent }, { $port } portunda bir sunucu başlattı
 preview-suggestion-dismiss = Kapat
 preview-suggestion-new = Yeni öneri
 preview-suggestion-dismiss-port = { $machine } üzerindeki { $port } portu önerisini kapat
+preview-notice-started = { $port } portunda bir sunucu başlattı
+preview-notice-said = Uygulaması { $port } portunda
+preview-notice-more = ve { $count } port daha
+preview-notice-open = Önizle
+preview-notice-dismiss-all = { $count } port önerisini kapat
 preview-others = Başka yerden açılanlar
 preview-other-device = başka bir cihazdan açıldı
 # t-935: changed with the English text; needs a native read.

@@ -1769,6 +1769,15 @@ preview-suggested-started = { $agent } started a server on port { $port } ({ $ma
 preview-suggestion-dismiss = Dismiss
 preview-suggestion-new = New suggestion
 preview-suggestion-dismiss-port = Dismiss the suggestion for port { $port } on { $machine }
+# t-10944: one line in the agent's own pane: a server it started, with Preview (opens the Preview pane, never the port itself).
+preview-notice-started = Started a server on port { $port }
+preview-notice-said = Says its app is on port { $port }
+preview-notice-more = { $count ->
+    [one] and one more port
+   *[other] and { $count } more ports
+}
+preview-notice-open = Preview
+preview-notice-dismiss-all = Dismiss the suggestions for { $count } ports
 preview-others = Opened elsewhere
 preview-other-device = opened on another device
 preview-error-no-origin = This window reached your Agora through a proxy or another port, so it cannot reach the preview's own port. Open your Agora at its own address and port.

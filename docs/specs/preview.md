@@ -125,7 +125,11 @@ a new tab (a fresh entry), three widths and Close; opening a port signs `Preview
 a suggestion without a note keeps the note the same agent gave for that port, and the node lets one repeat within the minute through
 when it brings the note the first lacked. Dismiss hides that card in this window only, until a newer suggestion for the machine and
 port. While a suggestion has arrived that the pane has not shown, More ⋯ carries a dot and its Preview row says so (by the
-suggestion's own time, so no clock is compared with the window's). The forwards open before the window connected come from one `PreviewList` per
+suggestion's own time, so no clock is compared with the window's). The agent's own view says it too (its pane, its full-size view and its phone
+screen), in one line under its head ("Started a server on port N", with **Preview** and Dismiss; t-10944): only that agent's suggestions the Preview pane has not shown in
+this window, the newest with how many more, never the agent's note (that stays on the card), gone once the pane showed them, the port
+is open as a preview, the person dismissed them or the agent closed. **Preview** brings the Preview pane (the phone's Preview screen)
+and never opens the port. The forwards open before the window connected come from one `PreviewList` per
 machine, asked when the pane is first shown in that window (each one is an Activity row); `PreviewChanged` keeps them current.
 Opening a suggested or manually entered machine and port reuses an active forward this device already opened there. If a
 machine explicitly selected in the manual chooser goes offline, the window asks for a fresh machine selection.

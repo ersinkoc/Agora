@@ -52,7 +52,8 @@ Left to right, on a three-column grid so the search is centred on the window (as
 5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents) and **Layout** (a submenu); Preview
    shows its key when the person gave `panel.preview` one. While a preview suggestion has arrived that the Preview pane has not shown
    (ADR-0088 Amendment B), More carries a small accent dot, its name says so, and its Preview row says **New suggestion**; the phone's
-   More list says it on its Preview row (t-10930).
+   More list says it on its Preview row (t-10930). The agent's own pane says it in one line under its head, with **Preview**
+   (t-10944, preview.md).
 6. A separator, the **right sidebar** switch (current while it is open), **Lock**.
 
 The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap

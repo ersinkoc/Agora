@@ -83,7 +83,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
     };
     const suggestions = (live.previewSuggestions ?? []).filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, suggestions, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), device: device?.id, hostname: window.location.hostname },
+      state: { forwards, suggestions, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
       actions: {
         open: async (node: string, port: number, expiresSeconds: number) => {
           if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };

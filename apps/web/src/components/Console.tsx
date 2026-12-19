@@ -534,7 +534,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     showMessages: (id: string) => { setChatFocus(id); setRailTab('messages'); setDetailsOpen(true); },
     dismiss, forget: onForget ? removeClosed : undefined, resume, start: onStart, newTerminal: onNewTerminal ? () => onNewTerminal() : undefined, retry: onRetry,
     resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, transcript, chat: chatActions, give,
-    previews: previews?.actions, removeWorkspaceOf,
+    previews: previews?.actions, removeWorkspaceOf, showPreview: previews ? () => showPanel('preview') : undefined,
   });
   // In the shell the old right panel's subjects are places: what asked for one goes there, and an agent opens in Agents' panes.
   const shellActions: HostActions = shellOn ? Object.freeze({
@@ -544,6 +544,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     openTool: (panel: ToolPanel, agentId?: string) => { openTool(panel, agentId); goPlace('agents'); },
     showNeeds: () => goPlace('needs'), showChanges: () => goPlace('changes'),
     showMessages: (id: string) => { setChatFocus(id); goPlace('chat', id); },
+    showPreview: previews ? () => { goPlace('agents'); showPanel('preview'); } : undefined,
   }) : panelActions;
   // In the shell, Home is a place of its own: the panes hold agents and tools, never a second Home, and an empty window says to pick an agent.
   const welcome = shellOn ? <EmptyState icon="agents" title={t('shell-agents-empty')} hint={t('shell-agents-empty-hint')} /> : homeView(panelState, panelActions);
