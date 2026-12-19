@@ -1,4 +1,5 @@
-# The desktop app's own words (apps/desktop): its menu. The hub's page has its own (web.ftl).
+# Masaüstü uygulamasının kendi kelimeleri (apps/desktop): menüsü, bildirimleri ve bağlanma ekranı (t-11056). Hub'ın sayfasının
+# kendisininkiler web.ftl'dedir.
 
 desktop-menu-help = Yardım
 desktop-menu-safe-mode = Güvenli kipte aç
@@ -7,6 +8,8 @@ desktop-menu-view = Görünüm
 desktop-menu-zoom-in = Yakınlaştır
 desktop-menu-zoom-out = Uzaklaştır
 desktop-menu-actual-size = Gerçek boyut
+desktop-menu-manual = Kılavuz
+desktop-menu-release-notes = Sürüm notları
 
 desktop-menu-about = { $app } hakkında
 desktop-menu-services = Servisler
@@ -57,3 +60,38 @@ desktop-flow-save = İzni kaydet
 desktop-flow-saved = Kaydedildi. Makine yeni izni bildirdiğinde Makineler sayfası güncellenir.
 desktop-flow-changed = Pencere açıkken ayar değişti. Pencereyi kapatıp yeniden açın.
 desktop-flow-failed = Yerel izin okunamadı veya kaydedilemedi. Makinenin bağlı ve Agora'nın güncel olduğunu kontrol edin.
+
+# Bağlanma ekranı (apps/desktop/ui/shell.js, t-11056): pencerenin kendi kelimeleri, pencerenin arayüz söz dağarcığında — "hub" iç
+# kelimedir, ekran Agora'nızdan söz eder. Parmak izi, hub'ın kaydının adlandırdığı gibi sertifika parmak izi (web.ftl); komutlar
+# literaller olarak kalır, çünkü pencere var olmadan önce o sayı ve sertifika dosyasının geldiği tek yer orasıdır.
+desktop-connect-title = Agora'nıza bağlan
+desktop-connect-intro = Agora'nızın adresini girin ve sertifikasını alın.
+desktop-connect-address = Agora'nızın adresi
+desktop-connect-ca = CA sertifikası
+desktop-connect-discover = Bu adresten al
+desktop-connect-discovering = Agora'nızın sertifikası okunuyor…
+desktop-connect-ca-help = Yukarıdaki adresten alın ya da Agora'nın çalıştığı makinede agora hub ca komutunu çalıştırıp çıktısını yapıştırın (veya ~/.agora/hub/ca.pem dosyasını kopyalayın).
+desktop-connect-compare-fetched = Bu parmak izini Agora'nın çalıştığı makinede “agora hub fingerprint” komutunun yazdırdığı sertifika parmak iziyle karşılaştırın.
+desktop-connect-confirm-fetched = Parmak izleri eşleşiyor
+desktop-connect-certificate-changed = Bu sertifika, bu adres için gösterilen veya kaydedilen sertifikadan farklı. Bağlanmadan önce yeni parmak izini karşılaştırın.
+desktop-connect-address-error = Agora'nızın adresini bağlantı noktasıyla birlikte girin. Örnek adres hub.example.com:7443.
+desktop-connect-certificate-unavailable = Bu adresten kullanılabilir bir sertifika alınamadı. Adresi kontrol edin veya Agora'nın çalıştığı makineden sertifikayı yapıştırın.
+desktop-connect-confirm = Bu sertifika parmak izinin Agora'nın çalıştığı makinede “agora hub fingerprint” komutunun yazdırdığıyla aynı olduğunu kontrol edin, sonra bağlanın.
+desktop-connect-connect = Bağlan
+desktop-connect-failed = Bağlanılamadı. Adresi ve sertifikayı kontrol edin.
+desktop-connect-badca = Bu bir sertifika değil.
+desktop-connect-unreachable = Agora'nız yanıt vermedi. Adresi ve çalıştığını kontrol edin.
+desktop-connect-untrusted = Bu adresteki Agora bu sertifikayla imzalanmamış. Agora'nızın CA sertifikasını yapıştırdığınızı kontrol edin.
+desktop-connect-asked = “agora desktop” bunu bu makinedeki Agora'nız için doldurdu. Parmak izini onun yazdırdığıyla karşılaştırın, sonra bağlanın.
+desktop-connect-askedca = “agora desktop” sertifika olmayan (ya da 64 KB’tan büyük) bir sertifika dosyası verdi. Agora'nızın ca.pem dosyasını buraya yapıştırın.
+desktop-connect-askedother = “agora desktop” başka bir Agora istedi: { $hub }. Yukarıdaki adres ve sertifika, bu uygulamanın daha önce bağlandığı Agora'nın.
+desktop-connect-useother = Bunun yerine { $hub } kullan
+desktop-connect-askedca2 = “agora desktop” bu Agora'yı başka bir sertifikayla istedi. Yukarıdaki sertifika, bu uygulamanın daha önce güvendiği sertifika.
+desktop-connect-useca = Bunun yerine bu sertifikayı kullan
+desktop-connect-busy-fallback = Agora'nızın her zamanki yerel adresi meşgul, bu yüzden uygulama bu çalışmada onu başka bir adreste açtı. Agora'nız sizden yeniden oturum açmanızı isteyecek.
+desktop-connect-cancel = Vazgeç
+desktop-connect-edit = Düzenle
+desktop-connect-cut = Kes
+desktop-connect-copy = Kopyala
+desktop-connect-paste = Yapıştır
+desktop-connect-select-all = Tümünü seç

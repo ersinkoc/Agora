@@ -1,4 +1,5 @@
-# The desktop app's own words (apps/desktop): its menu and its notifications. The hub's page has its own (web.ftl).
+# The desktop app's own words (apps/desktop): its menu, its notifications and its connect screen (t-11056). The hub's page has its
+# own (web.ftl).
 
 desktop-menu-help = Help
 desktop-menu-safe-mode = Open in Safe Mode
@@ -7,6 +8,8 @@ desktop-menu-view = View
 desktop-menu-zoom-in = Zoom In
 desktop-menu-zoom-out = Zoom Out
 desktop-menu-actual-size = Actual Size
+desktop-menu-manual = Manual
+desktop-menu-release-notes = Release notes
 
 # The Mac menu bar's own items (apps/desktop/src-tauri/src/menu.rs); $app is the app's name.
 desktop-menu-about = About { $app }
@@ -62,3 +65,39 @@ desktop-flow-save = Save permission
 desktop-flow-saved = Saved. The Machines page will update when this machine reports the new permission.
 desktop-flow-changed = This setting changed while the window was open. Close it and open it again.
 desktop-flow-failed = The local permission could not be read or saved. Check that the machine is connected and that Agora is up to date.
+
+# The connect screen (apps/desktop/ui/shell.js, t-11056): the window's own words, in the window's UI vocabulary — "hub" is an
+# internal word (vocabulary.test.ts), so the screen speaks of your Agora. The fingerprint is named as the hub's record names it
+# (Certificate fingerprint, web.ftl), and the commands stay as literals, as the hub's record keeps them: before a window exists
+# they are the one place the number and the certificate file come from.
+desktop-connect-title = Connect to your Agora
+desktop-connect-intro = Enter your Agora's address and get its certificate.
+desktop-connect-address = Your Agora's address
+desktop-connect-ca = CA certificate
+desktop-connect-discover = Get it from this address
+desktop-connect-discovering = Reading your Agora's certificate…
+desktop-connect-ca-help = Get it from the address above, or run agora hub ca on the machine your Agora runs on and paste what it prints (or copy its ~/.agora/hub/ca.pem file).
+desktop-connect-compare-fetched = Compare it with the certificate fingerprint “agora hub fingerprint” prints on the machine your Agora runs on.
+desktop-connect-confirm-fetched = The fingerprints match
+desktop-connect-certificate-changed = This certificate differs from the one already shown or saved for this address. Compare the new fingerprint before connecting.
+desktop-connect-address-error = Enter your Agora's address with its port, for example hub.example.com:7443.
+desktop-connect-certificate-unavailable = This address did not provide a usable certificate. Check the address or paste the certificate from the machine your Agora runs on.
+desktop-connect-confirm = Check that this certificate fingerprint matches the one “agora hub fingerprint” prints on the machine your Agora runs on, then connect.
+desktop-connect-connect = Connect
+desktop-connect-failed = Could not connect. Check the address and the certificate.
+desktop-connect-badca = That is not a certificate.
+desktop-connect-unreachable = Your Agora did not answer. Check the address and that it is running.
+desktop-connect-untrusted = The Agora at this address is not signed by this certificate. Check that you pasted your Agora's CA certificate.
+desktop-connect-asked = “agora desktop” filled this in for your Agora on this machine. Check the fingerprint against the one it printed, then connect.
+desktop-connect-askedca = “agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste your Agora's ca.pem here.
+desktop-connect-askedother = “agora desktop” asked for another Agora: { $hub }. The address and certificate above are the Agora this app connected to before.
+desktop-connect-useother = Use { $hub } instead
+desktop-connect-askedca2 = “agora desktop” asked for this Agora with another certificate. The certificate above is the one this app trusted before.
+desktop-connect-useca = Use this certificate instead
+desktop-connect-busy-fallback = Your Agora's usual local address is busy, so the app opened it on another one for this run. It will ask you to sign in again.
+desktop-connect-cancel = Cancel
+desktop-connect-edit = Edit
+desktop-connect-cut = Cut
+desktop-connect-copy = Copy
+desktop-connect-paste = Paste
+desktop-connect-select-all = Select all

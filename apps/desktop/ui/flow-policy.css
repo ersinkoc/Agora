@@ -1,6 +1,6 @@
 
-#flow-form fieldset { margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-#flow-form label { display: flex; align-items: center; gap: .75rem; color: var(--fg); }
+#flow-form fieldset { margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); }
+#flow-form label { display: flex; align-items: center; gap: .75rem; color: var(--text); }
 #flow-form label:last-child { margin-bottom: 0; }
-#flow-form button { color: var(--surface); }
+#flow-form button { color: var(--on-accent); }
 #flow-form button:disabled { opacity: .55; cursor: default; }

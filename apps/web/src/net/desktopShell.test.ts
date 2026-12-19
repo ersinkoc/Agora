@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// The desktop app's connect screen (apps/desktop/ui, ADR-0048 Amendment F, t-4246), run as the app runs it: its index.html and shell.js
-// in a page, with the app's commands answered here. agent-85's WHITE check (0.3.61): with a saved hub that did not answer and another
-// hub asked for by `agora desktop`, the note "asked for the hub at X" sat right above the saved hub's fingerprint, so it read as X's.
+// The desktop app's connect screen (apps/desktop/ui, ADR-0048 Amendment F, t-4246, t-11056), run as the app runs it: its index.html
+// and shell.js in a page, with the app's commands answered here. Its words come from the app (`connect_words`); this stub keeps them
+// in step with locales/en/desktop.ftl. agent-85's WHITE check (0.3.61): with a saved hub that did not answer and another hub asked
+// for by `agora desktop`, the note "asked for the hub at X" sat right above the saved hub's fingerprint, so it read as X's.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,10 +14,52 @@ const html = readFileSync(join(ui, 'index.html'), 'utf8');
 const script = readFileSync(join(ui, 'shell.js'), 'utf8');
 
 const SAVED = { hub: 'old-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----OLD', port: 0 };
+// A saved hub as the app writes it: its port is never 0 (`Saved::for_connection`).
+const PINNED = { hub: 'old-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----OLD', port: 4321 };
 const ASKED = { hub: 'new-hub:7444', ca_pem: '-----BEGIN CERTIFICATE-----NEW' };
 
+// locales/en/desktop.ftl as the app renders it; the two words that name a hub are rendered with the hub the app was given.
+const WORDS: Record<string, string> = {
+  title: 'Connect to your Agora',
+  intro: "Enter your Agora's address and get its certificate.",
+  address: "Your Agora's address",
+  ca: 'CA certificate',
+  discover: 'Get it from this address',
+  discovering: "Reading your Agora's certificate…",
+  caHelp: 'Get it from the address above, or run agora hub ca on the machine your Agora runs on and paste what it prints (or copy its ~/.agora/hub/ca.pem file).',
+  compareFetched: 'Compare it with the certificate fingerprint “agora hub fingerprint” prints on the machine your Agora runs on.',
+  confirmFetched: 'The fingerprints match',
+  certificateChanged: 'This certificate differs from the one already shown or saved for this address. Compare the new fingerprint before connecting.',
+  addressError: "Enter your Agora's address with its port, for example hub.example.com:7443.",
+  certificateUnavailable: 'This address did not provide a usable certificate. Check the address or paste the certificate from the machine your Agora runs on.',
+  confirm: 'Check that this certificate fingerprint matches the one “agora hub fingerprint” prints on the machine your Agora runs on, then connect.',
+  connect: 'Connect',
+  failed: 'Could not connect. Check the address and the certificate.',
+  badca: 'That is not a certificate.',
+  unreachable: 'Your Agora did not answer. Check the address and that it is running.',
+  untrusted: "The Agora at this address is not signed by this certificate. Check that you pasted your Agora's CA certificate.",
+  asked: '“agora desktop” filled this in for your Agora on this machine. Check the fingerprint against the one it printed, then connect.',
+  askedca: '“agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste your Agora\'s ca.pem here.',
+  askedca2: '“agora desktop” asked for this Agora with another certificate. The certificate above is the one this app trusted before.',
+  useca: 'Use this certificate instead',
+  busyFallback: "Your Agora's usual local address is busy, so the app opened it on another one for this run. It will ask you to sign in again.",
+  cancel: 'Cancel',
+  edit: 'Edit',
+  cut: 'Cut',
+  copy: 'Copy',
+  paste: 'Paste',
+  selectAll: 'Select all',
+};
+const wordsFor = (hub: unknown) => hub
+  ? {
+      ...WORDS,
+      askedother: `“agora desktop” asked for another Agora: ${String(hub)}. The address and certificate above are the Agora this app connected to before.`,
+      useother: `Use ${String(hub)} instead`,
+    }
+  : WORDS;
+
 type Call = [string, Record<string, unknown> | undefined];
-function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string | null } | null) {
+function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string | null } | null, connectAnswer?: string, failWords = false) {
   const calls: Call[] = [];
   document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/, '').replace(/<\/html>\s*$/, '');
   const invoke = (cmd: string, args?: Record<string, unknown>) => {
@@ -24,11 +67,12 @@ function start(saved: typeof SAVED | null, asked: { hub: string; ca_pem: string 
     switch (cmd) {
       case 'saved': return Promise.resolve(saved);
       case 'asked': return Promise.resolve(asked);
+      case 'connect_words': return failWords ? Promise.reject(new Error('no words')) : Promise.resolve({ tag: 'en', words: wordsFor(args?.hub) });
       case 'ca_fingerprint': {
         const pem = String(args?.caPem ?? '');
         return pem.startsWith('-----BEGIN CERTIFICATE-----') ? Promise.resolve(`print of ${pem.slice(27).trim()}`) : Promise.reject(new Error('bad'));
       }
-      case 'connect': return Promise.reject('unreachable');
+      case 'connect': return connectAnswer ? Promise.resolve(connectAnswer) : Promise.reject('unreachable');
       default: return Promise.resolve(null);
     }
   };
@@ -75,12 +119,13 @@ describe('the desktop connect screen with a hub asked for by agora desktop', () 
   });
 
   // F2041 (the desktop trust path audit, 2026-12-08): the hub is put into the words as it is, never read as a replacement pattern
-  // (`$'`, `$\``, `$&`), which made the note and the button show pieces of their own template instead of the hub.
+  // (`$'`, `$\``, `$&`), which made the note and the button show pieces of their own template instead of the hub. With the words
+  // rendered by the app (`connect_words`), the hub is data of the words themselves, and the screen places it as it came.
   it('names the asked hub exactly as it was given, `$` patterns included', async () => {
     const hub = "new$'hub$`x$&:7444";
     start(SAVED, { ...ASKED, hub });
     await flush();
-    expect($('other').textContent).toBe(`“agora desktop” asked for another hub: ${hub}. The address and certificate above are the hub this app connected to before.`);
+    expect($('other').textContent).toBe(`“agora desktop” asked for another Agora: ${hub}. The address and certificate above are the Agora this app connected to before.`);
     expect($('use-other').textContent).toBe(`Use ${hub} instead`);
   });
 
@@ -92,7 +137,7 @@ describe('the desktop connect screen with a hub asked for by agora desktop', () 
     await flush();
     expect([$('hub').value, $('print').textContent]).toEqual(['old-hub:7444', 'print of OLD']);
     expect(shown('error') && shown('other') && shown('use-other')).toBe(true);
-    expect($('other').textContent).toBe('“agora desktop” asked for this hub with another certificate. The certificate above is the one this app trusted before.');
+    expect($('other').textContent).toBe('“agora desktop” asked for this Agora with another certificate. The certificate above is the one this app trusted before.');
     expect($('use-other').textContent).toBe('Use this certificate instead');
     expect($('form').contains($('other'))).toBe(false);
     $('use-other').click();
@@ -111,5 +156,59 @@ describe('the desktop connect screen with a hub asked for by agora desktop', () 
       await flush();
       expect([shown('error'), shown('other'), shown('use-other')]).toEqual([true, false, false]);
     }
+  });
+});
+
+describe('the way back and the busy port (t-11056)', () => {
+  it('offers Cancel while the form is not the saved hub, and reconnects to it', async () => {
+    const calls = start(SAVED, ASKED);
+    await flush();
+    // The form is the saved hub: nothing to undo.
+    expect(shown('cancel')).toBe(false);
+    $('use-other').click();
+    await flush();
+    expect(shown('cancel')).toBe(true);
+    $('cancel').click();
+    await flush();
+    expect([$('hub').value, $('ca').value, $('print').textContent]).toEqual(['old-hub:7444', SAVED.ca_pem, 'print of OLD']);
+    expect(shown('cancel')).toBe(false);
+    expect(connects(calls)).toEqual(['old-hub:7444', 'old-hub:7444']);
+    expect(calls.filter(([c]) => c === 'connect').map(([, a]) => a?.cause)).toEqual(['saved', 'cancel']);
+  });
+
+  it('says when the saved hub opened on another port (a new sign-in) and waits for Connect', async () => {
+    const calls = start(PINNED, null, 'http://127.0.0.1:53123/');
+    await flush();
+    // The connect succeeded, but on another port than the saved one: the note names the new sign-in, the form is the saved hub
+    // again, and Connect — not the app — opens the page.
+    expect(shown('note') && $('note').textContent).toBe(WORDS.busyFallback);
+    expect([$('hub').value, $('ca').value, $('print').textContent]).toEqual(['old-hub:7444', PINNED.ca_pem, 'print of OLD']);
+    expect(shown('cancel')).toBe(false);
+    expect(shown('error')).toBe(false);
+    expect(connects(calls)).toEqual(['old-hub:7444']);
+    expect(($('go') as unknown as HTMLButtonElement).disabled).toBe(false);
+    // An edit leaves the held page behind: Connect connects the form as it is now.
+    $('hub').value = 'other-hub:7443';
+    $('hub').dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(shown('note')).toBe(false);
+    ($('form') as unknown as HTMLFormElement).requestSubmit();
+    await flush();
+    expect(connects(calls)).toEqual(['old-hub:7444', 'other-hub:7443']);
+    expect(calls.filter(([c]) => c === 'connect').map(([, a]) => a?.cause)).toEqual(['saved', 'submit']);
+  });
+
+  it('falls back to the English words when the app does not answer, and wires the screen anyway', async () => {
+    const calls = start(SAVED, null, undefined, true);
+    await flush();
+    // A connect screen is never blank: the English words stand in, the language is announced, and the listeners work.
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.querySelector('h1')?.textContent).toBe(WORDS.title);
+    expect([$('hub').value, $('print').textContent]).toEqual([SAVED.hub, 'print of OLD']);
+    $('hub').value = 'other-hub:7443';
+    $('hub').dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(($('discover') as unknown as HTMLButtonElement).disabled).toBe(false);
+    expect(shown('cancel')).toBe(true);
   });
 });

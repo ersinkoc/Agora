@@ -17,13 +17,52 @@ const certificate = {
   fingerprint: 'BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:B4:10:FF:61:F2:00:15:AD',
 };
 const hub = 'hub.test:7443';
+// locales/en/desktop.ftl as the app renders it (`connect_words`); the two words that name a hub get the hub the app was given.
+const words = {
+  title: 'Connect to your Agora',
+  intro: "Enter your Agora's address and get its certificate.",
+  address: "Your Agora's address",
+  ca: 'CA certificate',
+  discover: 'Get it from this address',
+  discovering: "Reading your Agora's certificate…",
+  caHelp: 'Get it from the address above, or run agora hub ca on the machine your Agora runs on and paste what it prints (or copy its ~/.agora/hub/ca.pem file).',
+  compareFetched: 'Compare it with the certificate fingerprint “agora hub fingerprint” prints on the machine your Agora runs on.',
+  confirmFetched: 'The fingerprints match',
+  certificateChanged: 'This certificate differs from the one already shown or saved for this address. Compare the new fingerprint before connecting.',
+  addressError: "Enter your Agora's address with its port, for example hub.example.com:7443.",
+  certificateUnavailable: 'This address did not provide a usable certificate. Check the address or paste the certificate from the machine your Agora runs on.',
+  confirm: 'Check that this certificate fingerprint matches the one “agora hub fingerprint” prints on the machine your Agora runs on, then connect.',
+  connect: 'Connect',
+  failed: 'Could not connect. Check the address and the certificate.',
+  badca: 'That is not a certificate.',
+  unreachable: 'Your Agora did not answer. Check the address and that it is running.',
+  untrusted: "The Agora at this address is not signed by this certificate. Check that you pasted your Agora's CA certificate.",
+  asked: '“agora desktop” filled this in for your Agora on this machine. Check the fingerprint against the one it printed, then connect.',
+  askedca: '“agora desktop” named a certificate file that is not a certificate (or is larger than 64 KB). Paste your Agora\'s ca.pem here.',
+  askedca2: '“agora desktop” asked for this Agora with another certificate. The certificate above is the one this app trusted before.',
+  useca: 'Use this certificate instead',
+  busyFallback: "Your Agora's usual local address is busy, so the app opened it on another one for this run. It will ask you to sign in again.",
+  cancel: 'Cancel',
+  edit: 'Edit',
+  cut: 'Cut',
+  copy: 'Copy',
+  paste: 'Paste',
+  selectAll: 'Select all',
+};
+const wordsFor = (hub) => hub
+  ? {
+      ...words,
+      askedother: `“agora desktop” asked for another Agora: ${hub}. The address and certificate above are the Agora this app connected to before.`,
+      useother: `Use ${hub} instead`,
+    }
+  : words;
 const assets = {
   '/': ['index.html', 'text/html'],
   '/shell.js': ['shell.js', 'text/javascript'],
   '/shell.css': ['shell.css', 'text/css'],
 };
 
-async function openForm(theme, locale, saved) {
+async function openForm(theme, locale, saved, connectAnswer) {
   const context = await browser.newContext({ colorScheme: theme, locale, viewport: { width: 640, height: 800 } });
   await context.route('http://desktop.test/**', async (route) => {
     const asset = assets[new URL(route.request().url()).pathname];
@@ -31,20 +70,28 @@ async function openForm(theme, locale, saved) {
     const [file, contentType] = asset;
     await route.fulfill({ path: fileURLToPath(new URL(`../apps/desktop/ui/${file}`, import.meta.url)), contentType });
   });
-  await context.addInitScript(({ certificate, saved }) => {
+  await context.addInitScript(({ certificate, saved, words, connectAnswer }) => {
     window.calls = [];
     window.__TAURI__ = { core: { invoke: async (method, args) => {
       window.calls.push({ method, args });
       if (method === 'saved') return saved;
+      if (method === 'connect_words') return { tag: 'en', words: wordsFor(args?.hub) };
       if (method === 'ca_fingerprint') return args.caPem === saved?.ca_pem ? 'OLD' : certificate.fingerprint;
-      if (method === 'connect') throw 'untrusted';
+      if (method === 'connect') return connectAnswer ? connectAnswer : Promise.reject('untrusted');
       if (method === 'discover_hub_certificate') {
         if (args.hub === 'slow.test:7443') return new Promise((resolve) => { window.finishSlow = () => resolve(certificate); });
         if (args.hub === 'wrong.test:7443') throw 'certificate-unavailable';
         return certificate;
       }
     } } };
-  }, { certificate, saved });
+    function wordsFor(hub) {
+      return hub
+        ? { ...words,
+            askedother: `“agora desktop” asked for another hub: ${hub}. The address and certificate above are the hub this app connected to before.`,
+            useother: `Use ${hub} instead` }
+        : words;
+    }
+  }, { certificate, saved, words, connectAnswer });
   const page = await context.newPage();
   await page.goto('http://desktop.test/');
   return { context, page };
@@ -125,7 +172,7 @@ try {
     await page.locator('#discover').click();
     await page.locator('#confirm-fetched').waitFor();
     assert.equal(await page.locator('#print').textContent(), certificate.fingerprint);
-    assert.match(await page.locator('#confirm').textContent(), /agora hub fingerprint/);
+    assert.match(await page.locator('#confirm').textContent(), /certificate fingerprint/);
     assert.equal(await page.locator('#go').isEnabled(), false);
     await page.locator('#form').dispatchEvent('submit');
     assert.equal(await page.evaluate(() => window.calls.filter((call) => call.method === 'connect').length), 0);
@@ -166,7 +213,17 @@ try {
     { method: 'connect', args: { hub, caPem: saved.ca_pem, port: saved.port, cause: 'saved' } },
   ]);
   await context.close();
-  console.log('PASS desktop certificate discovery, stale replies, explicit confirmation and saved-pin change');
+
+  // t-11056: the saved hub's usual local port held by another program — the connect succeeds on another port, and the screen says so
+  // (the hub will ask for a new sign-in) and waits for Connect instead of jumping to the page that would ask for one.
+  const { context: busyContext, page: busyPage } = await openForm('dark', 'en', saved, 'http://127.0.0.1:53123/');
+  await busyPage.locator('#note').waitFor();
+  assert.equal(await busyPage.locator('#hub').inputValue(), hub);
+  assert.match(await busyPage.locator('#note').textContent(), /sign in again/);
+  assert.equal(await busyPage.locator('#go').isEnabled(), true);
+  if (shots) await busyPage.screenshot({ path: join(shots, 'desktop-connect-busy-port-dark.png') });
+  await busyContext.close();
+  console.log('PASS desktop certificate discovery, stale replies, explicit confirmation, saved-pin change and busy-port note');
 } finally {
   await browser.close();
 }

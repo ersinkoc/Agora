@@ -10,6 +10,7 @@
     "allow-discover-hub-certificate",
     "allow-saved",
     "allow-asked",
+    "allow-connect-words",
     "allow-connect",
     "allow-forget",
     "allow-use-locale"

@@ -6045,6 +6045,28 @@ pub fn add_system_menu_item(
     }
 }
 
+/// One item of the app's own for a frame menu or the title bar's menu: its id (the `WM_SYSCOMMAND` id on Windows, the rename key on
+/// Linux), its words, and what it runs.
+pub type MenuItemSpec = (usize, String, Box<dyn Fn()>);
+
+/// The app's own items at the end of a window's system menu, after one separator (Windows: the menu of Alt+Space and of a right-click
+/// on the title bar; t-3979): the commands the Mac's Help menu holds, reachable where the system draws no menu bar. The system draws
+/// and runs that menu in the window's process, so the items answer while the window's web content does not. Every command is checked
+/// ([`system_menu_command_ok`]) before anything is added, so a refused command adds nothing; each `picked` runs on the window's
+/// thread when its item is chosen. Call it once per window, on the window's thread. Other systems have no such menu: nothing is
+/// added. Whether the items were added.
+pub fn add_system_menu_group(window: *mut std::ffi::c_void, items: Vec<MenuItemSpec>) -> bool {
+    #[cfg(windows)]
+    {
+        winmenu::add_group(window, items)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, items);
+        false
+    }
+}
+
 /// A message the person must read before the app ends, in the system's own box (t-4394: the desktop app that could not open its
 /// window). Windows: a modal box with an error icon, brought forward, shown until it is closed. Other systems: nothing (the caller writes
 /// to standard error). Whether it was shown.
@@ -6072,41 +6094,43 @@ pub fn rename_system_menu_item(window: *mut std::ffi::c_void, command: usize, la
     }
 }
 
-/// An item of the app's own in the menu at the start of the window's title bar (Linux: the GTK application's menu, which GTK shows there
-/// where it draws the title bar itself, as under GNOME on Wayland; ADR-0048 Amendment E item 7, t-4131, the desktop app's **Open in Safe
-/// Mode**). The item is drawn and run by the app's own process, so it answers while the window's web content does not. `picked` runs on
-/// the GTK main thread when the item is chosen. Call it once per process, after the window is made: where the window manager draws the
-/// frame, the in-window menu bar of the windows there now is turned off and nothing appears (a window made later would show it). In a
-/// process without GTK 3 (a node, a test) and on other systems nothing is added. Whether it was added.
+/// The app's own items in the menu at the start of the window's title bar (Linux: the GTK application's menu, which GTK shows there
+/// where it draws the title bar itself, as under GNOME on Wayland; ADR-0048 Amendment E item 7, t-4131): the commands the Mac's Help
+/// menu holds, reachable where the system draws no menu bar. They are drawn and run by the app's own process, so they answer while
+/// the window's web content does not. Each item is its `id` (which [`rename_title_bar_menu_item`] renames by) with its `label` and
+/// what it runs; `picked` runs on the GTK main thread when its item is chosen. Call it once per process, after the window is made:
+/// where the window manager draws the frame, the in-window menu bar of the windows there now is turned off and nothing appears (a
+/// window made later would show it). In a process without GTK 3 (a node, a test) and on other systems nothing is added. Whether the
+/// items were added.
 ///
 /// # Safety
 /// Call it on the GTK main thread only: GTK and GObject are not thread-safe, and `picked` (not `Send`) is called on that thread.
-pub unsafe fn add_title_bar_menu_item(label: &str, picked: Box<dyn Fn()>) -> bool {
+pub unsafe fn add_title_bar_menu_items(items: Vec<MenuItemSpec>) -> bool {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: on the GTK main thread, the caller's contract.
-        unsafe { gtkmenu::add(label, picked) }
+        unsafe { gtkmenu::add(items) }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (label, picked);
+        let _ = items;
         false
     }
 }
 
-/// The words of the item [`add_title_bar_menu_item`] added, after the language changed. Otherwise nothing.
+/// The words of the item [`add_title_bar_menu_items`] added with `id`, after the language changed. Otherwise nothing.
 ///
 /// # Safety
-/// Call it on the GTK main thread only, as [`add_title_bar_menu_item`].
-pub unsafe fn rename_title_bar_menu_item(label: &str) {
+/// Call it on the GTK main thread only, as [`add_title_bar_menu_items`].
+pub unsafe fn rename_title_bar_menu_item(id: usize, label: &str) {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: on the GTK main thread, the caller's contract.
-        unsafe { gtkmenu::rename(label) };
+        unsafe { gtkmenu::rename(id, label) };
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = label;
+        let _ = (id, label);
     }
 }
 

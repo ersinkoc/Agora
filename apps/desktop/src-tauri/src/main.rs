@@ -134,6 +134,8 @@ const SETTINGS_ITEM: &str = "open-settings";
 const CLOSE_PANE_ITEM: &str = "close-pane";
 const REOPEN_TAB_ITEM: &str = "reopen-tab";
 const CLOSE_WINDOW_ITEM: &str = "close-window";
+const MANUAL_ITEM: &str = "open-manual";
+const RELEASE_NOTES_ITEM: &str = "open-release-notes";
 
 /// The hub page's Settings (`apps/web/src/net/paletteExtras.ts`, `isSettingsHash`).
 const SETTINGS_ROUTE: &str = "#/device";
@@ -331,6 +333,20 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         true,
         menu::settings_accelerator(command),
     )?;
+    let manual = MenuItem::with_id(
+        app,
+        MANUAL_ITEM,
+        say("desktop-menu-manual"),
+        true,
+        None::<&str>,
+    )?;
+    let notes = MenuItem::with_id(
+        app,
+        RELEASE_NOTES_ITEM,
+        say("desktop-menu-release-notes"),
+        true,
+        None::<&str>,
+    )?;
     let mut zoom = Vec::new();
     for (id, label) in zoom::ITEMS {
         zoom.push(MenuItem::with_id(
@@ -368,6 +384,14 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                     for z in &zoom {
                         sub.append(z)?;
                     }
+                    continue;
+                }
+                Manual => {
+                    sub.append(&manual)?;
+                    continue;
+                }
+                ReleaseNotes => {
+                    sub.append(&notes)?;
                     continue;
                 }
                 SafeMode => {
@@ -938,6 +962,11 @@ fn new_window_opens(decision: nav::Nav, opens: &Spaced, now: Instant) -> bool {
     decision == nav::Nav::Open && opens.allow(now)
 }
 
+/// The app's releases (ADR-0048 Amendment H): the release notes' page, and the page the hub's About links into. The manual rides
+/// among the files of these releases too ([`manual_page`]), so when the repository moves this is the line to change
+/// (`apps/web/src/net/manualLink.ts` keeps its own copy).
+const RELEASE_PAGE: &str = "https://github.com/ersinkoc/Agora/releases";
+
 /// ADR-0048 Amendment H: the current hub page may compare the app's package version with the releases it already knows.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -958,8 +987,47 @@ fn app_release<R: Runtime>(
     }
     Ok(AppRelease {
         version: app.package_info().version.to_string(),
-        release_page: "https://github.com/ersinkoc/Agora/releases",
+        release_page: RELEASE_PAGE,
     })
+}
+
+/// The manual of one release (t-10730, `apps/web/src/net/manualLink.ts`): each release carries its manual as a static site among the
+/// files of its release page, so Help opens that page for the version this app was built as; a version that names no release (a
+/// development build) opens the newest release's page.
+fn manual_page(version: &str) -> String {
+    if is_release_version(version) {
+        format!("{RELEASE_PAGE}/tag/v{version}")
+    } else {
+        format!("{RELEASE_PAGE}/latest")
+    }
+}
+
+/// `1.2.3` or `1.2.3-preview.4`, and nothing else: the versions a release page names.
+fn is_release_version(version: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (core, preview) = match version.split_once("-preview.") {
+        Some((core, n)) => (core, Some(n)),
+        None => (version, None),
+    };
+    let mut numbers = core.split('.');
+    let three = (
+        numbers.next().unwrap_or_default(),
+        numbers.next().unwrap_or_default(),
+        numbers.next().unwrap_or_default(),
+    );
+    numbers.next().is_none()
+        && digits(three.0)
+        && digits(three.1)
+        && digits(three.2)
+        && preview.is_none_or(digits)
+}
+
+/// Opens one of the app's own addresses (the manual, the release notes) in the person's browser, as the window's own links go there
+/// (`nav::Nav::Open`). The opener may take a few seconds; a menu item never waits for it.
+fn open_own_page(url: String) {
+    std::thread::spawn(move || {
+        let _ = agora_platform::open_url(&url);
+    });
 }
 
 /// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
@@ -1113,35 +1181,44 @@ fn use_locale(app: tauri::AppHandle, locale: State<'_, Locale>, tag: String) {
     drop(l);
     if again {
         let _ = add_app_menu(&app);
+        let words = frame_words(&app);
         if let Some(window) = app
             .get_webview_window("main")
             .as_ref()
             .and_then(native_window)
         {
-            agora_platform::rename_system_menu_item(
-                window,
-                menu::SAFE_MODE_COMMAND,
-                &safe_mode_word(&app),
-            );
+            for (command, word) in &words {
+                agora_platform::rename_system_menu_item(window, *command, word);
+            }
         } else if !on_a_mac() {
-            let word = safe_mode_word(&app);
-            let _ = app.run_on_main_thread(move || {
-                // SAFETY: `run_on_main_thread` runs this on the main thread, GTK's (measured: the item is renamed).
-                unsafe { agora_platform::rename_title_bar_menu_item(&word) }
-            });
+            for (command, word) in words {
+                let _ = app.run_on_main_thread(move || {
+                    // SAFETY: `run_on_main_thread` runs this on the main thread, GTK's (measured: the item is renamed).
+                    unsafe { agora_platform::rename_title_bar_menu_item(command, &word) }
+                });
+            }
         }
     }
 }
 
-/// **Open in Safe Mode** in the language the app speaks now (`Locale`), as the Mac's Help menu has it.
-fn safe_mode_word(app: &tauri::AppHandle) -> String {
+/// Help's commands in the language the app speaks now (`Locale`), each with its frame id: the words the Mac's Help menu and the
+/// frame menus of Windows and Linux hold ([`add_frame_items`]).
+fn frame_words(app: &tauri::AppHandle) -> Vec<(usize, String)> {
     let tag = app
         .state::<Locale>()
         .0
         .lock()
         .map(|l| l.clone())
         .unwrap_or_default();
-    menu_word(&tag, "desktop-menu-safe-mode", &app.package_info().name)
+    let name = app.package_info().name.clone();
+    [
+        (menu::MANUAL_COMMAND, "desktop-menu-manual"),
+        (menu::RELEASE_NOTES_COMMAND, "desktop-menu-release-notes"),
+        (menu::SAFE_MODE_COMMAND, "desktop-menu-safe-mode"),
+    ]
+    .into_iter()
+    .map(|(command, id)| (command, menu_word(&tag, id, &name)))
+    .collect()
 }
 
 /// The window's native handle where the system has one an item can be added to (Windows: its `HWND`); nothing elsewhere.
@@ -1153,26 +1230,42 @@ fn native_window<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Option<*mut st
     }
 }
 
-/// Windows and Linux have no menu bar (t-3979), so **Open in Safe Mode** goes into the window's own frame: on Windows its system menu
-/// (Alt+Space, a right-click on the title bar), on Linux the menu at the start of the title bar GTK draws (GNOME on Wayland; ADR-0048
-/// Amendment E item 7, `agora_platform::add_title_bar_menu_item`). Drawn and run by the app's process, it answers while a plugin keeps
-/// the page busy for good, as the Mac's Help item does (`open_safe`). Elsewhere nothing is added.
-fn add_safe_mode_item(window: &tauri::WebviewWindow) {
+/// What each of Help's commands in the window's frame ([`add_frame_items`]) runs: the manual and the release notes open in the
+/// person's browser, Safe Mode starts the app again with `--safe` ([`open_safe`]).
+fn frame_items(app: &tauri::AppHandle) -> Vec<agora_platform::MenuItemSpec> {
+    let words = frame_words(app).into_iter();
+    let runs: Vec<Box<dyn Fn()>> = vec![
+        {
+            let app = app.clone();
+            Box::new(move || open_own_page(manual_page(&app.package_info().version.to_string())))
+        },
+        Box::new(|| open_own_page(RELEASE_PAGE.to_string())),
+        {
+            let app = app.clone();
+            Box::new(move || open_safe(&app))
+        },
+    ];
+    words
+        .zip(runs)
+        .map(|((command, word), run)| (command, word, run))
+        .collect()
+}
+
+/// Windows and Linux have no menu bar (t-3979), so Help's commands go into the window's own frame: on Windows the system menu
+/// (Alt+Space, a right-click on the title bar), on Linux the menu at the start of the title bar GTK draws (GNOME on Wayland;
+/// ADR-0048 Amendment E item 7). Drawn and run by the app's process, they answer while a plugin keeps the page busy for good, as
+/// the Mac's Help menu does (`open_safe`). One group of three, in Help's order; elsewhere nothing is added.
+fn add_frame_items(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
-    let word = safe_mode_word(&app);
     let Some(h) = native_window(window) else {
-        // SAFETY: called from the app's `setup`, which runs on the main thread, GTK's (measured: the item is added and answers).
+        let items = frame_items(&app);
+        // SAFETY: called from the app's `setup`, which runs on the main thread, GTK's (measured: the items are added and answer).
         unsafe {
-            agora_platform::add_title_bar_menu_item(&word, Box::new(move || open_safe(&app)));
+            agora_platform::add_title_bar_menu_items(items);
         }
         return;
     };
-    agora_platform::add_system_menu_item(
-        h,
-        menu::SAFE_MODE_COMMAND,
-        &word,
-        Box::new(move || open_safe(&app)),
-    );
+    agora_platform::add_system_menu_group(h, frame_items(&app));
 }
 
 /// The window's saved frame (`place`): beside `hub.json`, so Forget leaves it.
@@ -1333,6 +1426,88 @@ fn asked(state: State<'_, AskedStart>) -> Option<Asked> {
     state.0.clone()
 }
 
+/// The connect screen's words (`ui/shell.js`): the keys the page reads, each with its Fluent id.
+const CONNECT_WORDS: &[(&str, &str)] = &[
+    ("title", "desktop-connect-title"),
+    ("intro", "desktop-connect-intro"),
+    ("address", "desktop-connect-address"),
+    ("ca", "desktop-connect-ca"),
+    ("discover", "desktop-connect-discover"),
+    ("discovering", "desktop-connect-discovering"),
+    ("caHelp", "desktop-connect-ca-help"),
+    ("compareFetched", "desktop-connect-compare-fetched"),
+    ("confirmFetched", "desktop-connect-confirm-fetched"),
+    ("certificateChanged", "desktop-connect-certificate-changed"),
+    ("addressError", "desktop-connect-address-error"),
+    (
+        "certificateUnavailable",
+        "desktop-connect-certificate-unavailable",
+    ),
+    ("confirm", "desktop-connect-confirm"),
+    ("connect", "desktop-connect-connect"),
+    ("failed", "desktop-connect-failed"),
+    ("badca", "desktop-connect-badca"),
+    ("unreachable", "desktop-connect-unreachable"),
+    ("untrusted", "desktop-connect-untrusted"),
+    ("asked", "desktop-connect-asked"),
+    ("askedca", "desktop-connect-askedca"),
+    ("askedca2", "desktop-connect-askedca2"),
+    ("useca", "desktop-connect-useca"),
+    ("busyFallback", "desktop-connect-busy-fallback"),
+    ("cancel", "desktop-connect-cancel"),
+    ("edit", "desktop-connect-edit"),
+    ("cut", "desktop-connect-cut"),
+    ("copy", "desktop-connect-copy"),
+    ("paste", "desktop-connect-paste"),
+    ("selectAll", "desktop-connect-select-all"),
+];
+
+/// The connect screen's words in a language: `locales/<lang>/desktop.ftl` on the shared catalog, English for anything missing.
+/// `hub` fills the two words that name another hub (`askedother`, `useother`); without one they are left out, and the screen asks
+/// for the words only when it has one to name.
+fn connect_words_in(
+    tag: &str,
+    hub: Option<&str>,
+) -> std::collections::BTreeMap<&'static str, String> {
+    let catalog = words(tag);
+    let mut out = std::collections::BTreeMap::new();
+    for (key, id) in CONNECT_WORDS {
+        if let Some(text) = catalog.render(id, &[]) {
+            out.insert(*key, text);
+        }
+    }
+    if let Some(hub) = hub {
+        for (key, id) in [
+            ("askedother", "desktop-connect-askedother"),
+            ("useother", "desktop-connect-useother"),
+        ] {
+            if let Some(text) = catalog.render(
+                id,
+                &[("hub", agora_i18n::catalog::Arg::Str(hub.to_string()))],
+            ) {
+                out.insert(key, text);
+            }
+        }
+    }
+    out
+}
+
+/// The connect screen's words with the language tag they came in (`ui/shell.js`, t-11056): the tag lets the screen announce its
+/// language (`document.documentElement.lang`, agent-272's read).
+#[derive(serde::Serialize)]
+struct ConnectWords {
+    tag: String,
+    words: std::collections::BTreeMap<&'static str, String>,
+}
+
+/// The connect screen's words in the language the app speaks (`Locale`), for `ui/shell.js` (t-11056).
+#[tauri::command]
+fn connect_words(locale: State<'_, Locale>, hub: Option<String>) -> Result<ConnectWords, String> {
+    let tag = locale.0.lock().map_err(|_| FAILED.to_string())?.clone();
+    let words = connect_words_in(&tag, hub.as_deref());
+    Ok(ConnectWords { tag, words })
+}
+
 /// The hub this shell was connected to last time, if any (it is opened again without asking).
 #[tauri::command]
 fn saved(app: tauri::AppHandle) -> Option<Saved> {
@@ -1474,6 +1649,10 @@ fn main() {
                 file_item(app, menu::Entry::ReopenTab);
             } else if event.id() == CLOSE_WINDOW_ITEM {
                 file_item(app, menu::Entry::CloseWindow);
+            } else if event.id() == MANUAL_ITEM {
+                open_own_page(manual_page(&app.package_info().version.to_string()));
+            } else if event.id() == RELEASE_NOTES_ITEM {
+                open_own_page(RELEASE_PAGE.to_string());
             } else {
                 let _ = change_zoom(app, event.id().as_ref());
             }
@@ -1609,7 +1788,7 @@ fn main() {
             // nothing changes).
             restore_frame(&window, saved_frame);
             if !on_a_mac() {
-                add_safe_mode_item(&window);
+                add_frame_items(&window);
             }
             let full = AtomicBool::new(window.is_fullscreen().unwrap_or(false));
             let focusing = window.clone();
@@ -1649,6 +1828,7 @@ fn main() {
             discover_hub_certificate,
             saved,
             asked,
+            connect_words,
             connect,
             forget,
             use_locale,

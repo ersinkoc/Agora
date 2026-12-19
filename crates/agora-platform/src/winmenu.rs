@@ -1,4 +1,4 @@
-//! [`crate::add_system_menu_item`] and [`crate::rename_system_menu_item`] on Windows: an item of the app's own at the end of a window's
+//! [`crate::add_system_menu_item`] and [`crate::rename_system_menu_item`] on Windows: items of the app's own at the end of a window's
 //! system menu (Alt+Space, a right-click on the title bar), heard through a subclass of the window.
 
 use std::ffi::c_void;
@@ -44,6 +44,44 @@ pub(crate) fn add(window: *mut c_void, command: usize, label: &str, picked: Box<
         if SetWindowSubclass(h, Some(on_message), subclass_id(command), data as usize) == 0 {
             drop(Box::from_raw(data));
             return false;
+        }
+    }
+    true
+}
+
+/// The app's own items at the end of a window's system menu, after one separator: the same commands the Mac's Help menu holds, so
+/// they stay reachable where the system draws no menu bar (t-3979). Every command is checked
+/// ([`crate::system_menu_command_ok`]) before anything is added, so a refused command adds nothing; each `picked` runs on the
+/// window's thread when its item is chosen. Whether the items were added.
+pub(crate) fn add_group(window: *mut c_void, items: Vec<crate::MenuItemSpec>) -> bool {
+    let h = window as HWND;
+    if h.is_null() || items.is_empty() {
+        return false;
+    }
+    if !items
+        .iter()
+        .all(|(command, _, _)| crate::system_menu_command_ok(*command))
+    {
+        return false;
+    }
+    // SAFETY: `h` is the caller's live window and this runs on its thread (the contract of `add_system_menu_group`): the system
+    // menu and the subclasses belong to that thread. The boxed items live until the window is destroyed (`WM_NCDESTROY` frees
+    // each).
+    unsafe {
+        let menu = GetSystemMenu(h, 0);
+        if menu.is_null() || AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) == 0 {
+            return false;
+        }
+        for (command, label, picked) in items {
+            let text = wide(&label);
+            if AppendMenuW(menu, MF_STRING, command, text.as_ptr()) == 0 {
+                return false;
+            }
+            let data = Box::into_raw(Box::new(Item { command, picked }));
+            if SetWindowSubclass(h, Some(on_message), subclass_id(command), data as usize) == 0 {
+                drop(Box::from_raw(data));
+                return false;
+            }
         }
     }
     true

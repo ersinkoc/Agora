@@ -22,6 +22,7 @@ pub fn cause(word: Option<&str>) -> &'static str {
     match word {
         Some("submit") => "submit",
         Some("saved") => "saved",
+        Some("cancel") => "cancel",
         _ => "other",
     }
 }
@@ -109,6 +110,7 @@ mod tests {
     fn only_the_known_causes_are_written() {
         assert_eq!(cause(Some("submit")), "submit");
         assert_eq!(cause(Some("saved")), "saved");
+        assert_eq!(cause(Some("cancel")), "cancel");
         assert_eq!(cause(Some("Submit")), "other");
         assert_eq!(cause(Some("submit cause=saved")), "other");
         assert_eq!(cause(None), "other");

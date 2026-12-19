@@ -41,6 +41,8 @@ pub enum Entry {
     Minimize,
     Maximize,
     BringAllToFront,
+    Manual,
+    ReleaseNotes,
     SafeMode,
     Separator,
 }
@@ -86,6 +88,8 @@ impl Entry {
             Minimize => "desktop-menu-minimize",
             Maximize => "desktop-menu-maximize",
             BringAllToFront => "desktop-menu-bring-all-to-front",
+            Manual => "desktop-menu-manual",
+            ReleaseNotes => "desktop-menu-release-notes",
             SafeMode => "desktop-menu-safe-mode",
             Zoom | Separator => return None,
         })
@@ -131,13 +135,21 @@ pub const MAC: &[(Top, &[Entry])] = &[
         Top::Window,
         &[Minimize, Maximize, Separator, BringAllToFront],
     ),
-    (Top::Help, &[SafeMode]),
+    // Help (t-11056): the manual and the release notes open in the person's browser; Safe Mode starts the app again with `--safe`.
+    (Top::Help, &[Manual, ReleaseNotes, Separator, SafeMode]),
 ];
 
 /// Windows: the `WM_SYSCOMMAND` id of **Open in Safe Mode** in the window's system menu (Alt+Space, a right-click on the title bar),
 /// where the item takes the word of the Mac's Help menu item (`desktop-menu-safe-mode`). The system draws and runs that menu in the
 /// app's process, so it answers while a plugin keeps the page busy for good, as the Mac's menu bar does.
 pub const SAFE_MODE_COMMAND: usize = 0x0A50;
+
+/// Windows: the `WM_SYSCOMMAND` ids of Help's other commands in the window's system menu (Alt+Space, a right-click on the title
+/// bar); on Linux the same numbers key the title bar's items. The system draws and runs that menu in the app's process, so they
+/// answer while a plugin keeps the page busy for good, as the Mac's Help menu does. The low four bits stay clear
+/// ([`agora_platform::system_menu_command_ok`]).
+pub const MANUAL_COMMAND: usize = 0x0A60;
+pub const RELEASE_NOTES_COMMAND: usize = 0x0A70;
 
 /// "Open in Safe Mode" shows the key the page already reserves for it (ADR-0114 decision 4, `window.safe-mode`); on other systems the
 /// menu has no accelerators (Control belongs to terminal programs), and the page's own Ctrl+Alt+Shift+S still works.
@@ -239,6 +251,10 @@ mod tests {
     #[test]
     fn other_systems_get_no_bar_and_safe_mode_in_the_system_menu() {
         assert!(agora_platform::system_menu_command_ok(SAFE_MODE_COMMAND));
+        assert!(agora_platform::system_menu_command_ok(MANUAL_COMMAND));
+        assert!(agora_platform::system_menu_command_ok(
+            RELEASE_NOTES_COMMAND
+        ));
         assert!(
             items(MAC, Top::Help).contains(&SafeMode),
             "the Mac keeps it in Help"
@@ -247,6 +263,15 @@ mod tests {
         assert_eq!(safe_mode_accelerator(true), Some("Cmd+Alt+Shift+KeyS"));
         assert_eq!(settings_accelerator(false), None);
         assert_eq!(settings_accelerator(true), Some("Cmd+Comma"));
+    }
+
+    #[test]
+    fn help_holds_the_manual_the_release_notes_and_safe_mode() {
+        assert_eq!(
+            items(MAC, Top::Help),
+            [Manual, ReleaseNotes, Separator, SafeMode],
+            "the manual and the release notes first, Safe Mode last (t-11056)"
+        );
     }
 
     #[test]

@@ -1,0 +1,2 @@
+- The desktop app's connect screen now wears the window's own look — the same design tokens, dark and light, and the same shipped font — and speaks the window's words from the app's translations. A saved Agora can be undone with Cancel, and when its usual local address is busy the screen says so (you'll be asked to sign in again) instead of jumping there unexplained.
+- The desktop app's Help holds the manual and the release notes beside Open in Safe Mode on macOS; Windows carries the same three commands in the system menu and Linux in the title bar's menu.
