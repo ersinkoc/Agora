@@ -7,7 +7,7 @@ import { setLanguage } from '../i18n';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { TaskRefContext, type TaskRefLookup } from './TaskRef';
-import { msgKey, TeamChatMailbox } from './TeamChatMailbox';
+import { messageKeys, msgKey, TeamChatMailbox } from './TeamChatMailbox';
 import { markMine } from '../net/teamChatPost';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,6 +81,39 @@ describe('TeamChatMailbox', () => {
     // Archive with keyboard 'e' removes it from view
     act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); });
     expect(rows()).toHaveLength(0);
+  });
+
+  // CI 50530537344: an agent's messages to one place in one millisecond share their time, sender and recipient. Each keeps its own row as
+  // they arrive (twelve, three a millisecond, once drew 26 rows), newest first, and reading one leaves the others unread.
+  it('keeps one row for each of an agent\'s messages in one millisecond, as they arrive', () => {
+    const said = Array.from({ length: 12 }, (_, i): MessageModel => ({
+      from: 'claude · amber', fromId: 'a1', to: 'codex · teal', toId: 'a2', atMs: now - 1000 + Math.floor(i / 3), crossMachine: false,
+      body: `side message ${String(i + 1).padStart(2, '0')}`,
+    }));
+    const shown: MessageModel[] = [];
+    for (const m of said) {
+      shown.unshift(m);
+      const list = [...shown];
+      act(() => root.render(<TeamChatMailbox messages={list} fleet={demoAgents} now={now} title="All messages" folderKey="all" />));
+    }
+    const rows = () => [...host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__list .chat-mailbox__row')];
+    expect(rows().map((r) => r.querySelector('.chat-mailbox__subject')?.textContent)).toEqual([...said].reverse().map((m) => m.body));
+    // Newest first, as the window lists them: the oldest of a millisecond keeps the plain key, a newer one gets the next number.
+    const newestFirst = [...said].reverse();
+    expect(new Set(messageKeys(newestFirst).values()).size).toBe(12);
+    expect(messageKeys(newestFirst).get(said[0]!)).toBe(msgKey(said[0]!));
+    expect(messageKeys(newestFirst).get(said[1]!)).toBe(`${msgKey(said[1]!)}~2`);
+    act(() => rows()[2]!.click());
+    expect(rows()[2]!.classList.contains('is-unread')).toBe(false);
+    expect(rows()[3]!.classList.contains('is-unread')).toBe(true);
+    // A newer message in the same millisecond as the one read takes a new key: the read one stays read, the new one comes unread.
+    const late: MessageModel = { ...said[11]!, body: 'side message 13' };
+    const list = [late, ...newestFirst];
+    act(() => root.render(<TeamChatMailbox messages={list} fleet={demoAgents} now={now} title="All messages" folderKey="all" />));
+    expect(rows()).toHaveLength(13);
+    expect(rows()[0]!.classList.contains('is-unread')).toBe(true);
+    expect(rows()[3]!.querySelector('.chat-mailbox__subject')?.textContent).toBe('side message 10');
+    expect(rows()[3]!.classList.contains('is-unread')).toBe(false);
   });
 
   // t-6063: the phone gives the open message from its address.

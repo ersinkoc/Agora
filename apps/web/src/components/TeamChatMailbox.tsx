@@ -62,6 +62,23 @@ export function msgKey(m: MessageModel): string {
   return m.person?.messageId ? `p:${m.person.messageId}` : `${m.atMs}:${m.from}:${m.to}`;
 }
 
+/** Each message's own key, for its row, its read and archived marks and its address: [`msgKey`], and for a later message with the same one
+ *  (an agent's two messages to one place in one millisecond) `~2`, `~3`, so no two rows share a key (CI 50530537344: twelve quick messages
+ *  drew 26 rows). `messages` is newest first, as the window lists them: counted from the oldest, a message keeps its key as newer ones come.
+ *  No message carries an id of its own here (a node's ids are its own, ADR-0074, and a row may stand for several copies). */
+export function messageKeys(messages: readonly MessageModel[]): Map<MessageModel, string> {
+  const seen = new Map<string, number>();
+  const keys = new Map<MessageModel, string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    const base = msgKey(m);
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    keys.set(m, n === 1 ? base : `${base}~${n}`);
+  }
+  return keys;
+}
+
 /** t-10952: a task's number in a message: the task's details on the Board when the window knows exactly one task by it (in the room's
  *  project when the mailbox is a room's), as a number in any other reader of the window opens (`TaskRef.tsx`); else the Board. */
 function TaskChip({ id, text, project, onChip }: { id: string; text: string; project?: string; onChip?: (kind: string, value: string) => void }) {
@@ -204,10 +221,12 @@ export function TeamChatMailbox({
 
   // Activity (who started or finished what) is one switch for every view, off at first (t-11057); on, a start and its done fold into one row.
   const activityCount = useMemo(() => messages.filter((m) => parseMailboxMessage(m).isActivity).length, [messages]);
+  const keys = useMemo(() => messageKeys(messages), [messages]);
   const parsed = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const keyOf = (m: MessageModel) => keys.get(m) ?? msgKey(m);
     const filtered = messages.filter((m) => {
-      const k = msgKey(m);
+      const k = keyOf(m);
       if (archivedIds.has(k)) return false;
       const p = parseMailboxMessage(m);
       if (!showActivity && p.isActivity) return false;
@@ -216,8 +235,8 @@ export function TeamChatMailbox({
       return true;
     });
     const folded = showActivity ? foldActivityPairs(filtered) : filtered.map((m) => ({ m, p: parseMailboxMessage(m), durationMs: undefined }));
-    return folded.map(({ m, p, durationMs }) => ({ m, key: msgKey(m), p, durationMs }));
-  }, [messages, archivedIds, showActivity, chip, query]);
+    return folded.map(({ m, p, durationMs }) => ({ m, key: keyOf(m), p, durationMs }));
+  }, [messages, keys, archivedIds, showActivity, chip, query]);
   // t-6613: To me also lists a flow's message, which is addressed to the person; From me and Needs a reply hold no notice.
   const chipNotices = useMemo(() => (chip === 'all' ? notices : chip === 'to-me' ? notices.filter((n) => !!n.flow) : []), [notices, chip]);
 

@@ -5,7 +5,7 @@
 import { useContext, useMemo } from 'react';
 import type { AgentTileModel } from '../model';
 import type { MessageModel } from '../net/view';
-import { msgKey, TeamChatMailbox } from '../components/TeamChatMailbox';
+import { messageKeys, TeamChatMailbox } from '../components/TeamChatMailbox';
 import { ChannelNotices, fromLabel } from '../components/TeamChat';
 import { ChatFolders, chatFolderView } from '../shell/ChatPlace';
 import { useMineVersion } from '../net/teamChatPost';
@@ -21,7 +21,8 @@ export function usePhoneChatTitle(item: string | undefined, message: string | un
     if (item === 'everyone') return { title: t('everyone-room') };
     if (item === undefined) return { title: t('ide-tab-messages') };
     const view = chatFolderView(item, fleet, messages, notices);
-    const open = message === undefined ? undefined : view.shown.find((m) => msgKey(m) === message);
+    const keys = messageKeys(view.shown);
+    const open = message === undefined ? undefined : view.shown.find((m) => keys.get(m) === message);
     return open ? { title: fromLabel(open), under: view.title } : { title: view.title };
   }, [item, message, fleet, messages, notices, mineV]); // eslint-disable-line react-hooks/exhaustive-deps
 }
