@@ -319,7 +319,19 @@ mod tests {
             .env("AGORA_TEST_SECRET", "hunter2-not-for-the-node")
             .spawn()
             .expect("sleep starts");
-        let got = arguments(child.id());
+        // Right after `spawn` the child may still be the fork of this test binary, whose arguments are not `sleep`'s: read again until
+        // it has executed (a full parallel run on a busy machine read the harness's own arguments).
+        let mut got = arguments(child.id());
+        for _ in 0..200 {
+            if got
+                .as_ref()
+                .is_ok_and(|a| a.last().map(String::as_str) == Some("30"))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            got = arguments(child.id());
+        }
         let _ = child.kill();
         let _ = child.wait();
         let got = got.expect("the arguments of a live process of ours");
