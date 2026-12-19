@@ -355,9 +355,11 @@ in Windows CI or a disposable virtual machine (never a person's live registry) s
 4. the run cannot read a key below them, and another confined run cannot read them at all.
 If (1) fails, neither option is built and a confined Windows agent's hooks stay on the screen: a limit, documented as one.
 
-## Amendment F (Proposed, 2026-12-19, t-10840) — One lasting SID that reads the agents' programs
+## Amendment F (Accepted, 2026-12-19, t-10840) — One lasting SID that reads the agents' programs
 
-Status: Proposed. Not built; nothing below changes the token until the maintainer decides.
+Status: Accepted, the maintainer, 2026-12-19 ("evet önerine onay", relayed by agent-224, about 00:55); the earlier status was
+Proposed. Built as t-10854, before t-6630 (Windows confinement on real agents and its default), as the recommendation below says. Not
+built yet: nothing below changes the token until t-10854 lands.
 
 **Why.** A confined agent named by a bare name reads its program's folder, and an npm shim's one package as a tree (agent-113's option
 A, 1852b787d). The tree is granted to the run's own SID: Windows writes an inherited entry on every file at the start and takes it

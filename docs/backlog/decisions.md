@@ -37,6 +37,15 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-19 · One lasting SID reads a confined Windows agent's programs (ADR-0050 Amendment F, t-10840)
+
+The maintainer approved the recommendation ("evet önerine onay", relayed by agent-224, 19 December, about 00:55).
+[ADR-0050 Amendment F](../adr/0050-windows-agent-confinement.md#amendment-f-accepted-2026-12-19-t-10840--one-lasting-sid-that-reads-the-agents-programs)
+is Accepted: one random SID per machine in every confined token's restricting list, granted read once on each program folder or npm
+package a confined start needs as a tree, recorded and kept (no walk at every start and end), refused for the folders the node refuses
+today, listed by the doctor, and taken back by `agora confinement forget-programs`. Built as t-10854, before t-6630 (Windows
+confinement on real agents and its default). No message and no schema change.
+
 ### 2026-12-18 · A macOS node says it keeps its confined terminal agents (ADR-0160 Amendment B, t-10675)
 
 The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
