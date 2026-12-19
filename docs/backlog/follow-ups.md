@@ -198,6 +198,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   program, so the child would send its own pid on a second pipe to a gate thread, which writes the row and lets it go on. That is more
   unsafe code than the instant calls for now (agent-249, 2026-12-19); an environment scan was refused (it reads unrelated programs'
   secrets, and the marker is inherited).
+  Measured on macOS (t-10984, 2026-12-19): `KERN_PROCARGS2` reads the argument and environment block of every one of the user's own
+  processes (604 of 604 here), so the scan would work, but a plain byte match for the marker also hits shells whose command line holds the
+  text (it has to read the environment part only), and it reads every other program's secrets at each node start: still refused
+  (agent-249, the leader). The fork-path gate above stays the way, if the instant is ever to be closed.
 - **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, t-10623, 2026-12-18). Every
   adapter agent's start, resume, restart and stop, and a terminal agent's AgentStart, resume and restart, run their process's start
   or end without the lock since t-6088 (A, B1–B3b, B1b, B1c). A terminal agent's AgentLaunch and a terminal helper an agent starts
