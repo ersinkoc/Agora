@@ -144,14 +144,11 @@ fn install_flow(
             return Err(invalid("flow"));
         }
     }
-    let replaced = mesh
-        .flow_info(project)
-        .map(|f| f.flow_sha256)
-        .filter(|sha| sha.as_slice() != kept.sha256.as_slice());
-    mesh.enable_flow(project, expected_team_version, kept.clone())?;
-    // ADR-0169 decision 7: the flow in its place gives no more; what it gave and is not typed yet is taken back.
-    if let Some(old) = replaced {
-        take_back_flow_work(ctx, project, &old);
+    let left = mesh.enable_flow(project, expected_team_version, kept.clone())?;
+    // ADR-0169 decision 7: a flow in its place gives no more; what it gave and is not typed yet is taken back (ADR-0169 Amendment D:
+    // each flow that left the team).
+    for old in &left {
+        take_back_flow_work(ctx, project, old);
     }
     Ok(flow_info(project, &kept, FlowState::Enabled))
 }
@@ -262,8 +259,9 @@ pub(crate) fn flow_task_dispatch(
             Some(&mut *g.claim),
         );
         if g.claimed.get() {
-            // The flow may have stopped while the card was claimed: a give held or queued under it is taken back now.
-            let stands = mesh.flow_info(g.project).is_some_and(|f| {
+            // The flow may have stopped while the card was claimed: a give held or queued under it is taken back now (ADR-0169
+            // Amendment D: that very flow, by its hash).
+            let stands = mesh.flow_info_by(g.project, &g.sha256).is_some_and(|f| {
                 f.state == FlowState::Enabled as i32
                     && f.flow_sha256.as_slice() == g.sha256.as_slice()
                     && crate::grants::now_ms() < g.expires_at_ms
@@ -384,7 +382,10 @@ fn flow_stop(
     if !ctx.has_project(&stop.project_id) {
         return Err(invalid("project_id"));
     }
-    if stop.flow_sha256.len() != 32 {
+    // ADR-0169 Amendment D (t-11088 b4a, one rule with the hub's): a Stop names its flow by hash; one with no hash (an older window's)
+    // stops every flow in force. One task's run is always one flow's.
+    let every = stop.flow_sha256.is_empty();
+    if (!every && stop.flow_sha256.len() != 32) || (every && !stop.task_id.is_empty()) {
         return Err(invalid("flow_sha256"));
     }
     // t-6653 (ADR-0169 decision 7): one task's run. The run is ended first, so the flow no longer holds the task and its next take
@@ -405,14 +406,22 @@ fn flow_stop(
                 checks.end(&stop.project_id, &stop.flow_sha256, Some(task.as_str()));
             }
         }
+        // The flow whose run it was (Amendment D: not the one enabled last, when another).
         return mesh
-            .flow_info(&stop.project_id)
+            .flow_info_by(&stop.project_id, &stop.flow_sha256)
             .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled));
     }
     let stopped = mesh.stop_flow(&stop.project_id, &stop.flow_sha256)?;
     // ADR-0169 decision 7: no new step starts, and its gives not yet typed are taken back; one typed stays with its agent.
-    take_back_flow_work(ctx, &stopped.project_id, &stop.flow_sha256);
-    Ok(stopped)
+    for flow in &stopped {
+        take_back_flow_work(ctx, &flow.project_id, &flow.flow_sha256);
+    }
+    // The answer names one flow: the one stopped, or with no hash the one enabled last of those stopped (an older window knows that
+    // one only).
+    stopped
+        .into_iter()
+        .last()
+        .ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))
 }
 
 #[cfg(test)]
@@ -1626,6 +1635,137 @@ next = "take"
             .code,
             ErrorCode::FlowNotEnabled
         );
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4a, the node's twin of the hub's b3a): a machine's own board keeps a run for each flow in force,
+    /// each stepped on its own. A card one flow's run holds is never taken by another's; a Stop by hash stops that flow and the other
+    /// goes on; a Stop with no hash (an older window's) stops every flow in force, one paused at its budget included, answers with the
+    /// one enabled last and names no task. Both runs are read back after a restart.
+    #[test]
+    fn a_machines_board_runs_each_flow_on_its_own_and_never_one_card_in_two_runs() {
+        let n = led("flow-many");
+        guarded(&n);
+        let work = agent_task(&n, "work");
+        let first = info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 1),
+        )
+        .unwrap();
+        let Cmd::FlowEnable(v1::FlowEnable {
+            statement: Some(triage),
+            ..
+        }) = signed(&n.owner, "dev-1", TRIAGE.into(), Vec::new(), 2, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 1,
+                ..Default::default()
+            });
+        })
+        else {
+            panic!("an enable");
+        };
+        let triage_sha = triage.flow_sha256.clone();
+        assert!(n.mesh.add_flow_for_test(
+            P,
+            2,
+            crate::mesh_server::team_writer::flow_of(&triage).unwrap()
+        ));
+        let stored = |n: &Node| -> serde_json::Value {
+            serde_json::from_slice(&n.store().unwrap()).unwrap()
+        };
+        let task_of_flow = |n: &Node, sha: &[u8]| {
+            let hex: String = sha.iter().map(|b| format!("{b:02x}")).collect();
+            stored(n)["flows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["sha256"] == hex.as_str())
+                .map(|f| f["task"].clone())
+                .unwrap()
+        };
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        // The flow enabled first took the card and waits at its give; the other passed over it.
+        assert_eq!(task_of_flow(&n, &first.flow_sha256), work.as_str());
+        assert!(task_of_flow(&n, &triage_sha).is_null(), "one task, one run");
+        assert_eq!(reason(&n, &work), "", "never set aside by the other");
+        assert!(flow_notices(&n, "a").is_empty());
+        // A card no run holds is the other's to take: told, set aside, and its budget of one is spent.
+        let more = agent_task(&n, "more");
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        assert_eq!(reason(&n, &more), "blocked");
+        assert_eq!(
+            flow_notices(&n, "a"),
+            ["[flow triage] Look at this task.".to_string()]
+        );
+        let state_of = |n: &Node, sha: &[u8]| n.mesh.flow_info_by(P, sha).unwrap().state;
+        assert_eq!(state_of(&n, &triage_sha), FlowState::BudgetSpent as i32);
+        assert_eq!(
+            state_of(&n, &first.flow_sha256),
+            FlowState::Enabled as i32,
+            "the first goes on"
+        );
+        // A restart reads both runs back.
+        let restarted = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &n.dir.join("m-many"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        restarted.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+        restarted.set_team_writer(true);
+        assert_eq!(stored(&n)["flows"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            restarted.flow_info_by(P, &first.flow_sha256),
+            n.mesh.flow_info_by(P, &first.flow_sha256)
+        );
+        assert_eq!(
+            restarted.flow_info_by(P, &triage_sha),
+            n.mesh.flow_info_by(P, &triage_sha)
+        );
+        drop(restarted);
+        // A named Stop stops a flow while enabled: the one paused at its budget is not.
+        assert_eq!(
+            info(&n, stop(&triage_sha)).unwrap_err().code,
+            ErrorCode::FlowNotEnabled
+        );
+        // No hash with a task: refused, one task's run is always one flow's.
+        let every_of = |task: &str| {
+            Cmd::FlowStop(v1::FlowStop {
+                project_id: P.into(),
+                flow_sha256: Vec::new(),
+                task_id: task.into(),
+            })
+        };
+        assert_eq!(
+            info(&n, every_of(&work)).unwrap_err(),
+            invalid("flow_sha256")
+        );
+        // No hash: every flow in force stops, the one paused at its budget included; the answer is the one enabled last.
+        let stopped = info(&n, every_of("")).unwrap();
+        assert_eq!(stopped.flow_sha256, triage_sha);
+        assert_eq!(stopped.state, FlowState::Stopped as i32);
+        assert_eq!(state_of(&n, &triage_sha), FlowState::Stopped as i32);
+        assert_eq!(state_of(&n, &first.flow_sha256), FlowState::Stopped as i32);
+        assert_eq!(n.mesh.drive_flows(now + 3000, &mut cache), 0);
+        assert_eq!(
+            info(&n, every_of("")).unwrap_err().code,
+            ErrorCode::FlowNotEnabled,
+            "nothing left to stop"
+        );
+        // The owner enables one again (a v1 statement replaces every flow in force): only that one is kept, its run going on.
+        let again = info(
+            &n,
+            statement(&n.owner, "dev-1", template(false), bound(), 3),
+        )
+        .unwrap();
+        assert_eq!(again.flow_sha256, first.flow_sha256);
+        assert_eq!(stored(&n)["flows"].as_array().unwrap().len(), 1);
+        assert_eq!(task_of_flow(&n, &first.flow_sha256), work.as_str());
+        assert!(n.mesh.flow_info_by(P, &triage_sha).is_none());
     }
 
     /// t-6003 Q9: a flow that moves a card to Doing is refused on a machine's own board; there a card is Doing only by a give.

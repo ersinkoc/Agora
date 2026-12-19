@@ -563,7 +563,11 @@ the flow enabled last, and when that one ends the newest of the others takes its
 (nothing is added beside before a node offers it, b4). For the window (c): a window without `many_flows` stops every flow with its
 Stop, which carries no hash, so its button says so ("Stop flows"); and after a flow added beside is stopped, the flow enabled last is a
 stopped one, so a machine on an older version gives for none of them (safe, it only narrows): the window says that a machine on an
-older version runs only the newest flow (agent-249's reads). The nodes (b4) and the window (c) follow.
+older version runs only the newest flow (agent-249's reads). A machine's own board keeps a run per flow (b4a): each flow in force has
+its own run in the board's store (one for each, refused otherwise), the runner steps each in turn and a card one flow's run holds is
+passed over by the others'; a Stop names its flow by hash, and one with no hash stops every flow in force (one paused at its budget
+included, never with a task), as on the hub. The node's own enables of several flows (b4b), the shared projects' relay and the node's
+offer of `flow.many.v1` (b4c), and the window (c) follow.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

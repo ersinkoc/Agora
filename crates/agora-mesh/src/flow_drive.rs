@@ -981,6 +981,12 @@ impl UseTold {
     pub fn retain(&mut self, mut in_force: impl FnMut(&str) -> bool) {
         self.told.retain(|(project, _), _| in_force(project));
     }
+
+    /// ADR-0169 Amendment D (t-11088 b4a): keeps only the flows in force, each by its project and hash.
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+        self.told
+            .retain(|(project, sha256), _| in_force(project, sha256));
+    }
 }
 
 fn use_changed(project: &str, sha256: [u8; 32], used: v1::FlowUse) -> v1::FlowUseChanged {

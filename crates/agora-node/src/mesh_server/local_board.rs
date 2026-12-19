@@ -96,8 +96,9 @@ pub(super) struct LocalBoards {
     review_off: BTreeSet<String>,
     /// ADR-0155: the teams of this board's projects, as last written.
     teams: BTreeMap<String, agora_core::team::TeamState>,
-    /// ADR-0169 (t-6003): what each project's flow (kept with its team) has done since it was enabled, as last written.
-    flows: BTreeMap<String, flows::FlowRuntime>,
+    /// ADR-0169 (t-6003): what each project's flow (kept with its team) has done since it was enabled, as last written; Amendment D
+    /// (t-11088 b4a): each flow in force, by its hash.
+    flows: BTreeMap<String, flows::ProjectFlows>,
     /// t-6003 S3b-3c: what each card in a flow shows (`LocalTaskBoardRow.flow_run`), by task id, as of the last commit.
     flow_runs: BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
@@ -1187,11 +1188,12 @@ impl LocalBoards {
         checked
     }
 
-    /// The cards the project's flow run names (its task and its review task): retention never removes them.
+    /// The cards the project's flow runs name (each one's task and review task): retention never removes them.
     fn flow_run_cards(&self, project: &str) -> Vec<TaskId> {
         self.flows
             .get(project)
             .into_iter()
+            .flat_map(|runs| runs.values())
             .flat_map(|flow| flow.task.iter().chain(flow.review_task.iter()))
             .map(|id| TaskId::new(id.as_str()))
             .collect()
@@ -1763,7 +1765,7 @@ impl LocalBoards {
         }
         self.review_off.remove(project);
         self.teams.remove(project);
-        // Its flow, if one was enabled, leaves with its team (ADR-0169: a shared project's flow is the hub's).
+        // Its flows, if any were enabled, leave with its team (ADR-0169: a shared project's flow is the hub's).
         self.flows.remove(project);
         let rows: Vec<Row> = self
             .committed_rows
@@ -3082,12 +3084,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let (mut board, mesh) = reopen(&dir);
-        // As enabling does: the board keeps a runtime for the flow enabled last (one per flow comes with the writer's step).
+        // As adding does: the board keeps a runtime for each flow in force (t-11088 b4a).
         let mut enable = |version: u64, name: &str| {
-            board.flows.insert(
-                "p".into(),
-                flows::FlowRuntime::enabled(kept(version, name).sha256),
-            );
+            let sha256 = kept(version, name).sha256;
+            board
+                .flows
+                .entry("p".into())
+                .or_default()
+                .insert(sha256, flows::FlowRuntime::enabled(sha256));
             board
                 .change_team(&mesh, "p", |t| t.apply(version - 1, &add(version, name)))
                 .unwrap();
@@ -3104,11 +3108,13 @@ mod tests {
         let stored = read();
         assert_eq!(stored["version"], VERSION_8);
         assert_eq!(stored["teams"][0]["flows"].as_array().unwrap().len(), 2);
+        assert_eq!(stored["flows"].as_array().unwrap().len(), 3, "a run each");
         assert_eq!(versions(&board), [1, 2, 3]);
         drop(board);
         let (restored, _mesh) = reopen(&dir);
         assert_eq!(versions(&restored), [1, 2, 3]);
         assert_eq!(restored.team("p").flow().map(|f| f.version), Some(3));
+        assert_eq!(restored.flows_of("p").len(), 3, "each with its run");
         drop(restored);
         let opens = |stored: &serde_json::Value| {
             std::fs::write(dir.join(FILE), serde_json::to_vec(stored).unwrap()).unwrap();
@@ -3138,6 +3144,17 @@ mod tests {
         assert!(!opens(&changed(&|s| {
             s["teams"][0].as_object_mut().unwrap().remove("flows");
         })));
+        // t-11088 b4a: a flow in force without its run; a run twice; a run of a flow not in force.
+        assert!(!opens(&changed(&|s| {
+            s["flows"].as_array_mut().unwrap().remove(0);
+        })));
+        assert!(!opens(&changed(&|s| {
+            let first = s["flows"][0].clone();
+            s["flows"].as_array_mut().unwrap().push(first);
+        })));
+        assert!(!opens(&changed(
+            &|s| s["flows"][0]["sha256"] = json!("ab".repeat(32))
+        )));
         assert!(opens(&stored), "and as written, it opens");
     }
 
@@ -4604,8 +4621,8 @@ mod tests {
     #[test]
     fn retention_keeps_the_cards_a_flow_run_names() {
         let (_dir, mut board, mesh, ids) = board_with_done("retention-flow", KEEP_DONE + 3);
-        board.flows.insert(
-            "p".into(),
+        board.flows.entry("p".into()).or_default().insert(
+            [1; 32],
             flows::FlowRuntime {
                 sha256: [1; 32],
                 state: agora_protocol::v1::FlowState::Enabled,

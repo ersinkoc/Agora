@@ -46,13 +46,14 @@ impl MeshServer {
         self.local_team(project)
     }
 
-    /// ADR-0169 decision 5: the owner's checked flow, taken at the next team version (`expected` + 1) on this node's board.
+    /// ADR-0169 decision 5: the owner's checked flow, taken at the next team version (`expected` + 1) on this node's board. Returns
+    /// the hashes of the flows that left the team with it, whose work the caller takes back.
     pub(crate) fn enable_flow(
         &self,
         project: &str,
         expected: u64,
         flow: KeptFlow,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<[u8; 32]>, Error> {
         if self.is_shared(project) {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"));
         }
@@ -65,29 +66,49 @@ impl MeshServer {
             .map_err(|e| board_error(project, e))
     }
 
-    /// ADR-0169 decision 7: the owner's Stop of the flow in force (`sha256` names it). `flow.not_enabled` when it is not the flow kept
-    /// for the project or it is not enabled. One task's run is stopped by the runner (S3b-3).
-    pub(crate) fn stop_flow(&self, project: &str, sha256: &[u8]) -> Result<v1::FlowInfo, Error> {
+    /// ADR-0169 decision 7: the owner's Stop of a flow in force (`sha256` names it). `flow.not_enabled` when it is not a flow in force
+    /// for the project or it is not enabled. One task's run is stopped by the runner (S3b-3). ADR-0169 Amendment D (t-11088 b4a, as the
+    /// hub's): with no hash (an older window's), every flow in force is stopped, one paused at its budget included. Returns the flows
+    /// stopped, in the order enabled, as the window reads each.
+    pub(crate) fn stop_flow(
+        &self,
+        project: &str,
+        sha256: &[u8],
+    ) -> Result<Vec<v1::FlowInfo>, Error> {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
             return Err(Error::new(ErrorCode::FlowNotEnabled));
         };
-        let stopped = board
-            .set_flow_state(&self.mesh, project, sha256, FlowState::Stopped)
-            .map_err(|e| match e {
-                TeamWrite::Full => {
-                    Error::board_full_cause(project, agora_protocol::board_limit::TEAM_STORAGE)
-                }
-                _ => Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
-            })?;
-        if !stopped {
+        let unwritten = |e: TeamWrite<()>| match e {
+            TeamWrite::Full => {
+                Error::board_full_cause(project, agora_protocol::board_limit::TEAM_STORAGE)
+            }
+            _ => Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
+        };
+        let stopped: Vec<KeptFlow> = if sha256.is_empty() {
+            board
+                .stop_every_flow(&self.mesh, project)
+                .map_err(unwritten)?
+        } else {
+            let named = <[u8; 32]>::try_from(sha256).ok();
+            let stopped = board
+                .set_flow_state(&self.mesh, project, sha256, FlowState::Stopped)
+                .map_err(unwritten)?;
+            named
+                .filter(|_| stopped)
+                .and_then(|sha| board.flow_by(project, &sha))
+                .map(|(kept, _)| kept)
+                .into_iter()
+                .collect()
+        };
+        drop(boards);
+        if stopped.is_empty() {
             return Err(Error::new(ErrorCode::FlowNotEnabled));
         }
-        let info = board
-            .flow(project)
-            .map(|(kept, runtime)| flow_info(project, &kept, runtime.state));
-        drop(boards);
-        info.ok_or_else(|| Error::new(ErrorCode::FlowNotEnabled))
+        Ok(stopped
+            .iter()
+            .map(|kept| flow_info(project, kept, FlowState::Stopped))
+            .collect())
     }
 
     /// t-6653 (ADR-0169 decision 7): the owner's Stop of the run of `task` under the flow `sha256` in force on this node's board for
@@ -105,11 +126,28 @@ impl MeshServer {
         board.stop_flow_run(&self.mesh, project, sha256, task)
     }
 
-    /// The flow kept for `project` as the window reads it, if one is.
+    /// The flow kept for `project` as the window reads it, if one is (ADR-0169 Amendment D: the one enabled last).
     #[allow(dead_code)] // The runner (S3b-3) and the snapshot read it.
     pub(crate) fn flow_info(&self, project: &str) -> Option<v1::FlowInfo> {
         let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let (kept, runtime) = boards.as_ref()?.flow(project)?;
+        Some(flow_info(project, &kept, runtime.state))
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4a): `flow` added beside the flows in force on this node's board, for tests of several flows.
+    #[cfg(test)]
+    pub(crate) fn add_flow_for_test(&self, project: &str, expected: u64, flow: KeptFlow) -> bool {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .as_mut()
+            .is_some_and(|b| b.add_flow_for_test(&self.mesh, project, expected, flow))
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4a): the flow of hash `sha256` in force for `project` as the window reads it, if it is one.
+    pub(crate) fn flow_info_by(&self, project: &str, sha256: &[u8]) -> Option<v1::FlowInfo> {
+        let sha256 = <[u8; 32]>::try_from(sha256).ok()?;
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let (kept, runtime) = boards.as_ref()?.flow_by(project, &sha256)?;
         Some(flow_info(project, &kept, runtime.state))
     }
 

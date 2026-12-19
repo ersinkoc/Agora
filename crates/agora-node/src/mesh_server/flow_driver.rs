@@ -149,12 +149,14 @@ pub(crate) enum PinState {
 /// stands at this seal, so the pins checked are the pins the commit rests on.
 type PinSeal = (u64, [u8; 32]);
 
-/// `project`'s pin seal on `boards` as it stands now.
-fn pin_seal(boards: &super::local_board::LocalBoards, project: &str) -> Option<PinSeal> {
-    Some((
-        boards.team(project).version(),
-        boards.flow(project)?.0.sha256,
-    ))
+/// The pin seal of `project`'s flow `sha256` on `boards` as it stands now (ADR-0169 Amendment D: while that flow is in force).
+fn pin_seal(
+    boards: &super::local_board::LocalBoards,
+    project: &str,
+    sha256: &[u8; 32],
+) -> Option<PinSeal> {
+    boards.flow_by(project, sha256)?;
+    Some((boards.team(project).version(), *sha256))
 }
 
 /// Whether the board no longer stands at `seal`, for a pinned flow (`pinned`): a pinned decision's pause or commit is made only while the
@@ -162,10 +164,18 @@ fn pin_seal(boards: &super::local_board::LocalBoards, project: &str) -> Option<P
 fn seal_stale(
     boards: &super::local_board::LocalBoards,
     project: &str,
+    sha256: &[u8; 32],
     pinned: bool,
     seal: Option<PinSeal>,
 ) -> bool {
-    pinned && (seal.is_none() || pin_seal(boards, project) != seal)
+    pinned && (seal.is_none() || pin_seal(boards, project, sha256) != seal)
+}
+
+/// ADR-0169 Amendment D (t-11088 b4a): a flow in force, by its project and hash: what the driver keeps of each run apart.
+type FlowKey = (String, [u8; 32]);
+
+fn key(project: &str, sha256: &[u8; 32]) -> FlowKey {
+    (project.to_string(), *sha256)
 }
 
 /// The flows the driver has read, by their hash: a flow's bytes never change under one hash, so each is read once. It also keeps
@@ -173,10 +183,10 @@ fn seal_stale(
 #[derive(Default)]
 pub(crate) struct FlowCache {
     flows: HashMap<[u8; 32], Option<Arc<Flow>>>,
-    halted: HashMap<String, FlowHalt>,
-    waiting: HashMap<String, &'static str>,
-    /// ADR-0185 step 10: when a pinned run was first not seen running, by project.
-    missing: HashMap<String, (Option<PinSeal>, u64)>,
+    halted: HashMap<FlowKey, FlowHalt>,
+    waiting: HashMap<FlowKey, &'static str>,
+    /// ADR-0185 step 10: when a pinned run was first not seen running, by flow.
+    missing: HashMap<FlowKey, (Option<PinSeal>, u64)>,
 }
 
 impl FlowCache {
@@ -219,9 +229,10 @@ struct PendingCheck {
     now_ms: u64,
 }
 
-/// A check's answer, for the flow of `project` whose run waits on `run_id`.
+/// A check's answer, for the flow `sha256` of `project` whose run waits on `run_id`.
 pub(crate) struct CheckAnswer {
     project: String,
+    sha256: [u8; 32],
     run_id: [u8; 16],
     result: Result<v1::FlowCheckResult, agora_protocol::Error>,
 }
@@ -289,7 +300,8 @@ impl MeshServer {
     /// for more than one durable write. Lock order, as everywhere in the mesh server: the local boards first, then the broker (`mesh`);
     /// the broker's lock is never held when the boards' is taken.
     pub(crate) fn drive_flows(&self, now_ms: u64, cache: &mut FlowCache) -> usize {
-        let projects = {
+        // ADR-0169 Amendment D (t-11088 b4a): each flow in force in turn, each its own steps a pass.
+        let flows = {
             let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
             match boards.as_ref() {
                 Some(board) => board.enabled_flows(),
@@ -298,24 +310,27 @@ impl MeshServer {
         };
         // ADR-0185 step 10: the pins of every pinned run in hand are looked at first, so an answer already queued for a run whose pins went
         // stale meanwhile finds it paused and is dropped, never branching it.
-        let mut guarded: HashMap<String, Guarded> = HashMap::new();
-        for project in &projects {
+        let mut guarded: HashMap<FlowKey, Guarded> = HashMap::new();
+        for (project, sha256) in &flows {
             if !self.is_shared(project) {
-                guarded.insert(project.clone(), self.guard_pins(project, now_ms, cache));
+                guarded.insert(
+                    key(project, sha256),
+                    self.guard_pins(project, sha256, now_ms, cache),
+                );
             }
         }
         let mut written = self.take_check_answers(cache, &guarded);
-        for project in projects {
+        for (project, sha256) in flows {
             // A shared project's flow is the hub's (S3d).
             if self.is_shared(&project) {
                 continue;
             }
             // Pins found stale whose pause was not written: nothing steps this run until the next pass decides (ADR-0185 step 10).
-            if guarded.get(&project) == Some(&Guarded::Defer) {
+            if guarded.get(&key(&project, &sha256)) == Some(&Guarded::Defer) {
                 continue;
             }
             for _ in 0..STEPS_PER_PASS {
-                match self.flow_step(&project, now_ms, cache) {
+                match self.flow_step(&project, &sha256, now_ms, cache) {
                     Some(Step::Wrote(notices)) => {
                         written += 1;
                         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -364,18 +379,25 @@ impl MeshServer {
     /// owner, who confirms by enabling the flow again with fresh signed pins, and a check it had running is ended. A definite mismatch
     /// pauses at once; a pinned run merely not seen running pauses only when seen so again a [`TICK`] later (a process starting again
     /// must not stop a healthy run). The pause is written only for the board the pins were looked at ([`PinSeal`]).
-    fn guard_pins(&self, project: &str, now_ms: u64, cache: &mut FlowCache) -> Guarded {
+    fn guard_pins(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        now_ms: u64,
+        cache: &mut FlowCache,
+    ) -> Guarded {
         let Some(gives) = self.flow_gives.get() else {
             return Guarded::Free;
         };
+        let flow = key(project, sha256);
         let (enable, seal) = {
             let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
             let Some((kept, rt)) = boards
                 .as_ref()
                 .filter(|b| b.has_project(project))
-                .and_then(|b| b.flow(project))
+                .and_then(|b| b.flow_by(project, sha256))
             else {
-                cache.missing.remove(project);
+                cache.missing.remove(&flow);
                 return Guarded::Free;
             };
             let board = boards.as_ref().filter(|b| b.has_project(project));
@@ -386,22 +408,22 @@ impl MeshServer {
                 .flatten()
                 .and_then(|(_, pinned)| pinned)
             else {
-                cache.missing.remove(project);
+                cache.missing.remove(&flow);
                 return Guarded::Free;
             };
-            (enable, board.and_then(|b| pin_seal(b, project)))
+            (enable, board.and_then(|b| pin_seal(b, project, sha256)))
         };
         match gives.pins_state(project, &enable) {
             PinState::Holds => {
-                cache.missing.remove(project);
+                cache.missing.remove(&flow);
                 return Guarded::At(seal);
             }
             PinState::Missing => {
                 // The sighting belongs to the board it was made on: another team version or flow record starts the count again.
-                let first = match cache.missing.get(project) {
+                let first = match cache.missing.get(&flow) {
                     Some((on, first)) if *on == seal => *first,
                     _ => {
-                        cache.missing.insert(project.to_string(), (seal, now_ms));
+                        cache.missing.insert(flow.clone(), (seal, now_ms));
                         now_ms
                     }
                 };
@@ -415,10 +437,10 @@ impl MeshServer {
         let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
             return Guarded::Defer;
         };
-        if seal_stale(board, project, true, seal) {
+        if seal_stale(board, project, sha256, true, seal) {
             return Guarded::Defer;
         }
-        let Some((_, before)) = board.flow(project) else {
+        let Some((_, before)) = board.flow_by(project, sha256) else {
             return Guarded::Defer;
         };
         let mut paused = before.clone();
@@ -430,21 +452,27 @@ impl MeshServer {
             .write_flow(&self.mesh, project, paused.clone(), None)
             .is_ok()
         {
-            cache.missing.remove(project);
+            cache.missing.remove(&flow);
             crate::log_line!(
                 "flow: {project}: a pinned flow's pins went stale; the run waits for the owner"
             );
             self.end_left_check(project, &before, &paused);
-            return Guarded::At(pin_seal(board, project));
+            return Guarded::At(pin_seal(board, project, sha256));
         }
         Guarded::Defer
     }
 
-    /// One step of `project`'s flow: `Some` when it wrote one or has a give to make, `None` when the flow waits.
-    fn flow_step(&self, project: &str, now_ms: u64, cache: &mut FlowCache) -> Option<Step> {
+    /// One step of `project`'s flow `sha256`: `Some` when it wrote one or has a give to make, `None` when the flow waits.
+    fn flow_step(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        now_ms: u64,
+        cache: &mut FlowCache,
+    ) -> Option<Step> {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let board = boards.as_mut().filter(|b| b.has_project(project))?;
-        let (kept, before) = board.flow(project)?;
+        let (kept, before) = board.flow_by(project, sha256)?;
         if before.state != FlowState::Enabled {
             return None;
         }
@@ -459,7 +487,7 @@ impl MeshServer {
             let halt = guard(&statement, pinned.as_ref(), now_ms).err();
             match halt {
                 Some(halt) => {
-                    if cache.halted.insert(project.to_string(), halt) != Some(halt) {
+                    if cache.halted.insert(key(project, sha256), halt) != Some(halt) {
                         crate::log_line!(
                             "flow: {project} {}: halted here ({halt:?})",
                             statement.name
@@ -475,13 +503,14 @@ impl MeshServer {
                     return Some(Step::Wrote(Vec::new()));
                 }
                 None => {
-                    cache.halted.remove(project);
+                    cache.halted.remove(&key(project, sha256));
                 }
             }
         }
         let review_on = !board.without_review(project);
         let team = board.team(project);
         let node = board.writer().to_string();
+        let held_elsewhere = board.held_by_other_flows(project, sha256);
         let step = StepIn {
             project,
             flow: &flow,
@@ -499,7 +528,7 @@ impl MeshServer {
             }),
             reach: Reach::Machine(&node),
             now_ms,
-            held_elsewhere: &[],
+            held_elsewhere: &held_elsewhere,
         };
         let mut new_run_id = || {
             let mut id = [0u8; 16];
@@ -524,7 +553,9 @@ impl MeshServer {
                 project: project.to_string(),
                 task: g.task,
                 pinned: pinned.clone(),
-                seal: pinned.as_ref().and_then(|_| pin_seal(board, project)),
+                seal: pinned
+                    .as_ref()
+                    .and_then(|_| pin_seal(board, project, sha256)),
                 sha256: kept.sha256,
                 expires_at_ms: kept.expires_at_ms,
                 statement,
@@ -540,7 +571,9 @@ impl MeshServer {
                 project: project.to_string(),
                 name: statement.name.clone(),
                 pinned: pinned.clone(),
-                seal: pinned.as_ref().and_then(|_| pin_seal(board, project)),
+                seal: pinned
+                    .as_ref()
+                    .and_then(|_| pin_seal(board, project, sha256)),
                 run_id: c.run_id,
                 request: c.request,
                 before,
@@ -640,8 +673,9 @@ impl MeshServer {
     /// on this node yet, the run waits.
     fn send_check(&self, c: PendingCheck, cache: &mut FlowCache) -> bool {
         let (project, name) = (c.project.as_str(), c.name.as_str());
+        let sha256 = c.before.sha256;
         let Some(checks) = self.flow_checks.get().cloned() else {
-            if cache.waiting.insert(project.to_string(), "checks") != Some("checks") {
+            if cache.waiting.insert(key(project, &sha256), "checks") != Some("checks") {
                 crate::log_line!("flow: {project} {name}: the check waits (checks)");
             }
             return false;
@@ -660,8 +694,8 @@ impl MeshServer {
                 let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                     return false;
                 };
-                if board.flow(project).map(|(_, rt)| rt) != Some(c.before.clone())
-                    || seal_stale(board, project, true, c.seal)
+                if board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before.clone())
+                    || seal_stale(board, project, &sha256, true, c.seal)
                 {
                     return false;
                 }
@@ -684,10 +718,10 @@ impl MeshServer {
                 now_ms: c.now_ms,
             };
             // A pinned check is written as sent only while the board stands as it did when its pins were checked.
-            if seal_stale(board, project, c.pinned.is_some(), c.seal) {
+            if seal_stale(board, project, &sha256, c.pinned.is_some(), c.seal) {
                 return false;
             }
-            if board.flow(project).map(|(_, rt)| rt) != Some(c.before)
+            if board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before)
                 || board
                     .write_flow_taken(&self.mesh, project, c.after, None, Some(&steps))
                     .is_err()
@@ -695,7 +729,7 @@ impl MeshServer {
                 return false;
             }
         }
-        cache.waiting.remove(project);
+        cache.waiting.remove(&key(project, &sha256));
         crate::log_line!(
             "flow: {project} {name}: task {} step {}: check sent to {}",
             c.request.task_id,
@@ -710,6 +744,7 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .push(CheckAnswer {
                     project: p,
+                    sha256,
                     run_id,
                     result,
                 });
@@ -720,6 +755,7 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .push(CheckAnswer {
                     project: c.project,
+                    sha256,
                     run_id,
                     result: Err(error),
                 });
@@ -733,7 +769,7 @@ impl MeshServer {
     fn take_check_answers(
         &self,
         cache: &mut FlowCache,
-        guarded: &HashMap<String, Guarded>,
+        guarded: &HashMap<FlowKey, Guarded>,
     ) -> usize {
         let answers =
             std::mem::take(&mut *self.flow_answers.lock().unwrap_or_else(|e| e.into_inner()));
@@ -746,7 +782,7 @@ impl MeshServer {
             let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                 continue;
             };
-            let Some((kept, mut rt)) = board.flow(project) else {
+            let Some((kept, mut rt)) = board.flow_by(project, &a.sha256) else {
                 continue;
             };
             let pinned = agora_protocol::flow::record_parts(&kept.statement)
@@ -754,8 +790,11 @@ impl MeshServer {
             if pinned {
                 let in_hand = rt.state == FlowState::Enabled
                     && rt.run.as_ref().is_some_and(|r| r.paused.is_none());
-                let assessed =
-                    answer_assessed(guarded.get(project), in_hand, pin_seal(board, project));
+                let assessed = answer_assessed(
+                    guarded.get(&key(project, &a.sha256)),
+                    in_hand,
+                    pin_seal(board, project, &a.sha256),
+                );
                 if !assessed {
                     later.push(a);
                     continue;
@@ -892,7 +931,7 @@ impl MeshServer {
                     claimed: &claimed,
                 });
                 if claimed.get() {
-                    cache.waiting.remove(project);
+                    cache.waiting.remove(&key(project, &g.sha256));
                     match given {
                         Ok(agent) => crate::log_line!(
                             "flow: {project} {name}: task {} given to {}",
@@ -926,7 +965,7 @@ impl MeshServer {
         };
         match refusal {
             FlowGiveRefusal::Wait(why) => {
-                if cache.waiting.insert(project.to_string(), why) != Some(why) {
+                if cache.waiting.insert(key(project, &g.sha256), why) != Some(why) {
                     crate::log_line!(
                         "flow: {project} {name}: task {}: the give waits ({why})",
                         g.task
@@ -935,7 +974,7 @@ impl MeshServer {
                 false
             }
             FlowGiveRefusal::Refused(why) => {
-                cache.waiting.remove(project);
+                cache.waiting.remove(&key(project, &g.sha256));
                 crate::log_line!(
                     "flow: {project} {name}: task {}: the give was refused here ({why})",
                     g.task
@@ -944,8 +983,8 @@ impl MeshServer {
                 let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                     return false;
                 };
-                if board.flow(project).map(|(_, rt)| rt) != Some(g.before.clone())
-                    || seal_stale(board, project, g.pinned.is_some(), g.seal)
+                if board.flow_by(project, &g.sha256).map(|(_, rt)| rt) != Some(g.before.clone())
+                    || seal_stale(board, project, &g.sha256, g.pinned.is_some(), g.seal)
                 {
                     return false;
                 }
@@ -994,7 +1033,7 @@ impl MeshServer {
         }
         // ADR-0185 step 09c: a pinned give commits only while the board still stands as it did when the pins were checked (the team
         // and the flow record); otherwise the run reads the flow again at the next pass, which checks the pins afresh.
-        if seal_stale(boards, project, g.pinned.is_some(), g.seal) {
+        if seal_stale(boards, project, &g.sha256, g.pinned.is_some(), g.seal) {
             return Err(agora_protocol::Error::new(
                 agora_protocol::ErrorCode::FlowNotEnabled,
             ));
