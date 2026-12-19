@@ -1,0 +1,168 @@
+# 0194. Previews inside the desktop app: a loopback mirror for each open forward
+Status: Proposed
+Date: 2026-12-19
+Task: t-10892
+
+Proposed by ersins-macbook-air/agent-14 for the project leader (agent-224). The direction is the maintainer's: on 2026-12-19 (about 05:15,
+relayed by agent-224) the maintainer said yes to previews inside the desktop app, with element selection that sends a targeted prompt as
+the web window does. That is option (b) of [ADR-0048](0048-desktop-app-is-a-thin-tauri-shell.md) Amendment B ("previews inside the app
+wait until people ask for them") and the "separate desktop decision" of [ADR-0152](0152-select-a-preview-element-and-send-feedback-to-an-agent.md).
+This ADR is the design that decision asked for. It is **Proposed**: nothing here is built or accepted until the maintainer says so,
+and the measurements below come before any claim that a system is supported.
+
+It builds on ADR-0088 and its Amendment A (previews through the hub, one origin per forward), ADR-0048 (the app is a thin shell around
+a loopback tunnel that trusts only the CA the person confirmed), ADR-0020, ADR-0022 and ADR-0152. It touches the threat model (T22,
+T27, T48, T55, T71, T78): it adds loopback listeners to the app and a shell command to the hub's page.
+
+## Context
+
+- The app's window loads the hub's page from `http://127.0.0.1:<T>/`, `T` being the tunnel's port (`agora-desktop-tunnel`). The tunnel
+  carries each connection to the hub over TLS that trusts **only** the confirmed CA, reads the head of a connection's first request to
+  check that its `Host` is the tunnel's own (DNS rebinding, T27) and otherwise copies bytes.
+- A preview (ADR-0088 Amendment A) is a page on the hub's own host at one port of a small pool next to the hub's (`--preview-ports`,
+  default the 16 after the hub's). The window asks `POST /api/preview/enter` for a single-use ticket and loads
+  `https://<hub host>:<pool port>/.agora-preview/enter?t=…` in a sandboxed frame. The hub requires the request's `Host` to name the hub's
+  own port, so every entry from the app answers `preview.unavailable` / `no_origin` (ADR-0048 Amendment B, t-395). The hub page's
+  `frame-src` allows only those `https://<hub host>:<pool port>` origins, so the pane also has nowhere to frame.
+- The app's webview trusts the system's store, not the hub's CA, so even with a frame source it could not load `https://<hub>:<pool
+  port>`. `nav.rs` also refuses any navigation that is not the tunnel's page or the shell's own screen, and on Windows the webview does
+  not ask about a frame's navigation at all (`nav.rs` header).
+- Today the app's Preview pane says previews open in the person's browser (Amendment B decision 2).
+
+## Options
+
+**A. A loopback mirror for each open forward (recommended).** The shell opens, on `127.0.0.1`, one more listener for each forward the
+person enters. It is the tunnel's own mechanism pointed at one preview port: each connection is carried to `<hub host>:<pool port>`
+over the same pinned TLS, with the same head check. The frame loads `http://127.0.0.1:<M>/.agora-preview/enter?t=…`, `M` being that
+mirror's port. Each forward stays its own origin (a different port), as ADR-0088 needs; the webview never has to trust the hub's CA;
+the hub's rules (ticket, token, head rewrite, cookie partition) are unchanged and still run on the hub.
+
+**B. One door with a path per forward** (`/m/<forward>/…` on the tunnel). One origin for every preview and for the hub's page: a
+previewed page could read the window's storage. Rejected by ADR-0088 decision 5.
+
+**C. One mirror port, a host name per forward** (`<tag>.localhost:<port>`). It would also give each forward its own cookie jar, but
+whether the system resolver and the webview map every `*.localhost` name to the loopback differs by system (not all do). A candidate
+to measure, not the default.
+
+**D. The person's browser, as today.** Still the fallback for an app built before this and for a system whose measurements fail.
+
+## Decision (proposed)
+
+1. **Mirrors.** `agora-desktop-tunnel` gains `mirror(hub, ca_pem, hub_port_of_forward) -> Mirror`, built on the tunnel's `connector`,
+   `dial` and `read_head`, with these differences: it listens on a free loopback port chosen by the shell (exclusive bind, as the
+   tunnel's, T27); the head check requires `Host` to be **this mirror's** `127.0.0.1:<M>` or `localhost:<M>`, and an `Origin`, when there
+   is one (a WebSocket upgrade, a form post), to name this mirror's own origin; it dials the hub's host (taken from `hub.json`, never from
+   the page) at the one port it was opened for. A mirror closes with the tunnel, when the hub is forgotten, when its forward ends, when
+   the page asks, after 8 hours at most (the forward's own cap is 24) and with the app. Connections are limited per mirror and in all
+   (a mirror's page load makes many; they must not use the slots the hub's page needs, so the limit is separate from the tunnel's
+   `MAX_CONNECTIONS`): at most 16 mirrors and 64 connections for all of them. Preview bytes use no other path to the hub, and the hub's
+   existing budgets and priority (ADR-0022) still hold on the link; the mirror itself only copies.
+2. **Two shell commands for the hub's page**, in `capabilities/hub-page.json` like `open_hub_in_browser`, with the same checks (main
+   window only, the page at the current tunnel's own port, not in safe mode, rate limited, and a stable code on refusal):
+   `preview_mirror_open(port) -> { origin }` and `preview_mirror_close(origin)`. The page names only the hub's **preview port**; the
+   host is the remembered hub's. The shell refuses a port that is the hub's own, 0, or outside `hub port + 1 … hub port + 64` (the pool
+   is a range after the hub's own; a wider pool is a later decision), and answers an existing mirror for the same port rather than a
+   second one. A hub that is compromised (T55) can therefore make the shell open a listener that carries bytes to another port of the
+   hub's own host, behind a TLS handshake that needs the confirmed CA: nothing it could not already ask of the tunnel.
+3. **The hub's side.** `POST /api/preview/enter` takes an optional JSON field `mirrored: true` (an addition to the request, no existing
+   field changes). With it the hub skips the check that the window reached the hub's own port (that check says "this window can reach the
+   pool's ports itself", which a mirrored window need not) and keeps every other check: previews on, a free port in the pool, the opener
+   only, the screen password. It answers as before (`port`, `ticket`). The window's `frame-src` (the hub's page CSP) adds
+   `http://127.0.0.1:*` **only** for a page requested with a loopback `Host` whose port is not the hub's own, which is how a page
+   through a mirrored tunnel is asked for; the wildcard port is the CSP's only form for ports the hub cannot know. The cookie the hub sets on
+   entry is `Secure` today: whether each webview stores a `Secure` cookie from `http://127.0.0.1` is a measurement (below); if one does
+   not, the hub drops `Secure` for a request whose `Host` is a loopback address (such a `Host` reaches a TLS listener only through a
+   mirror; the cookie stays `HttpOnly`, `SameSite=Strict`, host-only). No other hub rule changes: the ticket, the token, the head rewrite
+   and the cookie partition are the same, so one forward still cannot read another's cookies or the window's.
+4. **`nav.rs`.** `decide` and `place` take the open mirrors' origins (`http://127.0.0.1:<M>`, exact) as places the window may load
+   in a frame. The window itself still goes only to the tunnel's page and the shell's screen: where the webview says whether a
+   navigation is a frame's (WKWebView and WebKitGTK do; WebView2's frame navigation hook is a measurement), a mirror origin is allowed only
+   as a frame; where it does not say, the sandbox is what keeps the frame in place (the hub page sets `sandbox` without
+   `allow-top-navigation`, so a previewed page cannot navigate the window, and a popup stays sandboxed and goes to the person's browser
+   through the existing new-window rule, where it is refused for lack of a cookie). A link from the preview that leaves it is not followed
+   in the app.
+5. **Isolation from the app.** A previewed page runs on `http://127.0.0.1:<M>`, a different origin from the hub's page
+   (`http://127.0.0.1:<T>`) and from every other mirror: it cannot read their `localStorage`, IndexedDB or service workers, and the
+   hub's page keeps its session there (the hub sets no cookie of its own). It never receives a command: the grant for the hub's page is
+   the exact pattern `nav::page_pattern(T)`, so a mirror's address is denied, and a test shows it (the existing grant tests gain a mirror).
+   Cookies ignore the port, so the previewed pages and the hub's page share one jar on `127.0.0.1`: the hub already partitions the
+   previews' cookies and removes `agora_preview_*` from what it passes on, and the hub's page sends none the previews could use. What the
+   shared jar adds is that the previewed pages' (renamed) cookies travel to the hub's own listener on the app page's requests, where the hub
+   already saw them when it renamed them. The tunnel gains a check for the one thing a mirror's page could try against it: a request to
+   `127.0.0.1:<T>` from a mirror's page is `Sec-Fetch-Site: same-site`, so the tunnel refuses a first request whose `Sec-Fetch-Site` is
+   `same-site` or `cross-site` (a navigation the person makes sends `none`; the app's own requests `same-origin`), beside the `Origin`
+   check that already refuses a cross-origin request carrying one. Where a webview sends no `Sec-Fetch-Site` (an older WebKitGTK) the
+   `Origin` check is all there is, and the measurement says whether that is enough there (a no-cors `GET` carries no `Origin`; the hub's
+   interface answers no unauthenticated `GET` with anything but what a page of the hub's own would show, and the request has no bearer
+   token).
+6. **The node never forwards a preview to a mirror.** Each mirror's port is recorded in `<home>/desktop/tunnels/<port>` like the
+   tunnel's (ADR-0088: inside the app a page's requests are addressed to the listener itself and would pass its address check), and
+   removed with it.
+7. **The window.** The pane (`PreviewPane.tsx`) stops showing the "opens in your browser" text when the shell answers `preview_mirror_open`
+   (an older app has no such command and keeps the text and the button). It asks the hub with `mirrored: true`, asks the shell for the
+   mirror of the returned port, and frames `origin + /.agora-preview/enter?t=…`. Everything else in the pane is the web's: sizes, reload,
+   the address limited to the forward, the end time, closing. The element selection bridge (ADR-0152) checks `event.source` is that frame's
+   window and `event.origin` is the pane's current frame origin, which in the app is the mirror's; the message is the same, the destination
+   agent the same, and no new command carries it. The page's report stays untrusted data (ADR-0095).
+8. **Per system.** The webview's work for each system is the measurements' subject; the design assumes the following until they say
+   otherwise, and a system that fails one keeps option D (the browser) and says so in the pane:
+   - WKWebView (macOS): loopback `http` frames, the shell's frame navigation hook, `Secure` cookies from `http://127.0.0.1`
+     (WebKit stores them from a loopback address only in recent versions), same-site frames not blocked by tracking prevention.
+   - WebView2 (Windows): the frame navigation hook (`nav.rs` says it asks only for the main frame, so the CSP and the sandbox carry the
+     containment there), loopback `http` frames, `Secure` cookies from loopback (Chromium stores them), the loopback exemption for
+     the system's network isolation of Store apps (none for an unpackaged app).
+   - WebKitGTK (Linux): the frame hook, `Secure` cookies from loopback in the cookie jar library in use, `Sec-Fetch-*` headers
+     (older builds send none), the display the e2e needs.
+
+## Measurements to take before this is accepted for a system
+
+For each of macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), on a real hub and node, with the previewed app a dev server
+with hot reload:
+
+1. A page's first load, and a reload, through a mirror against the same page through the hub's own port in a browser on the same machine
+   (first byte, load event, and the 95th percentile of 50 reloads); the tunnel's and the mirror's CPU and memory with 8 forwards open.
+2. Hot reload's WebSocket through a mirror: the time from a file save on the node to the page's update, against the browser's.
+3. A keystroke in a terminal pane while a mirrored page loads a large asset over a slow link (the ADR-0193 shaped link): the keystroke's
+   delay must not move beyond ADR-0022's budget.
+4. Cookie behaviour: the entry cookie is stored (with and without `Secure`), a previewed app's `Set-Cookie` round-trips with its
+   renamed prefix, two forwards do not see each other's, and the hub's page request carries none the hub would trust.
+5. Escapes, each from a previewed page (a page of the agent's own writing, as a test in `crates/agora-desktop-tunnel` and an e2e in the
+   app): read the hub page's `localStorage` and cookies; `fetch` and a form post to `127.0.0.1:<T>` and to the other mirrors; a no-cors
+   `GET`; DNS rebinding to a mirror (a name pointed at 127.0.0.1); call a shell command with the page's own `__TAURI_INTERNALS__`;
+   navigate the window or open a window on any address; `postMessage` to the parent with a forged selection report. All must fail or be
+   inert, and each failing one is a finding.
+6. Whether the webview reports a frame's navigation (the nav hook) and sends `Sec-Fetch-Site` and `Origin` as assumed, on each system.
+
+## Build order (slices, each with its own review and gate)
+
+1. The hub: `mirrored` on enter, the CSP's loopback `frame-src`, the cookie's `Secure` rule if the measurement needs it, tests, the hub
+   spec (`docs/specs/preview.md`).
+2. The tunnel crate: mirrors, their checks, limits and records, the `Sec-Fetch-Site` check on the tunnel, with the escape tests.
+3. The shell: the two commands, the capability, `nav.rs`, the grant tests.
+4. The window: the pane's desktop branch, the selection bridge's origin, tests (vitest) and the app e2e on each system.
+5. Docs and threat model rows (a mirror, a previewed page against the app), ADR-0048 Amendment (the desktop shows previews), the user
+   guide and `docs/ux`, the changelog.
+
+Slices 1 and 2 need no app; 3 and 4 need the app on each system (the Mac does macOS here; Windows and Linux are other machines'). The
+measurements above run before slice 4 claims a system.
+
+## Consequences
+
+- The person sees previews, and selects elements, in the app, with no second sign-in, as a web window does. The browser fallback stays
+  for an older app and for a system that fails a measurement.
+- The app gains up to 16 loopback listeners while previews are entered, and its page gets two commands. A compromised hub gains the
+  ability to open a mirror to another port of its own host, behind the pinned TLS, and to show a page of its own choosing in the
+  frame, which it could already do on its own page (T55).
+- Cookies on `127.0.0.1` are shared between the hub's page and the previewed pages in the app's webview. The hub's partition and strip,
+  and the tunnel's `Sec-Fetch-Site` and `Origin` checks, are what keep that harmless; the measurements test it.
+- A preview's `Host` seen by the previewed program is unchanged (the hub rewrites it to `localhost:<its port>`).
+- Mirrors do not make the node trust a loopback peer more: they reach the hub's preview ports, which check a token, and never the hub's
+  own port.
+
+## Open questions for the maintainer
+
+1. Option A (mirrors), with C (a name per forward) kept as a later measurement, and D as the fallback? (Proposed: yes.)
+2. The preview ports allowed to a mirror: `hub port + 1 … + 64`, which covers the default pool of 16 and a pool the person widened a
+   little. A hub with its pool somewhere else gets no previews in the app until a later decision. (Proposed: yes.)
+3. The hub's dropping `Secure` on the entry cookie for a loopback `Host`, only if a system's measurement needs it. (Proposed: yes, per
+   system and with the finding in this ADR.)
