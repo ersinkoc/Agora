@@ -543,7 +543,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The package's own tree (and a path-named program's folder) is kept open to the machine's program readers SID since t-10854
   (ADR-0050 Amendment F, its build note): the walk is paid at the first confined start only (20,000 files: 2.1-2.3 s, then 3-10 ms; end 2-3 ms).
   Left: an npm update that replaces the package by a rename walks it once more at the next start; a tree whose permissions the user may
-  not change, or that holds or lies in a write grant, is still the run's own and walked each time.
+  not change, or that holds or lies in a write grant, is still the run's own and walked each time; a file or folder *moved* into a kept
+  tree (not made there) keeps its own permissions, so confined agents cannot read it until `forget-programs` and the next start grant
+  the tree again (fails closed, untested).
 
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a

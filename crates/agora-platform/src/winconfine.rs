@@ -2669,11 +2669,17 @@ impl Confinement {
         // part of this run's own grants (nor of its ledger). One that cannot be kept is granted to the run, as before.
         // A folder this run writes never lies in, or holds, a kept tree, whoever kept it: it would take the tree's entry and be read by
         // every confined agent that reads programs, or let this agent change the programs they run. Refused before anything changes.
-        if let Some(listed) = sandbox
+        let listed = match sandbox
             .program_readers
             .as_ref()
-            .and_then(|f| ProgramReaders::read(f).ok().flatten())
+            .map(|f| ProgramReaders::read(f))
         {
+            // Fails closed (the follow-up to cab9bbb88): a file that cannot be read may list a tree this run would write in.
+            Some(Err(_)) => return Err(refused(SandboxRefusal::ProgramFolderOverlap)),
+            Some(Ok(listed)) => listed,
+            None => None,
+        };
+        if let Some(listed) = listed {
             // Only folders that exist are compared: a folder made later is made by the node below one checked here (the worktree, its
             // temp folder under %TEMP%), and a kept tree can never hold %TEMP% (`program_folder_opened` refuses it).
             if sandbox
@@ -2700,7 +2706,7 @@ impl Confinement {
             _ => None,
         };
         let kept: Vec<PathBuf> = match readers.as_mut() {
-            Some(r) => keepable_programs(sandbox)
+            Some(r) => keepable_programs(sandbox, &live_writes(dir))
                 .into_iter()
                 .filter(|p| p.exists() && r.keep(p))
                 .collect(),
@@ -3449,15 +3455,24 @@ impl ProgramReaders {
                     Some(id),
                     Some(path),
                 ) => {
-                    if let Some(id) = parse_object_id(id) {
-                        roots.push(KeptRoot {
-                            done: state == READERS_KEPT_LINE,
-                            id,
-                            path: path_from_ledger(path),
-                        });
-                    }
+                    let id = parse_object_id(id).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "a program readers line")
+                    })?;
+                    roots.push(KeptRoot {
+                        done: state == READERS_KEPT_LINE,
+                        id,
+                        path: path_from_ledger(path),
+                    });
                 }
-                _ => {}
+                (Some(""), None, None) => {}
+                // A line not understood makes the whole file unreadable, so the next save never drops a tree that may still carry the
+                // SID's entry: starts are refused (the guard fails closed) and the doctor names the file.
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "a program readers line",
+                    ))
+                }
             }
         }
         let sid_text = sid_text
@@ -3573,9 +3588,10 @@ fn open_kept_root(path: &Path) -> Option<(std::fs::File, (u64, u128))> {
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
-    // READ_CONTROL (the DACL) and the attributes.
+    // READ_CONTROL and WRITE_DAC (a folder whose permissions the user may not change, `Program Files`, is never kept, and costs no
+    // journal write at each start) and the attributes.
     let file = std::fs::OpenOptions::new()
-        .access_mode(0x0002_0000 | FILE_READ_ATTRIBUTES)
+        .access_mode(0x0002_0000 | 0x0004_0000 | FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
@@ -3666,13 +3682,14 @@ fn in_or_holds_checkout(dir: &Path) -> bool {
 /// a folder the run may write (its worktree, its private temp folder): a program inside a worktree must never give every confined agent
 /// a lasting read of that worktree, nor in or holding a git checkout. The node has already judged each by `program_folder_opened`'s
 /// refusals.
-fn keepable_programs(sandbox: &Sandbox) -> Vec<PathBuf> {
+fn keepable_programs(sandbox: &Sandbox, live_writes: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for p in &sandbox.programs {
         if !sandbox.read.contains(p)
             || out.contains(p)
             || !p.is_absolute()
             || sandbox.write.iter().any(|w| nested(p, w))
+            || live_writes.iter().any(|w| nested(p, w))
             || in_or_holds_checkout(p)
         {
             continue;
@@ -3704,7 +3721,16 @@ fn forget_in(file: &Path) -> io::Result<crate::ProgramReadsForgotten> {
     let mut left = Vec::new();
     for root in std::mem::take(&mut readers.roots) {
         match open_kept_root(&root.path) {
-            None => done.gone.push(root.path),
+            None => match std::fs::symlink_metadata(&root.path) {
+                Err(_) => done.gone.push(root.path),
+                // A link, a junction or a file under the name now: not the folder granted.
+                Ok(m) if !m.is_dir() || is_reparse(&m) => done.replaced.push(root.path),
+                // The folder is there but cannot be opened to change it: kept on the list.
+                Ok(_) => {
+                    done.failed.push(root.path.clone());
+                    left.push(root);
+                }
+            },
             // Another folder under the recorded name (moved, replaced): its permissions are not ours to change.
             Some((_, id)) if id != root.id => done.replaced.push(root.path),
             Some((held, _)) => match change_acl(&root.path, readers.sid.0, READ_MASK, false) {
@@ -3735,6 +3761,32 @@ pub(crate) fn program_reads_kept(file: &Path) -> io::Result<Vec<crate::KeptProgr
                 .collect()
         })
         .unwrap_or_default())
+}
+
+/// The folders that running agents write (each live ledger's labelled folders, in `dir`): a tree holding or inside one is never kept,
+/// or a running agent's worktree would take the tree's entry for every confined agent (the guard checks only the starting run's).
+fn live_writes(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        if !e.path().extension().is_some_and(|x| x == "acl") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(e.path()) else {
+            continue;
+        };
+        if !text.lines().next().is_some_and(owner_alive) {
+            continue;
+        }
+        out.extend(text.lines().filter_map(|l| {
+            l.strip_prefix(LABEL_LINE)
+                .and_then(|rest| rest.strip_prefix('\t'))
+                .map(path_from_ledger)
+        }));
+    }
+    out
 }
 
 /// Whether a ledger in `dir` belongs to a node that still runs (a confined agent of it may run).
@@ -6321,7 +6373,7 @@ mod program_readers_tests {
         // Above the write grant: the tree holds the worktree.
         sb.read = vec![root.clone()];
         sb.programs = vec![root.clone()];
-        let above = keepable_programs(&sb);
+        let above = keepable_programs(&sb, &[]);
         let file = root.join("data").join("program-readers");
         let listed = program_reads_kept(&file).unwrap();
         let _ = std::fs::remove_dir_all(&root);
@@ -6347,7 +6399,7 @@ mod program_readers_tests {
         // A folder holding a checkout directly below it is not kept either.
         let mut holding = sandbox(&root, &root);
         holding.write = vec![root.join("elsewhere")];
-        let keepable = keepable_programs(&holding);
+        let keepable = keepable_programs(&holding, &[]);
         let listed = program_reads_kept(&root.join("data").join("program-readers")).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert!(kept.is_empty());
@@ -6393,6 +6445,108 @@ mod program_readers_tests {
         assert_eq!(above, Some(SandboxRefusal::ProgramFolderOverlap));
         assert_eq!(elsewhere, None);
         assert_eq!(ledger_files, 0, "a refused start leaves no ledger");
+    }
+
+    /// A program readers file that cannot be read (a line not understood) refuses every confined start that names it, before anything
+    /// changes: it may list a tree the run would write in. The doctor's reading fails the same way.
+    #[test]
+    fn an_unreadable_program_readers_file_refuses_the_start() {
+        let root = scratch("unreadable");
+        let file = root.join("data").join("program-readers");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "sid\tS-1-5-21-1-2-3-4\nkept\tnot-an-id\tC:\\x\n").unwrap();
+        let sb = Sandbox {
+            write: vec![root.join("work")],
+            program_readers: Some(file.clone()),
+            ..Default::default()
+        };
+        let refused = Confinement::in_ledger_dir(
+            &sb,
+            &root.join("ledgers"),
+            Some(&random_sid_string().unwrap()),
+        )
+        .err()
+        .and_then(|e| crate::sandbox_refusal(&e));
+        let doctor = program_reads_kept(&file);
+        let kept_text = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(refused, Some(SandboxRefusal::ProgramFolderOverlap));
+        assert!(doctor.is_err());
+        assert!(
+            kept_text.contains("not-an-id"),
+            "never rewritten: {kept_text}"
+        );
+    }
+
+    /// A tree that holds a running agent's folder to write is never kept: that agent's worktree would take the tree's entry.
+    #[test]
+    fn a_tree_holding_a_running_agents_write_folder_is_not_kept() {
+        let root = scratch("live-write");
+        let program = root.join("tool");
+        tree(&program, 5);
+        let inside = program.join("work-of-a");
+        std::fs::create_dir_all(&inside).unwrap();
+        let ledgers = root.join("ledgers");
+        let a = Confinement::in_ledger_dir(
+            &Sandbox {
+                write: vec![inside.clone()],
+                ..Default::default()
+            },
+            &ledgers,
+            Some(&random_sid_string().unwrap()),
+        )
+        .unwrap();
+        let b = Confinement::in_ledger_dir(
+            &sandbox(&root, &program),
+            &ledgers,
+            Some(&random_sid_string().unwrap()),
+        )
+        .unwrap();
+        let kept = b.kept_programs.clone();
+        drop(b);
+        drop(a);
+        let listed = program_reads_kept(&root.join("data").join("program-readers")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(kept.is_empty());
+        assert!(listed.is_empty(), "{listed:?}");
+    }
+
+    /// A tree whose permissions the user may not change (as `Program Files`) is never kept and never journalled: no write at each
+    /// start.
+    #[test]
+    fn a_tree_the_user_may_not_change_is_not_journalled() {
+        let root = scratch("unchangeable-root");
+        let program = root.join("tool");
+        tree(&program, 3);
+        let user = format!("*{}", current_user_sid_text().unwrap());
+        let _ = std::process::Command::new("icacls")
+            .arg(&program)
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                &format!("{user}:(OI)(CI)(RX,D,DC)"),
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "/grant:r",
+                "*S-1-3-4:(OI)(CI)(RX,D,DC)",
+            ])
+            .output();
+        let file = root.join("data").join("program-readers");
+        let c = Confinement::in_ledger_dir(
+            &sandbox(&root, &program),
+            &root.join("ledgers"),
+            Some(&random_sid_string().unwrap()),
+        )
+        .unwrap();
+        let kept = c.kept_programs.clone();
+        drop(c);
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
+        assert!(kept.is_empty());
+        assert!(!text.contains("tool"), "{text}");
     }
 
     /// npm's update replaces a package folder by a rename: the folder moved in carries no entry, so the next start grants it again.

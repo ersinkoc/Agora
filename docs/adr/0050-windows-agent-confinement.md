@@ -416,7 +416,12 @@ follow-up.
   program, so no project folder is ever kept). A bare-named program's own folder stays read on itself only (`read_here`), per run.
 - **A later run** (agent-249's read): a folder any run would write that lies in, or holds, a tree on the list, whoever kept it, refuses
   that start before anything changes (`agent.sandbox_unavailable`, reason `program_folder_overlap`): its worktree would take the tree's
-  entry and be read by every confined agent, or it could change the programs they run.
+  entry and be read by every confined agent, or it could change the programs they run. The check fails closed: a program readers
+  file that cannot be read, or holds a line not understood (never rewritten then), refuses every confined start with the same reason,
+  and the doctor names the file (follow-up to cab9bbb88, the advisor's and agent-249's read). A tree that holds or lies in a folder a
+  running agent writes (the live ledgers' labelled folders) is not kept either, and a tree whose permissions the user may not change
+  (`Program Files`) is never journalled, so it costs no write at each start. A program readers file from a later version with a line this
+  one does not know (after a downgrade) therefore refuses every confined start until the file is removed (agent-249's note).
 - **Where.** The SID and the list are one owner-only file, `<data>/program-readers`, made at the first confined start that keeps a tree
   (never while confinement is off). Lines: `sid`, then `kept` or `pending`, the folder's volume serial and file ID, and its path.
 - **The token.** The SID joins the restricting list (after the agent's SID, before `Everyone` and `Users`) only for a run that reads a
@@ -437,7 +442,7 @@ follow-up.
   | 2,000 | 190 ms / 188 ms | 200 ms / 2 ms | 3 ms / 2 ms | 189 ms |
   | 20,000 | 2.12–2.16 s / 1.87–1.88 s | 2.07–2.30 s / 2–3 ms | 3–10 ms / 2 ms | 1.89–2.11 s |
 
-  The second 20,000 row's 10 ms later start includes the check of a later run's write grants against every kept tree (below).
+  The 10 ms later start includes the check of a later run's write grants against every kept tree (below).
 - **Tests** (Windows, `program_readers_tests`): a kept tree is granted to the SID and not the run's, is in no ledger, survives the run's
   end, is read by the run and by another agent, takes a file added in place, and is forgotten; the token's restricting list and default
   DACL; a tree inside or holding a write grant is the run's own; a folder replaced by a rename is granted again and forget leaves a
