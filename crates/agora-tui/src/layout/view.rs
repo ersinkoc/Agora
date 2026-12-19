@@ -1990,7 +1990,7 @@ mod tests {
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();
         assert_eq!(lines[1], "  tui-board-col-backlog");
-        assert_eq!(lines[2], "    Fix the header");
+        assert_eq!(lines[2], "    Fix the header · t1");
         assert_eq!(lines.last().map(String::as_str), Some("tui-tasks-give"));
     }
 

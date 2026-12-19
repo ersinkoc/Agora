@@ -131,7 +131,10 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   expand under the selected card, with up to three paths and a count for the rest. Empty columns explain what belongs there.
   Each lane draws up to 200 cards and counts the rest. Press `a` or `M` to cycle the agent or machine filter, including **All**.
   Press `G` to cycle **Column**, **Agent**, and **Machine** where the project spans at least two machines. Grouped cards keep
-  their task status and existing keyboard actions.
+  their task status and existing keyboard actions. Each card ends with its number (`t-6641`), and the details show it first; a card
+  the board has not recorded yet has none. `/` opens a filter line: each word typed must be part of a card's number, title, labels,
+  parent's title, agent or machine, so `6641`, `T-6641` and `6641 parser` find `t-6641`. The cards follow as it is typed, Enter
+  keeps the filter and Esc clears it (t-10886). The snapshot carries no task description, so the terminal's filter leaves it out.
   Enter or `g` on a Backlog task is "Give to an agent": the same agents as the web window's picker (running agents of the project on a connected machine,
   no plain shells, not closed or interrupted, helpers under their parent), each with kind, machine, state and "does not ask" when it acts
   without asking (a launch option, a current mode that skips approvals, or a config option on a value that skips them: the hub replays

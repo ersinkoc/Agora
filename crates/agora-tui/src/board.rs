@@ -200,11 +200,43 @@ pub struct BoardOptions {
     group: Group,
     agent: Option<String>,
     machine: Option<String>,
+    /// t-10886: the words typed after `/`, as typed (UTF-8 bytes, one key at a time); a card matches when each word is part of its
+    /// id, title, labels, parent's title, agent or machine ([`find_words`]).
+    find: Vec<u8>,
+    /// `/` was pressed and Enter or Esc not yet: every key goes into [`BoardOptions::find`].
+    finding: bool,
 }
 
+/// The most bytes the board's find line keeps (a task id is 32 at most; a few words beside it).
+const FIND_MAX: usize = 120;
+
 impl BoardOptions {
-    /// Handle the local board controls. Lowercase m, g, and f keep their existing task actions.
+    /// What the find line holds, as text.
+    pub fn find_text(&self) -> String {
+        String::from_utf8_lossy(&self.find).into_owned()
+    }
+
+    /// Whether the find line is being typed (its keys are not the board's).
+    pub fn finding(&self) -> bool {
+        self.finding
+    }
+
+    /// Handle the local board controls. Lowercase m, g, and f keep their existing task actions. `/` starts the find line (t-10886):
+    /// what is typed then filters the cards as it is typed, Enter keeps it, Esc clears it, ⌫ takes a character back.
     pub fn handle(&mut self, key: u8, board: &Board) -> bool {
+        if self.finding {
+            match key {
+                b'\r' | b'\n' => self.finding = false,
+                0x1b => {
+                    self.finding = false;
+                    self.find.clear();
+                }
+                0x7f | 0x08 => while self.find.pop().is_some_and(|b| b & 0xC0 == 0x80) {},
+                b if b >= 0x20 && self.find.len() < FIND_MAX => self.find.push(b),
+                _ => {}
+            }
+            return true;
+        }
         fn cycle(value: &mut Option<String>, choices: &[(String, String)]) -> bool {
             if choices.is_empty() && value.is_none() {
                 return false;
@@ -218,6 +250,10 @@ impl BoardOptions {
             true
         }
         match key {
+            b'/' => {
+                self.finding = true;
+                true
+            }
             b'a' => cycle(&mut self.agent, &board.agents),
             b'M' => cycle(&mut self.machine, &board.machines),
             b'G' => {
@@ -603,8 +639,33 @@ pub fn board_for_writer(
                 .entry(machine_id)
                 .or_insert_with(|| one_line(&machine_label(s, machine_id, t), NAME_MAX));
         }
+        // t-10886: the find line's words, each part of the card's id, title, labels, parent's title, agent or machine.
+        let found = options.find.is_empty() || {
+            let labels = task
+                .fields
+                .as_ref()
+                .map(|f| f.labels.join(" "))
+                .unwrap_or_default();
+            let parent = task
+                .parent_task_id
+                .as_deref()
+                .and_then(|p| titles.get(p).copied())
+                .unwrap_or_default();
+            find_words(
+                &options.find_text(),
+                &[
+                    shown_id(&task.task_id).unwrap_or_default(),
+                    &task.title,
+                    &labels,
+                    parent,
+                    agent_choices.get(owner_id).map_or("", String::as_str),
+                    machine_choices.get(machine_id).map_or("", String::as_str),
+                ],
+            )
+        };
         if options.agent.as_deref().is_none_or(|id| id == owner_id)
             && options.machine.as_deref().is_none_or(|id| id == machine_id)
+            && found
         {
             rows.push((task, owner_id, agent, machine_id));
         }
@@ -1011,6 +1072,22 @@ fn column_name(column: Column) -> &'static str {
     }
 }
 
+/// t-10886: a task's id as people and agents name it (`t-6641`), or `None` for a card the board has not recorded yet (a local board's
+/// `local:` id) or none.
+pub fn shown_id(task_id: &str) -> Option<&str> {
+    (!task_id.is_empty() && !task_id.starts_with("local:")).then_some(task_id)
+}
+
+/// t-10886: whether every word of `query` is part of one of `fields`, case ignored: "t-6641", "T-6641" and "6641" find `t-6641`, and
+/// "6641 codex" finds it held by a Codex agent. An empty query finds everything.
+pub fn find_words(query: &str, fields: &[&str]) -> bool {
+    let fields: Vec<String> = fields.iter().map(|f| f.to_lowercase()).collect();
+    query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .all(|word| fields.iter().any(|f| f.contains(&word)))
+}
+
 fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, String)> {
     let count = |n: usize| ("count", Arg::Num(i64::try_from(n).unwrap_or(i64::MAX)));
     let mut out = Vec::new();
@@ -1018,7 +1095,10 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
         out.push((LineKind::Quiet, flow.clone()));
     }
     if b.is_empty() {
-        let id = if b.options.agent.is_some() || b.options.machine.is_some() {
+        let id = if b.options.agent.is_some()
+            || b.options.machine.is_some()
+            || !b.options.find.is_empty()
+        {
             key!("tui-board-no-matches")
         } else {
             key!("tui-board-empty")
@@ -1131,6 +1211,11 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
                         &[("parent", Arg::Str(card.parent.clone()))]
                     )
                 ));
+            }
+            // t-10886: its number last, as people and agents name it (t-6641); a card the board has not recorded yet has none.
+            if let Some(id) = shown_id(&card.task_id) {
+                line.push_str(" · ");
+                line.push_str(&one_line(id, tasks::TASK_ID_BYTES));
             }
             out.push((LineKind::Card(n), line));
             if selected == Some(n) {
@@ -1374,6 +1459,19 @@ pub fn draw_board(
             ),
         ],
     );
+    // t-10886: the find line, or the key that opens it.
+    let find = b.options.find_text();
+    let controls = if b.options.finding || !find.is_empty() {
+        format!(
+            "{controls} · {}",
+            t(
+                key!("tui-board-find-text"),
+                &[("text", Arg::Str(crate::render::plain(&find)))]
+            )
+        )
+    } else {
+        format!("{controls} · {}", t(key!("tui-board-find"), &[]))
+    };
     let controls = if b.partial {
         format!("{}  {controls}", t(key!("tui-board-partial"), &[]))
     } else {
@@ -1401,6 +1499,12 @@ pub fn draw_board(
         },
         &[],
     ));
+    // While the find line is typed, its keys are said instead of the board's.
+    let keys = if b.options.finding {
+        vec![t(key!("tui-board-find-keys"), &[])]
+    } else {
+        keys
+    };
     let mut heads = vec![head, Line::styled(controls, dim)];
     heads.extend(b.flow.as_ref().map(|flow| Line::styled(flow.clone(), dim)));
     parts(f, &heads, body, footer(banner, notice, keys.join(" · ")));
@@ -2243,13 +2347,13 @@ mod tests {
         let lines = board_lines(&b, &text);
         let words: Vec<&str> = lines.iter().map(|(_, l)| l.as_str()).collect();
         assert_eq!(words[0], "tui-board-col-backlog count=2");
-        assert_eq!(words[1], "  Fix the [2Jlogin redirect");
-        assert_eq!(words[2], "  tui-board-untitled");
+        assert_eq!(words[1], "  Fix the [2Jlogin redirect · t1");
+        assert_eq!(words[2], "  tui-board-untitled · t5");
         assert!(words.contains(&"tui-board-col-doing count=1"));
         assert!(words
             .iter()
             .any(|l| l.starts_with("  Write docs · claude · ")
-                && l.ends_with(" · tui-state-working · mac")));
+                && l.ends_with(" · tui-state-working · mac · t2")));
         // Another project's task is not on this board.
         assert!(!words.iter().any(|l| l.contains("Other project")));
         assert_eq!(
@@ -2371,9 +2475,12 @@ mod tests {
             lines.contains(&"tui-board-col-review count=1".to_string()),
             "{lines:?}"
         );
-        assert!(lines.contains(&"  Parent · 1/2".to_string()), "{lines:?}");
         assert!(
-            lines.contains(&"  Child two  · tui-board-part-of parent=Parent".to_string()),
+            lines.contains(&"  Parent · 1/2 · t2".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"  Child two  · tui-board-part-of parent=Parent · t4".to_string()),
             "{lines:?}"
         );
         assert!(
@@ -2419,6 +2526,107 @@ mod tests {
             ..task("t9", "Held by the hub", "", false)
         }];
         assert!(offered(&s), "the hub already holds a card of it");
+    }
+
+    /// t-10886: every card ends with its number (none for a card the board has not recorded yet), and `/` opens a find line whose words
+    /// must each be part of the card's id, title, labels, parent's title, agent or machine: "6641", "T-6641" and "6641 parser" find
+    /// t-6641. Its keys are its own until Enter keeps it or Esc clears it.
+    #[test]
+    fn the_board_shows_each_tasks_number_and_finds_a_task_by_it() {
+        let mut s = snapshot();
+        let mut docs = task("t-7000", "Fix the docs", "", false);
+        docs.fields = Some(agora_protocol::v1::TaskFields {
+            labels: vec!["manual".into()],
+            ..Default::default()
+        });
+        s.tasks = vec![
+            task("t-6641", "Port the parser", "mac/agent-1", false),
+            docs,
+            task("local:3:mac:t-1", "Not recorded yet", "", false),
+        ];
+        let mut options = BoardOptions::default();
+        let all = board_with(&s, "p1", &[], &options, &text);
+        assert_eq!(all.cards().len(), 3);
+        let lines = board_lines(&all, &text);
+        let line = |title: &str| {
+            lines
+                .iter()
+                .find(|(_, l)| l.contains(title))
+                .map(|(_, l)| l.clone())
+                .unwrap()
+        };
+        assert!(line("Port the parser").ends_with(" · t-6641"), "{lines:?}");
+        assert!(line("Fix the docs").ends_with(" · t-7000"), "{lines:?}");
+        assert!(!line("Not recorded yet").contains("local:"), "{lines:?}");
+        let found = |options: &BoardOptions| {
+            let mut ids = board_with(&s, "p1", &[], options, &text)
+                .cards()
+                .iter()
+                .map(|(_, c)| c.task_id.clone())
+                .collect::<Vec<_>>();
+            ids.sort();
+            ids
+        };
+        assert!(options.handle(b'/', &all));
+        assert!(options.finding());
+        for k in b"T-6641" {
+            assert!(options.handle(*k, &all), "typed keys are the find line's");
+        }
+        assert_eq!(found(&options), ["t-6641"]);
+        assert!(options.handle(b'\r', &all));
+        assert!(!options.finding());
+        assert!(
+            !options.handle(b'j', &all),
+            "after Enter keys are the board's again"
+        );
+        assert_eq!(found(&options), ["t-6641"], "Enter keeps the filter");
+        for (typed, want) in [
+            ("6641", vec!["t-6641"]),
+            ("6641 parser", vec!["t-6641"]),
+            ("MANUAL", vec!["t-7000"]),
+            ("t-", vec!["t-6641", "t-7000"]),
+        ] {
+            options.find = typed.as_bytes().to_vec();
+            assert_eq!(found(&options), want, "{typed}");
+        }
+        options.find = b"6641 manual".to_vec();
+        let none = board_with(&s, "p1", &[], &options, &text);
+        assert!(none.cards().is_empty());
+        assert_eq!(board_lines(&none, &text)[0].1, "tui-board-no-matches");
+        // ⌫ takes back a whole character; Esc clears the line and gives the keys back.
+        assert!(options.handle(b'/', &none));
+        for k in "ç".as_bytes() {
+            assert!(options.handle(*k, &none));
+        }
+        assert!(options.handle(0x7f, &none));
+        assert_eq!(options.find_text(), "6641 manual");
+        assert!(options.handle(0x1b, &none));
+        assert!(!options.finding() && options.find.is_empty());
+        assert_eq!(found(&options).len(), 3);
+        assert_eq!(shown_id("t-1"), Some("t-1"));
+        assert_eq!(shown_id("local:3:mac:t-1"), None);
+        assert_eq!(shown_id(""), None);
+        // The details say the number first, under the title; a card not recorded yet says none.
+        let detail = |id: &str| {
+            let card = all
+                .cards()
+                .into_iter()
+                .find(|(_, c)| c.task_id == id)
+                .unwrap()
+                .1;
+            tasks::detail_lines(
+                Some(card),
+                &agora_protocol::v1::TaskReadResult::default(),
+                None,
+                0,
+                &|_| String::new(),
+                &text,
+            )
+        };
+        assert_eq!(detail("t-6641")[0], "t-6641");
+        assert!(detail("local:3:mac:t-1")
+            .iter()
+            .all(|l| !l.contains("local:")));
     }
 
     #[test]
@@ -2853,7 +3061,7 @@ mod tests {
         );
         let lines: Vec<String> = board_lines(&b, &text).into_iter().map(|(_, l)| l).collect();
         assert!(
-            lines.contains(&"  Offered  · tui-board-offered".to_string()),
+            lines.contains(&"  Offered  · tui-board-offered · t1".to_string()),
             "{lines:?}"
         );
     }

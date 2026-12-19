@@ -473,6 +473,10 @@ tui-board-flow-stopped-all = Akış durduruldu.
 tui-board-flow-no-run = Bu görevin durdurulacak bir akış çalışması yok.
 tui-board-flow-none = Bu tahtada çalışan bir akış yok.
 tui-board-controls = G grupla: { $group } · a ajan: { $agent } · M makine: { $machine }
+# t-10886: the board's find line (`/`): words that each match a task's number, title, labels, parent's title, agent or machine.
+tui-board-find = / süz
+tui-board-find-text = / süz: { $text }
+tui-board-find-keys = Bir görevin numarasını, başlığını, etiketini, ajanını ya da makinesini yazın · Enter süzgeci korur · Esc temizler
 tui-board-lane = { $name } ({ $count })
 tui-board-keys = ↑↓ seç · q geri · Enter/g ver · m sun · r rapor · c konuşma · f dosyalar · h geçmiş · S ayarlar
 tui-board-keys-viewer = ↑↓ seç · c konuşma · f dosyalar · h geçmiş · q veya Esc geri
@@ -1134,17 +1138,3 @@ tui-rename-done = Makinenin adı artık { $name }.
 tui-rename-cleared = { $machine } makinesinin özel adı kaldırıldı.
 tui-rename-failed = Makine adlandırılamadı ({ $code }).
 tui-rename-old-hub = Agora’nız henüz makineleri adlandıramıyor. Önce onu güncelleyin.
-
-## ADR-0134 (t-6790): bir başlatmanın hangi hesapla açılacağı, pencerenin başlatması gibi sorulur.
-tui-start-account-pick = Hangi hesapla başlasın? Enter ilkini korur.
-tui-start-account-machine = Bu makinenin seçimi ({ $label })
-tui-start-account-machine-unknown = Bu makinenin seçimi
-tui-start-account-own = Aracın kendi oturum açması
-tui-start-account-row = { $label } ({ $status })
-tui-start-account-status-ready = oturum açık
-tui-start-account-status-needs-login = oturum açılması gerekiyor
-tui-start-account-status-unknown = denetlenmedi
-tui-start-account-status-unavailable = denetlenemiyor
-tui-start-account-needs-login = Oturum açılması gereken bir hesap: o makinede agora node account login { $id } komutunu çalıştırın
-tui-start-account-failed = Bu makinenin hesapları listelenemedi ({ $code }). Bu makinenin seçimiyle başlıyor.
-tui-start-account-refused = Ajan o hesapla başlatılmadı. Yerine başka bir şey kullanılmadı.

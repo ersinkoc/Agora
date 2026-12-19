@@ -330,6 +330,10 @@ pub fn detail_lines(
     t: Text<'_>,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    // t-10886: its number first, under the title, as people and agents name it.
+    if let Some(id) = card.and_then(|card| super::shown_id(&card.task_id)) {
+        out.push(one_line(id, TASK_ID_BYTES));
+    }
     if let Some(fields) = card.and_then(|card| card.fields.as_ref()) {
         if fields.priority() != TaskPriority::Unspecified {
             out.push(t(priority_key(fields.priority()), &[]));
