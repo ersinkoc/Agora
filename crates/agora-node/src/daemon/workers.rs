@@ -728,6 +728,9 @@ pub(super) fn notice_ports(
     use crate::preview_notice::{next_wait, Notice, EVERY};
     let mut notice = Notice::default();
     let mut scan = agora_platform::ListenerScan::new();
+    // The agents of the last round: when they change, the sockets no agent held are looked at again (an agent's process can listen
+    // before the supervisor has put it in its place, t-6088).
+    let mut agents: Vec<(agora_core::AgentId, u32)> = Vec::new();
     let mut wait = EVERY;
     loop {
         let waited = Instant::now();
@@ -744,8 +747,13 @@ pub(super) fn notice_ports(
             // Nothing runs: nothing is remembered, and the next agent starts from a fresh table.
             notice = Notice::default();
             scan = agora_platform::ListenerScan::new();
+            agents.clear();
             wait = EVERY;
             continue;
+        }
+        if roots != agents {
+            scan.forget_unowned();
+            agents.clone_from(&roots);
         }
         let began = Instant::now();
         let tree = |root: u32| {

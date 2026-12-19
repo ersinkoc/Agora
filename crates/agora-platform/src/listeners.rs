@@ -44,6 +44,14 @@ impl ListenerScan {
         Self::default()
     }
 
+    /// Forgets the listening sockets no given process held when they were first seen, so the next round looks for their owners again.
+    /// The node calls it when the set of agents changes: a process may listen before the node knows it as an agent's (an agent's
+    /// process is started without the supervisor's lock and put in its place after, t-6088), and its socket would otherwise stay
+    /// no-one's while it listens.
+    pub fn forget_unowned(&mut self) {
+        self.known.retain(|_, (_, owner)| owner.is_some());
+    }
+
     /// Whether the last round looked for owners among the processes (a new listening socket): such a round costs in proportion to
     /// their descriptors, and the others in proportion to the machine's listeners.
     pub fn looked(&self) -> bool {
@@ -603,6 +611,39 @@ mod tests {
             }
             assert!(*made == 0 || *made >= started, "{made} before {started}");
         }
+    }
+
+    /// A socket first seen with no owner among the processes asked about is looked at again after `forget_unowned`, and found then.
+    #[test]
+    fn an_unowned_socket_is_looked_at_again_once_forgotten() {
+        let mut scan = ListenerScan::new();
+        let table = || vec![(7u64, 5173u16)];
+        let asked = std::cell::Cell::new(0);
+        let owners = |pids: &[u32], wanted: &[u64]| {
+            asked.set(asked.get() + 1);
+            wanted
+                .iter()
+                .filter(|_| pids.contains(&42))
+                .map(|i| (*i, 42))
+                .collect::<HashMap<u64, u32>>()
+        };
+        // The agent is not known yet: the socket is no-one's, and is not looked at again.
+        assert!(scan.settle(table(), Vec::new, owners).is_empty());
+        assert!(scan.settle(table(), || vec![42], owners).is_empty());
+        assert_eq!(asked.get(), 1);
+        scan.forget_unowned();
+        assert_eq!(
+            scan.settle(table(), || vec![42], owners),
+            [Listener {
+                pid: 42,
+                port: 5173
+            }]
+        );
+        assert!(scan.looked());
+        // An owned socket is kept: forgetting the unowned ones asks nothing again.
+        scan.forget_unowned();
+        assert_eq!(scan.settle(table(), || vec![42], owners).len(), 1);
+        assert_eq!(asked.get(), 2);
     }
 
     /// On this machine the kernel's socket diagnostics and `/proc/net/tcp{,6}` name the same listeners: a loopback one (and an IPv6
