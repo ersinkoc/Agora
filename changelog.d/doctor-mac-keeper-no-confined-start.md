@@ -1,0 +1,1 @@
+- On a Mac, `agora doctor` now names an agent keeper that is too old to start confined agents although its link version looks current, and says how to replace it (ADR-0160 Amendment B).

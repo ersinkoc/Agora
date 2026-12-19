@@ -69,6 +69,8 @@ pub struct HolderSession {
     /// ADR-0160 Amendment B decision 2: this session has kept a confined terminal agent: a `StartConfined` it answered, or a held confined
     /// agent the node took up from its record after the fresh check. The evidence belongs to the session: a new session has none.
     confined_kept: AtomicBool,
+    /// The node's home, where the keeper's note for `agora doctor` is left ([`crate::holder_note::note_no_confined_start`]).
+    home: PathBuf,
 }
 
 /// ADR-0162 (b): how a login reaches an agent the holder starts, chosen from the link version agreed with the holder before any pipe
@@ -169,6 +171,10 @@ impl HolderSession {
         match self.call(|c| c.runs_confined_start()) {
             Ok(answer) => {
                 let _ = self.runs_confined.set(answer);
+                if !answer && self.link_version >= crate::holder_link::LINK_VERSION_CONFINED {
+                    // A keeper from before step 7: its link version passes the doctor's check, so the doctor reads this note instead.
+                    crate::holder_note::note_no_confined_start(&self.home, self.pid, self.start);
+                }
                 answer
             }
             Err(_) => false,
@@ -784,6 +790,7 @@ fn open(
         link_version,
         runs_confined: std::sync::OnceLock::new(),
         confined_kept: AtomicBool::new(false),
+        home: setup.home.clone(),
     });
     Ok(Opened {
         session,

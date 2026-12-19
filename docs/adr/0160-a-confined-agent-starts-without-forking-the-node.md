@@ -365,8 +365,11 @@ pushed.
     redials once. The word is never offered with `node.holder.confined.v1` (they are for different systems, and the capability
     function drops it if the other is on). The hub agrees on it and publishes it (37 of the 48 words, counted at the build). The
     window's `confinedStopping` counts only the confined agents without a terminal as stopping on a machine with the word (an agent
-    whose terminal is not known counts as stopping), and the word joins the window's keep-list. Not in this slice: the `agora doctor`
-    line for a macOS keeper that answered `NotHere`.
+    whose terminal is not known counts as stopping), and the word joins the window's keep-list. The `agora doctor` line for a macOS keeper that
+    answered `NotHere` followed (t-10885): the session notes the answer to its probe in `run/hold.nostep` (`pid start`, beside
+    `hold.link`), and the doctor's `confined-held-no-step-keeper` (a warning) names that keeper while it runs, since its version passes
+    `confined-held-old-keeper`'s check. The note is written when the probe is first asked (the first confined start), so a keeper
+    nobody has asked is not named yet.
 - **What differs from the text above:**
   - **A switch.** A confined start goes through the holder unless the node's policy says `sandbox.hold = off` (any value but `on`
     or `off` is off too, and a line not understood). It is read when the node starts, as every policy line is. `agora doctor` says

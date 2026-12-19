@@ -107,6 +107,29 @@ impl RunningHolder {
     }
 }
 
+/// `<home>/run/hold.nostep`: `pid start` of a keeper that answered the confined-start probe `NotHere` (a macOS keeper from before
+/// ADR-0160 step 7: it negotiates link version 7 and runs no confined start).
+fn no_step_path(home: &Path) -> PathBuf {
+    home.join("run").join("hold.nostep")
+}
+
+/// ADR-0160 Amendment B: records that the keeper `pid` (started at `start`) does not run a confined start, so `agora doctor`, which
+/// cannot ask the keeper, can name it although its link version passes. Best effort, like [`write`].
+pub fn note_no_confined_start(home: &Path, pid: u32, start: u64) {
+    let _ =
+        agora_platform::write_private(&no_step_path(home), format!("{pid} {start}\n").as_bytes());
+}
+
+/// The running keeper's pid when the note says it does not run a confined start; `None` for no note, a note for another process
+/// (a recycled pid or a replaced keeper) or a keeper that ended.
+pub(crate) fn keeper_without_confined_start(home: &Path) -> Option<u32> {
+    let running = running_holder(home)?;
+    let text = std::fs::read_to_string(no_step_path(home)).ok()?;
+    let mut w = text.split_whitespace();
+    let (pid, start): (u32, u64) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+    (pid == running.pid && start == running.start).then_some(pid)
+}
+
 /// Read the version without contacting the holder. A reused PID does not validate the old note.
 pub(crate) fn running_holder(home: &Path) -> Option<RunningHolder> {
     if !agora_platform::HOLDER_BUILT {
@@ -218,5 +241,29 @@ mod tests {
         // The same holder seen at another version (a test, or a misreport) is said again.
         assert!(note_refused(&h, 1));
         let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// ADR-0160 Amendment B: the note names the running keeper it was written for, and nothing else.
+    #[test]
+    fn a_keeper_that_runs_no_confined_start_is_named_only_while_it_runs() {
+        if !agora_platform::HOLDER_BUILT {
+            return;
+        }
+        let h = home("nostep");
+        let me = std::process::id();
+        let start = agora_platform::process_start_time(me).unwrap();
+        assert_eq!(keeper_without_confined_start(&h), None);
+        write(&h, 7, me, start);
+        assert_eq!(keeper_without_confined_start(&h), None, "no note yet");
+        note_no_confined_start(&h, me, start);
+        assert_eq!(keeper_without_confined_start(&h), Some(me));
+        note_no_confined_start(&h, me, start + 1);
+        assert_eq!(
+            keeper_without_confined_start(&h),
+            None,
+            "another start time"
+        );
+        std::fs::write(no_step_path(&h), "garbage").unwrap();
+        assert_eq!(keeper_without_confined_start(&h), None);
     }
 }

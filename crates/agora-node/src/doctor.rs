@@ -416,6 +416,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
             std::env::consts::OS,
             policy.sandbox.hold(),
             crate::holder_note::running_holder(&inputs.agora_home).map(|h| (h.pid, h.version)),
+            crate::holder_note::keeper_without_confined_start(&inputs.agora_home),
         ));
         out.extend(shm_check(namespaces));
         // t-2858: the folder the doctor runs in (normally the project's), when a confined start there would be refused for its label
@@ -1176,12 +1177,26 @@ fn hold_check(os: &str, hold: bool) -> Option<Check> {
 /// node agreed with it) older than link version 7 answers every confined start `NotHere`, so the local service starts them and they end
 /// with it until the keeper is replaced (`confined-held-old-keeper`, detail: the version, `$pid`). Nothing with no keeper running (the
 /// next start runs a current one), with `sandbox.hold` off, or on other systems.
-fn hold_keeper_check(os: &str, hold: bool, running: Option<(u32, u16)>) -> Option<Check> {
+///
+/// ADR-0160 Amendment B: a macOS keeper from before step 7 negotiates version 7 and answers every confined start `NotHere`, so its
+/// version passes; the node noted that answer (`no_step`: that keeper's pid), and the line then names the same keeper without a version
+/// (detail empty, the wording says it runs no confined start).
+fn hold_keeper_check(
+    os: &str,
+    hold: bool,
+    running: Option<(u32, u16)>,
+    no_step: Option<u32>,
+) -> Option<Check> {
     let (pid, version) = running?;
-    if !matches!(os, "linux" | "macos")
-        || !hold
-        || version >= crate::holder_link::LINK_VERSION_CONFINED
-    {
+    if !matches!(os, "linux" | "macos") || !hold {
+        return None;
+    }
+    if version >= crate::holder_link::LINK_VERSION_CONFINED {
+        if os == "macos" && no_step == Some(pid) {
+            let mut c = check("confined-held-no-step-keeper", Status::Warn, "");
+            c.args.push(("pid", pid.to_string()));
+            return Some(c);
+        }
         return None;
     }
     let mut c = check(
@@ -1931,19 +1946,35 @@ mod tests {
     #[test]
     fn the_doctor_names_a_keeper_too_old_to_hold_confined_agents() {
         use crate::holder_link::LINK_VERSION_CONFINED as V7;
-        let old = hold_keeper_check("linux", true, Some((42, V7 - 1))).unwrap();
+        let old = hold_keeper_check("linux", true, Some((42, V7 - 1)), None).unwrap();
         assert_eq!(
             (old.id, old.status),
             ("confined-held-old-keeper", Status::Warn)
         );
         assert_eq!(old.detail, (V7 - 1).to_string());
         assert!(old.args.contains(&("pid", "42".to_string())));
-        assert!(hold_keeper_check("macos", true, Some((42, 3))).is_some());
-        assert!(hold_keeper_check("linux", true, Some((42, V7))).is_none());
-        assert!(hold_keeper_check("linux", true, Some((42, V7 + 1))).is_none());
-        assert!(hold_keeper_check("linux", true, None).is_none());
-        assert!(hold_keeper_check("linux", false, Some((42, 3))).is_none());
-        assert!(hold_keeper_check("windows", true, Some((42, 3))).is_none());
+        assert!(hold_keeper_check("macos", true, Some((42, 3)), None).is_some());
+        assert!(hold_keeper_check("linux", true, Some((42, V7)), None).is_none());
+        assert!(hold_keeper_check("linux", true, Some((42, V7 + 1)), None).is_none());
+        assert!(hold_keeper_check("linux", true, None, None).is_none());
+        assert!(hold_keeper_check("linux", false, Some((42, 3)), None).is_none());
+        assert!(hold_keeper_check("windows", true, Some((42, 3)), None).is_none());
+    }
+
+    /// ADR-0160 Amendment B: a macOS keeper that passes the version check but answered a confined start `NotHere` is named, on macOS only.
+    #[test]
+    fn the_doctor_names_a_mac_keeper_that_runs_no_confined_start() {
+        use crate::holder_link::LINK_VERSION_CONFINED as V7;
+        let c = hold_keeper_check("macos", true, Some((42, V7)), Some(42)).unwrap();
+        assert_eq!(
+            (c.id, c.status),
+            ("confined-held-no-step-keeper", Status::Warn)
+        );
+        assert!(c.args.contains(&("pid", "42".to_string())));
+        assert!(hold_keeper_check("macos", true, Some((42, V7)), Some(7)).is_none());
+        assert!(hold_keeper_check("macos", true, Some((42, V7)), None).is_none());
+        assert!(hold_keeper_check("macos", false, Some((42, V7)), Some(42)).is_none());
+        assert!(hold_keeper_check("linux", true, Some((42, V7)), Some(42)).is_none());
     }
 
     #[test]

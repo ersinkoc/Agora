@@ -429,7 +429,7 @@ checks that the process ID in the note still has that start time. For version 1 
 exit status unchanged) with the process ID, the version and the number of agents it keeps (from `run/hold.pid`), which run on unseen,
 and says to run `agora down --agents`, then `agora`; `agora status` prints the same in a line under the node. On Unix `agora doctor` also
 prints `holder-link-legacy` for version 3 once a kind gets its login by descriptor ("Passing a login" below), with the process ID, version
-and upgrade instructions (ADR-0137). These checks only read the notes.
+and upgrade instructions (ADR-0137). On macOS the node also notes a keeper that answered the confined-start probe `NotHere` (one from before step 7) in `run/hold.nostep` (`pid start`), and `agora doctor` prints `confined-held-no-step-keeper` for it while that process runs. These checks only read the notes.
 
 ## Terminals inside the frame (Windows, M2.6)
 

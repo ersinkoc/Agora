@@ -41,4 +41,4 @@ run `agora down --agents`.
 Run `agora doctor`. **confined-held** says it is on by default and how to turn it off. **confined-not-held** says your policy
 turned it off. **confined-held-old-keeper** says an older keeper (from before this was possible) is still running and cannot hold
 confined agents yet; it goes when none of its agents run any more, or when you run `agora down --agents` and then `agora` while
-those agents can stop.
+those agents can stop. **confined-held-no-step-keeper** says the same of a Mac keeper old enough to refuse every confined start, found once a confined agent has been asked for.
