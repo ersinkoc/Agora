@@ -264,7 +264,11 @@ impl PreviewNet {
         let g = self.lock();
         let config = g.config.as_ref()?;
         if host_port(host) != Some(config.hub_port) {
-            return None;
+            // ADR-0194: the desktop app's page is asked for through its loopback tunnel, on a port that is not the hub's own; the previews
+            // it frames are loopback mirrors of the pool's ports (`http://127.0.0.1:<port>`), whose ports the hub cannot know (the shell
+            // opens them), so the CSP's one form is a port wildcard on that one address. Only a page asked for by a loopback name gets it.
+            return (g.pool.is_some() && mirror_host(host))
+                .then(|| "http://127.0.0.1:*".to_string());
         }
         let name = gate::host_name_of(host)?;
         let ports = g.pool.as_ref()?.all();
@@ -299,6 +303,24 @@ impl PreviewNet {
         forward: &str,
         host: &str,
     ) -> Result<(u16, String), Refused> {
+        self.enter_with(user, session, device_user, node, forward, host, false)
+    }
+
+    /// [`Self::enter`], for a window that asks `mirrored` (ADR-0194): the desktop app reaches the hub through a loopback tunnel, not the
+    /// hub's own port, and reaches the preview's port through a loopback mirror the shell opens. Such a request skips the one check that
+    /// the window reached the hub's own port ("this window can reach the pool's ports itself") and only when its `Host` names a loopback
+    /// address; every other check stands.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enter_with(
+        self: &Arc<Self>,
+        user: &str,
+        session: &str,
+        device_user: impl Fn(&str) -> Option<String>,
+        node: &str,
+        forward: &str,
+        host: &str,
+        mirrored: bool,
+    ) -> Result<(u16, String), Refused> {
         let now = now_ms();
         let mut g = self.lock();
         self.sweep_expired_locked(&mut g, now);
@@ -317,7 +339,7 @@ impl PreviewNet {
             return Err(refused(409, "preview.unavailable", "no_origin"));
         };
         // A window that reached the hub through another port or a proxy cannot reach the hub's other ports either (point 1).
-        if host_port(host) != Some(config.hub_port) {
+        if host_port(host) != Some(config.hub_port) && !(mirrored && mirror_host(host)) {
             return Err(refused(409, "preview.unavailable", "no_origin"));
         }
         let ip = config.ip;
@@ -401,6 +423,22 @@ impl PreviewNet {
         // Outside the lock: the store is asked.
         (self.valid)(&session, &creator, &user).then_some(user)
     }
+}
+
+/// Whether a `Host` names a loopback address and a port, as the desktop app's tunnel does (ADR-0194): `127.0.0.1:<port>`, `localhost:<port>`
+/// or `[::1]:<port>`. A name with no port is refused: the tunnel's port is always named.
+fn mirror_host(host: &str) -> bool {
+    let host = host.trim();
+    let named = if let Some(rest) = host.strip_prefix('[') {
+        rest.split_once(']')
+            .and_then(|(addr, after)| after.strip_prefix(':').map(|_| addr))
+    } else {
+        host.rsplit_once(':')
+            .map(|(name, _)| name)
+            .filter(|n| !n.contains(':'))
+    };
+    // `host_name_of` checks the whole value (the name's characters and a port of digits that is not 0).
+    named.is_some_and(crate::proxy::loopback_name) && gate::host_name_of(host).is_some()
 }
 
 /// The port a `Host` header names (443 when it names none, as a browser sends it for `https`).
@@ -552,11 +590,7 @@ Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: 0\r\n
     };
     // The window that may frame this preview: the hub's own port on the host the browser used.
     let hub_port = net.lock().config.as_ref().map(|c| c.hub_port);
-    let framed_by = request
-        .host_name
-        .as_ref()
-        .zip(hub_port)
-        .map(|(h, p)| format!("https://{h}:{p}"));
+    let framed_by = framers(request.host_name.as_deref(), hub_port);
     let mut first = request.head;
     first.extend_from_slice(&buf[end..]);
     relay(
@@ -572,6 +606,21 @@ Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: 0\r\n
         framed_by,
     )
     .await;
+}
+
+/// The origins that may frame a preview whose request named `host_name`: the hub's own port on that host. A request that names a loopback
+/// address came through the desktop app's mirror (ADR-0194), whose page is on the app's loopback tunnel, on a port the hub does not know,
+/// so the one form for it is `http://127.0.0.1:*` beside the hub's (the mirror's own port is the preview's origin, never the window's).
+fn framers(host_name: Option<&str>, hub_port: Option<u16>) -> Option<String> {
+    let (host, port) = host_name.zip(hub_port)?;
+    let own = format!("https://{host}:{port}");
+    Some(
+        if crate::proxy::loopback_name(host.trim_start_matches('[').trim_end_matches(']')) {
+            format!("{own} http://127.0.0.1:*")
+        } else {
+            own
+        },
+    )
 }
 
 #[derive(PartialEq, Eq)]
@@ -1250,6 +1299,109 @@ mod tests {
         let g = net.lock();
         assert_eq!(g.carried.len(), 1, "leaked carried entry on ticket limit");
         assert_eq!(g.listeners.len(), 1, "leaked listener task on ticket limit");
+    }
+
+    #[test]
+    fn only_the_hubs_own_origin_frames_a_preview_and_a_loopback_one_also_the_apps_tunnel() {
+        assert_eq!(
+            framers(Some("hub.example"), Some(7443)).as_deref(),
+            Some("https://hub.example:7443")
+        );
+        assert_eq!(framers(None, Some(7443)), None);
+        assert_eq!(framers(Some("hub.example"), None), None);
+        for h in ["127.0.0.1", "localhost", "[::1]"] {
+            assert_eq!(
+                framers(Some(h), Some(7443)).as_deref(),
+                Some(format!("https://{h}:7443 http://127.0.0.1:*").as_str()),
+                "{h}"
+            );
+        }
+        // A name that only starts like a loopback one is not one.
+        assert_eq!(
+            framers(Some("127.0.0.1.evil.example"), Some(7443)).as_deref(),
+            Some("https://127.0.0.1.evil.example:7443")
+        );
+    }
+
+    // ADR-0194 slice 1: the desktop app's page comes through a loopback tunnel (a port that is not the hub's), so it may ask to enter a
+    // preview `mirrored`, and its CSP may frame the loopback mirrors of the pool's ports, and nothing else of the kind.
+    #[tokio::test]
+    async fn a_mirrored_window_enters_through_a_loopback_tunnel_and_only_then() {
+        let net = Arc::new(PreviewNet::new(Router::new()));
+        let devices = |d: &str| (d == "web-ada").then(|| "ada".to_string());
+        net.changed("mac", &forward("web-ada", now_ms() + 3_600_000));
+        let hub = hub_with_a_free_pool();
+        net.configure(hub, test_slot(), None);
+        let tunnel = hub.port().wrapping_add(900).max(1024);
+        let through = format!("127.0.0.1:{tunnel}");
+        // Not mirrored: a loopback Host that is not the hub's own port still cannot reach the pool (as before).
+        assert_eq!(
+            net.enter("ada", "s1", devices, "mac", "fwd-1", &through)
+                .unwrap_err()
+                .reason,
+            "no_origin"
+        );
+        // Mirrored, through the tunnel's loopback Host: let in; the other checks stand (the opener only, a known forward).
+        let (port, ticket) = net
+            .enter_with("ada", "s1", devices, "mac", "fwd-1", &through, true)
+            .unwrap();
+        assert!(port > hub.port() && port <= hub.port() + DEFAULT_POOL);
+        assert_eq!(ticket.len(), 64);
+        assert_eq!(
+            net.enter_with("bo", "s2", devices, "mac", "fwd-1", &through, true)
+                .unwrap_err()
+                .code,
+            "auth.forbidden"
+        );
+        assert_eq!(
+            net.enter_with("ada", "s1", devices, "mac", "fwd-9", &through, true)
+                .unwrap_err()
+                .code,
+            "preview.unknown"
+        );
+        // Mirrored but not through a loopback Host (a proxy's name, no port, an address that is not loopback): refused as always.
+        for host in [
+            "proxy.example:7443",
+            "proxy.example",
+            "127.0.0.1",
+            "10.0.0.5:7443",
+            "evil;x:1",
+            "127.0.0.1.evil.example:9000",
+        ] {
+            assert_eq!(
+                net.enter_with("ada", "s1", devices, "mac", "fwd-1", host, true)
+                    .unwrap_err()
+                    .reason,
+                "no_origin",
+                "{host}"
+            );
+        }
+        // The window's CSP: the loopback mirrors' one form for a page asked for by a loopback Host that is not the hub's port; the hub's
+        // own port keeps its https list; a name that is not loopback gets nothing.
+        assert_eq!(
+            net.frame_src(&through).as_deref(),
+            Some("http://127.0.0.1:*")
+        );
+        assert_eq!(
+            net.frame_src(&format!("localhost:{tunnel}")).as_deref(),
+            Some("http://127.0.0.1:*")
+        );
+        assert_eq!(
+            net.frame_src(&format!("[::1]:{tunnel}")).as_deref(),
+            Some("http://127.0.0.1:*")
+        );
+        assert!(net
+            .frame_src(&format!("localhost:{}", hub.port()))
+            .unwrap()
+            .starts_with("https://localhost:"));
+        for host in [
+            "proxy.example:7443",
+            "127.0.0.1",
+            "10.0.0.5:7443",
+            "127.0.0.1.evil.example:9000",
+        ] {
+            assert_eq!(net.frame_src(host), None, "{host}");
+        }
     }
 
     #[test]

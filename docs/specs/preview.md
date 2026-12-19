@@ -84,7 +84,10 @@ it would hand the window that trust; that is why those ports are refused even fo
 - **Entry.** `POST /api/preview/enter` with the session's bearer and `{"node", "forward"}` answers `{"port", "ticket"}` to the person
   whose device opened the forward (its `creator`; a forward opened on the node's control socket has none and is refused), only when
   the request's `Host` names the hub's own port (else `409 {code: preview.unavailable, reason: no_origin}`: a window behind a proxy or
-  a tunnel cannot reach the other ports). Refusals are `404 preview.unknown`, `403 auth.forbidden {reason: preview}`. The frame loads
+  a tunnel cannot reach the other ports). The desktop app's window (ADR-0194) reaches the hub through its loopback tunnel, on a port
+  that is not the hub's, and reaches the preview's port through a loopback mirror it opens: it adds `"mirrored": true` (only that literal
+  counts), and then a `Host` that names a loopback address and a port (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`) is let
+  in too; every other check stands, and a `Host` that is not loopback is refused as before. Refusals are `404 preview.unknown`, `403 auth.forbidden {reason: preview}`. The frame loads
   `https://<hub>:<port>/.agora-preview/enter?t=<ticket>`: a single-use, 60 s ticket for that port becomes the cookie
   `agora_preview_<port>` (`HttpOnly; Secure; SameSite=Strict; Path=/`) and a `302` to `/` with `Referrer-Policy: no-referrer`.
   Audit: `preview.enter` (the person, the machine, the forward, its port once the entry is let in, `0` for a refused one, and the
@@ -105,8 +108,11 @@ it would hand the window that trust; that is why those ports are refused even fo
   device's revocation end it, whichever process made the change. A forward that ends and a token past its 8 hours end it too; live
   connections, WebSockets included, are checked at every revocation in the hub and every 30 s.
 - **Framing.** The window's page may frame the pool's ports on the host it was reached by (`frame-src 'self' https://<host>:<port>
-  …`, only when previews are on and it came through the hub's own port), and every preview's final answer carries a second policy
-  `frame-ancestors 'self' https://<host>:<hub port>`, so no other site and no other forward's page frames it (a second policy only
+  …`, only when previews are on and it came through the hub's own port; a page asked for by a loopback `Host` on a port that is not the
+  hub's, as the desktop app's tunnel is, gets `'self' http://127.0.0.1:*` instead, the one form for the app's loopback mirrors, whose
+  ports the hub cannot know), and every preview's final answer carries a second policy `frame-ancestors 'self' https://<host>:<hub port>`
+  (a request that named a loopback `Host`, as a mirror's do, adds `http://127.0.0.1:*`: the app's tunnel port is not known to the hub),
+  so no other site and no other forward's page frames it (a second policy only
   narrows the program's own). Browsers ignore `X-Frame-Options` once a `frame-ancestors` policy is present, so a program that sends only
   `X-Frame-Options: DENY` or `SAMEORIGIN` can be framed by the hub's window (and by itself): intended, since the pane must show it,
   and still limited to the window.

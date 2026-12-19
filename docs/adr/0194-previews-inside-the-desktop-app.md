@@ -166,3 +166,13 @@ measurements above run before slice 4 claims a system.
    little. A hub with its pool somewhere else gets no previews in the app until a later decision. (Proposed: yes.)
 3. The hub's dropping `Secure` on the entry cookie for a loopback `Host`, only if a system's measurement needs it. (Proposed: yes, per
    system and with the finding in this ADR.)
+
+## Build notes
+
+- **Slice 1 (the hub, t-11003): the frame-ancestors policy needed the same wildcard.** The design named the page's `frame-src` and the
+  entry's `mirrored` field, but a preview's final answer also carries `frame-ancestors 'self' https://<host>:<hub port>` (ADR-0088
+  Amendment A), built from the request's `Host`. Through a mirror that `Host` is `127.0.0.1:<mirror>`, and the framing page is the app's
+  on `http://127.0.0.1:<tunnel>`, which that policy refuses. A request whose `Host` names a loopback address now adds `http://127.0.0.1:*`
+  to the answer's `frame-ancestors`, beside the hub's own origin. Effect: any page on a loopback port of the machine, inside a webview that
+  holds the preview's cookie, may frame it; the cookie is host-only on the mirror's origin and comes only from the entry ticket the app
+  asked for, so no other program's page holds one. Measurement 5 (escapes) takes a framing attempt from another loopback origin.

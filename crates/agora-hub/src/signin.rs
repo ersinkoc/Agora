@@ -795,13 +795,16 @@ impl crate::web::SessionApi for HubSessions {
                 &crate::audit::Target::of_preview(node, forward, port),
             );
         };
-        match self.hub.previews().enter(
+        // ADR-0194: the desktop app's window says it is `mirrored`; only the literal `true` counts.
+        let mirrored = body.get("mirrored").and_then(|v| v.as_bool()) == Some(true);
+        match self.hub.previews().enter_with(
             &access.user,
             &session_key(bearer.unwrap_or("")),
             device_user,
             node,
             forward,
             host,
+            mirrored,
         ) {
             Ok((port, ticket)) => {
                 audit("ok", port);
