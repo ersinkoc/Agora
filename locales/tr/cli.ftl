@@ -196,20 +196,20 @@ cli-manual-topic-github = Bir depo bağlayın, pull request ve issue’ları tak
 # t-2158: needs a native read.
 cli-manual-topic-team = Bir projenin ajanlarına Agora'yı çalıştıran makineden rol ver (lider, geliştirici, gözden geçiren ...).
 # ADR-0155 slice 1 (t-2158): `agora team` on the hub's machine. Needs a native read.
-cli-team-no-hub = { $dir } klasöründen çalışan bir Agora yok. `agora team` Agora'nızın tuttuğu takımı okur ve değiştirir; bu yüzden onu Agora'yı çalıştıran makinede çalıştırın.
+cli-team-no-hub = { $dir } klasöründen çalışan bir Agora yok. `agora team` Agora'nızın tuttuğu ekibi okur ve değiştirir; bu yüzden onu Agora'yı çalıştıran makinede çalıştırın.
 cli-team-hub-unreachable = Agora yanıt vermedi ({ $reason }). Hiçbir şey değiştirilmedi.
-cli-team-not-supported = Bu Agora henüz proje takımlarını tutmuyor. Hiçbir şey değiştirilmedi.
+cli-team-not-supported = Bu Agora henüz proje ekiplerini tutmuyor. Hiçbir şey değiştirilmedi.
 cli-team-empty = Bu projede henüz kimsenin rolü yok. `agora team lead PROJE_KIMLIGI MAKINE/AJAN_KIMLIGI` ile bir lider seçin.
 cli-team-bad-role = { $role } adında bir rol yok. Roller: leader, developer, reviewer, communications, board_keeper, none.
 cli-team-not-eligible = { $agent }, { $project } projesinde bu değişikliği alamaz: Agora bu adla, ilk çalışmasını doğrulayabildiği bir ajan bilmiyor ya da ayrılacak bir rolü yok. Hiçbir şey değiştirilmedi.
-cli-team-lead-done = { $agent } artık { $project } projesinin lideri (takım sürümü { $version }).
-cli-team-role-done = { $agent } artık { $project } projesinde { $role } (takım sürümü { $version }).
-cli-team-role-cleared = { $agent } artık { $project } projesinde rolsüz (takım sürümü { $version }).
-cli-team-unbind-done = { $agent }, { $project } projesindeki rolünü arkasında çalışan bir ajan olmadan koruyor (takım sürümü { $version }).
-cli-team-refused-changed = { $project } projesinin takımını önce başka biri değiştirdi. `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
-cli-team-refused-run = { $agent } ajanının çalışması bu arada değişti ya da onu başka bir rol tutuyor. Takımı `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
+cli-team-lead-done = { $agent } artık { $project } projesinin lideri (ekip sürümü { $version }).
+cli-team-role-done = { $agent } artık { $project } projesinde { $role } (ekip sürümü { $version }).
+cli-team-role-cleared = { $agent } artık { $project } projesinde rolsüz (ekip sürümü { $version }).
+cli-team-unbind-done = { $agent }, { $project } projesindeki rolünü arkasında çalışan bir ajan olmadan koruyor (ekip sürümü { $version }).
+cli-team-refused-changed = { $project } projesinin ekibini önce başka biri değiştirdi. `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
+cli-team-refused-run = { $agent } ajanının çalışması bu arada değişti ya da onu başka bir rol tutuyor. Ekibi `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
 cli-team-refused-agent = Agora { $agent } ajanının hangisi olduğunu kanıtlayamıyor ya da ajan { $project } projesinde çalışmıyor. Hiçbir şey değiştirilmedi.
-cli-team-refused-unchanged = Bu hiçbir şeyi değiştirmez: { $project } projesinin takımı zaten böyle.
+cli-team-refused-unchanged = Bu hiçbir şeyi değiştirmez: { $project } projesinin ekibi zaten böyle.
 cli-team-refused-moving = { $project } projesinin panosu paylaşılmaya taşınıyor. Biraz sonra yeniden deneyin. Hiçbir şey değiştirilmedi.
 cli-team-refused-project = O makine { $project } projesinin ekibini artık tutmuyor ya da panosu paylaşılmaya taşındı. `agora team show { $project }` ile yeniden okuyup yeniden seçin. Hiçbir şey değiştirilmedi.
 cli-error = Hata { $code }: { $message }
@@ -1800,15 +1800,15 @@ cli-task-take-back-stale = { $task } görevi bu komut onu okuduktan sonra deği�
 cli-task-take-back-not-held = { $task } görevini şu an hiçbir ajan üstlenmiyor (açık, incelemede ya da bitti). Hiçbir şey değişmedi.
 
 # ADR-0155 slice 2 (t-2128 S5b): `agora team grant`, the owner's grant to a project's leader. Needs a native read.
-cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunca görev verebilir (takım sürümü { $version }).
-cli-team-grant-ended = { $project } projesinin lideri artık görev veremez (takım sürümü { $version }).
+cli-team-grant-done = { $agent }, { $project } projesinde { $hours } saat boyunca görev verebilir (ekip sürümü { $version }).
+cli-team-grant-ended = { $project } projesinin lideri artık görev veremez (ekip sürümü { $version }).
 cli-team-grant-no-leader = { $project } projesinde şu an çalışan bir lider yok, bu yüzden bu izin verilecek kimse yok. `agora team lead PROJECT_ID MACHINE/AGENT_ID` ile bir lider seçin ve lider yeniden başladıktan sonra izni yeniden verin.
 cli-team-grant-bad-hours = Liderin izni 1 ile 24 saat arası sürer.
 cli-team-grant-bad-actions = { $actions } bir liderin yapabilecekleri listesi değil. create, give ve take_back_stale kullanın, virgülle ayırarak.
 cli-team-grant-no-key = Bu makinenin terminal anahtarı yok (tui-device.p8). Bu makineden sahip olarak bir kez `agora tui` ile oturum açın, sonra yeniden deneyin.
 # t-2128 S7b (c1): `agora team reset-kept`, sahibin bu makinenin Agora'dan tuttuğu ekibi bırakması.
 cli-team-reset-kept-usage = Kullanım: agora team reset-kept PROJE_KİMLİĞİ [--data KLASÖR]
-cli-team-reset-kept-done = Bu makine { $project } projesinin Agora'nızdan aldığı ekibini artık tutmuyor (takım sürümü { $version }). Yerel hizmet yeniden başladığında ("agora"), Agora'nızın o ekip hakkındaki bir sonraki bildirimini sürümü ne olursa olsun alır ve içindeki lider iznini yeniden denetler.
+cli-team-reset-kept-done = Bu makine { $project } projesinin Agora'nızdan aldığı ekibini artık tutmuyor (ekip sürümü { $version }). Yerel hizmet yeniden başladığında ("agora"), Agora'nızın o ekip hakkındaki bir sonraki bildirimini sürümü ne olursa olsun alır ve içindeki lider iznini yeniden denetler.
 cli-team-reset-kept-none = Bu makine { $project } projesinin ekibinden Agora'nızdan hiçbir şey tutmuyor. Hiçbir şey değiştirilmedi.
 cli-team-reset-kept-running = Yerel hizmet bu makinede çalışıyor, bu yüzden ekibi olduğu gibi tutuyor. "agora down" ile durdurun, bunu yeniden çalıştırın, sonra "agora" ile başlatın. Hiçbir şey değiştirilmedi.
 cli-team-reset-kept-unreadable = { $path } okunamadı, bu yüzden bu makine Agora'nızdan hiçbir ekip almıyor. Yerel hizmet durmuşken o dosyayı kaldırın. Hiçbir şey değiştirilmedi.

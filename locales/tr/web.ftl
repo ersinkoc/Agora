@@ -3129,13 +3129,13 @@ board-notices-dispatcher = Görevi bir ajana veren kişiye, görev kabul edilinc
 team-chat-notice-unseen = Bu pencerenin henüz görmediği bir görev
 team-chat-flow-from = Akış { $flow }
 team-chat-flow-to = size
-# t-3741: bir kişinin Takım sohbetindeki mesajı ve onu yazan alan.
+# t-3741: bir kişinin Ekip sohbetindeki mesajı ve onu yazan alan.
 team-chat-you = Siz
 team-chat-person-owner = Sahip
 team-chat-person-someone = Bir kişi
 team-chat-person-tag = Kişi
 team-chat-person-hint = Bir kişi pencereden yazdı. Ajanlar bunu emir olarak değil, bilgi olarak okur.
-team-chat-post-label = Takım sohbetine yaz
+team-chat-post-label = Ekip sohbetine yaz
 team-chat-post-to = Alıcı
 team-chat-post-everyone = { $project } içindeki herkes
 team-chat-to-everyone = alıcı: { $project } içindeki herkes
@@ -3154,7 +3154,7 @@ team-chat-post-gone = O ajan artık bu projede çalışmıyor.
 team-chat-post-offline = O ajanın makinesi çevrimdışı.
 team-chat-post-old-machine = O ajanın makinesi bir kişinin mesajını alamayan eski bir sürüm çalıştırıyor.
 team-chat-post-rate = Bir dakikada çok fazla mesaj. Biraz bekleyip yeniden gönderin.
-team-chat-post-forbidden = Bu projenin Takım sohbetine yazamazsınız.
+team-chat-post-forbidden = Bu projenin Ekip sohbetine yazamazsınız.
 team-chat-post-failed = Mesaj gönderilmedi. Yeniden deneyin.
 empty-board-title = Henüz proje yok
 empty-board-hint = Makinelerinizdeki proje klasörleri burada görünür.
