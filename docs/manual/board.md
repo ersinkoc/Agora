@@ -2,7 +2,8 @@
 
 Open **Board**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
 from the project and press `b`, or open the board from Ctrl-K. An agent reads the same project's tasks through
-its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Use `agora manual mesh` for tool arguments.
+its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Each card shows its ID (`t-6641`) after its title;
+click it to copy it, and type it (or only its digits) in the filter to find the task. Use `agora manual mesh` for tool arguments.
 
 If **This board's saved copy could not be read** appears above **Tasks**, the shared board is unavailable.
 Members and viewers can ask the hub owner for help. The owner can choose **Download the saved copy**.
@@ -144,7 +145,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Action | Web | Terminal client |
 | --- | --- | --- |
 | Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
-| Find and group | Type in the filter or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. |
+| Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens board settings. |
 | Details | **Details** reads the task description, dependencies, and history. | `d` reads task details. `t` in the details asks to take back the current assignment. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |

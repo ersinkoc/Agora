@@ -1,0 +1,1 @@
+- Every card on the Board shows its task's number (such as t-6641, as agents and messages name it), and so do its details; click the number to copy it. The Board's filter finds a task by its number, with or without the "t-".

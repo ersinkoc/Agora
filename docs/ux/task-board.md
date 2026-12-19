@@ -100,7 +100,11 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   an agent signed in on a machine and offers **Add an agent** (Settings → Agents, Helper's suggested agents first); nothing is installed
   or started by it (decision 7). Screens: `docs/ux/screens/helper-picker-{dark,light}.png` and `helper-phone-picker-{dark,light}.png` (from
   `scripts/e2e-helper.mjs` with `AGORA_SCREENSHOTS`).
-- **The board's own chores** (ADR-0096 decision 6, step 3): search by words in the title, parent title, agent or machine name,
+- **Task numbers** (t-10886): every card shows its task's number (`t-6641`, the id agents, reports and messages name it by) at the end of
+  its title row, and the details under their title: small, muted, in mono; a click copies it ("Copied t-6641" for a moment), never
+  selecting or choosing the card. A card the board has not recorded yet (`local:`) shows none. The details still open with the keyboard
+  on Close, not on the number.
+- **The board's own chores** (ADR-0096 decision 6, step 3): search by words in the task's number ("t-6641" or "6641"), the title, parent title, agent or machine name,
   regardless of case and accents. Quick agent and machine chips can be combined with text search, and the board shows the matching
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.
   Group by **Column**, **Agent**, or **Machine** on a project with more than one machine. Cards in agent and machine lanes also

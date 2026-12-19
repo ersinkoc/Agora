@@ -1,4 +1,5 @@
 import { copyOrSay } from '../net/copyRefused';
+import { TaskNumber, taskNumberOf } from './TaskNumber';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
@@ -223,6 +224,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   ];
   // t-4142: the holder opens in one click, and the board makes way for it.
   const holder = agentMenu.open && openableHolder(task);
+  const number = taskNumberOf(task.taskId);
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
@@ -232,16 +234,20 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
           if (choose) choose.toggle(event.shiftKey); else onSelect();
         }
       } })}>
-      {choose ? <div className="flex min-w-0 items-start gap-2">
-        <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
-          onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />
-        <span className="min-w-0 text-strong font-semibold wrap-anywhere" dir="auto" title={title}>{plain(title, TITLE_MAX)}</span>
+      <div className="flex min-w-0 items-start gap-2">
+        {choose ? <>
+          <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
+            onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />
+          <span className="min-w-0 flex-1 text-strong font-semibold wrap-anywhere" dir="auto" title={title}>{plain(title, TITLE_MAX)}</span>
+        </>
+        : <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
+          dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
+            onSelect();
+            if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
+          }}>{plain(title, TITLE_MAX)}</button>}
+        {/* t-10886: the task's number, as agents and messages name it; a click copies it. */}
+        {number && <TaskNumber id={number} className="mt-px" />}
       </div>
-      : <button type="button" className="min-w-0 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
-        dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
-          onSelect();
-          if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
-        }}>{plain(title, TITLE_MAX)}</button>}
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}

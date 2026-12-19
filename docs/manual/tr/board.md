@@ -3,7 +3,8 @@
 Web penceresinde **Pano** bölümünü açın, projeyi seçin ve **Görevler** sekmesine geçin.
 Terminal istemcisinde projeden bir ajan seçip `b` tuşuna basın veya Ctrl-K ile komutları açıp panoyu seçin.
 Ajan aynı projenin görevlerini `task_list` adlı Mesh aracıyla okur.
-Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Araçların aldığı değerler için `agora manual mesh` komutuna bakın.
+Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart başlığının yanında kimliğini (`t-6641`) gösterir;
+tıklayınca kopyalanır, süzgece kimliği (ya da yalnızca rakamlarını) yazarak görevi bulabilirsiniz. Araçların aldığı değerler için `agora manual mesh` komutuna bakın.
 
 **Görevler** üzerinde **Bu panonun kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan pano kullanılamaz.
 Üyeler ve izleyiciler Agora’nın sahibinden yardım isteyebilir. Sahip **Kayıtlı kopyayı indir** seçeneğini kullanabilir.
@@ -145,7 +146,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | İşlem | Web | Terminal istemcisi |
 | --- | --- | --- |
 | Açma ve seçme | **Projeler** → proje → **Görevler**. Karta tıklayın veya Tab ile başlığına gelip Enter ya da Boşluk tuşuna basarak kartı seçin ve işlemlerine geçin. | Ajan listesinde `b`, ardından ↑/↓ veya `k`/`j` kullanın. |
-| Bulma ve gruplama | Süzgece yazın veya ajan ve makine etiketlerini kullanın. Eklenme, En yeni veya A–Z ile sıralayın. Sütun, Ajan veya Makine ile gruplayın. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. |
+| Bulma ve gruplama | Süzgece yazın (görevin numarası, `t-6641` ya da `6641`, onu da bulur) veya ajan ve makine etiketlerini kullanın. Eklenme, En yeni veya A–Z ile sıralayın. Sütun, Ajan veya Makine ile gruplayın. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. `/` görevin numarasına, başlığına, etiketine, ajanına ya da makinesine göre süzer (Enter korur, Esc temizler). Her kart numarasıyla biter. |
 | Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` pano ayarlarını açar. |
 | Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. | `d` ayrıntıları açar. Ayrıntılarda `t` geçerli atamayı geri almak için onay ister. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |

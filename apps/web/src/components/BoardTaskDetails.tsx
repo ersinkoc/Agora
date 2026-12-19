@@ -25,6 +25,7 @@ import { RouteAdviceSection } from './ProjectQuotaView';
 import { CheckpointSection } from './TaskCheckpoint';
 import { leaderOfLine } from '../net/taskTransfer';
 import { useQuotaViewAccess } from '../net/quotaView';
+import { TaskNumber, taskNumberOf } from './TaskNumber';
 
 export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
 
@@ -458,6 +459,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   fallbackFocus?: () => HTMLElement | null;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
   // An opened agent keeps the focus it took: the details do not hand it back to the card.
   const navigated = useRef(false);
   const opened = () => { navigated.current = true; onClose(); onNavigate?.(); };
@@ -472,6 +474,8 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content data-board-task-dialog="" aria-describedby={undefined} ref={content}
+        // t-10886: the keyboard starts on Close, as it did before the task's number (a button, to copy it) came first in the header.
+        onOpenAutoFocus={event => { if (close.current) { event.preventDefault(); close.current.focus(); } }}
         onEscapeKeyDown={event => { if (belowAnotherDialog(content.current)) event.preventDefault(); }}
         onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) event.stopPropagation(); }}
         onCloseAutoFocus={event => {
@@ -483,9 +487,9 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="board" className="size-4" /></span>
           <div className="grid min-w-0 flex-1 gap-0.5">
             <Dialog.Title dir="auto" className="m-0 text-base font-semibold normal-case tracking-normal wrap-anywhere">{title}</Dialog.Title>
-            {task?.taskId && <code dir="ltr" className="select-all text-caption text-muted wrap-anywhere">{visible(task.taskId)}</code>}
+            {taskNumberOf(task?.taskId) && <TaskNumber id={task?.taskId as string} className="w-fit" />}
           </div>
-          <Dialog.Close className="ide-iconbtn" aria-label={t('diff-close')}><Icon name="close" /></Dialog.Close>
+          <Dialog.Close ref={close} className="ide-iconbtn" aria-label={t('diff-close')}><Icon name="close" /></Dialog.Close>
         </header>
         {body}
       </Dialog.Content>

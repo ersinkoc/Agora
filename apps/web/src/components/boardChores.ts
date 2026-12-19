@@ -34,11 +34,11 @@ const fold = (s: string) => s.toLocaleLowerCase().normalize('NFKD').replace(/\p{
 // filter), cut to a bound as the card cuts it.
 const bare = (s: string, max: number) => replaceHidden(s.slice(0, max * 4), '');
 
-/** Whether a task matches the filter: every word of it, in the task's title, its parent task's title, or the agent or machine name, in any case and with or without accents. */
+/** Whether a task matches the filter: every word of it, in the task's number ("t-6641", t-10886), title, its parent task's title, or the agent or machine name, in any case and with or without accents. */
 export function matches(task: BoardTaskModel, text: string): boolean {
   const words = fold(text.slice(0, FILTER_MAX)).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = fold(`${(task.fields?.labels ?? []).map(label => bare(label, 32)).join(' ')} ${bare(task.title, TITLE_MAX * 2)} ${bare(task.parent?.title ?? '', TITLE_MAX)} ${bare(task.owner, OWNER_MAX)} ${bare(task.machine?.name ?? '', OWNER_MAX)}`);
+  const hay = fold(`${bare(task.taskId?.startsWith('local:') ? '' : task.taskId ?? '', 32)} ${(task.fields?.labels ?? []).map(label => bare(label, 32)).join(' ')} ${bare(task.title, TITLE_MAX * 2)} ${bare(task.parent?.title ?? '', TITLE_MAX)} ${bare(task.owner, OWNER_MAX)} ${bare(task.machine?.name ?? '', OWNER_MAX)}`);
   return words.every((w) => hay.includes(w));
 }
 
