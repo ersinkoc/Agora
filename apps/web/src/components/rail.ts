@@ -1,16 +1,27 @@
 import type { IconName } from './Icon';
 
-// The sidebar offers Needs you and Clipboard. Old saved subjects still decode for the fallback.
+// The right sidebar's subjects: which it offers, in what order, and the one remembered between visits. Its keys (Alt+Shift+1 to 6 by
+// place) are the side panel's commands, keys/commands.ts. Pure, so it is tested without a page.
 
 export type RailTab = 'needs' | 'changes' | 'board' | 'messages' | 'clipboard' | 'usage';
 
 /** `slot`: the key's place (Alt+Shift+`slot` by default), fixed per subject so a key never moves to another one when a tab is left out. */
 export interface RailItem { id: RailTab; icon: IconName; labelKey: string; slot: number; badge?: number; alert?: boolean }
 
-export function railItems(needs: number): RailItem[] {
+export interface RailCounts { needs: number; changed: number; messages: number; hasUsage: boolean }
+
+// The sidebar's six subjects, in a fixed order so a key always means the same one. Usage appears only when there is something to
+// measure. ADR-0024 Amendment C (2026-12-19, t-11613): the maintainer wants them all beside the main area again, as before S5b, while the
+// places keep them too.
+export function railItems(c: RailCounts): RailItem[] {
   return [
-    { id: 'needs', icon: 'bell', labelKey: 'attention-title', slot: 1, badge: needs, alert: true },
-    { id: 'clipboard', icon: 'copy', labelKey: 'clipboard-tab', slot: 2 },
+    { id: 'needs', icon: 'bell', labelKey: 'attention-title', slot: 1, badge: c.needs, alert: true },
+    { id: 'changes', icon: 'diff', labelKey: 'ide-tab-changes', slot: 2, badge: c.changed },
+    { id: 'board', icon: 'folder', labelKey: 'board-title', slot: 3 },
+    { id: 'messages', icon: 'chat', labelKey: 'ide-tab-messages', slot: 4, badge: c.messages },
+    // t-6188: the copies made in this window and on the person's other devices, each pasted with a click.
+    { id: 'clipboard', icon: 'copy', labelKey: 'clipboard-tab', slot: 5 },
+    ...(c.hasUsage ? [{ id: 'usage' as const, icon: 'gauge' as const, labelKey: 'ide-tab-usage', slot: 6 }] : []),
   ];
 }
 

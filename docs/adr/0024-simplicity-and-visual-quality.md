@@ -256,3 +256,13 @@ navigation (place → item; a tab is a section of the item, not a level), and al
 - C3: the right sidebar keeps only Needs you and Clipboard.
 - C4: the place panes leave Tools and the pane chooser.
 - C5: the phone's bottom bar becomes Home, Agents, Projects, Team chat, Machines.
+
+**Changed** (the maintainer, 2026-12-19 evening, relayed by agent-224, t-11613): "the right sidebar, you deleted everything; we said
+polish and you deleted features and screens." So:
+
+- C3 is reversed. The right sidebar has its six subjects again, Needs you, Changes, Projects, Team chat, Clipboard and Usage, on
+  Alt+Shift+1 to 6 as before S5b; the places stay as well.
+- C4 is reversed. Every place subject is a pane again, in Show…, the pane chooser, the + menu, Tools ▾ and the palette (t-11609).
+- No slice removes or hides anything until the maintainer has read the before-and-after table of every slice of Amendments B and C
+  since 2026-12-17. On hold: S7a's phone bar (it would drop Needs you and More), S3's step that would take Usage and Map out of the
+  icon bar, and the rest of S6.

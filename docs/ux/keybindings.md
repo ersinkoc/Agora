@@ -56,7 +56,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `sounds.toggle` | Turn sounds on or off (in the palette: "Turn sounds on" or "Turn sounds off"; not offered where the browser makes no sound or in safe mode) | none |
 | `window.agents` | Show or hide the agent list | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Go to tab 1 … 9 | Alt+1 … Alt+9 |
-| `side.place-1` … `side.place-6` | Side panel, place 1 … 6 (in the palette: "Side panel: Needs you"). The window shell's right sidebar has 1 (Needs you) and 2 (Clipboard) only, so 3 … 6 open nothing there (ADR-0024 Amendment C S5) | Alt+Shift+1 … Alt+Shift+6 |
+| `side.place-1` … `side.place-6` | Side panel, place 1 … 6 (in the palette: "Side panel: Needs you"). The right sidebar's order: 1 Needs you, 2 Changes, 3 Projects, 4 Team chat, 5 Clipboard, 6 Usage (ADR-0024 Amendment C, t-11613) | Alt+Shift+1 … Alt+Shift+6 |
 | `layout.preset-1x1` … `layout.preset-focus` | Layout: one of the six presets | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset` | the pane in focus (Take out of the tabs); Reset layout | none |
 | `layout.close-pane` | Close the pane or tab in focus (its agent keeps running; a terminal keeps Ctrl+W, and a browser may keep it for itself: the desktop app does not). In the macOS desktop app, File → Close Pane, ⌘W, runs it, a terminal in focus too (t-3844) | Ctrl+W |

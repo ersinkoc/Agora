@@ -72,8 +72,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   Settings lists three groups, **This window**, **You** and **Your Agora**. Its sections start with **Applies to**.
   Only available sections appear. [Settings](settings.md) lists them and the addresses that open them.
 - **Right sidebar** (t-3974 part 1, the maintainer's request; [shell-chrome.md](shell-chrome.md#right-sidebar)): a panel in a column of its own beside the main area, never over it. Open, it has the subject's title and a close button, a row of
-  icon tabs (Needs you with its count, Alt+Shift+1, and Clipboard, Alt+Shift+2: the other subjects are places since ADR-0024
-  Amendment C S5), then the subject, at the width
+  icon tabs (Needs you, Changes, Projects, Team chat, Clipboard and Usage, Alt+Shift+1 to 6, the counts on Needs you, Changes and Team
+  chat; ADR-0024 Amendment C, 2026-12-19, t-11613), then the subject, at the width
   dragged on its inner edge (320 px at first; a double-click resets it). Closed, a 44 px rail of the same icons stays; one opens it
   on that subject, and the top bar's switch beside Lock opens and closes it.
   - **Remembered:** the subject and the width in this browser. Open or closed is remembered per place (t-4267): Board and the Office

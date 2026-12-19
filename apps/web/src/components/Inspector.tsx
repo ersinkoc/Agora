@@ -7,6 +7,7 @@ import { MissingProjects } from './MissingProjects';
 import { HeldTooLong } from './HeldTooLong';
 import { visible } from '../net/hidden';
 import type { UsageSummary } from '../net/usage';
+import { hasUsage } from '../net/usageView';
 import { SideUsage } from '../shell/places/usage';
 import { ClipboardPanel } from './ClipboardPanel';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
@@ -80,7 +81,8 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   // ADR-0155 Amendment B: a give that waits for the owner's OK to type is one more thing that needs the person.
   const gives = useGiveNoticeCount();
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
-  const items = railItems(needs).filter((x) => x.id !== without);
+  // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
+  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }).filter((x) => x.id !== without);
   const active = resolveTab(tab, items);
   const label = t(items.find((x) => x.id === active)?.labelKey ?? 'attention-title');
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.

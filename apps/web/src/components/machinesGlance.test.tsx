@@ -31,11 +31,11 @@ describe('machines at a glance', () => {
     expect(glanceDisk([])).toBeUndefined();
   });
 
-  it('shows Usage in its detail and leaves it out of the rail even when a machine is known', () => {
+  it('keeps Usage in the rail whenever a machine is known, its detail All plans', () => {
     const rail = (machines?: MachineModel[]) => renderToStaticMarkup(<Inspector machines={machines} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]}
       onOpen={() => {}} onResolve={() => {}} open onOpenChange={() => {}} tab="usage" onTab={() => {}} />);
     const shown = rail([machine('laptop', true, figures())]);
-    expect(shown).not.toContain('id="rail-usage"');
+    expect(shown).toContain('id="rail-usage"');
     const usage = renderToStaticMarkup(<Details machines={[machine('laptop', true, figures())]} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]} onOpen={() => {}} tab="usage" />);
     expect(usage).toContain('data-usage-all="side"'); // the tab draws All plans (t-10475); a machine's figures are Machines'
     // Neither usage nor a machine: no Usage tab, as before.

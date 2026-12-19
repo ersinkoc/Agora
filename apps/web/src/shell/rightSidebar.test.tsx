@@ -45,7 +45,7 @@ const end = () => host.querySelector<HTMLElement>('.shell .shell-end');
 const tabs = () => [...(end()?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].map((b) => b.getAttribute('aria-label'));
 
 describe('the right sidebar in the window shell (t-3974)', () => {
-  it('is a column of the shell beside the main area, with Needs you and Clipboard only (ADR-0024 Amendment C S5)', () => {
+  it('is a column of the shell beside the main area, with its six subjects back (ADR-0024 Amendment C, 2026-12-19, t-11613)', () => {
     draw();
     const side = end();
     expect(side).not.toBeNull();
@@ -53,10 +53,11 @@ describe('the right sidebar in the window shell (t-3974)', () => {
     expect(side?.parentElement?.classList.contains('shell')).toBe(true);
     expect(host.querySelector('main[data-place] .inspector')).toBeNull();
     expect(tabs()[0]).toMatch(/^Needs you/);
-    // Changes, Projects, Team chat and Usage are places of their own: the sidebar does not repeat them.
-    expect(tabs()).toEqual([expect.stringMatching(/^Needs you/), 'Clipboard']);
-    // A key keeps its subject: Alt+Shift+1 is Needs you and Alt+Shift+2 Clipboard, as in the old rail's first two keys.
-    expect([...(side?.querySelectorAll('[role="tab"]') ?? [])].map((b) => b.getAttribute('aria-keyshortcuts'))).toEqual(['Alt+Shift+1', 'Alt+Shift+2']);
+    // Changes, Projects, Team chat and Usage are beside every place again, as well as places of their own (the maintainer, t-11613).
+    // Usage joins them once there is something to measure (none here).
+    expect(tabs()).toEqual([expect.stringMatching(/^Needs you/), 'Changes', 'Projects', 'Team chat', 'Clipboard']);
+    // Each subject on its old key, Alt+Shift+1 to 5 (Usage is 6).
+    expect([...(side?.querySelectorAll('[role="tab"]') ?? [])].map((b) => b.getAttribute('aria-keyshortcuts'))).toEqual([1, 2, 3, 4, 5].map((n) => `Alt+Shift+${n}`));
   });
 
   it('opens on a subject, closes to its rail, and the window remembers which', () => {
@@ -73,7 +74,7 @@ describe('the right sidebar in the window shell (t-3974)', () => {
     expect(end()?.querySelector('#inspector-panel')).toBeNull();
     // Closed: the rail of the same subjects.
     expect(end()?.querySelector('.rail[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical');
-    expect(end()?.querySelectorAll('[role="tab"]').length).toBe(2);
+    expect(end()?.querySelectorAll('[role="tab"]').length).toBe(5);
     // Drawn again (a reload): still closed.
     act(() => root.unmount());
     root = createRoot(host);

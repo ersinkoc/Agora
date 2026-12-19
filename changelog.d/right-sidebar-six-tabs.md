@@ -1,0 +1,1 @@
+- The right sidebar has Changes, Projects, Team chat and Usage beside Needs you and Clipboard again, on Alt+Shift+1 to 6 as before, while each of them keeps its own place too.

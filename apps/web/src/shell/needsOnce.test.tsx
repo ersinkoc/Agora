@@ -22,20 +22,17 @@ describe('Home says what needs you once (t-5470)', () => {
       onOpen={() => {}} onResolve={() => {}} onOpenChange={() => {}} tab="needs" onTab={onTab} {...(without ? { without } : {})} />));
     draw();
     expect(host.querySelector('#rail-needs')).not.toBeNull();
-    // Two subjects: a row of tabs, the panel named by its tab.
-    expect(host.querySelectorAll('#inspector-panel [role="tab"]')).toHaveLength(2);
+    // The subjects are a row of tabs, the panel named by its tab.
+    expect(host.querySelectorAll('#inspector-panel [role="tab"]').length).toBeGreaterThan(2);
     expect(host.querySelector('#inspector-panel')?.getAttribute('aria-labelledby')).toBe('rail-needs');
     draw('needs');
     expect(host.querySelector('#rail-needs')).toBeNull();
-    // ADR-0024 Amendment C S5: the shell's sidebar has Needs you and Clipboard only, so it opens on Clipboard; with one subject left the
-    // header names it, so there is no tab row and the panel is a region named by its header.
-    expect(host.querySelector('#inspector-panel [role="tablist"]')).toBeNull();
-    const panel = host.querySelector('#inspector-panel');
-    expect(panel?.getAttribute('role')).toBe('region');
-    expect(host.querySelector(`#${panel?.getAttribute('aria-labelledby') ?? 'none'}`)?.textContent).toBe('Clipboard');
-    // Closed, the rail keeps Clipboard's icon, on its own key.
+    // Home is the queue, so its sidebar leaves Needs you out and opens on the next subject, Changes, with the tab row still there.
+    expect(host.querySelector('#rail-changes')?.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('#inspector-panel [role="tablist"]')).not.toBeNull();
+    // Closed, every other subject keeps its icon on its own key.
     draw('needs', false);
-    expect(host.querySelector('#rail-clipboard')?.getAttribute('aria-keyshortcuts')).toBe('Alt+Shift+2');
+    expect(host.querySelector('#rail-clipboard')?.getAttribute('aria-keyshortcuts')).toBe('Alt+Shift+5');
     expect(onTab).not.toHaveBeenCalled();
   });
 });

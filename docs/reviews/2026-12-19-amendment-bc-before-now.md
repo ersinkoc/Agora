@@ -1,0 +1,64 @@
+# Amendments B and C of ADR-0024: what was broken or lost since 2026-12-17
+
+The maintainer's rule (2026-12-19, relayed by agent-224, t-11613):
+
+- Removing a true duplicate, the same content in several places, is fine.
+- Breaking something, or making it harder to reach, is not.
+
+So each row says whether the thing is still reachable **as easily** as before, what is **broken or lost**, and the **fix**. "Clicks"
+counts from any place in the window with the mouse. Read from the commits on main, 2026-12-17 to 2026-12-19 (up to 30eabd516).
+
+## 1. Broken or lost, with a fix each
+
+| # | Before 12-17 | Now | As easy? | Broken / lost | Fix | Slice (commit) |
+|---|---|---|---|---|---|---|
+| L1 | Right sidebar, 6 subjects beside any place: **Needs you, Changes, Projects, Team chat, Clipboard, Usage** (Alt+Shift+1…6) | Needs you and Clipboard only; Alt+Shift+3…6 open nothing | **No** | A glance at Changes, Projects, Team chat or Usage **beside** the work: the places replace the main area, and the panes are only in Agents. Changes has no place of its own any more (see L4) | Restore all six on their old keys. Each is the only beside-any-place view of its subject, so none is a pure duplicate (t-11613, this change) | C S5b (dcbdf266d), code removed in 83e2cb95f |
+| L2 | Pane subjects in Show…, the pane chooser, the + menu, Tools ▾ and the palette: **Overview, Needs you, Projects, Team chat, Usage, Map, theme editor** | Only Preview; a saved pane of one shows "moved" | **No** | Two things side by side, for example Team chat beside a terminal, and saved layouts that held such a pane | Every subject is a pane again, and saved panes draw again (agent-58, t-11609) | C S5a (325752a98) |
+| L3 | **Needs you place**: every request as a full card in one list | Home's list: Needs you, Review, Unread messages and Overview, one request shown whole at a time | Partly: one request in 1 click, as before | **All requests at once**, as full cards on one page | Open question Q1 | C S5c (b2eb572a3) |
+| L4 | **Changes place**: the projects with changed folders, then the changes | A tab: Projects → All projects (or a project) → Changes | **No**: 1 click before, 2–3 now | Nothing is gone, but it takes more clicks | With L1, the sidebar's Changes is 1 click beside any place. Open question Q2 | C S4 (8208b2d94) |
+| L5 | Team chat's list: **To me, From me, Needs a reply, Activity** rows, and the raw **#project / #team** rows | Chips above the messages (All, To me, From me, Needs a reply), a Show activity switch, and "Everyone in <project>" | Yes, 1 click (a chip) | The raw channel rows, which were the same messages as the project's room: a duplicate | None needed; open question Q3 | C t-11057 (ce51384c7) |
+| L6 | **Phone Usage**: each machine's CPU, memory and disk, three stat tiles, rows per machine and project | The window's All plans; the machine figures are under More → Machines | Yes, 2 taps, in Machines | The project rows' tokens are now under "tokens by project"; nothing is lost | None needed; open question Q4 | B S6 (a1d299f6f) |
+| L7 | Home: the right sidebar **open** | Folded to its rail when its Needs you would only say "Nothing else waits"; the person's own choice wins | 1 click more, once | Nothing is lost | Open question Q5 | B K5 (5145a4625); C S5c |
+| L8 | Board: a **Show** toggle, and a strip of project views with More ▾ | Filter chips, and tabs: Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub, Project settings | Yes | **Broken:** the opt-in `e2e-specialist-picker` looked for the old strip and times out at 1280 px (a test, not the window) | t-11606: the script uses the Team tab | C S4 (8208b2d94) |
+| L9 | The **old frame** (`agora.shell=off`): the classic layout with its own rail, header menus and a theme button in the bar | Gone: the window shell only | **No**, for anyone who used `agora.shell=off` | The whole classic layout | Planned by the ADR as S6 ("the old frame gone"). Open question Q6 | S6 (83e2cb95f, t-11054) |
+| L10 | Phone **theme editor** screen (#/theme) | Settings → Appearance → editor row | Yes, 2–3 taps | Nothing is lost | None | S6 (83e2cb95f) |
+
+## 2. Moved, renamed or new: nothing lost
+
+| # | Before | Now | Slice (commit) |
+|---|---|---|---|
+| M1 | The words Board / Pano, Office / 3D Office, Fleet | Projects / Projeler, Map / Harita (3D is a switch), Overview; message keys unchanged | C S1 (34703ac47) |
+| M2 | The addresses #/needs, #/approvals/<id>, #/board, #/changes, #/usage, #/office, #/messages | All still land in their new place. New: #/home, #/projects, #/agents, #/chat, #/machines/<id>/<tab> | C S1, S2b, S3 |
+| M3 | Back, Forward and reload went to #/ | Every place and item has its address | C S2b (b812e6e0e) |
+| M4 | A Machines page, a Manage page per machine, and Settings → Machines | One Machines place, with All machines (Health, Plans, Map) and per machine Overview, Updates, Permissions, Settings. #/settings/machines lands there; the phone keeps its page | C S3 (e10be59ae) |
+| M5 | A project opened on its tasks | It opens on Overview (Needs you and Review tiles, agents, tasks, changes, tokens); Tasks is a tab | C S4 |
+| M6 | Projects as a plain list | Chips All / Mine, a summary line, a waits-for-you count, Quiet and Removed groups | C S4 |
+| M7 | — | Home's Review and Unread messages groups (new) | C S5c |
+| M8 | Home's tiles as one block | Grouped by Working, Finished or failed, Stopped or idle, with counts | B K6 (33a6a41ba) |
+| M9 | The desktop app's connect screen | The window's look and words, Cancel, a busy-port notice, Help with the manual and release notes | B S8 (abfccdd59) |
+| M10 | The look | Font, greys, lines, motion, state rings, one card tone, no uppercase labels, framed cards; the features are the same | B (b7b7f56bd … dd01b97dd) |
+| M11 | Settings as one list | Grouped by This window / You / Your Agora, each section with Applies to; the catalogs and the audit log open inside the window | S6 (83e2cb95f) |
+
+## 3. Not landed, held until this table is read
+
+| Slice | Would remove | State |
+|---|---|---|
+| C S7a, the phone's bottom bar (agent-62) | Needs you and More as bar tabs | Reworked so nothing gets harder: Home keeps the count and lists every request at its top (1 tap); More is ⋯ in every bar place's header (1 tap) and keeps Clipboard, Preview and Start. Lands only after the leader's OK |
+| C S3's next step (agent-272) | The Usage and Map icons in the icon bar | Cancelled |
+
+## 4. Open questions for the maintainer
+
+- **Q1** (L3): Bring the Needs you place back beside Home's queue, as a list of every request as full cards? Recommended: yes, as Home's
+  "Needs you" group opening a page of all its cards, so both ways work.
+- **Q2** (L4): Bring the Changes place back to the icon bar? Recommended: no, now that the sidebar's Changes (L1) is 1 click beside any
+  place again. Ask if one click from the icon bar matters more.
+- **Q3** (L5): Bring the raw #project / #team rows back? Recommended: no; they showed the same messages as the room.
+- **Q4** (L6): Show the machine figures in the phone's Usage again? Recommended: no; they are in Machines, and Usage names the plans.
+- **Q5** (L7): Should Home's sidebar start open again? Recommended: yes, now that it holds six subjects again.
+- **Q6** (L9): The old frame is gone, as the ADR planned. Recommended: keep it gone; everything it had is in the shell.
+
+## 5. The lasting guard
+
+`scripts/e2e-reachable.mjs` (t-11613, part 3) opens, at desktop and phone width, every screen, place, tab, pane subject, sidebar
+subject, settings section, dialog and key listed in a checked-in file. It fails if one is missing or shows an error. Every UI slice runs
+it before its push and adds what it adds to the list.

@@ -31,10 +31,11 @@ describe('the sidebar\'s Usage tab (no money)', () => {
     expect(activeMs(agent({}), 5)).toBeUndefined(); // a start this window did not see is unknown, not zero
     expect(activeMs(agent({ startedMs: 1_000 }), 6_000)).toBe(5_000);
   });
-  it('keeps Usage out of the rail even with data and still reads the old saved name', () => {
+  it('shows the rail subject only when there is something to measure, and still reads the old saved name', () => {
     expect(hasUsage([agent({})])).toBe(false);
     expect(hasUsage(fleet)).toBe(true);
-    expect(railItems(0).some((x) => x.id === 'usage')).toBe(false);
+    expect(railItems({ needs: 0, changed: 0, messages: 0, hasUsage: true }).some((x) => x.id === 'usage')).toBe(true);
+    expect(railItems({ needs: 0, changed: 0, messages: 0, hasUsage: false }).some((x) => x.id === 'usage')).toBe(false);
     expect(loadRailTab({ getItem: () => 'cost' })).toBe('usage');
   });
   it('draws All plans under the tab\'s own name, with no page title, and never a currency amount', () => {

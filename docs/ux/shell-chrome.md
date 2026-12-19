@@ -136,21 +136,22 @@ Usage, Settings); a page's own filter (Board, Changes, Files, Team chat) is the 
 
 ## Right sidebar
 
-Beside the main area, never over it (t-3974 part 1). Since ADR-0024 Amendment C (S5, t-11053) it holds only what is needed beside any
-place: **Needs you** and **Clipboard**. Changes, Projects, Team chat and Usage are places of their own and are not repeated here.
+Beside the main area, never over it (t-3974 part 1). It holds six subjects: **Needs you, Changes, Projects, Team chat, Clipboard and
+Usage**. Changes, Projects, Team chat and Usage are places too, and stay here beside every place as well (ADR-0024 Amendment C,
+2026-12-19, t-11613: the maintainer wants them back after S5b had left only Needs you and Clipboard).
 
 - 320 px wide at first (dragged on its inner edge, 260 to 560 px), a 40 px header with the tab's name and a close button, then
-  the two icon tabs (Needs you with its count as a pill, `Alt Shift 1`; Clipboard, `Alt Shift 2`), then the tab's list. A key keeps
-  its subject: when Home leaves its Needs you tab out, `Alt Shift 2` is still Clipboard, and `Alt Shift 3…6` open nothing here.
+  the icon tabs (Needs you and Changes with their counts as pills, Team chat with its unread count; `Alt Shift 1…6` in this order;
+  Usage only once there is something to measure or a machine is known), then the tab's list. A key keeps its subject: when Home
+  leaves its Needs you tab out, `Alt Shift 2` is still Changes and `Alt Shift 1` opens nothing.
 - Closed, it keeps a 44 px rail of the same icons with their counts; a click opens it on that tab. The tab is remembered per window;
   open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open, except
   Settings, Team chat and Home: Home shows the queue itself, so there the sidebar stays its rail unless the person opens it (ADR-0024
   Amendment C, t-11053); it never opens by itself when a request arrives.
 - The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card is Home's.
-  It never repeats what the window shows (t-4267): on Home, whose list is the queue, it has no Needs you tab: it opens on Clipboard,
-  with no tab row (the header names the one subject; the closed rail keeps its icon and `Alt Shift 2`), and the subject this browser
-  chose stays saved (t-5470). A saved
-  subject the sidebar no longer has (Changes, Projects, Team chat, Usage) opens Needs you.
+  It never repeats what the window shows (t-4267): on Home, whose list is the queue, it has no Needs you tab: it opens on the next
+  subject, and the subject this browser chose stays saved (t-5470). A saved subject the sidebar does not offer now (Usage with nothing
+  to measure) opens Needs you.
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 
