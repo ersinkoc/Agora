@@ -549,6 +549,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `agora-node` `git::checkpoint_fetch` tests: one failure the fix did not explain (gmktec, 2026-12-19, t-10871 / a25f1f87f). In the
+  load proof, 24 copies of the module ran on one CPU with 16 busy loops. After the loaded-deadline seam and the deadline test's
+  retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have
+  been the 3 s `Missing`. Five later rounds under the same load showed 0 of 888. If one fails again, keep the panic before calling
+  it the deadline.
 - On blackview (2026-12-19, t-10828), `apps/web` `src/components/updateEverything.test.tsx` failed in full `vitest run`s at load 11 to 22:
   its t-10673 test (`marks your Agora done only once its machine has connected to it again`) hit the 5 s timeout, and the later tests
   of the file failed after it (overlapping `act()` calls). Unchanged `987bbae43` failed the same way once (10 tests); the file passed
