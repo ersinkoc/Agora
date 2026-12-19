@@ -1,4 +1,5 @@
 import { createContext, useMemo, useRef, useState } from 'react';
+import { TaskRefText } from './TaskRef';
 import { t } from '../i18n';
 import { allAgents, audience, dimensions, limits, messageSize, type Dimension, type Draft, type EveryoneAccess, type Receipt } from '../net/everyone';
 import { visible } from '../net/hidden';
@@ -137,7 +138,7 @@ export function EveryoneRoom({ access, phone = false }: { access: EveryoneAccess
           <span className="text-muted text-caption">{when(m.at, now)}</span>
           <span className="ms-auto text-muted">{t('everyone-delivered', { count: m.delivered })}</span>
         </div>
-        <p dir="auto" className="m-0 whitespace-pre-wrap">{visible(m.body)}</p>
+        <p dir="auto" className="m-0 whitespace-pre-wrap"><TaskRefText text={m.body} /></p>
         <div className="text-muted text-caption">{m.wake && <Icon name="bell" className="me-1 inline size-3" />}{dimensions.map(d => m.scope[d].length ? t(headings[d]) + ' · ' + m.scope[d].map(id => visible(target.labels[d].get(id) ?? id)).join(', ') : '').filter(Boolean).join(' / ') || t('everyone-room')}</div>
       </article>)}
     </div>

@@ -8,7 +8,7 @@ import { COLUMN_PAGE, OWNER_MAX, STAGE_TODO, TITLE_MAX, columnOf, plain, type Co
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, backlog, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { dropFor, type BoardMove, type BoardMoveRights } from './boardMoves';
 import { useBoardDrag, type BoardDrop } from './boardDrag';
-import { takeAddTask, useAddTaskAsk, useSharedBoardQuery } from './boardQuery';
+import { takeAddTask, takeOpenTask, useAddTaskAsk, useOpenTaskAsk, useSharedBoardQuery } from './boardQuery';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveAsk, giveTaskOf, offersLocalGive } from '../net/give';
@@ -630,6 +630,19 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
     takeAddTask();
     setDialog({ trigger: ask.trigger });
   }, [ask, adds]);
+  // t-10886: the palette asked for a task by its number: its details open over the columns, as a click on its card opens them, and the
+  // keyboard goes back to that card (or the board) when they close.
+  const openAsk = useOpenTaskAsk(queryKey);
+  const opens = !!api && (!!api.read || (board.shared && !!api.edit));
+  useEffect(() => {
+    if (!openAsk) return;
+    takeOpenTask();
+    const task = board.tasks.find(x => x.id === openAsk.task);
+    const at = root.current;
+    if (!task || !opens || !at) return;
+    const card = [...at.querySelectorAll<HTMLElement>('[data-task-select]')].find(button => button.dataset.taskSelect === task.id);
+    setDialog({ task: task.id, trigger: card ?? at });
+  }, [openAsk, opens, board.tasks]);
   const add = !shared && adds && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
     <Icon name="plus" className="size-4" />{t('board-task-add')}
   </Button>;

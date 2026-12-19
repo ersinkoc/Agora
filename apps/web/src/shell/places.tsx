@@ -10,6 +10,7 @@ import { Details } from '../components/Inspector';
 import { AskTimes } from '../components/AskTimes';
 import { BoardRecovery } from '../components/BoardRecover';
 import { BoardColumns } from '../components/BoardView';
+import { takeOpenTask, useOpenTaskAsk, usePendingOpenTask } from '../components/boardQuery';
 import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, ListRow } from '../components/kit';
@@ -382,15 +383,19 @@ export function shownBoard(boards: readonly { projectId: string }[], item: strin
 // All projects, or no board at all, shows every project's board as the side panel listed them.
 function BoardMain(p: PlaceProps) {
   const boards = namedBoards(p.state);
-  const { listed, removed } = useListedBoards(p.state);
-  const own = [...listed, ...removed];
-  const id = shownBoardOf(listed, removed, p.nav.item);
+  // A quiet project (t-6019) opens here as its row in the side list marks it (t-10886): the side and the main area show one board.
+  const { listed, quiet, removed } = useListedBoards(p.state);
+  const own = [...listed, ...quiet, ...removed];
+  const id = shownBoardOf([...listed, ...quiet], removed, p.nav.item);
   const { item, go } = p.nav;
   useEffect(() => {
     if (!id) return;
     keepBoard(id);
     if (item !== id) go('board', id);
   }, [id, item, go]);
+  // t-10886: a task the palette asked for on a board this place cannot show is let go, so it never opens on a later visit.
+  const asked = usePendingOpenTask();
+  useEffect(() => { if (asked && !own.some((b) => boardKey(b) === asked.key)) takeOpenTask(); }, [asked, own]);
   const page = useBoardPage(id);
   const board = id ? own.find((b) => sameProject(b.projectId, id)) : undefined;
   // All projects (or no board): every board but the ones the person removed from their list (t-5494).
@@ -403,6 +408,9 @@ function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page:
   const { board } = p;
   const views = useProjectViews(board);
   const page = views.includes(p.page) ? p.page : 'columns';
+  // t-10886: a task the palette asked for opens over the columns, so another page of the project gives way to them.
+  const openAsk = useOpenTaskAsk(boardKey(board));
+  useEffect(() => { if (openAsk && page !== 'columns') openBoardPage(board.projectId, 'columns'); }, [openAsk, page, board.projectId]);
   return <div className="shell-scroll">
     <div className="flex min-w-0 items-baseline gap-3">
       <h2 className="shell-main__title">{board.project}</h2>

@@ -55,7 +55,12 @@ export function groupPalette(results: readonly PaletteItem[], fixedOrder = false
 const optionId = (id: string) => `palette-${id}`;
 
 // Modal list with a search box. Arrow keys move, Enter runs, Escape closes; focus returns to the opener.
-export function CommandPalette({ items, onClose }: { items: readonly PaletteItem[]; onClose: (chosen?: PaletteItem) => void }) {
+// `more` (t-10886): entries only a query brings up, made for that query (a task by its number), listed before the ranked ones.
+export function CommandPalette({ items, more, onClose }: {
+  items: readonly PaletteItem[];
+  more?: (query: string) => readonly PaletteItem[];
+  onClose: (chosen?: PaletteItem) => void;
+}) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -63,9 +68,10 @@ export function CommandPalette({ items, onClose }: { items: readonly PaletteItem
   const groups = useMemo(() => {
     const empty = query.trim() === '';
     const offered = empty ? items.filter((item) => !item.queryOnly) : items;
-    return groupPalette(rank(offered, query.toLocaleLowerCase(language), (item) =>
-      visible(item.searchText ? `${item.label} ${item.searchText}` : item.label).toLocaleLowerCase(language), (item) => !!item.searchText), empty);
-  }, [items, language, query]);
+    const made = empty || !more ? [] : more(query);
+    return groupPalette([...made, ...rank(offered, query.toLocaleLowerCase(language), (item) =>
+      visible(item.searchText ? `${item.label} ${item.searchText}` : item.label).toLocaleLowerCase(language), (item) => !!item.searchText)], empty);
+  }, [items, more, language, query]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const last = Math.max(flat.length - 1, 0);
   const shown = Math.min(active, last);

@@ -103,7 +103,17 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
 - **Task numbers** (t-10886): every card shows its task's number (`t-6641`, the id agents, reports and messages name it by) at the end of
   its title row, and the details under their title: small, muted, in mono; a click copies it ("Copied t-6641" for a moment), never
   selecting or choosing the card. A card the board has not recorded yet (`local:`) shows none. The details still open with the keyboard
-  on Close, not on the number.
+  on Close, not on the number. In the command palette a query that is a
+  task's number ("t-6641", "6641", "#6641") lists "Open t-6641: <title>" first, the exact number before the numbers it begins (at most
+  eight), from the board each project's Board shows; choosing it opens Board on that project and the task's details over its columns
+  (another page of the project gives way to them), and the keyboard goes back to the card when they close. Only a number brings tasks
+  up, so the palette never ranks every card on each key. Only the window's shell has the Board place to open, so a phone's window or a
+  window too narrow for the shell offers no such entry. A task number written in text opens the task the same way: in Team chat's
+  message reader (which closes first; a message's row is itself a button, so its preview stays text), the Everyone room, an agent's
+  reply (not inside code or a link) and a task's details and history. A number links only where it stands as a word of its own (never
+  in `t-12.md`, `src/t-12` or an address) and only when the window knows exactly one task by it (in the details' own project); any
+  other stays text. The Board place shows a quiet project in its main area as its side list marks it, and lets go of an ask for a
+  board it cannot show, so it never opens on a later visit.
 - **The board's own chores** (ADR-0096 decision 6, step 3): search by words in the task's number ("t-6641" or "6641"), the title, parent title, agent or machine name,
   regardless of case and accents. Quick agent and machine chips can be combined with text search, and the board shows the matching
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.

@@ -33,3 +33,22 @@ export function takeAddTask(): void {
 export function useAddTaskAsk(key: string | undefined): { trigger: HTMLElement } | undefined {
   return useSyncExternalStore(subscribe, () => (key !== undefined && asked?.key === key ? asked : undefined), () => undefined);
 }
+
+/** t-10886: the command palette opens a task by its number: the shown board's columns open that task's details once they are drawn (the
+ *  palette asks before the Board place is there), and the ask is taken once. */
+let openAsked: { key: string; task: string } | undefined;
+export function askOpenTask(key: string, task: string): void {
+  openAsked = { key, task };
+  for (const l of listeners) l();
+}
+export function takeOpenTask(): void {
+  openAsked = undefined;
+  for (const l of listeners) l();
+}
+/** The ask whichever board it is for (the Board place lets go of one for a board it cannot show). */
+export function usePendingOpenTask(): { key: string; task: string } | undefined {
+  return useSyncExternalStore(subscribe, () => openAsked, () => undefined);
+}
+export function useOpenTaskAsk(key: string | undefined): { task: string } | undefined {
+  return useSyncExternalStore(subscribe, () => (key !== undefined && openAsked?.key === key ? openAsked : undefined), () => undefined);
+}

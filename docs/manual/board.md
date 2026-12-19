@@ -3,7 +3,9 @@
 Open **Board**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
 from the project and press `b`, or open the board from Ctrl-K. An agent reads the same project's tasks through
 its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Each card shows its ID (`t-6641`) after its title;
-click it to copy it, and type it (or only its digits) in the filter to find the task. Use `agora manual mesh` for tool arguments.
+click it to copy it, and type it (or only its digits) in the filter to find the task. In the command palette (Ctrl K) the number
+opens the task's details on the Board from anywhere in the window, and so does a click on a task's number written in Team chat, an
+agent's reply or a task's details. Use `agora manual mesh` for tool arguments.
 
 If **This board's saved copy could not be read** appears above **Tasks**, the shared board is unavailable.
 Members and viewers can ask the hub owner for help. The owner can choose **Download the saved copy**.

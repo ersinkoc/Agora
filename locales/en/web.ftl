@@ -3529,6 +3529,10 @@ agent-rename-field = Name for { $name }
 agent-rename-hint = Enter keeps the name, Esc cancels. Leave it empty for the automatic name. Shown in this browser only.
 palette-close-agent = Close agent: { $name }
 palette-give-task = Give to an agent: { $title }
+# The palette's row for a task found by its number (t-6641): opens it on the Board.
+palette-open-task = Open { $id }: { $title }
+# The same, when another project has a task with the same number.
+palette-open-task-in = Open { $id }: { $title } · { $project }
 close-title = Close { $name }?
 close-body = Ends this agent. Its conversation stays in the closed list until you remove it.
 close-working = It is working now: the current turn will be lost.

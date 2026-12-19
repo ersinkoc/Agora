@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import { TaskRefText } from './TaskRef';
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
@@ -204,8 +205,10 @@ function historyLabel(kind: number, reason: number): string {
   return t(`board-task-history-${name}`);
 }
 
-function History({ entries, nameOf, former }: {
+function History({ entries, nameOf, former, projectId }: {
   entries: NonNullable<Detail['history']>;
+  /** The board's project: a task number in a line opens its task there (t-10886). */
+  projectId: string;
   nameOf: (id: string) => string;
   /** t-6710: whether a leader a line names is no longer the team's leader. */
   former: (leader: string) => boolean;
@@ -229,7 +232,7 @@ function History({ entries, nameOf, former }: {
             {at > 0 && at < 8.64e15 && <time className="text-caption text-muted" dateTime={new Date(at).toISOString()}>{when(at, now)}</time>}
           </div>
           {leader ? <p className="m-0 text-muted">{t('board-task-history-by-leader', { leader: visible(nameOf(leader)), former: former(leader) ? 'yes' : 'no' })}</p>
-            : entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted">{visible(entry.text)}</p>}
+            : entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted"><TaskRefText text={entry.text} project={projectId} /></p>}
         </li>;
       })}
     </ol>}
@@ -372,7 +375,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
       <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
     </div>}
     {detail && <>
-      {detail.detail && <p dir="auto" className="m-0 whitespace-pre-wrap text-body wrap-anywhere">{visibleText(detail.detail)}</p>}
+      {detail.detail && <p dir="auto" className="m-0 whitespace-pre-wrap text-body wrap-anywhere"><TaskRefText text={detail.detail} shown={visibleText} project={board.projectId} /></p>}
       {!!detail.dependsOn?.length && <section className="grid gap-1">
         <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-field-dependencies')}</h3>
         <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
@@ -419,7 +422,7 @@ function TaskDetails({ api, board, task, close, intent, onOpened }: { api: Board
     <CheckpointSection board={board} task={task} transfer={api.transfer} transferShared={api.transferShared} onMoved={() => setRetry(value => value + 1)} />
     {quotaView?.advice && task.status !== 'done' && <RouteAdviceSection access={quotaView} projectId={projectId}
       boardNode={board.writer?.id ?? ''} taskId={taskId} />}
-    {detail && <History entries={detail.history ?? []} nameOf={nameOf} former={former} />}
+    {detail && <History entries={detail.history ?? []} nameOf={nameOf} former={former} projectId={board.projectId} />}
   </div>;
 }
 

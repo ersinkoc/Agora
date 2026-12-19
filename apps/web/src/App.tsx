@@ -99,7 +99,9 @@ import { Everyone } from './components/EveryoneRoom';
 import { canMessageEveryone, everyonePost, type EveryoneAccess } from './net/everyone';
 import { setMyPersonId, setTeamChatPostAccess, TEAM_CHAT_POST_CAPABILITY, useRegisterTeamChatPost } from './net/teamChatPost';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
-import { num } from './net/view';
+import { boardKey, num } from './net/view';
+import { openFoundTask, taskRefLookup, tasksByNumber } from './net/paletteTasks';
+import { TaskRefContext } from './components/TaskRef';
 import { plainText, runsAs, validProvider } from './net/agentKinds';
 import { loadAudit } from './net/audit';
 import { agentTarget } from './components/sessionChoice';
@@ -1779,6 +1781,16 @@ export function App() {
     ];
   }, [api, agents, hub, link, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess, projectStarting, projectStarter, projectList]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // t-10886: a task by its number ("t-6641", "6641"), from the board its project's Board shows: the Board opens on that project, and the
+  // task's details open over its columns. Only the window's shell has the Board place to open.
+  const paletteTasks = useMemo(() => shellDrawn ? (query: string): PaletteItem[] => tasksByNumber(boardList, query).map(({ board, task, number, project }) => ({
+    id: `task-number-${boardKey(board)}-${task.id}`,
+    label: t(project === undefined ? 'palette-open-task' : 'palette-open-task-in', { id: number, title: plain(task.title, 80) || t('board-task-untitled'), project: visible(project ?? '') }),
+    run: () => openFoundTask({ board, task }), group: 'tasks' as const, icon: 'board' as const, movesFocus: true,
+  })) : undefined, [shellDrawn, boardList]);
+  // The same tasks for a number written in text: Team chat, an agent's reply, a task's details (TaskRef.tsx).
+  const taskRefs = useMemo(() => shellDrawn ? taskRefLookup(boardList) : undefined, [shellDrawn, boardList]);
+
   // The one key listener of the window (docs/ux/keybindings.md): the keys in force, looked up on every key press.
   useEffect(() => listenForKeys({ map: () => keyStore.state().map, mac: IS_MAC }), []);
 
@@ -1922,6 +1934,7 @@ export function App() {
     } : undefined}>
     <ShowAcceptedTasks.Provider value={role === 'owner'}>
     <BoardNoticesContext.Provider value={boardNotices}>
+    <TaskRefContext.Provider value={taskRefs}>
     <BoardReviewSwitchContext.Provider value={boardReviewSwitch}>
     <BoardPickupContext.Provider value={boardPickup}>
     <BoardEditContext.Provider value={boardEditing}>
@@ -1994,7 +2007,7 @@ export function App() {
         }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); void sharedClipboard.refresh(); }} />}
       {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []}
         approvals={approvalsNow} close={() => setCardDesigns(false)} />}
-      {palette && <CommandPalette items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
+      {palette && <CommandPalette more={needsSignIn ? undefined : paletteTasks} items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
         reach: settingsHost.reach,
         ...(shellDrawn ? {} : { legacy: { devices: deviceProps.device ? 'device' : deviceProps.others?.length ? 'devices' : undefined } }),
       }, (path) => go(`#/device/${path}`))]} onClose={(chosen) => {
@@ -2038,6 +2051,7 @@ export function App() {
     </BoardEditContext.Provider>
     </BoardPickupContext.Provider>
     </BoardReviewSwitchContext.Provider>
+    </TaskRefContext.Provider>
     </BoardNoticesContext.Provider>
     </ShowAcceptedTasks.Provider>
     </BoardReviewContext.Provider>

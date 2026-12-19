@@ -1,4 +1,5 @@
 import { writeClipboardText } from '../net/clipboard';
+import { TaskRefText } from './TaskRef';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import type { CallStatus, ChatLine } from '../net/chat';
@@ -24,12 +25,12 @@ const ICONS: Record<ToolAction, IconName> = {
 function Inlines({ parts }: { parts: Inline[] }) {
   return <>{parts.map((p, i) => p.kind === 'code'
     ? <code key={i} className="rounded-xs bg-surface-2 px-1 py-px font-mono text-[0.92em]">{visible(p.text)}</code>
-    : p.kind === 'strong' ? <strong key={i} className="font-semibold text-ink">{visible(p.text)}</strong>
+    : p.kind === 'strong' ? <strong key={i} className="font-semibold text-ink"><TaskRefText text={p.text} /></strong>
       // `href` passed `safeLink` when it was read: http or https only. It opens without access to this window. On a touch screen it reaches
       // into the lines above and below (#1073); its text, in the inner span, stays above a neighbouring link's reach (`.tap-inline`).
       // Its tooltip, and the conversation's hint (LinkHint.tsx), say where it goes (F2540).
       : p.kind === 'link' && p.href ? <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" title={p.href} data-chat-link className="tap-inline text-accent underline underline-offset-2 hover:brightness-110"><span>{visible(p.text)}</span></a>
-        : <span key={i}>{visible(p.text)}</span>)}</>;
+        : <span key={i}><TaskRefText text={p.text} /></span>)}</>;
 }
 
 // What a person copies: the text as written. Always reachable by keyboard (it shows on focus even where it hides until hover).

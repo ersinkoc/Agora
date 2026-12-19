@@ -1,4 +1,5 @@
 import { copyOrSay } from '../net/copyRefused';
+import { TaskRefText } from './TaskRef';
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { contextMenu } from '../layout/ContextMenu';
@@ -206,7 +207,7 @@ function MessageReader({ m, agent, now, onClose, returnTo }: { m: MessageModel; 
             </div>
             <Dialog.Close className="ide-iconbtn flex-none" aria-label={t('team-chat-close')} title={t('team-chat-close')}><Icon name="close" /></Dialog.Close>
           </header>
-          <div className="team-reader__body" data-team-reader-body>{visible(m.body)}</div>
+          <div className="team-reader__body" data-team-reader-body><TaskRefText text={m.body} onFollow={onClose} /></div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

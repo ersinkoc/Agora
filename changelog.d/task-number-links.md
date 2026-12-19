@@ -1,0 +1,2 @@
+- A task's number written in Team chat, an agent's reply or a task's details is a link that opens that task on the Board.
+- A quiet project chosen in the Board's list now opens in the main area instead of another project.
