@@ -1299,7 +1299,11 @@ pub(super) fn review_task(
     } else {
         local_device.is_some()
     };
-    let lines = board::review_lines(&card.title, &report, decide, &text);
+    let waits = card
+        .fields
+        .as_ref()
+        .is_some_and(|f| f.waits_on_review || f.waits);
+    let lines = board::review_lines(&card.title, &report, decide, waits, &text);
     let accept = loop {
         match ask.answer(&lines, Duration::from_secs(600)) {
             Some(b'a') if decide => break true,
@@ -1477,35 +1481,54 @@ pub(super) fn accept_several(
         }
     }
     let mut outcomes: Vec<(String, Outcome)> = Vec::new();
-    for choice in &list {
-        let lines = rb::running_lines(&list, &outcomes, &text);
-        ask.show(&lines);
-        // A key typed since the run began stops it (read without being set aside: stopping is always safe).
-        if matches!(
-            ask.answer_more(&lines, Duration::from_millis(1)),
-            Some(b's' | b'q' | 0x1b | 3)
-        ) {
+    // ADR-0195: a card refused because a task it builds on is not accepted yet is tried again after the others, pass after pass, while
+    // a pass accepts something and at most once per chosen card (the window's `acceptInTurn`); its last outcome stands.
+    let mut left: Vec<&rb::Choice> = list.iter().collect();
+    'passes: for _ in 0..=list.len() {
+        let mut blocked = Vec::new();
+        let mut accepted = 0usize;
+        for choice in left {
+            let lines = rb::running_lines(&list, &outcomes, &text);
+            ask.show(&lines);
+            // A key typed since the run began stops it (read without being set aside: stopping is always safe).
+            if matches!(
+                ask.answer_more(&lines, Duration::from_millis(1)),
+                Some(b's' | b'q' | 0x1b | 3)
+            ) {
+                break 'passes;
+            }
+            let outcome = match rb::standing(choice, b) {
+                Some(outcome) => outcome,
+                None => {
+                    let local = rb::local_accept(&b.project_id, choice);
+                    let hub = rb::accept(&b.project_id, choice);
+                    match decide_report(say, session, ask, b, device.as_ref(), local, hub) {
+                        Decided::Done(Ok(())) => Outcome::Accepted,
+                        Decided::Done(Err(e)) => Outcome::of_code(&e.code),
+                        Decided::Declined | Decided::Line(_) => Outcome::Grant,
+                    }
+                }
+            };
+            if outcome == Outcome::Accepted {
+                // The board changed: the console asks for a fresh snapshot.
+                ask.c.stale = true;
+                accepted += 1;
+            }
+            if outcome == Outcome::Blocked {
+                blocked.push(choice);
+            }
+            match outcomes.iter_mut().find(|(id, _)| *id == choice.task_id) {
+                Some(seen) => seen.1 = outcome,
+                None => outcomes.push((choice.task_id.clone(), outcome)),
+            }
+            if !outcome.goes_on() {
+                break 'passes;
+            }
+        }
+        if accepted == 0 || blocked.is_empty() {
             break;
         }
-        if let Some(outcome) = rb::standing(choice, b) {
-            outcomes.push((choice.task_id.clone(), outcome));
-            continue;
-        }
-        let local = rb::local_accept(&b.project_id, choice);
-        let hub = rb::accept(&b.project_id, choice);
-        let outcome = match decide_report(say, session, ask, b, device.as_ref(), local, hub) {
-            Decided::Done(Ok(())) => Outcome::Accepted,
-            Decided::Done(Err(e)) => Outcome::of_code(&e.code),
-            Decided::Declined | Decided::Line(_) => Outcome::Grant,
-        };
-        if outcome == Outcome::Accepted {
-            // The board changed: the console asks for a fresh snapshot.
-            ask.c.stale = true;
-        }
-        outcomes.push((choice.task_id.clone(), outcome));
-        if !outcome.goes_on() {
-            break;
-        }
+        left = blocked;
     }
     batch.keep_after(&outcomes);
     let result = rb::result_lines(&list, &outcomes, &text);
@@ -1532,7 +1555,9 @@ fn read_chosen(
             continue;
         };
         let mut lines = match read_report(say, session, b, card, choice.revision) {
-            Ok(report) => agora_tui::board::review_lines(&choice.title, &report, false, &text),
+            Ok(report) => {
+                agora_tui::board::review_lines(&choice.title, &report, false, false, &text)
+            }
             Err(line) => vec![line, String::new()],
         };
         lines.pop();

@@ -417,7 +417,6 @@
   /* A card opened in place (a machine's join card, "Review each") keeps its button at the top, by its title, not in the middle. */
   .fleet-ask--open .kit-callout__actions { @apply self-start; }
   /* Allow and Deny wait out the dwell (T44): the buttons look off and do nothing until it has passed. */
-  .fleet-ask .kit-btn[aria-disabled='true'] { @apply cursor-not-allowed opacity-50; }
 
   .fleet-more { @apply justify-self-start; }
   .fleet-groups { @apply grid gap-5; }
@@ -1315,12 +1314,15 @@
   .kit-tone-plain { --kit-fg: var(--text-muted); --kit-tint: var(--surface-2); --kit-line: var(--border); }
 
   .kit-btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-s border border-button-line bg-button font-medium text-button-ink transition-[background-color,border-color,filter] duration-150 disabled:cursor-not-allowed disabled:opacity-50; height: 2rem; padding-inline: 0.875rem; font-size: var(--text-body); }
-  .kit-btn:hover:not(:disabled) { border-color: var(--border-strong); }
+  /* A button that waits (`aria-disabled`): it stays focusable and readable, says why beside it, and does nothing; it looks unavailable and
+     never brightens on hover (ADR-0195, t-10995; was scoped to the fleet's ask and the approval request). */
+  .kit-btn[aria-disabled='true'] { @apply cursor-not-allowed opacity-50; }
+  .kit-btn:hover:not(:disabled):not([aria-disabled='true']) { border-color: var(--border-strong); }
   .kit-btn--sm { height: 1.75rem; padding-inline: 0.625rem; font-size: var(--text-caption); }
   .kit-btn--primary, .kit-btn--danger { @apply border-transparent; }
   .kit-btn--primary { background: var(--accent); color: var(--on-accent); }
   .kit-btn--danger { background: var(--danger); color: var(--on-danger); }
-  .kit-btn--primary:hover:not(:disabled), .kit-btn--danger:hover:not(:disabled) { border-color: transparent; filter: brightness(1.08); }
+  .kit-btn--primary:hover:not(:disabled):not([aria-disabled='true']), .kit-btn--danger:hover:not(:disabled):not([aria-disabled='true']) { border-color: transparent; filter: brightness(1.08); }
   .kit-btn--ghost, .kit-btn--danger-ghost { @apply border-transparent bg-transparent; }
   .kit-btn--ghost { @apply text-muted; }
   .kit-btn--ghost:hover:not(:disabled) { @apply border-transparent bg-surface-2 text-ink; }
@@ -1569,7 +1571,6 @@
   .approval-req--bar .approval-req__ask { @apply truncate; }
   .approval-req--bar .approval-req__where { @apply hidden; }
   /* An answer waiting out the dwell, held or already sent (T44): it looks off and does nothing. */
-  .approval-req .kit-btn[aria-disabled='true'] { @apply cursor-not-allowed opacity-50; }
   /* The attention dialog is the full density itself: an overlay (the one elevation), the ask scrolls when it is long, the buttons stay. */
   .attention-card > .approval-req { @apply min-h-0 flex-1 rounded-m; grid-template-rows: auto minmax(0, 1fr) auto; }
   .approval-req--full > .kit-chip { grid-row: auto; }

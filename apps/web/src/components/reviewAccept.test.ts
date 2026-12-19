@@ -28,6 +28,7 @@ describe('choosing reports to accept together (t-10701)', () => {
     expect(outcomeOfError({ code: 'task.not_found' })).toBe('gone');
     expect(outcomeOfError({ code: 'approval.grant_required' })).toBe('grant');
     expect(outcomeOfError({ code: 'auth.forbidden' })).toBe('refused');
+    expect(outcomeOfError({ code: 'task.blocked' })).toBe('blocked');
     expect(outcomeOfError(new Error('socket closed'))).toBe('failed');
     expect(outcomeOfError(null)).toBe('failed');
   });
@@ -54,6 +55,30 @@ describe('choosing reports to accept together (t-10701)', () => {
     });
     expect(sent).toEqual(['a@1', 'c@1', 'd@1']);
     expect(steps).toEqual([['a', 'accepted'], ['b', 'stale'], ['c', 'stale'], ['d', 'accepted']]);
+  });
+
+  it('tries a card that builds on another of the batch again once that one is accepted (ADR-0195), and stops when a pass gains nothing', async () => {
+    // c builds on b, b on a, chosen in the wrong order; x builds on a task outside the batch and is never accepted.
+    const board = [card('c', 1), card('b', 1), card('a', 1), card('x', 1)];
+    const chosen = board.map(task => choiceOf(task) as ReviewChoice);
+    const needs: Record<string, string> = { c: 'b', b: 'a', x: 'outside' };
+    const done = new Set<string>();
+    const sent: string[] = [];
+    const steps: [string, AcceptOutcome][] = [];
+    await acceptInTurn(chosen, {
+      send: async choice => {
+        sent.push(choice.taskId);
+        const need = needs[choice.taskId];
+        if (need && !done.has(need)) throw Object.assign(new Error('x'), { code: 'task.blocked' });
+        done.add(choice.taskId);
+      },
+      tasks: () => board,
+      stopped: () => false,
+      step: (id, outcome) => steps.push([id, outcome]),
+    });
+    expect(sent).toEqual(['c', 'b', 'a', 'x', 'c', 'b', 'x', 'c', 'x', 'x']);
+    const last = new Map(steps);
+    expect([...last]).toEqual([['c', 'accepted'], ['b', 'accepted'], ['a', 'accepted'], ['x', 'blocked']]);
   });
 
   it('stops between cards when asked, and at a machine\'s grant question', async () => {

@@ -54,8 +54,11 @@ Follow the workflow in the prompt.
 
 ## Subtasks and dependencies
 
-Use `depends_on` on a new task to name the task IDs that must reach Done before it can be claimed or given.
-A submitted report in Review satisfies the dependency only after acceptance. Use `task_create_subtask` on a
+Use `depends_on` on a new task to name the task IDs it builds on. On a board with Review, a task can be claimed or given once each task
+it depends on is Done or waits in Review; its card says "Waits for a review" while one of them does. It can be accepted only after they
+are accepted: its Accept says which one to accept first, and **Choose several** accepts a task and what it builds on together, in
+order. If one of them is returned, the task waits again; an agent that already holds it keeps it. Without Review, a task waits until
+each one is Done. Use `task_create_subtask` on a
 Review-enabled shared board when the tool is available. Pass `parent_task_id` and the child's own title, detail,
 and dependencies. Each child has its own status. The parent link describes how the work is organized. Use
 `depends_on` to enforce order. The parent's card counts accepted direct children out of all its direct children
@@ -67,7 +70,7 @@ the root.
 On a Review-enabled shared board, the owner can enable **Idle agents take marked tasks** in the project's settings
 and choose eligible machines and agent kinds. Mark an open card with **Offer to an idle agent**. Eligible nodes
 also need `mesh.take_next = true` in their policy. An idle agent that is allowed to use `task_take_next` calls it
-when ready. The hub offers the first marked, open task it can claim in creation order, with dependencies satisfied.
+when ready. The hub offers the first marked, open task it can claim in creation order, with each dependency done or waiting in Review.
 The agent reads the claimed task from the tool response. The tool can also return its existing claim or say the
 board has nothing available. Pickup starts no agent and types no prompt. An agent that acts without asking is
 ineligible. The web card can show **Picked up** after the claim. See ADR-0131 for the pickup rules.

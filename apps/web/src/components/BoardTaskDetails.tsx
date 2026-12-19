@@ -254,9 +254,12 @@ export type TaskIntent = 'take-back' | 'take-back-todo' | 'mark-done' | 'send-to
 function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; onOpen?: (id: string) => void }) {
   const number = taskNumberOf(id);
   const title = task ? visible(task.title).trim() || t('board-task-untitled') : undefined;
+  // ADR-0195: where it stands when that matters for this task: in Review (this one can start, not be accepted) or Done.
+  const stands = task?.status === 'review' || task?.status === 'done' ? task.status : undefined;
   const words = <>
     {title && <bdi className="min-w-0 wrap-anywhere">{title}</bdi>}
     {number && <span dir="ltr" className="shrink-0 font-mono text-caption text-muted tabular-nums">{visible(number)}</span>}
+    {stands && <span className="shrink-0 text-caption text-muted" data-dependency-column={stands}>{t(`board-col-${stands}`)}</span>}
   </>;
   if (!task || !onOpen || !title) return <Tag mono={!title}>{title ? words : <bdi>{visible(id)}</bdi>}</Tag>;
   const label = t('palette-open-task', { id: visible(number ?? id), title });

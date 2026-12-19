@@ -53,8 +53,11 @@ Talimattaki iş akışını izleyin.
 
 ## Alt görevler ve bağımlılıklar
 
-Yeni görevde `depends_on` ile görevin üstlenilmesi veya verilmesi için önce Bitti sütununa ulaşması gereken görevlerin kimliklerini belirtin.
-İnceleme aşamasındaki rapor ancak kabul edildiğinde bağımlılığı karşılar.
+Yeni görevde `depends_on` ile görevin dayandığı görevlerin kimliklerini belirtin. İnceleme açık bir panoda görev, dayandığı her görev
+Bitti sütunundaysa veya İnceleme'de bekliyorsa üstlenilebilir ya da verilebilir; biri İnceleme'de beklerken kartında "Bir incelemeyi
+bekliyor" yazar. Görev ancak dayandıkları kabul edildikten sonra kabul edilebilir: Kabul et düğmesi önce hangisinin kabul edileceğini
+söyler, **Birkaçını seç** de bir görevi ve dayandığını sırayla birlikte kabul eder. Dayandığı görevlerden biri geri gönderilirse görev
+yeniden bekler; onu üstlenmiş ajan görevi bırakmaz. İnceleme kapalıysa görev, dayandığı her görev Bitti olana kadar bekler.
 İnceleme açık bir paylaşılan panoda araç varsa `task_create_subtask` kullanın. `parent_task_id` ile birlikte alt görevin başlığını, ayrıntılarını ve bağımlılıklarını iletin.
 Her alt görevin kendi durumu vardır. Üst görev bağlantısı işin nasıl düzenlendiğini gösterir. Sırayı zorunlu kılmak için `depends_on` kullanın.
 Üst görev kartında doğrudan alt görevlerden kaçının kabul edildiği ve toplam sayıları görünür (örneğin `2/5`).
@@ -65,7 +68,7 @@ Bir üst görevin en fazla 50 doğrudan alt görevi olabilir. Ağaç kök dahil 
 İnceleme açık bir paylaşılan panoda sahip proje ayarlarından **Boştaki ajanlar işaretli görevleri alır** seçeneğini açıp uygun makineleri ve ajan türlerini seçebilir.
 Açık kartı **Boştaki bir ajana sun** ile işaretleyin. Uygun makinelerin yerel hizmet ilkesinde `mesh.take_next = true` bulunmalıdır.
 `task_take_next` kullanma izni olan boştaki bir ajan hazır olduğunda bu aracı çağırır.
-Agora oluşturulma sırasına göre ajanın üstlenebileceği, bağımlılıkları karşılanmış ilk işaretli açık görevi sunar.
+Agora oluşturulma sırasına göre ajanın üstlenebileceği, dayandığı her görev bitmiş ya da İnceleme'de bekleyen ilk işaretli açık görevi sunar.
 Ajan üstlendiği görevi araç yanıtından okur. Araç ajanın zaten üstlendiği görevi de döndürebilir veya uygun görev bulunmadığını bildirebilir.
 Bu işlem ajan başlatmaz ve talimat yazmaz. Sormadan çalışan ajanlar görev alamaz.
 Görev alındığında web kartında **Üstlenildi** görünebilir. Kurallar için ADR-0131’e bakın.

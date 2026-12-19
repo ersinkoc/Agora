@@ -24,6 +24,7 @@ import { SideUsage } from '../shell/places/usage';
 import { BoardNoticesContext, type BoardNoticesApi } from './BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './BoardPickup';
 import { BoardColumns } from './BoardView';
+import { BoardReviewContext } from './BoardReview';
 import { SharedBoards } from './SharedBoards';
 import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
@@ -174,6 +175,26 @@ const noticesApi: BoardNoticesApi = {
 };
 const noticeBoard: BoardModel = { ...board, reviewEnabled: true, tasks: board.tasks.slice(0, 2) };
 // ADR-0131: idle agents take the tasks the owner marks; one open task offered, one taken by an idle agent.
+// ADR-0195 (t-10995): a report waits in Review (t7); the task that builds on it has started (Doing, "Waits for a review"); another task's
+// report built on it waits too, and its Accept names t7 first.
+const reviewDepsBoard: BoardModel = {
+  projectId: 'polish-review-deps', project: 'login-fix', shared: true, reviewEnabled: true, folders: [], leases: [],
+  tasks: [
+    { id: 't7', taskId: 't7', title: 'Sign tokens with the new key', status: 'review', owner: 'claude · violet',
+      review: { revision: 1, reportRevision: 1, state: 'pending' } },
+    { id: 't8', taskId: 't8', title: 'Refuse tokens signed with the old key', status: 'claimed', owner: 'codex · teal',
+      fields: { waitsOnReview: true } },
+    { id: 't9', taskId: 't9', title: 'Document the key rotation', status: 'review', owner: 'claude · teal',
+      review: { revision: 1, reportRevision: 1, state: 'pending' }, fields: { waitsOnReview: true } },
+  ],
+};
+const reviewDepsEditing: BoardEditApi = {
+  read: async () => ({ detail: '', dependsOn: ['t7'], claimRevision: 0, history: [] }),
+};
+const reviewDepsReview = {
+  read: async () => ({ summary: 'Documented the rotation in docs/keys.md.', refs: [] }),
+  decide: async () => {},
+};
 const pickupApi: BoardPickupApi = {
   machines: () => [{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }],
   kinds: () => ['claude-code', 'codex'],
@@ -336,6 +357,9 @@ export function PolishGallery() {
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
         <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>
         <div className="rounded-l border border-line bg-surface-1 p-2"><TeamChat messages={chatMessages} notices={chatNotices} now={AT} /></div>
+      </div>
+      <div data-polish-review-deps className="flex h-[34rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
+        <BoardReviewContext.Provider value={reviewDepsReview}><BoardEditContext.Provider value={reviewDepsEditing}><BoardColumns board={reviewDepsBoard} /></BoardEditContext.Provider></BoardReviewContext.Provider>
       </div>
       <div data-polish-pickup className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
         <BoardPickupContext.Provider value={pickupApi}><BoardColumns board={pickupBoard} /></BoardPickupContext.Provider>

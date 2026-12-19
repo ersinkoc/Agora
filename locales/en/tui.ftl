@@ -982,6 +982,7 @@ tui-board-held = Files held ({ $count })
 tui-report-title = Report: { $task }
 tui-report-no-summary = The agent wrote no summary.
 tui-report-refs = References:
+tui-report-waits = It builds on a task not accepted yet: accept that one first.
 tui-report-keys = a accept into Done · x return to Backlog · q back
 tui-report-keys-read = q back
 tui-report-only = Only a task in Review has a report to read.
@@ -1171,6 +1172,7 @@ tui-task-created-by = Created by { $name }
 tui-task-release-reason = Returned · { $reason }
 tui-task-dependencies = Depends on · { $ids }
 tui-task-archived-dependency = Waiting on an archived task
+tui-task-waits-on-review = Waits for a review
 tui-task-flow = Flow · { $name } · { $state }
 tui-task-flow-step = Step · { $step }
 tui-task-flow-went-back = Went back { $count } { $count ->
@@ -1266,7 +1268,7 @@ tui-batch-note-done =
         [one] This task moves to Done.
        *[other] These { $count } tasks move to Done.
     }
-tui-batch-note-waits = Tasks that wait on them can start.
+tui-batch-note-waits = Tasks that build on them can be accepted after them.
 tui-batch-note-quiet = Agents get no prompt. Return stays one task at a time.
 tui-batch-confirm-keys =
     { $count ->
@@ -1290,6 +1292,7 @@ tui-batch-why-stale = A newer report came in after you chose it. Read it first.
 tui-batch-why-gone = It is no longer in Review.
 tui-batch-why-grant = Its machine asks you to allow this first. Answer it, then accept again.
 tui-batch-why-refused = You cannot decide on this board.
+tui-batch-why-blocked = It builds on a task that is not accepted yet.
 tui-batch-why-failed = It could not be saved. Try again.
 tui-batch-why-unsent = Not sent: you stopped before it.
 tui-batch-result-keys = Any key goes back to the board.

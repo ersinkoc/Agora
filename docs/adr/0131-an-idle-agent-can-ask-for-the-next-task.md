@@ -1,5 +1,6 @@
 # 0131. An idle agent can ask for the next task
-Status: Accepted
+Status: Accepted. Decision 3's "whose dependencies are accepted" reads "whose dependencies are done or wait in Review" since
+[ADR-0195](0195-a-reported-dependency-lets-the-next-task-start.md) (2026-12-19): the pickup claims through `task_claim`.
 Date: 2026-11-27
 Accepted: 2026-11-27 (maintainer approval in chat).
 

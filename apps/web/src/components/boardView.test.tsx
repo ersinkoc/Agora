@@ -26,6 +26,15 @@ describe('board columns', () => {
     expect(ids(false)).toEqual([['backlog', ['1', '5']], ['doing', ['4']], ['blocked', ['2', '3']], ['done', []]]);
     expect(columnsOf(tasks, {}, true, undefined, true).map((c) => c.id)).toEqual(['backlog', 'todo', 'doing', 'review', 'blocked', 'done']);
   });
+  // ADR-0195: a task whose dependencies wait in Review can start: it stays in its column and says what it waits for.
+  it('keeps a task that waits for a review in its column and says so on its card', () => {
+    setLanguage('en');
+    const waiting = [task('1', 'open', { fields: { waitsOnReview: true } }), task('2', 'claimed', { fields: { waitsOnReview: true } })];
+    expect(columnsOf(waiting).map(c => [c.id, c.cards.map(x => x.id)])).toEqual([['backlog', ['1']], ['doing', ['2']], ['blocked', []], ['done', []]]);
+    const html = renderToStaticMarkup(<BoardColumns board={board(waiting)} />);
+    expect(html.split(t('board-card-waits-on-review')).length - 1).toBe(2);
+    expect(html).not.toContain(t('board-card-waits'));
+  });
   it('caps a spammed column and counts the rest', () => {
     const many = Array.from({ length: 5000 }, (_, i) => task(String(i), 'open'));
     const backlog = columnsOf(many)[0]!;

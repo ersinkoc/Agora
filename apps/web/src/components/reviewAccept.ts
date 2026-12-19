@@ -16,7 +16,8 @@ export interface ReviewChoice {
   revision: Revision;
 }
 
-export type AcceptOutcome = 'accepted' | 'stale' | 'gone' | 'grant' | 'refused' | 'failed';
+/** `blocked` (ADR-0195): the task builds on one not accepted yet; tried again once the others of the batch are. */
+export type AcceptOutcome = 'accepted' | 'stale' | 'gone' | 'grant' | 'refused' | 'blocked' | 'failed';
 
 export const reportRevisionOf = (review: TaskReviewModel): Revision => review.reportRevision ?? review.revision;
 
@@ -41,13 +42,17 @@ export function outcomeOfError(error: unknown): AcceptOutcome {
   if (code === 'task.not_found') return 'gone';
   if (code === 'approval.grant_required') return 'grant';
   if (code === 'auth.forbidden') return 'refused';
+  if (code === 'task.blocked') return 'blocked';
   return 'failed';
 }
 
 /**
  * Accepts the chosen cards in turn. Before each send the card is looked up on the board as it is now (`tasks()`), so one that left Review
  * or got a newer report is not sent. A machine's grant question (`grant`) stops the run: the rest wait until the person answers it.
- * `stopped()` is read between cards; the one in flight finishes. Each card's outcome is reported as it is known.
+ * `stopped()` is read between cards; the one in flight finishes. Each card's outcome is reported as it is known (a card tried again is
+ * reported again: its last outcome stands).
+ * ADR-0195: a card refused because a task it builds on is not accepted yet (`blocked`) is tried again after the others, pass after pass,
+ * while a pass accepts something and at most once per chosen card, so choosing a task and what it builds on accepts both.
  */
 export async function acceptInTurn(choices: readonly ReviewChoice[], run: {
   send: (choice: ReviewChoice) => Promise<void>;
@@ -55,14 +60,23 @@ export async function acceptInTurn(choices: readonly ReviewChoice[], run: {
   stopped: () => boolean;
   step: (id: string, outcome: AcceptOutcome) => void;
 }): Promise<void> {
-  for (const choice of choices) {
-    if (run.stopped()) return;
-    const now = standing(choice, run.tasks());
-    if (now !== 'pending') { run.step(choice.id, now); continue; }
-    let outcome: AcceptOutcome = 'accepted';
-    try { await run.send(choice); }
-    catch (error) { outcome = outcomeOfError(error); }
-    run.step(choice.id, outcome);
-    if (outcome === 'grant') return;
+  let left = choices;
+  for (let pass = 0; pass <= choices.length && left.length; pass++) {
+    const blocked: ReviewChoice[] = [];
+    let accepted = 0;
+    for (const choice of left) {
+      if (run.stopped()) return;
+      const now = standing(choice, run.tasks());
+      if (now !== 'pending') { run.step(choice.id, now); continue; }
+      let outcome: AcceptOutcome = 'accepted';
+      try { await run.send(choice); }
+      catch (error) { outcome = outcomeOfError(error); }
+      run.step(choice.id, outcome);
+      if (outcome === 'grant') return;
+      if (outcome === 'accepted') accepted++;
+      if (outcome === 'blocked') blocked.push(choice);
+    }
+    if (!accepted) return;
+    left = blocked;
   }
 }

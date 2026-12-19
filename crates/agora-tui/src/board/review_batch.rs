@@ -39,6 +39,8 @@ pub enum Outcome {
     Grant,
     /// The person may not decide on this board.
     Refused,
+    /// ADR-0195: the task builds on one not accepted yet; tried again once the others of the batch are.
+    Blocked,
     Failed,
 }
 
@@ -50,6 +52,7 @@ impl Outcome {
             "task.not_found" => Self::Gone,
             "approval.grant_required" => Self::Grant,
             "auth.forbidden" => Self::Refused,
+            "task.blocked" => Self::Blocked,
             _ => Self::Failed,
         }
     }
@@ -66,6 +69,7 @@ impl Outcome {
             Self::Gone => key!("tui-batch-why-gone"),
             Self::Grant => key!("tui-batch-why-grant"),
             Self::Refused => key!("tui-batch-why-refused"),
+            Self::Blocked => key!("tui-batch-why-blocked"),
             Self::Failed => key!("tui-batch-why-failed"),
         }
     }
@@ -505,6 +509,9 @@ mod tests {
         assert_eq!(Outcome::of_code("task.not_found"), Outcome::Gone);
         assert_eq!(Outcome::of_code("approval.grant_required"), Outcome::Grant);
         assert_eq!(Outcome::of_code("auth.forbidden"), Outcome::Refused);
+        // ADR-0195: tried again once the rest of the batch is accepted; the run goes on past it.
+        assert_eq!(Outcome::of_code("task.blocked"), Outcome::Blocked);
+        assert!(Outcome::Blocked.goes_on());
         assert_eq!(Outcome::of_code("hub.timeout"), Outcome::Failed);
         assert!(!Outcome::Grant.goes_on());
         assert!(

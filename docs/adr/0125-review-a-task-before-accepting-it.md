@@ -1,5 +1,6 @@
 # 0125. Review a task before accepting it
-Status: Accepted
+Status: Accepted. Decision 1's "leaves dependencies blocked" is amended by [ADR-0195](0195-a-reported-dependency-lets-the-next-task-start.md)
+(2026-12-19): a dependency whose report waits in Review lets the task that depends on it start, not be accepted.
 Date: 2026-11-27
 
 ## Context

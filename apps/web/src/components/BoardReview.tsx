@@ -1,7 +1,9 @@
-import { createContext, useContext, useEffect, useRef, useState, type ContextType, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ContextType, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
 import { visible, type TaskReviewModel } from '../net/view';
+import { TaskRefText } from './TaskRef';
+import { taskNumberOf } from './TaskNumber';
 
 type Read = agora.v1.TaskReviewRead.$Properties;
 type Decide = agora.v1.TaskReviewDecide.$Properties;
@@ -28,10 +30,14 @@ export function reviewMayDecide(api: ReviewApi | undefined, writer: string | und
  *  (Backlog). The person still decides with that button; `n` grows with each request. */
 export type ReviewAsk = { decision: 'accept' | 'return'; n: number; /** ADR-0163: what follows a Return this ask led to (To do's stage). */ then?: () => Promise<void> };
 
-export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline }: {
+export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline, waits, blockedBy }: {
   projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
   /** t-10701: read in a list's row (Accept several): no rule above it, and a small Read report. */
   inline?: boolean;
+  /** ADR-0195: the task builds on one not accepted yet, so Accept waits: it stays readable and focusable, says why, and sends nothing. */
+  waits?: boolean;
+  /** ADR-0195: which task that is (its id), read once the report is shown; without it the reason names none. */
+  blockedBy?: () => Promise<string | undefined>;
 }) {
   const api = useContext(BoardReviewContext);
   const hasApi = !!(api && (!writer || api.readLocal));
@@ -44,6 +50,15 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   const [focusOn, setFocusOn] = useState<ReviewAsk['decision']>();
   const acceptButton = useRef<HTMLButtonElement>(null);
   const returnButton = useRef<HTMLButtonElement>(null);
+  const [first, setFirst] = useState<string>();
+  const waitsId = useId();
+  useEffect(() => {
+    setFirst(undefined);
+    if (!waits || !blockedBy) return;
+    let live = true;
+    blockedBy().then(id => { if (live) setFirst(id); }, () => undefined);
+    return () => { live = false; };
+  }, [waits, taskId, (review.reportRevision ?? review.revision).toString()]); // eslint-disable-line react-hooks/exhaustive-deps -- one read per report
   useEffect(() => {
     reqGen.current++;
     busyRef.current = false;
@@ -91,6 +106,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
 
   async function decide(decision: Decision) {
     if (!api || !mayDecide || !report || busyRef.current || submitted || awaitingGrant || review.state !== 'pending') return;
+    if (waits && decision === agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_ACCEPT) return;
     const gen = ++reqGen.current;
     busyRef.current = true;
     setBusy(true);
@@ -115,6 +131,12 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   // the decision is always a fresh press.
   const noRepeat = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (event.repeat) event.preventDefault(); };
   return <div className={`grid min-w-0 gap-1.5 text-sm ${inline ? '' : 'border-t border-line pt-1.5'}`}>
+    {/* ADR-0195: said before the report is read too, so the person knows which task comes first. */}
+    {mayDecide && review.state === 'pending' && waits && <p id={waitsId} className="m-0 text-caption text-muted" data-review-waits="">
+      {first && taskNumberOf(first)
+        ? <TaskRefText text={t('board-review-accept-first', { id: taskNumberOf(first) ?? '' })} project={projectId} shown={text => text} />
+        : t('board-review-accept-first-any')}
+    </p>}
     {!report && <button type="button" className={`kit-btn kit-btn--ghost w-fit ${inline ? 'kit-btn--sm -ms-2' : 'min-h-11'}`} disabled={busy}
       onClick={() => void read()}>{t('board-review-read')}</button>}
     {report && <>
@@ -125,7 +147,8 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
       {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
         <button ref={returnButton} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
-        <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
+        <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11"
+          onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={waits || undefined} aria-describedby={waits ? waitsId : undefined}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</button>
       </div>}
     </>}

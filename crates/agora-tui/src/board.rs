@@ -1190,6 +1190,10 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
                 if fields.waits_on_archived {
                     line.push_str(" · ");
                     line.push_str(&t(key!("tui-task-archived-dependency"), &[]));
+                } else if fields.waits_on_review && card.column != Column::Review {
+                    // ADR-0195: it can start; what it builds on waits in Review.
+                    line.push_str(" · ");
+                    line.push_str(&t(key!("tui-task-waits-on-review"), &[]));
                 }
             }
             for field in [
@@ -2007,6 +2011,7 @@ pub fn review_lines(
     title: &str,
     report: &agora_protocol::v1::TaskReviewReport,
     decide: bool,
+    waits: bool,
     t: Text<'_>,
 ) -> Vec<String> {
     let mut out = vec![t(
@@ -2051,6 +2056,10 @@ pub fn review_lines(
         }
     }
     out.push(String::new());
+    // ADR-0195: the task builds on one not accepted yet, so `a` is refused until that one is (the refusal names it).
+    if decide && waits {
+        out.push(t(key!("tui-report-waits"), &[]));
+    }
     out.push(t(
         if decide {
             key!("tui-report-keys")
@@ -2879,7 +2888,7 @@ mod tests {
                 .map(|i| format!("src/f{i}.rs"))
                 .collect(),
         };
-        let lines = review_lines(&card.title, &report, true, &text);
+        let lines = review_lines(&card.title, &report, true, false, &text);
         assert_eq!(lines[0], "tui-report-title task=Report ready");
         assert_eq!(lines[2], "Done.]0;owned", "no escape reaches the terminal");
         assert!(
@@ -2891,7 +2900,25 @@ mod tests {
             "{lines:?}"
         );
         assert_eq!(lines.last().map(String::as_str), Some("tui-report-keys"));
-        let read_only = review_lines(&card.title, &TaskReviewReport::default(), false, &text);
+        assert!(!lines.contains(&"tui-report-waits".to_string()));
+        // ADR-0195: a task that builds on one not accepted yet says so above the keys; one only read says nothing of it.
+        let waiting = review_lines(&card.title, &report, true, true, &text);
+        assert_eq!(
+            waiting[waiting.len() - 2..],
+            [
+                "tui-report-waits".to_string(),
+                "tui-report-keys".to_string()
+            ]
+        );
+        assert!(!review_lines(&card.title, &report, false, true, &text)
+            .contains(&"tui-report-waits".to_string()));
+        let read_only = review_lines(
+            &card.title,
+            &TaskReviewReport::default(),
+            false,
+            false,
+            &text,
+        );
         assert!(read_only.contains(&"tui-report-no-summary".to_string()));
         assert_eq!(
             read_only.last().map(String::as_str),

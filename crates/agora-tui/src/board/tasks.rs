@@ -347,6 +347,9 @@ pub fn detail_lines(
         out.extend(provenance(Some(fields), t));
         if fields.waits_on_archived {
             out.push(t(key!("tui-task-archived-dependency"), &[]));
+        } else if fields.waits_on_review {
+            // ADR-0195: it can start; what it builds on waits in Review, and it is accepted only after that.
+            out.push(t(key!("tui-task-waits-on-review"), &[]));
         }
     }
     out.extend(flow_lines(card.and_then(|card| card.flow_run.as_ref()), t));

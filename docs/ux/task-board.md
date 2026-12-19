@@ -193,7 +193,8 @@ their own paths. A selected-directory agent's held paths appear under its worksp
 
 **Review** (ADR-0125). A shared board with Review enabled has a Review column. Select **Read report** to see the agent's
 summary and references. The hub owner can **Accept** the report into Done or **Return to Backlog** so the task can be
-given again. Dependencies stay blocked until the prerequisite is accepted. The terminal client's board has the same Review
+given again. A task that depends on one in Review can start (its card says "Waits for a review"), but is accepted only after it:
+its Accept stays readable and says "Accept t-N first" (ADR-0195). The terminal client's board has the same Review
 column on a Review-enabled board (without it a pending report stays in Doing): `r` (or Enter) on a Review card reads the report in a
 box (the agent's summary as plain lines, at most 40, and up to 20 references), where the owner presses `a` to accept it into Done or
 `x` to return it to Backlog, each a key pressed after the report is on screen. Its cards also show a child's parent task and a
@@ -225,7 +226,7 @@ in **Board settings**. Reading the report still uses the shared board's report a
 
 On a Review-enabled shared board, agents can create subtasks (ADR-0126). A child card shows the parent task
 and stays in the column for its own status. The parent card counts accepted direct children out of all
-its direct children. An agent can take an open child whenever its task dependencies are done.
+its direct children. An agent can take an open child whenever its task dependencies are done or wait in Review.
 
 The owner can open **Recently accepted** under **Projects** to see up to 50 accepted reports across
 Review-enabled shared boards, newest decision first (ADR-0127). Each entry shows the task, project and acceptance time.

@@ -160,7 +160,7 @@ export function createdByText(createdBy: string, machine?: string): string {
   return t('board-task-created-by-on-machine', { name: visible(createdBy), machine: visible(machine) });
 }
 
-function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale, choose }: {
+function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale, choose, statusOf }: {
   task: BoardCard;
   /** The column it shows in. */
   at: ColumnId;
@@ -190,8 +190,21 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   stale?: boolean;
   /** t-10701: while the person chooses reports to accept together, this card's box. */
   choose?: ReviewChoose;
+  /** ADR-0195: where another task of this board stands, by its task id (to name the one a report in Review waits for). */
+  statusOf?: (taskId: string) => BoardTaskModel['status'] | undefined;
 }) {
   const actions = useRef<HTMLDivElement>(null);
+  // ADR-0195: a report in Review on a task that builds on one not accepted yet is not accepted before it: its keeper says so
+  // (`waitsOnReview`; or `waits` from a hub that keeps the rule). Which one it waits for is read from the task's details.
+  const editing = useContext(BoardEditContext);
+  const cardApi = writer ? editing?.machine?.(writer) : editing;
+  const reviewWaits = task.status === 'review' && (!!task.fields?.waitsOnReview || (!writer && !!task.fields?.waits && !!cardApi?.reviewDeps));
+  const readTask = cardApi?.read;
+  const taskId = task.taskId;
+  const blockedBy = reviewWaits && readTask && taskId
+    // A dependency this board does not show (archived, or on another board) is not named: it may be done there.
+    ? async () => (await readTask(projectId, taskId)).dependsOn?.find(id => { const status = statusOf?.(id); return !!status && status !== 'done'; })
+    : undefined;
   const card = useRef<HTMLLIElement>(null);
   const actionsId = useId();
   const title = visible(task.title).trim() || t('board-task-untitled');
@@ -266,7 +279,9 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
       {task.fields?.releaseReason && !flowBlocked && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
         title={visible(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visible(task.fields.releaseReason) })}</p>}
       {task.waitsOnArchived ? <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>
-        : task.status === 'open' && task.fields?.waits && <span className="text-caption text-muted">{t('board-card-waits')}</span>}
+        : task.status === 'open' && task.fields?.waits ? <span className="text-caption text-muted">{t('board-card-waits')}</span>
+        : (task.status === 'open' || task.status === 'claimed') && task.fields?.waitsOnReview
+          && <span className="text-caption text-muted" data-waits-on-review="">{t('board-card-waits-on-review')}</span>}
       {task.subtasks && <div className="flex items-center gap-2 text-caption text-muted">
         <progress className="h-1 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-surface-0 [&::-moz-progress-bar]:bg-finished [&::-webkit-progress-bar]:bg-surface-0 [&::-webkit-progress-value]:bg-finished"
           value={task.subtasks.accepted} max={task.subtasks.total} aria-label={t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })} />
@@ -285,7 +300,8 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
         {holder && <Button size="sm" variant="ghost" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })}
           onClick={() => { agentMenu.open?.(holder); onNavigate?.(); }}><Icon name="terminal" className="size-3.5" />{t('board-card-open-holder')}</Button>}
         <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
-        {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk} />}
+        {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk}
+          waits={reviewWaits} blockedBy={blockedBy} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
         {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
         {number && onDetails && <TaskNumber id={number} className="ms-auto" />}
@@ -481,6 +497,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const editGen = useRef(0);
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');
+  const statusOf = useCallback((id: string) => board.tasks.find(task => task.taskId === id)?.status, [board.tasks]);
   useEffect(() => {
     if (!anyClaims) return;
     setNow(hubNow());
@@ -703,7 +720,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
                   const position = found < 0 ? undefined : found;
                   const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
                   return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} writerName={board.writer?.name} flowKey={flowKeyOf(board)} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
-                  stale={taskIsStale(task, now)} choose={batch.chooseFor(task.id)}
+                  stale={taskIsStale(task, now)} choose={batch.chooseFor(task.id)} statusOf={statusOf}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
                   moveRights={moveRights} onMove={(move, target, trigger) => runMove(task, move, target, trigger)}

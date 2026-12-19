@@ -9,6 +9,8 @@ export const BOARD_EDIT_CAPABILITY = 'board.edit.v1';
 export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
 /** ADR-0163: the hub keeps To do (`TaskFields.stage`), says which tasks wait (`waits`), and reopens a done task. */
 export const BOARD_STAGE_CAPABILITY = 'board.stage.v1';
+/** ADR-0195: the board counts a dependency in Review as met for starting a task, not for finishing it. */
+export const BOARD_REVIEW_DEPS_CAPABILITY = 'board.review_deps.v1';
 /** ADR-0163 (t-6381, #1279): a machine reads a card on its own board for a window (`TaskRead` sent to it), so the card opens its details. */
 export const TASK_READ_LOCAL_CAPABILITY = 'task.read.local.v1';
 /** ADR-0163 Amendment A: the hub takes the owner's own Mark done and Send to review (`BoardTaskFinish`). */
@@ -39,6 +41,8 @@ export interface BoardEditApi {
   transfer?: (request: TransferRequest) => Promise<TransferResult>;
   /** The hub also takes a hand-on of a task on the shared board (`task.transfer.shared.v1`, S8b); only beside `transfer`. */
   transferShared?: boolean;
+  /** ADR-0195: the hub refuses a task's Accept until each task it depends on is done (`board.review_deps.v1`). */
+  reviewDeps?: boolean;
   /** ADR-0163: the hub keeps To do and reopens a done task (`board.stage.v1`); every window shows To do, the owner's moves cards there. */
   stage?: boolean;
   /** ADR-0163 Amendment A: the owner's Mark done or Send to review, naming the claim revision read (0 for a task no agent holds) and an
@@ -122,6 +126,7 @@ export function boardEditApi(command: Live['command'], caps: readonly string[], 
   return {
     ...(!owner && history ? { byId: true } : {}),
     ...(caps.includes(BOARD_STAGE_CAPABILITY) ? { stage: true } : {}),
+    ...(caps.includes(BOARD_REVIEW_DEPS_CAPABILITY) ? { reviewDeps: true } : {}),
     ...(history ? {
       read: async (projectId, taskId) => {
         const { taskRead } = await command('', { taskRead: { projectId, taskId } });

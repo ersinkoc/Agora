@@ -626,6 +626,7 @@ board-card-parent-task = Parent task: { $title }
 board-card-subtask-progress = { $accepted } of { $total } subtasks accepted
 board-card-waits-on-archived = Waits on an archived card
 board-card-waits = Waits on a task that isn’t done
+board-card-waits-on-review = Waits for a review
 board-handoff-pending = Handoff to { $name } pending
 board-handoff-delivered = Handoff delivered to { $name }
 board-handoff-failed = Handoff to { $name } failed
@@ -4053,6 +4054,8 @@ time-ago = { $time } ago
 board-review-read = Read report
 board-review-return = Return to Backlog
 board-review-accept = Accept
+board-review-accept-first = Accept { $id } first
+board-review-accept-first-any = Accept the task it builds on first
 board-review-read-failed = Could not load this report. Try again.
 board-review-decision-failed = Could not save this decision. Check the task and try again.
 board-batch-choose = Choose several
@@ -4079,7 +4082,7 @@ board-batch-note-done =
         [one] This task moves to Done.
        *[other] These { $count } tasks move to Done.
     }
-board-batch-note-waits = Tasks that wait on them can start.
+board-batch-note-waits = Tasks that build on them can be accepted after them.
 board-batch-note-quiet = Agents get no prompt. Return stays one task at a time.
 board-batch-keep = Keep choosing
 board-batch-go =
@@ -4104,6 +4107,7 @@ board-batch-why-stale = A newer report came in after you chose it. Read it first
 board-batch-why-gone = It is no longer in Review.
 board-batch-why-grant = Its machine asks you to allow this first. Answer it, then accept again.
 board-batch-why-refused = You cannot decide on this board.
+board-batch-why-blocked = It builds on a task that is not accepted yet.
 board-batch-why-failed = It could not be saved. Try again.
 board-batch-why-unsent = Not sent: you stopped before it.
 board-batch-close = Close
