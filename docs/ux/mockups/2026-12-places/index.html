@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<!-- ADR-0024 Amendment C (t-11020), concept A: sheets of the six places. Not the window: a drawing on the window's own tokens and font.
+     Open with ?screen=home|project|tasks|machines|machine|settings|agents&theme=dark|light&lang=en|tr; below 700 px it draws the phone. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Six places: sheets</title>
+<link rel="stylesheet" href="../../../../apps/web/src/design/tokens.css">
+<style>
+@font-face { font-family: 'Inter Variable'; font-weight: 100 900; font-display: block; src: url('../../../../apps/web/src/design/fonts/inter-latin.woff2') format('woff2-variations'); unicode-range: U+0000-00FF, U+2000-206F, U+2190-2193, U+2212, U+2713; }
+@font-face { font-family: 'Inter Variable'; font-weight: 100 900; font-display: block; src: url('../../../../apps/web/src/design/fonts/inter-latin-ext.woff2') format('woff2-variations'); unicode-range: U+0100-024F, U+0259, U+1E00-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+* { box-sizing: border-box; margin: 0; }
+html, body, #app { height: 100%; }
+body { background: var(--surface-0); color: var(--text); font: 400 var(--text-14)/1.45 var(--font-ui); -webkit-font-smoothing: antialiased; overflow: hidden; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.muted { color: var(--text-muted); }
+.small { font-size: var(--text-12); }
+.mono { font-family: var(--font-mono); font-size: var(--text-13); }
+.row { display: flex; align-items: center; gap: var(--space-2); }
+.grow { flex: 1; min-width: 0; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: 500 var(--text-13)/1 var(--font-ui); white-space: nowrap; }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--text-muted); }
+.btn.sm { height: 28px; padding: 0 10px; }
+.pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font: 600 var(--text-12)/1 var(--font-ui); }
+.pill.needs { background: color-mix(in srgb, var(--state-needs-you) 16%, transparent); color: var(--state-needs-you); }
+.word { font: 500 var(--text-12)/1 var(--font-ui); }
+.w-working { color: var(--state-working); } .w-finished { color: var(--state-finished); } .w-idle { color: var(--state-idle); } .w-needs { color: var(--state-needs-you); } .w-failed { color: var(--diff-removed); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.av { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 700 11px/1 var(--font-ui); flex: none; border: 2px solid currentColor; }
+.chip { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); display: inline-flex; align-items: center; font: 500 var(--text-12)/1 var(--font-ui); color: var(--text-muted); }
+.chip.on { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: transparent; color: var(--text); }
+.count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font: 600 11px/18px var(--font-ui); text-align: center; background: var(--surface-2); color: var(--text-muted); }
+.count.needs { background: var(--state-needs-you); color: var(--on-accent); }
+
+/* The frame: top bar, icon bar, list, detail, the right sidebar's rail, the status bar. */
+.top { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-0); }
+.mark { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font: 700 12px/1 var(--font-ui); }
+.crumb { font: 500 var(--text-13)/1 var(--font-ui); color: var(--text-muted); display: flex; gap: 6px; align-items: center; }
+.crumb b { color: var(--text); font-weight: 600; }
+.search { margin: 0 auto; width: min(440px, 36vw); height: 30px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--surface-1); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--text-muted); font-size: var(--text-13); }
+.kbd { margin-left: auto; font: 500 11px/1 var(--font-mono); border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; }
+.frame { display: flex; height: calc(100% - 44px - 26px); }
+.bar { width: 72px; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; background: var(--surface-0); border-right: 1px solid var(--border); }
+.place { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 7px; border-radius: var(--radius-s); color: var(--text-muted); font: 500 11px/1.1 var(--font-ui); text-align: center; }
+.place svg.i { width: 20px; height: 20px; }
+.place.on { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
+.place .count { position: absolute; top: 2px; right: 6px; }
+.bar .foot { margin-top: auto; }
+.list { width: var(--list-w, 288px); flex: none; background: var(--surface-1); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.list-head { padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+.list-head h2 { font: 600 var(--text-16)/1.2 var(--font-ui); display: flex; align-items: center; gap: 8px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.list-body { overflow: hidden; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 1px; }
+.group { padding: 12px 8px 4px; font: 600 var(--text-12)/1 var(--font-ui); color: var(--text-muted); display: flex; justify-content: space-between; }
+.item { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: var(--radius-s); }
+.item .t { font: 500 var(--text-13)/1.3 var(--font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .s { font-size: var(--text-12); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item.on { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+.item.overview .t { font-weight: 600; }
+.detail { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.dhead { padding: 18px 24px 0; display: flex; align-items: flex-start; gap: 16px; }
+.dhead h1 { font: 650 var(--text-20)/1.2 var(--font-ui); display: flex; align-items: center; gap: 10px; }
+.dhead .sub { margin-top: 4px; color: var(--text-muted); font-size: var(--text-13); }
+.dhead .acts { margin-left: auto; display: flex; gap: 8px; }
+.tabs { display: flex; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid var(--border); overflow: hidden; }
+.tab { padding: 8px 10px 10px; font: 500 var(--text-14)/1 var(--font-ui); color: var(--text-muted); position: relative; white-space: nowrap; }
+.tab.on { color: var(--text); font-weight: 600; }
+.tab.on::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+.tab.last { margin-left: auto; }
+.body { padding: 20px 24px; overflow: hidden; display: flex; flex-direction: column; gap: 16px; min-height: 0; flex: 1; }
+.applies { display: flex; align-items: center; gap: 8px; font-size: var(--text-13); color: var(--text-muted); padding: 10px 12px; border-radius: var(--radius-s); background: var(--surface-1); }
+.applies b { color: var(--text); font-weight: 600; }
+.rail { width: 44px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; color: var(--text-muted); }
+.rail .r { position: relative; width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--radius-s); }
+.rail .r .count { position: absolute; top: -4px; right: -6px; }
+.status { height: 26px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 16px; padding: 0 12px; font-size: var(--text-12); color: var(--text-muted); }
+.status .warn { margin-left: auto; color: var(--state-needs-you); display: flex; gap: 6px; align-items: center; }
+
+/* Surfaces in the detail. */
+.card { background: var(--surface-1); border-radius: var(--radius-m); padding: 14px 16px; }
+.card h3 { font: 600 var(--text-13)/1.2 var(--font-ui); display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.card h3 .more { margin-left: auto; font-weight: 500; color: var(--accent); }
+.card.needs { background: color-mix(in srgb, var(--state-needs-you) 9%, var(--surface-1)); }
+.grid { display: grid; gap: 16px; }
+.line { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.line + .line { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.meter { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.meter.hot i { background: var(--state-needs-you); }
+.diff { font: 400 var(--text-13)/1.6 var(--font-mono); background: var(--surface-0); border-radius: var(--radius-s); padding: 10px 12px; }
+.diff .a { color: var(--state-finished); } .diff .d { color: var(--diff-removed); }
+.cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; min-height: 0; flex: 1; }
+.col { background: var(--surface-1); border-radius: var(--radius-m); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.col h4 { font: 600 var(--text-13)/1 var(--font-ui); display: flex; justify-content: space-between; padding: 2px 4px 4px; }
+.task { background: var(--surface-2); border-radius: var(--radius-s); padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: var(--text-13); }
+.task .ft { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-12); }
+.lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.term { flex: 1; background: var(--surface-0); border-radius: var(--radius-m); border: 1px solid var(--border); padding: 12px 14px; font: 400 var(--text-13)/1.6 var(--font-mono); }
+.choice { display: flex; gap: 12px; }
+.swatch { width: 132px; border-radius: var(--radius-m); padding: 8px; border: 1px solid var(--border); background: var(--surface-1); font-size: var(--text-12); display: flex; flex-direction: column; gap: 8px; }
+.swatch.on { box-shadow: 0 0 0 2px var(--accent); border-color: transparent; }
+.swatch .pv { height: 64px; border-radius: 6px; }
+.field { display: flex; align-items: center; gap: 16px; padding: 12px 0; }
+.field + .field { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.field .lab { width: 200px; flex: none; font-weight: 500; }
+.field .lab .muted { display: block; font-weight: 400; font-size: var(--text-12); }
+.input { height: 32px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); padding: 0 10px; display: flex; align-items: center; min-width: 220px; }
+.seg { display: inline-flex; border-radius: var(--radius-s); background: var(--surface-2); padding: 2px; }
+.seg span { padding: 6px 10px; border-radius: 6px; font: 500 var(--text-12)/1 var(--font-ui); color: var(--text-muted); }
+.seg span.on { background: var(--surface-1); color: var(--text); box-shadow: var(--shadow); }
+
+/* The phone. */
+.phone { display: flex; flex-direction: column; height: 100%; }
+.ph-top { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--border); }
+.ph-top h1 { font: 650 var(--text-20)/1 var(--font-ui); }
+.ph-top .acts { margin-left: auto; display: flex; gap: 14px; color: var(--text-muted); }
+.ph-body { flex: 1; overflow: hidden; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.ph-tabs { display: flex; gap: 2px; overflow: hidden; border-bottom: 1px solid var(--border); margin: 0 -12px; padding: 0 8px; }
+.ph-nav { height: 64px; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 4px 10px; }
+.ph-nav .place { padding: 6px 0; }
+.phone .card > .row { flex-wrap: wrap; }
+.phone .card > .row > .grow { flex-basis: calc(100% - 40px); }
+.phone .card > .row > .btn.primary { margin-left: 34px; }
+</style>
+<script src="icons.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const screen = q.get('screen') ?? 'home';
+const lang = q.get('lang') ?? 'en';
+document.documentElement.dataset.theme = q.get('theme') ?? 'dark';
+document.documentElement.lang = lang;
+const W = innerWidth;
+document.documentElement.style.setProperty('--list-w', W < 1200 ? '248px' : '288px');
+
+const EN = {
+  home: 'Home', agents: 'Agents', projects: 'Projects', chat: 'Team chat', machines: 'Machines', settings: 'Settings',
+  search: 'Search or run a command', needsYou: 'Needs you', review: 'Review', unread: 'Unread to me', overview: 'Overview',
+  wantsFile: 'wants to change a file', allow: 'Allow', deny: 'Deny', accept: 'Accept', returnIt: 'Send back', asked: 'asked 8 min ago',
+  online: '2 of 3 machines online', working: '3 working', limit: 'Build server 97 % · resets 12:02 PM',
+  allProjects: 'All projects', quiet: 'Quiet projects', tasks: 'Tasks', flow: 'Flow', team: 'Team', workspaces: 'Workspaces', changes: 'Changes', github: 'GitHub',
+  all: 'All', active: 'Active', mine: 'Mine', addTask: 'Add task', nTasks: (n, d) => `${n} tasks · ${d} doing`,
+  todo: 'To do', doing: 'Doing', done: 'Done', give: 'Give to an agent', tokens: 'Tokens this week', filesChanged: '2 files changed',
+  allMachines: 'All machines', health: 'Health', plans: 'Plans', map: 'Map', updates: 'Updates', permissions: 'Permissions',
+  hub: 'Hub', standby: 'Standby', offline: 'Offline', lookNeeded: 'Needs a look', fine: 'Fine', updateAll: 'Update all to 0.3.88',
+  restart: 'Restart', clean: 'Clean up workspaces', forget: 'Forget', seen: 'seen 2 h ago',
+  appliesTo: 'Applies to', thisMachine: 'Build server only', everyMachine: 'Every machine: Settings › Agents',
+  name: 'Name', frame: 'Frame colour', mayStart: 'Agents it may start', keep: 'Keep finished workspaces', days: '14 days',
+  thisWindow: 'This window', you: 'You', yourAgora: 'Your Agora', appearance: 'Appearance', notifications: 'Notifications', terminal: 'Terminal', keyboard: 'Keyboard',
+  signIn: 'Sign-in', devices: 'Devices', agentsS: 'Agents', helpers: 'Helpers', shared: 'Shared with agents', plugins: 'Plugins', audit: 'Audit log', about: 'About and updates', advanced: 'Advanced',
+  thisDevice: 'this window on this device', theme: 'Theme', dark: 'Dark', light: 'Light', system: 'Follow the system', gallery: 'More themes in the gallery', textSize: 'Text size', density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
+  startAgent: 'Start an agent', group: 'Group by', byProject: 'Project', byMachine: 'Machine', byState: 'State', conversation: 'Conversation', files: 'Files', preview: 'Preview',
+  workingN: 'Working', agentsOn: '7 agents on 3 machines', reviewTask: 'Fix the login redirect after a password reset', reportBy: 'codex · rose finished it · 3 files',
+  why: 'Edit · src/auth.rs', reqHelp: 'It runs in login-fix on Laptop. Allow lets it write this file once.',
+  cpu: 'CPU', memory: 'Memory', disk: 'Disk', diskFull: 'Disk / is almost full, 2.4 GB free', limitN: 'Limit 97 %', resets: 'resets 12:02 PM',
+  more: 'More', onlineWord: 'Online', unreadN: '2 unread', ago: (m) => `${m} min ago`,
+};
+const TR = {
+  ...EN,
+  home: 'Ana sayfa', agents: 'Ajanlar', projects: 'Projeler', chat: 'Ekip sohbeti', machines: 'Makineler', settings: 'Ayarlar',
+  search: 'Ara veya komut çalıştır', needsYou: 'Sizi bekleyenler', review: 'İnceleme', unread: 'Bana okunmamış', overview: 'Genel bakış',
+  wantsFile: 'bir dosyayı değiştirmek istiyor', allow: 'İzin ver', deny: 'Reddet', accept: 'Kabul et', returnIt: 'Geri gönder', asked: '8 dk önce sordu',
+  online: '3 makineden 2’si çevrim içi', working: '3 çalışıyor', limit: 'Build server %97 · 12:02’de sıfırlanır',
+  allProjects: 'Tüm projeler', quiet: 'Sessiz projeler', tasks: 'Görevler', flow: 'Akış', team: 'Ekip', workspaces: 'Çalışma alanları', changes: 'Değişiklikler', github: 'GitHub',
+  all: 'Tümü', active: 'Etkin', mine: 'Benim', addTask: 'Görev ekle', nTasks: (n, d) => `${n} görev · ${d} sürüyor`,
+  todo: 'Yapılacak', doing: 'Sürüyor', done: 'Bitti', give: 'Bir ajana ver', tokens: 'Bu haftaki token', filesChanged: '2 dosya değişti',
+  allMachines: 'Tüm makineler', health: 'Sağlık', plans: 'Planlar', map: 'Harita', updates: 'Güncellemeler', permissions: 'İzinler',
+  hub: 'Hub', standby: 'Yedek', offline: 'Çevrim dışı', lookNeeded: 'Bakılmalı', fine: 'Sorunsuz', updateAll: 'Tümünü 0.3.88’e güncelle',
+  restart: 'Yeniden başlat', clean: 'Çalışma alanlarını temizle', forget: 'Unut', seen: '2 sa önce görüldü',
+  appliesTo: 'Geçerli olduğu yer', thisMachine: 'Yalnızca Build server', everyMachine: 'Her makine: Ayarlar › Ajanlar',
+  name: 'Ad', frame: 'Çerçeve rengi', mayStart: 'Başlatabileceği ajanlar', keep: 'Biten çalışma alanlarını tut', days: '14 gün',
+  thisWindow: 'Bu pencere', you: 'Siz', yourAgora: 'Agora’nız', appearance: 'Görünüm', notifications: 'Bildirimler', terminal: 'Terminal', keyboard: 'Klavye',
+  signIn: 'Oturum açma', devices: 'Cihazlar', agentsS: 'Ajanlar', helpers: 'Yardımcılar', shared: 'Ajanlarla paylaşılan', plugins: 'Eklentiler', audit: 'Denetim kaydı', about: 'Hakkında ve güncellemeler', advanced: 'Gelişmiş',
+  thisDevice: 'bu cihazdaki bu pencere', theme: 'Tema', dark: 'Koyu', light: 'Açık', system: 'Sistemi izle', gallery: 'Galeride daha fazla tema', textSize: 'Yazı boyutu', density: 'Yoğunluk', comfortable: 'Rahat', compact: 'Sıkı',
+  startAgent: 'Ajan başlat', group: 'Grupla', byProject: 'Proje', byMachine: 'Makine', byState: 'Durum', conversation: 'Konuşma', files: 'Dosyalar', preview: 'Önizleme',
+  workingN: 'Çalışıyor', agentsOn: '3 makinede 7 ajan', reviewTask: 'Parola sıfırlamadan sonraki giriş yönlendirmesini düzelt', reportBy: 'codex · rose bitirdi · 3 dosya',
+  why: 'Düzenle · src/auth.rs', reqHelp: 'Laptop’ta login-fix içinde çalışıyor. İzin ver, bu dosyayı bir kez yazmasına izin verir.',
+  cpu: 'CPU', memory: 'Bellek', disk: 'Disk', diskFull: 'Disk / neredeyse dolu, 2,4 GB boş', limitN: 'Sınır %97', resets: '12:02’de sıfırlanır',
+  more: 'Daha fazla', onlineWord: 'Çevrim içi', unreadN: '2 okunmamış', ago: (m) => `${m} dk önce`,
+};
+const T = lang === 'tr' ? TR : EN;
+const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${(ICONS[name] ?? []).map(([tag, a]) => `<${tag} ${Object.entries(a).map(([k, v]) => `${k}="${v}"`).join(' ')}/>`).join('')}</svg>`;
+const av = (letter, colour) => `<span class="av" style="color: var(--agent-${colour}); background: color-mix(in srgb, var(--agent-${colour}) 14%, transparent)">${letter}</span>`;
+const PLACES = [['home', 'home', 1, 'needs'], ['agents', 'agents', 7], ['projects', 'folder', 3], ['chat', 'chat', 2], ['machines', 'machine', '!', 'needs']];
+const placeOf = { home: 'home', project: 'projects', tasks: 'projects', machines: 'machines', machine: 'machines', settings: 'settings', agents: 'agents' }[screen];
+const countHtml = (c, tone) => c === undefined ? '' : `<span class="count ${tone ?? ''}">${c}</span>`;
+const bar = () => `<nav class="bar">${PLACES.map(([id, ic, c, tone]) => `<div class="place ${placeOf === id ? 'on' : ''}">${icon(ic)}${T[id]}${countHtml(c, tone)}</div>`).join('')}
+  <div class="place foot ${placeOf === 'settings' ? 'on' : ''}">${icon('settings')}${T.settings}</div></nav>`;
+const topBar = (crumbs) => `<header class="top"><span class="mark">A</span><span class="crumb">${crumbs.map((c, i) => i === crumbs.length - 1 ? `<b>${c}</b>` : `${c}${icon('chevron')}`).join('')}</span>
+  <div class="search">${icon('search')}${T.search}<span class="kbd">Ctrl K</span></div><span class="muted">${icon('panelRight')}</span></header>`;
+const rail = () => `<aside class="rail"><div class="r">${icon('bell')}<span class="count needs">1</span></div><div class="r">${icon('copy')}</div></aside>`;
+const status = () => `<footer class="status"><span class="row"><span class="dot" style="background:var(--state-finished)"></span>${T.online}</span><span class="row"><span class="dot" style="background:var(--state-working)"></span>${T.working}</span><span class="row">${icon('chat')}${T.unreadN}</span><span class="warn">${icon('warn')}${T.limit}</span></footer>`;
+const item = (on, lead, t, s, trail = '') => `<div class="item ${on}">${lead}<div class="grow"><div class="t">${t}</div>${s ? `<div class="s">${s}</div>` : ''}</div>${trail}</div>`;
+const folder = icon('folder', 'muted');
+const listHead = (title, extra = '', chips = '') => `<div class="list-head"><h2>${title}${extra}</h2>${chips ? `<div class="chips">${chips}</div>` : ''}</div>`;
+const chips = (xs, on = 0) => xs.map((x, i) => `<span class="chip ${i === on ? 'on' : ''}">${x}</span>`).join('');
+const tabs = (xs, on) => `<div class="tabs">${xs.map((x, i) => `<span class="tab ${i === on ? 'on' : ''} ${x === T.settings && i > 0 ? 'last' : ''}">${x}</span>`).join('')}</div>`;
+const shell = ({ crumbs, list, head, tabsHtml = '', body, showRail = true }) => `${topBar(crumbs)}<div class="frame">${bar()}<section class="list">${list}</section>
+  <main class="detail">${head}${tabsHtml}<div class="body">${body}</div></main>${showRail ? rail() : ''}</div>${status()}`;
+const dhead = (title, sub, acts) => `<div class="dhead"><div><h1>${title}</h1><div class="sub">${sub}</div></div><div class="acts">${acts}</div></div>`;
+const request = `<div class="card needs"><div class="row" style="gap:12px">${av('C', 'amber')}<div class="grow"><b>claude · amber</b> ${T.wantsFile}<div class="muted small">Laptop · login-fix · ${T.asked}</div></div>
+  <span class="btn primary sm">${T.allow}</span><span class="btn sm">${T.deny}</span></div></div>`;
+const reviewCard = `<div class="card"><div class="row" style="gap:12px">${icon('check', 'w-finished')}<div class="grow"><b>${T.reviewTask}</b><div class="muted small">login-fix · ${T.reportBy}</div></div>
+  <span class="btn primary sm">${T.accept}</span><span class="btn sm">${T.returnIt}</span></div></div>`;
+const agentLine = (l, c, n, state, cls, where) => `<div class="line">${av(l, c)}<div class="grow"><div>${n}</div><div class="muted small">${where}</div></div><span class="word ${cls}">${state}</span></div>`;
+
+const SCREENS = {
+  home: () => shell({
+    crumbs: [T.home, T.needsYou],
+    list: listHead(T.home) + `<div class="list-body">
+      <div class="group">${T.needsYou}<span class="count needs">1</span></div>
+      ${item('on', av('C', 'amber'), `claude · amber`, `${T.wantsFile} · 8 min`)}
+      <div class="group">${T.review}<span class="count">1</span></div>
+      ${item('', icon('check', 'w-finished'), T.reviewTask, `login-fix · codex · rose`)}
+      <div class="group">${T.unread}<span class="count">2</span></div>
+      ${item('', icon('chat', 'muted'), 'claude · amber → wrongstack · rose', T.ago(4))}
+      ${item('', icon('chat', 'muted'), 'Everyone in login-fix', T.ago(5))}
+      <div class="group">&nbsp;</div>
+      ${item('overview', icon('home', 'muted'), T.overview, T.agentsOn)}
+    </div>`,
+    head: dhead(`${av('C', 'amber')} claude · amber ${T.wantsFile}`, `Laptop · login-fix · ${T.asked}`, `<span class="btn primary">${T.allow}</span><span class="btn">${T.deny}</span>`),
+    showRail: false,
+    body: `<div class="card"><h3>${icon('pencil')}${T.why}<span class="muted" style="font-weight:400">+2 −1</span></h3>
+      <div class="diff"><div>  fn redirect_after_reset(session: &amp;Session) -&gt; Url {</div><div class="d">-     Url::parse("/login").unwrap()</div><div class="a">+     let next = session.next_page().unwrap_or("/");</div><div class="a">+     Url::parse(next).unwrap_or_else(|_| home())</div><div>  }</div></div>
+      <p class="muted small" style="margin-top:10px">${T.reqHelp}</p></div>
+      <div class="card"><h3>${icon('agents')}${T.workingN} <span class="count">4</span><span class="more">${T.overview}</span></h3>
+      ${agentLine('C', 'sky', 'claude-code · sky', T.workingN, 'w-working', 'Laptop · login-fix · Reading src/auth.rs…')}
+      ${agentLine('C', 'teal', 'claude · teal', T.workingN, 'w-working', 'Windows PC · login-fix · Editing src/session.rs…')}
+      ${agentLine('X', 'teal', 'codex · teal', T.limitN, 'w-needs', 'Build server · api-tests · Running 128 tests…')}</div>`,
+  }),
+  project: () => shell({
+    crumbs: [T.projects, 'login-fix', T.overview],
+    list: projectList(),
+    head: dhead('login-fix', `${T.nTasks(6, 2)} · Laptop, Windows PC`, `<span class="btn primary">${icon('plus')}${T.addTask}</span>`),
+    tabsHtml: projectTabs(0),
+    body: `<div class="grid" style="grid-template-columns: 1fr 1fr">
+      <div class="card needs"><h3>${icon('bell', 'w-needs')}${T.needsYou}<span class="count needs">1</span></h3>
+        <div class="row" style="gap:10px">${av('C', 'amber')}<div class="grow"><b>claude · amber</b><div class="muted small">${T.wantsFile} · src/auth.rs</div></div><span class="btn primary sm">${T.allow}</span><span class="btn sm">${T.deny}</span></div></div>
+      <div class="card"><h3>${icon('check', 'w-finished')}${T.review}<span class="count">1</span></h3>
+        <div class="row" style="gap:10px"><div class="grow"><b>${T.reviewTask}</b><div class="muted small">${T.reportBy}</div></div><span class="btn primary sm">${T.accept}</span></div></div></div>
+      <div class="grid" style="grid-template-columns: 1.3fr 1fr">
+      <div class="card"><h3>${icon('agents')}${T.agents}<span class="count">4</span></h3>
+        ${agentLine('C', 'amber', 'claude · amber', T.needsYou, 'w-needs', 'Laptop · fix/login')}
+        ${agentLine('C', 'sky', 'claude-code · sky', T.workingN, 'w-working', 'Laptop · Reading src/auth.rs…')}
+        ${agentLine('C', 'teal', 'claude · teal', T.workingN, 'w-working', 'Windows PC · Editing src/session.rs…')}
+        ${agentLine('X', 'rose', 'codex · rose', T.done, 'w-finished', 'Laptop · fix/redirect')}</div>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card"><h3>${icon('board')}${T.tasks}<span class="more">${T.tasks} ›</span></h3>
+          <div class="row" style="justify-content:space-between">${[[T.todo, 2], [T.doing, 2], [T.review, 1], [T.done, 1]].map(([n, c]) => `<div><div style="font:650 var(--text-20)/1 var(--font-ui)">${c}</div><div class="muted small">${n}</div></div>`).join('')}</div></div>
+        <div class="card"><h3>${icon('diff')}${T.changes}<span class="more">${T.changes} ›</span></h3><div class="row"><span class="grow">${T.filesChanged}</span><span class="mono"><span class="w-finished">+14</span> <span class="w-failed">−3</span></span></div></div>
+        <div class="card"><h3>${icon('gauge')}${T.tokens}</h3><div class="row"><span class="grow" style="font:650 var(--text-20)/1 var(--font-ui)">48.2K</span><span class="muted small">4 ${T.agents.toLowerCase()}</span></div></div>
+      </div></div>`,
+  }),
+  tasks: () => shell({
+    crumbs: [T.projects, 'login-fix', T.tasks],
+    list: projectList(),
+    head: dhead('login-fix', `${T.nTasks(6, 2)} · Laptop, Windows PC`, `<span class="btn primary">${icon('plus')}${T.addTask}</span>`),
+    tabsHtml: projectTabs(1),
+    body: `<div class="chips">${chips([T.all, T.mine, T.agents], 0)}</div><div class="cols">
+      ${col(T.todo, [['Add tests for the session cookie expiry', '', ''], ['Why does the rate limiter count OPTIONS requests?', '', '']], true)}
+      ${col(T.doing, [['Move the settings page to the new form controls', av('C', 'sky'), 'claude-code · sky'], ['Session refresh on a slow link', av('C', 'teal'), 'claude · teal']])}
+      ${col(T.review, [[T.reviewTask, av('X', 'rose'), 'codex · rose', true]])}
+      ${col(T.done, [['Flaky test in the upload queue', av('C', 'violet'), 'claude · violet']])}</div>`,
+  }),
+  machines: () => shell({
+    crumbs: [T.machines, T.allMachines, T.health],
+    list: machineList(true),
+    head: dhead(T.allMachines, `${T.online} · ${T.agentsOn}`, `<span class="btn primary">${icon('download')}${T.updateAll}</span>`),
+    tabsHtml: tabs([T.health, T.plans, T.map], 0),
+    body: `<div class="lanes">
+      <div class="card needs"><h3>${icon('warn', 'w-needs')}${T.lookNeeded}<span class="count needs">1</span></h3>
+        <div class="row"><span class="dot" style="background:var(--state-finished)"></span><b class="grow">Build server</b><span class="muted small">${T.standby}</span></div>
+        <p class="small w-needs" style="margin:8px 0">${T.diskFull}</p>${meters(91, 85, 97)}<div class="row" style="margin-top:12px"><span class="btn sm">${T.clean}</span></div></div>
+      <div class="card"><h3>${icon('check', 'w-finished')}${T.fine}<span class="count">1</span></h3>
+        <div class="row"><span class="dot" style="background:var(--state-finished)"></span><b class="grow">Laptop</b><span class="muted small">${T.hub}</span></div><div style="margin-top:8px">${meters(37, 41, 73)}</div></div>
+      <div class="card"><h3>${icon('monitor', 'muted')}${T.offline}<span class="count">1</span></h3>
+        <div class="row"><span class="dot" style="border:1.5px solid var(--state-idle)"></span><b class="grow">Windows PC</b></div><p class="muted small" style="margin:8px 0">${T.seen}</p><div class="row"><span class="btn sm">${T.forget}</span></div></div></div>
+      <div class="card"><h3>${icon('gauge')}${T.plans}<span class="more">${T.plans} ›</span></h3>
+        ${[['Build server', 'Codex', 97, true], ['Laptop', 'Codex', 82, true], ['Laptop', 'Claude', 41]].map(([m, p, v, hot]) => `<div class="line"><div style="width:220px"><b>${m}</b> <span class="muted small">${p}</span></div><div class="grow meter ${hot ? 'hot' : ''}"><i style="width:${v}%"></i></div><span class="mono" style="width:52px;text-align:right">${v} %</span></div>`).join('')}</div>`,
+  }),
+  machine: () => shell({
+    crumbs: [T.machines, 'Build server', T.settings],
+    list: machineList(false),
+    head: dhead(`Build server <span class="pill" style="background:var(--surface-2);color:var(--text-muted)">${T.standby}</span>`, `Linux · build · ${T.onlineWord}`, `<span class="btn">${icon('refresh')}${T.restart}</span>`),
+    tabsHtml: tabs([T.overview, T.plans, T.updates, T.permissions, T.settings], 4),
+    body: `<div class="applies">${icon('info')}<span>${T.appliesTo}: <b>${T.thisMachine}</b> · ${T.everyMachine}</span></div>
+      <div class="card" style="padding:4px 16px">
+        <div class="field"><div class="lab">${T.name}</div><div class="input">Build server</div></div>
+        <div class="field"><div class="lab">${T.frame}</div><div class="row">${['teal', 'violet', 'sky', 'mint'].map((c, i) => `<span style="width:22px;height:22px;border-radius:50%;background:var(--agent-${c});${i === 0 ? 'box-shadow:0 0 0 2px var(--surface-1),0 0 0 4px var(--text)' : ''}"></span>`).join('')}</div></div>
+        <div class="field"><div class="lab">${T.mayStart}</div><div class="chips">${chips(['Claude Code', 'Codex', 'Gemini CLI'], -1).replace(/chip /g, 'chip on ')}</div></div>
+        <div class="field"><div class="lab">${T.keep}</div><div class="seg"><span>7</span><span class="on">${T.days}</span><span>30</span></div></div></div>`,
+  }),
+  settings: () => shell({
+    crumbs: [T.settings, T.thisWindow, T.appearance],
+    list: listHead(T.settings) + `<div class="list-body">
+      <div class="group">${T.thisWindow}</div>${item('on', icon('palette', 'muted'), T.appearance, '')}${item('', icon('bell', 'muted'), T.notifications, '')}${item('', icon('terminal', 'muted'), T.terminal, '')}${item('', icon('keyboard', 'muted'), T.keyboard, '')}
+      <div class="group">${T.you}</div>${item('', icon('key', 'muted'), T.signIn, '')}${item('', icon('monitor', 'muted'), T.devices, '')}
+      <div class="group">${T.yourAgora}</div>${item('', icon('agents', 'muted'), T.agentsS, '')}${item('', icon('person', 'muted'), T.helpers, '')}${item('', icon('shared', 'muted'), T.shared, '')}${item('', icon('puzzle', 'muted'), T.plugins, '')}${item('', icon('files', 'muted'), T.audit, '')}${item('', icon('info', 'muted'), T.about, '')}${item('', icon('settings', 'muted'), T.advanced, '')}</div>`,
+    head: dhead(T.appearance, '', ''),
+    showRail: false,
+    body: `<div class="applies">${icon('info')}<span>${T.appliesTo}: <b>${T.thisDevice}</b></span></div>
+      <div class="card"><h3>${T.theme}<span class="more">${T.gallery} ›</span></h3><div class="choice">
+        ${[[T.dark, '#0b0b10', '#13131b', true], [T.light, '#f6f6f9', '#ffffff'], [T.system, 'linear-gradient(90deg,#0b0b10 50%,#f6f6f9 50%)', '']].map(([n, a, b, on]) => `<div class="swatch ${on ? 'on' : ''}"><div class="pv" style="background:${a}">${b ? `<div style="margin:10px;height:40px;border-radius:5px;background:${b}"></div>` : ''}</div>${n}</div>`).join('')}</div></div>
+      <div class="card" style="padding:4px 16px"><div class="field"><div class="lab">${T.textSize}</div><div class="seg"><span>S</span><span class="on">M</span><span>L</span></div></div>
+        <div class="field"><div class="lab">${T.density}</div><div class="seg"><span class="on">${T.comfortable}</span><span>${T.compact}</span></div></div></div>`,
+  }),
+  agents: () => shell({
+    crumbs: [T.agents, 'login-fix', 'claude · teal'],
+    list: listHead(T.agents, '', `<span class="btn primary sm">${icon('plus')}${T.startAgent}</span>`) + `<div class="list-body"><div class="chips" style="padding:0 6px 6px">${chips([T.byProject, T.byMachine, T.byState], 0)}</div>
+      <div class="group">api-tests<span class="count">1</span></div>${item('', av('X', 'teal'), 'codex · teal', 'gpt-6 · <span class="w-needs">97 %</span>')}
+      <div class="group">login-fix<span class="count">3</span></div>${item('', av('C', 'amber'), 'claude · amber', `<span class="w-needs">${T.wantsFile}</span>`)}${item('', av('C', 'sky'), 'claude-code · sky', T.workingN)}${item('on', av('C', 'teal'), 'claude · teal', T.workingN)}
+      <div class="group">docs<span class="count">1</span></div>${item('', av('C', 'violet'), 'claude · violet', T.done)}
+      <div class="group">ui-polish<span class="count">1</span></div>${item('', av('W', 'rose'), 'wrongstack · rose', 'Idle')}</div>`,
+    head: dhead(`${av('C', 'teal')} claude · teal`, 'Windows PC · login-fix · fix/login', `<span class="btn">${icon('preview' in ICONS ? 'preview' : 'globe')}${T.preview}</span>`),
+    tabsHtml: tabs([T.terminal, T.conversation, T.files, T.changes], 0),
+    body: `<div class="term"><div>Editing src/session.rs…</div><div class="muted">  ✓ read src/session.rs (212 lines)</div><div class="muted">  ✓ cargo test -p session (14 passed)</div><div>$ <span style="background:var(--text);color:var(--surface-0)">&nbsp;</span></div></div>`,
+  }),
+};
+function projectList() {
+  return listHead(T.projects, '', chips([T.all, T.active, T.mine], 0)) + `<div class="list-body">
+    ${item('overview', icon('stack', 'muted'), T.allProjects, T.nTasks(9, 3))}
+    ${item('on', folder, 'login-fix', T.nTasks(6, 2), '<span class="count needs">1</span>')}
+    ${item('', folder, 'api-tests', T.nTasks(3, 1))}${item('', folder, 'docs', T.nTasks(0, 0))}${item('', folder, 'ui-polish', T.nTasks(0, 0))}
+    <div class="group">${T.quiet}<span class="count">3</span></div></div>`;
+}
+const projectTabs = (on) => tabs([T.overview, T.tasks, T.flow, T.team, T.workspaces, T.changes, T.github, T.settings], on);
+function col(name, cards, add) {
+  return `<div class="col"><h4>${name}<span class="count">${cards.length}</span></h4>${cards.map(([t, a, who, rev]) => `<div class="task">${t}${who ? `<div class="ft">${a}${who}</div>` : `<div class="ft"><span class="btn sm" style="height:24px">${T.give}</span></div>`}${rev ? `<div class="row"><span class="btn primary sm">${T.accept}</span><span class="btn sm">${T.returnIt}</span></div>` : ''}</div>`).join('')}${add ? `<div class="muted small row" style="padding:4px">${icon('plus')}${T.addTask}</div>` : ''}</div>`;
+}
+function machineList(all) {
+  return listHead(T.machines, '', chips([T.all, T.lookNeeded, T.offline], 0)) + `<div class="list-body">
+    ${item(`overview ${all ? 'on' : ''}`, icon('stack', 'muted'), T.allMachines, T.online)}
+    ${item('', '<span class="dot" style="background:var(--state-finished)"></span>', 'Laptop', `${T.hub} · 5 ${T.agents.toLowerCase()}`)}
+    ${item(all ? '' : 'on', '<span class="dot" style="background:var(--state-finished)"></span>', 'Build server', `${T.standby} · <span class="w-needs">${T.disk} 97 %</span>`, '<span class="count needs">!</span>')}
+    ${item('', '<span class="dot" style="border:1.5px solid var(--state-idle)"></span>', 'Windows PC', `${T.offline} · ${T.seen}`)}</div>`;
+}
+function meters(c, m, d) {
+  return [[T.cpu, c], [T.memory, m], [T.disk, d]].map(([n, v]) => `<div class="row small" style="gap:8px;margin-top:4px"><span class="muted" style="width:56px">${n}</span><div class="grow meter ${v > 90 ? 'hot' : ''}"><i style="width:${v}%"></i></div><span class="mono" style="width:40px;text-align:right">${v}%</span></div>`).join('');
+}
+
+// The phone: the same places, five in its bottom bar, Settings from Home's header.
+const phoneNav = () => `<nav class="ph-nav">${PLACES.map(([id, ic, c, tone]) => `<div class="place ${placeOf === id ? 'on' : ''}">${icon(ic)}${T[id]}${countHtml(c, tone)}</div>`).join('')}</nav>`;
+const PHONE = {
+  home: () => `<div class="ph-top"><h1>${T.home}</h1><div class="acts">${icon('search')}${icon('settings')}</div></div><div class="ph-body">
+    <div class="group" style="padding:0 4px">${T.needsYou}<span class="count needs">1</span></div>${request}
+    <div class="group" style="padding:0 4px">${T.review}<span class="count">1</span></div>${reviewCard}
+    <div class="group" style="padding:0 4px">${T.workingN}<span class="count">4</span></div>
+    <div class="card" style="padding:4px 14px">${agentLine('C', 'sky', 'claude-code · sky', T.workingN, 'w-working', 'Laptop · login-fix')}${agentLine('C', 'teal', 'claude · teal', T.workingN, 'w-working', 'Windows PC · login-fix')}${agentLine('X', 'teal', 'codex · teal', T.limitN, 'w-needs', 'Build server · api-tests')}</div></div>${phoneNav()}`,
+  project: () => `<div class="ph-top">${icon('chevron', 'muted" style="transform:scaleX(-1)')}<h1>login-fix</h1><div class="acts">${icon('plus')}</div></div><div class="ph-body">
+    <div class="ph-tabs">${[T.overview, T.tasks, T.flow, T.team, T.changes].map((x, i) => `<span class="tab ${i === 0 ? 'on' : ''}">${x}</span>`).join('')}</div>
+    <div class="card needs"><h3>${icon('bell', 'w-needs')}${T.needsYou}<span class="count needs">1</span></h3><div class="row" style="gap:10px">${av('C', 'amber')}<div class="grow"><b>claude · amber</b><div class="muted small">${T.wantsFile}</div></div></div><div class="row" style="margin-top:10px"><span class="btn primary sm">${T.allow}</span><span class="btn sm">${T.deny}</span></div></div>
+    <div class="card"><h3>${icon('check', 'w-finished')}${T.review}<span class="count">1</span></h3><b>${T.reviewTask}</b><div class="row" style="margin-top:10px"><span class="btn primary sm">${T.accept}</span><span class="btn sm">${T.returnIt}</span></div></div>
+    <div class="card"><h3>${icon('board')}${T.tasks}</h3><div class="row" style="justify-content:space-between">${[[T.todo, 2], [T.doing, 2], [T.review, 1], [T.done, 1]].map(([n, c]) => `<div><div style="font:650 var(--text-20)/1 var(--font-ui)">${c}</div><div class="muted small">${n}</div></div>`).join('')}</div></div></div>${phoneNav()}`,
+  machines: () => `<div class="ph-top"><h1>${T.machines}</h1><div class="acts">${icon('plus')}</div></div><div class="ph-body">
+    <div class="row muted small">${T.online}</div><span class="btn primary" style="justify-content:center">${icon('download')}${T.updateAll}</span>
+    <div class="ph-tabs">${[T.health, T.plans, T.map].map((x, i) => `<span class="tab ${i === 0 ? 'on' : ''}">${x}</span>`).join('')}</div>
+    <div class="card needs"><h3>${icon('warn', 'w-needs')}${T.lookNeeded}</h3><div class="row"><b class="grow">Build server</b><span class="muted small">${T.standby}</span></div><p class="small w-needs" style="margin:6px 0">${T.diskFull}</p>${meters(91, 85, 97)}</div>
+    <div class="card"><h3>${icon('check', 'w-finished')}${T.fine}</h3><div class="row"><b class="grow">Laptop</b><span class="muted small">${T.hub}</span></div></div>
+    <div class="card"><h3>${icon('monitor', 'muted')}${T.offline}</h3><div class="row"><b class="grow">Windows PC</b><span class="muted small">${T.seen}</span></div></div></div>${phoneNav()}`,
+};
+const phoneScreen = { home: 'home', project: 'project', tasks: 'project', machines: 'machines', machine: 'machines' }[screen] ?? 'home';
+document.getElementById('app').innerHTML = W < 700 ? `<div class="phone">${PHONE[phoneScreen]()}</div>` : SCREENS[screen]();
+</script>
+</body>
+</html>
