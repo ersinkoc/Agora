@@ -3531,6 +3531,7 @@ pub(crate) fn listening(pids: &[u32]) -> Vec<(u32, std::net::SocketAddr)> {
             continue;
         }
         // Room for a few more descriptors than counted: the list can grow between the two calls (the second reports what fit).
+        // SAFETY: an all-zero `proc_fdinfo` (two integers) is a valid value.
         let mut fds: Vec<libc::proc_fdinfo> =
             vec![unsafe { std::mem::zeroed() }; need as usize / entry + 16];
         // SAFETY: the buffer is `fds.len() * entry` bytes of `proc_fdinfo`, which the call fills up to the size it is given.
