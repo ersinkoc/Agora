@@ -537,6 +537,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
   (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is
   the ideal-send-backlog notification; measure it on WHITE before building anything.
+- **macOS: `TCP_NOTSENT_LOWAT` is set but had no effect in the shaped test** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md),
+  second build note): it reads back as 16 KiB, yet the command p95 stayed at 276–279 ms / 1.13 s with one / six preview connections.
+  Find why (the kernel's meaning of the option, which may only delay when the socket reports itself writable; `SO_SNDBUF`; the
+  shaper on macOS) before building anything else there.
 - **Windows' sockets and ADR-0193's cap:** the hub caps only a machine's link. Capping every socket dropped no window in fanout rows 2
   and 4 (2026-12-19, see ADR-0193's build note) but cost the hub about 13 MiB more at 4,095 cards, and t-5252 saw full-speed windows
   dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.

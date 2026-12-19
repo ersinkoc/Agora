@@ -104,3 +104,12 @@ these rows. Capping every
 socket dropped no full-speed window here, but it held about 13 MiB more in the hub at 4,095 cards, and t-5252's drops were with slow windows
 and phones beside them, which these rows do not have. Windows are therefore decided with t-6736's slow-window row measured with the cap
 on (`docs/backlog/follow-ups.md`); until then this note stands.
+
+## Build note: no effect measured on macOS (2026-12-19)
+
+On macOS the option is set and reads back as 16 KiB, but the shaped test showed no change: `preview_priority` at 10 Mbit/s and
+20 ms each way, on a release build of `4acbb1760` (agent-14, a MacBook Air), gave a command p95 of 279 ms / 1.126 s with one / six
+preview connections without the cap (`AGORA_SHAPE_UNSENT=0`) and 276 ms / 1.131 s with it. The setting stays, as it is harmless; why
+it does nothing there is not yet known (`docs/backlog/follow-ups.md`). One candidate is that macOS uses the option only to report the
+socket writable later, while a write that does not wait for that still fills the send buffer; others are `SO_SNDBUF` or the test's
+shaper on macOS. Until then the gain is measured on Linux only.
