@@ -1,0 +1,10 @@
+{"type":"user","userType":"external","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}}
+{"type":"assistant","userType":"external","message":{"role":"assistant","content":[{"type":"redacted_thinking","data":"AA=="}]}}
+{"type":"assistant","userType":"external","message":{"role":"assistant","content":[{"type":"server_tool_use","id":"server-1","name":"web_search","input":{"query":"sample"}}]}}
+{"type":"system","subtype":"compact_boundary"}
+{"type":"system","subtype":"api_error"}
+{"type":"system","subtype":"local_command"}
+{"type":"summary"}
+{"type":"attachment"}
+{"type":"queue-operation"}
+{"type":"file-history-snapshot"}

@@ -78,6 +78,9 @@ pub struct Frame {
     /// hooks without typing into its terminal.
     #[serde(default)]
     pub wait_file: Option<String>,
+    /// ADR-0168: append synthetic JSON lines to the test's AGORA_FAKE_TRANSCRIPT.
+    #[serde(default)]
+    pub transcript: Option<String>,
 }
 
 /// How long a frame waits for its `wait_file`.
@@ -129,6 +132,19 @@ pub fn play<W: Write>(
             while !std::path::Path::new(path).exists() && std::time::Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(20));
             }
+        }
+        if let Some(lines) = &frame.transcript {
+            let path = std::env::var_os("AGORA_FAKE_TRANSCRIPT")
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)?;
+            if file.metadata()?.len() == 0 {
+                let usage = serde_json::json!({"type":"usage", "cwd":std::env::current_dir()?, "model":"m", "in":1, "out":1});
+                writeln!(file, "{usage}")?;
+            }
+            writeln!(file, "{}", lines.trim_end_matches(['\r', '\n']))?;
         }
         if frame.clear {
             out.write_all(CLEAR_HOME.as_bytes())?;

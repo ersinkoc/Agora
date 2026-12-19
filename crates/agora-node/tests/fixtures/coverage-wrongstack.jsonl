@@ -1,0 +1,7 @@
+{"type":"session_start","seq":1,"version":1}
+{"type":"in_flight_start","seq":2,"version":1}
+{"type":"tool_use","seq":3,"version":1}
+{"type":"file_observation","seq":4,"version":1}
+{"type":"file_event","seq":5,"version":1}
+{"type":"skill_activated","seq":6,"version":1}
+{"type":"subagent_policy","seq":7,"version":1}

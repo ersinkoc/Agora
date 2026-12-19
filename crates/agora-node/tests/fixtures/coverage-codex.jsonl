@@ -1,0 +1,11 @@
+{"type":"response_item","payload":{"type":"local_shell_call","action":{"type":"exec"}}}
+{"type":"response_item","payload":{"type":"web_search_call","action":{"type":"search"}}}
+{"type":"event_msg","payload":{"type":"user_message"}}
+{"type":"event_msg","payload":{"type":"agent_message"}}
+{"type":"event_msg","payload":{"type":"agent_reasoning"}}
+{"type":"event_msg","payload":{"type":"exec_command_begin"}}
+{"type":"event_msg","payload":{"type":"exec_command_end"}}
+{"type":"event_msg","payload":{"type":"patch_apply_begin"}}
+{"type":"event_msg","payload":{"type":"patch_apply_end"}}
+{"type":"event_msg","payload":{"type":"turn_aborted"}}
+{"type":"compacted","message":"synthetic checkpoint"}
