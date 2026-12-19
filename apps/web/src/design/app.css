@@ -932,7 +932,10 @@
   /* Sign-in: one card in the middle of surface-0. The brand mark and the title, the step with its command, the form, a divider, the
      passkey, and the language as a quiet select in the card's footer. */
   .signin { @apply grid min-h-dvh place-items-center bg-surface-0 px-4 py-10; }
-  .signin__card { @apply grid w-full max-w-sm gap-5 rounded-l border border-line bg-surface-1 p-6; }
+  .signin__card { @apply grid w-full min-w-0 max-w-sm gap-5 rounded-l border border-line bg-surface-1 p-6; }
+  /* A longer language at 320 px ("Sahibinden bu tarayıcıyı onaylamasını isteyin"): the card's full-width buttons wrap rather than widen
+     the card past the screen; at their usual length they keep their height. */
+  .signin__card .kit-btn.signin__wide { white-space: normal; height: auto; min-height: 2rem; padding-block: 0.25rem; text-align: center; }
   .signin__head { @apply grid justify-items-center gap-3 text-center; }
   .signin__mark { @apply grid size-10 place-items-center rounded-m bg-accent font-bold text-on-accent; font-size: var(--text-title); }
   .signin__title { @apply m-0 normal-case tracking-normal text-ink; font-size: var(--text-page); font-weight: 650; letter-spacing: -0.01em; }
@@ -995,6 +998,7 @@
   .machine-colour__swatch::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.75rem) / -2); }
   /* The widget kit's controls; the switch keeps its look and grows an invisible target around it. */
   .kit-btn, .kit-row, .kit-seg__item, button.kit-stat, a.kit-stat { min-height: var(--tap); }
+  .signin__card .kit-btn.signin__wide { min-height: var(--tap); }
   /* The start window's own controls. */
   .start-row, .start-picker, .start-picker__list > li, .start-switch, .start-cols .start-switch > button, .start-row__main, .start-tabs [role='tab'], .folder-browser__trail button { min-height: var(--tap); }
   .start-row__pin, .start-info { width: var(--tap); height: var(--tap); }

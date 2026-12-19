@@ -1,0 +1,1 @@
+- The sign-in page fits narrow phone screens in longer languages: its buttons wrap instead of pushing the card past the screen's edge.
