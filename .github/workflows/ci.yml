@@ -224,6 +224,7 @@ jobs:
           node-version: 22
       - run: npm ci
         working-directory: apps/web
+      - run: python3 scripts/check-manual-site.py
       # Types and codecs for the protocol are generated from schema/ (ADR-0009), never committed.
       - run: npm run gen
         working-directory: apps/web
