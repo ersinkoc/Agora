@@ -15,33 +15,35 @@ so panes someone arranged before show in the Agents place, and a saved pane with
 overview now); it stays saved, for the old frame. A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
 default, the shell. A window narrower than 700 px keeps the phone's layout either way.
 
-**Addresses** (ADR-0024 Amendment C, S2): every place and its chosen item has an address the shell writes as a person moves:
-`#/home`, `#/home/needs[/<request>]`, `#/agents[/<agent>]`, `#/projects[/<project>]`, `#/chat[/<room or filter>]` (Changes, Usage and
-the Map keep `#/changes`, `#/usage` and `#/office` until they move into Projects and Machines; Machines and Settings keep their own pages'
-addresses until S3 and S6). A person's move adds a step to Back; the item a place opens on by itself (the first project, the first unread
-room, the oldest request) and the place first shown on a load replace the address instead, so Back never stops on them. Back, Forward,
-a reload and a copied link open the place and item the address names; an older address (`#/board`, `#/messages`, `#/needs`, …) still
-lands and takes its new form. The phone keeps its own screens' addresses, and a phone widened into the window opens the place its
-address names; with `agora.shell=off` nothing is written (`net/placeAddress.ts`, `shell/nav.ts` `writeAddress`).
+**Addresses** (ADR-0024 Amendment C, S2): every place and its chosen item has an address the shell writes as a person moves: `#/home`,
+`#/home/needs[/<request>]`, `#/agents[/<agent>]`, `#/projects[/<project>]` (`#/projects/*` is All projects; the old `#/changes` lands on
+its Changes tab), `#/chat[/<room or filter>]` (Usage and the Map keep `#/usage` and `#/office` until they move into Machines; Machines
+and Settings keep their own pages' addresses until S3 and S6). A person's move adds a step to Back; the item a place opens on by itself
+(the first project, the first unread room, the oldest request) and the place first shown on a load replace the address instead, so Back
+never stops on them. Back, Forward, a reload and a copied link open the place and item the address names; an older address (`#/board`,
+`#/messages`, `#/needs`, …) still lands and takes its new form. The phone keeps its own screens' addresses, and a phone widened into the
+window opens the place its address names; with `agora.shell=off` nothing is written (`net/placeAddress.ts`, `shell/nav.ts`
+`writeAddress`).
 
-- **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and
-  Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a new request; Usage a "!"
-  for a plan at 80 % or more; Team chat and the status bar's unread count a post that reached several agents once, ADR-0147
-  Amendment B, while an agent on an older machine adds its whole count). Clicking the current place again, or Ctrl B, folds its second
-  area. A window under 640 px high gets the icons-only form, so the bar rarely scrolls; if it does, it never scrolls sideways.
-  Above Settings, **Health** is a ring of every online machine's health (ADR-0136 figures): its fill is the highest memory or CPU use,
-  green while all is well, the text's own colour when memory is at 80 % or more or CPU stays at 90 % or more for two readings in a row,
-  amber only when a disk runs low (ADR-0102), red when a disk is almost full or memory is at 92 % or more; its name and tooltip say the
-  worst in words with how many more (colour is never the only sign). If some online machines have no figures and the others are fine, the
-  ring keeps its measured fill in grey and says some figures are missing. An offline machine never raises it. While the window is not
-  connected the ring is empty and grey, and its words and the area say the figures are the last known. A click shows Machine health in the second area and leaves the main area as it
-  is. Each group folds independently and shows its count. **Needs a look** lists machines worst first, with their
-  reasons above the CPU, memory and fullest disk readings. **Fine** lists only machines with readings. **No figures yet**
-  lists online machines without readings. **Offline** starts folded and shows when each machine was last seen, if known.
-  A tile opens its machine in Machines, and **Open Machines** is pinned at the area's foot as Agents' **Add a project**
-  is. A second click on the ring, a place's icon (the current one's too, without folding) or folding the area gives the area back to
-  the place, whose own list is as it was left. The ring is drawn again only when what it shows changes, and the area exists only while it is shown; no timer, no
-  request ([screens](screens/machine-health-dark.png), [light](screens/machine-health-light.png), #1280).
+- **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Projects (Changes is its tab since S4), Team chat,
+  Usage, Machines, Map, and Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a
+  new request; Usage a "!" for a plan at 80 % or more; Team chat and the status bar's unread count a post that reached several agents
+  once, ADR-0147 Amendment B, while an agent on an older machine adds its whole count). Clicking the current place again, or Ctrl B,
+  folds its second area. A window under 640 px high gets the icons-only form, so the bar rarely scrolls; if it does, it never scrolls
+  sideways. Above Settings, **Health** is a ring of every online machine's health (ADR-0136 figures): its fill is the highest memory or
+  CPU use, green while all is well, the text's own colour when memory is at 80 % or more or CPU stays at 90 % or more for two readings
+  in a row, amber only when a disk runs low (ADR-0102), red when a disk is almost full or memory is at 92 % or more; its name and
+  tooltip say the worst in words with how many more (colour is never the only sign). If some online machines have no figures and the
+  others are fine, the ring keeps its measured fill in grey and says some figures are missing. An offline machine never raises it. While
+  the window is not connected the ring is empty and grey, and its words and the area say the figures are the last known. A click shows
+  Machine health in the second area and leaves the main area as it is. Each group folds independently and shows its count. **Needs a
+  look** lists machines worst first, with their reasons above the CPU, memory and fullest disk readings. **Fine** lists only machines
+  with readings. **No figures yet** lists online machines without readings. **Offline** starts folded and shows when each machine was
+  last seen, if known. A tile opens its machine in Machines, and **Open Machines** is pinned at the area's foot as Agents' **Add a
+  project** is. A second click on the ring, a place's icon (the current one's too, without folding) or folding the area gives the area
+  back to the place, whose own list is as it was left. The ring is drawn again only when what it shows changes, and the area exists only
+  while it is shown; no timer, no request ([screens](screens/machine-health-dark.png), [light](screens/machine-health-light.png),
+  #1280).
 - **Second area** (288 px at first; dragged wider or narrower on its inner edge, from 220 px to 560 px and at most 45 % of the window,
   also with the arrow keys, Home and End there, a double-click going back to 288 px; the width is remembered in this browser): what the
   place lists. A button in its head, a click on the current place's icon or Ctrl+B folds it away; the icon bar stays, and a click
