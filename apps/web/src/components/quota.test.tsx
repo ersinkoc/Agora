@@ -27,7 +27,7 @@ describe('plan limits in the window', () => {
     expect(html).toContain('Codex');
     expect(html).toMatch(/Resets in 1 h \d+ min/);
     expect(html).toContain('Observed 5 minutes ago');
-    expect(html).toContain('42 %');
+    expect(html).toContain('42%');
     expect(html).not.toMatch(/[$€£]|USD/);
   });
 
@@ -66,7 +66,7 @@ describe('plan limits in the window', () => {
     const html = draw([obs({ usedPercent: 82 }), obs({ window: 'seven_day', usedPercent: 100 })], <QuotaSection fleet={[]} />);
     expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*><g data-window="five_hour" data-state="fresh">.*?r="17".*?data-tone="high".*?stroke-dasharray="82 100"/);
     expect(html).toMatch(/<g data-window="seven_day" data-state="fresh">.*?r="27".*?data-tone="exhausted".*?stroke-dasharray="100 100"/);
-    expect(html).toContain('Used up · 100 %');
+    expect(html).toContain('Used up · 100%');
   });
 
   it('clamps a ring to a full turn even if the reading exceeds 100%', () => {
@@ -83,7 +83,7 @@ describe('plan limits in the window', () => {
     const details = <AgentQuotaDetails agent={agent({})} />;
     const zero = draw([obs({ usedPercent: 0 })], details);
     expect(zero).not.toContain('stroke-dasharray');
-    expect(zero).toContain('0 %');
+    expect(zero).toContain('0%');
     expect(zero).toContain('No reading yet');
     const old = draw([
       obs({ observedAtMs: at - 6 * 60 * MIN }),
@@ -102,9 +102,9 @@ describe('plan limits in the window', () => {
     const html = draw(readings, details);
     expect(html).toContain('Shared plan reading for this tool on Laptop');
     expect(html).toContain('Observed 5 minutes ago');
-    expect(html).toContain('71 %');
-    expect(html).not.toContain('92 %');
-    expect(html).not.toContain('95 %');
+    expect(html).toContain('71%');
+    expect(html).not.toContain('92%');
+    expect(html).not.toContain('95%');
     expect(draw(readings.slice(1), details)).toBe('<p class="m-0 text-xs text-muted">No reading yet</p>');
   });
 
@@ -117,7 +117,7 @@ describe('plan limits in the window', () => {
   it('chips an agent only from 80 percent and hints at the start only from 95 without blocking it', () => {
     expect(draw([obs({ usedPercent: 79 })], <LimitChip agent={agent({})} />)).toBe('');
     const chip = draw([obs({ usedPercent: 82 })], <LimitChip agent={agent({})} />);
-    expect(chip).toContain('Limit 82 %');
+    expect(chip).toContain('Limit 82%');
     expect(chip).toContain('role="img"');
     expect(draw([obs({ usedPercent: 94 })], <StartLimitHint tool="codex" machineId="n1" />)).toBe('');
     const hint = draw([obs({ usedPercent: 97 })], <StartLimitHint tool="codex" machineId="n1" />);

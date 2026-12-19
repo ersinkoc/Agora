@@ -2657,18 +2657,18 @@ machines-stat-needs = { $count ->
 }
 machines-stat-memory = memory used by Agora
 machine-memory = Agora on this machine
-machine-memory-share = { $percent } % of the memory Agora uses on all your machines
+machine-memory-share = { $percent }% of the memory Agora uses on all your machines
 # ADR-0136: a machine's CPU, memory and disks on its card.
 machine-figures-none = This machine does not report its CPU, memory and disks yet.
 machine-cpu = CPU
-machine-cpu-value = { $percent } % · { $count ->
+machine-cpu-value = { $percent }% · { $count ->
     [one] 1 core
    *[other] { $count } cores
 }
-machine-cpu-label = CPU { $percent } % busy
+machine-cpu-label = CPU { $percent }% busy
 machine-ram = Memory
 machine-of = { $used } of { $total }
-machine-ram-label = Memory { $percent } % used
+machine-ram-label = Memory { $percent }% used
 # ADR-0197 (t-11669): what an agent uses on its machine, the same words in every place that shows it.
 agent-use-cpu-percent = { $percent }%
 agent-use-cpu-under-one = <1%
@@ -2687,16 +2687,16 @@ machine-health-stale = Not connected, last known: { $reason }
 machine-health-stale-note = Not connected. These are the last known figures.
 machine-health-disk-low = Disk { $mount } is low, { $free } free
 machine-health-disk-critical = Disk { $mount } is almost full, { $free } free
-machine-health-ram-high = Memory { $percent } % used
-machine-health-ram-critical = Memory almost full, { $percent } % used
-machine-health-cpu-high = CPU busy for a while, { $percent } %
+machine-health-ram-high = Memory { $percent }% used
+machine-health-ram-critical = Memory almost full, { $percent }% used
+machine-health-cpu-high = CPU busy for a while, { $percent }%
 machine-health-more = { $reason }, and { $count } more
 machine-health-open-machines = Open Machines
 machine-health-on = { $machine }: { $reason }
 machine-health-group-attention = Needs a look
 machine-health-group-fine = Fine
 machine-health-group-offline = Offline
-machine-disk-label = Disk { $mount } { $percent } % full
+machine-disk-label = Disk { $mount } { $percent }% full
 machine-figures-when = Measured { $when }
 disk-alerts-title = { $count ->
     [one] A disk is running low
@@ -3233,7 +3233,7 @@ usage-agents = { $count ->
     [one] { $count } agent
    *[other] { $count } agents
 }
-usage-machine-percent = { $percent } %
+usage-machine-percent = { $percent }%
 usage-machine-ram = RAM
 usage-machine-disk = Disk
 usage-machine-disk-low = low
@@ -3571,12 +3571,12 @@ quota-window-minutes = { $minutes ->
 }
 quota-no-reading = No reading yet
 quota-agent-shared = Shared plan reading for this tool on { $machine }.
-quota-used-up-percent = Used up · { $percent } %
+quota-used-up-percent = Used up · { $percent }%
 quota-details-close = Close
-quota-percent = { $percent } %
-quota-chip = Limit { $percent } %
-quota-chip-short = { $percent } %
-quota-chip-title = { $kind }, { $what }: { $percent } % of the plan limit used.
+quota-percent = { $percent }%
+quota-chip = Limit { $percent }%
+quota-chip-short = { $percent }%
+quota-chip-title = { $kind }, { $what }: { $percent }% of the plan limit used.
 quota-resets = Resets in { $time } ({ $when })
 # t-4422: a reset said short where room is short (Usage's plan table); $when is its day and time ("Sun 3:58 PM").
 quota-resets-at = Resets { $when }
@@ -3590,7 +3590,7 @@ quota-unknown-line = No limit information from this tool: { $kinds }
 quota-span-days = { $days } d { $hours } h
 quota-span-hours = { $hours } h { $minutes } min
 quota-span-minutes = { $minutes } min
-quota-hint = { $kind }: the { $what } limit is almost used ({ $percent } %). You can still start.
+quota-hint = { $kind }: the { $what } limit is almost used ({ $percent }%). You can still start.
 
 # Title bar icons and the Settings page (sections of "This device" and "My machines").
 settings-link = Settings
@@ -5357,10 +5357,10 @@ shell-plan-warnings =
         [one] { $count } plan near its limit
        *[other] { $count } plans near their limits
     }
-shell-status-plan = { $name } { $percent } % · resets { $when }
-shell-status-plan-bare = { $name } { $percent } %
+shell-status-plan = { $name } { $percent }% · resets { $when }
+shell-status-plan-bare = { $name } { $percent }%
 shell-status-plan-more = +{ $count }
-shell-status-plan-title = { $name } is at { $percent } % of its { $window } limit. { $detail }.
+shell-status-plan-title = { $name } is at { $percent }% of its { $window } limit. { $detail }.
 shell-work-install = Installing { $name } on { $machine }…
 shell-work-update = Updating { $machine } to { $version }…
 shell-work-handon = Handing on { $title } to { $machine }…
@@ -5550,7 +5550,7 @@ shell-usage-all-line = { $count ->
        *[other] { $count } plans
     }{ $warn ->
         [0] {""}
-       *[other] {" · "}{ $warn } above 80 %
+       *[other] {" · "}{ $warn } above 80%
     }
 shell-usage-plans = Plans
 shell-usage-projects = Projects

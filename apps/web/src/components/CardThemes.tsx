@@ -93,7 +93,7 @@ export function CardThemes({ designFor, closeDesign, ...source }: PreviewSource 
     const row = button.current?.closest('aside')?.querySelector('[data-agent-row]');
     setWidth(open ? row?.clientWidth || 280 : 0);
   }}>
-    <Dialog.Trigger asChild><button ref={button} type="button" className="ide-iconbtn flex-none" title={t('cards-open-hint')} aria-label={t('cards-heading')} data-card-themes=""><Icon name="palette" /></button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button ref={button} type="button" className="ide-iconbtn flex-none" title={t('cards-open-hint')} aria-label={t('cards-heading')} data-card-themes=""><Icon name="idCard" /></button></Dialog.Trigger>
     {designFor && <RowDesign key={designFor} {...source} current={designFor} close={closeDesign} />}
     {width > 0 && <Editor {...source} width={width} close={() => setWidth(0)} />}
   </Dialog.Root>;

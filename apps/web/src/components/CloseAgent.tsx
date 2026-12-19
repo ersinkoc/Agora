@@ -53,7 +53,7 @@ export function CloseAgentMenu({ agent, where = 'pane', session, onDesign }: { a
     ...(leader ? [leader] : []),
     ...(leader?.roles ? [leader.roles] : []),
     ...(session ? [session] : []),
-    ...(onDesign && !agent.closed ? [{ label: t('cards-row-design'), icon: 'palette' as const, run: () => onDesign(agent.id) }] : []),
+    ...(onDesign && !agent.closed ? [{ label: t('cards-row-design'), icon: 'idCard' as const, run: () => onDesign(agent.id) }] : []),
     ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
     ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply, run: () => closeAsk.ask(agent.id, where) }] : []),
   ];

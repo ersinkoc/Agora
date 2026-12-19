@@ -46,7 +46,7 @@ describe('machine figures', () => {
       disks: [{ mount: '/', total: 500 * GB, free: 40 * GB, data: true, workspaces: true }] };
     act(() => root.render(<MachineGauges figures={figures} online={false} now={Date.now()} />));
     const text = host.textContent ?? '';
-    expect(text).toContain('37 % · 16 cores');
+    expect(text).toContain('37% · 16 cores');
     expect(text).toContain('16 GB of 32 GB');
     expect(text).toContain('workspaces 12 GB');
     expect(text).toContain('Low: 40 GB free of 500 GB');

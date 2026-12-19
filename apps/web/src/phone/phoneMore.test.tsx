@@ -68,7 +68,7 @@ describe("the phone's More", () => {
     const fact = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.querySelector('[data-more-fact]')?.textContent;
     // The shared folder's 4 files once, and the other folder's 6.
     expect(fact('Changes')).toBe('10 files changed');
-    expect(fact('Usage')).toBe('laptop 84 %');
+    expect(fact('Usage')).toBe('laptop 84%');
     expect(host.querySelector('[data-phone-more]')?.textContent).not.toContain('Search');
     const href = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.getAttribute('href');
     expect(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings'].map(href)).toEqual(['#/changes', '#/clipboard', '#/usage', '#/office', '#/device']);
@@ -84,7 +84,7 @@ describe("the phone's More", () => {
 
   it('names the fullest plan even under 80 %, and leaves out a plan whose machines are all offline', () => {
     draw([obs('n1', 40), obs('n2', 99)]);
-    expect(rows()[2]?.querySelector('[data-more-fact]')?.textContent).toBe('laptop 40 %');
+    expect(rows()[2]?.querySelector('[data-more-fact]')?.textContent).toBe('laptop 40%');
   });
 
   it('Lock is a button that runs its action', () => {

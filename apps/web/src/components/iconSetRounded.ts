@@ -77,4 +77,5 @@ export const TABLER_ROUNDED = {
   reviewMark: [["path",{"d":"M11.46 20.846a12 12 0 0 1 -7.96 -14.846a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.09 7.06"}],["path",{"d":"M15 19l2 2l4 -4"}]], // shield-check
   megaphone: [["path",{"d":"M18 8a3 3 0 0 1 0 6"}],["path",{"d":"M10 8v11a1 1 0 0 1 -1 1h-1a1 1 0 0 1 -1 -1v-5"}],["path",{"d":"M12 8l4.524 -3.77a.9 .9 0 0 1 1.476 .692v12.156a.9 .9 0 0 1 -1.476 .692l-4.524 -3.77h-8a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h8"}]], // speakerphone
   helper: [["path",{"d":"M6 6v6a3 3 0 0 0 3 3h10l-4 -4m0 8l4 -4"}]], // corner-down-right
+  idCard: [["path",{"d":"M3 7a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v10a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3l0 -10"}],["path",{"d":"M7 10a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M15 8l2 0"}],["path",{"d":"M15 12l2 0"}],["path",{"d":"M7 16l10 0"}]], // id
 } as const satisfies Record<keyof typeof LUCIDE, IconNode>;

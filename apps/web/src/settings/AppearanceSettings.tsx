@@ -46,7 +46,7 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
       </PreferenceRow>
       {openCards && <SettingRow label={t('cards-heading')} hint={t('cards-default', { name })}>
         {(_, hintId) => <Button size="sm" onClick={openCards} aria-describedby={hintId} data-settings-cards="">
-          <Icon name="palette" />{t('cards-choose-design')}
+          <Icon name="idCard" />{t('cards-choose-design')}
         </Button>}
       </SettingRow>}
       {onTheme && <SettingRow label={t('settings-theme-more')} hint={t('settings-theme-more-hint')}>

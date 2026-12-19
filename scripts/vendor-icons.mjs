@@ -27,6 +27,8 @@ const MAP = {
   // t-11062: the role marks (visual-language.md "Agent identity"): the leader's crown, a reviewer's shield, communications' megaphone,
   // and a helper started by another agent.
   crown: 'crown', reviewMark: 'shield-check', megaphone: 'megaphone', helper: 'corner-down-right',
+  // t-11646: the agent cards' design chooser, apart from the theme's palette.
+  idCard: 'id-card',
 };
 
 // Our name → the Tabler outline icon drawn for it (`rounded`); the first of the names that exists in the package.
@@ -45,6 +47,7 @@ const TABLER = {
   split: ['arrows-split'], grip: ['grip-vertical'],
   pin: ['pin'], info: ['info-circle'], refresh: ['refresh'],
   crown: ['crown'], reviewMark: ['shield-check'], megaphone: ['speakerphone'], helper: ['corner-down-right'],
+  idCard: ['id'],
 };
 
 const ELEMENTS = ['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse'];

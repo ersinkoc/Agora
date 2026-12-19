@@ -82,7 +82,7 @@ describe('My machines as cards (redesign PR 9)', () => {
     for (const a of ['claude · plum', 'codex · teal', 'opencode · sky', 'claude · amber']) expect(c).toContain(`>${a}<`);
     expect(c.match(/class="kit-row"/g)).toHaveLength(4);
     expect(t).toContain('Agora on this machine 17 MB · 6 terminals open');
-    expect(c).toContain('aria-label="75 % of the memory Agora uses on all your machines"');
+    expect(c).toContain('aria-label="75% of the memory Agora uses on all your machines"');
     expect(t).toContain('Start an agent here');
     expect(t).toContain('New terminal');
     expect(c).toContain('aria-label="Manage blackview"');

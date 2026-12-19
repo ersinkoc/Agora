@@ -117,8 +117,8 @@ describe('the Usage place', () => {
     const Second = usagePlace.Second!;
     const html = draw(<Second {...props()} />);
     expect(html).toContain('All plans');
-    expect(html).toContain('4 plans · 1 above 80 %');
-    expect(html).toContain('84 %');
+    expect(html).toContain('4 plans · 1 above 80%');
+    expect(html).toContain('84%');
     expect(html).toContain('shop-api');
     expect(html).not.toMatch(/route/i);
   });
