@@ -400,6 +400,48 @@ fn a_hook_report_reaches_the_node_and_sets_the_state_the_screen_does_not_contrad
     rig.wait_state("idle");
 }
 
+/// ADR-0196 (B): a program the agent runs asks to open an address with the real `agora open-url`, with the socket and token the node
+/// gave the agent. The node offers it: the event it keeps names the address's host and path, never its query, which can hold a
+/// sign-in's code. An address the node refuses (not http or https) is not offered, and the command says so with exit 1.
+#[test]
+fn an_open_from_a_program_of_the_agent_is_offered_with_its_parts_alone() {
+    let log = std::env::temp_dir().join(format!("agora-open-log-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let hooks = format!(
+        "AGORA_FAKE_OPEN_LOG = {}\n{DIRECT_HOOKS}",
+        serde_json::to_string(&log.display().to_string()).unwrap()
+    );
+    let script = "[[frame]]\ntext = \"Opening\"\nopen_url = \"https://auth.example.com/authorize?state=QSECRET7\"\ndelay_ms = 300\n\
+[[frame]]\ntext = \"Opening again\"\nopen_url = \"ftp://files.example.com/x\"\ndelay_ms = 120000\n";
+    let Some(rig) = rig_with("open", &hooks, script) else {
+        return;
+    };
+    let end = Instant::now() + Duration::from_secs(40);
+    let mut said = String::new();
+    while Instant::now() < end {
+        said = std::fs::read_to_string(&log).unwrap_or_default();
+        if said.lines().count() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_file(&log);
+    assert_eq!(said, "OPEN[0]\nOPEN[1]\n");
+    let kept = |needle: &[u8]| {
+        find(&rig.home.join("data/events"), "")
+            .iter()
+            .filter_map(|f| std::fs::read(f).ok())
+            .any(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !kept(b"auth.example.com") && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(kept(b"auth.example.com") && kept(b"/authorize"));
+    assert!(!kept(b"QSECRET7"), "the query reached the event buffer");
+    assert!(!kept(b"files.example.com"), "a refused address was offered");
+}
+
 #[test]
 fn a_kind_without_hooks_reports_nothing() {
     let Some(rig) = rig("off", false, SCRIPT) else {

@@ -1910,7 +1910,19 @@ frames are the lowest priority (section 6): they never delay terminal bytes, and
 ### Opening addresses and browsers on a machine (ADR-0196)
 
 `schema/agora/v1/open_url.proto`, [ADR-0196](../adr/0196-a-link-from-a-remote-terminal-opens-where-the-person-is.md) is the design.
-Named in the schema step (t-11156); offered by neither side until the node and hub steps. All additions; nothing published changed.
+Named in the schema step (t-11156). The node offers `open_url.v1` from step 3a (t-11341); the hub step comes next. All additions;
+nothing published changed.
+
+- **The node (step 3a).** `agora open-url ADDRESS` sends one line, `agora/open_url {token, url}`, on the agent's own socket
+  (`AGORA_AGENT_SOCKET`, with the run's `AGORA_REPORT_TOKEN`), the first line of a connection of its own, answered
+  `{"offered": true}` and closed. The node checks the process that connected is the agent's or below it (T80) and the token is the
+  run's, then reads its policy: `links.open_in = window` (the default) offers, `here` refuses (`disabled`) and the machine opens links
+  as before. A value other than those two, or an unreadable policy file, is `here`. Then it reads the address strictly (http/https,
+  printable ASCII with no `\`, no user or password, at most 2 KiB, a host of letters, digits, `-` and `.` or a bracketed IPv6
+  address, and a host ending in a number only as a dotted IPv4 address), and keeps the offer in memory: 10 minutes, at most 3 a
+  minute and 5 waiting per agent (a sixth drops the oldest), and an equal address renews its offer. A refusal is `open_url.refused`
+  with its `reason`; `agora open-url` says it and exits 1. `open_url.v1` is offered at each dial while the policy says `window`. A
+  take's answer is never kept for its idempotency key.
 
 - **`OpenUrlOffered`** (`Event` 143, capability `open_url.v1`): a program in an agent's process tree asked to open an `http` or
   `https` address (`agora open-url`, the `BROWSER` launcher, or the `xdg-open` and `open` shims). The fields are `agent_id`,

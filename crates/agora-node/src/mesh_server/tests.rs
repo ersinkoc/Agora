@@ -359,6 +359,95 @@ mod server_tests {
         .is_none());
     }
 
+    /// ADR-0196 (B): `agora/open_url` is the first line of a connection of its own, as a report is. The token, the address and the
+    /// process go to the taker; `{"offered": true}` when it offered; its word is the reason of `open_url.refused`; a line without an
+    /// address, or over the line's limit, is refused `address` unread; a node with no taker refuses it `disabled`; any other line is
+    /// not one.
+    #[test]
+    fn an_open_is_read_and_given_to_its_taker() {
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Opens(Mutex<Vec<String>>);
+        impl StateReports for Opens {
+            fn report(
+                &self,
+                _: &AgentId,
+                _: Option<u32>,
+                _: &str,
+                _: &str,
+                _: u64,
+                _: Option<&str>,
+            ) -> Result<(), &'static str> {
+                Ok(())
+            }
+            fn open_url(
+                &self,
+                agent: &AgentId,
+                peer: Option<u32>,
+                token: &str,
+                url: &str,
+            ) -> Result<(), &'static str> {
+                if token != "t" {
+                    return Err("token");
+                }
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("{} {peer:?} {url}", agent.as_str()));
+                Ok(())
+            }
+        }
+        let opens = Opens::default();
+        let agent = AgentId::new("agent-1");
+        let answer = |reports: Option<&dyn StateReports>, line: &str| {
+            open_url_reply(line, &agent, Some(77), reports).map(|m| {
+                serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
+            })
+        };
+        let line = |params: &str| {
+            format!(r#"{{"jsonrpc":"2.0","id":4,"method":"agora/open_url","params":{params}}}"#)
+        };
+        let good = line(r#"{"token":"t","url":"https://example.com/a?code=s"}"#);
+        let offered = answer(Some(&opens), &good).unwrap();
+        assert_eq!(
+            (offered["id"].clone(), offered["result"].clone()),
+            (json!(4), json!({"offered": true}))
+        );
+        assert_eq!(
+            *opens.0.lock().unwrap(),
+            ["agent-1 Some(77) https://example.com/a?code=s"]
+        );
+        let refused = |reports: Option<&dyn StateReports>, text: &str| {
+            let v = answer(reports, text).unwrap();
+            assert_eq!(v["error"]["code"], -32001);
+            assert_eq!(v["error"]["data"]["code"], "open_url.refused");
+            // Nothing of the address is echoed.
+            assert!(!v.to_string().contains("example.com"), "{v}");
+            v["error"]["data"]["reason"].clone()
+        };
+        assert_eq!(
+            refused(Some(&opens), &good.replace("\"t\"", "\"x\"")),
+            "token"
+        );
+        assert_eq!(refused(Some(&opens), &line(r#"{"token":"t"}"#)), "address");
+        assert_eq!(
+            refused(Some(&opens), &line(r#"{"token":"t","url":7}"#)),
+            "address"
+        );
+        assert_eq!(refused(None, &good), "disabled");
+        let over = line(&format!(
+            r#"{{"token":"t","url":"https://example.com/{}"}}"#,
+            "a".repeat(MAX_REPORT_LINE)
+        ));
+        assert_eq!(refused(Some(&opens), &over), "address");
+        assert_eq!(opens.0.lock().unwrap().len(), 1);
+        // A report, a line of another method, and one that is not JSON are not opens.
+        let report = r#"{"jsonrpc":"2.0","id":1,"method":"agora/report_state","params":{"token":"t","state":"idle","seq":1}}"#;
+        assert!(answer(Some(&opens), report).is_none());
+        assert!(answer(Some(&opens), "not json").is_none());
+        assert!(answer(Some(&opens), &"x".repeat(MAX_REPORT_LINE + 1)).is_none());
+    }
+
     /// ADR-0190 decision 3 (slice 4): `agora/notify_ack` is the first line of a connection of its own on the report socket, as a report
     /// is. Its parts are read as they are and given to the taker, `{"accepted": true}` when it took them; a line missing a part, with a
     /// `notice_id` of another shape, or over the line's limit is refused `ack` unread; the taker's word is the refusal's reason; a taker

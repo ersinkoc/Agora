@@ -1503,6 +1503,13 @@ pub(super) fn serve(
                         let _ = send(&mut writer, &answer);
                         break;
                     }
+                    // ADR-0196 (B): an open is checked by the taker (the run's token, the process inside the agent) as a report is.
+                    if let Some(answer) =
+                        open_url_reply(&text, agent, peer, links.reports.as_deref())
+                    {
+                        let _ = send(&mut writer, &answer);
+                        break;
+                    }
                     if let Some(answer) =
                         report_reply(&text, agent, peer, links.reports.as_deref(), arrived)
                     {

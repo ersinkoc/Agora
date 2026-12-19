@@ -294,6 +294,15 @@ preview-limit = This machine already has the most previews it allows ({ $limit }
 preview-expired = The preview { $forward_id } has ended. Open it again to keep going.
 preview-unknown = There is no preview { $forward_id } on this machine.
 preview-unavailable = Previews need their own address on your Agora. They are unavailable in this setup ({ $reason }).
+open_url-refused = { $reason ->
+        [address] That address cannot be offered: only http and https addresses with no user name or password, at most 2 KiB long, can be opened.
+        [rate] This agent asked to open 3 addresses in the last minute. Wait a minute and try again.
+        [token] This open did not come with the agent run's own token, so it was not offered.
+        [process] This open did not come from the agent or a program it started, so it was not offered.
+        [disabled] This machine opens links itself, so the address was not offered in the window.
+        [expired] That address is no longer offered: an agent's offer ends after 10 minutes. Ask the agent to open it again.
+       *[other] The address was not offered.
+    }
 agent-option_unknown = The agent has no setting { $id } with that value.
 agent-queue_full = { $limit } messages are already waiting for this agent. Wait for it to finish or stop its current turn.
 agent-run_changed = The agent’s run changed. Choose the destination again.

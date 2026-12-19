@@ -22,6 +22,7 @@ cli-usage =
       agora agent standby AGENT_ID on|off | show [--data DIR]
       agora agent kinds [--socket PATH]
       agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]
+      agora open-url ADDRESS
       agora terminal attach AGENT_ID [--socket PATH]
       agora node stdio [--socket PATH]
       agora mesh stdio --socket PATH
@@ -391,6 +392,9 @@ cli-reset-buffer-node-running = The local service is running and uses its update
 cli-reset-buffer-not-refused = Nothing to reset: your Agora has not refused an update from this machine (agora doctor would say so). The update buffer is left as it is.
 cli-reset-buffer-failed = The update buffer in { $dir } could not be set aside. Check that the data folder is yours and can be written.
 cli-reset-buffer-done = The update buffer your Agora refused (at update { $seq }) is set aside, kept for a support look at { $path }; Agora never deletes it. Start the local service ("agora"): this machine starts a new buffer and tells your Agora what it runs now. The updates that were waiting are not sent.
+cli-open-url-usage = Give one address: agora open-url ADDRESS
+cli-open-url-no-agent = agora open-url works only in a program an agent runs: it offers the address in that agent's window.
+cli-open-url-unreachable = This machine's Agora did not answer, so the address was not offered.
 doctor-event-buffer-set-aside = An update buffer set aside with "agora node reset-buffer" is kept at { $detail } for a support look. Agora never deletes it; remove it by hand when it is no longer needed.
 doctor-agent-broken = { $detail } ({ $from ->
         [built-in] built in

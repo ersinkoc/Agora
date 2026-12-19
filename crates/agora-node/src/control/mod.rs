@@ -175,6 +175,9 @@ pub struct ControlContext {
     /// t-606: the pending sign-ins of ACP agents. `None`: a start that needs signing in is refused as before, and `AgentSignIn` is a
     /// missing capability.
     pub(crate) sign_ins: Option<Arc<crate::sign_ins::SignIns>>,
+    /// ADR-0196 (B): the agents' open offers and the data folder whose policy says whether they are offered. `None`: `OpenUrlTake` is a
+    /// missing capability.
+    pub(crate) open_urls: Option<(Arc<Mutex<crate::open_url::Offers>>, PathBuf)>,
     /// ADR-0019 Amendment A (t-601): this node's updates from its hub. `None`: `NodeUpdate` is a missing capability.
     pub(crate) updates: Option<Arc<crate::updates::Updates>>,
     /// ADR-0156 slice 1 (t-2154): the owner's quota groups for this machine. `None` (the policy's `quota.share_to_projects` is off):
@@ -280,6 +283,7 @@ impl ControlContext {
             seen: Mutex::new(IdempotencyCache::default()),
             settled: Condvar::new(),
             sign_ins: None,
+            open_urls: None,
             updates: None,
             quota_groups: None,
             probes: Mutex::new(HashSet::new()),
@@ -420,6 +424,17 @@ impl ControlContext {
     #[must_use]
     pub fn with_previews(mut self, previews: Arc<crate::preview::Previews>) -> Self {
         self.previews = previews;
+        self
+    }
+
+    /// ADR-0196 (B): answers `OpenUrlTake` from `offers` while the policy in `data` sends opens to the window.
+    #[must_use]
+    pub fn with_open_urls(
+        mut self,
+        offers: Arc<Mutex<crate::open_url::Offers>>,
+        data: PathBuf,
+    ) -> Self {
+        self.open_urls = Some((offers, data));
         self
     }
 

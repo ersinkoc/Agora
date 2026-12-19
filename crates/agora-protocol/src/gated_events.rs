@@ -44,6 +44,11 @@ pub const GATED: &[(u32, &str)] = &[
     (138, handshake::FLOW_USE_V1),
     // ADR-0169 Amendment B (t-6526): `FlowPersonMessage`, sent only to a hub that agreed (decision 1).
     (140, handshake::FLOW_PERSON_MESSAGE_V1),
+    // ADR-0196 (B): `OpenUrlOffered`, sent only to a hub that agreed (step 3a, t-11341).
+    (143, handshake::OPEN_URL_V1),
+    // ADR-0196 (D2): `BrowserSeen` and `BrowserGone`, the same way, before any node records them.
+    (144, handshake::BROWSER_SEEN_V1),
+    (145, handshake::BROWSER_SEEN_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -250,6 +255,29 @@ mod tests {
                     ..Default::default()
                 }),
                 handshake::FLOW_PERSON_MESSAGE_V1,
+            ),
+            (
+                Body::OpenUrlOffered(v1::OpenUrlOffered {
+                    agent_id: "agent-1".into(),
+                    offer_id: "o-1".into(),
+                    ..Default::default()
+                }),
+                handshake::OPEN_URL_V1,
+            ),
+            (
+                Body::BrowserSeen(v1::BrowserSeen {
+                    agent_id: "agent-1".into(),
+                    browser_id: "b-1".into(),
+                    ..Default::default()
+                }),
+                handshake::BROWSER_SEEN_V1,
+            ),
+            (
+                Body::BrowserGone(v1::BrowserGone {
+                    agent_id: "agent-1".into(),
+                    browser_id: "b-1".into(),
+                }),
+                handshake::BROWSER_SEEN_V1,
             ),
         ];
         assert_eq!(arms.len(), GATED.len());

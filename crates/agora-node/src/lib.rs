@@ -71,6 +71,7 @@ pub mod mesh_notice;
 pub mod mesh_server;
 pub mod mesh_standby;
 pub mod notice_box;
+pub mod open_url;
 pub mod pairing_client;
 pub mod preview;
 pub mod preview_notice;

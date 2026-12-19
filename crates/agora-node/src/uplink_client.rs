@@ -1607,6 +1607,8 @@ pub struct PolicyOffers {
     /// ADR-0160 Amendment B: this node keeps its confined terminal agents (not its adapters) through a restart, on the evidence of its
     /// keeper session (`holder::holder_confined_terminals_offered`). Never together with `holder_confined`.
     pub holder_confined_terminals: bool,
+    /// ADR-0196 (B): this machine offers its agents' opens in the window (`links.open_in = window`).
+    pub open_url: bool,
 }
 
 /// What this machine's policy lets a link offer now: read at each dial, and again while a link is up ([`offers_changed`]).
@@ -1626,6 +1628,7 @@ fn offers_for(
         holder_confined: holder.is_some_and(crate::holder::HolderConfined::offered),
         holder_confined_terminals: holder
             .is_some_and(crate::holder::HolderConfined::terminals_offered),
+        open_url: crate::open_url::offered_for(state_dir),
     }
 }
 
@@ -1899,6 +1902,11 @@ where
     // on, so a window never offers a restart the node would refuse for those reasons.
     if offers.restart {
         capabilities.push(agora_protocol::handshake::NODE_RESTART_V1);
+    }
+    // ADR-0196 (B): offered only while the machine's policy sends its agents' opens to the window, and its agents have their socket
+    // to ask on; a window without it shows no offer and the node answers no `OpenUrlTake`.
+    if offers.open_url && mesh.is_some() {
+        capabilities.push(agora_protocol::handshake::OPEN_URL_V1);
     }
     // ADR-0160 Amendment A decision 7 (t-6584 step 8): offered only while this node keeps its confined agents through a restart, so the
     // window's restart and update dialogs count them as kept on this machine only then.

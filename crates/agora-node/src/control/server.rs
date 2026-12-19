@@ -438,7 +438,9 @@ pub(super) fn handle_request(
     }
 
     let resp = response(&req.request_id, execute(ctx, cmd));
-    if !req.idempotency_key.is_empty() {
+    // ADR-0196 (B): a take changes nothing and its answer is an offer's full address, which is kept in the offer table alone and for
+    // its life alone, so it is never kept for an idempotency key.
+    if !req.idempotency_key.is_empty() && !matches!(cmd, Cmd::OpenUrlTake(_)) {
         ctx.remember(&req.idempotency_key, &resp);
     }
     let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());

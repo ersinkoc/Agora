@@ -210,6 +210,8 @@ impl EventSink {
             Body::AgentStartRefused(a) => r(&mut a.folder),
             // G023 (t-580): the note an agent writes in a preview suggestion, as the start card's folder is replaced.
             Body::PreviewSuggested(p) => r(&mut p.note),
+            // ADR-0196 (B): an offered address's path, which a sign-in link can carry a code in (its query never leaves the node).
+            Body::OpenUrlOffered(o) => r(&mut o.path),
             Body::HandoffCreated(h) => {
                 r(&mut h.summary);
                 h.refs.iter_mut().for_each(r);
@@ -1611,6 +1613,21 @@ impl EventSink {
             agent_id: agent_id.to_string(),
             port,
             note: note.to_string(),
+        }));
+    }
+
+    /// ADR-0196 (B): an agent asked to open an address, offered in the window (its parts, never the full address).
+    pub fn open_url_offered(&self, o: &crate::open_url::Offered) {
+        self.record(Body::OpenUrlOffered(v1::OpenUrlOffered {
+            agent_id: o.agent.clone(),
+            offer_id: o.offer_id.clone(),
+            scheme: o.scheme.to_string(),
+            host: o.host.clone(),
+            port: u32::from(o.port),
+            path: o.path.clone(),
+            loopback: o.loopback,
+            callback_port: u32::from(o.callback_port),
+            expires_at_ms: o.expires_at_ms,
         }));
     }
 

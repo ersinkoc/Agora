@@ -357,6 +357,8 @@ pub enum ErrorCode {
     /// started (an update under the running node), which the AppArmor profile that gives the namespaces may no longer cover. Restarting
     /// the node is the way out.
     AgentNodeRestartNeeded,
+    /// ADR-0196 (B): an agent's open (`agora open-url`) or the person's take of its offer (`OpenUrlTake`) was refused; `reason` says why.
+    OpenUrlRefused,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -608,6 +610,7 @@ impl ErrorCode {
         ErrorCode::HubEventDivergent,
         ErrorCode::MeshOutsideAgent,
         ErrorCode::AgentNodeRestartNeeded,
+        ErrorCode::OpenUrlRefused,
         ErrorCode::Internal,
     ];
 
@@ -856,6 +859,7 @@ impl ErrorCode {
             ErrorCode::HubEventDivergent => "hub.event_divergent",
             ErrorCode::MeshOutsideAgent => "mesh.outside_agent",
             ErrorCode::AgentNodeRestartNeeded => "agent.node_restart_needed",
+            ErrorCode::OpenUrlRefused => "open_url.refused",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -1122,6 +1126,7 @@ impl ErrorCode {
             ErrorCode::HubEventDivergent => &["seq"],
             ErrorCode::MeshOutsideAgent => &[],
             ErrorCode::AgentNodeRestartNeeded => &["kind"],
+            ErrorCode::OpenUrlRefused => &["reason"],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

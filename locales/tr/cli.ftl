@@ -22,6 +22,7 @@ cli-usage =
       agora agent standby AJAN_KİMLİĞİ on|off | show [--data KLASÖR]
       agora agent kinds [--socket YOL]
       agora agent explain TÜR --file EKRAN [--size SÜTUNxSATIR] [--manifests KLASÖR]
+      agora open-url ADRES
       agora terminal attach AJAN_KİMLİĞİ [--socket YOL]
       agora node stdio [--socket YOL]
       agora mesh stdio --socket YOL
@@ -387,6 +388,9 @@ cli-reset-buffer-node-running = Yerel hizmet çalışıyor ve güncelleme tampon
 cli-reset-buffer-not-refused = Sıfırlanacak bir şey yok: Agora'nız bu makineden bir güncellemeyi reddetmedi (agora doctor bunu söylerdi). Güncelleme tamponu olduğu gibi bırakıldı.
 cli-reset-buffer-failed = { $dir } içindeki güncelleme tamponu kenara alınamadı. Veri klasörünün sizin olduğunu ve yazılabildiğini denetleyin.
 cli-reset-buffer-done = Agora'nızın reddettiği güncelleme tamponu ({ $seq } numaralı güncellemede) kenara alındı ve destek incelemesi için { $path } konumunda saklanıyor; Agora onu hiç silmez. Yerel hizmeti başlatın ("agora"): bu makine yeni bir tampon başlatır ve Agora'nıza şu an ne çalıştırdığını bildirir. Bekleyen güncellemeler gönderilmez.
+cli-open-url-usage = Tek bir adres verin: agora open-url ADRES
+cli-open-url-no-agent = agora open-url yalnızca bir ajanın çalıştırdığı programda çalışır: adresi o ajanın penceresinde önerir.
+cli-open-url-unreachable = Bu makinedeki Agora yanıt vermedi, bu yüzden adres önerilmedi.
 doctor-event-buffer-set-aside = "agora node reset-buffer" ile kenara alınan bir güncelleme tamponu destek incelemesi için { $detail } konumunda saklanıyor. Agora onu hiç silmez; artık gerekmediğinde elle silin.
 doctor-agent-unsafe = { $detail }: `{ $program }` Agora tarafından kurulmuş, ancak klasörü ya da dosyası güvenli değil (başka bir kullanıcı değiştirebilir); bu yüzden kullanılmıyor: varsa PATH üzerindeki kullanılır. `agora agent install` ile yeniden kurun ya da kurulum klasörlerini yalnızca size ait yapın.
 doctor-registry-kinds = Herkese açık ajan listesinden { $detail ->

@@ -119,6 +119,11 @@ pub struct Policy {
     /// offers `workspace.held_notice.v1` (`workspace.held_notice = on | off`, default on). A value other than `on` or `off` switches it
     /// off, and so does an unreadable policy file: the event names files of the folder.
     pub held_notice: bool,
+    /// ADR-0196 (B): whether an agent's open of an address is offered in the window (`links.open_in = window`, the default), with
+    /// `open_url.v1` and `agora open-url` taken, or opened by this machine as before (`here`). A value other than `window` or `here`
+    /// is `here` and a line not understood, and so is an unreadable policy file: an offer sends the address's host and path to the
+    /// window, so a typo never starts that. (`auto` comes with the opener shims.)
+    pub open_in_window: bool,
     /// ADR-0173 decision 4: how long a changed, unleased path or an unpushed commit waits before it is held
     /// (`workspace.held_after = 2h`; minutes `m` or hours `h`, from `30m` to `24h`, default 2 hours). A value it does not understand
     /// keeps the default and is a line not understood.
@@ -274,6 +279,7 @@ impl Default for Policy {
             folder_create_off: false,
             git_clone_off: false,
             held_notice: true,
+            open_in_window: true,
             held_after_ms: agora_core::held::DEFAULT_THRESHOLD_MS,
             gh_read_off: false,
             restart_off: false,
@@ -408,6 +414,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             p.git_clone_off = true;
             // ...and may switch off the held-work look (ADR-0173).
             p.held_notice = false;
+            // ...and keeps opening links here (ADR-0196).
+            p.open_in_window = false;
             // ...and may switch off reading GitHub through the machine's own login (ADR-0172).
             p.gh_read_off = true;
             // ...and may switch off a restart from the window (ADR-0019 Amendment D).
@@ -846,6 +854,15 @@ pub fn policy_of(text: &str) -> Policy {
                     "off" => p.held_notice = false,
                     _ => {
                         p.held_notice = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0196 (B): anything but `window` or `here` opens here (nothing is offered) and is a line not understood.
+                "links.open_in" => match unquote(v) {
+                    "window" => p.open_in_window = true,
+                    "here" => p.open_in_window = false,
+                    _ => {
+                        p.open_in_window = false;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },

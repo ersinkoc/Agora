@@ -358,6 +358,73 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0196 (B): a take answers an offer's full address for its own agent alone, while the machine's policy sends opens to the
+    /// window; without the offer table, or with `links.open_in = here`, it is the missing capability `open_url.v1`.
+    #[test]
+    fn an_open_offer_is_taken_only_for_its_own_agent_and_while_the_policy_offers_it() {
+        let dir = forget_dir("open-url");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let mut n = Forgetting::new(
+            "open-url",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir.clone(),
+        );
+        let take = |agent: &str, offer: &str| {
+            Cmd::OpenUrlTake(v1::OpenUrlTake {
+                agent_id: agent.into(),
+                offer_id: offer.into(),
+            })
+        };
+        let missing = |e: Error| {
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::OPEN_URL_V1.into()
+                ))
+            );
+        };
+        missing(execute(&n.ctx, &take("a1", "o-1")).unwrap_err());
+        let url = "https://auth.example.com/authorize?state=s&code_challenge=c";
+        let offers = Arc::new(Mutex::new(crate::open_url::Offers::default()));
+        let offered = offers
+            .lock()
+            .unwrap()
+            .offer(
+                "a1",
+                crate::open_url::parse(url).unwrap(),
+                std::time::Instant::now(),
+                0,
+            )
+            .unwrap();
+        let data = dir.join("data");
+        n.ctx.open_urls = Some((Arc::clone(&offers), data.clone()));
+        let ok = execute(&n.ctx, &take("a1", &offered.offer_id)).unwrap();
+        assert_eq!(
+            ok.result,
+            Some(v1::command_ok::Result::OpenUrlTaken(v1::OpenUrlTaken {
+                url: url.into()
+            }))
+        );
+        // Another agent's offer, or one that is not there, is refused as ended, and says nothing of the address.
+        for (agent, offer) in [("a2", offered.offer_id.as_str()), ("a1", "o-9")] {
+            let e = execute(&n.ctx, &take(agent, offer)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::OpenUrlRefused);
+            assert_eq!(
+                e.params.get("reason"),
+                Some(&agora_protocol::ParamValue::Str("expired".into()))
+            );
+        }
+        std::fs::write(
+            data.join(crate::daemon::POLICY_FILE),
+            "links.open_in = here\n",
+        )
+        .unwrap();
+        missing(execute(&n.ctx, &take("a1", &offered.offer_id)).unwrap_err());
+    }
+
     /// ADR-0163 (t-6186): a node with no board of its own takes no `BoardEdit`: each is the missing capability `board.stage.v1`, which
     /// only a node with its own board offers (the shared board's edits are the hub's).
     #[test]

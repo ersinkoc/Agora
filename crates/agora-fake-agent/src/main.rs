@@ -236,6 +236,24 @@ fn main() -> ExitCode {
                 .stdin(std::process::Stdio::null())
                 .status();
         }
+        // ADR-0196 (B): as a program the agent runs opens an address through `BROWSER`.
+        if let (Some(program), Some(url)) = (&reporter, &frame.open_url) {
+            let code = std::process::Command::new(program)
+                .args(["open-url", url])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .ok()
+                .and_then(|s| s.code())
+                .unwrap_or(-1);
+            if let Some(log) = std::env::var_os("AGORA_FAKE_OPEN_LOG") {
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(log)
+                    .and_then(|mut f| f.write_all(format!("OPEN[{code}]\n").as_bytes()));
+            }
+        }
         // ADR-0091 step 4: as Claude Code runs its status line: through the shell, the JSON on its standard input; the first line it
         // prints is drawn.
         if let (Some(input), Some(command)) =

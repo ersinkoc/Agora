@@ -677,6 +677,8 @@ struct HookReports {
     mesh: std::sync::Weak<crate::mesh_server::MeshServer>,
     /// ADR-0190 slice 6: the unknown host event words already audited, per agent and run (at most [`HOST_WORDS_MAX`]).
     host_words: Mutex<std::collections::HashSet<HostWord>>,
+    /// ADR-0196 (B): the agents' open offers, shared with the hub's `OpenUrlTake`.
+    open_urls: Arc<Mutex<crate::open_url::Offers>>,
 }
 
 /// ADR-0190 slice 6: one unknown host event word already audited: the agent, its run and the word as the audit keeps it.
@@ -1269,6 +1271,34 @@ impl crate::mesh_server::StateReports for HookReports {
         if let Some(mesh) = self.mesh.upgrade() {
             mesh.notices().stand_audit(now_ms(), agent, 0, end);
         }
+    }
+
+    /// ADR-0196 (B): from inside the agent (T80) with its run's token, both checked before anything else; then only while this
+    /// machine sends opens to the window; counted only once taken as an address; never opened here. The address stays in the offer table alone.
+    fn open_url(
+        &self,
+        agent: &AgentId,
+        peer: Option<u32>,
+        token: &str,
+        url: &str,
+    ) -> Result<(), &'static str> {
+        self.check_inside(agent, peer)?;
+        self.supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .open_url_token(agent, token)?;
+        // Read after the checks, so only the agent's own run makes the node read its policy.
+        if !crate::open_url::offered_for(Some(&self.data_dir)) {
+            return Err("disabled");
+        }
+        let address = crate::open_url::parse(url)?;
+        let offered = self
+            .open_urls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .offer(agent.as_str(), address, Instant::now(), now_ms())?;
+        self.events.open_url_offered(&offered);
+        Ok(())
     }
 
     fn quota(

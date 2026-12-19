@@ -323,6 +323,23 @@ Two more from agent-224 for the build:
   read-only. It is not changed from the window here, because a node policy needs a device-signed command (ADR-0020), and that signed
   window setting is a later small amendment.
 
+From the node step (step 3a, t-11341):
+- **No `agora node config` exists**, so `links.open_in` is a line of the machine's policy file (`<data>/policy`), the file the owner
+  writes and the hub cannot change. It takes `window` (the default) or `here`. Any other value, and an unreadable file, is `here` and
+  a line not understood: an offer sends an address's host and path to the window, so a typo never starts that. `auto` comes with the
+  shims (step 3b), with the platform's own test for a graphical session.
+- **Refusals** are one error code, `open_url.refused {reason}`: `address`, `rate`, `token`, `process`, `disabled`, `expired` (agent-224's
+  OK: an error code serves this accepted ADR and is not a schema change).
+- **Order of the checks** on an open: the process (T80), the run's token, the policy, the address, then the agent's rate. A process
+  outside the agent never makes the node read its policy or spend the agent's rate.
+- **A take's answer** is never kept for an idempotency key, so the full address stays in the offer table alone and for its life
+  alone. An offer's path goes through the event's secret redaction too.
+- **Who can take** (agent-249's read). The hub gives a take only to the agent's owner or the person who started it. The node also
+  answers `OpenUrlTake` on its local control socket, so a process of the same user outside confinement can take any agent's offered
+  address there, as it can already read the agents' terminals. Step 3b and the threat model's row promise no more than that.
+- **Offer ids are sequential** (`o-N`). A take must name the right agent too, and the hub checks who started it. If an id is ever
+  shown in an address or a log line, it becomes random.
+
 ## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?

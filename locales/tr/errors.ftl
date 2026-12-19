@@ -302,6 +302,15 @@ preview-limit = Bu makine izin verilen en çok önizlemeye ulaştı ({ $limit })
 preview-expired = { $forward_id } önizlemesi sona erdi. Devam etmek için yeniden açın.
 preview-unknown = Bu makinede { $forward_id } adlı bir önizleme yok.
 preview-unavailable = Önizlemeler Agora'nızda kendilerine ait bir adres gerektirir. Bu kurulumda kullanılamıyor ({ $reason }).
+open_url-refused = { $reason ->
+        [address] Bu adres önerilemez: yalnızca kullanıcı adı veya parola içermeyen, en fazla 2 KiB uzunluğunda http ve https adresleri açılabilir.
+        [rate] Bu ajan son bir dakikada 3 adres açmak istedi. Bir dakika bekleyip yeniden deneyin.
+        [token] Bu açma isteği ajanın çalışmasına ait belirteçle gelmedi, bu yüzden önerilmedi.
+        [process] Bu açma isteği ajandan veya onun başlattığı bir programdan gelmedi, bu yüzden önerilmedi.
+        [disabled] Bu makine bağlantıları kendisi açıyor, bu yüzden adres pencerede önerilmedi.
+        [expired] Bu adres artık önerilmiyor: bir ajanın önerisi 10 dakika sonra sona erer. Ajandan adresi yeniden açmasını isteyin.
+       *[other] Adres önerilmedi.
+    }
 agent-option_unknown = Ajanın bu değerle { $id } adlı bir ayarı yok.
 agent-queue_full = Bu ajan için zaten { $limit } mesaj bekliyor. Ajanın bitirmesini bekleyin ya da geçerli turunu durdurun.
 agent-run_changed = Ajanın çalışması değişti. Hedefi yeniden seçin.

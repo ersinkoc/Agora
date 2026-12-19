@@ -62,6 +62,10 @@ pub struct Frame {
     /// input, as Claude Code does, and draw the first line it prints.
     #[serde(default)]
     pub statusline: Option<String>,
+    /// ADR-0196 (B): after drawing, ask to open this address as a program the agent runs would (`agora open-url ADDRESS`, the same
+    /// program as `report`), and log its exit code (`AGORA_FAKE_OPEN_LOG`) as `OPEN[<code>]`.
+    #[serde(default)]
+    pub open_url: Option<String>,
     /// T91: after drawing, sign in as a real agent does on its terminal: show this one-time code on the screen and keep it in the
     /// agent's own credentials file (`$AGORA_FAKE_AGENT_HOME/credentials`, only when that variable is set). Never anywhere else.
     #[serde(default)]
@@ -139,7 +143,11 @@ pub fn play<W: Write>(
             }
         }
         out.flush()?;
-        if frame.report.is_some() || frame.hook.is_some() || frame.statusline.is_some() {
+        if frame.report.is_some()
+            || frame.hook.is_some()
+            || frame.statusline.is_some()
+            || frame.open_url.is_some()
+        {
             report(frame);
         }
         if frame.input {

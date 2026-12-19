@@ -190,6 +190,7 @@ mod mcplaunch;
 mod meshbridge;
 mod meshstandbycmd;
 mod nodepolicy;
+mod openurlcmd;
 mod orchestrate;
 mod paircmd;
 mod panelcmd;
@@ -753,6 +754,11 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("root-step")) {
         let args: Vec<_> = std::env::args_os().skip(2).collect();
         return rootstepcmd::run(&args, &say);
+    }
+    // ADR-0196 (B): run by a program inside an agent with the address as it was given, so before the parsing of flags.
+    if std::env::args().nth(1).as_deref() == Some("open-url") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return openurlcmd::open_url(&say, &args);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(

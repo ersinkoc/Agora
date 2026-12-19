@@ -680,6 +680,10 @@ pub const MAX_REPORT_LINE: usize = 4096;
 /// length in minutes, share used and reset time.
 pub const REPORT_QUOTA_METHOD: &str = "agora/report_quota";
 
+/// ADR-0196 (B): `agora open-url` asks to open an address with this method, the first line of a connection of its own on the agent's
+/// socket with the run's token, answered and closed. The address is offered in the window; it is never opened on this machine.
+pub const OPEN_URL_METHOD: &str = "agora/open_url";
+
 /// ADR-0190 decision 3 (slice 4): a host's acknowledgement of a wake, the first line of a connection of its own on the report socket
 /// (token first, no `initialize`), as a report is.
 pub const REPORT_NOTIFY_ACK_METHOD: &str = "agora/notify_ack";
@@ -755,6 +759,18 @@ pub trait StateReports: Send + Sync {
     /// t-6331: a stand that its first look found the run's own was refused before it parked, and why (a word of
     /// [`crate::hook_mail::stand_refusal`], or `person`), for the audit.
     fn stand_refused(&self, _agent: &AgentId, _word: &'static str) {}
+
+    /// ADR-0196 (B): a program of the agent asks to open `url` ([`OPEN_URL_METHOD`]). `Err` is the stable reason of
+    /// `open_url.refused`. A taker that does not offer opens refuses them as `disabled`.
+    fn open_url(
+        &self,
+        _agent: &AgentId,
+        _peer: Option<u32>,
+        _token: &str,
+        _url: &str,
+    ) -> Result<(), &'static str> {
+        Err("disabled")
+    }
 
     /// ADR-0091 step 4: the plan windows the agent's status line reporter said ([`REPORT_QUOTA_METHOD`]). `Err` is the stable reason
     /// of `agent.report_refused`. A taker that does not follow plan limits refuses them as `disabled`.
@@ -1167,6 +1183,50 @@ fn quota_windows(p: Option<&Value>) -> Option<Vec<agora_adapters::usage::QuotaRa
 }
 
 type ReportSlot = Mutex<Option<Arc<dyn StateReports>>>;
+
+/// The answer to an [`OPEN_URL_METHOD`] line on `agent`'s socket; `None` when the line is not one. A refusal is a JSON-RPC error
+/// (-32001) whose data is `open_url.refused` with its reason; nothing of the address is echoed, taken or refused.
+fn open_url_reply(
+    text: &str,
+    agent: &AgentId,
+    peer: Option<u32>,
+    reports: Option<&dyn StateReports>,
+) -> Option<Message> {
+    // A line over the limit is refused unread (the address's limit is half of it): only a look for the method's name decides it is one.
+    let outcome = if text.len() > MAX_REPORT_LINE {
+        if !text.contains(OPEN_URL_METHOD) {
+            return None;
+        }
+        (Value::Null, Err("address"))
+    } else {
+        let v: Value = serde_json::from_str(text).ok()?;
+        if v.get("method").and_then(Value::as_str) != Some(OPEN_URL_METHOD) {
+            return None;
+        }
+        let id = v.get("id").cloned().unwrap_or(Value::Null);
+        let p = v.get("params");
+        let str_of = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str);
+        let outcome = match (reports, str_of("url")) {
+            (None, _) => Err("disabled"),
+            (Some(_), None) => Err("address"),
+            (Some(r), Some(url)) => r.open_url(agent, peer, str_of("token").unwrap_or(""), url),
+        };
+        (id, outcome)
+    };
+    Some(match outcome {
+        (id, Ok(())) => Message::Response {
+            id,
+            result: json!({"offered": true}),
+        },
+        (id, Err(reason)) => Message::ErrorResponse {
+            id,
+            code: -32001,
+            data: Some(
+                json!({"code": agora_protocol::ErrorCode::OpenUrlRefused.as_str(), "reason": reason}),
+            ),
+        },
+    })
+}
 
 /// The answer to a [`REPORT_STATE_METHOD`] line on `agent`'s socket; `None` when the line is not one. A refusal is a JSON-RPC error
 /// (-32001) whose data is `agent.report_refused` with its reason; nothing of the report is echoed.

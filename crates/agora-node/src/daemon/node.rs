@@ -1007,6 +1007,8 @@ impl Node {
             supervisor: Arc::clone(&supervisor),
             spawner: Arc::downgrade(&spawner),
         }));
+        // ADR-0196 (B): the agents' open offers, made on their sockets and taken by the person through the hub.
+        let open_urls = Arc::new(Mutex::new(crate::open_url::Offers::default()));
         // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
         mesh.set_state_reports(Arc::new(HookReports {
             chat: Arc::clone(&chat),
@@ -1017,6 +1019,7 @@ impl Node {
             // ADR-0175 decision 1: the run's mail, asked by its hooks (weak: the server holds this taker).
             mesh: Arc::downgrade(&mesh),
             host_words: Mutex::default(),
+            open_urls: Arc::clone(&open_urls),
         }));
         // ADR-0088: the node's own ports, where a home laid out the default way writes them (`<home>/hub/listen`, `<home>/link/url`,
         // `<home>/link/panel-port`, home being the data folder's parent).
@@ -1184,6 +1187,7 @@ impl Node {
         // ADR-0156 slice 3 (t-3205 S4b): a task handed on here fetches its checkpoint only under the machine's own policy.
         .with_checkpoint_fetch(policy.checkpoint_fetch, cfg.data_dir.clone())
         .with_previews(Arc::clone(&previews))
+        .with_open_urls(open_urls, cfg.data_dir.clone())
         .with_github_actions(
             cfg.data_dir.clone(),
             Arc::clone(&stop),

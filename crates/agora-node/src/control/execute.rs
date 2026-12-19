@@ -1647,6 +1647,22 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             preview_changed(ctx, changed);
             Ok(ok_empty())
         }
+        // ADR-0196 (B): the full address of an agent's offer, for the person the hub let take it (the agent's owner or who started it).
+        Cmd::OpenUrlTake(t) => {
+            let (offers, _) = ctx
+                .open_urls
+                .as_ref()
+                .filter(|(_, data)| crate::open_url::offered_for(Some(data)))
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::OPEN_URL_V1))?;
+            let url = offers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(&t.agent_id, &t.offer_id, std::time::Instant::now())
+                .map_err(|reason| Error::new(ErrorCode::OpenUrlRefused).with("reason", reason))?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::OpenUrlTaken(v1::OpenUrlTaken { url })),
+            })
+        }
         Cmd::PreviewList(_) => {
             let (forwards, changed) = ctx.previews.list(crate::daemon::now_ms());
             preview_changed(ctx, changed);

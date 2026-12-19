@@ -491,6 +491,22 @@ impl Supervisor {
     /// is: `not_terminal`, `disabled` (`agents.self_report = off`, a kind without `[status_line]`, or no token for this process), `token`, `rate` (more than
     /// [`QUOTA_REPORT_RATE`] a second, counted apart from state reports). Taken ones wait, with the agent's kind as the tool (never
     /// anything the report says), for the node's tick ([`Self::take_quota_reports`]), which bounds them and sends what changed.
+    /// ADR-0196 (B): whether `token` is the token of `id`'s run now, for an open its program asks for (`agora open-url`). `Err` is the
+    /// reason of `open_url.refused`: `token` for an agent with no terminal here, no token, or another one.
+    pub fn open_url_token(&self, id: &AgentId, token: &str) -> Result<(), &'static str> {
+        let expected = self
+            .agents
+            .get(id)
+            .and_then(|entry| entry.terminal.as_ref())
+            .and_then(|term| term.report_token())
+            .ok_or("token")?;
+        if same_token(expected, token) {
+            Ok(())
+        } else {
+            Err("token")
+        }
+    }
+
     pub fn report_quota(
         &mut self,
         id: &AgentId,

@@ -220,7 +220,7 @@ pub(crate) fn send(socket: &Path, text: &str, until: Instant) -> Option<()> {
 }
 
 /// [`send`], giving the answer line read (at most [`MAX_ANSWER`] bytes).
-fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<u8>> {
+pub(crate) fn exchange(socket: &Path, text: &str, until: Instant) -> Option<Vec<u8>> {
     let left = || {
         until
             .checked_duration_since(Instant::now())
