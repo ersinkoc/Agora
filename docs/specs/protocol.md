@@ -1913,7 +1913,7 @@ frames are the lowest priority (section 6): they never delay terminal bytes, and
 ### Opening addresses and browsers on a machine (ADR-0196)
 
 `schema/agora/v1/open_url.proto`, [ADR-0196](../adr/0196-a-link-from-a-remote-terminal-opens-where-the-person-is.md) is the design.
-Named in the schema step (t-11156). The node offers `open_url.v1` from step 3a (t-11341); the hub step comes next. All additions;
+Named in the schema step (t-11156). The node offers `open_url.v1` from step 3a (t-11341), and the hub agrees on it from t-11425. All additions;
 nothing published changed.
 
 - **The node (step 3a).** `agora open-url ADDRESS` sends one line, `agora/open_url {token, url}`, on the agent's own socket
@@ -1926,6 +1926,13 @@ nothing published changed.
   minute and 5 waiting per agent (a sixth drops the oldest), and an equal address renews its offer. A refusal is `open_url.refused`
   with its `reason`; `agora open-url` says it and exits 1. `open_url.v1` is offered at each dial while the policy says `window`. A
   take's answer is never kept for its idempotency key.
+- **The hub and the window (t-11425).** The hub agrees on `open_url.v1`, relays each `OpenUrlOffered` to the agent's owner and the
+  person who started it, and sends the unscoped owner's `OpenUrlTake` to a machine that agreed on it (`protocol.capability_missing`
+  otherwise, never sent). It keeps no offer and never logs or audits a take's answer (its audit row names the action alone). The
+  window keeps the live offers (`expires_at_ms`, a renewal replacing its offer) and says the agent's newest in one line of its pane,
+  its full-size view and the phone's agent screen: "<agent> wants to open <host/path>" and how many more. Open takes the offer and
+  opens the answer in a new tab with no opener, only when it is `http(s)` on the offer's own scheme, host and port; an opened offer
+  leaves the line. A loopback offer says Preview instead and is a card in the Preview pane. Dismiss is window-local.
 
 - **`OpenUrlOffered`** (`Event` 143, capability `open_url.v1`): a program in an agent's process tree asked to open an `http` or
   `https` address (`agora open-url`, the `BROWSER` launcher, or the `xdg-open` and `open` shims). The fields are `agent_id`,

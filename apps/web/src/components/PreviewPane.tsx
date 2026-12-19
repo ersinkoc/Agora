@@ -321,7 +321,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
             <span className="preview-suggestion__text">
               {s.agentId && agentName(s.agentId)
                 // No note: the machine noticed the agent's server by itself (ADR-0088 Amendment B), or the agent said nothing more.
-                ? t(s.note ? 'preview-suggested' : 'preview-suggested-started', { agent: agentName(s.agentId), port: String(s.port), machine: machineName(s.node) })
+                ? t(s.note ? 'preview-suggested' : s.fromOpen ? 'preview-suggested-open' : 'preview-suggested-started', { agent: agentName(s.agentId), port: String(s.port), machine: machineName(s.node) })
                 : t('preview-suggested-machine', { port: String(s.port), machine: machineName(s.node) })}
               {s.note && <span className="muted"> · {s.note}</span>}
             </span>

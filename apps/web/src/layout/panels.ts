@@ -25,6 +25,7 @@ import { movedPane } from '../net/placeAddress';
 import type { PreviewFeedback } from '../net/previewFeedback';
 import type { PreviewReviewSession } from '../components/previewReviewSession';
 import type { EntryResult, Forward, PreviewSuggestion } from '../net/preview';
+import type { OpenUrlOffer } from '../net/openUrl';
 
 /** Where a panel is offered and what it is about:
  *  - `global`: about no one agent (Needs you, Usage); listed in Show… and the empty pane's chooser.
@@ -131,6 +132,8 @@ export interface PreviewState {
   /** The newest suggestion time (`atMs`, that machine's clock) the Preview pane has shown in this window, per machine (t-10963); an
    *  agent's pane says the newer ones (t-10944). */
   readonly seenMs?: ReadonlyMap<string, number>;
+  /** ADR-0196 (B): the live offers of addresses agents asked to open, not dismissed in this window, oldest first. */
+  readonly offers?: readonly OpenUrlOffer[];
 }
 
 /** What the Preview pane may do: open a port on a machine (signed by the window), close a forward, enter one. */
@@ -147,6 +150,10 @@ export interface PreviewActions {
   readonly dismiss?: (suggestion: PreviewSuggestion) => void;
   /** The pane showed the suggestions of a machine up to this time (their `atMs`, that machine's clock): those are no longer unseen. */
   readonly seen?: (node: string, upToMs: number) => void;
+  /** ADR-0196 (B): asks the offer's machine for its full address and opens it here; a failure's code and reason. */
+  readonly take?: (offer: OpenUrlOffer) => Promise<{ ok: true } | { ok: false; code: string; reason: string }>;
+  /** Hides an offer in this window. */
+  readonly dismissOffer?: (offer: OpenUrlOffer) => void;
 }
 
 /** Reading what a node holds for an agent, each undefined when this window cannot (no hub, an older one). Reads only. */

@@ -1,0 +1,153 @@
+// ADR-0196 (B, C, step 3a): a program an agent runs asks its machine to open an address (`agora open-url`, as a sign-in does), and the
+// window offers it in the agent's pane in a real browser: a throw-away hub and node, and an agent of the Shell kind with a `[hooks]`
+// table (whose runs get a report token) that asks to open a sign-in's address and then its own loopback server. The line names the
+// newest address with "and one more address", never its query; Open asks the machine for the full address and opens it in a new tab
+// with no opener, and the line goes on to the loopback one, which offers Preview and brings the Preview pane; Dismiss hides the line
+// in this window. Neither the hub's log nor its files keep the address's query.
+//
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-open-url.mjs
+// See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves the line in both themes, wide and on a phone.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import assert from 'node:assert/strict';
+import { checkA11y, startStack } from './browser-harness.mjs';
+
+if (process.platform === 'win32') {
+  console.log('SKIP: the agent here is a POSIX shell script.');
+  process.exit(0);
+}
+
+const SECRET = 'QSECRET7';
+// A sign-in that waits for its callback on the agent's machine: the line adds the hint to use a code instead.
+const SIGN_IN = `https://auth.example.com/authorize?client_id=agora&redirect_uri=http%3A%2F%2F127.0.0.1%3A8765%2Fcb&state=${SECRET}`;
+const freePort = () => new Promise((resolve) => {
+  const probe = createServer();
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
+const port = await freePort();
+const LOOPBACK = `http://127.0.0.1:${port}/`;
+const hooks = '[hooks]\nformat = "claude_settings_json"\nflag = ["--settings", "{hooks_file}"]\ntrust_ms = 1000\n'
+  + '[[hooks.event]]\nname = "UserPromptSubmit"\nstate = "working"\n';
+
+/** Every file under `dir` that holds `text` (the hub's database and logs are bytes: a plain search is enough). */
+const holding = (dir, text) => {
+  const found = [];
+  const walk = (d) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name);
+      const s = statSync(p);
+      if (s.isDirectory()) walk(p);
+      else if (s.isFile() && readFileSync(p).includes(text)) found.push(p);
+    }
+  };
+  walk(dir);
+  return found;
+};
+
+let stack;
+let logDir;
+try {
+  // The hub's and the node's output always go to a folder, which the end reads for the address.
+  logDir = process.env.AGORA_E2E_LOGS ?? mkdtempSync(join(tmpdir(), 'agt-ou-'));
+  mkdirSync(logDir, { recursive: true });
+  const bin = process.env.AGORA_TEST_BINARY ?? join(import.meta.dirname, '..', 'target/debug/agora');
+  // The agent starts a web server (so its pane also says "Started a server", t-10944), offers its own loopback address, then the
+  // sign-in: the line names the newest. The agent then waits, as a CLI waits for its sign-in.
+  const serve = `require('node:http').createServer((q, s) => s.end('dev')).listen(${port}, '127.0.0.1')`;
+  const script = `'${process.execPath}' -e "${serve}" & sleep 2; '${bin}' open-url '${LOOPBACK}'; '${bin}' open-url '${SIGN_IN}'; echo offered:$?; sleep 600`;
+  stack = await startStack({ binary: bin, shellLaunch: ['sh', '-c', script], shellManifest: hooks, logDir });
+  const { page, errors, start } = stack;
+  page.setDefaultTimeout(20_000);
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `open-url-${name}-${theme}.png`), animations: 'disabled' });
+    }
+    await page.emulateMedia({ colorScheme: 'dark' });
+  };
+  // Nothing leaves this machine: the sign-in's page is answered here.
+  await page.context().route('https://auth.example.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>sign in</title><h1>sign in</h1>' }));
+
+  await start('Shell');
+  const agentUrl = page.url();
+  const line = page.locator('[data-open-url-offer]');
+  await line.waitFor({ timeout: 45_000 });
+  const said = await line.innerText();
+  assert.match(said, /wants to open auth\.example\.com\/authorize and one more address/);
+  assert.match(said, /sign in with a code/);
+  assert.ok(!said.includes(SECRET) && !said.includes('client_id'), `the line never shows the query: ${said}`);
+  assert.equal(await page.locator('iframe').count(), 0, 'the line opens nothing by itself');
+  console.log(`ok   the agent's pane offers the newest address: "${said.replace(/\s+/g, ' ')}"`);
+  // The node notices the agent's server too (every 5 s): its "Started a server" line sits above, the two read as one header block.
+  await page.locator('[data-preview-notice]').waitFor({ timeout: 45_000 });
+  await shoot('both');
+  // A narrow pane (a desktop window of 720 px: the pane is about 450 px beside the list), where the hint wraps.
+  await page.setViewportSize({ width: 720, height: 900 });
+  await shoot('both-narrow');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // In Turkish, switched live (the offers are not in a snapshot, so the page is not loaded again).
+  const language = (l) => page.evaluate((v) => { localStorage.setItem('ui.language', v); window.dispatchEvent(new StorageEvent('storage', { key: 'ui.language' })); }, l);
+  await language('tr');
+  await page.waitForFunction(() => /açmak istiyor/.test(document.querySelector('[data-open-url-offer]')?.textContent ?? ''));
+  await shoot('both-tr');
+  await language('en');
+  await page.waitForFunction(() => /wants to open/.test(document.querySelector('[data-open-url-offer]')?.textContent ?? ''));
+  await checkA11y(page, { include: '[data-open-url-offer]', label: "the agent's open line", themes: ['dark', 'light'] });
+
+  // Open: the machine gives the full address, and it opens in a new tab that cannot reach this window.
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), line.getByRole('button', { name: 'Open', exact: true }).click()]);
+  await tab.waitForLoadState('domcontentloaded');
+  assert.equal(tab.url(), SIGN_IN);
+  assert.equal(await tab.evaluate(() => window.opener), null, 'opened with no opener');
+  await tab.close();
+  console.log('ok   Open opens the full address in a new tab, with no opener');
+
+  // Opened, the line goes on to the agent's other offer: its machine's own loopback. While the "Started a server" line above names the
+  // same port, that line's Preview is the one way in: the open line has no button of its own (one Preview per port).
+  await page.waitForFunction((p) => new RegExp(`wants to open 127\\.0\\.0\\.1:${p}`).test(document.querySelector('[data-open-url-offer]')?.textContent ?? ''), port);
+  assert.doesNotMatch(await line.innerText(), /more address/);
+  assert.equal(await line.getByRole('button', { name: /^(Preview|Open)$/ }).count(), 0, 'one Preview per port: the server line has it');
+  await shoot('loopback-before');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await line.waitFor();
+  await shoot('loopback-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-preview-notice]').getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.locator('.preview-pane').first().waitFor();
+  assert.equal(await page.locator('iframe').count(), 0, 'Preview brings the pane; nothing opens by itself');
+  // Back to the agent (the address's hash alone changes: the page is not loaded again, so the window still has the offer). The pane
+  // showed the server, so its line has gone, and the open line offers Preview itself.
+  await page.goto(agentUrl);
+  await line.waitFor();
+  await page.locator('[data-preview-notice]').waitFor({ state: 'detached' });
+  await line.getByRole('button', { name: 'Preview', exact: true }).waitFor();
+  await shoot('loopback-after');
+  await line.getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.locator('.preview-pane').first().waitFor();
+  assert.equal(await page.locator('iframe').count(), 0, 'Preview brings the pane; nothing opens by itself');
+  console.log("ok   an offer of the machine's own loopback has one Preview per port, which brings the Preview pane");
+  await page.goto(agentUrl);
+  await line.waitFor();
+  await line.getByRole('button', { name: `Dismiss the offer to open 127.0.0.1:${port}`, exact: true }).click();
+  await line.waitFor({ state: 'detached' });
+  console.log('ok   Dismiss hides the line');
+
+  // The hub never kept the address's query: not in its log, not in its files.
+  assert.deepEqual(holding(stack.hubDir, SECRET).concat(holding(logDir, SECRET)), [], 'the hub keeps no address');
+  assert.deepEqual(errors, []);
+  console.log('PASS: an agent\'s open is offered in its pane; Open opens the full address here, Preview brings the pane, and the hub keeps no address.');
+} catch (e) {
+  if (stack) console.error(`window: ${(await stack.page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(-1500)}`);
+  throw e;
+} finally {
+  await stack?.close();
+  if (logDir && !process.env.AGORA_E2E_LOGS) rmSync(logDir, { recursive: true, force: true });
+}

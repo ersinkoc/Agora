@@ -3074,6 +3074,94 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands() 
     assert_eq!(binary, "agora.exe");
 }
 
+/// ADR-0196 (B): the owner's `OpenUrlTake` goes to the agent's machine only when that machine agreed on `open_url.v1`. The answer, an
+/// offer's full address, comes back to the window, and the hub keeps none of it: no audit row names it. A machine that did not agree
+/// is never sent the take.
+#[tokio::test]
+async fn a_take_reaches_only_a_machine_that_agreed_and_the_hub_keeps_no_address() {
+    let cap = agora_protocol::handshake::OPEN_URL_V1;
+    let st = Arc::new(ServerState {
+        hub: Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap()),
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![cap.to_string()],
+            required: vec![],
+        },
+        ca: None,
+        lockout: Arc::new(Lockout::new()),
+        auth: Box::new(Tokens),
+        assets: None,
+        sessions: None,
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[cap]).await;
+    let (mut older, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut older, &[]).await;
+    for (n, conn) in [("n1", &mut node), ("n2", &mut older)] {
+        conn.send(&f(STREAM_EVENTS, kinds::EVENT, event(n, 1, online(n))))
+            .await
+            .unwrap();
+        next_ack(conn).await;
+    }
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+
+    const SECRET: &str = "QSECRET7";
+    let url = format!("https://auth.example.com/authorize?state={SECRET}");
+    let take = || {
+        command_request::Command::OpenUrlTake(v1::OpenUrlTake {
+            agent_id: "a1".into(),
+            offer_id: "o-1".into(),
+        })
+    };
+    let r = answered(
+        &mut client,
+        &mut node,
+        "take",
+        take(),
+        command_ok::Result::OpenUrlTaken(v1::OpenUrlTaken { url: url.clone() }),
+    )
+    .await;
+    assert_eq!(r.request_id, "take");
+    assert!(
+        matches!(&r.result, Some(command_response::Result::Ok(ok))
+            if matches!(&ok.result, Some(command_ok::Result::OpenUrlTaken(t)) if t.url == url)),
+        "{r:?}"
+    );
+
+    client
+        .send(&command_frame("older", "n2", take()))
+        .await
+        .unwrap();
+    let r = response(&mut client).await;
+    assert_eq!(
+        (r.request_id.as_str(), err_code(&r)),
+        ("older", "protocol.capability_missing")
+    );
+    assert!(
+        command_to_node(&mut older, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a machine that did not agree is never sent a take"
+    );
+
+    // The answer was taken in (the router's count is back to none waiting); no audit row names the address, whoever it is written
+    // for.
+    until("the hub to take the answer in", || {
+        st.hub.router().node_load() == (0, 0)
+    })
+    .await;
+    let rows = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, None, 1000)
+        .unwrap();
+    assert!(
+        !format!("{rows:?}").contains(SECRET),
+        "an audit row names the address: {rows:?}"
+    );
+}
+
 /// A request on the command stream, as a window sends it.
 fn command_frame(id: &str, target: &str, command: command_request::Command) -> Frame {
     let req = v1::CommandRequest {

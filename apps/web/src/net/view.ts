@@ -42,6 +42,7 @@ import { activityOf, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
+import { applyOffer, type OpenUrlOffer } from './openUrl';
 import type { InstallFinished } from './agentInstall';
 import type { SelfUpdateFinished, SelfUpdateLine } from './agentSelfUpdate';
 import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
@@ -510,6 +511,9 @@ export interface View {
   // The forwards this window was told ended (`node/forward`), so a list asked before cannot bring one back.
   forwardsEnded?: Set<string>;
   previewSuggestions?: PreviewSuggestion[];
+  // ADR-0196 (B): the addresses agents asked to open, offered to the person who started them (the hub sends them only there), oldest
+  // first; a renewal replaces its offer.
+  openUrlOffers?: OpenUrlOffer[];
   // ADR-0142: how the latest agent installs ended (the owner's window), newest last; a machine speaks for itself only.
   installsFinished?: InstallFinished[];
   // ADR-0166: how the latest runs of agents' own updaters ended (the owner's window), newest last; a machine speaks for itself only.
@@ -1279,6 +1283,9 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       v.previewSuggestions = list.slice(-MAX_SUGGESTIONS);
       break;
     }
+    case 'openUrlOffered':
+      v.openUrlOffers = applyOffer(v.openUrlOffers ?? [], producer, e.openUrlOffered, num(ev.atMs) || Date.now());
+      break;
     // ADR-0091: a machine speaks for itself only; the newest observation of a window wins; the table is bounded (the oldest goes).
     case 'agentQuotaObserved': {
       const b = e.agentQuotaObserved;

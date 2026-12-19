@@ -19,6 +19,7 @@ import { HeldTooLong } from '../components/HeldTooLong';
 import { AccountChip } from '../components/AccountChip';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
 import { PreviewNotice } from '../components/PreviewNotice';
+import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { RunsInsideChip } from '../components/RunsInside';
 import { PromptInfo } from '../components/PromptInfo';
 import { ModelChip, SharedChip } from '../components/ModelChip';
@@ -139,6 +140,8 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
       {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
       {!a.closed && <PreviewNotice agentId={a.id} state={ctx.state.previews} actions={ctx.actions.previews} onPreview={ctx.actions.showPreview}
         machineName={(node) => ctx.state.machines.find((m) => m.id === node)?.name ?? node} />}
+      {/* ADR-0196 (B): an address a program of the agent asked to open, offered here: one line, with Open (or Preview). */}
+      {!a.closed && <OpenUrlNotice agentId={a.id} agentName={visible(a.name)} state={ctx.state.previews} actions={ctx.actions.previews} onPreview={ctx.actions.showPreview} />}
       {/* ADR-0119 (review of d37ac8c9): a live grant is shown whether or not helpers are listed: it is what acts next. A viewer's
           window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
       {helperGrants && revokeGrant && !a.closed &&

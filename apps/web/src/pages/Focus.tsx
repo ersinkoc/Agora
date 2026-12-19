@@ -6,6 +6,7 @@ import { requestShown, useAnswerGuard, type AnswerResult } from '../components/u
 import { AgentAddress } from '../components/AgentAddress';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
 import { PreviewNotice } from '../components/PreviewNotice';
+import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import { ThemePicker } from '../components/ThemePicker';
 import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
@@ -120,6 +121,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
         {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} />}
+        {/* ADR-0196 (B): an address a program of the agent asked to open, offered here: one line, with Open (or Preview). */}
+        {!agent.closed && <OpenUrlNotice agentId={agent.id} agentName={visible(agent.name)} state={previews?.state} actions={previews?.actions} onPreview={onPreview} />}
         {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane; a viewer's
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&

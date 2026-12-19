@@ -17,7 +17,7 @@ export function previewNoticeOf(state: PreviewState | undefined, agentId: string
   // Read with care: the line is drawn in every agent's view, so a state without its lists (a stand-in, an older shape) says nothing.
   const forwards = state.forwards ?? [];
   return (state.suggestions ?? [])
-    .filter((s) => s.agentId === agentId && s.atMs > (state.seenMs?.get(s.node) ?? 0) && !forwards.some((f) => f.node === s.node && f.port === s.port))
+    .filter((s) => s.agentId === agentId && !s.fromOpen && s.atMs > (state.seenMs?.get(s.node) ?? 0) && !forwards.some((f) => f.node === s.node && f.port === s.port))
     .sort((a, b) => b.atMs - a.atMs);
 }
 

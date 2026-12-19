@@ -1789,6 +1789,8 @@ preview-suggestions = Suggested apps
 preview-suggested = { $agent } says its app is on port { $port } ({ $machine })
 preview-suggested-machine = Port { $port } was reported on { $machine }
 preview-suggested-started = { $agent } started a server on port { $port } ({ $machine })
+# ADR-0196 (B): a program of the agent asked to open an address on its machine's own loopback.
+preview-suggested-open = { $agent } wants to open port { $port } ({ $machine })
 preview-suggestion-dismiss = Dismiss
 preview-suggestion-new = New suggestion
 preview-suggestion-dismiss-port = Dismiss the suggestion for port { $port } on { $machine }
@@ -1801,6 +1803,16 @@ preview-notice-more = { $count ->
 }
 preview-notice-open = Preview
 preview-notice-dismiss-all = Dismiss the suggestions for { $count } ports
+open-url-notice = { $agent } wants to open { $address }
+open-url-notice-more = { $count ->
+    [one] and one more address
+   *[other] and { $count } more addresses
+}
+open-url-notice-sign-in = If the program can sign in with a code instead, use that.
+open-url-notice-open = Open
+open-url-notice-failed = The address could not be opened. Ask the agent to open it again.
+open-url-notice-dismiss = Dismiss the offer to open { $address }
+open-url-notice-dismiss-all = Dismiss { $count } offers to open an address
 preview-others = Opened elsewhere
 preview-other-device = opened on another device
 preview-error-no-origin = This window reached your Agora through a proxy or another port, so it cannot reach the preview's own port. Open your Agora at its own address and port.

@@ -33,7 +33,12 @@ export interface Forward {
 }
 
 /** "My app is on port N", from an agent or its machine: a card with an Open button, never an open. The note is the agent's words. */
-export interface PreviewSuggestion { node: string; agentId: string; port: number; note: string; atMs: number }
+export interface PreviewSuggestion {
+  node: string; agentId: string; port: number; note: string; atMs: number;
+  /** ADR-0196 (B): a card for an agent's loopback open, whose own line (with Preview) is in the agent's pane: the "Started a server"
+   *  line leaves it out. */
+  fromOpen?: boolean;
+}
 
 type ForwardWire = { forwardId?: string | null; port?: number | null; openedAtMs?: unknown; expiresAtMs?: unknown; creator?: string | null; state?: number | null };
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);

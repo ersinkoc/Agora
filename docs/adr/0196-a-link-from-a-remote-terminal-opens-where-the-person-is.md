@@ -340,6 +340,18 @@ From the node step (step 3a, t-11341):
 - **Offer ids are sequential** (`o-N`). A take must name the right agent too, and the hub checks who started it. If an id is ever
   shown in an address or a log line, it becomes random.
 
+From the hub and window step (t-11425):
+- **The hub** only agrees on `open_url.v1`: the relay, the owner-only take and the blank arm on a link that did not agree came with the
+  schema step. It keeps no offer, and a take's audit row names its action alone. The take stays the unscoped owner's: a member who
+  started an agent is sent its offers but has no Open until a later step checks who started it, so the window shows the line only where
+  previews are offered (a person who owns machines).
+- **Open checks the answer** before it opens anything: `http(s)` with no user or password, on the offer's own scheme, host and port. A
+  machine cannot send the window elsewhere than the offer it showed. It opens with `noopener,noreferrer`, as a terminal link does.
+- **A loopback offer** is also a card in the Preview pane (one per machine and port, as a suggestion) and its line says Preview. The
+  path is not carried yet: that needs (A)'s `to`.
+- **Not in this step:** the More ⋯ dot for a non-loopback offer on an agent not on screen (a loopback one has it as a card), and the
+  TUI footer.
+
 ## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?

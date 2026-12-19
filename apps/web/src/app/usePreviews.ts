@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPreviewReviewSession } from '../components/previewReviewSession';
 import { askEntry, forwardOf, signPreviewOpen, type Forward, type PreviewSuggestion } from '../net/preview';
+import { takenLink, type OpenUrlOffer } from '../net/openUrl';
+import { LINK_FEATURES } from '../terminal/links';
 import { BOUND_PREVIEW_FEEDBACK, previewFeedbackApi, sameRun } from '../net/previewFeedback';
 import { ownsMachines, type PersonRole } from '../net/role';
 import type { Live } from '../net/live';
@@ -14,6 +16,8 @@ import type { HubConnection } from '../net/session';
 // The machines are asked only once the Preview pane is shown in this window (`want`): every `PreviewList` is a row in Activity, and a
 // window that never shows the pane has no use for the answer (real-machine run 2026-12-03: the rows crowded out real actions).
 const suggestionKey = (s: PreviewSuggestion) => `${s.node}\u0000${s.port}\u0000${s.atMs}`;
+// ADR-0196 (B): an offer dismissed here stays dismissed through its renewals (the same machine, agent and offer).
+const offerKey = (o: OpenUrlOffer) => `${o.agentId}\u0000${o.offerId}`;
 
 export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string, hubBoundFeedback = false, reviewContext = '') {
   const reviewSession = useMemo(createPreviewReviewSession, [hub?.url, hub?.token, role, device?.id, reviewContext]);
@@ -25,6 +29,8 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
   // Suggestions the person dismissed in this window, by machine, port and time: a newer one for the port shows again.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const dismiss = useCallback((s: PreviewSuggestion) => setDismissed((d) => new Set(d).add(suggestionKey(s))), []);
+  const [offersDismissed, setOffersDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const dismissOffer = useCallback((o: OpenUrlOffer) => setOffersDismissed((d) => new Set(d).add(offerKey(o))), []);
   // The newest suggestion the pane has shown, per machine and by the suggestion's own time: that is the machine's clock, so no clock is
   // compared with this window's or with another machine's (t-10963).
   const [seenMs, setSeenMs] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -81,10 +87,29 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
       const err = e as { code?: unknown; params?: Record<string, unknown> };
       return { ok: false as const, code: typeof err?.code === 'string' ? err.code : 'unavailable', reason: typeof err?.params?.reason === 'string' ? err.params.reason : '' };
     };
-    const suggestions = (live.previewSuggestions ?? []).filter((s) => !dismissed.has(suggestionKey(s)));
+    // ADR-0196 (B): a live offer ends on its machine's clock; a window's clock that runs behind keeps it a little longer, and the take
+    // then says it ended.
+    const offers = (live.openUrlOffers ?? []).filter((o) => o.expiresAtMs > now && !offersDismissed.has(offerKey(o)));
+    // A loopback offer is a port of the agent's machine: the Preview pane shows its card (A1), and its line in the pane says Preview.
+    const fromOpen = offers.filter((o) => o.loopback).map((o): PreviewSuggestion => ({ node: o.node, agentId: o.agentId, port: o.port, note: '', atMs: o.atMs, fromOpen: true }));
+    const suggestions = [...(live.previewSuggestions ?? []), ...fromOpen.filter((s) => !(live.previewSuggestions ?? []).some((x) => x.node === s.node && x.port === s.port))]
+      .filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, suggestions, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
+      state: { forwards, suggestions, offers, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
       actions: {
+        take: async (o: OpenUrlOffer) => {
+          try {
+            const ok = await api.command(o.node, { openUrlTake: { agentId: o.agentId.slice(o.node.length + 1), offerId: o.offerId } });
+            const href = takenLink(o, String(ok.openUrlTaken?.url ?? ''));
+            if (!href) return { ok: false as const, code: 'unavailable', reason: '' };
+            // Never with this window as its opener: the address is the program's, not the person's.
+            window.open(href, '_blank', LINK_FEATURES);
+            // Opened: the line goes on to the agent's next offer.
+            dismissOffer(o);
+            return { ok: true as const };
+          } catch (e) { return failure(e); }
+        },
+        dismissOffer,
         open: async (node: string, port: number, expiresSeconds: number) => {
           if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };
           try {
@@ -108,8 +133,11 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
         seen: markSeen,
       },
     };
-  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback, reviewSession, dismiss, dismissed, markSeen, seenMs]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
+  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback, reviewSession, dismiss, dismissed, dismissOffer, offersDismissed, markSeen, seenMs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nextPreviewEnd = Math.min(
+    previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY,
+    previews?.state.offers?.reduce((m, o) => Math.min(m, o.expiresAtMs), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY,
+  );
   useEffect(() => {
     if (!Number.isFinite(nextPreviewEnd)) return;
     const timer = window.setTimeout(() => setPreviewTick((n) => n + 1), Math.max(0, nextPreviewEnd - Date.now()) + 50);
