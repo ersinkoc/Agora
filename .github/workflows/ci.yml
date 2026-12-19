@@ -265,6 +265,9 @@ jobs:
       - name: An agent whose machine is away says so in every view, and each comes back by itself (t-10920)
         run: node scripts/e2e-machine-away.mjs
         timeout-minutes: 5
+      - name: About and updates' Manual row and the palette's Open the manual open this version's release page (t-10920)
+        run: node scripts/e2e-manual.mjs
+        timeout-minutes: 5
       - name: A late or returning window gets the program's terminal modes (ADR-0100)
         run: node scripts/e2e-terminal-repaint.mjs
         timeout-minutes: 5
