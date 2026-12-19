@@ -24,14 +24,6 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
-### 2026-12-19 · A terminal that missed output while the window was away (ADR-0100 Amendment B, t-8862)
-
-After a reconnect the web window keeps its own history and misses what the program wrote meanwhile (only a reload brings it back).
-Options: (a) keep that; (b) rebuild every pane from the node's history on every reconnect (loses older window lines, a burst on a
-hub restart); **(c) rebuild automatically when the window's history fits in what the node keeps, otherwise offer "Load what was
-missed" (recommended)**; (d) splice by a line position (needs node changes on the hot path; not proposed). No schema change. See
-[ADR-0100 Amendment B](../adr/0100-the-terminal-repaint-carries-the-programs-modes-and-its-history.md#amendment-b-proposed-2026-12-19-t-8862-a-window-that-missed-output-while-away-takes-the-nodes-history-again).
-
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
@@ -40,6 +32,15 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-19 · A terminal that missed output while the window was away (ADR-0100 Amendment B, t-8862)
+
+The maintainer answered "C evet" (relayed by agent-224, 19 December, about 11:20).
+[ADR-0100 Amendment B](../adr/0100-the-terminal-repaint-carries-the-programs-modes-and-its-history.md#amendment-b-accepted-2026-12-19-t-8862-a-window-that-missed-output-while-away-takes-the-nodes-history-again)
+is Accepted with option (c): on a reconnect a pane is rebuilt from the node's history when the window's history fits in what the node
+keeps, otherwise the pane offers "Load what was missed"; no window line is dropped without the person's click; no schema change. The
+build (web; the terminal path is a hot path: the reconnect burst with many panes measured, the Docker visual and an e2e with a hub
+restart) is Mac agent-20's card; agent-249 reads it.
 
 ### 2026-12-19 · Six places, one list and its detail (ADR-0024 Amendment C, t-11020)
 

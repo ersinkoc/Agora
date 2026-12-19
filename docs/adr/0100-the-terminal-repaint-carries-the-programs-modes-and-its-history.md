@@ -1,6 +1,6 @@
 # 0100. The terminal repaint carries the program's modes and its history
 Status: Accepted; Amendment A Accepted 2026-12-08, option (b) (an in-band repaint for a client that watches again, t-4606); Amendment B
-Proposed 2026-12-19 (a window that missed output while away takes the node's history again, t-8862)
+Accepted 2026-12-19, option (c) (a window that missed output while away takes the node's history again, t-8862)
 Date: 2026-11-22
 Accepted: 2026-11-22 (the maintainer, in the merger chat: "Kabul, şema dahil" to the question that described decision 1, the modes in the
 repaint with no schema change, and decision 2, the history before the repaint with the new optional `TerminalSubscribe.history_lines`
@@ -378,10 +378,10 @@ message is unchanged.
 **Performance.** (b) adds no work per byte. A repaint costs what a resync costs today. (c) would add a counter to the PTY read path
 and needs a benchmark first.
 
-## Amendment B (Proposed 2026-12-19, t-8862): a window that missed output while away takes the node's history again
+## Amendment B (Accepted 2026-12-19, t-8862): a window that missed output while away takes the node's history again
 
-Status: **Proposed** 2026-12-19 by blackview/agent-249 for the project leader (agent-224) and the maintainer. Nothing is built before
-the maintainer's word. **No `schema/` or protocol change**: every option below uses `TerminalSubscribe.history_lines` as it is.
+Status: **Accepted** 2026-12-19, option (c) (the maintainer: "C evet", about 11:20, relayed by agent-224). Proposed the same day by
+blackview/agent-249. The build is a card of its own (Mac agent-20). **No `schema/` or protocol change**: every option below uses `TerminalSubscribe.history_lines` as it is.
 
 **What happens today.** On a reconnect (a hub restart, a dropped link, a window that slept) the web window resubscribes with
 `history_lines = 0` (`historyToAsk` in `apps/web/src/net/live.ts`: 0 once the pane has painted), as decision 2 says, to keep its own
