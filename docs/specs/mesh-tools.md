@@ -328,6 +328,13 @@ once the link carries notices again (a minute later when it could not be reached
 at most 256 such notices, the newest per sender, for a day, and a restart of the node loses them. A failed start takes the agent off
 the mesh (its kept inbox goes), and mail to it is refused from then on.
 
+- **The outcome notice (`delivery_outcome`, ADR-0190 Amendment B, schema step).** When the node records a host wake's outcome from
+  its acknowledgement, the senders of the direct items that wake counted get one words-only notice, kind `delivery_outcome`, body
+  `notice=started|accepted_waiting|declined|unreached count=<n> route=host reason=<word>`, `reply_to` the newest item's id. It is
+  never counted unread and never a wake. A sender on another machine is told through its machine using `MeshPost.node_notice` word
+  `outcome` under capability `mesh.wake_notice.v1`; the hub validates and carries it only on a link that agreed. Named in the schema
+  step; the node and hub steps build it.
+
 ## Safety rules
 
 **A big board (t-568).** A `task_list` answer carries at most 512 KiB of rows (`agora_mesh::mcp::TASK_LIST_BUDGET`, half the hub's
