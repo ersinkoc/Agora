@@ -534,6 +534,28 @@ pub struct ApprovalView {
     pub signed_detail: bool,
 }
 
+/// ADR-0169: a board's flow paused at its budget, from its writer's `change` and the flow `kept` before (its same version keeps the
+/// statement it was enabled with, which that change carries none of; a replacement may reuse the same TOML, so pins are carried only
+/// with their exact statement).
+fn paused_flow(
+    kept: &agora_protocol::v1::FlowChanged,
+    change: &agora_protocol::v1::FlowChanged,
+) -> agora_protocol::v1::FlowChanged {
+    let mut paused = change.clone();
+    if paused.statement.is_none() {
+        paused.specialist_pins.clear();
+        if kept.flow_sha256 == change.flow_sha256
+            && (kept.specialist_pins.is_empty() || kept.team_version == change.team_version)
+        {
+            paused.statement = kept.statement.clone();
+            if paused.statement.is_some() {
+                paused.specialist_pins.clone_from(&kept.specialist_pins);
+            }
+        }
+    }
+    paused
+}
+
 /// ADR-0169 Amendment A: whether the hub's change `t` restates `row` with only its flow run moved: every field the card's own change
 /// would carry is equal, and the run is not. A field `TaskChanged` gains later is compared too, so a change carrying it is never read
 /// as a restatement.
@@ -587,6 +609,13 @@ pub struct TaskView {
     /// never sets or clears it.
     pub(crate) flow_run: Option<agora_protocol::v1::TaskFlowRun>,
 }
+
+/// ADR-0169 Amendment D (t-11088 b3c): one of a board's flows in force beside the one enabled last, as [`View::flows`] and
+/// [`View::flow_use`] keep that one: its writer's last `FlowChanged` and its use.
+pub(crate) type FlowBeside = (
+    agora_protocol::v1::FlowChanged,
+    Option<agora_protocol::v1::FlowUse>,
+);
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
@@ -656,6 +685,11 @@ pub struct View {
     /// `FlowUseChanged` for exactly that flow ([`Self::flow_use`]). An enable starts it again, and it goes with its flow. Counts only;
     /// it never makes a flow in force.
     pub(crate) flow_use: BTreeMap<(String, String), agora_protocol::v1::FlowUse>,
+    /// ADR-0169 Amendment D (t-11088 b3c): each board's other flows in force, beside the one enabled last ([`Self::flows`]), oldest
+    /// first, each with its use as [`Self::flow_use`] keeps the last one's. A flow added beside makes the last one go here; when the last
+    /// one ends, the newest here takes its place, so [`Self::flows`] stays the flow an older window shows. Sent only to a window that
+    /// asked for every flow (`Subscribe.many_flows`).
+    pub(crate) flows_beside: BTreeMap<(String, String), Vec<FlowBeside>>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -1219,35 +1253,65 @@ impl View {
         let same = |kept: &agora_protocol::v1::FlowChanged| kept.flow_sha256 == change.flow_sha256;
         match FlowState::try_from(change.state) {
             Ok(FlowState::Enabled) => {
+                // ADR-0169 Amendment D (t-11088 b3c): another flow in force stays, beside the new one; the same flow enabled again
+                // leaves its place there.
+                let beside = self.flows_beside.entry(key.clone()).or_default();
+                beside.retain(|(kept, _)| !same(kept));
+                if let Some(last) = self.flows.remove(&key).filter(|kept| !same(kept)) {
+                    beside.push((last, self.flow_use.get(&key).copied()));
+                    // A writer keeps at most eight flows in force: an older one past that was never told ended here.
+                    let over = beside.len().saturating_sub(agora_core::team::MAX_FLOWS - 1);
+                    beside.drain(..over);
+                }
+                if beside.is_empty() {
+                    self.flows_beside.remove(&key);
+                }
                 // ADR-0176: enabling gives a fresh budget, the same version enabled again included.
                 self.flow_use.remove(&key);
                 self.flows.insert(key, change.clone());
+            }
+            Ok(FlowState::BudgetSpent)
+                if !self.flows.get(&key).is_some_and(same)
+                    && self
+                        .flows_beside
+                        .get(&key)
+                        .is_some_and(|beside| beside.iter().any(|(kept, _)| same(kept))) =>
+            {
+                // A flow beside the last one paused at its budget: its place and its use stay, its statement and pins as below.
+                if let Some((kept, _)) = self
+                    .flows_beside
+                    .get_mut(&key)
+                    .and_then(|beside| beside.iter_mut().find(|(kept, _)| same(kept)))
+                {
+                    *kept = paused_flow(kept, change);
+                }
             }
             Ok(FlowState::BudgetSpent) => {
                 if !self.flows.get(&key).is_some_and(same) {
                     self.flow_use.remove(&key);
                 }
-                let mut paused = change.clone();
-                if paused.statement.is_none() {
-                    // A replacement may reuse the same TOML. Carry pins only with their exact statement.
-                    paused.specialist_pins.clear();
-                    if let Some(kept) = self.flows.get(&key).filter(|kept| {
-                        same(kept)
-                            && (kept.specialist_pins.is_empty()
-                                || kept.team_version == change.team_version)
-                    }) {
-                        paused.statement = kept.statement.clone();
-                        if paused.statement.is_some() {
-                            paused.specialist_pins.clone_from(&kept.specialist_pins);
-                        }
-                    }
-                }
+                let paused = match self.flows.get(&key) {
+                    Some(kept) => paused_flow(kept, change),
+                    None => paused_flow(&agora_protocol::v1::FlowChanged::default(), change),
+                };
                 self.flows.insert(key, paused);
             }
             Ok(FlowState::Stopped | FlowState::Expired | FlowState::Replaced) => {
                 if self.flows.get(&key).is_some_and(same) {
                     self.flows.remove(&key);
                     self.flow_use.remove(&key);
+                    // ADR-0169 Amendment D (t-11088 b3c): the newest flow beside it takes its place.
+                    if let Some((next, used)) = self.flows_beside.get_mut(&key).and_then(Vec::pop) {
+                        self.flows.insert(key.clone(), next);
+                        if let Some(used) = used {
+                            self.flow_use.insert(key.clone(), used);
+                        }
+                    }
+                } else if let Some(beside) = self.flows_beside.get_mut(&key) {
+                    beside.retain(|(kept, _)| !same(kept));
+                }
+                if self.flows_beside.get(&key).is_some_and(Vec::is_empty) {
+                    self.flows_beside.remove(&key);
                 }
             }
             Ok(FlowState::Unspecified) | Err(_) => {}
@@ -1280,6 +1344,13 @@ impl View {
             .is_some_and(|kept| kept.flow_sha256 == e.flow_sha256)
         {
             self.flow_use.insert(key, *used);
+        } else if let Some((_, kept_use)) = self.flows_beside.get_mut(&key).and_then(|beside| {
+            beside
+                .iter_mut()
+                .find(|(kept, _)| kept.flow_sha256 == e.flow_sha256)
+        }) {
+            // ADR-0169 Amendment D (t-11088 b3c): a flow beside the last one keeps its own count.
+            *kept_use = Some(*used);
         }
     }
 
@@ -1480,6 +1551,8 @@ impl View {
         v.flows
             .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
         v.flow_use
+            .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
+        v.flows_beside
             .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
         v.trusted_devices
             .retain(|id, _| !hidden.contains(id.as_str()));

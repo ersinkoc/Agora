@@ -3774,6 +3774,17 @@ mod hub_tests {
             [("bug".into(), Enabled), ("feature".into(), Enabled)]
         );
         assert_eq!(many.hub.boards.enabled_flows().len(), 2, "both run");
+        // b3c: the hub's view keeps the first beside the last, for a window that asks for every flow.
+        let beside = |many: &ManyFlows| {
+            many.hub
+                .view()
+                .0
+                .flows_beside
+                .get(&(String::new(), "p".to_string()))
+                .map(|b| b.iter().map(|(f, _)| f.name.clone()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        assert_eq!(beside(&many), ["bugs"]);
         // The same label as a flow in force: refused before anything changes.
         let version = many.hub.boards.team("p").version();
         let refused = many.enable("bug", Some(Vec::new())).unwrap_err();
@@ -3811,6 +3822,7 @@ mod hub_tests {
         // A v1 statement replaces them all.
         many.enable("all", None).unwrap();
         assert_eq!(many.in_force(), [("all".into(), Enabled)]);
+        assert!(beside(&many).is_empty(), "each told replaced");
         // Up to eight: the ninth is refused with the limit.
         for n in 1..8 {
             many.enable(&format!("l{n}"), Some(Vec::new())).unwrap();

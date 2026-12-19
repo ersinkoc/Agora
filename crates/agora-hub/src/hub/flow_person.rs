@@ -58,9 +58,21 @@ pub(crate) fn person_row(
     now_ms: u64,
 ) -> Result<(String, (String, Vec<u8>)), Dropped> {
     let project = agora_core::fold_project_id(&m.project_id).into_owned();
+    let key = (producer.to_owned(), project.clone());
+    // ADR-0169 Amendment D (t-11088 b3c): the board's flow the message names, the last enabled or one beside it.
     let change = view
         .flows
-        .get(&(producer.to_owned(), project.clone()))
+        .get(&key)
+        .into_iter()
+        .chain(
+            view.flows_beside
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .map(|(c, _)| c),
+        )
+        .find(|c| c.flow_sha256 == m.flow_sha256)
+        .or_else(|| view.flows.get(&key))
         .ok_or(Dropped::NoFlowInForce)?;
     let statement = change
         .statement

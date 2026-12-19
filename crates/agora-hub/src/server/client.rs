@@ -392,15 +392,18 @@ pub(super) fn fitted_snapshot(
     owner: bool,
     hub_local: Option<&str>,
 ) -> (v1::Snapshot, Vec<v1::Event>) {
-    fitted_window_snapshot(view, pos, owner, hub_local, true)
+    fitted_window_snapshot(view, pos, owner, hub_local, true, false)
 }
 
+/// `many_flows` (ADR-0169 Amendment D, t-11088 b3c): the window asked for every flow in force on each board
+/// (`Subscribe.many_flows`); without it, the flow enabled last only, as an older window draws one.
 fn fitted_window_snapshot(
     view: &View,
     pos: u64,
     owner: bool,
     hub_local: Option<&str>,
     local_review_boards: bool,
+    many_flows: bool,
 ) -> (v1::Snapshot, Vec<v1::Event>) {
     // ADR-0103: keep the original view for the history filter, which needs to see forgotten machines and agents.
     let recent_messages = view.recent_messages();
@@ -428,20 +431,33 @@ fn fitted_window_snapshot(
             .collect(),
         // ADR-0169 (t-6005): each board's flow in force (a scoped window's view holds only its boards' flows, cut:
         // `Scope::filter_view`); its statement and actor go to the owner's full window only, as the live `FlowChanged` does.
+        // ADR-0169 Amendment D (t-11088 b3c): with `many_flows`, every flow in force on the board, the ones beside the last first, in
+        // the order enabled.
         flows: view
             .flows
             .iter()
-            .map(|(key, change)| {
-                let mut change = change.clone();
-                if !owner {
-                    crate::projection::cut_flow(&mut change);
-                }
-                v1::FlowInForce {
-                    local_board_node_id: key.0.clone(),
-                    change: Some(change),
-                    // ADR-0176: the writer's count for this flow, when it has said one (`View::flow_use` holds only the flow in force's).
-                    r#use: view.flow_use.get(key).copied(),
-                }
+            .flat_map(|(key, change)| {
+                let beside = view
+                    .flows_beside
+                    .get(key)
+                    .filter(|_| many_flows)
+                    .into_iter()
+                    .flatten()
+                    .map(|(change, used)| (change, *used));
+                // ADR-0176: the writer's count for each flow, when it has said one.
+                beside
+                    .chain(std::iter::once((change, view.flow_use.get(key).copied())))
+                    .map(|(change, used)| {
+                        let mut change = change.clone();
+                        if !owner {
+                            crate::projection::cut_flow(&mut change);
+                        }
+                        v1::FlowInForce {
+                            local_board_node_id: key.0.clone(),
+                            change: Some(change),
+                            r#use: used,
+                        }
+                    })
             })
             .collect(),
         // ADR-0176: each folder that still holds work, as the hub keeps it (a scoped window's view holds only the folders it sees:
@@ -1242,6 +1258,7 @@ where
         owner || scope.is_some(),
         hub_local,
         local_review_boards,
+        sub.many_flows,
         owner && scope.is_none(),
         legacy_tasks,
     );
@@ -1251,12 +1268,14 @@ where
 
 /// The encoded snapshot of `view` (the window's own view, cut to its scope) and the events that follow it at `pos`, in order; resets
 /// what `legacy_tasks` knows of the window to what they show.
+#[allow(clippy::too_many_arguments)] // the window's own asks, each a flag of its Subscribe
 fn window_snapshot(
     view: &View,
     pos: u64,
     owner: bool,
     hub_local: Option<&str>,
     local_review_boards: bool,
+    many_flows: bool,
     handoffs: bool,
     legacy_tasks: &mut LegacyTasks,
 ) -> (Vec<u8>, Vec<v1::Event>) {
@@ -1265,7 +1284,7 @@ fn window_snapshot(
     }
     // G020: what did not fit follows at the snapshot's position, from the same view.
     let (body, mut after) =
-        fitted_window_snapshot(view, pos, owner, hub_local, local_review_boards);
+        fitted_window_snapshot(view, pos, owner, hub_local, local_review_boards, many_flows);
     legacy_tasks.reset_raw(view, &body, &after);
     if handoffs && !view.handoff_deliveries.is_empty() {
         // Active reservations must stay reachable even when the base snapshot fills the frame.
@@ -1348,6 +1367,7 @@ fn legacy_refresh(
         pos,
         owner,
         hub_local.as_deref(),
+        false,
         false,
         owner,
         &mut tasks,
@@ -2555,7 +2575,7 @@ mod local_board_snapshot_tests {
             .map(|task| (task.local_board_node_id.as_str(), task.task_id.as_str()))
             .collect();
         assert_eq!(keys, [("a", "t-1"), ("b", "t-1")]);
-        let (legacy, _) = fitted_window_snapshot(&view, 9, true, None, false);
+        let (legacy, _) = fitted_window_snapshot(&view, 9, true, None, false, false);
         assert_eq!(legacy.tasks.len(), 2);
         assert_ne!(legacy.tasks[0].task_id, legacy.tasks[1].task_id);
 
@@ -2905,6 +2925,72 @@ mod local_board_snapshot_tests {
         assert_eq!(card.flow_run, Some(run));
     }
 
+    /// ADR-0169 Amendment D (t-11088 b3c): a window that asked for every flow (`Subscribe.many_flows`) gets each flow in force on a
+    /// board, the ones beside the last first, each with its own use and cut as the board's flow is; an older window gets the flow
+    /// enabled last only, as before.
+    #[test]
+    fn a_window_that_asked_gets_every_flow_of_a_board_and_an_older_one_the_last() {
+        let mut view = View::default();
+        let changed = |sha: u8| v1::FlowChanged {
+            project_id: "p".into(),
+            name: format!("f{sha}"),
+            flow_sha256: vec![sha; 32],
+            state: v1::FlowState::Enabled as i32,
+            team_version: u64::from(sha),
+            actor_person_id: "owner".into(),
+            ..Default::default()
+        };
+        for (seq, body) in [
+            Body::FlowChanged(changed(1)),
+            Body::FlowChanged(changed(2)),
+            Body::FlowUseChanged(v1::FlowUseChanged {
+                project_id: "p".into(),
+                flow_sha256: vec![1; 32],
+                r#use: Some(v1::FlowUse {
+                    tasks_taken: 4,
+                    checks_this_hour: 1,
+                }),
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            view.apply(&v1::Event {
+                producer_id: "a".into(),
+                seq: seq as u64 + 1,
+                body: Some(body),
+                ..Default::default()
+            });
+        }
+        let flows = |many: bool, owner: bool| {
+            fitted_window_snapshot(&view, 9, owner, None, false, many)
+                .0
+                .flows
+                .into_iter()
+                .map(|f| {
+                    let change = f.change.unwrap_or_default();
+                    (
+                        change.flow_sha256[0],
+                        change.actor_person_id,
+                        f.r#use.map(|u| u.tasks_taken),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flows(false, true), [(2, "owner".to_string(), None)]);
+        assert_eq!(
+            flows(true, true),
+            [
+                (1, "owner".to_string(), Some(4)),
+                (2, "owner".to_string(), None)
+            ]
+        );
+        assert_eq!(
+            flows(true, false),
+            [(1, String::new(), Some(4)), (2, String::new(), None)]
+        );
+    }
+
     /// ADR-0169 (t-6005): the snapshot carries each board's flow in force, named by its writer; the owner's full window gets the
     /// statement and who enabled it, every other window the flow without them.
     #[test]
@@ -3080,7 +3166,7 @@ mod local_board_snapshot_tests {
             });
         }
         let refresh = legacy_refresh(&view, 9, true, None);
-        let (snapshot, after) = fitted_window_snapshot(&view, 9, true, None, false);
+        let (snapshot, after) = fitted_window_snapshot(&view, 9, true, None, false, false);
         let sent = frame(STREAM_EVENTS, kinds::SNAPSHOT, snapshot.encode_to_vec())
             .encode(DEFAULT_MAX_PAYLOAD)
             .unwrap();
@@ -3121,7 +3207,7 @@ mod local_board_snapshot_tests {
             (sent.stream_id, sent.kind),
             (STREAM_EVENTS, kinds::SNAPSHOT)
         );
-        let (snapshot, _) = fitted_window_snapshot(&view, 4, true, None, false);
+        let (snapshot, _) = fitted_window_snapshot(&view, 4, true, None, false, false);
         assert_eq!(sent.payload, snapshot.encode_to_vec());
     }
 
@@ -3617,7 +3703,7 @@ mod scoped_board_overflow_tests {
         let cut = crate::scope::Scope::from_view(["alpha/p".into()].into(), &view)
             .with_shared_boards()
             .filter_view(&view);
-        let (snapshot, overflow) = fitted_window_snapshot(&cut, 9, true, None, true);
+        let (snapshot, overflow) = fitted_window_snapshot(&cut, 9, true, None, true, false);
         assert!(snapshot.tasks.is_empty(), "both are over the inline bound");
         let changed: Vec<(String, String, bool)> = overflow
             .iter()

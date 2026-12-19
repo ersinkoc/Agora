@@ -557,9 +557,13 @@ compared with the flows staying in force (`flow.overlap`), and a ninth is refuse
 told replaced, then the new one enabled, so an older window's single flow ends on the new one; a give one of them had on its way is
 forgotten and a check it had out is ended. A machine that was offline at the enable and comes back without `flow.many.v1` knows only the
 flow enabled last, as the relay gives it: that flow gives and checks there, and every other flow's give or check waits for a machine
-that agreed `flow.many.v1`. The window's view of several flows (b3c: the hub's view keeps each flow of a board, `Snapshot.flows` sends
-them all to a window that asked with `many_flows`, the hub offers `flow.many.v1`; a window without `many_flows` sees the flow enabled
-last, and its Stop, which carries no hash, stops them all, so its button says so), the nodes (b4) and the window (c) follow.
+that agreed `flow.many.v1`. The window's view (b3c): the hub's view keeps a board's other flows in force beside the one enabled last,
+each with its own use and pause, and `Snapshot.flows` sends them all to a window that asked with `many_flows`; a window without it sees
+the flow enabled last, and when that one ends the newest of the others takes its place. The hub agrees on `flow.many.v1` from b3c
+(nothing is added beside before a node offers it, b4). For the window (c): a window without `many_flows` stops every flow with its
+Stop, which carries no hash, so its button says so ("Stop flows"); and after a flow added beside is stopped, the flow enabled last is a
+stopped one, so a machine on an older version gives for none of them (safe, it only narrows): the window says that a machine on an
+older version runs only the newest flow (agent-249's reads). The nodes (b4) and the window (c) follow.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

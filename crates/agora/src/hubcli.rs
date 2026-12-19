@@ -65,8 +65,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
-    // ADR-0169 Amendment D (t-11088): named in the schema step; the writers' and the nodes' build steps offer and agree on it.
-    agora_protocol::handshake::FLOW_MANY_V1,
     // ADR-0190 Amendment B (t-11380): named by its schema step (498430680); the node step offers them and the hub step agrees.
     agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
     agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
@@ -85,6 +83,10 @@ const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0169 Amendment D (t-11088 b3c): the hub's shared boards keep several flows, and a window that asks sees each
+    // (`Subscribe.many_flows`); the hub adds or replaces one of them only where every machine online with the project's agents agreed,
+    // and gives another flow than the one enabled last only to a machine that agreed (a node offers it from its node step, b4).
+    agora_protocol::handshake::FLOW_MANY_V1,
     // ADR-0185 step 14 (t-9230): the hub's shared boards take a pinned specialist flow, and it gives such a flow's work only to a node
     // that agreed (a node writing its own boards' teams offers it too).
     agora_protocol::handshake::FLOW_SPECIALISTS_V1,
@@ -5404,6 +5406,16 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3c): the hub agrees on several flows a project from its window step on; a node offers it from
+    /// its node step (b4), so it is no longer held on both sides.
+    #[test]
+    fn the_hub_agrees_on_several_flows_a_project() {
+        let c = agora_protocol::handshake::FLOW_MANY_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
+        assert!(!NOT_YET_ON_THE_HUB.contains(&c));
     }
 
     /// ADR-0192 (t-10593): the hub agrees on the owner's message to every agent from its hub step on; a node offers it from its node

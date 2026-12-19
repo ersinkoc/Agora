@@ -875,13 +875,22 @@ impl Hub {
         if self.superseded().is_some() {
             return 0;
         }
+        // ADR-0169 Amendment D (t-11088 b3c): a board whose last flow ended still runs the ones beside it.
         let unloaded: Vec<String> = g
             .view
             .flows
             .iter()
             .filter(|((writer, project), change)| {
                 writer.is_empty()
-                    && change.state() == v1::FlowState::Enabled
+                    && (change.state() == v1::FlowState::Enabled
+                        || g.view
+                            .flows_beside
+                            .get(&(String::new(), project.clone()))
+                            .is_some_and(|beside| {
+                                beside
+                                    .iter()
+                                    .any(|(c, _)| c.state() == v1::FlowState::Enabled)
+                            }))
                     && !self.boards.has(project)
             })
             .map(|((_, project), _)| project.clone())

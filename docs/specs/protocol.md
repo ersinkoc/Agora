@@ -4519,7 +4519,8 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   The flow's bytes are signed through their hash: a checker hashes `flow` itself and compares it with `flow_sha256`. ES256 over those
   bytes. Vectors: `schema/fixtures/signing/flow-enable-v1.json` (written by a separate implementation).
 - **Several flows** ([ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088),
-  capability `flow.many.v1`; the schema step, t-11088: named, offered by neither side until the writers' and the nodes' build steps).
+  capability `flow.many.v1`; the schema step, t-11088: named; the hub agrees on it from its window step (b3c), a node offers it from its
+  node step).
   A project keeps up to 8 flows in force (`agora_protocol::flow::MAX_FLOWS_IN_FORCE`). `FlowStatement.replaces_flow_sha256` (14) is
   read only under the domain `agora-flow-enable-v2`, whose bytes are `agora-flow-enable-v2`, one NUL byte, the v1 fields above, then
   `F(hex replaces_flow_sha256)` (`flow::message_v2_of`; vectors `schema/fixtures/signing/flow-enable-v2.json`, written by a separate
@@ -4532,10 +4533,11 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   v2 only for a writer that agreed `flow.many.v1`, and offers adding beside only where every machine with the project's agents agreed
   it too. A new flow whose `take` steps could take another flow's cards (the same column, and the same `label` or either without one;
   a flow it replaces is not compared) is refused with `flow.overlap` `flow` `step`, by the writer and by each node. A window that sets
-  `Subscribe.many_flows` (6) gets every `FlowInForce` of a board in `Snapshot.flows`; another gets only the flow enabled last on each
-  board. ADR-0185's pinned enable stays a v1 statement inside its own domain, so it replaces every flow in force, and one with a
-  replaced hash is refused (`protocol.invalid_message` `field` `flow`). The hub, writing a shared board, adds or replaces a flow only
-  where every machine online that runs one of the project's agents agreed `flow.many.v1`, and at least one does
+  `Subscribe.many_flows` (6) gets every `FlowInForce` of a board in `Snapshot.flows`, the others first in the order enabled and the
+  flow enabled last after them, each with its own `use`; another gets only the flow enabled last on each board (when it ends, the
+  newest of the others takes its place). ADR-0185's pinned enable stays a v1 statement inside its own domain, so it replaces every flow
+  in force, and one with a replaced hash is refused (`protocol.invalid_message` `field` `flow`). The hub, writing a shared board, adds
+  or replaces a flow only where every machine online that runs one of the project's agents agreed `flow.many.v1`, and at least one does
   (`protocol.capability_missing` `capability` `flow.many.v1` otherwise); the flows in force whose run was stopped or expired (not one
   paused at its budget) leave the team with it, each told `REPLACED`, as is the flow replaced, before the new one is told `ENABLED`. It
   gives and checks for any flow but the one enabled last only on a machine that agreed `flow.many.v1`: an older machine knows only

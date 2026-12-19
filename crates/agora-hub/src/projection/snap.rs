@@ -550,6 +550,7 @@ snap_struct!(View {
     team_refusals,
     flows,
     flow_use,
+    flows_beside,
     sign_ins,
     terminals,
     approvals,

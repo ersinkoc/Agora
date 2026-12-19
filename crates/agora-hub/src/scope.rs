@@ -766,6 +766,23 @@ impl Scope {
                 .filter(|(key, _)| board_seen(key))
                 .map(|(key, used)| (key.clone(), *used)),
         );
+        // ADR-0169 Amendment D (t-11088 b3c): and its other flows in force, cut the same way.
+        out.flows_beside.extend(
+            view.flows_beside
+                .iter()
+                .filter(|(key, _)| board_seen(key))
+                .map(|(key, beside)| {
+                    let cut = beside
+                        .iter()
+                        .map(|(flow, used)| {
+                            let mut cut = flow.clone();
+                            crate::projection::cut_flow(&mut cut);
+                            (cut, *used)
+                        })
+                        .collect();
+                    (key.clone(), cut)
+                }),
+        );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
         // t-3741: a person's Team chat messages as the live rule gives them (`sees_person_message`).
@@ -1810,6 +1827,89 @@ mod tests {
             rebuilt.apply(&ev(node, body));
         }
         assert_eq!(rebuilt.flows, view.flows);
+    }
+
+    // ADR-0169 Amendment D (t-11088 b3c): a board's flows in force: the one enabled last is the board's flow, as before; the others stay
+    // beside it, oldest first, each with its own use and pause. When the last one ends, the newest beside it takes its place with its
+    // use. A rebuild from the same events holds the same; a writer's ninth flow pushes the oldest out.
+    #[test]
+    fn a_board_keeps_each_flow_in_force_beside_the_last_and_the_newest_takes_its_place() {
+        use v1::FlowState::{BudgetSpent, Enabled, Replaced, Stopped};
+        let key = ("laptop".to_string(), "p".to_string());
+        let used = |taken| v1::FlowUse {
+            tasks_taken: taken,
+            checks_this_hour: 0,
+        };
+        let shas = |view: &View| {
+            (
+                view.flows.get(&key).map(|f| f.flow_sha256[0]),
+                view.flows_beside
+                    .get(&key)
+                    .map(|b| b.iter().map(|(f, _)| f.flow_sha256[0]).collect::<Vec<_>>())
+                    .unwrap_or_default(),
+            )
+        };
+        let events = [
+            flow(Enabled, 1, true),
+            flow(Enabled, 2, true),
+            flow(Enabled, 3, true),
+            flow_use("p", vec![1; 32], 5, 0),
+            flow_use("p", vec![3; 32], 7, 0),
+            flow(BudgetSpent, 1, false),
+        ];
+        let mut view = View::default();
+        for body in &events {
+            view.apply(&ev("laptop", body.clone()));
+        }
+        assert_eq!(shas(&view), (Some(3), vec![1, 2]));
+        assert_eq!(view.flow_use[&key], used(7));
+        let beside = &view.flows_beside[&key];
+        assert_eq!(beside[0].1, Some(used(5)), "its own use");
+        assert_eq!(beside[0].0.state, BudgetSpent as i32, "its own pause");
+        assert!(beside[0].0.statement.is_some(), "with its statement");
+        assert_eq!(beside[1].1, None);
+        // One beside the last ends: the others stay.
+        view.apply(&ev("laptop", flow(Stopped, 2, false)));
+        assert_eq!(shas(&view), (Some(3), vec![1]));
+        // The last ends: the newest beside it takes its place, with its use.
+        view.apply(&ev("laptop", flow(Replaced, 3, false)));
+        assert_eq!(shas(&view), (Some(1), vec![]));
+        assert!(!view.flows_beside.contains_key(&key));
+        assert_eq!(view.flow_use[&key], used(5));
+        assert_eq!(view.flows[&key].state, BudgetSpent as i32);
+        // The same flow enabled again leaves its place beside.
+        view.apply(&ev("laptop", flow(Enabled, 4, true)));
+        view.apply(&ev("laptop", flow(Enabled, 1, true)));
+        assert_eq!(shas(&view), (Some(1), vec![4]));
+        assert!(!view.flow_use.contains_key(&key), "a fresh budget");
+        let mut rebuilt = View::default();
+        for body in events.iter().cloned().chain([
+            flow(Stopped, 2, false),
+            flow(Replaced, 3, false),
+            flow(Enabled, 4, true),
+            flow(Enabled, 1, true),
+        ]) {
+            rebuilt.apply(&ev("laptop", body));
+        }
+        assert_eq!(rebuilt.flows, view.flows);
+        assert_eq!(rebuilt.flows_beside, view.flows_beside);
+        assert_eq!(rebuilt.flow_use, view.flow_use);
+        // Eight at most: a ninth pushes the oldest out.
+        for sha in 10..20 {
+            view.apply(&ev("laptop", flow(Enabled, sha, true)));
+        }
+        assert_eq!(shas(&view), (Some(19), vec![12, 13, 14, 15, 16, 17, 18]));
+        // A member who holds the project gets each beside flow cut; a window without it gets none.
+        view.apply(&checkout("laptop", "c1", "p"));
+        view.apply(&checkout("laptop", "c2", "q"));
+        let member = Scope::from_view(["laptop/p".into()].into(), &view);
+        let held = member.filter_view(&view);
+        assert_eq!(held.flows_beside[&key].len(), 7);
+        assert!(held.flows_beside[&key]
+            .iter()
+            .all(|(f, _)| f.statement.is_none() && f.actor_person_id.is_empty()));
+        let other = Scope::from_view(["laptop/q".into()].into(), &view);
+        assert!(other.filter_view(&view).flows_beside.is_empty());
     }
 
     // ADR-0169 (t-6005): the owner's full window gets a flow whole; a member who holds the project gets it without the statement and
