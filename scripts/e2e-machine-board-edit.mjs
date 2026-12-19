@@ -6,8 +6,9 @@
 //   To do from its menu with the mouse, adds a third card inside To do,
 //   and moves it above the first from its menu by keys (its place). Escape closes only the menu (t-6385: the menu works in the dialog). The second card shows as Blocked,
 //   as desk reads it (it waits on the first).
-// - The agent claims the first card and reports it: it waits for the owner's review. The second still waits (Review is not done), and
-//   task_claim refuses it as the window says.
+// - The agent claims the first card and reports it: it waits for the owner's review. ADR-0195: a card in Review lets the one that
+//   depends on it start, so the second leaves Blocked (it says it waits for a review) and task_claim takes it. Reported too, its
+//   Accept waits: "Accept t-N first".
 // - t-6432: desk takes a person's finish (`board.finish.v1`), so the owner sends a card the agent holds to Review and marks an open card
 //   done, each from the card's Move to and asked in its details, at the claim read from desk; the agent's report on the card it no
 //   longer holds is refused. ADR-0163 Amendment B: each finish is signed by the window's device, which desk trusts (as `addNode` sets
@@ -176,10 +177,15 @@ try {
   const reported = await ma.tool('task_complete', { task_id: first, summary: 'parser written' });
   check(!claimed?.error && !reported?.error, `the agent claims and reports the first card (${JSON.stringify(reported).slice(0, 120)})`);
   check(await until(async () => (await columnOf(first)) === 'review'), 'the first card waits for the owner\'s review');
-  // Review is not done: the second card still waits, as task_claim judges it.
-  const refused = await ma.tool('task_claim', { task_id: second });
-  check(await columnOf(second) === 'blocked' && JSON.stringify(refused).includes('blocked'),
-    `the second card stays Blocked while the first waits for review, and task_claim refuses it too (${JSON.stringify(refused).slice(0, 120)})`);
+  // ADR-0195: a dependency in Review lets its dependent start (only Accept waits for it to be done).
+  check(await until(async () => (await columnOf(second)) !== 'blocked' && (await card(second).locator('[data-waits-on-review]').count()) > 0),
+    `the second card leaves Blocked once the first waits for review, and says it waits for a review (${await columnOf(second)})`);
+  const taken = await ma.tool('task_claim', { task_id: second });
+  const handedIn = await ma.tool('task_complete', { task_id: second, summary: 'tests written' });
+  check(!taken?.error && !handedIn?.error, `task_claim takes the second card, and the agent reports it (${JSON.stringify(taken).slice(0, 120)})`);
+  const acceptFirst = async () => (await card(second).locator('[data-review-waits]').textContent().catch(() => '')) ?? '';
+  check(await until(async () => (await columnOf(second)) === 'review' && /^Accept .+ first$/.test((await acceptFirst()).trim())),
+    `the second card's report waits in Review, and its Accept waits for the first (${await columnOf(second)}: ${await acceptFirst()})`);
 
   // ---- t-6432: a person's finish on desk's board, from the card's Move to, asked in its details.
   const finishFromMenu = async (taskId, column, button) => {

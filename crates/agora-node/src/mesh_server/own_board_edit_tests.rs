@@ -294,6 +294,51 @@ fn a_card_waiting_on_an_unfinished_card_is_sent_as_waiting_until_that_card_is_do
     assert_eq!(fields(&s, &second).stage, TaskStage::Todo as i32);
 }
 
+/// ADR-0195: a card whose dependency waits in Review is sent to the hub as not waiting but waiting on a review (`waits_on_review`), the
+/// same rule `task_claim` keeps there (a done one makes it wait on nothing: the test above).
+#[test]
+fn a_card_whose_dependency_waits_in_review_is_sent_as_waiting_on_a_review() {
+    let d = dir("waits-review");
+    let s = server(&d.0);
+    let first = s
+        .edit_own_board("p", create("first", TaskStage::Todo), 1)
+        .unwrap();
+    let second = s
+        .edit_own_board(
+            "p",
+            Edit::Create(BoardTaskCreate {
+                title: "second".into(),
+                stage: TaskStage::Todo as i32,
+                depends_on: vec![first.clone()],
+                ..Default::default()
+            }),
+            2,
+        )
+        .unwrap();
+    let flags = |row: Option<agora_protocol::v1::LocalTaskBoardRow>| {
+        let f = row.unwrap().fields.unwrap_or_default();
+        (f.waits, f.waits_on_review)
+    };
+    assert_eq!(flags(sent_row(&s, &second)), (true, false));
+    s.edit_own_board(
+        "p",
+        Edit::Finish(BoardTaskFinish {
+            task_id: first.clone(),
+            target: TaskFinishTarget::Review as i32,
+            reason: "checked".into(),
+            claim_revision: 0,
+            authorization: None,
+        }),
+        3,
+    )
+    .unwrap();
+    assert_eq!(
+        flags(sent_row(&s, &second)),
+        (false, true),
+        "the first waits in Review: the second can start, not be accepted"
+    );
+}
+
 /// t-6360: a machine's own board takes a person's Mark done / Send to review (`Edit::Finish`) on open cards, writes `VERSION_6` only
 /// when a person-finished ownerless Done/Review row is present, keeps `reporting_agent_id` empty in `LocalTaskBoardRow`, survives a
 /// restart, and refuses a `VERSION_6` row stamped at `version < 6`.

@@ -635,14 +635,24 @@ impl LocalBoards {
     pub(super) fn public_row(&self, row: &super::Row) -> LocalTaskBoardRow {
         let mut public = row.public(&self.node);
         public.flow_run = self.flow_runs.get(&row.id).cloned();
-        // ADR-0163 (t-6186): whether the card waits on a card that is not done, as the board's keeper reads it (`Mesh::waits`, the
-        // same rule `task_claim` keeps): the window's Blocked. A card it depends on that retention removed is not done here either.
-        if row.dependencies.iter().any(|dep| {
-            self.committed_rows
-                .get(dep)
-                .is_none_or(|dep| dep.state != super::State::Done)
-        }) {
-            public.fields.get_or_insert_with(Default::default).waits = true;
+        // ADR-0163 (t-6186): whether the card waits on a card that is neither done nor (ADR-0195) waiting in Review, as the board's
+        // keeper reads it (`Mesh::waits`, the same rule `task_claim` keeps): the window's Blocked. A card it depends on that retention
+        // removed is not done here either. ADR-0195: one that does not wait but depends on a card in Review can be started, and is
+        // not accepted before that card is done (`waits_on_review`).
+        let state = |dep: &String| self.committed_rows.get(dep).map(|dep| dep.state);
+        let waits = row
+            .dependencies
+            .iter()
+            .any(|dep| !matches!(state(dep), Some(super::State::Done | super::State::Review)));
+        let waits_on_review = !waits
+            && row
+                .dependencies
+                .iter()
+                .any(|dep| state(dep) == Some(super::State::Review));
+        if waits || waits_on_review {
+            let fields = public.fields.get_or_insert_with(Default::default);
+            fields.waits = waits;
+            fields.waits_on_review = waits_on_review;
         }
         public
     }
