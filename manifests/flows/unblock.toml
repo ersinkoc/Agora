@@ -1,0 +1,35 @@
+format = 1
+name = "unblock"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "blocked"
+label = "flow"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "review"
+
+[[steps]]
+id = "review"
+kind = "ask"
+for = "review"
+next = "tell-leader"
+
+[[steps]]
+id = "tell-leader"
+kind = "message"
+to = "leader"
+text = "A task that was given back is done and passed your review."
+next = "take"

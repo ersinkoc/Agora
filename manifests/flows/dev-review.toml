@@ -1,0 +1,47 @@
+format = 1
+name = "dev-review"
+slots = ["developer", "reviewer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+label = "flow"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "give-reviewer"
+
+[[steps]]
+id = "give-reviewer"
+kind = "give"
+slot = "reviewer"
+next = "wait-reviewer"
+
+[[steps]]
+id = "wait-reviewer"
+kind = "wait"
+for = "reported"
+next = "review"
+
+[[steps]]
+id = "review"
+kind = "ask"
+for = "review"
+next = "tell-leader"
+
+[[steps]]
+id = "tell-leader"
+kind = "message"
+to = "leader"
+text = "A task passed its review."
+next = "take"

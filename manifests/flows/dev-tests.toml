@@ -1,0 +1,48 @@
+format = 1
+name = "dev-tests"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+label = "flow"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["cargo", "test"]
+timeout_s = 600
+next = "tests-passed"
+
+[[steps]]
+id = "tests-passed"
+kind = "branch"
+if_true = "review"
+if_false = { to = "give-developer", note = "The tests failed. Their output is below.", tail = true, max = 3 }
+
+[[steps]]
+id = "review"
+kind = "ask"
+for = "review"
+next = "tell-leader"
+
+[[steps]]
+id = "tell-leader"
+kind = "message"
+to = "leader"
+text = "A task passed its tests and your review."
+next = "take"

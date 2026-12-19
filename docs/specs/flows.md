@@ -387,3 +387,21 @@ graph and the exact command before the owner signs.
 The set-up window's copy of this template adds `label = "flow"` to the `take` step, so a flow it sets up takes only the To do cards
 labelled `flow` (a step without `label` takes any card, and the window warns about it). The block above stays as the signed fixture's
 bytes, byte for byte.
+
+## The templates Set up a flow offers
+
+t-11010: Set up a flow starts from one of these files in `manifests/flows/`, shown as cards with a small drawing of their steps; the
+dialog opens with the first. The window imports each file byte for byte (`apps/web/src/flows/flowTemplate.ts`), and
+`crates/agora-node/tests/flow_templates.rs` reads the same files: each must parse with the shared reading, be runnable on a board with
+Review (the hub's and a machine's own), be named as its file, and take only cards labelled `flow`. A template is a starting point: the
+person changes its checks for the project before enabling it, and the owner signs whatever text the dialog then holds.
+
+| File | Slots | Steps |
+|---|---|---|
+| `lead-dev-review` | developer, reviewer | The template above, with `label = "flow"`. |
+| `dev-review` | developer, reviewer | Take → give the developer → wait for the report → give the reviewer → wait → Review → tell the leader. No check. |
+| `dev-tests` | developer | Take → give the developer → wait → check `cargo test` → passed: Review → tell the leader; failed: back to the developer with the output, at most 3 times. |
+| `coverage-review` | developer, reviewer | As `lead-dev-review`, with the check `npx vitest run --coverage --coverage.reporter=text-summary` (900 s) and the metric `{ after = "Lines        :", at_least = 80 }`: the line coverage of Vitest's text summary, which pads each label to 12 characters. |
+| `timed-dev-review` | developer, reviewer | As `dev-review`, but the first wait has `seconds = 7200`: when it runs out the leader is told and the run waits again, at most 3 times; then the card is blocked and the leader told. |
+| `unblock` | developer | Take from `blocked` (the cards an agent gave back) → give the developer → wait → Review → tell the leader. |
+

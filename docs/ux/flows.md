@@ -76,8 +76,11 @@ the owner must review the new team before signing. The window loads the editor w
 
 Owner only, with this device's key; a wide dialog.
 
-- **Start from:** **Lead, develop, review** (the template), **A file in the project** (`.agora/flows/*.toml`, read through a machine
+- **Start from:** **A template**, **A file in the project** (`.agora/flows/*.toml`, read through a machine
   that holds the project's folder), or **Paste**. **Edit as text** shows the TOML; the steps are read again as it changes.
+  A template is one of six cards (t-11010; `docs/specs/flows.md`, "The templates Set up a flow offers"), a radio group: the template's
+  name, one line on what it does and a row of its steps' kind icons, with the went-back icon when it starts again. Develop, test,
+  review is chosen when the dialog opens. Choosing a card while the text holds the person's own edits asks first (Replace / Keep edits).
 - **The steps:** each step as one sentence with its kind's icon, numbered in the file's order: Take the next task from *column*; Give it
   to the *slot*; Wait until it is reported (and what happens if it is given back, or after a time); Check: `argv` in *dir*, at most
   *n* min, on the machine of the agent that holds it; If the check passed: **Passed** → *step*, **Failed** → back to *step* with *note*

@@ -1,0 +1,61 @@
+format = 1
+name = "coverage-review"
+slots = ["developer", "reviewer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+label = "flow"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "coverage"
+
+[[steps]]
+id = "coverage"
+kind = "check"
+argv = ["npx", "vitest", "run", "--coverage", "--coverage.reporter=text-summary"]
+timeout_s = 900
+metric = { after = "Lines        :", at_least = 80 }
+next = "coverage-met"
+
+[[steps]]
+id = "coverage-met"
+kind = "branch"
+if_true = "give-reviewer"
+if_false = { to = "give-developer", note = "The tests failed or cover less than 80% of the lines. The output is below.", tail = true, max = 3 }
+
+[[steps]]
+id = "give-reviewer"
+kind = "give"
+slot = "reviewer"
+next = "wait-reviewer"
+
+[[steps]]
+id = "wait-reviewer"
+kind = "wait"
+for = "reported"
+next = "review"
+
+[[steps]]
+id = "review"
+kind = "ask"
+for = "review"
+next = "tell-leader"
+
+[[steps]]
+id = "tell-leader"
+kind = "message"
+to = "leader"
+text = "A task passed its coverage check and its review."
+next = "take"

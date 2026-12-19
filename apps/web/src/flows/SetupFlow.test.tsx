@@ -7,7 +7,7 @@ import { resetShortText } from '../net/quota';
 import { SetupFlowButton } from './SetupFlowButton';
 import { SetupFlowDialog } from './SetupFlow';
 import { DEMO_TEAM, fixedFlowSource } from './flowDemo';
-import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
+import { FLOW_TEMPLATES, LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import type { FlowEnableRequest, FlowSource } from './flowSource';
 import type { FlowStep } from './flow';
 import { writeFlow } from './flowWrite';
@@ -281,6 +281,33 @@ describe('Set up a flow (t-6005)', () => {
     expect(q<HTMLTextAreaElement>('[data-flow-text]')).not.toBeNull();
     expect(document.querySelectorAll('[data-flow-part]')).toHaveLength(2);
     expect(q<HTMLSelectElement>('[data-flow-part="developer"] select')!.disabled).toBe(true);
+  });
+
+  it('offers the templates as cards, starts from the one chosen and asks before it replaces edits (t-11010)', () => {
+    mount(fixedFlowSource('p', AT));
+    const cards = [...document.querySelectorAll<HTMLButtonElement>('[data-flow-template]')];
+    expect(cards.map((c) => c.dataset.flowTemplate)).toEqual(FLOW_TEMPLATES.map((x) => x.name));
+    expect(cards.filter((c) => c.getAttribute('aria-checked') === 'true').map((c) => c.dataset.flowTemplate)).toEqual(['lead-dev-review']);
+    expect(cards[0]!.querySelectorAll('.flow-template__step').length).toBeGreaterThan(9 - 1);
+    act(() => q<HTMLButtonElement>('[data-flow-template="dev-review"]')!.click());
+    expect(q('[data-flow-setup-name]')?.textContent).toBe('dev-review');
+    expect(document.querySelectorAll('[data-flow-step]')).toHaveLength(7);
+    expect(q('[data-flow-template="dev-review"]')!.getAttribute('aria-checked')).toBe('true');
+    // The person's own edits are not replaced by a click on another card without a confirmation.
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    const edited = FLOW_TEMPLATES[1]!.text.replace('A task passed its review.', 'Reviewed.');
+    setText(q<HTMLTextAreaElement>('[data-flow-text]')!, edited);
+    act(() => q<HTMLButtonElement>('[data-flow-template="unblock"]')!.click());
+    expect(q('[data-flow-reset-confirm]')).not.toBeNull();
+    expect(q<HTMLTextAreaElement>('[data-flow-text]')!.value).toBe(edited);
+    act(() => q<HTMLButtonElement>('[data-flow-reset-go]')!.click());
+    expect(q('[data-flow-reset-confirm]')).toBeNull();
+    expect(q('[data-flow-setup-name]')?.textContent).toBe('unblock');
+    expect(q('[data-flow-template="unblock"]')!.getAttribute('aria-checked')).toBe('true');
+    // Paste hides the cards.
+    const paste = [...document.querySelectorAll<HTMLButtonElement>('[data-flow-setup] .kit-seg [role="radio"]')][1]!;
+    act(() => paste.click());
+    expect(q('[data-flow-templates]')).toBeNull();
   });
 
   it('asks before overwriting edited flow text when switching back to the template (t-6971)', () => {

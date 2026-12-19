@@ -23,7 +23,8 @@ import { FlowEditor } from './FlowEditor';
 import { confirmedSpecialist } from './SpecialistFlow';
 import type { SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
-import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
+import { FLOW_TEMPLATES, LEAD_DEV_REVIEW_TOML, templateOf, type FlowTemplate } from './flowTemplate';
+import { FlowTemplates } from './FlowTemplates';
 import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type ProjectFlow } from './flowSource';
 import './flows.css';
 
@@ -262,7 +263,17 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [from, setFrom] = useState<'template' | 'paste'>(existing ? 'paste' : 'template');
   const [text, setText] = useState(() => existing ? new TextDecoder().decode(existing.text) : LEAD_DEV_REVIEW_TOML);
   const [editing, setEditing] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [template, setTemplate] = useState<string | undefined>(() => existing ? templateOf(new TextDecoder().decode(existing.text))?.name : 'lead-dev-review');
+  /** The template the person chose while the text holds their own edits: it replaces them only after they confirm. */
+  const [confirmReset, setConfirmReset] = useState<FlowTemplate>();
+  const applyTemplate = (next: FlowTemplate) => {
+    clearPending(); setConfirmReset(undefined); setFrom('template'); setTemplate(next.name); setText(next.text); setEditing(false);
+  };
+  const chooseTemplate = (next: FlowTemplate) => {
+    clearPending();
+    if (templateOf(text) || text.trim() === '') applyTemplate(next);
+    else setConfirmReset(next);
+  };
   const reading = useMemo(() => readFlow(enc.encode(text)), [text]);
   const flow: Flow | undefined = reading.ok ? reading.flow : undefined;
   const lastValidFlow = useRef<Flow | undefined>(flow);
@@ -490,28 +501,22 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               <SegmentedControl label={t('flow-setup-from')} value={from} disabled={locked} onChange={(next) => {
                 clearPending();
                 if (next === 'paste') {
-                  setConfirmReset(false);
+                  setConfirmReset(undefined);
                   setFrom('paste');
                   setEditing(true);
                   return;
                 }
-                if (text === LEAD_DEV_REVIEW_TOML || text.trim() === '') {
-                  setConfirmReset(false);
-                  setFrom('template');
-                  setText(LEAD_DEV_REVIEW_TOML);
-                  setEditing(false);
-                } else {
-                  setConfirmReset(true);
-                }
+                chooseTemplate(FLOW_TEMPLATES.find((x) => x.name === template) ?? FLOW_TEMPLATES[0]!);
               }} items={[{ value: 'template' as const, label: t('flow-setup-from-template') }, { value: 'paste' as const, label: t('flow-setup-from-paste') }]} />
+              {from === 'template' && <FlowTemplates chosen={template} disabled={locked} onChoose={chooseTemplate} />}
               {confirmReset && (
                 <div role="alert" className="flow-replace flex flex-wrap items-center gap-2" data-flow-reset-confirm="">
                   <Icon name="warn" className="size-4 flex-none text-danger" />
                   <span className="flex-1 text-sm">{t('flow-setup-reset-confirm')}</span>
                   <Button size="sm" variant="danger-ghost" disabled={locked} data-flow-reset-go="" onClick={() => {
-                    clearPending(); setConfirmReset(false); setFrom('template'); setText(LEAD_DEV_REVIEW_TOML); setEditing(false);
+                    applyTemplate(confirmReset);
                   }}>{t('flow-setup-reset-go')}</Button>
-                  <Button size="sm" variant="ghost" disabled={locked} data-flow-reset-keep="" onClick={() => setConfirmReset(false)}>
+                  <Button size="sm" variant="ghost" disabled={locked} data-flow-reset-keep="" onClick={() => setConfirmReset(undefined)}>
                     {t('flow-setup-reset-keep')}
                   </Button>
                 </div>
@@ -529,10 +534,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               </div>
               {editing || !flow
                 ? <textarea id={textId} dir="ltr" spellCheck={false} rows={18} value={text} disabled={locked} data-flow-text=""
-                  className="flow-setup__text" onChange={(e) => { clearPending(); setConfirmReset(false); setText(e.target.value); }} />
+                  className="flow-setup__text" onChange={(e) => { clearPending(); setConfirmReset(undefined); setText(e.target.value); }} />
                 : <div className="kit-card"><FlowEditor flow={flow} text={text} bindings={bindings}
                   takeMatches={source.matchingTasks ? (col, label) => source.matchingTasks!(flowKey, col, label) : undefined}
-                  disabled={locked} onChange={(next) => { clearPending(); setConfirmReset(false); setText(next); }} /></div>}
+                  disabled={locked} onChange={(next) => { clearPending(); setConfirmReset(undefined); setText(next); }} /></div>}
               {!reading.ok && <p role="alert" className="flow-replace m-0" data-flow-refused={reading.error.code}><Icon name="warn" className="size-4 flex-none text-danger" />{refusalLine(reading.error)}</p>}
             </div>
             <div className="grid min-w-0 content-start gap-4">

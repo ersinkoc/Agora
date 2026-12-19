@@ -461,3 +461,7 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 - Amendment A: the lines that say a shared flow's steps wait on a later decision are overtaken by Amendment B and ADR-0176; a node's own board does not yet write `FLOW_STEP` (card t-6661).
 - Amendment B: "nothing is built until the maintainer's OK" is stale: Accepted 2026-12-12 and built (`5a60bd151`, `5094c9ca4`, `5977009d7`, `caccb6740`).
 - Amendment C: built through the hub's answer to the machine's claim, not through `FlowGive.note`/`check_tail` (t-10570, 2026-12-18; the maintainer's leader, agent-224, chose this smaller path): the claim's answer already carried a reopened card's note and tail (t-6674, `flow_note`, `flow_check_tail`); it now carries them for every give, and the machine shows the note only if it is one of the owner's signed edge notes of the flow in force and the tail only if such an edge asks for one (`flow_give_prompt`). The two schema fields stay unbuilt; decisions 1 and 2's checks hold as built.
+- Decision 1's "one template per preset": since t-11010 (2026-12-19, the maintainer's wish relayed by agent-224) the release ships six
+  templates, `lead-dev-review` among them unchanged, in `manifests/flows/`. Set up a flow offers them as cards. They are ordinary flows of
+  format 1: no step kind, schema or check is added, the owner still signs the exact bytes, and the node's tests read the same files
+  (`docs/specs/flows.md`, "The templates Set up a flow offers").
