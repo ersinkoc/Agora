@@ -1129,7 +1129,13 @@ message TaskFields {
   TaskStage stage = 9;
   // ADR-0163 (B1): the task depends on a task that is not done (archived or not), so `task_claim` refuses it as `task.blocked`.
   // Computed by the board's keeper whenever it sends the fields, as `waits_on_archived` is; never stored or sent by a node.
+  // ADR-0195: where the keeper offers `board.review_deps.v1`, a dependency whose report waits in Review does not count here (the task
+  // can be started), so `waits` is "a dependency is neither done nor in Review": still exactly what `task_claim` refuses.
   bool waits = 10;
+  // ADR-0195: every dependency of the task that is not done waits in Review: the task can be claimed or given (`waits` is false), but
+  // a person's Accept or Mark done of it is refused as `task.blocked` until they are done. Computed by the board's keeper as `waits`
+  // is, and only by one that offers `board.review_deps.v1`; never stored, never taken from a node for the hub's board.
+  bool waits_on_review = 11;
 }
 
 // ADR-0163 (T2): where an open task waits for its turn. `UNSPECIFIED` is the Backlog, so every task stored before stays there.

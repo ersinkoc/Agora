@@ -3880,6 +3880,14 @@ node is the hub's shared board's, as before.
   refuses as `task.blocked`. The board's keeper computes it, as it does `waits_on_archived`, whenever it sends the fields, and
   sends a dependent's fields again when the task it waits on becomes done, is reopened, archived or put back. Blocked is the
   window's view of open tasks with `waits`; their stage is kept.
+- **A dependency in Review (ADR-0195).** A keeper that offers `board.review_deps.v1` (the hub in every window's `Welcome`; a machine
+  that writes a board of its own on its link, published to windows) counts a dependency whose report waits in Review as met for
+  starting a task (`task_claim`, Give, `task_take_next`, a transfer), never for finishing it: the owner's Accept or Mark done of it is
+  refused as `task.blocked` until each dependency is done. There `waits` (10) is "a dependency is neither done nor in Review", still
+  exactly what `task_claim` refuses, and `TaskFields.waits_on_review` (11) says every unfinished dependency waits in Review (startable,
+  not acceptable). Both are computed, never stored; a dependent's fields are sent again when a dependency is reported, accepted or
+  returned. A window shows "Waits for review of t-N" and disables Accept only on a keeper's word. Fixtures:
+  `schema/fixtures/board-review-deps/`. Built step by step under t-10995 (this is the schema step; no keeper offers the word yet).
 - **Reopen.** `BoardEdit.reopen` (6, `BoardTaskReopen`: `task_id` 1, `stage` 2) puts a Done card that is not archived back to
   Open, with no holder, in `stage`. Its report, summary and history stay; the history gains `TASK_HISTORY_KIND_REOPENED` (17) with
   the person. An agent must claim it again. A task that depends on it and is still open waits again; one already claimed keeps its

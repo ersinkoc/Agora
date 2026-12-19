@@ -324,6 +324,12 @@ pub const TEAM_MOVE_ON_QUOTA_TARGET_V1: &str = "team.move_on_quota.target.v1";
 /// a writer and routes gives, which a machine that only keeps statements must not be taken for. Not published to windows.
 pub const TEAM_STATEMENT_V1: &str = "team.statement.v1";
 
+/// ADR-0195: this board's keeper counts a dependency whose report waits in Review as met for starting a task (claim, Give,
+/// `task_take_next`, a transfer) and never for finishing it (Accept and Mark done are refused as `task.blocked` until each dependency is
+/// done), and sends `TaskFields.waits_on_review`. A window shows "Waits for review of t-N" and disables such a card's Accept only when
+/// the board's keeper said it: the hub in its `Welcome`, a machine that writes a board of its own on its link (published to windows).
+pub const BOARD_REVIEW_DEPS_V1: &str = "board.review_deps.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -416,6 +422,7 @@ pub const NAMED: &[&str] = &[
     TEAM_LEADER_GIVE_TARGET_V1,
     TEAM_MOVE_ON_QUOTA_TARGET_V1,
     TEAM_STATEMENT_V1,
+    BOARD_REVIEW_DEPS_V1,
 ];
 
 /// What one side supports.
