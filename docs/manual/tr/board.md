@@ -26,7 +26,7 @@ Geri gönderme kendi başına ajana görev talimatı iletmez. Ajan karar bekleye
 Birden fazla raporu birlikte kabul etmek için İnceleme sütununun başında **Birkaçını seç** seçeneğini kullanın.
 Kartları tek tek veya **N tanesinin hepsini seç** ile topluca seçin. Ardından **N görevi kabul et…** seçeneğini kullanın.
 Onaylamadan önce her raporu listede görebilirsiniz. Seçtikten sonra değişen rapor kabul edilmez.
-**Birkaçını seç** yalnızca web penceresindedir. Terminal istemcisi raporları tek tek kabul eder.
+Terminal istemcisinde Boşluk bir İnceleme kartını seçer, `*` görünenlerin hepsini (ya da hiçbirini) seçer, `A` seçilen raporları gösterip kabul etmeden önce sorar.
 
 ## Görev verme
 
@@ -150,7 +150,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` pano ayarlarını açar. |
 | Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. | `d` ayrıntıları açar. Ayrıntılarda `t` geçerli atamayı geri almak için onay ister. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
-| İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. |
+| İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. **Birkaçını seç** birkaçını kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
 | Kayıtlı bilgileri açma | **Konuşma**, **Dosyalar**, **Geçmiş** simgelerini kullanın. | Sırasıyla `c`, `f`, `h` tuşlarını kullanın. |
 | Panoyu kapatma | Esc veya kapatma düğmesini kullanın. | `q` veya Esc kullanın. |
 

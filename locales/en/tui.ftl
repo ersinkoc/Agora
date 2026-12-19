@@ -1233,3 +1233,52 @@ tui-start-account-status-unavailable = cannot be checked
 tui-start-account-needs-login = An account that needs sign-in: on that machine, run agora node account login { $id }
 tui-start-account-failed = This machine's accounts could not be listed ({ $code }). It starts with this machine's choice.
 tui-start-account-refused = The agent was not started with that account. Nothing else was used instead.
+
+# t-10875: Accept several on the board's Review column, as the window's (board-batch-*).
+tui-batch-start-key = Space choose several
+tui-batch-keys =
+    { $count ->
+        [one] 1 chosen
+       *[other] { $count } chosen
+    } · Space choose · * all or none · A accept · Esc stop choosing
+tui-batch-review-only = Only a report waiting in Review can be chosen.
+tui-batch-none = Nothing is chosen yet.
+tui-batch-no-key = This board's decisions are signed with this console's key, which could not be read.
+tui-batch-confirm-title =
+    { $count ->
+        [one] Accept 1 task?
+       *[other] Accept { $count } tasks?
+    }
+tui-batch-confirm-body = Each report is accepted as it was when you chose it. A report that changed since then is skipped, not accepted.
+tui-batch-note-done =
+    { $count ->
+        [one] This task moves to Done.
+       *[other] These { $count } tasks move to Done.
+    }
+tui-batch-note-waits = Tasks that wait on them can start.
+tui-batch-note-quiet = Agents get no prompt. Return stays one task at a time.
+tui-batch-confirm-keys =
+    { $count ->
+        [one] y accept 1 task
+       *[other] y accept { $count } tasks
+    } · r read the reports · any other key keeps choosing
+tui-batch-read-keys = Report { $at } of { $total } · Space next · q back to the list
+tui-batch-running = Accepting… { $done } of { $total }
+tui-batch-row-accepted = Accepted
+tui-batch-row-not = Not accepted
+tui-batch-row-next = Waiting
+tui-batch-running-keys = s stop: what is already accepted stays
+tui-batch-result-title = { $done } of { $total } accepted
+tui-batch-result-body =
+    { $count ->
+        [one] 1 was not accepted and stays chosen.
+       *[other] { $count } were not accepted and stay chosen.
+    }
+tui-batch-result-all = All of them are in Done.
+tui-batch-why-stale = A newer report came in after you chose it. Read it first.
+tui-batch-why-gone = It is no longer in Review.
+tui-batch-why-grant = Its machine asks you to allow this first. Answer it, then accept again.
+tui-batch-why-refused = You cannot decide on this board.
+tui-batch-why-failed = It could not be saved. Try again.
+tui-batch-why-unsent = Not sent: you stopped before it.
+tui-batch-result-keys = Any key goes back to the board.

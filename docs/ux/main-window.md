@@ -399,6 +399,8 @@ tab says the same until the screen arrives once the machine is back; a terminal 
 The terminal client does the same (`t-10876`): it asks an away machine nothing, its chat tab's hint says the line waits for the
 machine and Enter keeps the line, a conversation not read yet and a terminal tab with no screen yet say "Shown when <machine> is back",
 lines and a screen already shown stay, and both are read again by themselves once the machine is back.
+In its list, details, split view and plain list it says "Machine away" for such an agent, with the unknown mark, and never lists or
+counts it as waiting for you; the machine's row above it says when it was last seen (`t-10874`).
 
 ![The restart confirm (dark)](screens/machine-restart-dialog-dark.png)
 ![The restart confirm (light)](screens/machine-restart-dialog-light.png)

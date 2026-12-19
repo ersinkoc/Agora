@@ -1,0 +1,1 @@
+- The terminal client's board can accept several reports at once, as the window does: Space chooses a card in Review, `*` chooses all of them, and `A` lists them and accepts them after you press `y`. Each report is accepted as it was when you chose it; one that changed since then is left for you to read.

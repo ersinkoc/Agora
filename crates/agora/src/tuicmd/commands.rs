@@ -551,6 +551,9 @@ pub(super) fn board_view(
     let watching = ask.c.app.viewer;
     // ADR-0131: tasks this board marked or unmarked for idle agents, shown so until the board is opened again.
     let mut marked: Vec<(String, bool)> = Vec::new();
+    // t-10875: the reports chosen for Accept several, each at the revision it had when chosen; `choosing` while the person chooses.
+    let mut batch = agora_tui::board::review_batch::Batch::default();
+    let mut choosing = false;
     loop {
         let Some(mut b) = ask.c.snapshot.as_ref().map(|s| {
             let snapshot = session.with_overflow(s);
@@ -575,6 +578,21 @@ pub(super) fn board_view(
                 }
             }
         }
+        // Accept several is the owner's, on a board that takes decisions (as a card's own accept on a machine's board).
+        b.may_choose = !watching
+            && !b.frozen
+            && session.person_role() == agora_protocol::v1::PersonRole::Owner;
+        if !b.may_choose {
+            choosing = false;
+            batch.clear();
+        }
+        batch.drop_gone(&b);
+        for col in &mut b.columns {
+            for card in &mut col.cards {
+                card.chosen = batch.is_chosen(&card.task_id);
+            }
+        }
+        b.choosing = choosing.then_some(batch.len());
         let cards = b.cards();
         at = b.select(on.as_deref(), at);
         on = cards.get(at).map(|(_, card)| card.task_id.clone());
@@ -587,6 +605,35 @@ pub(super) fn board_view(
             notice.clear();
         }
         match wake {
+            // t-10875: Space chooses the Review card (and starts choosing), * chooses all shown or none, A accepts what is chosen, Esc
+            // or q stops choosing; none of them while the find line (`/`) is typed, which takes every key.
+            Wake::Key(key)
+                if agora_tui::board::review_batch::takes_key(
+                    key,
+                    b.may_choose,
+                    choosing,
+                    options.finding(),
+                ) =>
+            {
+                match key {
+                    b' ' => match cards.get(at).copied() {
+                        Some((_, card)) if batch.toggle(card) => choosing = true,
+                        Some(_) => notice = say.text(key!("tui-batch-review-only"), &[]),
+                        None => {}
+                    },
+                    b'*' if batch.all_chosen(&b) => batch.clear(),
+                    b'*' => batch.choose_all(&b),
+                    b'A' => {
+                        notice = accept_several(say, session, ask, &b, &mut batch);
+                        choosing = !batch.is_empty();
+                        let _ = ask.c.window.invalidate();
+                    }
+                    _ => {
+                        choosing = false;
+                        batch.clear();
+                    }
+                }
+            }
             Wake::Key(key) if options.handle(key, &b) => {}
             Wake::Key(b'j') if !cards.is_empty() => {
                 at = (at + 1).min(cards.len() - 1);
@@ -1233,21 +1280,9 @@ pub(super) fn review_task(
     use agora_tui::board;
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let writer = b.writer.as_deref().unwrap_or_default();
-    let read = if writer.is_empty() {
-        board::review_read(&b.project_id, card)
-    } else {
-        WireCommand::LocalTaskReviewRead(agora_protocol::v1::LocalTaskReviewRead {
-            project_id: b.project_id.clone(),
-            task_id: card.task_id.clone(),
-            report_revision: card.review_revision,
-        })
-    };
-    let report = match session.command_info(writer, read, Duration::from_secs(15)) {
-        Ok(ok) => match ok.result {
-            Some(agora_protocol::v1::command_ok::Result::TaskReviewReport(r)) => r,
-            _ => return say.text(key!("tui-report-read-failed"), &[]),
-        },
-        Err(e) => return board::review_refusal_text(&e, &text),
+    let report = match read_report(say, session, b, card, card.review_revision) {
+        Ok(report) => report,
+        Err(line) => return line,
     };
     // Local decisions require the owner's device key and a writable board.
     let local_device = if !writer.is_empty()
@@ -1273,55 +1308,26 @@ pub(super) fn review_task(
             Some(_) => {}
         }
     };
-    let response = if let Some(device) = local_device {
-        use agora_protocol::v1::{LocalTaskReviewDecide, TaskReviewDecision};
-        let request = LocalTaskReviewDecide {
-            project_id: b.project_id.clone(),
-            task_id: card.task_id.clone(),
-            report_revision: card.review_revision,
-            decision: if accept {
-                TaskReviewDecision::Accept
-            } else {
-                TaskReviewDecision::Return
-            } as i32,
-            authorization: None,
-        };
-        let scope = format!("project:{}", b.project_id);
-        match with_grant(
-            say,
-            session,
-            ask,
-            (writer, &scope, &["board.local_review.decide"]),
-            |session| {
-                // A refusal can spend the nonce before the grant is issued.
-                let request = device
-                    .sign_local_review(writer, request.clone(), now_ms())
-                    .ok_or_else(|| "client.sign".to_owned())?;
-                session
-                    .command_info(
-                        writer,
-                        WireCommand::LocalTaskReviewDecide(request),
-                        Duration::from_secs(15),
-                    )
-                    .map_err(|error| error.code)
-            },
-        ) {
-            Tried::Done(result) => result.map_err(|code| agora_protocol::v1::ErrorInfo {
-                code,
-                ..Default::default()
-            }),
-            Tried::Declined => return String::new(),
-            Tried::Line(line) => return line,
-        }
-    } else {
-        session.command_info(
-            writer,
-            board::review_decide(&b.project_id, card, accept),
-            Duration::from_secs(15),
-        )
+    use agora_protocol::v1::{LocalTaskReviewDecide, TaskReviewDecision};
+    let local = LocalTaskReviewDecide {
+        project_id: b.project_id.clone(),
+        task_id: card.task_id.clone(),
+        report_revision: card.review_revision,
+        decision: if accept {
+            TaskReviewDecision::Accept
+        } else {
+            TaskReviewDecision::Return
+        } as i32,
+        authorization: None,
+    };
+    let hub = board::review_decide(&b.project_id, card, accept);
+    let response = match decide_report(say, session, ask, b, local_device.as_ref(), local, hub) {
+        Decided::Done(response) => response,
+        Decided::Declined => return String::new(),
+        Decided::Line(line) => return line,
     };
     match response {
-        Ok(_) => {
+        Ok(()) => {
             // The board changed: the console asks for a fresh snapshot once the board is closed.
             ask.c.stale = true;
             say.text(
@@ -1334,6 +1340,216 @@ pub(super) fn review_task(
             )
         }
         Err(e) => board::review_refusal_text(&e, &text),
+    }
+}
+
+/// ADR-0125: the report waiting on `card` at `revision`, read from its board's keeper (the hub, or a machine's own board); the line to
+/// show when it cannot be read.
+fn read_report(
+    say: &Say,
+    session: &mut Session,
+    b: &agora_tui::board::Board,
+    card: &agora_tui::board::Card,
+    revision: u64,
+) -> Result<agora_protocol::v1::TaskReviewReport, String> {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let writer = b.writer.as_deref().unwrap_or_default();
+    let read = if writer.is_empty() {
+        WireCommand::TaskReviewRead(agora_protocol::v1::TaskReviewRead {
+            project_id: b.project_id.clone(),
+            task_id: card.task_id.clone(),
+            report_revision: revision,
+        })
+    } else {
+        WireCommand::LocalTaskReviewRead(agora_protocol::v1::LocalTaskReviewRead {
+            project_id: b.project_id.clone(),
+            task_id: card.task_id.clone(),
+            report_revision: revision,
+        })
+    };
+    match session.command_info(writer, read, Duration::from_secs(15)) {
+        Ok(ok) => match ok.result {
+            Some(agora_protocol::v1::command_ok::Result::TaskReviewReport(r)) => Ok(r),
+            _ => Err(say.text(key!("tui-report-read-failed"), &[])),
+        },
+        Err(e) => Err(agora_tui::board::review_refusal_text(&e, &text)),
+    }
+}
+
+/// What one decision on a report came to.
+enum Decided {
+    Done(Result<(), agora_protocol::v1::ErrorInfo>),
+    /// The person did not allow the machine's grant question.
+    Declined,
+    /// Asking the grant question failed: the line to show.
+    Line(String),
+}
+
+/// ADR-0125: one decision on a report, as a card's own accept or return sends it and Accept several sends it per card (t-10875). On a
+/// machine's own board (`device`) the request is signed right before its own send, inside the grant question's retry (a refusal can spend
+/// the nonce), and never earlier; on the hub's board `hub` goes to the hub. Both name the revision the caller chose.
+fn decide_report(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    b: &agora_tui::board::Board,
+    device: Option<&Device>,
+    local: agora_protocol::v1::LocalTaskReviewDecide,
+    hub: WireCommand,
+) -> Decided {
+    let writer = b.writer.as_deref().unwrap_or_default();
+    let Some(device) = device else {
+        return Decided::Done(
+            session
+                .command_info(writer, hub, Duration::from_secs(15))
+                .map(|_| ()),
+        );
+    };
+    let scope = format!("project:{}", b.project_id);
+    match with_grant(
+        say,
+        session,
+        ask,
+        (writer, &scope, &["board.local_review.decide"]),
+        |session| {
+            // A refusal can spend the nonce before the grant is issued.
+            let request = device
+                .sign_local_review(writer, local.clone(), now_ms())
+                .ok_or_else(|| "client.sign".to_owned())?;
+            session
+                .command_info(
+                    writer,
+                    WireCommand::LocalTaskReviewDecide(request),
+                    Duration::from_secs(15),
+                )
+                .map_err(|error| error.code)
+        },
+    ) {
+        Tried::Done(result) => {
+            Decided::Done(
+                result
+                    .map(|_| ())
+                    .map_err(|code| agora_protocol::v1::ErrorInfo {
+                        code,
+                        ..Default::default()
+                    }),
+            )
+        }
+        Tried::Declined => Decided::Declined,
+        Tried::Line(line) => Decided::Line(line),
+    }
+}
+
+/// t-10875: Accept several, as the window's (docs/ux/task-board.md "Accept several"). A question lists the chosen reports and what
+/// follows; `r` reads them one by one; only a `y` pressed after it is shown sends. Then each card gets the decision its own accept sends,
+/// one at a time, at the revision it had when it was chosen ([`agora_tui::board::review_batch`]). Before each send the card is looked
+/// up on the board as the console knows it (`b`, built just before; the snapshot does not move during the run, so this skips only what
+/// it already showed): one out of Review or with a newer report is not sent, and the keeper refuses a stale revision in any case. `s`,
+/// `q` or Esc stops between cards (the one in flight finishes); a machine's grant question that is not allowed stops the run. What was
+/// not accepted stays chosen. Answers the line to show, or nothing when the person went back.
+pub(super) fn accept_several(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    b: &agora_tui::board::Board,
+    batch: &mut agora_tui::board::review_batch::Batch,
+) -> String {
+    use agora_tui::board::review_batch::{self as rb, Outcome};
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let list: Vec<rb::Choice> = batch.chosen().to_vec();
+    if list.is_empty() {
+        return say.text(key!("tui-batch-none"), &[]);
+    }
+    // A machine's own board takes decisions signed with this console's device key.
+    let device = if b.writer.is_some() {
+        match device() {
+            Some(device) => Some(device),
+            None => return say.text(key!("tui-batch-no-key"), &[]),
+        }
+    } else {
+        None
+    };
+    loop {
+        match ask.answer(&rb::confirm_lines(&list, &text), Duration::from_secs(600)) {
+            Some(b'y') => break,
+            Some(b'r') => read_chosen(say, session, ask, b, &list),
+            _ => return String::new(),
+        }
+    }
+    let mut outcomes: Vec<(String, Outcome)> = Vec::new();
+    for choice in &list {
+        let lines = rb::running_lines(&list, &outcomes, &text);
+        ask.show(&lines);
+        // A key typed since the run began stops it (read without being set aside: stopping is always safe).
+        if matches!(
+            ask.answer_more(&lines, Duration::from_millis(1)),
+            Some(b's' | b'q' | 0x1b | 3)
+        ) {
+            break;
+        }
+        if let Some(outcome) = rb::standing(choice, b) {
+            outcomes.push((choice.task_id.clone(), outcome));
+            continue;
+        }
+        let local = rb::local_accept(&b.project_id, choice);
+        let hub = rb::accept(&b.project_id, choice);
+        let outcome = match decide_report(say, session, ask, b, device.as_ref(), local, hub) {
+            Decided::Done(Ok(())) => Outcome::Accepted,
+            Decided::Done(Err(e)) => Outcome::of_code(&e.code),
+            Decided::Declined | Decided::Line(_) => Outcome::Grant,
+        };
+        if outcome == Outcome::Accepted {
+            // The board changed: the console asks for a fresh snapshot.
+            ask.c.stale = true;
+        }
+        outcomes.push((choice.task_id.clone(), outcome));
+        if !outcome.goes_on() {
+            break;
+        }
+    }
+    batch.keep_after(&outcomes);
+    let result = rb::result_lines(&list, &outcomes, &text);
+    let _ = ask.answer(&result, Duration::from_secs(600));
+    result[0].clone()
+}
+
+/// `r` on Accept several's question: the chosen reports one by one, each at the revision it was chosen at, read only (Space or Enter for
+/// the next, q or Esc back to the question).
+fn read_chosen(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    b: &agora_tui::board::Board,
+    list: &[agora_tui::board::review_batch::Choice],
+) {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    for (n, choice) in list.iter().enumerate() {
+        let Some((_, card)) = b
+            .cards()
+            .into_iter()
+            .find(|(_, card)| card.task_id == choice.task_id)
+        else {
+            continue;
+        };
+        let mut lines = match read_report(say, session, b, card, choice.revision) {
+            Ok(report) => agora_tui::board::review_lines(&choice.title, &report, false, &text),
+            Err(line) => vec![line, String::new()],
+        };
+        lines.pop();
+        lines.push(say.text(
+            key!("tui-batch-read-keys"),
+            &[
+                ("at", Arg::Num(i64::try_from(n + 1).unwrap_or(0))),
+                ("total", Arg::Num(i64::try_from(list.len()).unwrap_or(0))),
+            ],
+        ));
+        loop {
+            match ask.answer(&lines, Duration::from_secs(600)) {
+                Some(b' ' | b'\r' | b'\n') => break,
+                Some(b'q' | 0x1b | 3) | None => return,
+                Some(_) => {}
+            }
+        }
     }
 }
 

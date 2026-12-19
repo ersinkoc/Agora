@@ -24,7 +24,7 @@ no task prompt. An agent can include `status: "review"` in `task_list` to see it
 
 To accept several reports at once, choose **Choose several** at the head of Review, choose the cards (or **Choose all**), then
 **Accept N…**: the list shows each report before you confirm, and a report that changed after you chose it is not accepted.
-**Choose several** is in the web window only; the terminal client accepts one report at a time.
+In the terminal client, Space chooses a Review card, `*` chooses all shown (or none), and `A` shows the chosen reports and asks before it accepts them.
 
 ## Give a task
 
@@ -149,7 +149,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens board settings. |
 | Details | **Details** reads the task description, dependencies, and history. | `d` reads task details. `t` in the details asks to take back the current assignment. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
-| Review | **Read report**, then **Accept** or **Return to Backlog**. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. |
+| Review | **Read report**, then **Accept** or **Return to Backlog**. **Choose several** accepts several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
 | Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |
 | Close the board | Esc or the close button. | `q` or Esc. |
 

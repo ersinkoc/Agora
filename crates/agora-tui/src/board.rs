@@ -21,6 +21,7 @@ use ratatui::Frame;
 use crate::client::Configs;
 use crate::render::{plain, Text};
 
+pub mod review_batch;
 pub mod tasks;
 
 /// A board's columns over the statuses the board already has: Backlog (nobody holds it), Doing (an agent holds it), Review (a report
@@ -72,6 +73,8 @@ pub struct Card {
     pub fields: Option<agora_protocol::v1::TaskFields>,
     /// ADR-0169 decision 7: where the card is in its flow; `None` when it is in none.
     pub flow_run: Option<agora_protocol::v1::TaskFlowRun>,
+    /// t-10875: chosen for Accept several (the console sets it from its [`review_batch::Batch`]).
+    pub chosen: bool,
 }
 
 /// The recorded assignment and the workspace it can still open on this window.
@@ -316,6 +319,11 @@ pub struct Board {
     pub flow: Option<String>,
     /// ADR-0169 decision 7: the flow the owner can stop on this board (enabled or paused on its budget): its name and hash.
     pub flow_stop: Option<FlowStopTarget>,
+    /// t-10875: the person may accept several reports here (the console decides: the owner, a board that is not frozen); the keys line
+    /// then offers it while two or more reports wait.
+    pub may_choose: bool,
+    /// t-10875: how many reports are chosen while the person chooses; `None` otherwise.
+    pub choosing: Option<usize>,
 }
 
 /// The flow in force on a board as `FlowStop` names it.
@@ -793,6 +801,7 @@ pub fn board_for_writer(
             handoff_history,
             fields: task.fields.clone(),
             flow_run: task.flow_run.clone(),
+            chosen: false,
             task_id: task.task_id.clone(),
             title: one_line(&task.title, TITLE_MAX),
             owner: owner.to_owned(),
@@ -888,6 +897,8 @@ pub fn board_for_writer(
         held_total,
         flow: flow_line(s, project_id, writer, t),
         flow_stop: flow_stop_target(s, project_id, writer),
+        may_choose: false,
+        choosing: None,
     }
 }
 
@@ -1160,7 +1171,13 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
             } else {
                 card.title.clone()
             };
-            let mut line = format!("  {title}");
+            // t-10875: while the person chooses, each Review card says whether it is chosen.
+            let mut line = match b.choosing {
+                Some(_) if card.column == Column::Review && card.review_revision != 0 => {
+                    format!("  {} {title}", if card.chosen { "[x]" } else { "[ ]" })
+                }
+                _ => format!("  {title}"),
+            };
             if let Some(fields) = &card.fields {
                 if fields.priority() != agora_protocol::v1::TaskPriority::Unspecified {
                     line.push_str(" · ");
@@ -1478,6 +1495,20 @@ pub fn draw_board(
         controls
     };
     let mut keys = Vec::new();
+    // t-10875: while choosing, only the keys that choose, accept or stop choosing.
+    if let Some(chosen) = b.choosing {
+        keys.push(t(
+            key!("tui-batch-keys"),
+            &[("count", Arg::Num(i64::try_from(chosen).unwrap_or(0)))],
+        ));
+        let mut heads = vec![head, Line::styled(controls, dim)];
+        heads.extend(b.flow.as_ref().map(|flow| Line::styled(flow.clone(), dim)));
+        parts(f, &heads, body, footer(banner, notice, keys.join(" · ")));
+        return;
+    }
+    if b.may_choose && review_batch::choosable(b).len() >= 2 {
+        keys.push(t(key!("tui-batch-start-key"), &[]));
+    }
     if b.task_actions.create {
         keys.push(t(key!("tui-task-create-key"), &[]));
     }
