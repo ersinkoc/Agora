@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toHex } from './approval';
 import type { AgentTileModel } from '../model';
-import { HOLDER_CONFINED_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, confinedStopping, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
+import { HOLDER_CONFINED_CAPABILITY, HOLDER_CONFINED_TERMINALS_CAPABILITY, NODE_RESTART_CAPABILITY, RESTART_DECISION_MS, confinedStopping, nodeRestartMessage, restartAgentsLines, restartErrorKey, restartable, signRestart, updateAgentsLines } from './nodeRestart';
 import { applyEvent, emptyView, machines } from './view';
 
 interface Case { name: string; node_id: string; expires_at_ms: number; nonce: string; signed_hex: string }
@@ -57,6 +57,14 @@ describe('a machine\'s restart from the window', () => {
     expect(machines(v).find((x) => x.id === 'n1')?.capabilities).toContain(HOLDER_CONFINED_CAPABILITY);
   });
 
+  it('keeps the terminals word past the first forty-eight too (ADR-0160 Amendment B)', () => {
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'hub', seq: 1, body: 'nodeLink', nodeLink: { nodeId: 'n1', up: true, generation: 3, reason: 1 } } as never);
+    const many = Array.from({ length: 50 }, (_, i) => `a.word${String(i).padStart(2, '0')}.v1`);
+    applyEvent(v, 2, { producerId: 'hub', seq: 2, body: 'nodeCapabilitiesChanged', nodeCapabilitiesChanged: { nodeId: 'n1', generation: 3, capabilities: { names: [...many, HOLDER_CONFINED_TERMINALS_CAPABILITY] } } } as never);
+    expect(machines(v).find((x) => x.id === 'n1')?.capabilities).toContain(HOLDER_CONFINED_TERMINALS_CAPABILITY);
+  });
+
   it('says each refusal and what happens to the agents in words', () => {
     expect(restartErrorKey('node.restart_too_soon')).toBe('machine-restart-err-too-soon');
     expect(restartErrorKey('node.policy_denied')).toBe('machine-restart-err-policy');
@@ -90,6 +98,30 @@ describe('what a restart or an update does to a machine\'s agents', () => {
     expect(confinedStopping(m({ agentsRunning: 1 }), agents)).toBe(1);
     expect(confinedStopping(m(), [])).toBe(0);
     expect(confinedStopping(m({ capabilities: [HOLDER_CONFINED_CAPABILITY] }), agents)).toBe(0);
+  });
+
+  // ADR-0160 Amendment B: the terminals word keeps the confined agents that have a terminal; the adapters (no terminal) and the ones whose
+  // kind the window does not know still stop; the wider word wins if a list holds both.
+  it('counts only the confined adapters as stopping on a machine that keeps its confined terminals', () => {
+    const mixed = [
+      agent('t1', { confinement: 'worktree', terminal: true }),
+      agent('t2', { confinement: 'worktree-offline', terminal: true }),
+      agent('c1', { confinement: 'worktree', terminal: false }),
+      agent('u1', { confinement: 'worktree' }),
+      agent('o1', { confinement: 'off', terminal: false }),
+      agent('x1', { confinement: 'worktree', terminal: true, closed: true }),
+    ];
+    const caps = [HOLDER_CONFINED_TERMINALS_CAPABILITY];
+    expect(confinedStopping(m({ os: 'macos', agentsRunning: 5 }), mixed)).toBe(4);
+    expect(confinedStopping(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed)).toBe(2);
+    expect(confinedStopping(m({ os: 'macos', agentsRunning: 1, capabilities: caps }), mixed)).toBe(1);
+    expect(confinedStopping(m({ os: 'macos', capabilities: [...caps, HOLDER_CONFINED_CAPABILITY] }), mixed)).toBe(0);
+    expect(restartAgentsLines(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed))
+      .toEqual([['machine-restart-agents-confined-stop', 2], ['machine-restart-agents-others-kept', 3]]);
+    expect(updateAgentsLines(m({ os: 'macos', agentsRunning: 5, capabilities: caps }), mixed))
+      .toEqual([['machine-update-agents-confined-stop', 2], ['machine-update-agents-others-keep', 3]]);
+    // Only terminals confined: nothing stops.
+    expect(restartAgentsLines(m({ os: 'macos', agentsRunning: 2, capabilities: caps }), mixed.slice(0, 2))).toEqual([['machine-restart-agents-kept', 2]]);
   });
 
   it('does not count a confined agent the window cannot match to the machine (a renamed one, another id)', () => {

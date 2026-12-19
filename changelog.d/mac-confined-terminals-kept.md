@@ -1,0 +1,1 @@
+- On a Mac, the restart and update dialogs no longer list a confined **terminal** agent as stopping once the machine's agent keeper has kept one: they count as kept, and only confined chat agents are listed as stopping (ADR-0160 Amendment B).

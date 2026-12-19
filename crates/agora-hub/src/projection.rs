@@ -136,6 +136,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0160 Amendment A decision 7 (t-6584 step 8): the restart and update dialogs count a machine's confined agents as kept only
     // where the machine keeps them.
     agora_protocol::handshake::NODE_HOLDER_CONFINED_V1,
+    // ADR-0160 Amendment B (t-10836): and that a macOS node keeps its confined terminal agents, not its adapters.
+    agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
     agora_protocol::handshake::BOARD_TASK_ANCHORS_V1,
     // ADR-0155 slice 2 (t-2128): the window offers the leader's permission on a machine's own board only where that machine keeps it.
@@ -4659,6 +4661,22 @@ pub(crate) mod tests {
         assert_eq!(
             published_capabilities(&names),
             ["node.holder.confined.v1", "node.restart.v1"]
+        );
+    }
+
+    /// ADR-0160 Amendment B (t-10836): the window also learns which machines keep their confined terminal agents only.
+    #[test]
+    fn the_window_learns_which_machines_keep_their_confined_terminals() {
+        let names: Vec<String> = [
+            agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1,
+            agora_protocol::handshake::NODE_RESTART_V1,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            published_capabilities(&names),
+            ["node.holder.confined_terminals.v1", "node.restart.v1"]
         );
     }
 

@@ -63,7 +63,7 @@ function nodeCapabilities(names: readonly string[]): string[] {
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the
   // window ("Restart Agora on this machine"), and ADR-0160 Amendment A (t-6584 step 8): whether it keeps its confined agents through
   // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192).
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'mesh.broadcast.v1', 'team_chat.post.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'mesh.broadcast.v1', 'team_chat.post.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.

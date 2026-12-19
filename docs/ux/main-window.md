@@ -378,9 +378,11 @@ it where the machine takes a restart from the window (it runs under a service th
 on). The confirm says what happens to its agents: on Linux and macOS they keep running and Agora takes them up again, except those
 confined to their folder, which stop and come back as the machine's Resume setting says (F2662, t-6589). On a machine that offers
 `node.holder.confined.v1` (ADR-0160 Amendment A decision 7, t-6584 step 8: its `sandbox.hold` is on, the default, on Linux with a live
-holder session of link version 7; not macOS until its real-run proof; a machine whose holder is gone, or that has had none yet, does not) those
+holder session of link version 7; a machine whose holder is gone, or that has had none yet, does not) those
 keep running too, and the confirm counts every agent as kept: per machine, so an
-agent its holder could not take still stops. On Windows they all stop and come back
+agent its holder could not take still stops. A macOS machine offers `node.holder.confined_terminals.v1` instead (ADR-0160 Amendment B,
+t-10836) once its holder has kept a confined terminal agent: the confirm then counts as stopping only the confined agents with no
+terminal (adapters), and the terminal ones as kept. On Windows they all stop and come back
 that way. **Cancel** is the focused answer; **Restart** signs the decision with this device,
 and the machine checks it itself. The dialog then follows the machine: "Restarting…" until its link is back as a new one, then
 "Restarted"; after 2 minutes, "not back yet" with where to look on that machine. A refusal is said in words (a restart within 2 minutes
@@ -439,7 +441,7 @@ machine itself.
 from the hub (`node.update.v1`) and names its release target and update channel, and the hub keeps a release of that channel newer
 than what the machine runs and not newer than the hub itself. The dialog says what will happen before anything is sent: the version
 now and the new one, the channel, how many agents keep running (and how many confined to their folder stop, as for a restart, none on a machine that offers
-`node.holder.confined.v1`), and that the machine restarts its node (and goes back to the version it
+`node.holder.confined.v1`, and only the adapters on one that offers `node.holder.confined_terminals.v1`), and that the machine restarts its node (and goes back to the version it
 runs if the new one does not start). **Cancel** is first and focused; **Update to X** signs this device's decision over exactly that
 release and sends it. The dialog names the machine by its id too when that differs from its name, and, since the window does not know
 which machine runs the hub, always says that on the hub's machine the hub shares the program and starts with the new version next time

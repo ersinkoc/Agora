@@ -1602,6 +1602,9 @@ pub struct PolicyOffers {
     /// ADR-0160 Amendment A decision 7 (t-6584 step 8): this node keeps its confined agents through a restart (its holder does, under
     /// the `sandbox.hold` it started with). Not policy alone: it changes when the holder in use does.
     pub holder_confined: bool,
+    /// ADR-0160 Amendment B: this node keeps its confined terminal agents (not its adapters) through a restart, on the evidence of its
+    /// keeper session (`holder::holder_confined_terminals_offered`). Never together with `holder_confined`.
+    pub holder_confined_terminals: bool,
 }
 
 /// What this machine's policy lets a link offer now: read at each dial, and again while a link is up ([`offers_changed`]).
@@ -1619,6 +1622,8 @@ fn offers_for(
         restart: crate::updates::restart_offered_for(state_dir),
         remote_access: crate::remote_access::offered_for(state_dir),
         holder_confined: holder.is_some_and(crate::holder::HolderConfined::offered),
+        holder_confined_terminals: holder
+            .is_some_and(crate::holder::HolderConfined::terminals_offered),
     }
 }
 
@@ -1628,6 +1633,13 @@ fn holder_confined_capability(offers: &PolicyOffers) -> Option<&'static str> {
     offers
         .holder_confined
         .then_some(agora_protocol::handshake::NODE_HOLDER_CONFINED_V1)
+}
+
+/// ADR-0160 Amendment B: `node.holder.confined_terminals.v1` while the dial's offers say this node keeps its confined terminal agents
+/// (and not its adapters) through a restart; never in the fixed list, and never with the other word.
+fn holder_confined_terminals_capability(offers: &PolicyOffers) -> Option<&'static str> {
+    (offers.holder_confined_terminals && !offers.holder_confined)
+        .then_some(agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1)
 }
 
 /// Resolves once the connection the hub took has been up for [`OFFERS_STEADY`] and the machine's policy now offers something
@@ -1861,6 +1873,7 @@ where
     // ADR-0160 Amendment A decision 7 (t-6584 step 8): offered only while this node keeps its confined agents through a restart, so the
     // window's restart and update dialogs count them as kept on this machine only then.
     capabilities.extend(holder_confined_capability(&offers));
+    capabilities.extend(holder_confined_terminals_capability(&offers));
     // ADR-0067 Amendment A3 (t-6760): offered only where the program installed the runner and the policy allows it.
     if offers.remote_access {
         capabilities.push(agora_protocol::handshake::REMOTE_ACCESS_V1);
@@ -4836,6 +4849,29 @@ mod tests {
             Some(NODE_HOLDER_CONFINED_V1)
         );
         assert!(!CAPABILITIES.contains(&NODE_HOLDER_CONFINED_V1));
+    }
+
+    /// ADR-0160 Amendment B: the terminals word follows its own offer, never the fixed list, and never with the other word.
+    #[test]
+    fn a_node_offers_its_confined_terminals_only_on_its_own_evidence() {
+        use agora_protocol::handshake::NODE_HOLDER_CONFINED_TERMINALS_V1 as WORD;
+        assert_eq!(
+            holder_confined_terminals_capability(&PolicyOffers::default()),
+            None
+        );
+        let kept = PolicyOffers {
+            holder_confined_terminals: true,
+            ..PolicyOffers::default()
+        };
+        assert_eq!(holder_confined_terminals_capability(&kept), Some(WORD));
+        let both = PolicyOffers {
+            holder_confined: true,
+            ..kept
+        };
+        assert_eq!(holder_confined_terminals_capability(&both), None);
+        assert!(!CAPABILITIES.contains(&WORD));
+        // A node with no probe never offers it.
+        assert!(!offers_for(None, None).holder_confined_terminals);
     }
 
     /// ADR-0175 decision 5 (t-6332): a node with a mesh offers to keep the hub's team statement, team writer or not; one without a mesh

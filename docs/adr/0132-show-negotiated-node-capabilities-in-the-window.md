@@ -80,3 +80,5 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
   first 32 of the sorted list and its fixed keep-list: on a machine that offers all 33 published words it loses the last in sort order,
   `workspaces.v1`, so it no longer offers that machine's workspace clean-up until it updates (agent-246's read; in the question to the
   maintainer).
+- 2026-12-19 (t-10836, ADR-0160 Amendment B): `node.holder.confined_terminals.v1` joins the published list (37 of the 48 at the build) and
+  the window's keep-list, so a machine that offers it keeps it past the cut. No message changes shape.

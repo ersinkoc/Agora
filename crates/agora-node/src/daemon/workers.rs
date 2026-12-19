@@ -1352,15 +1352,16 @@ fn take_up_confinement(
     entry: &crate::ledger::Entry,
     pid: u32,
     holder: u32,
-) {
+) -> bool {
     let id = AgentId::new(entry.agent_id.clone());
     let file = taken_launch_file(cfg, entry, pid);
     if confined_take_up(entry, pid, holder) {
         sup.take_up_confinement(&id, Some(entry.namespaced), file);
-        return;
+        return true;
     }
     sup.take_up_confinement(&id, None, file);
     counted_unconfined(ledger, entry);
+    false
 }
 
 /// t-6584 step 5: whether the run the holder reports as `pid` is the very process the ledger recorded for `entry` (pid, start time,
@@ -1584,7 +1585,11 @@ pub(super) fn take_up_held(
             });
             continue;
         }
-        take_up_confinement(sup, ledger, cfg, &entry, held_pid, session.pid);
+        // ADR-0160 Amendment B decision 2: a confined terminal agent taken up after its fresh check is evidence that this keeper keeps
+        // them (`holder_confined_terminals_offered`).
+        if take_up_confinement(sup, ledger, cfg, &entry, held_pid, session.pid) {
+            session.note_confined_kept();
+        }
         // t-10311: the node before may have launched this run forked, under an id it wrote before the spawn and ended before recording.
         if let Some(fork) = entry.launch_fork_of_held() {
             sup.take_launch_fork(&AgentId::new(id.clone()), fork);

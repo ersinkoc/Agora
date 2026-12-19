@@ -67,10 +67,14 @@ export function restartErrorKey(code: string | undefined): string {
 
 /** The capability of a machine whose terminal holder keeps its confined agents through a restart or an update (ADR-0160 Amendment A
  *  decision 7, t-6584 step 8). A machine offers it while its `sandbox.hold` is on (the default; as the machine's Agora started), on
- *  Linux, whose holder runs the confining step, with a live holder session of link version 7 (not macOS until its real-run proof:
- *  a macOS holder from before step 7 speaks version 7 too). The count stays per machine: an agent the holder could not take still
+ *  Linux, whose holder runs the confining step, with a live holder session of link version 7 (macOS has the word of
+ *  [`HOLDER_CONFINED_TERMINALS_CAPABILITY`] instead: its holder keeps terminal agents only). The count stays per machine: an agent the holder could not take still
  *  stops. */
 export const HOLDER_CONFINED_CAPABILITY = 'node.holder.confined.v1';
+
+/** ADR-0160 Amendment B: a machine whose holder keeps its confined terminal agents and not its confined adapters (macOS, on the evidence
+ *  of its keeper's session). Never offered with [`HOLDER_CONFINED_CAPABILITY`], which says both and wins if a list holds both. */
+export const HOLDER_CONFINED_TERMINALS_CAPABILITY = 'node.holder.confined_terminals.v1';
 
 /** F2662 (t-6439, t-6589): how many of a machine's running agents stop when its Agora restarts or updates, on any system: those
  *  confined to their folder, which the node starts itself and which end with it, unless the machine says its holder keeps them
@@ -80,8 +84,10 @@ export function confinedStopping(
   agents: readonly AgentTileModel[],
 ): number {
   if (m.capabilities?.includes(HOLDER_CONFINED_CAPABILITY)) return 0;
+  // The terminals word keeps the confined agents that have a terminal; only the adapters (no terminal) stop with the node.
+  const terminalsKept = m.capabilities?.includes(HOLDER_CONFINED_TERMINALS_CAPABILITY) === true;
   const confined = agents.filter((a) => !a.closed && machineKey(a) === m.id
-    && (a.confinement === 'worktree' || a.confinement === 'worktree-offline')).length;
+    && (a.confinement === 'worktree' || a.confinement === 'worktree-offline') && !(terminalsKept && a.terminal === true)).length;
   return Math.min(confined, m.agentsRunning);
 }
 

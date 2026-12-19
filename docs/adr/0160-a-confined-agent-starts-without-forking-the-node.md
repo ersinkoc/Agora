@@ -357,6 +357,16 @@ pushed.
     It is read at each dial and while a link is up, so a change redials once. The hub agrees on the word and publishes it: its
     published list was raised from 32 to 48 for it, on the maintainer's word (ADR-0132). The window keeps the word past the cut, and
     its dialogs then count such a machine's confined agents as kept.
+  - Amendment B (t-10836), the macOS word. A macOS node offers `node.holder.confined_terminals.v1` while its `sandbox.hold` is on, it
+    has a live keeper session of link version 7 or later, and that session has kept a confined terminal agent
+    (`holder::holder_confined_terminals_offered`): `HolderSession::start_confined` answered `Ok`, or the take-up of a held confined
+    agent passed its fresh check (`daemon/workers.rs`, `note_confined_kept`). The evidence is a flag of the session: a new session, or
+    a new node, starts with none. It is read at each dial and while a link is up like the other word, so the first confined start
+    redials once. The word is never offered with `node.holder.confined.v1` (they are for different systems, and the capability
+    function drops it if the other is on). The hub agrees on it and publishes it (37 of the 48 words, counted at the build). The
+    window's `confinedStopping` counts only the confined agents without a terminal as stopping on a machine with the word (an agent
+    whose terminal is not known counts as stopping), and the word joins the window's keep-list. Not in this slice: the `agora doctor`
+    line for a macOS keeper that answered `NotHere`.
 - **What differs from the text above:**
   - **A switch.** A confined start goes through the holder unless the node's policy says `sandbox.hold = off` (any value but `on`
     or `off` is off too, and a line not understood). It is read when the node starts, as every policy line is. `agora doctor` says
