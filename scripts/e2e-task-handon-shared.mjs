@@ -136,6 +136,8 @@ try {
     console.log(`board rows: ${JSON.stringify(await page.locator('aside.shell-side button').evaluateAll((bs) => bs.map((b) => b.innerText.replace(/\s+/g, ' '))))}`);
     check(!!shownRow, 'the window lists the project with its one task on the shared board');
     await rows.first().click();
+    // A project opens on its Overview (ADR-0024 Amendment C, S4): its cards are on the Tasks tab.
+    await page.locator('main[data-place="board"] [data-project-view="columns"]').click();
     await page.locator('main[data-place="board"]').getByRole('button', { name: `Details for ${title}` }).click();
   } else {
     await page.getByRole('tab', { name: 'Projects', exact: true }).click();
