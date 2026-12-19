@@ -105,11 +105,11 @@ try {
     check((await page.locator(rows, { hasText: body }).first().locator('.chat-mailbox__from, .team-msg__from').textContent()) === 'You',
       `the row still says it is this window's own after reload ${round}`);
   }
-  // And it is in "From me", where the shell's mailbox shows its folders. The old frame keeps its side-panel list and has no folders
-  // (t-5993), so there the rows checked above are all there is to look at.
+  // And it is under "From me", the mailbox's chip above the messages (t-11057; it was a folder, t-5993). The old frame keeps its side-panel
+  // list and has no chips, so there the rows checked above are all there is to look at.
   if (await shellShown(page)) {
-    const fromMe = page.locator('button', { hasText: /^From me/ }).locator('visible=true').first();
-    check(await fromMe.waitFor({ timeout: 15000 }).then(() => true, () => false), 'the mailbox shows its From me folder');
+    const fromMe = page.locator('.chat-mailbox__filters [role="radio"]', { hasText: /^From me$/ }).locator('visible=true').first();
+    check(await fromMe.waitFor({ timeout: 15000 }).then(() => true, () => false), 'the mailbox shows its From me chip');
     await fromMe.click();
     check(await page.locator(rows, { hasText: body }).first().waitFor({ timeout: 15000 }).then(() => true, () => false), 'the post is in From me after the reloads');
   }

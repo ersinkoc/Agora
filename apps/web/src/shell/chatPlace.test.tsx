@@ -7,10 +7,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoAgents, demoMachines, demoMessages } from '../fixtures';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import { setChatFocus } from '../components/chatFocus';
+import { teamUnread } from '../components/UnreadChip';
 import { setTeamChatPostAccess } from '../net/teamChatPost';
 import { roomKey, talkKey } from '../net/chatRooms';
 import type { MachineModel, MessageModel } from '../net/view';
@@ -56,7 +57,8 @@ describe('Team chat’s second area', () => {
     draw(undefined);
     const text = rows().map((r) => r.textContent ?? '');
     expect(text[0]).toContain('All messages');
-    expect(text[0]).toContain(String(held.length));
+    // agent-272's read (t-11057): All messages counts the unread by the badge's rule, the number the icon bar shows.
+    expect(text[0]).toContain(t('agent-unread', { count: teamUnread(demoAgents) }));
     expect(text).toEqual(expect.arrayContaining([expect.stringContaining('Everyone in login-fix'), expect.stringContaining('Everyone in ui-polish')]));
     // t-4476: wrongstack · rose's 2 unread are claude · amber's two direct messages: its conversation's, not ui-polish's room.
     expect(text.find((s) => s.includes('Everyone in ui-polish'))).not.toContain('unread');
@@ -73,11 +75,15 @@ describe('Team chat’s second area', () => {
     expect(empty?.querySelector('[data-chat-room]')?.textContent).toBe('Everyone in ui-polish');
   });
 
-  it('lets a room’s or a conversation’s name take a second line before it is cut (t-4667)', () => {
+  it('keeps a room’s or a conversation’s name on one line, cut by the row, the whole name in its title (t-11057, was t-4667)', () => {
     const css = readFileSync('src/shell/shell.css', 'utf8').replace(/\s+/g, ' ');
     const rule = /\[data-chat-room\] b, \[data-chat-talk\] b \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toContain('white-space: normal');
-    expect(rule).toContain('-webkit-line-clamp: 2');
+    expect(rule).not.toContain('white-space: normal');
+    expect(rule).not.toContain('line-clamp');
+    draw(undefined);
+    const talk = rows().find((r) => r.textContent?.includes('claude · amber and wrongstack · rose'));
+    expect(talk?.querySelector('[data-chat-talk]')?.getAttribute('title')).toBe('claude · amber and wrongstack · rose');
+    expect(talk?.querySelector('.kit-row__label')).not.toBeNull();
   });
 
   it('chooses a room for the main area, which shows only its project’s messages, and the crumb names it', () => {
@@ -144,9 +150,14 @@ describe('Team chat’s second area', () => {
       { id: 'flow-1', channel: '', project: 'p1', atMs: 3, title: 'T', flow: { name: 'triage', text: 'Look at it' } },
       { id: 'mine-1', channel: '', project: 'p1', atMs: 2, personal: true, title: 'Mine' },
     ];
-    const ids = (item: string | undefined) => chatFolderView(item, demoAgents, demoMessages, notices).shownNotices.map((n) => n.id);
-    expect(ids(undefined)).toEqual(['flow-1', 'mine-1']);
-    expect(ids('to-me')).toEqual(['flow-1']);
-    for (const folder of ['from-me', 'needs-reply', 'activity']) expect(ids(folder)).toEqual([]);
+    // t-11057: an old filter folder's address is All messages with that chip on (the mailbox filters the notices by its chip).
+    const view = (item: string | undefined) => chatFolderView(item, demoAgents, demoMessages, notices);
+    expect(view(undefined).shownNotices.map((n) => n.id)).toEqual(['flow-1', 'mine-1']);
+    for (const filter of ['to-me', 'from-me', 'needs-reply'] as const) {
+      expect(view(filter)).toMatchObject({ folderKey: 'all', filter, activity: false, scope: 'all' });
+    }
+    expect(view('activity')).toMatchObject({ folderKey: 'all', filter: 'all', activity: true });
+    expect(view('chan:#project')).toMatchObject({ folderKey: 'all', scope: 'all' });
+    expect(view('chan:project')).toMatchObject({ folderKey: 'all', scope: 'all' });
   });
 });

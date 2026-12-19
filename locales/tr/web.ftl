@@ -3161,6 +3161,8 @@ team-chat-post-nobody = Kimseye ulaşmadı: gönderildiği ajanlardan hiçbirine
 team-chat-post-nobody-tag = Ulaşmadı
 team-chat-post-too-long = Çok uzun: bir mesaj en fazla 4096 bayt olabilir.
 team-chat-post-gone = O ajan artık bu projede çalışmıyor.
+# t-11057: All messages, reading a message no running agent's project holds: the composer has no target until one is chosen.
+team-chat-post-choose = Kime yazacağınızı seçin.
 team-chat-post-offline = O ajanın makinesi çevrimdışı.
 team-chat-post-old-machine = O ajanın makinesi bir kişinin mesajını alamayan eski bir sürüm çalıştırıyor.
 team-chat-post-rate = Bir dakikada çok fazla mesaj. Biraz bekleyip yeniden gönderin.
@@ -4951,8 +4953,29 @@ team-chat-folder-to-me = Bana gelen
 team-chat-folder-from-me = Gönderdiklerim
 team-chat-folder-needs-reply = Yanıt bekleyen
 team-chat-folder-activity = Etkinlik
-team-chat-folder-channels = Kanallar
+# t-11057: the list's group of rooms (each project's Everyone, and any other channel by its name).
+team-chat-folder-rooms = Odalar
 team-chat-folder-direct = Doğrudan
+# t-11057: the chips above the messages; To me, From me and Needs a reply are the team-chat-folder-* words.
+team-chat-filters = Mesajları süz
+team-chat-filter-all = Tümü
+# t-11057: the × beside "Reply to <name>" in the composer: back to the room's Everyone (or the first target).
+team-chat-reply-cancel = Bunun yerine { $to } için yaz
+# t-11057: each empty list says what would be in it.
+team-chat-empty-search-title = Eşleşen mesaj yok
+team-chat-empty-search-hint = Başka sözcükler deneyin ya da aramayı temizleyin.
+team-chat-empty-to-me-title = Size henüz yazılan bir şey yok
+team-chat-empty-to-me-hint = Bir ajan ya da bir akış size yazdığında burada görünür.
+team-chat-empty-from-me-title = Burada henüz bir şey yazmadınız
+team-chat-empty-from-me-hint = Bir odaya ya da bir ajana yazdıklarınız burada görünür.
+team-chat-empty-needs-reply-title = Yanıtınızı bekleyen bir şey yok
+team-chat-empty-needs-reply-hint = Bir ajan size bir şey sorduğunda burada görünür.
+team-chat-empty-activity-title = Şimdilik yalnızca etkinlik var
+team-chat-empty-activity-hint = Kimin neyi başlatıp bitirdiğini görmek için Etkinliği göster'i açın.
+team-chat-empty-room-title = Bu odaya henüz kimse yazmadı
+team-chat-empty-room-hint = Bu projedeki herkese yazılan mesajlar burada görünür.
+team-chat-empty-talk-title = Bu ikisi henüz birbirine yazmadı
+team-chat-empty-talk-hint = Yazdıklarında mesajları burada görünür.
 team-chat-search = Ara
 team-chat-search-hint = Metin, gönderen, görev veya hash arayın
 team-chat-reply = Yanıtla

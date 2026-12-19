@@ -106,8 +106,10 @@ it('makes Everyone the first room only with access and blocks a stale phone link
     await act(async () => root.render(<ChatFolders {...props} />));
     expect([...host.querySelectorAll('button')].map(b => b.textContent)).not.toContain(t('everyone-room'));
     await act(async () => root.render(<Everyone.Provider value={{ fleet, machines, history: [], post: vi.fn() }}><ChatFolders {...props} /></Everyone.Provider>));
-    expect(host.querySelector('button')?.textContent).toBe(t('everyone-room'));
-    host.querySelector('button')!.click();
+    // t-11057: All messages is the list's overview row, first; Everyone comes right after it.
+    const buttons = [...host.querySelectorAll('button')];
+    expect(buttons.map(b => b.textContent)[1]).toBe(t('everyone-room'));
+    buttons[1]!.click();
     expect(props.pick).toHaveBeenCalledWith('everyone');
     await act(async () => root.render(<PhoneChat fleet={fleet} messages={[]} item="everyone" onFolder={vi.fn()} onBack={vi.fn()} onOpen={vi.fn()} />));
     expect(host.querySelector('textarea')).toBeNull();

@@ -50,7 +50,10 @@ const newKey = (): string => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()
  *  pins the target, so a draft is never sent where it was not written (another room chosen meanwhile, an agent gone). A room no running
  *  agent offers a target for gets no composer: it never falls back to another project. */
 // t-6063: `folded` (the phone's message screen) draws one line, Reply to the sender, until it is opened; a draft keeps it open.
-export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentId, replyNonce, folded }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; folded?: { open: boolean; onOpen: () => void } }) {
+// t-11057 (agent-272's read): `follow` (All messages, an agent's messages) is the room of the message being read: its Everyone is the target
+// until the person picks another, replies or types, like `room`; a message no room offers a target for leaves the target to the person's
+// pick, so the composer never writes to a project the person is not reading.
+export function TeamChatComposer({ fleet, room, follow, place = 'sidebar', replyToAgentId, replyNonce, folded }: { fleet: readonly AgentTileModel[]; room?: { projectId: string }; follow?: { projectId?: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; folded?: { open: boolean; onOpen: () => void } }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const roles = useAgentRoles();
@@ -58,6 +61,8 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   const [to, setTo] = useState('');
   const [body, setBody] = useState('');
   const [state, setState] = useState<{ busy: boolean; said?: string; error?: boolean }>({ busy: false });
+  // t-11057: Reply aimed the draft at one message's sender: the composer says so, with a way back to the room (or the first target).
+  const [replying, setReplying] = useState(false);
   const draftKey = useRef(newKey());
   const busyRef = useRef(false);
   const genRef = useRef(0);
@@ -65,7 +70,9 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   const pinnedByTyping = useRef(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
-  const everyone = room ? all.find((r) => r.agentId === '' && foldProjectId(r.projectId) === foldProjectId(room.projectId)) : undefined;
+  const everyoneOf = (projectId: string | undefined) => (projectId === undefined ? undefined : all.find((r) => r.agentId === '' && foldProjectId(r.projectId) === foldProjectId(projectId)));
+  const everyone = room ? everyoneOf(room.projectId) : undefined;
+  const followed = !room && follow ? everyoneOf(follow.projectId) : undefined;
   const replyTarget = replyToAgentId ? all.find((r) => r.agentId === replyToAgentId) : undefined;
   const latestReplyTarget = useRef(replyTarget);
   latestReplyTarget.current = replyTarget;
@@ -73,6 +80,7 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
     if (!replyNonce) return;
     pinnedByTyping.current = false;
     setTo(latestReplyTarget.current ? keyOf(latestReplyTarget.current) : '');
+    setReplying(!!latestReplyTarget.current);
     bodyRef.current?.focus();
   }, [replyNonce]);
   const reloadKey = `team-chat:${place}:${room ? foldProjectId(room.projectId) : ''}`;
@@ -104,7 +112,7 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
   if (!access || all.length === 0 || (room && !everyone)) return null;
   // A picked or pinned target that is no longer offered sends nowhere until the person picks again (never the first project's instead).
   const picked = to === '' ? undefined : all.find((r) => keyOf(r) === to);
-  const chosen = to === '' ? everyone ?? replyTarget ?? all[0]! : picked;
+  const chosen = to === '' ? (follow && !room ? followed : everyone ?? replyTarget ?? all[0]!) : picked;
   const bytes = postBytes(body);
   const tooLong = bytes > TEAM_CHAT_MAX_BYTES;
   const canSend = !state.busy && bytes > 0 && !tooLong && chosen !== undefined;
@@ -126,7 +134,8 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
       if (genRef.current !== gen) return;
       setBody('');
       draftKey.current = newKey();
-      if (pinnedByTyping.current) { pinnedByTyping.current = false; setTo(''); }
+      if (pinnedByTyping.current || replying) { pinnedByTyping.current = false; setTo(''); }
+      setReplying(false);
       setState({ busy: false, said: posted.delivered === 0 ? t('team-chat-post-nobody') : t('team-chat-post-sent', { count: posted.delivered }) });
     } catch (e) {
       if (genRef.current !== gen) return;
@@ -136,14 +145,25 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
       if (genRef.current === gen) busyRef.current = false;
     }
   };
+  const fallback = everyone ?? (follow && !room ? followed : all[0]);
+  const replyShown = replying && picked !== undefined && picked.agentId !== '' && fallback !== undefined && keyOf(fallback) !== keyOf(picked);
   return <form className="team-composer" aria-label={t('team-chat-post-label')} onSubmit={(e) => { e.preventDefault(); void send(); }}>
+    {replyShown && <div className="team-composer__reply" data-team-reply="">
+      <Icon name="chat" className="size-3.5 flex-none text-muted" />
+      <span className="min-w-0 flex-1 truncate">{t('team-chat-reply-to', { name: picked.label })}</span>
+      <button type="button" className="ide-iconbtn" disabled={state.busy} data-team-reply-cancel=""
+        aria-label={t('team-chat-reply-cancel', { to: fallback.label })} title={t('team-chat-reply-cancel', { to: fallback.label })}
+        onClick={() => edit(() => { pinnedByTyping.current = false; setReplying(false); setTo(''); })}>
+        <Icon name="close" className="size-3.5" />
+      </button>
+    </div>}
     {/* t-4240: the window's own menu, as "All projects ▾" in the Agents list (keyboard included), not the browser's select; each
         project's name heads its group. */}
     <div className="team-composer__to">
       <span className="team-composer__label" aria-hidden>{t('team-chat-post-to')}</span>
       <Menu label={chosen ? `${t('team-chat-post-to')}: ${chosen.label}` : t('team-chat-post-to')} align="start" disabled={state.busy} className="team-composer__pick kit-btn kit-btn--sm"
         items={() => groups.flatMap((g): MenuItem[] => g.options.map((r, i) => ({
-          label: r.label, hint: roleWords(roles.get(r.agentId)?.role, roles.get(r.agentId)?.away), checked: chosen !== undefined && keyOf(r) === keyOf(chosen), run: () => edit(() => { pinnedByTyping.current = false; setTo(keyOf(r)); }),
+          label: r.label, hint: roleWords(roles.get(r.agentId)?.role, roles.get(r.agentId)?.away), checked: chosen !== undefined && keyOf(r) === keyOf(chosen), run: () => edit(() => { pinnedByTyping.current = false; setReplying(false); setTo(keyOf(r)); }),
           ...(i === 0 ? { heading: visible(g.project), divider: g !== groups[0] } : {}),
         })))}>
         <span className="min-w-0 truncate" data-team-to>{chosen?.label ?? t('team-chat-post-pick')}</span><Icon name="chevronDown" className="size-3.5 flex-none" />
@@ -155,7 +175,7 @@ export function TeamChatComposer({ fleet, room, place = 'sidebar', replyToAgentI
       onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
     <div className="team-composer__foot">
       <span className={`team-composer__said${state.error || tooLong ? ' text-danger' : ''}`} role="status" aria-live="polite">
-        {tooLong ? t('team-chat-post-too-long') : !chosen ? t('team-chat-post-gone') : state.said ?? t('team-chat-post-hint')}
+        {tooLong ? t('team-chat-post-too-long') : !chosen ? t(to === '' ? 'team-chat-post-choose' : 'team-chat-post-gone') : state.said ?? t('team-chat-post-hint')}
       </span>
       <button type="submit" className="kit-btn kit-btn--sm kit-btn--primary" disabled={!canSend}>{t('team-chat-post-send')}</button>
     </div>

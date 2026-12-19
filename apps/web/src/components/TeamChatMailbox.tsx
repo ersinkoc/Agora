@@ -1,12 +1,13 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { isOwnPost, useMineVersion } from '../net/teamChatPost';
+import { messageRoom, projectNames, roomKey } from '../net/chatRooms';
 import type { NoticeRowModel } from '../net/notices';
-import type { MessageModel } from '../net/view';
+import { TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { kindOf } from './AgentTile';
-import { AgentAvatar, FilterField, RoleBadge, Tag } from './kit';
+import { AgentAvatar, FilterField, RoleBadge, SegmentedControl, Tag, Toggle } from './kit';
 import { Icon } from './Icon';
 import { EmptyState } from './EmptyState';
 import { TaskRefContext } from './TaskRef';
@@ -18,6 +19,43 @@ import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxM
 /** A notice's words as its row shows them, for the search (t-6613). */
 function noticeWords(n: NoticeRowModel): string {
   return [n.channel, n.title ?? '', n.project, n.flow?.name ?? '', n.flow?.text ?? ''].join('\n').toLowerCase();
+}
+
+/** The chips above the messages (ADR-0024 Amendment C rule 2, t-11057): they filter whatever is open, All messages, a room or a talk. */
+export type ChatFilter = 'all' | 'to-me' | 'from-me' | 'needs-reply';
+const FILTERS: readonly { value: ChatFilter; key: string }[] = [
+  { value: 'all', key: 'team-chat-filter-all' }, { value: 'to-me', key: 'team-chat-folder-to-me' },
+  { value: 'from-me', key: 'team-chat-folder-from-me' }, { value: 'needs-reply', key: 'team-chat-folder-needs-reply' },
+];
+
+/** Whether a message passes a chip: To me is what others wrote, From me what this person wrote, Needs a reply a question to them. */
+export function passesFilter(filter: ChatFilter, m: MessageModel): boolean {
+  if (filter === 'to-me') return !isOwnPost(m.person);
+  if (filter === 'from-me') return isOwnPost(m.person);
+  if (filter === 'needs-reply') return parseMailboxMessage(m).needsReply;
+  return true;
+}
+
+/** The empty list's words: each view says what would be in it (t-11057). */
+function emptyWords(o: { searching: boolean; filter: ChatFilter; activityHidden: boolean; scope: string }): { title: string; hint: string } {
+  const pick = (k: string) => ({ title: t(`team-chat-empty-${k}-title`), hint: t(`team-chat-empty-${k}-hint`) });
+  if (o.searching) return pick('search');
+  if (o.filter !== 'all') return pick(o.filter);
+  if (o.activityHidden) return pick('activity');
+  if (o.scope === 'room') return pick('room');
+  if (o.scope === 'talk') return pick('talk');
+  return { title: t('empty-messages-title'), hint: t('empty-messages-hint') };
+}
+
+/** Whom a message went to, as Team chat names it (t-11057): a post to its project's channel (an agent's `#project`, a person's `#team`)
+ *  went to "Everyone in <project>", the room it is in; another channel is its name without the hash; else the agent's name. */
+export function toName(m: MessageModel, fleet: readonly AgentTileModel[], names: ReadonlyMap<string, string>): string {
+  if (!m.to.startsWith('#')) return visible(m.to);
+  if (m.person && m.to === TEAM_CHANNEL) return t('team-chat-post-everyone', { project: visible(m.person.project ?? m.person.projectId) });
+  const channel = visible(m.to).replace(/^#/, '');
+  if (channel !== 'project') return channel;
+  const at = messageRoom(m, fleet);
+  return at === undefined ? channel : t('team-chat-post-everyone', { project: visible(names.get(roomKey(at)) ?? at) });
 }
 
 export function msgKey(m: MessageModel): string {
@@ -100,6 +138,9 @@ export function TeamChatMailbox({
   titled = true,
   foldComposer = false,
   open,
+  filter = 'all',
+  activity = false,
+  scope = 'all',
   onOpenAgent,
   onOpenBoard,
   onOpenFiles,
@@ -122,6 +163,11 @@ export function TeamChatMailbox({
   /** t-6063: the open message comes from outside (the phone's address): `key` is the one open (none: the list), `onOpen` opens one or,
    * with none, goes back to the list. Without it the mailbox keeps its own (the window). */
   open?: { key: string | undefined; onOpen: (key: string | undefined) => void };
+  /** t-11057: the chip and the Show activity switch the view opens with (an old filter address: `#/chat/to-me`, `#/chat/activity`). */
+  filter?: ChatFilter;
+  activity?: boolean;
+  /** t-11057: which kind of list this is (`all`, `room`, `talk`, `agent`, `channel`), for its empty text. */
+  scope?: string;
   onOpenAgent?: (id: string) => void;
   onOpenBoard?: (taskId: string) => void;
   onOpenFiles?: (path: string) => void;
@@ -130,7 +176,9 @@ export function TeamChatMailbox({
   useMineVersion();
   const roles = useAgentRoles();
   const [query, setQuery] = useState('');
-  const [showActivity, setShowActivity] = useState(folderKey === 'activity');
+  const [showActivity, setShowActivity] = useState(activity);
+  const [chip, setChip] = useState<ChatFilter>(filter);
+  const activityId = useId();
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [archivedIds, setArchivedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedKey, setSelectedKey] = useState<string | undefined>();
@@ -146,33 +194,39 @@ export function TeamChatMailbox({
   const ROW_EST = 78;
 
   useEffect(() => {
-    setShowActivity(folderKey === 'activity');
+    setShowActivity(activity);
+    setChip(filter);
     setQuery('');
     setSelectedKey(undefined);
     setMobileReading(false);
     setScrollTop(0);
-  }, [folderKey]);
+  }, [folderKey, filter, activity]);
 
+  // Activity (who started or finished what) is one switch for every view, off at first (t-11057); on, a start and its done fold into one row.
+  const activityCount = useMemo(() => messages.filter((m) => parseMailboxMessage(m).isActivity).length, [messages]);
   const parsed = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = messages.filter((m) => {
       const k = msgKey(m);
       if (archivedIds.has(k)) return false;
       const p = parseMailboxMessage(m);
-      if (folderKey === 'all' && !showActivity && p.isActivity) return false;
+      if (!showActivity && p.isActivity) return false;
+      if (!passesFilter(chip, m)) return false;
       if (q && !matchesMailboxSearch(p, q)) return false;
       return true;
     });
-    const folded = folderKey === 'activity' ? foldActivityPairs(filtered) : filtered.map((m) => ({ m, p: parseMailboxMessage(m), durationMs: undefined }));
+    const folded = showActivity ? foldActivityPairs(filtered) : filtered.map((m) => ({ m, p: parseMailboxMessage(m), durationMs: undefined }));
     return folded.map(({ m, p, durationMs }) => ({ m, key: msgKey(m), p, durationMs }));
-  }, [messages, archivedIds, folderKey, showActivity, query]);
+  }, [messages, archivedIds, showActivity, chip, query]);
+  // t-6613: To me also lists a flow's message, which is addressed to the person; From me and Needs a reply hold no notice.
+  const chipNotices = useMemo(() => (chip === 'all' ? notices : chip === 'to-me' ? notices.filter((n) => !!n.flow) : []), [notices, chip]);
 
   // t-6613: the notices (an accepted task, a flow's message to the person) are rows of the list too, as in the side panel's Team chat: by
   // time among the messages, newest first, a notice before a message of the same time. They are read where they stand: not opened, marked
   // or archived, and the search finds them by their words.
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const found = q ? notices.filter((n) => noticeWords(n).includes(q)) : notices;
+    const found = q ? chipNotices.filter((n) => noticeWords(n).includes(q)) : chipNotices;
     const out: ({ notice: NoticeRowModel; item?: undefined } | { notice?: undefined; item: (typeof parsed)[number] })[] = [];
     let i = 0;
     let j = 0;
@@ -182,7 +236,7 @@ export function TeamChatMailbox({
       if (n && (!item || n.atMs >= item.m.atMs)) { out.push({ notice: n }); j++; } else if (item) { out.push({ item }); i++; }
     }
     return out;
-  }, [parsed, notices, query]);
+  }, [parsed, chipNotices, query]);
 
   const virtualize = rows.length > 80;
   const startIdx = virtualize ? Math.max(0, Math.floor(scrollTop / ROW_EST) - 8) : 0;
@@ -202,6 +256,7 @@ export function TeamChatMailbox({
     setSelectedKey(openKey);
     setReadIds((prev) => (prev.has(openKey) ? prev : new Set(prev).add(openKey)));
   }, [openKey]);
+  const names = useMemo(() => projectNames(fleet), [fleet]);
   const senderOf = (m: MessageModel) => (m.fromId ? fleet.find((a) => a.id === m.fromId) : undefined);
 
   const selectRow = (key: string) => {
@@ -288,6 +343,8 @@ export function TeamChatMailbox({
   };
 
   const isUnread = (key: string, m: MessageModel) => !isOwnPost(m.person) && !readIds.has(key);
+  const anyUnread = parsed.some((x) => isUnread(x.key, x.m));
+  const empty = emptyWords({ searching: query.trim() !== '', filter: chip, activityHidden: !showActivity && activityCount > 0, scope });
 
   const threadItems = useMemo(() => {
     if (!active) return [];
@@ -310,15 +367,21 @@ export function TeamChatMailbox({
           <div className="chat-mailbox__controls">
             <FilterField value={query} onChange={setQuery} label={t('team-chat-search-hint')} placeholder={t('team-chat-search')} title={t('team-chat-search-hint')}
               className="chat-mailbox__search" />
-            {folderKey === 'all' && (
-              <button type="button" className={`kit-btn kit-btn--sm ${showActivity ? 'is-on' : ''}`}
-                aria-pressed={showActivity} onClick={() => setShowActivity((v) => !v)}>
-                {t('team-chat-show-activity')}
+            {anyUnread && (
+              <button type="button" className="kit-btn kit-btn--sm" onClick={markAllRead} data-chat-mark-all="">
+                {t('team-chat-mark-all-read')}
               </button>
             )}
-            <button type="button" className="kit-btn kit-btn--sm" onClick={markAllRead} disabled={parsed.length === 0}>
-              {t('team-chat-mark-all-read')}
-            </button>
+          </div>
+          <div className="chat-mailbox__filters">
+            <SegmentedControl variant="chips" label={t('team-chat-filters')} value={chip} onChange={setChip}
+              items={FILTERS.map((f) => ({ value: f.value, label: t(f.key) }))} />
+            {(activityCount > 0 || showActivity) && (
+              <div className="chat-mailbox__activity" data-chat-activity="">
+                <span id={activityId}>{t('team-chat-show-activity')}</span>
+                <Toggle checked={showActivity} onChange={setShowActivity} labelledBy={activityId} />
+              </div>
+            )}
           </div>
         </header>
 
@@ -329,7 +392,7 @@ export function TeamChatMailbox({
             setViewH(e.currentTarget.clientHeight || 600);
           }}>
           {rows.length === 0 ? (
-            <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} />
+            <EmptyState icon="chat" title={empty.title} hint={empty.hint} />
           ) : <>
             {virtualize && startIdx > 0 && <div style={{ height: startIdx * ROW_EST, flexShrink: 0 }} aria-hidden="true" />}
             {visibleRows.map((row) => {
@@ -360,7 +423,7 @@ export function TeamChatMailbox({
                     <When atMs={m.atMs} now={now} className="chat-mailbox__time" />
                   </div>
                   <div className="chat-mailbox__row-sub">
-                    <span className="chat-mailbox__to">→ {visible(m.to)}</span>
+                    <span className="chat-mailbox__to">→ {toName(m, fleet, names)}</span>
                     {m.toMachine && machineTags && <><span aria-hidden="true">·</span><span className="chat-mailbox__machine">{visible(m.toMachine)}</span></>}
                     {durText && <Tag>{durText}</Tag>}
                   </div>
@@ -394,7 +457,7 @@ export function TeamChatMailbox({
                   <div className="chat-mailbox__reader-line">
                     <strong>{fromText}</strong>
                     {role && <RoleBadge role={role.role} away={role.away} />}
-                    <span className="text-muted">→ {visible(m.to)}</span>
+                    <span className="text-muted">→ {toName(m, fleet, names)}</span>
                     {m.toMachine && <Tag>{visible(m.toMachine)}</Tag>}
                     <When atMs={m.atMs} now={now} className="chat-mailbox__time" />
                   </div>
@@ -432,7 +495,8 @@ export function TeamChatMailbox({
         )}
         {!hideComposer && (
           <div className="chat-mailbox__compose">
-            <TeamChatComposer place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce} {...(roomProjectId ? { room: { projectId: roomProjectId } } : {})}
+            <TeamChatComposer place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce}
+              {...(roomProjectId ? { room: { projectId: roomProjectId } } : { follow: { projectId: active ? messageRoom(active.m, fleet) : undefined } })}
               {...(foldComposer ? { folded: { open: composing, onOpen: reply } } : {})} />
           </div>
         )}

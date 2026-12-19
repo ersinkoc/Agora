@@ -92,8 +92,8 @@ pinch zoom stays on.
      **3D Office** and **Settings**; **Start an agent** and **Preview** follow where the window offers them, and **Lock** is last. Search is not
      there a second time. Team chat, Changes, Usage and the 3D Office go **Back to More**.
 
-   **Team chat** is the window's mailbox (t-5993) as a stack (t-6063): `#/messages` lists its folders (All messages, To me, From me,
-   Needs a reply, Activity, each with its count), then its channels and rooms and its direct threads, none marked as open. Tapping one
+   **Team chat** is the window's mailbox (t-5993) as a stack (t-6063): `#/messages` lists All messages with its count, then its rooms and
+   its direct threads, none marked as open (t-11057: To me, From me and Needs a reply are the mailbox's chips, Activity its switch). Tapping one
    opens `#/messages/<folder>`: its messages under the folder's name in the bar, with search and Mark all read, and **Back to Team
    chat** (the phone's own back goes there too). Tapping a message opens it at `#/messages/<folder>/<message>`, over the list, under
    its sender's name with the folder in a small line beneath: who

@@ -8,6 +8,7 @@ import { connectLive, type Socket } from './live';
 import { welcomePerson } from './role';
 import { isOwnPost, markMine, setMyPersonId } from './teamChatPost';
 import { chatFolderView } from '../shell/ChatPlace';
+import { passesFilter } from '../components/TeamChatMailbox';
 import { fromLabel } from '../components/TeamChat';
 import { t } from '../i18n';
 import type { MessageModel } from './view';
@@ -18,7 +19,11 @@ const post = (messageId: string, personId: string, atMs: number): MessageModel =
   from: `person:${personId}`, to: '#team', body: `hello ${messageId}`, atMs, crossMachine: false,
   person: { messageId, personId, name: personId === 'u-2' ? 'Deniz' : 'Eda', delivered: 1, projectId: 'p' },
 });
-const folder = (item: string, messages: readonly MessageModel[]) => chatFolderView(item, [], messages, []).shown.map((m) => m.person?.messageId);
+// t-11057: To me and From me are the mailbox's chips; an old folder address opens All messages on that chip, whose filter is `passesFilter`.
+const folder = (item: string, messages: readonly MessageModel[]) => {
+  const view = chatFolderView(item, [], messages, []);
+  return view.shown.filter((m) => passesFilter(view.filter, m)).map((m) => m.person?.messageId);
+};
 
 afterEach(() => setMyPersonId(''));
 

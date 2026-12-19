@@ -47,7 +47,9 @@ describe('Team chat time words (t-4500)', () => {
     const props: PlaceProps = { state, sources: {}, actions: { openAgent: () => {} } as unknown as HostActions, nav: { place: 'chat', item: '', go: vi.fn() },
       host: { workspace: () => null, panel: () => null, agentList: () => null, heldMessages: demoMessages } };
     act(() => root.render(<Shell places={PLACES} props={props} start={null} end={null} onSide={() => {}} />));
-    const times = [...host.querySelectorAll('[data-chat-room] time, [data-chat-talk] time')];
+    // t-11057: the time is the row's second line, under the room's or the conversation's name.
+    const rows = [...host.querySelectorAll('[data-chat-room], [data-chat-talk]')].map((x) => x.closest('.kit-row'));
+    const times = rows.flatMap((r) => [...(r?.querySelectorAll('.kit-row__sub time') ?? [])]);
     expect(times.length).toBeGreaterThan(0);
     for (const x of times) {
       expect(x.textContent).toMatch(/^\d+ (sec|min|hr|day|days) ago$/);

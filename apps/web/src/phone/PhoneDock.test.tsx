@@ -296,9 +296,10 @@ describe('Team chat on a phone', () => {
     expect(host.querySelector('[aria-current]')).toBeNull();
     expect(host.querySelector('button[aria-label="Back to More"]')).not.toBeNull();
     const row = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label)) as HTMLButtonElement;
-    act(() => row('To me').click());
+    // t-11057: the filters are chips above the messages, no longer folders in the list.
+    expect(row('To me')).toBeUndefined();
     act(() => row('All messages').click());
-    expect(onChat.mock.calls).toEqual([['to-me'], ['all']]);
+    expect(onChat.mock.calls).toEqual([['all']]);
   });
 
   it('shows a folder as the mailbox under the folder\'s name, with Back to Team chat', () => {

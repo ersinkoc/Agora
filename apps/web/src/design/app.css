@@ -643,6 +643,8 @@
   .side-compose:not(:empty) { @apply mb-3 border-b border-line pb-3; }
   .side-compose > .team-composer { @apply mt-0 border-t-0 pt-0; }
   .team-composer__to { @apply flex min-w-0 items-center gap-2; }
+  /* t-11057: Reply to <name>, above the target, with its × back to the room. */
+  .team-composer__reply { @apply flex min-w-0 items-center gap-2 text-muted; font-size: var(--text-caption); }
   .team-composer__label { @apply flex-none text-muted; font-size: var(--text-caption); }
   .team-composer__pick { @apply max-w-full justify-start gap-1.5 font-normal; }
   .team-composer__body { @apply min-h-14 w-full min-w-0 resize-y rounded-s border border-line bg-surface-0 p-2 text-ink; font-size: var(--text-body); }

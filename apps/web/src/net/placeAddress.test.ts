@@ -29,6 +29,8 @@ describe('placeOfAddress', () => {
     expect(placeOfAddress('#/projects/p1/tasks')).toEqual({ place: 'board', item: 'p1', section: 'tasks' });
     expect(placeOfAddress('#/chat')).toEqual({ place: 'chat' });
     expect(placeOfAddress('#/chat/to-me')).toEqual({ place: 'chat', item: 'to-me' });
+    // t-11057: the old filter folders keep their address; Team chat opens All messages with that chip on (or Show activity, for activity).
+    for (const filter of ['from-me', 'needs-reply', 'activity']) expect(placeOfAddress(`#/chat/${filter}`)).toEqual({ place: 'chat', item: filter });
   });
   it('leaves what is not a place’s address to the rest of the window', () => {
     for (const h of ['', '#', '#/', '#/demo', '#/agent/a1', '#/machines', '#/machines/laptop', '#/settings', '#/device', '#/device/flows', '#/audit', '#/gallery', '#/boards', '#/needsyou', '#/homes']) {

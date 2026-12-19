@@ -3314,6 +3314,8 @@ team-chat-post-nobody = Nobody got it: no agent it was for can be reached now.
 team-chat-post-nobody-tag = Not delivered
 team-chat-post-too-long = Too long: a message is at most 4096 bytes.
 team-chat-post-gone = That agent is not running in this project any more.
+# t-11057: All messages, reading a message no running agent's project holds: the composer has no target until one is chosen.
+team-chat-post-choose = Choose whom to write to.
 team-chat-post-offline = That agent's machine is offline.
 team-chat-post-old-machine = That agent's machine runs an older version that cannot take a person's message.
 team-chat-post-rate = Too many messages in a minute. Wait a moment, then send it again.
@@ -5180,8 +5182,29 @@ team-chat-folder-to-me = To me
 team-chat-folder-from-me = From me
 team-chat-folder-needs-reply = Needs a reply
 team-chat-folder-activity = Activity
-team-chat-folder-channels = Channels
+# t-11057: the list's group of rooms (each project's Everyone, and any other channel by its name).
+team-chat-folder-rooms = Rooms
 team-chat-folder-direct = Direct
+# t-11057: the chips above the messages; To me, From me and Needs a reply are the team-chat-folder-* words.
+team-chat-filters = Filter messages
+team-chat-filter-all = All
+# t-11057: the × beside "Reply to <name>" in the composer: back to the room's Everyone (or the first target).
+team-chat-reply-cancel = Write to { $to } instead
+# t-11057: each empty list says what would be in it.
+team-chat-empty-search-title = No message matches
+team-chat-empty-search-hint = Try other words, or clear the search.
+team-chat-empty-to-me-title = Nothing written to you yet
+team-chat-empty-to-me-hint = When an agent or a flow writes to you, it shows here.
+team-chat-empty-from-me-title = You haven't written anything here yet
+team-chat-empty-from-me-hint = What you write to a room or an agent shows here.
+team-chat-empty-needs-reply-title = Nothing is waiting for your reply
+team-chat-empty-needs-reply-hint = When an agent asks you something, it shows here.
+team-chat-empty-activity-title = Only activity so far
+team-chat-empty-activity-hint = Turn on Show activity to see who started and finished what.
+team-chat-empty-room-title = Nobody has written in this room yet
+team-chat-empty-room-hint = Messages to everyone in this project show here.
+team-chat-empty-talk-title = These two haven't written to each other yet
+team-chat-empty-talk-hint = Their messages show here when they do.
 team-chat-search = Search
 team-chat-search-hint = Search text, sender, task or hash
 team-chat-reply = Reply

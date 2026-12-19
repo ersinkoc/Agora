@@ -8,6 +8,7 @@ import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { TaskRefContext, type TaskRefLookup } from './TaskRef';
 import { msgKey, TeamChatMailbox } from './TeamChatMailbox';
+import { markMine } from '../net/teamChatPost';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,9 +64,11 @@ describe('TeamChatMailbox', () => {
     act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     expect(document.activeElement).toBe(host.querySelector('.chat-mailbox__reader-pane'));
 
-    // Toggle Show activity
-    const actBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show activity');
-    act(() => { actBtn?.click(); });
+    // Show activity is one switch (t-11057), off at first.
+    const actBtn = host.querySelector<HTMLButtonElement>('[data-chat-activity] button[role="switch"]')!;
+    expect(actBtn.getAttribute('aria-checked')).toBe('false');
+    expect(actBtn.getAttribute('aria-labelledby') && document.getElementById(actBtn.getAttribute('aria-labelledby')!)?.textContent).toBe('Show activity');
+    act(() => { actBtn.click(); });
     expect(rows()).toHaveLength(3);
 
     // Search by task id
@@ -140,7 +143,7 @@ describe('TeamChatMailbox', () => {
     type('fragment');
     expect(order()).toEqual(['mine-1']);
     type('nothing like it');
-    expect(host.querySelector('.chat-mailbox__list')?.textContent).toContain('No messages');
+    expect(host.querySelector('.chat-mailbox__list')?.textContent).toContain('No message matches');
     type('');
     // Notices alone are a list, not the empty state.
     act(() => root.render(<TeamChatMailbox messages={[]} notices={notices.slice(0, 1)} fleet={demoAgents} now={now} title="All messages" folderKey="all" />));
@@ -197,5 +200,76 @@ describe('TeamChatMailbox', () => {
     act(() => chips[2]?.click());
     expect(onOpenBoard).toHaveBeenCalledWith('t-12');
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  // t-11057 (ADR-0024 Amendment C rules 2 and 6): the filters are chips above the messages, of whatever is open; Mark all read shows only
+  // while something is unread; each empty list says what would be in it.
+  it('filters by its chips, offers Mark all read only while something is unread, and says what an empty view would hold', () => {
+    const mine: MessageModel = { from: 'you', to: 'claude · amber', toId: 'a1', atMs: now - 30_000, crossMachine: false, body: 'Please look again?',
+      person: { projectId: 'p', personId: 'owner', messageId: 'tcm-own', name: '', delivered: 1 } };
+    markMine('tcm-own');
+    const asks: MessageModel = { from: 'codex · teal', fromId: 'a2', to: 'you', atMs: now - 40_000, crossMachine: false, body: 'OK to push the fix?' };
+    const draw = (props: Partial<Parameters<typeof TeamChatMailbox>[0]> = {}) => act(() => root.render(
+      <TeamChatMailbox messages={[mine, asks, ...messages]} fleet={demoAgents} now={now} title="All messages" folderKey="all" {...props} />));
+    draw();
+    const chips = () => [...host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__filters [role="radio"]')];
+    const subjects = () => [...host.querySelectorAll('.chat-mailbox__row .chat-mailbox__subject')].map((x) => x.textContent);
+    expect(chips().map((c) => c.textContent)).toEqual(['All', 'To me', 'From me', 'Needs a reply']);
+    expect(chips()[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(subjects()).toHaveLength(4);
+    act(() => chips()[3]!.click());
+    expect(subjects()).toEqual(['OK to push the fix?']);
+    act(() => chips()[1]!.click());
+    expect(subjects()).not.toContain('Please look again?');
+    act(() => chips()[0]!.click());
+    // Mark all read: shown while a message others wrote is unread, gone once all are read.
+    const markAll = () => host.querySelector<HTMLButtonElement>('[data-chat-mark-all]');
+    expect(markAll()).not.toBeNull();
+    act(() => markAll()!.click());
+    expect(markAll()).toBeNull();
+    // An old filter address opens on its chip; another opens on its own.
+    draw({ filter: 'needs-reply' });
+    expect(chips()[3]?.getAttribute('aria-checked')).toBe('true');
+    expect(subjects()).toEqual(['OK to push the fix?']);
+    draw({ filter: 'all', activity: true });
+    expect(host.querySelector('[data-chat-activity] [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+    // Empty views, each in its own words.
+    const said = () => host.querySelector('.chat-mailbox__list')?.textContent ?? '';
+    act(() => root.render(<TeamChatMailbox messages={[messages[2]!]} fleet={demoAgents} now={now} title="All messages" folderKey="all" />));
+    expect(said()).toContain('Only activity so far');
+    act(() => root.render(<TeamChatMailbox messages={[]} fleet={demoAgents} now={now} title="r" folderKey="room:p" scope="room" />));
+    expect(said()).toContain('Nobody has written in this room yet');
+    act(() => root.render(<TeamChatMailbox messages={[]} fleet={demoAgents} now={now} title="t" folderKey="talk:a" scope="talk" />));
+    expect(said()).toContain('These two haven');
+    act(() => root.render(<TeamChatMailbox messages={[]} fleet={demoAgents} now={now} title="All messages" folderKey="all" filter="from-me" />));
+    expect(said()).toContain('You haven');
+    expect(host.querySelector('[data-chat-mark-all]')).toBeNull();
+  });
+
+  it('lists only a flow\'s notice under To me, and none under From me or Needs a reply (t-6613, t-11057)', () => {
+    const notices: NoticeRowModel[] = [
+      { id: 'flow-1', channel: '', project: 'p1', atMs: now, title: 'T', flow: { name: 'triage', text: 'Look at it' } },
+      { id: 'mine-1', channel: '', project: 'p1', atMs: now - 1, personal: true, title: 'Mine' },
+    ];
+    const ids = (filter: 'all' | 'to-me' | 'from-me' | 'needs-reply') => {
+      act(() => root.render(<TeamChatMailbox messages={messages} notices={notices} fleet={demoAgents} now={now} title="All messages" folderKey="all" filter={filter} />));
+      return [...host.querySelectorAll('[data-notice-id]')].map((n) => n.getAttribute('data-notice-id'));
+    };
+    expect(ids('all')).toEqual(['flow-1', 'mine-1']);
+    expect(ids('to-me')).toEqual(['flow-1']);
+    expect(ids('from-me')).toEqual([]);
+    expect(ids('needs-reply')).toEqual([]);
+  });
+
+  // t-11057: one name for the project's channel: a post to #project went to Everyone in its project, never "#project".
+  it('names a post to the project channel by its room, never with the hash', () => {
+    act(() => root.render(<TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All messages" folderKey="all" activity />));
+    const to = [...host.querySelectorAll('.chat-mailbox__to')].map((x) => x.textContent ?? '');
+    expect(to).toHaveLength(3);
+    expect(to.some((x) => x.includes('#'))).toBe(false);
+    const project = demoAgents.find((a) => a.id === 'a1')?.project;
+    expect(to[0]).toBe(`→ Everyone in ${project}`);
+    // A channel the window cannot place keeps its name, without the hash.
+    expect(to[2]).toBe('→ project');
   });
 });

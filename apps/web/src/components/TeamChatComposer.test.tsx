@@ -245,4 +245,48 @@ describe('the Team chat composer in a room (t-4360)', () => {
     draw(fleet.map((a) => ({ ...a })), 2);
     expect(host.querySelector('[data-team-to]')?.textContent).toBe('codex · teal');
   });
+
+  // t-11057: a room's composer writes to the room; Reply on one message aims it at that message's sender and says so, with a × back to
+  // the room; sending the reply goes back to the room too.
+  it('in a room, says whom a reply goes to, goes back to the room on its ×, and after the reply is sent', async () => {
+    const post = vi.fn<TeamChatPostAccess['post']>(async () => ({ messageId: 'tc-r', delivered: 1 }));
+    setTeamChatPostAccess({ post });
+    const draw = (nonce: number) => act(() => root.render(
+      <TeamChatComposer fleet={fleet} place="chat" room={{ projectId: 'p1' }} replyToAgentId="n/b" replyNonce={nonce} />));
+    draw(0);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
+    expect(host.querySelector('[data-team-reply]')).toBeNull();
+    draw(1);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('codex · teal');
+    expect(host.querySelector('[data-team-reply]')?.textContent).toBe('Reply to codex · teal');
+    const cancel = host.querySelector<HTMLButtonElement>('[data-team-reply-cancel]')!;
+    expect(cancel.getAttribute('aria-label')).toBe('Write to Everyone in agora instead');
+    act(() => cancel.click());
+    expect(host.querySelector('[data-team-reply]')).toBeNull();
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
+    draw(2);
+    type(host.querySelector('textarea')!, 'on it');
+    await act(async () => { send().click(); });
+    expect(post).toHaveBeenCalledWith('p1', 'n/b', 'on it', expect.any(String));
+    expect(host.querySelector('[data-team-reply]')).toBeNull();
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
+  });
+
+  // agent-272's read (t-11057): in All messages the target is the room of the message being read, never another project's; a message
+  // no running agent's project holds leaves the target to the person.
+  it('in All messages, follows the open message\'s room, and has no target for a message no room offers', () => {
+    setTeamChatPostAccess({ post: vi.fn() });
+    const draw = (projectId: string | undefined) => act(() => root.render(<TeamChatComposer fleet={fleet} place="chat" follow={{ projectId }} />));
+    draw('p2');
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in blog');
+    draw('p1');
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
+    draw('gone');
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Choose');
+    expect(status()).toBe('Choose whom to write to.');
+    type(host.querySelector('textarea')!, 'hello');
+    expect(send().disabled).toBe(true);
+    draw(undefined);
+    expect(host.querySelector('[data-team-to]')?.textContent).toBe('Choose');
+  });
 });

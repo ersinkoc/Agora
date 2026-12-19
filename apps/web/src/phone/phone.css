@@ -443,5 +443,6 @@ html:has(.phone) body { overscroll-behavior: none; }
   .phone-chat .team-composer__body { grid-column: 1 / -1; grid-row: 2; height: var(--tap); min-height: var(--tap); resize: none; }
   .phone-chat .team-composer__foot { display: contents; }
   .phone-chat .team-composer__foot > button { grid-column: 2; grid-row: 1; }
-  .phone-chat .team-composer__said { grid-column: 1 / -1; grid-row: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phone-chat .team-composer__reply { grid-column: 1 / -1; grid-row: 3; }
+  .phone-chat .team-composer__said { grid-column: 1 / -1; grid-row: 4; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
