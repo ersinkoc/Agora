@@ -3632,6 +3632,22 @@ kit-sample-ask = { $name } bir komut çalıştırmak istiyor
 kit-sample-offline = Bu makine çevrimdışı
 kit-sample-offline-line = Ajanları çalışmayı sürdürür ve makine dönünce durumlarını bildirir.
 kit-sample-joined = Makine katıldı. Makinelerim listesinde görünüyor.
+kit-lists = Listeler ve ayrıntılar
+kit-bulk-chosen = { $count } seçildi
+kit-bulk-clear = Seçimi temizle
+kit-applies-to = Geçerli olduğu yer:
+kit-sample-overview = Genel bakış
+kit-sample-settings = Ayarlar
+kit-sample-tabs = Proje bölümleri
+kit-sample-all = Tümü
+kit-sample-active = Etkin
+kit-sample-mine = Benim
+kit-sample-show = Göster
+kit-sample-quiet = Sessiz
+kit-sample-tasks-open = { $count } görev, { $doing } tanesi devam ediyor
+kit-sample-this-machine = Yalnızca Build server
+kit-sample-every-machine = Her makine: Ayarlar › Ajanlar
+kit-sample-accept-all = Kabul et
 
 # Yeniden tasarımın giriş ekranları (ADR-0102): giriş kartı, boş Ana sayfa ve komut paleti.
 signin-or = ya da

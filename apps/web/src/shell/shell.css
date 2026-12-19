@@ -366,6 +366,11 @@
 .shell-main-head .shell-main__title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* t-5295: the place's one action at the head's end (Machines' "Add a machine"), and the join steps it unfolds under the head. */
 .shell-main-head__action { margin-inline-start: auto; align-self: center; }
+.shell-main-head--detail { flex-wrap: nowrap; align-items: flex-start; gap: var(--space-3); }
+.shell-main-head__lead { flex: none; align-self: center; }
+.shell-main-head__name { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
+.shell-main-head__line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.shell-main-head__line > :not(.shell-main__title) { flex: none; }
 .shell-machines-add { display: grid; max-width: 44rem; margin-bottom: var(--space-4); }
 .shell-machines-add > .fleet-empty__step:first-child { margin-top: 0; }
 

@@ -13,15 +13,22 @@ export function Card({ children, density = 'normal', selected, onClick, label, c
 
 // A row in a list: a leading avatar or icon, the label, trailing facts. The current row is an accent tint and a bolder label (no edge bar).
 // A link when it has `href`, a button when it has `onClick`, plain text otherwise. `menu`: the row's right-click handlers (t-5511,
-// layout/ContextMenu.tsx `contextMenu()`), on the row itself.
-export function ListRow({ leading, label, meta, current, href, onClick, menu }: {
-  leading?: ReactNode; label: ReactNode; meta?: ReactNode; current?: boolean; href?: string; onClick?: () => void; menu?: DOMAttributes<HTMLElement>;
+// layout/ContextMenu.tsx `contextMenu()`), on the row itself. `sub`: a second, muted line under the label (a project's task count, a
+// machine's state). `overview` (ADR-0024 Amendment C, rule 2): the list's first row, for all of its things at once ("All projects"),
+// with a bolder label and a hairline under it.
+export function ListRow({ leading, label, sub, meta, current, href, onClick, menu, overview }: {
+  leading?: ReactNode; label: ReactNode; sub?: ReactNode; meta?: ReactNode; current?: boolean; href?: string; onClick?: () => void; menu?: DOMAttributes<HTMLElement>;
+  overview?: boolean;
 }) {
-  const inner = <>{leading}<span className="kit-row__label">{label}</span>{meta ? <span className="kit-row__meta">{meta}</span> : null}</>;
+  const text = sub ? <span className="kit-row__text"><span className="kit-row__label">{label}</span><span className="kit-row__sub">{sub}</span></span>
+    : <span className="kit-row__label">{label}</span>;
+  const inner = <>{leading}{text}{meta ? <span className="kit-row__meta">{meta}</span> : null}</>;
   const cur = current ? { 'aria-current': (href ? 'page' : 'true') as 'page' | 'true' } : {};
-  if (href) return <a className="kit-row" href={href} {...menu} {...cur}>{inner}</a>;
-  if (onClick) return <button type="button" className="kit-row" {...menu} onClick={onClick} {...cur}>{inner}</button>;
-  return <div className="kit-row" {...menu} {...cur}>{inner}</div>;
+  const cls = `kit-row${sub ? ' kit-row--two' : ''}${overview ? ' kit-row--overview' : ''}`;
+  const data = overview ? { 'data-overview': '' } : {};
+  if (href) return <a className={cls} href={href} {...menu} {...cur} {...data}>{inner}</a>;
+  if (onClick) return <button type="button" className={cls} {...menu} onClick={onClick} {...cur} {...data}>{inner}</button>;
+  return <div className={cls} {...menu} {...cur} {...data}>{inner}</div>;
 }
 
 // One setting: its name and an optional one-line hint at the start, its control at the end. The control is given the ids it needs:

@@ -43,7 +43,9 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 
 // `quiet`: the attention dialog stays shut (its own setting, as a person can choose), so Home is captured as it is under it.
 const pages = [
-  { name: 'gallery', hash: '#/gallery', ready: '.gallery' },
+  // The gallery is quiet too: its demo has a request waiting, and the dialog over it blurred the widget kit's top, so a change there went
+  // unseen; and whether the full-page capture kept it differed between runs (2026-12-19).
+  { name: 'gallery', hash: '#/gallery', ready: '.gallery', quiet: true },
   // Home: the window shell's agents (t-4241), the phone's list (t-4269); neither has stat tiles.
   { name: 'home', hash: '#/demo', ready: '.fleet-groups, .phone-list', quiet: true },
   // The window with one empty pane: the welcome alone, with no pane bar (layout.md). Its background is the window's, never the line colour

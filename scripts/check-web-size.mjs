@@ -20,8 +20,9 @@ import { deflateRawSync, gzipSync } from 'node:zlib';
  *  to about 5 % over its 888 kB once only the chosen language was loaded, once, and the dist's to about 5 % over its 1.50 MB
  *  (t-6517). With the sign-in entry of its own (t-6575): the entry about 5 % over its 197 kB, the window about 5 % over its 697 kB, and
  *  a window opened with a session kept at the 935 kB the entry alone had. The whole dist rose by 140 kB on 2026-12-17 for the UI font the
- *  window now ships (ADR-0024 Amendment B: two woff2 subsets, 124 kB, which deflate cannot shrink). */
-const BUDGETS = { entryGzip: 207_000, windowGzip: 776_000, sessionGzip: 987_000, officeGzip: 221_000, distDeflate: 1_760_000 };
+ *  window now ships (ADR-0024 Amendment B: two woff2 subsets, 124 kB, which deflate cannot shrink), and by 40 kB more on 2026-12-19,
+ *  for a while, for ADR-0024 Amendment C's build (down again when S5 and S6 remove the old frame and the moved panels). */
+const BUDGETS = { entryGzip: 207_000, windowGzip: 776_000, sessionGzip: 987_000, officeGzip: 221_000, distDeflate: 1_800_000 };
 
 function files(dir) {
   return readdirSync(dir).flatMap((name) => {

@@ -8,8 +8,11 @@ import { slideMark } from './motion';
 // new item and moved there from the old one's place, and the item's own thumb shows again when it lands. Nothing slides without motion.
 export interface Segment<T extends string> { value: T; label: ReactNode; icon?: ReactNode; title?: string }
 
-export function SegmentedControl<T extends string>({ items, value, onChange, label, labelledBy, describedBy, risk, disabled }: {
+// `variant="chips"` (ADR-0024 Amendment C, rule 2): the same one choice drawn as the filter chips above a list (All · Active · Mine), round
+// and apart, the chosen one on the accent tint; the keys and the slide are the same.
+export function SegmentedControl<T extends string>({ items, value, onChange, label, labelledBy, describedBy, risk, disabled, variant }: {
   items: readonly Segment<T>[]; value: T; onChange: (value: T) => void; label?: string; labelledBy?: string; describedBy?: string; risk?: boolean; disabled?: boolean;
+  variant?: 'chips';
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const group = useRef<HTMLDivElement | null>(null);
@@ -41,7 +44,7 @@ export function SegmentedControl<T extends string>({ items, value, onChange, lab
   };
   return (
     <div ref={group} role="radiogroup" aria-label={label} aria-labelledby={labelledBy} aria-describedby={describedBy} aria-disabled={disabled || undefined}
-      className={`kit-seg${risk ? ' kit-seg--risk' : ''}`} onKeyDown={onKey}>
+      className={`kit-seg${risk ? ' kit-seg--risk' : ''}${variant === 'chips' ? ' kit-seg--chips' : ''}`} onKeyDown={onKey}>
       {items.map((it, i) => (
         <button key={it.value} ref={(el) => { refs.current[i] = el; }} type="button" role="radio" aria-checked={i === at} tabIndex={i === at ? 0 : -1}
           title={it.title} disabled={disabled} className="kit-seg__item" onClick={() => onChange(it.value)}>

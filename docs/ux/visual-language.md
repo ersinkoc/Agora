@@ -227,6 +227,16 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
   the keyboard), Tooltip, KeyValue and ConfirmDialog (a question before something destructive: an overlay with a red icon chip, the safe
   answer first and focused, the destructive answer as a red button). They use tokens only and logical properties, grow to the 44 px
   touch target on a touch screen, and respect reduced motion.
+  A place's list and a thing's detail (ADR-0024 Amendment C) are drawn with the same kit:
+  - **List side:** SegmentedControl `chips` (the filter chips above a list); ListRow `overview` (the list's first row, for all of its
+    things: bolder, a hairline under it) and `sub` (a muted second line); ListGroup (a group's head and its count, in the needs-you
+    colour only for the group that is what needs you); and BulkBar with `useRowChoice` (the toolbar of what can be done to the chosen
+    rows: their count, the place's buttons and Clear, drawn only while some are chosen; its count is said through a status line that is
+    there from the start).
+  - **Detail side:** MainHead with `lead` and `state` (one header: the avatar or icon, the name with its state, the facts under it, one
+    primary action at the end); DetailTabs (the sections as a row of links, the current one `aria-current="page"` with the accent
+    underline, Overview first and Settings at the row's end; a row that does not fit scrolls sideways with a fade and never folds a tab
+    into a More); and AppliesTo (the line above settings that says which things they change, and where the same setting is for more).
 - **Derived colours** (`app.css`, not theme tokens, so every theme, a user's too, gets them): a soft tint (`--tint-*`) and a hairline
   (`--line-*`) per role (accent, working, needs you, finished, danger, idle), `--danger` and its label colour `--on-danger` (both fixed
   per scheme in `tokens.css`, never the theme's on-accent, so a theme cannot make a filled danger button unreadable), `--surface-raised`,

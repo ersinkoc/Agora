@@ -1157,7 +1157,12 @@ same commit.
 | The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 776,000 (761,000 until 2026-12-19, 732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
 | A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
-| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,760,000 (1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,800,000 for now (1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+
+**Raised for a while for the six places (2026-12-19).** The whole app as embedded stood at 1,762,080, over 1,760,000, with the list and
+detail kit (ADR-0024 Amendment C, S2), and each later step of that build adds a few kB before S5 and S6 take code away. The maintainer
+approved a temporary raise by 40,000 to 1,800,000 for that build ("evet", 2026-12-19, relayed by the project leader). It comes back down
+when S6 removes the old frame and S5 drops the moved panels' code.
 
 **Raised for room to build (2026-12-19).** The window stood at 760,245 of 761,000 (99.9 %) on f830c5e14, so every new feature fought
 for the last few hundred bytes. Moving the demo data out of it (9d5dce5f3) took it to 754,492 (99.1 %); the maintainer then approved

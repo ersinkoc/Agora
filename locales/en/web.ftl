@@ -3795,6 +3795,25 @@ kit-sample-ask = { $name } wants to run a command
 kit-sample-offline = This machine is offline
 kit-sample-offline-line = Its agents keep running and report back when it returns.
 kit-sample-joined = The machine joined. It appears in My machines.
+kit-lists = Lists and details
+kit-bulk-chosen = { $count } chosen
+kit-bulk-clear = Clear the choice
+kit-applies-to = Applies to:
+kit-sample-overview = Overview
+kit-sample-settings = Settings
+kit-sample-tabs = Project sections
+kit-sample-all = All
+kit-sample-active = Active
+kit-sample-mine = Mine
+kit-sample-show = Show
+kit-sample-quiet = Quiet
+kit-sample-tasks-open = { $count ->
+    [one] { $count } task
+   *[other] { $count } tasks
+}, { $doing } in progress
+kit-sample-this-machine = Build server only
+kit-sample-every-machine = Every machine: Settings › Agents
+kit-sample-accept-all = Accept
 
 # The redesign's entry screens (ADR-0102): the sign-in card, the empty Home and the command palette.
 signin-or = or

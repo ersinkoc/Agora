@@ -4,7 +4,8 @@ import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
-import { AgentAvatar, Button, Callout, Card, CopyChip, EmptyState, FilterField, KeyValue, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, type ButtonVariant } from '.';
+import { AgentAvatar, AppliesTo, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
+import { MainHead } from '../../shell/mainHead';
 
 // The widget kit in every state, for the gallery (one per theme panel). Demo data only; nothing here is sent anywhere.
 const VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-ghost'];
@@ -16,6 +17,40 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <div className="kit-gallery__group"><h3 className="m-0 text-caption font-semibold text-muted">{title}</h3>{children}</div>;
 }
 const Row = ({ children }: { children: ReactNode }) => <div className="kit-gallery__row">{children}</div>;
+
+// A place's list and a thing's detail (ADR-0024 Amendment C): the chips, the overview row, groups, the bulk bar; the detail's head, its
+// sections (Settings last; a narrow row scrolls with a fade) and an "Applies to" line. Demo data only.
+type Chip = 'all' | 'active' | 'mine';
+type Part = 'overview' | 'tasks' | 'team' | 'workspaces' | 'github' | 'settings';
+function ListsAndDetails() {
+  const [chip, setChip] = useState<Chip>('all');
+  const [tab, setTab] = useState<Part>('overview');
+  const choice = useRowChoice(['login-fix', 'api-tests']);
+  const tabs = (['overview', 'tasks', 'team', 'workspaces', 'github', 'settings'] as const).map((id) => ({
+    id, settings: id === 'settings', count: id === 'tasks' ? 3 : undefined,
+    label: t(id === 'overview' ? 'kit-sample-overview' : id === 'settings' ? 'kit-sample-settings' : `projects-tab-${id}`),
+  }));
+  const folder = <Icon name="folder" className="size-4 text-muted" />;
+  return <div className="kit-gallery__lists">
+    <div className="kit-gallery__list">
+      <SegmentedControl variant="chips" label={t('kit-sample-show')} value={chip} onChange={setChip}
+        items={(['all', 'active', 'mine'] as const).map((value) => ({ value, label: t(`kit-sample-${value}`) }))} />
+      <ListRow overview leading={<Icon name="stack" className="size-4 text-muted" />} label={t('shell-all-projects')} sub={t('kit-sample-tasks-open', { count: 9, doing: 3 })} onClick={() => {}} />
+      <ListGroup label={t('kit-sample-active')} count={2} />
+      <ListRow current leading={folder} label="login-fix" sub={t('kit-sample-tasks-open', { count: 6, doing: 2 })} onClick={() => choice.toggle('login-fix')} />
+      <ListRow leading={folder} label="api-tests" sub={t('kit-sample-tasks-open', { count: 3, doing: 1 })} onClick={() => choice.toggle('api-tests')} />
+      <ListGroup label={t('kit-sample-quiet')} count={3} />
+      <BulkBar count={choice.chosen.size} onClear={choice.clear}><Button size="sm">{t('kit-sample-accept-all')}</Button></BulkBar>
+    </div>
+    <div className="kit-gallery__detail">
+      <MainHead lead={<AgentAvatar accent="var(--agent-teal)" kind="claude" />} title="login-fix" state={<StatusPill state="working" />}
+        facts={t('kit-sample-tasks-open', { count: 6, doing: 2 })} action={<Button variant="primary" size="sm">{t('action-start-agent')}</Button>} />
+      <DetailTabs label={t('kit-sample-tabs')} tabs={tabs} current={tab} onSelect={setTab} />
+      <div className="max-w-[16rem]"><DetailTabs label={t('kit-sample-tabs')} tabs={tabs} current="settings" onSelect={setTab} /></div>
+      <AppliesTo scope={t('kit-sample-this-machine')} wider={<a href="#/settings/agents">{t('kit-sample-every-machine')}</a>} />
+    </div>
+  </div>;
+}
 
 function Groups({ by, onBy }: { by: Group; onBy: (g: Group) => void }) {
   return <SegmentedControl label={t('fleet-group-by')} items={GROUPS.map((g) => ({ value: g, label: t(`fleet-group-${g}`) }))} value={by} onChange={onBy} />;
@@ -128,6 +163,7 @@ export function KitGallery() {
       <Section title={t('kit-copy')}>
         <div className="grid max-w-md gap-2"><CopyChip text="agora hub login" /></div>
       </Section>
+      <Section title={t('kit-lists')}><ListsAndDetails /></Section>
       <Section title={t('kit-rtl')}>
         <div dir="rtl" className="grid gap-2">
           <Row><Groups by={by} onBy={setBy} /><Toggle checked={notify} onChange={setNotify} label={t('kit-sample-notify')} /><StatusPill state="working" /><AgentAvatar accent="var(--agent-violet)" kind="gemini" needsYou /></Row>

@@ -1389,6 +1389,57 @@
   .kit-row[aria-current]:not([aria-current='false']) .kit-row__label { @apply font-semibold; }
   .kit-row__label { @apply min-w-0 flex-1 truncate; }
   .kit-row__meta { @apply flex flex-none items-center gap-1.5 text-muted; font-size: var(--text-caption); }
+  /* A row with a second line (ListRow `sub`), and the list's overview row first, bolder, with a hairline under it (ADR-0024 Amendment C). */
+  .kit-row__text { @apply grid min-w-0 flex-1; }
+  .kit-row__text .kit-row__label { flex: none; }
+  .kit-row__sub { @apply truncate text-muted; font-size: var(--text-caption); }
+  .kit-row--two { @apply py-1.5; }
+  .kit-row--overview { position: relative; margin-bottom: var(--space-2); }
+  .kit-row--overview .kit-row__label { @apply font-semibold; }
+  .kit-row--overview::after { content: ''; position: absolute; inset-inline: var(--space-2); bottom: calc(-1 * var(--space-1) - 0.5px); height: 1px; background: var(--border); pointer-events: none; }
+
+  /* A group's head in a list (ListGroup): its name, then its count at the end. */
+  .kit-group { @apply flex items-center gap-2 text-muted; padding: var(--space-3) var(--space-2) var(--space-1); font-size: var(--text-caption); font-weight: 600; }
+  .kit-group__label { @apply min-w-0 flex-1 truncate; }
+  .kit-count { @apply inline-grid flex-none place-items-center rounded-full bg-surface-2 text-muted; min-width: 1.125rem; height: 1.125rem; padding-inline: 0.3125rem; font-size: 0.6875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kit-count--needs { background: var(--state-needs-you); color: var(--on-accent); }
+
+  /* The bar of what can be done to the chosen rows (BulkBar): raised, at the list's foot or the detail's top. */
+  .kit-bulk { @apply flex flex-wrap items-center gap-2 rounded-s border border-line px-2 py-1.5; background: var(--surface-raised); }
+  .kit-bulk__count { @apply font-semibold text-ink; font-size: var(--text-caption); padding-inline-start: var(--space-1); }
+  .kit-bulk__actions { @apply flex flex-wrap items-center gap-1.5; }
+  .kit-bulk__clear { margin-inline-start: auto; }
+
+  /* Which things a setting changes (AppliesTo). */
+  .kit-applies { @apply m-0 flex items-start gap-2 rounded-s bg-surface-1 text-muted; padding: var(--space-2) var(--space-3); font-size: var(--text-body); line-height: 1.4; }
+  .kit-applies b { @apply font-semibold text-ink; }
+  .kit-applies__icon { @apply size-4 flex-none; margin-top: 0.125rem; }
+
+  /* A detail's sections (DetailTabs): one row under its head, 14 px, the current one in ink with an accent underline; Settings at the
+     row's end. The row scrolls sideways rather than fold a tab away, with a fade at an edge that has more. */
+  .kit-tabs { @apply relative flex min-w-0 gap-1 overflow-x-auto border-b border-line; scrollbar-width: none; }
+  .kit-tabs::-webkit-scrollbar { display: none; }
+  .kit-tabs[data-fade-end] { mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent); }
+  .kit-tabs[data-fade-start] { mask-image: linear-gradient(to right, transparent, black 1.5rem); }
+  .kit-tabs[data-fade-start][data-fade-end] { mask-image: linear-gradient(to right, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent); }
+  [dir='rtl'] .kit-tabs[data-fade-end] { mask-image: linear-gradient(to left, black calc(100% - 1.5rem), transparent); }
+  [dir='rtl'] .kit-tabs[data-fade-start] { mask-image: linear-gradient(to left, transparent, black 1.5rem); }
+  [dir='rtl'] .kit-tabs[data-fade-start][data-fade-end] { mask-image: linear-gradient(to left, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent); }
+  .kit-tabs__tab { @apply relative inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-t-xs font-medium text-muted no-underline hover:text-ink; padding: var(--space-2) var(--space-2) 0.625rem; font-size: var(--text-14); }
+  .kit-tabs__tab[aria-current='page'] { @apply font-semibold text-ink; }
+  .kit-tabs__tab[aria-current='page']::after { content: ''; position: absolute; inset-inline: var(--space-2); bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+  .kit-tabs[data-sliding] .kit-tabs__tab[aria-current='page']::after { visibility: hidden; }
+  .kit-tabs__ghost { position: absolute; z-index: 1; pointer-events: none; transform-origin: 0 0;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat center bottom / calc(100% - 2 * var(--space-2)) 2px; }
+  .kit-tabs__tab--settings { margin-inline-start: auto; }
+  .kit-tabs__tab:focus-visible { outline-offset: -2px; }
+  .kit-tabs__count { @apply inline-grid place-items-center rounded-full bg-surface-2 text-muted; min-width: 1.125rem; height: 1.125rem; padding-inline: 0.3125rem; font-size: 0.6875rem; font-weight: 600; }
+
+  /* The one choice as filter chips (SegmentedControl `chips`): round chips apart on no track, the chosen one on the accent tint. */
+  .kit-seg.kit-seg--chips { @apply gap-1.5 border-0 bg-transparent p-0; }
+  .kit-seg--chips .kit-seg__item { @apply rounded-full border border-line px-2.5; height: 1.625rem; }
+  .kit-seg--chips .kit-seg__item[aria-checked='true'] { @apply border-transparent text-ink; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
+  .kit-seg--chips .kit-seg__ghost { border-radius: 9999px; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
 
   .kit-setting { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3; }
   .kit-setting + .kit-setting { @apply border-t border-line; }
@@ -1635,6 +1686,12 @@
   .kit-gallery__title { @apply m-0 text-ink normal-case tracking-normal; font-size: var(--text-title); }
   .kit-gallery__group { @apply grid gap-2; grid-template-columns: minmax(0, 1fr); }
   .kit-gallery__row { @apply flex flex-wrap items-center gap-3; }
+  .kit-gallery__lists { @apply grid items-start gap-4; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); }
+  @container (max-width: 40rem) { .kit-gallery__lists { grid-template-columns: minmax(0, 1fr); } }
+  .kit-gallery__list { @apply grid gap-0.5 rounded-m border border-line bg-surface-1 p-2; }
+  .kit-gallery__list > .kit-seg { margin-bottom: var(--space-2); }
+  .kit-gallery__detail { @apply grid min-w-0 gap-3; }
+  .kit-gallery__detail .shell-main-head { margin-bottom: 0; }
 
   /* A dialog (an overlay: the raised surface and the one shadow, ADR-0102): an icon chip, a 16 px title, a muted line, the answers at the end. */
   .kit-overlay { @apply fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm; }
