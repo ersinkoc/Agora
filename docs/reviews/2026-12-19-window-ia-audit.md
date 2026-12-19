@@ -290,9 +290,24 @@ have.
 - Taps from Home: approve 2, start 4, give 4 + Done, accept 4, see changes 2, a machine setting 4 (most are commands to run on the
   machine), update all 4, preview 3, answer Team chat 6 plus typing, set up a flow: not possible.
 
+**The desktop app on Windows** (agent-153; read from the source at cab9bbb88, no fresh screens: the build was refused by the machine's
+guard and the installed app would have opened the person's own hub)
+
+- No menu bar: Close Pane, Reopen Closed Tab, Close Window and Settings have no menu and no Ctrl shortcut. Zoom is Ctrl+=, Ctrl+- and
+  Ctrl+0, but only while no terminal has the keyboard.
+- Closing the window quits the app, while on macOS it hides it: with no tray icon there is nothing to keep it running.
+- The frame changes by screen: sign-in, `#/demo` and safe mode keep the system title bar, the shell draws its own.
+- When the saved loopback port is busy, the app uses another port for that run, and the hub asks for a new sign-in with no word why.
+- The page's own maximize button opens no Snap layouts; Win+Z and edge snapping still work.
+- A notification's click works only while the toast is on screen, not from the Action Center.
+- The installer is unsigned, so SmartScreen warns before it runs.
+- The Flow permission window has its own colours and words, and opens only when the app, a live node with the same hub and the
+  `agora` command are all on that machine.
+
 **Jobs, as the walks counted them.** Approve a request takes 2 everywhere. Give a task takes 4 from a project row on Home: the project,
 Give to an agent, the agent, Give the task. Accept a report takes 3: the project, Read report, Accept. Reply in Team chat takes 2 plus
 the text. A machine's page takes 1 from Home's machine link or 2 through Machines › Manage. A preview takes 3 from a Home tile. Where they differ
 from the first counts in Amendment C's table of ten jobs, these are the measured ones.
 
-Screens: `2026-12-19-window-ia-audit/` (dark, 1440 and 390; demo data). The desktop app's screens follow from agent-14.
+Screens: `2026-12-19-window-ia-audit/` (dark, 1440 and 390; demo data). The desktop app's screens follow from agent-14; Windows has
+none yet (see agent-153's note above).
