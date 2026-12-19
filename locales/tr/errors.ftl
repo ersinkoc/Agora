@@ -68,7 +68,7 @@ agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı 
         [writable_has_links] {" "}Yazabileceği bir dosyanın başka bir yerde de bir adı var (sabit bağlantı); ona yazmak orayı da değiştirirdi. O bağlantıyı silin (ya da yerine bir kopya koyun) ve yeniden başlatın. node_modules, target ve .git içindeki bağlantılar denetlenmez.
         [worktree_not_folder] {" "}Klasörü artık düz bir klasör değil (yerine bağlantı gibi bir şey konmuş).
         [window_station_refused] {" "}Bu makinenin masaüstü oturumu ona açılamadı; programlarının başlaması için bu gerekir.
-        [program_folder_overlap] {" "}Yazacağı bir klasör, her kısıtlı ajana açık tutulan bir program klasörünün içinde ya da onu içeriyor. Bu klasörleri kapatmak için `agora confinement forget-programs` çalıştırın, sonra onu yeniden başlatın.
+        [program_folder_overlap] {" "}Yazacağı bir klasör, her kısıtlı ajana açık tutulan bir program klasörünün içinde ya da onu içeriyor, ya da bu klasörlerin listesi okunamıyor. Onları kapatmak için `agora confinement forget-programs` çalıştırın (liste okunamıyor derse, adını verdiği dosyayı silin), sonra onu yeniden başlatın.
        *[other] {""}
     }
 agent-not_authenticated = { $kind }, { $node_id } makinesinde giriş yapmamış.
