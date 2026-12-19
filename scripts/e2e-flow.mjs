@@ -154,11 +154,25 @@ try {
   // A drag that would change what the flow does is refused: give-reviewer (row 6) above the branch. Since the template cards
   // (675d8f181) the row starts below a 900 px window: scrolled into view first, else the press lands outside the dialog and closes it.
   await setup.locator('[data-flow-edit-grip="5"]').scrollIntoViewIfNeeded();
-  const grip = await setup.locator('[data-flow-edit-grip="5"]').boundingBox();
-  const branchRow = await setup.locator('[data-flow-step="tests-passed"]').boundingBox();
+  // The rows can still grow after the editor is drawn (a run in four here moved the grip 39 px down between its box and the press, which
+  // then started no drag: CI 50517493211 attempt 1). Pressed once two looks 250 ms apart find the same boxes and the grip under the point.
+  let grip;
+  let branchRow;
+  for (let tries = 0, last = ''; tries < 30; tries++) {
+    grip = await setup.locator('[data-flow-edit-grip="5"]').boundingBox();
+    branchRow = await setup.locator('[data-flow-step="tests-passed"]').boundingBox();
+    const boxes = JSON.stringify([grip, branchRow]);
+    const onGrip = !!grip && await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('[data-flow-edit-grip="5"]'),
+      [grip.x + grip.width / 2, grip.y + grip.height / 2]);
+    if (boxes === last && onGrip) break;
+    last = boxes;
+    await page.waitForTimeout(250);
+  }
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
   await page.mouse.move(grip.x + grip.width / 2, branchRow.y + 4, { steps: 8 });
+  // The drop goes where the editor last drew the drag (its pointer-up reads that render): released once the branch row shows the drop above it.
+  await setup.locator('[data-flow-step="tests-passed"].is-drop-before').waitFor({ timeout: 5000 }).catch(() => {});
   await page.mouse.up();
   const dragRefused = await setup.locator('[data-flow-edit-refused]').getAttribute('data-flow-edit-refused').catch(() => null);
   const after = await setup.locator('[data-flow-steps] [data-flow-step]').evaluateAll((l) => l.map((x) => x.dataset.flowStep));
