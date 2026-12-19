@@ -261,6 +261,10 @@ jobs:
           LIMIT_MS: "60000"
         run: node scripts/e2e-hub-restart.mjs
         timeout-minutes: 5
+      # t-10920: 0.3.86/0.3.87's machine-away views (t-10753) had vitest coverage only.
+      - name: An agent whose machine is away says so in every view, and each comes back by itself (t-10920)
+        run: node scripts/e2e-machine-away.mjs
+        timeout-minutes: 5
       - name: A late or returning window gets the program's terminal modes (ADR-0100)
         run: node scripts/e2e-terminal-repaint.mjs
         timeout-minutes: 5
