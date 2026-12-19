@@ -38,13 +38,31 @@ pub struct PortPolicy {
     /// A deny the node could not read (an entry not understood, or a policy file it cannot read) denies every port: a typo in a
     /// rule that refuses must never leave the port it meant open.
     pub deny_all: bool,
+    /// ADR-0088 Amendment B: `preview.notice_ports = off`: the node does not suggest the ports agents start listening on (the mesh
+    /// tool `preview_suggest` still works).
+    pub notice_off: bool,
 }
 
 impl PortPolicy {
     /// One policy line's value, as a list of ports (`privileged`) or of ports and ranges (`denied`), each entry with or without
     /// quotes; `false` when an entry is not understood. Such an entry of `privileged` adds nothing (the rest still count); one of
-    /// `denied` denies every port ([`Self::deny_all`]).
+    /// `denied` denies every port ([`Self::deny_all`]). `preview.notice_ports` is `on` or `off` (Amendment B); another value leaves
+    /// it on and is not understood.
     pub fn take(&mut self, key: &str, value: &str) -> bool {
+        if key == "preview.notice_ports" {
+            // A value it does not understand leaves the noticing on, as it was.
+            return match value.trim().trim_matches(['"', '\'']).trim() {
+                "on" => {
+                    self.notice_off = false;
+                    true
+                }
+                "off" => {
+                    self.notice_off = true;
+                    true
+                }
+                _ => false,
+            };
+        }
         let mut ok = true;
         let unquoted = |e: &str| {
             let e = e.trim();
@@ -385,35 +403,14 @@ impl Previews {
         creator: &str,
         now_ms: u64,
     ) -> Result<(v1::PreviewForward, Changed), Error> {
-        let refused = |reason: &str| {
-            Error::new(ErrorCode::PreviewPortRefused)
-                .with("port", i64::from(port))
-                .with("reason", reason)
+        let p = match self.refusal(port) {
+            Ok(p) => p,
+            Err(reason) => {
+                return Err(Error::new(ErrorCode::PreviewPortRefused)
+                    .with("port", i64::from(port))
+                    .with("reason", reason))
+            }
         };
-        let Some(p) = u16::try_from(port).ok().filter(|p| *p != 0) else {
-            return Err(refused("invalid"));
-        };
-        let (privileged_ok, denied) = {
-            let ports = self.ports.lock().unwrap_or_else(|e| e.into_inner());
-            (ports.privileged.contains(&p), ports.denies(p))
-        };
-        if port < FIRST_UNPRIVILEGED_PORT && !privileged_ok {
-            return Err(refused("privileged"));
-        }
-        if self.own_ports().contains(&p) {
-            return Err(refused("node_port"));
-        }
-        // Before the hub probe, which connects to the port: a port the owner denies is not contacted at all.
-        if denied {
-            return Err(refused("denied"));
-        }
-        if self.is_a_hub(p) {
-            return Err(refused("node_port"));
-        }
-        // Before the table's lock: a probe waits up to a second, and a list or a close must not wait for it.
-        if !answers_on_loopback(p) {
-            return Err(refused("not_loopback"));
-        }
         let mut changed = self.sweep(now_ms);
         let mut t = self.table();
         if t.open.len() >= MAX_FORWARDS {
@@ -447,6 +444,51 @@ impl Previews {
         t.open.insert(id, f);
         changed.push(view.clone());
         Ok((view, changed))
+    }
+
+    /// ADR-0088 decision 3: the port as `u16` when a forward may go to it, else the reason it is refused (`preview.port_refused`'s
+    /// `reason`): `invalid`, `privileged`, `node_port`, `denied`, `not_loopback`. The checks of an open, and (Amendment B) of a port
+    /// the node noticed before it suggests it. Without the table's lock: a probe waits up to a second, and a list or a close must not
+    /// wait for it.
+    pub fn refusal(&self, port: u32) -> Result<u16, &'static str> {
+        let Some(p) = u16::try_from(port).ok().filter(|p| *p != 0) else {
+            return Err("invalid");
+        };
+        let (privileged_ok, denied) = {
+            let ports = self.ports.lock().unwrap_or_else(|e| e.into_inner());
+            (ports.privileged.contains(&p), ports.denies(p))
+        };
+        if port < FIRST_UNPRIVILEGED_PORT && !privileged_ok {
+            return Err("privileged");
+        }
+        if self.own_ports().contains(&p) {
+            return Err("node_port");
+        }
+        // Before the hub probe, which connects to the port: a port the owner denies is not contacted at all.
+        if denied {
+            return Err("denied");
+        }
+        if self.is_a_hub(p) {
+            return Err("node_port");
+        }
+        if !answers_on_loopback(p) {
+            return Err("not_loopback");
+        }
+        Ok(p)
+    }
+
+    /// Amendment B: whether an open forward goes to `port` now (a noticed port that is already forwarded is not suggested).
+    pub fn forwards(&self, port: u16) -> bool {
+        self.table().open.values().any(|f| f.port == port)
+    }
+
+    /// Amendment B: whether the owner left the node's noticing of listening ports on (`preview.notice_ports`, default `on`).
+    pub fn notices_ports(&self) -> bool {
+        !self
+            .ports
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .notice_off
     }
 
     /// Closes one forward, or with `all` every open one ("Close all previews"). `all` with an id, or neither, is

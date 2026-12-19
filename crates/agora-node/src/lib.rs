@@ -73,6 +73,7 @@ pub mod mesh_standby;
 pub mod notice_box;
 pub mod pairing_client;
 pub mod preview;
+pub mod preview_notice;
 pub mod preview_relay;
 pub mod quota_command;
 pub mod quota_groups;

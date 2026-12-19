@@ -664,7 +664,7 @@ pub fn policy_of(text: &str) -> Policy {
                 "files.show_secret" => p.show_secret = v.trim() == "true",
                 // ADR-0088 decision 3: an entry not understood adds nothing (a typo never opens a privileged port) and is a line not
                 // understood.
-                "preview.privileged_ports" | "preview.denied_ports" => {
+                "preview.privileged_ports" | "preview.denied_ports" | "preview.notice_ports" => {
                     if !p.preview_ports.take(k.trim(), unquote(v)) {
                         p.problems.push(line.chars().take(80).collect());
                     }

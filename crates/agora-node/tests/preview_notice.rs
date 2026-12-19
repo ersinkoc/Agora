@@ -1,0 +1,262 @@
+//! ADR-0088 Amendment B: a real node suggests the port an agent's process starts listening on (`PreviewSuggested` for that agent, with
+//! no note), and nothing else: not a port another program on the machine holds, not one the owner's policy denies, and nothing when
+//! the owner turned the noticing off. The "dev server" is a Python child of the agent's shell, as `npm run dev` is.
+//! Linux only until the Windows and macOS halves of the platform's listener scan are built.
+#![cfg(target_os = "linux")]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use agora_node::control::Client;
+use agora_node::daemon::{Node, NodeConfig};
+use agora_node::supervisor::NodeLimits;
+use agora_protocol::v1::event::Body;
+use agora_protocol::v1::{self, command_ok::Result as Ok_, command_request::Command as Cmd};
+
+struct Env {
+    root: PathBuf,
+    /// The project folder, outside the node's home (a confined start refuses a folder inside it: `directory.protected`).
+    work: PathBuf,
+    node: Node,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.work);
+    }
+}
+
+fn python() -> bool {
+    std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// A free loopback port between 30000 and 32000 (outside Linux's ephemeral range), picked per process and call.
+fn quiet_port() -> u16 {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let start = (std::process::id() % 2000 + call * 211) % 2000;
+    (0..2000u32)
+        .map(|i| (30_000 + (start + i) % 2000) as u16)
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+        .expect("a free port")
+}
+
+/// A node whose `srv` agent's shell starts a Python child listening on `port` (on `127.0.0.1`), with `policy` as the node's policy.
+fn env(name: &str, port: u16, policy: &str) -> Env {
+    let root = std::env::temp_dir().join(format!("agora-pnotice-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("manifests")).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let work =
+        std::env::temp_dir().join(format!("agora-pnotice-work-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    // A git checkout, so a confined start (`sandbox = worktree`) has its worktree.
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["commit", "-q", "--allow-empty", "-m", "init"][..],
+    ] {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+    std::fs::write(root.join("data/policy"), policy).unwrap();
+    // Inline: a confined agent's temp folder is its own, so a script file in the system's would not be seen.
+    let script = format!(
+        "python3 -c 'import socket,time\ns=socket.socket()\ns.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ns.bind((\"127.0.0.1\",{port}))\ns.listen()\ntime.sleep(120)' & wait"
+    );
+    let launch = serde_json::to_string(&["/bin/sh", "-c", &script]).unwrap();
+    std::fs::write(
+        root.join("manifests/srv.toml"),
+        format!("kind = \"srv\"\ndisplay_name = \"Srv\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"),
+    )
+    .unwrap();
+    let node = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-notice".into(),
+        socket: root.join("n.sock"),
+        data_dir: root.join("data"),
+        worktree_root: root.join("worktrees"),
+        manifests_dir: root.join("manifests"),
+        projects: vec![],
+        limits: NodeLimits::default(),
+    })
+    .unwrap();
+    Env { root, work, node }
+}
+
+impl Env {
+    /// Starts `srv` in the work folder, as the window does; its agent id.
+    fn launch(&self) -> String {
+        self.try_launch().unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    /// [`Self::launch`], or the refusal.
+    fn try_launch(&self) -> Result<String, String> {
+        let mut c = Client::connect(self.node.socket().unwrap()).unwrap();
+        let folder = self.work.clone();
+        let info = match c
+            .call(Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: folder.to_string_lossy().into_owned(),
+                create_project_id: false,
+                authorization: None,
+            }))
+            .unwrap()
+            .unwrap()
+            .result
+        {
+            Some(Ok_::DirectoryInfo(i)) => i,
+            other => panic!("{other:?}"),
+        };
+        match c
+            .call(Cmd::AgentLaunch(v1::AgentLaunch {
+                path: info.path,
+                project_id: info.project_id,
+                kind: "srv".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .map_err(|e| format!("{e:?}"))?
+            .result
+        {
+            Some(Ok_::AgentLaunch(l)) => Ok(l.agent_id),
+            other => Err(format!("{other:?}")),
+        }
+    }
+
+    fn suggested(&self) -> Vec<v1::PreviewSuggested> {
+        self.node
+            .events
+            .events_after(0)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(Body::PreviewSuggested(s)) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Whether `port` listens on `127.0.0.1` within 10 s (the agent's server is up).
+fn up(port: u16) -> bool {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Three rounds and a little: long enough for a suggestion to have come.
+const ROUNDS: Duration = Duration::from_secs(17);
+
+fn wait_for(e: &Env, until: impl Fn(&[v1::PreviewSuggested]) -> bool) -> Vec<v1::PreviewSuggested> {
+    let end = Instant::now() + ROUNDS;
+    loop {
+        let s = e.suggested();
+        if until(&s) || Instant::now() >= end {
+            return s;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn skip() -> bool {
+    if !python() {
+        eprintln!("skipped: no python3 to play the agent's dev server");
+        return true;
+    }
+    false
+}
+
+#[test]
+fn an_agents_server_port_is_suggested_for_it_once_and_another_programs_never() {
+    if skip() {
+        return;
+    }
+    let port = quiet_port();
+    let e = env("on", port, "");
+    // Another program on the machine listens too (this test): never suggested.
+    let other = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let other_port = other.local_addr().unwrap().port();
+    let agent = e.launch();
+    assert!(up(port), "the agent's server did not start");
+    let s = wait_for(&e, |s| !s.is_empty());
+    assert_eq!(
+        s,
+        [v1::PreviewSuggested {
+            agent_id: agent.clone(),
+            port: u32::from(port),
+            note: String::new(),
+        }]
+    );
+    // Rounds go on; it is said once while it listens, and the other program's port never.
+    std::thread::sleep(Duration::from_secs(11));
+    let s = e.suggested();
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert!(!s.iter().any(|x| x.port == u32::from(other_port)));
+    drop(other);
+}
+
+#[test]
+fn a_denied_port_and_a_node_told_not_to_notice_suggest_nothing() {
+    if skip() {
+        return;
+    }
+    let port = quiet_port();
+    let denied = env("denied", port, &format!("preview.denied_ports = {port}\n"));
+    denied.launch();
+    assert!(up(port));
+    let port_off = quiet_port();
+    let off = env("off", port_off, "preview.notice_ports = off\n");
+    off.launch();
+    assert!(up(port_off));
+    std::thread::sleep(ROUNDS);
+    assert_eq!(denied.suggested(), []);
+    assert_eq!(off.suggested(), []);
+}
+
+/// A confined agent (`sandbox = worktree`; on Linux its program runs below the start step, in a user namespace of its own where the
+/// kernel puts it there): the node still reads its processes' sockets, and its server's port is suggested for it.
+#[test]
+fn a_confined_agents_server_port_is_suggested_too() {
+    if skip() {
+        return;
+    }
+    let port = quiet_port();
+    let e = env("confined", port, "sandbox = worktree\n");
+    let agent = match e.try_launch() {
+        Ok(a) => a,
+        Err(refused) => {
+            eprintln!("skipped: this machine cannot confine an agent: {refused}");
+            return;
+        }
+    };
+    assert!(up(port), "the confined agent's server did not start");
+    let s = wait_for(&e, |s| !s.is_empty());
+    assert_eq!(
+        s,
+        [v1::PreviewSuggested {
+            agent_id: agent,
+            port: u32::from(port),
+            note: String::new(),
+        }]
+    );
+}

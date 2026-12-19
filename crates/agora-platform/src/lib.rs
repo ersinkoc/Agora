@@ -25,6 +25,7 @@ mod held;
 mod hook_acl;
 #[cfg(any(windows, test))]
 mod hook_grant_record;
+mod listeners;
 #[cfg(not(unix))]
 mod nohold;
 #[cfg(any(windows, test))]
@@ -43,6 +44,7 @@ mod winhold;
 mod winmenu;
 #[cfg(windows)]
 mod winproc;
+pub use listeners::{Listener, ListenerScan};
 #[cfg(windows)]
 mod winservice;
 #[cfg(windows)]

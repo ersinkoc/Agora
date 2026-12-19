@@ -18,7 +18,7 @@ shows the page in an isolated frame. Nothing else on the node's loopback becomes
 | `PreviewClose` | command 103 | close one forward or, with `all`, every forward on the node |
 | `PreviewList` | command 104 | open forwards of the node |
 | `PreviewConnect` | command 105 on a dynamic stream | one relayed TCP connection to the forward's port |
-| `PreviewSuggested` | event 80 | "my app is on port N", from an agent or the node; a card with an Open button, never an open |
+| `PreviewSuggested` | event 80 | "my app is on port N", from an agent or the node (ADR-0088 Amendment B); a card with an Open button, never an open |
 | `PreviewChanged` | event 81 | a forward opened or ended (indicator, audit: port only) |
 
 ## Rules the node enforces (never widened by the hub)
@@ -40,6 +40,15 @@ it would hand the window that trust; that is why those ports are refused even fo
   (a port of 1024 or more, a word) it adds nothing, and in `preview.denied_ports` (a range that runs downwards, ports without commas,
   a word) it denies every port, as does a policy file the node cannot read: a typo never leaves open a port the owner meant to deny.
   A denied port is refused before the node contacts it at all. The hub cannot set either.
+- **The node's own suggestions (ADR-0088 Amendment B).** While agents run, the node looks every 5 s for the TCP ports a process
+  in an agent's own process tree listens on, at `127.0.0.1`, `::1` or every address. A plain terminal (`shell`) counts as an agent.
+  A port newly held is raised as `PreviewSuggested { agent_id, port, note: "" }` for that agent. It goes through the same limits as
+  `preview_suggest` and goes only after it passed the checks above (a refused port is never suggested, nor one already forwarded).
+  Those checks connect to the port by themselves: a TCP connect and a TLS ClientHello, never an HTTP request. A listener whose process
+  is in more than one agent's tree is not suggested. It is said once while it keeps listening, and what the node remembered goes
+  with the agent. A round that found nothing new and took over 5 ms doubles the wait, up to 60 s. `preview.notice_ports = off` in
+  the policy turns it off (default `on`; read when the node starts, like the other preview keys); `preview_suggest` still works. Linux reads the kernel's socket diagnostics
+  (`/proc/net/tcp{,6}` as the fallback); Windows and macOS do not notice yet.
 - At most 8 open forwards per node (`preview.limit`). Expiry default 28800 s, cap 86400 s. A forward ends at expiry, when closed, or
   when the node restarts; it is never restored (`preview.expired`, `preview.unknown`).
 - Through the hub, `PreviewClose` and `PreviewList` need no signature, whoever opened the forward: closing only removes access, and the
@@ -119,7 +128,5 @@ machine explicitly selected in the manual chooser goes offline, the window asks 
 ## Not decided by the ADR (left open for the next steps)
 - How the per-forward token is minted and presented to the preview origin (an HTTP surface, not a protocol message here).
 - The exact subdomain or separate-port scheme and its configuration.
-- Whether the node also raises `PreviewSuggested` by itself on noticing a listening port (an agent's mesh tool `preview_suggest` raises
-  it today).
 - Who may see `PreviewSuggested` and `PreviewChanged` (until decided, the hub's scope filter sends them to nobody).
 - The owner's per-project port allow-list (the ADR allows it "later").

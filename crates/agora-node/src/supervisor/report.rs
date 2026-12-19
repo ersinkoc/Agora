@@ -712,6 +712,21 @@ impl Supervisor {
     }
 
     /// The process ids at the top of each running agent: its terminal's process, or its adapter process.
+    /// ADR-0088 Amendment B: each running agent's own process (a terminal agent's program, a structured agent's adapter), with
+    /// its agent: where the node looks for the ports an agent starts listening on.
+    pub fn running_roots(&self) -> Vec<(AgentId, u32)> {
+        self.agents
+            .iter()
+            .filter_map(|(id, e)| e.terminal.as_ref().map(|t| (id.clone(), t.pid())))
+            .chain(
+                self.adapters
+                    .iter()
+                    .filter(|(_, e)| e.running)
+                    .filter_map(|(id, e)| e.adapter.as_ref().map(|a| (id.clone(), a.pid()))),
+            )
+            .collect()
+    }
+
     pub fn running_pids(&self) -> Vec<u32> {
         self.agents
             .values()

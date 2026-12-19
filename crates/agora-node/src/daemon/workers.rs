@@ -595,6 +595,7 @@ impl Node {
             self.github_watch.take(),
             self.github_webhook.take(),
             self.workspace_clean.take(),
+            self.preview_notice.take(),
             self.devices_watch.take(),
             self.preview_watch.take(),
         ]
@@ -711,6 +712,71 @@ pub(super) fn clean_workspaces(
         // t-6763: a start refused for the cap waits for this (`Workspaces::room_after_clean`).
         workspaces.pass_done();
         next = Instant::now() + WORKSPACE_EVERY;
+    }
+}
+
+/// ADR-0088 Amendment B: every [`crate::preview_notice::EVERY`] (longer after a slow round), while agents run, suggests the ports their
+/// processes newly listen on, once each passes the checks an open runs and is not forwarded already. The supervisor's lock is held
+/// only to read the running agents, never while the system is read. Ends on `stop`, or when this system cannot tell (a log line).
+pub(super) fn notice_ports(
+    sup: &Mutex<Supervisor>,
+    previews: &crate::preview::Previews,
+    suggestions: &crate::preview::Suggestions,
+    stop: &AtomicBool,
+) {
+    use crate::mesh_server::PreviewSuggest as _;
+    use crate::preview_notice::{next_wait, Notice, EVERY};
+    let mut notice = Notice::default();
+    let mut scan = agora_platform::ListenerScan::new();
+    let mut wait = EVERY;
+    loop {
+        let waited = Instant::now();
+        while waited.elapsed() < wait {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let Some(roots) = lock_unless(sup, stop).map(|s| s.running_roots()) else {
+            return;
+        };
+        if roots.is_empty() {
+            // Nothing runs: nothing is remembered, and the next agent starts from a fresh table.
+            notice = Notice::default();
+            scan = agora_platform::ListenerScan::new();
+            wait = EVERY;
+            continue;
+        }
+        let began = Instant::now();
+        let tree = |root: u32| {
+            agora_platform::process_tree(root)
+                .map(|t| t.into_iter().map(|p| p.pid).collect())
+                .unwrap_or_default()
+        };
+        let new = notice.round(roots, |pids| scan.round(pids), tree);
+        // A round that looked for a new socket's owner reads the agents' processes' descriptors, rarely and in proportion to them;
+        // the wait follows the rounds that did not.
+        if !scan.looked() {
+            wait = next_wait(wait, began.elapsed());
+        }
+        match new {
+            Ok(new) => {
+                for (agent, port) in new {
+                    // A port already forwarded is dropped first, so it is never probed; then the checks of an open (they may connect
+                    // to the port, for up to a second): a refused port is not suggested.
+                    if !previews.forwards(port) && previews.refusal(u32::from(port)).is_ok() {
+                        let _ = suggestions.suggest(&agent, u32::from(port), "");
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                crate::log_line!(
+                    "preview notice: this system cannot tell which ports agents listen on"
+                );
+                return;
+            }
+            Err(e) => crate::log_line!("preview notice: listening ports not read: {e}"),
+        }
     }
 }
 

@@ -1359,6 +1359,8 @@ pub struct Node {
     github_webhook: Option<JoinHandle<()>>,
     /// ADR-0064: the workspace clean-up.
     workspace_clean: Option<JoinHandle<()>>,
+    /// ADR-0088 Amendment B: the node's notice of the ports agents listen on, unless the owner turned it off.
+    preview_notice: Option<JoinHandle<()>>,
     pub supervisor: Arc<Mutex<Supervisor>>,
     pub events: Arc<EventSink>,
     /// Per-agent mesh endpoints (messages, tasks, leases between the agents on this node).

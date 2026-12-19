@@ -839,6 +839,16 @@ impl Node {
             mesh.set_flow_checks(Arc::new(checks));
         }
         // ADR-0122: shared items, verified here with this node's own trust before any is used.
+        // ADR-0088: a suggested port becomes `PreviewSuggested`, bounded per agent, whether the agent said it (`preview_suggest`) or
+        // the node noticed it (Amendment B).
+        let suggestions = {
+            let say = Arc::clone(&events);
+            Arc::new(crate::preview::Suggestions::new(Box::new(
+                move |agent, port, note| {
+                    say.preview_suggested(agent, port, note);
+                },
+            )))
+        };
         let shared = Arc::new(crate::shared_items::SharedItems::open(
             &cfg.data_dir,
             &cfg.node_id,
@@ -980,13 +990,11 @@ impl Node {
                     for_abort.unregister(id);
                     shared_abort.agent_ended(id.as_str());
                 }));
-            // ADR-0088: an agent's `preview_suggest` becomes `PreviewSuggested`, bounded per agent.
-            let say = Arc::clone(&events);
-            mesh.set_preview_suggest(Arc::new(crate::preview::Suggestions::new(Box::new(
-                move |agent, port, note| {
-                    say.preview_suggested(agent, port, note);
-                },
-            ))));
+            // ADR-0088: an agent's `preview_suggest` becomes `PreviewSuggested`, bounded per agent; the node's own notice
+            // (Amendment B) goes through the same limits.
+            mesh.set_preview_suggest(
+                Arc::clone(&suggestions) as Arc<dyn crate::mesh_server::PreviewSuggest>
+            );
             // ADR-0122 Amendment A: a shared server that names a secret gets it from this node's store, through its launcher.
             let store = crate::credentials::SecretStore::in_data(&cfg.data_dir);
             shared.set_secrets(Box::new(move |name| {
@@ -1019,6 +1027,22 @@ impl Node {
                 .unwrap_or_default(),
         ));
         previews.set_port_policy(policy.preview_ports.clone());
+        // ADR-0088 Amendment B: the ports agents start listening on, suggested by the node itself while the owner leaves it on.
+        let preview_notice = if previews.notices_ports() {
+            let (sup, previews, suggestions, stop) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&previews),
+                Arc::clone(&suggestions),
+                Arc::clone(&stop),
+            );
+            Some(
+                std::thread::Builder::new()
+                    .name("agora-preview-notice".into())
+                    .spawn(move || notice_ports(&sup, &previews, &suggestions, &stop))?,
+            )
+        } else {
+            None
+        };
         let updates = Arc::new(crate::updates::Updates::new(
             &cfg.node_id,
             Arc::clone(&grants),
@@ -2329,6 +2353,7 @@ impl Node {
             github_watch,
             github_webhook,
             workspace_clean: Some(workspace_clean),
+            preview_notice,
             supervisor,
             events,
             mesh,

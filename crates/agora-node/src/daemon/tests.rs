@@ -1853,6 +1853,20 @@ chat.history_days = 365
         assert_eq!(p.preview_ports.denied, [(22, 22)]);
         assert!(p.preview_ports.deny_all);
         assert_eq!(p.problems.len(), 2);
+        // ADR-0088 Amendment B: the node's noticing of listening ports is on unless the owner says `off`; another value keeps it on
+        // and is a line not understood.
+        assert!(!read_policy(&dir.join("none")).preview_ports.notice_off);
+        for (line, off, problems) in [
+            ("preview.notice_ports = off\n", true, 0),
+            ("preview.notice_ports = \"off\"\n", true, 0),
+            ("preview.notice_ports = on\n", false, 0),
+            ("preview.notice_ports = no\n", false, 1),
+        ] {
+            std::fs::write(&file, line).unwrap();
+            let p = read_policy(&file);
+            assert_eq!(p.preview_ports.notice_off, off, "{line}");
+            assert_eq!(p.problems.len(), problems, "{line}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

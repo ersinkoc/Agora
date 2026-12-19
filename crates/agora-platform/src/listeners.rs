@@ -1,0 +1,618 @@
+//! ADR-0088 Amendment B: the TCP ports that a set of processes listens on, for the node's own preview suggestions.
+//!
+//! [`ListenerScan::round`] answers which of the given processes hold a TCP socket in the listening state on an address a preview
+//! forward reaches (`127.0.0.1`, `::1`, or every address). It keeps what it learnt between rounds, so a round that finds nothing new
+//! asks the system for one table only, never for every process's descriptors:
+//! - Linux: the kernel's socket diagnostics (`NETLINK_SOCK_DIAG`, as `ss` asks) give every listening TCP socket's address, port and
+//!   inode, and only those: the kernel filters by state, so the cost follows the machine's listeners, not its connections
+//!   (`/proc/net/tcp` lists every connection and took about 3 ms for 700 of them; it stays the fallback). Only a socket inode the
+//!   last round did not have makes the scan read the processes' `fd` links to find its owner.
+//! - Elsewhere: unsupported for now (`Unsupported`): Windows (`GetExtendedTcpTable`) and macOS (`proc_pidfdinfo`) follow on their
+//!   own machines.
+
+use std::collections::HashMap;
+use std::io;
+
+/// A TCP port in the listening state, held by process `pid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Listener {
+    pub pid: u32,
+    pub port: u16,
+}
+
+/// What one round learns, kept for the next ([`ListenerScan::round`]).
+#[derive(Debug, Default)]
+pub struct ListenerScan {
+    /// A listening socket seen in an earlier round (Linux: its inode), with its port and its owner among the processes asked about
+    /// then (`None`: none of them held it, or it could not be told).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    known: HashMap<u64, (u16, Option<u32>)>,
+    /// Whether the last round read the processes' descriptors (it found a listening socket it had not seen).
+    looked: bool,
+}
+
+impl ListenerScan {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the last round looked for owners among the processes (a new listening socket): such a round costs in proportion to
+    /// their descriptors, and the others in proportion to the machine's listeners.
+    pub fn looked(&self) -> bool {
+        self.looked
+    }
+
+    /// The listening TCP ports on a reachable address (`127.0.0.1`, `::1`, `0.0.0.0`, `::`) held by one of the processes
+    /// `pids` names, sorted. `pids` is asked only in a round that found a listening socket the last rounds had not seen; a socket
+    /// none of those processes held then is not looked at again while it listens (a process cannot take over another's socket
+    /// except by inheriting it, and an inherited socket is still the one the parent made).
+    pub fn round(&mut self, pids: impl FnOnce() -> Vec<u32>) -> io::Result<Vec<Listener>> {
+        #[cfg(target_os = "linux")]
+        {
+            let table = match diag::listening() {
+                Ok(table) => table,
+                Err(_) => proc_listening()?,
+            };
+            Ok(self.settle(table, pids, linux_owners))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = pids;
+            Err(crate::unsupported())
+        }
+    }
+
+    /// One round over a socket table (`(inode, port)` of every reachable listening socket): what is no longer listening is
+    /// forgotten; what is new is given an owner by `owners(pids, new inodes)`; the answer is every known socket with an owner.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
+    fn settle(
+        &mut self,
+        table: Vec<(u64, u16)>,
+        pids: impl FnOnce() -> Vec<u32>,
+        owners: impl FnOnce(&[u32], &[u64]) -> HashMap<u64, u32>,
+    ) -> Vec<Listener> {
+        let now: HashMap<u64, u16> = table.into_iter().collect();
+        self.known.retain(|inode, _| now.contains_key(inode));
+        let new: Vec<u64> = now
+            .keys()
+            .filter(|i| !self.known.contains_key(*i))
+            .copied()
+            .collect();
+        self.looked = !new.is_empty();
+        if self.looked {
+            let found = owners(&pids(), &new);
+            for inode in new {
+                self.known
+                    .insert(inode, (now[&inode], found.get(&inode).copied()));
+            }
+        }
+        let mut out: Vec<Listener> = self
+            .known
+            .values()
+            .filter_map(|(port, pid)| pid.map(|pid| Listener { pid, port: *port }))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+/// Every reachable listening socket as `/proc/net/tcp{,6}` lists it (the fallback when the socket diagnostics cannot be asked).
+#[cfg(target_os = "linux")]
+fn proc_listening() -> io::Result<Vec<(u64, u16)>> {
+    let mut table = Vec::new();
+    for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        match std::fs::read_to_string(file) {
+            Ok(text) => table.extend(listening_rows(&text)),
+            // A system without IPv6 has no `tcp6`.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && file.ends_with('6') => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(table)
+}
+
+/// Linux's socket diagnostics over netlink (`linux/inet_diag.h`, `linux/sock_diag.h`): one dump request per address family for TCP
+/// sockets in the listening state. The structures are the kernel's stable ABI, declared here because `libc` does not have them.
+#[cfg(target_os = "linux")]
+mod diag {
+    use std::io;
+
+    const NETLINK_SOCK_DIAG: libc::c_int = 4;
+    const SOCK_DIAG_BY_FAMILY: u16 = 20;
+    const TCP_LISTEN: u32 = 10;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct SockId {
+        sport: [u8; 2],
+        dport: [u8; 2],
+        src: [u8; 16],
+        dst: [u8; 16],
+        interface: u32,
+        cookie: [u32; 2],
+    }
+
+    #[repr(C)]
+    struct Request {
+        header: libc::nlmsghdr,
+        family: u8,
+        protocol: u8,
+        ext: u8,
+        pad: u8,
+        states: u32,
+        id: SockId,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Message {
+        family: u8,
+        state: u8,
+        timer: u8,
+        retrans: u8,
+        id: SockId,
+        expires: u32,
+        rqueue: u32,
+        wqueue: u32,
+        uid: u32,
+        inode: u32,
+    }
+
+    /// A netlink socket, closed when dropped.
+    struct Socket(libc::c_int);
+
+    impl Drop for Socket {
+        fn drop(&mut self) {
+            // SAFETY: a descriptor this value opened and owns; closed once.
+            unsafe { libc::close(self.0) };
+        }
+    }
+
+    /// `(inode, port)` of every TCP socket listening on a reachable address, IPv4 and IPv6.
+    pub(super) fn listening() -> io::Result<Vec<(u64, u16)>> {
+        // SAFETY: plain socket creation; the descriptor is checked and owned by `Socket`.
+        let fd = unsafe {
+            libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+                NETLINK_SOCK_DIAG,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let sock = Socket(fd);
+        let mut out = Vec::new();
+        for (family, seq) in [(libc::AF_INET, 1u32), (libc::AF_INET6, 2u32)] {
+            // Both are small constants (2 and 10).
+            dump(&sock, family as u8, seq, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    fn dump(sock: &Socket, family: u8, seq: u32, out: &mut Vec<(u64, u16)>) -> io::Result<()> {
+        let len = std::mem::size_of::<Request>();
+        let req = Request {
+            header: libc::nlmsghdr {
+                // 72 bytes.
+                nlmsg_len: len as u32,
+                nlmsg_type: SOCK_DIAG_BY_FAMILY,
+                // NLM_F_REQUEST | NLM_F_DUMP: 0x301.
+                nlmsg_flags: (libc::NLM_F_REQUEST | libc::NLM_F_DUMP) as u16,
+                nlmsg_seq: seq,
+                nlmsg_pid: 0,
+            },
+            family,
+            // 6.
+            protocol: libc::IPPROTO_TCP as u8,
+            ext: 0,
+            pad: 0,
+            states: 1 << TCP_LISTEN,
+            id: SockId::default(),
+        };
+        // SAFETY: the kernel's address (all zero but the family) and a request of `len` bytes that lives for the call.
+        let sent = unsafe {
+            let mut to: libc::sockaddr_nl = std::mem::zeroed();
+            to.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+            libc::sendto(
+                sock.0,
+                (&req as *const Request).cast(),
+                len,
+                0,
+                (&to as *const libc::sockaddr_nl).cast(),
+                std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+            )
+        };
+        if sent < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // u32-aligned, as netlink messages are.
+        let mut buf = vec![0u32; 8192];
+        loop {
+            // SAFETY: receives at most the buffer's size in bytes into it.
+            let got = unsafe { libc::recv(sock.0, buf.as_mut_ptr().cast(), buf.len() * 4, 0) };
+            if got < 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e);
+            }
+            // SAFETY: the u32 buffer seen as the bytes the kernel wrote (`got` of them, at most its size).
+            let bytes =
+                unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got as usize) };
+            if parse(bytes, seq, out)? {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Reads the messages of one `recv`; true once the dump is done.
+    fn parse(mut bytes: &[u8], seq: u32, out: &mut Vec<(u64, u16)>) -> io::Result<bool> {
+        let head = std::mem::size_of::<libc::nlmsghdr>();
+        while bytes.len() >= head {
+            // SAFETY: at least a header's bytes are there; read unaligned.
+            let h: libc::nlmsghdr = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) };
+            let len = h.nlmsg_len as usize;
+            if len < head || len > bytes.len() {
+                return Err(io::Error::other("a short netlink message"));
+            }
+            if h.nlmsg_seq == seq {
+                match i32::from(h.nlmsg_type) {
+                    libc::NLMSG_DONE => return Ok(true),
+                    libc::NLMSG_ERROR => {
+                        return Err(io::Error::other("the socket diagnostics refused"))
+                    }
+                    _ if h.nlmsg_type == SOCK_DIAG_BY_FAMILY
+                        && len >= head + std::mem::size_of::<Message>() =>
+                    {
+                        // SAFETY: the message's bytes hold at least a `Message` after its header; read unaligned.
+                        let m: Message =
+                            unsafe { std::ptr::read_unaligned(bytes[head..].as_ptr().cast()) };
+                        if let Some(entry) = entry(&m) {
+                            out.push(entry);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Messages are 4-byte aligned.
+            let next = (len + 3) & !3;
+            bytes = bytes.get(next..).unwrap_or(&[]);
+        }
+        Ok(false)
+    }
+
+    /// A listening socket's `(inode, port)` when its address is one a forward reaches.
+    fn entry(m: &Message) -> Option<(u64, u16)> {
+        let port = u16::from_be_bytes(m.id.sport);
+        let reachable = match i32::from(m.family) {
+            libc::AF_INET => {
+                let a = &m.id.src[..4];
+                a == [127, 0, 0, 1] || a == [0, 0, 0, 0]
+            }
+            libc::AF_INET6 => super::reachable_v6(m.id.src),
+            _ => false,
+        };
+        (reachable && m.inode != 0).then_some((u64::from(m.inode), port))
+    }
+}
+
+/// The rows of `/proc/net/tcp` or `/proc/net/tcp6` in the listening state (`0A`) on a reachable address: `(inode, port)`.
+/// A row that does not parse is skipped.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
+fn listening_rows(text: &str) -> Vec<(u64, u16)> {
+    text.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut cols = line.split_whitespace();
+            let local = cols.nth(1)?;
+            let state = cols.nth(1)?;
+            if state != "0A" {
+                return None;
+            }
+            // uid, timeout, then the inode: columns 7, 8 and 9 of the row.
+            let inode: u64 = cols.nth(5)?.parse().ok()?;
+            let (addr, port) = local.split_once(':')?;
+            let port = u16::from_str_radix(port, 16).ok()?;
+            (reachable(addr) && inode != 0).then_some((inode, port))
+        })
+        .collect()
+}
+
+/// Whether a local address of `/proc/net/tcp{,6}` (hex, each 32-bit word in the machine's byte order as the kernel prints it) is
+/// one a forward reaches: `127.0.0.1`, `0.0.0.0`, `::1`, `::`, or IPv4 `127.0.0.1` or `0.0.0.0` mapped into IPv6.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
+fn reachable(hex: &str) -> bool {
+    let words: Option<Vec<u32>> = (0..hex.len() / 8)
+        .map(|i| {
+            hex.get(i * 8..i * 8 + 8)
+                .and_then(|w| u32::from_str_radix(w, 16).ok())
+        })
+        .collect();
+    let Some(words) = words.filter(|_| hex.len().is_multiple_of(8)) else {
+        return false;
+    };
+    // Each word as the kernel holds it: the first address byte is the word's lowest on a little-endian machine.
+    let bytes: Vec<u8> = words
+        .iter()
+        .flat_map(|w| {
+            if cfg!(target_endian = "little") {
+                w.to_le_bytes()
+            } else {
+                w.to_be_bytes()
+            }
+        })
+        .collect();
+    match bytes.len() {
+        4 => bytes == [127, 0, 0, 1] || bytes == [0, 0, 0, 0],
+        16 => reachable_v6(<[u8; 16]>::try_from(bytes.as_slice()).unwrap_or([0xff; 16])),
+        _ => false,
+    }
+}
+
+/// Whether an IPv6 address (network order) is one a forward reaches: `::1`, `::`, or `127.0.0.1` or `0.0.0.0` mapped.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
+fn reachable_v6(octets: [u8; 16]) -> bool {
+    let v6 = std::net::Ipv6Addr::from(octets);
+    v6.is_loopback()
+        || v6.is_unspecified()
+        || v6
+            .to_ipv4_mapped()
+            .is_some_and(|v4| v4.octets() == [127, 0, 0, 1] || v4.is_unspecified())
+}
+
+/// Which of `pids` holds each socket inode of `wanted` (`/proc/<pid>/fd/*` links that read `socket:[<inode>]`). A process that is
+/// gone or not ours to read holds none.
+#[cfg(target_os = "linux")]
+fn linux_owners(pids: &[u32], wanted: &[u64]) -> HashMap<u64, u32> {
+    let mut out = HashMap::new();
+    for pid in pids {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            let Ok(link) = std::fs::read_link(fd.path()) else {
+                continue;
+            };
+            let Some(inode) = link
+                .to_str()
+                .and_then(|l| l.strip_prefix("socket:["))
+                .and_then(|l| l.strip_suffix(']'))
+                .and_then(|l| l.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if wanted.contains(&inode) {
+                out.entry(inode).or_insert(*pid);
+            }
+        }
+        if out.len() == wanted.len() {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    /// A row of `/proc/net/tcp` as the kernel prints it on a little-endian machine.
+    fn row(local: &str, state: &str, inode: u64) -> String {
+        format!(
+            "   0: {local} 00000000:0000 {state} 00000000:00000000 00:00000000 00000000  1000        0 {inode} 1 0000000000000000 100 0 0 10 0"
+        )
+    }
+
+    const HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
+
+    #[cfg(target_endian = "little")]
+    #[test]
+    fn only_listening_rows_on_a_reachable_address_count() {
+        let text = [
+            HEAD.to_string(),
+            row("0100007F:0BB8", "0A", 11), // 127.0.0.1:3000, listening
+            row("00000000:1F90", "0A", 12), // 0.0.0.0:8080
+            row("0200007F:1F91", "0A", 13), // 127.0.0.2: no forward reaches it
+            row("0101A8C0:1F92", "0A", 14), // 192.168.1.1
+            row("0100007F:0BB9", "01", 15), // established, not listening
+            row("0100007F:0BBA", "0A", 0),  // no inode (a socket being torn down)
+            "garbage".to_string(),
+        ]
+        .join("\n");
+        assert_eq!(listening_rows(&text), [(11, 3000), (12, 8080)]);
+        let six = [
+            HEAD.to_string(),
+            row("00000000000000000000000001000000:0BB8", "0A", 21), // ::1
+            row("00000000000000000000000000000000:0BB9", "0A", 22), // ::
+            row("0000000000000000FFFF00000100007F:0BBA", "0A", 23), // ::ffff:127.0.0.1
+            row("0000000000000000FFFF00000200007F:0BBB", "0A", 24), // ::ffff:127.0.0.2
+            row("B80D0120000000000000000001000000:0BBC", "0A", 25), // 2001:db8::1
+        ]
+        .join("\n");
+        assert_eq!(listening_rows(&six), [(21, 3000), (22, 3001), (23, 3002)]);
+    }
+
+    /// A round asks for the processes and their sockets only when a listening socket is new; one no asked process held is not
+    /// looked at again; a socket that stops listening is forgotten, and comes back as new.
+    #[test]
+    fn owners_are_looked_for_only_when_a_socket_is_new() {
+        let mut scan = ListenerScan::new();
+        let asked = std::cell::Cell::new(0);
+        let mut round = |table: Vec<(u64, u16)>, owners: HashMap<u64, u32>| {
+            scan.settle(
+                table,
+                || {
+                    asked.set(asked.get() + 1);
+                    vec![7, 8]
+                },
+                |pids, wanted| {
+                    assert_eq!(pids, [7, 8]);
+                    owners
+                        .into_iter()
+                        .filter(|(i, _)| wanted.contains(i))
+                        .collect()
+                },
+            )
+        };
+        let l = |pid, port| Listener { pid, port };
+        assert_eq!(
+            round(vec![(1, 3000), (2, 22)], HashMap::from([(1, 7)])),
+            [l(7, 3000)]
+        );
+        assert_eq!(asked.get(), 1);
+        // Nothing new: no process is asked about, and what was found stays.
+        assert_eq!(
+            round(vec![(1, 3000), (2, 22)], HashMap::new()),
+            [l(7, 3000)]
+        );
+        assert_eq!(asked.get(), 1);
+        // A new socket of process 8.
+        assert_eq!(
+            round(vec![(1, 3000), (2, 22), (3, 5173)], HashMap::from([(3, 8)])),
+            [l(7, 3000), l(8, 5173)]
+        );
+        assert_eq!(asked.get(), 2);
+        // 3000 stopped; when it listens again (a new inode) it is looked for again.
+        assert_eq!(
+            round(vec![(2, 22), (3, 5173)], HashMap::new()),
+            [l(8, 5173)]
+        );
+        assert_eq!(
+            round(vec![(2, 22), (3, 5173), (4, 3000)], HashMap::from([(4, 7)])),
+            [l(7, 3000), l(8, 5173)]
+        );
+        assert_eq!(asked.get(), 3);
+    }
+
+    /// On this machine the kernel's socket diagnostics and `/proc/net/tcp{,6}` name the same listeners: a loopback one (and an IPv6
+    /// one where the machine has IPv6) with the same inode, and neither a listener on another address.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_socket_diagnostics_and_proc_name_the_same_listeners() {
+        let v4 = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let v6 = std::net::TcpListener::bind(("::1", 0)).ok();
+        let elsewhere = std::net::TcpListener::bind(("127.0.0.2", 0)).ok();
+        let ports: Vec<u16> = std::iter::once(&v4)
+            .chain(v6.as_ref())
+            .map(|l| l.local_addr().unwrap().port())
+            .collect();
+        let pick = |t: Vec<(u64, u16)>| {
+            let mut t: Vec<(u64, u16)> = t.into_iter().filter(|(_, p)| ports.contains(p)).collect();
+            t.sort();
+            t
+        };
+        let from_diag = pick(diag::listening().unwrap());
+        assert_eq!(from_diag.len(), ports.len(), "{from_diag:?}");
+        assert_eq!(from_diag, pick(proc_listening().unwrap()));
+        if let Some(l) = elsewhere {
+            let p = l.local_addr().unwrap().port();
+            assert!(!diag::listening().unwrap().iter().any(|(_, q)| *q == p));
+        }
+    }
+
+    /// On this machine: a listener this test makes is found for this process, and not for another.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_listener_is_found_for_the_process_that_holds_it() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = std::process::id();
+        let mut scan = ListenerScan::new();
+        let found = scan.round(|| vec![me]).unwrap();
+        assert!(found.contains(&Listener { pid: me, port }), "{found:?}");
+        let mut other = ListenerScan::new();
+        assert!(!other
+            .round(|| vec![1])
+            .unwrap()
+            .iter()
+            .any(|l| l.port == port));
+        drop(listener);
+        assert!(!scan
+            .round(|| vec![me])
+            .unwrap()
+            .iter()
+            .any(|l| l.port == port));
+    }
+
+    /// Measurement for ADR-0088 Amendment B (run by hand: `--ignored --nocapture`): a round with nothing new (the socket tables
+    /// only) and a round with one new listener (the tables, then every given process's descriptors), given every process of this
+    /// user, far more than eight agents' trees.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_a_round() {
+        let me = std::fs::metadata("/proc/self").map(|m| {
+            use std::os::unix::fs::MetadataExt;
+            m.uid()
+        });
+        let pids: Vec<u32> = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|p| {
+                use std::os::unix::fs::MetadataExt;
+                std::fs::metadata(format!("/proc/{p}"))
+                    .is_ok_and(|m| me.as_ref().is_ok_and(|u| *u == m.uid()))
+            })
+            .collect();
+        let timed = |f: &dyn Fn()| {
+            let mut v: Vec<_> = (0..100)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            v.sort();
+            v[50]
+        };
+        eprintln!(
+            "listeners read: socket diagnostics p50 {:?}, /proc/net/tcp{{,6}} p50 {:?}",
+            timed(&|| {
+                diag::listening().unwrap();
+            }),
+            timed(&|| {
+                proc_listening().unwrap();
+            })
+        );
+        let rows: usize = ["/proc/net/tcp", "/proc/net/tcp6"]
+            .iter()
+            .map(|f| std::fs::read_to_string(f).map_or(0, |t| t.lines().count().saturating_sub(1)))
+            .sum();
+        let mut scan = ListenerScan::new();
+        scan.round(|| pids.clone()).unwrap();
+        let median = |mut v: Vec<std::time::Duration>| {
+            v.sort();
+            v[v.len() / 2]
+        };
+        let quiet: Vec<_> = (0..200)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                scan.round(|| pids.clone()).unwrap();
+                t.elapsed()
+            })
+            .collect();
+        let fresh: Vec<_> = (0..50)
+            .map(|_| {
+                let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+                let t = std::time::Instant::now();
+                scan.round(|| pids.clone()).unwrap();
+                let took = t.elapsed();
+                drop(l);
+                took
+            })
+            .collect();
+        eprintln!(
+            "tcp rows {rows}, processes {}: nothing new p50 {:?} max {:?}; one new listener p50 {:?} max {:?}",
+            pids.len(),
+            median(quiet.clone()),
+            quiet.iter().max().unwrap(),
+            median(fresh.clone()),
+            fresh.iter().max().unwrap()
+        );
+    }
+}
