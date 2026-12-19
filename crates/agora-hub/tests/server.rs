@@ -3714,6 +3714,7 @@ async fn a_closed_agent_is_forgotten_for_every_client_but_its_usage_still_counts
             Body::AgentExited(v1::AgentExited {
                 agent_id: "a1".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ),
     ))
@@ -3889,6 +3890,7 @@ async fn a_forget_reaches_a_capable_node_when_it_connects_and_is_owed_until_it_a
         let exited = Body::AgentExited(v1::AgentExited {
             agent_id: "agent-3".into(),
             exit_code: 0,
+            ..Default::default()
         });
         for (i, b) in [online(node), agent(node, "agent-3"), exited]
             .into_iter()
@@ -4053,6 +4055,7 @@ async fn forgets_owed_while_away(st: &Arc<ServerState>, agents: &[&str]) {
         bodies.push(Body::AgentExited(v1::AgentExited {
             agent_id: (*a).into(),
             exit_code: 0,
+            ..Default::default()
         }));
     }
     for (i, b) in bodies.into_iter().enumerate() {

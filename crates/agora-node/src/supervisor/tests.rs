@@ -4361,6 +4361,7 @@ state = "idle"
             &v1::event::Body::AgentExited(v1::AgentExited {
                 agent_id: id.as_str().into(),
                 exit_code: crate::ledger::STOPPED_ON_REQUEST,
+                ..Default::default()
             }),
             2,
         );

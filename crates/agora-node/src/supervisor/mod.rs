@@ -940,6 +940,8 @@ impl From<GitError> for SupervisorError {
 /// A read-only view of one agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentView {
+    /// ADR-0060 Amendment C: the agent's kind can continue a session of its own ([`Supervisor::resumable`]).
+    pub resumable_kind: bool,
     pub directory: bool,
     pub terminal: bool,
     pub level: IntegrationLevel,

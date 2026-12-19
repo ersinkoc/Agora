@@ -440,6 +440,11 @@ fn exit_code(status: &agora_platform::ExitStatus) -> i32 {
         .unwrap_or(-1)
 }
 
+/// ADR-0060 Amendment C: the agent's kind can continue a session of its own, as the supervisor said in `views`.
+fn kind_resumes(views: &[AgentView], agent: &AgentId) -> bool {
+    views.iter().any(|v| v.id == *agent && v.resumable_kind)
+}
+
 /// A chat agent (an adapter's or an ACP agent's, ADR-0038), not one in a terminal. By its level: `AgentView::terminal` says only whether
 /// a terminal is open now, which is false for a terminal agent that just ended too.
 fn is_chat(views: &[AgentView], agent: &AgentId) -> bool {

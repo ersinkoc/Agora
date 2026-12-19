@@ -1054,6 +1054,7 @@ mod idempotency_tests {
                 &v1::event::Body::AgentExited(v1::AgentExited {
                     agent_id: id.into(),
                     exit_code: code,
+                    ..Default::default()
                 }),
                 2,
             );
@@ -1181,6 +1182,7 @@ mod idempotency_tests {
             v1::event::Body::AgentExited(v1::AgentExited {
                 agent_id: s.agent_id.clone(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ] {
             n.ledger.observe(&body, 1);

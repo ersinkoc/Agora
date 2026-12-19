@@ -564,6 +564,13 @@ message AgentQuotaObserved {
 message AgentExited {
   string agent_id = 1;
   int32 exit_code = 2;
+  // ADR-0060 Amendment C: the node still keeps this run in its session ledger and a person may bring it back (stopped on request or
+  // ended by itself, not forgotten, not one that failed to resume): `AgentResume` is accepted for it, as for an interrupted agent.
+  // False from a node that does not say it.
+  bool restartable = 3;
+  // With `restartable`: the node holds the agent's own session id, so Restart continues the conversation (a kind that cannot resume
+  // one is refused with `agent.session_missing`). False: only a new session in the same folder is offered (Start again).
+  bool resumable = 4;
 }
 
 // ADR-0060. Said once for each such agent after the node starts (and again in a resync announcement) until it is resumed, started

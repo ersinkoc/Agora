@@ -4166,6 +4166,7 @@ fn the_terminal_console_removes_a_closed_agent_from_every_list_but_not_a_running
         agora_protocol::v1::AgentExited {
             agent_id: "agent-1".into(),
             exit_code: 0,
+            ..Default::default()
         },
     )]);
     wait("the agent to stop running", || {
@@ -6016,6 +6017,7 @@ fn the_terminal_console_keeps_a_forget_refusals_permission_details() {
         agora_protocol::v1::AgentExited {
             agent_id: "agent-1".into(),
             exit_code: 0,
+            ..Default::default()
         },
     )]);
     let _link = spawn(Arc::clone(&sink), hub.link(addr)).unwrap();
@@ -6979,6 +6981,7 @@ fn a_shared_lease_is_renewed_by_its_node_and_given_back_when_the_hub_sees_its_ag
             agora_protocol::v1::AgentExited {
                 agent_id: "a1".into(),
                 exit_code: 1,
+                ..Default::default()
             },
         )]);
     wait("the hub to see alpha/a1 end", || {

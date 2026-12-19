@@ -151,7 +151,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
         onStart={onStart ? () => onStart() : undefined} onDismiss={() => dismiss([a.id])}
         onForget={forget ? () => forget([a.id]) : undefined} forgetError={forgetError}
         onRemoveWorkspace={removeWorkspaceOf?.(a)}
-        onResume={resume && a.interrupted ? (action) => resume(a, action) : undefined} resuming={resuming === a.id}
+        onResume={resume && (a.interrupted || a.restartable?.resumable) ? (action) => resume(a, action) : undefined} resuming={resuming === a.id}
         resumeError={resumeError?.id === a.id ? resumeError.code : undefined} /> : <>
         {/* t-4420: the agent's screen is framed under the head card (app.css `.agent-screen`). */}
         <div className="pane agent-screen min-h-0 flex-1 p-1.5" data-agent-screen="">

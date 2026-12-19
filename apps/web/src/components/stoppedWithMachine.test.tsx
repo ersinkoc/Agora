@@ -86,3 +86,24 @@ describe('an agent stopped with its machine', () => {
     expect(note({ resumable: false })).toContain('Start again opens a new one');
   });
 });
+
+// ADR-0060 Amendment C: an agent that ended (stopped by a person, or by itself) and that its machine still keeps can be resumed.
+describe('an ended agent its machine still keeps', () => {
+  const ended: AgentTileModel = { ...done, id: 'white/agent-4', restartable: { resumable: true } };
+  it('offers Resume in its pane, and sends the resume of its own session', () => {
+    const asked: string[] = [];
+    act(() => root.render(<ClosedSummary agent={ended} now={Date.now()} onDismiss={noop} onResume={(a) => asked.push(a)} />));
+    const resume = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Resume') as HTMLElement;
+    expect(resume).toBeTruthy();
+    act(() => { resume.click(); });
+    expect(asked).toEqual(['resume']);
+    expect(host.textContent).toContain('picks up its conversation');
+    expect(host.textContent).toContain('Finished');
+  });
+  it('offers nothing when the machine holds no session of its own, or when it says nothing', () => {
+    for (const agent of [{ ...ended, restartable: { resumable: false } }, done]) {
+      act(() => root.render(<ClosedSummary agent={agent} now={Date.now()} onDismiss={noop} onResume={noop} />));
+      expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Resume')).toBe(false);
+    }
+  });
+});

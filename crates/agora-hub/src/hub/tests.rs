@@ -2579,6 +2579,7 @@ mod hub_tests {
                 body: Some(Body::AgentExited(v::AgentExited {
                     agent_id: "dev".into(),
                     exit_code: 0,
+                    ..Default::default()
                 })),
             };
             hub.ingest(session, &exited.encode_to_vec()).unwrap();
@@ -3713,6 +3714,7 @@ mod hub_tests {
             body: Some(Body::AgentExited(v::AgentExited {
                 agent_id: "dev".into(),
                 exit_code: 0,
+                ..Default::default()
             })),
         };
         hub.ingest(&mut session, &exited.encode_to_vec()).unwrap();
@@ -5455,6 +5457,7 @@ mod hub_tests {
                     Body::AgentExited(v::AgentExited {
                         agent_id: "dev".into(),
                         exit_code: 0,
+                        ..Default::default()
                     }),
                 ),
             )
@@ -6290,6 +6293,7 @@ mod hub_tests {
             body: Some(Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             })),
         }
         .encode_to_vec();
@@ -6333,6 +6337,7 @@ mod hub_tests {
                 body: Some(Body::AgentExited(AgentExited {
                     agent_id: "agent-3".into(),
                     exit_code: 0,
+                    ..Default::default()
                 })),
             };
             hub.ingest(&mut s, &exited.encode_to_vec()).unwrap();
@@ -6554,6 +6559,7 @@ mod hub_tests {
         let exited = Body::AgentExited(AgentExited {
             agent_id: "a".into(),
             exit_code: 0,
+            ..Default::default()
         });
         hub.ingest(&mut s, &ev(5, exited)).unwrap();
         hub.forget_known_folder("n1", "/code/old", 6).unwrap();
@@ -6582,6 +6588,7 @@ mod hub_tests {
             body: Some(Body::AgentExited(AgentExited {
                 agent_id: "closed".into(),
                 exit_code: 0,
+                ..Default::default()
             })),
         };
         hub.ingest(&mut s, &exited.encode_to_vec()).unwrap();
@@ -10881,6 +10888,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         );
         emit_node_event(
@@ -10924,6 +10932,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: i32::MIN,
+                ..Default::default()
             }),
         );
         started(&hub, 6, 10);
@@ -11030,6 +11039,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         );
         // As for any agent that ends, the board gives its claims back when it next looks (its next call syncs the agents).
@@ -11053,6 +11063,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 1,
+                ..Default::default()
             }),
         );
         assert_eq!(
@@ -11123,6 +11134,7 @@ mod hub_tests {
                 Body::AgentExited(AgentExited {
                     agent_id: "a".into(),
                     exit_code: 0,
+                    ..Default::default()
                 }),
             )
         };
@@ -11352,6 +11364,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 1,
+                ..Default::default()
             }),
         );
         assert_eq!(owner(&hub, &task), "receiver/a", "the view kept it");
@@ -11391,6 +11404,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 1,
+                ..Default::default()
             }),
         );
         let started = Event::decode(agent("receiver", 3, "a").as_slice()).unwrap();
@@ -11435,6 +11449,7 @@ mod hub_tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 1,
+                ..Default::default()
             }),
         );
         let started = Event::decode(agent("receiver", 3, "a").as_slice()).unwrap();

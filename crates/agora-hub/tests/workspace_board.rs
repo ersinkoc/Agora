@@ -282,6 +282,7 @@ fn changing_workspace_identity_keeps_existing_agents_on_their_original_board_unt
         Body::AgentExited(v1::AgentExited {
             agent_id: "a".into(),
             exit_code: 0,
+            ..Default::default()
         }),
     );
     assert_eq!(nodes_with(&view, "p"), ["alpha"]);

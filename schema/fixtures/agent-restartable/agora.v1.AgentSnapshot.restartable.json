@@ -1,0 +1,8 @@
+{
+  "agentId": "agent-4",
+  "kind": "claude-code",
+  "state": "AGENT_STATE_DONE",
+  "running": false,
+  "resumable": true,
+  "restartable": true
+}

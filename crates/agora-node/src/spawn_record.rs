@@ -909,6 +909,7 @@ mod tests {
             &v1::event::Body::AgentExited(v1::AgentExited {
                 agent_id: "agent-2".into(),
                 exit_code: crate::ledger::STOPPED_ON_REQUEST,
+                ..Default::default()
             }),
             2,
         );

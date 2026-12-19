@@ -228,6 +228,7 @@ mod tests {
             let exited = Body::AgentExited(AgentExited {
                 agent_id: agent.clone(),
                 exit_code: 0,
+                ..Default::default()
             });
             hub.ingest(&mut s, &event(node, first + i as u64, exited))
                 .unwrap();
@@ -366,6 +367,7 @@ mod tests {
                 Body::AgentExited(AgentExited {
                     agent_id: "b".into(),
                     exit_code: 0,
+                    ..Default::default()
                 }),
             ),
         )

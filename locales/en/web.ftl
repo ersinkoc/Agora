@@ -1592,6 +1592,7 @@ closed-ok = Finished
 closed-failed = Ended with an error (exit code { $code })
 closed-failed-signal = Ended with an error
 closed-note = Its terminal is gone. This is what it left behind.
+closed-note-resume = Its terminal is gone; this is what it left. Resume brings it back in the same folder and picks up its conversation.
 closed-machine = Machine
 closed-folder = Folder
 closed-branch = Branch

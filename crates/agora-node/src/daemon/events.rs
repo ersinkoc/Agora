@@ -552,9 +552,12 @@ impl EventSink {
             let id = v.id.as_str();
             if !v.running {
                 if how == Announce::Present {
+                    let offer = self.ledger.get().and_then(|l| l.restart_offer(id));
                     self.restate(Body::AgentExited(v1::AgentExited {
                         agent_id: id.to_string(),
                         exit_code: known.exits.get(id).copied().unwrap_or(i32::MIN),
+                        restartable: offer.is_some(),
+                        resumable: offer == Some(true) && v.resumable_kind,
                     }));
                     if known.terminals.contains(id) {
                         self.restate(Body::TerminalClosed(v1::TerminalClosed {
@@ -1064,7 +1067,12 @@ impl EventSink {
                     }));
                 }
                 SupervisorEvent::Exited { agent, status } => {
-                    self.record_exit(agent, exit_code(status), !is_chat(views, agent));
+                    self.record_exit(
+                        agent,
+                        exit_code(status),
+                        !is_chat(views, agent),
+                        kind_resumes(views, agent),
+                    );
                 }
                 SupervisorEvent::Adapter { agent, event } => match event {
                     AdapterEvent::Usage {
@@ -1147,6 +1155,7 @@ impl EventSink {
                         agent,
                         crate::ledger::STOPPED_ON_REQUEST,
                         !is_chat(views, agent),
+                        kind_resumes(views, agent),
                     );
                 }
                 _ => {}
@@ -1238,7 +1247,14 @@ impl EventSink {
         }));
     }
 
-    pub(crate) fn record_exit(&self, agent: &AgentId, exit_code: i32, terminal: bool) {
+    /// `kind_resumes`: the agent's kind can continue a session of its own (ADR-0060 Amendment C: what its exit offers a person).
+    pub(crate) fn record_exit(
+        &self,
+        agent: &AgentId,
+        exit_code: i32,
+        terminal: bool,
+        kind_resumes: bool,
+    ) {
         if terminal
             && self
                 .ledger
@@ -1247,9 +1263,15 @@ impl EventSink {
         {
             return;
         }
+        let offer = self
+            .ledger
+            .get()
+            .and_then(|l| l.restart_offer(agent.as_str()));
         self.record(Body::AgentExited(v1::AgentExited {
             agent_id: agent.as_str().into(),
             exit_code,
+            restartable: offer.is_some(),
+            resumable: offer == Some(true) && kind_resumes,
         }));
         if terminal {
             self.record(Body::TerminalClosed(v1::TerminalClosed {

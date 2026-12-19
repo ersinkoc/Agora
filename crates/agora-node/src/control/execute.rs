@@ -3035,7 +3035,7 @@ impl Drop for StartPublication<'_> {
         let Self(ctx, id) = *self;
         if let Some(ledger) = &ctx.ledger {
             if let (Some(code), Some(ev)) = (ledger.restart_published(id.as_str()), &ctx.events) {
-                ev.record_exit(id, code, true);
+                ev.record_exit(id, code, true, false);
             }
         }
     }

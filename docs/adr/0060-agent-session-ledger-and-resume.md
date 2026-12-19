@@ -155,3 +155,12 @@ filter and the re-check under the supervisor's lock (ADR-0108) take the same bra
 (**Restart**); error text and manual (en/tr); tests with `agora-fake-agent` (stop, restart under the same id; a stop stays refused for
 mail and for `auto`; forgotten, expired and `resume_failed` stay refused; the helper without its parent).
 
+**Built (2026-12-19).** Node and CLI first (`0f2a98175`): only a person's `AgentResume` takes an ended entry (`end` `self` or `request`). Then the
+schema step, additive: `AgentExited.restartable = 3` and `resumable = 4`, set by the node when it says the exit from what its ledger holds
+(`resumable`: it holds the agent's own session id; a kind that cannot resume one answers `agent.session_missing`); `AgentSnapshot.restartable = 71`,
+reusing `resumable = 41`, which the hub sets from the exit and clears at the agent's next start or interruption. The hub's checkpoint layout
+changed with it (`FORMAT` 4). No capability: a node that does not say it offers no button, and the CLI works on any node that has the rule.
+The window calls the action **Resume**, as it does for an interrupted agent (its pane and the agent menu), and offers it only when the agent
+has a session of its own to continue; **Restart…** stays the existing start of a new agent from a closed agent's plan, and Start again for an
+ended agent is that, not a second button.
+

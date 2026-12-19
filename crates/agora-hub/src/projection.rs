@@ -387,6 +387,9 @@ pub struct AgentView {
     /// t-577 (ADR-0047): `AgentStarted.confinement` and `confinement_on_restart`, each one of the known words or empty.
     pub confinement: String,
     pub confinement_on_restart: String,
+    /// ADR-0060 Amendment C: `AgentExited.restartable`: `Some(resumable)` while a person may bring this ended agent back; cleared by the
+    /// next `AgentStarted` (a new view) and by `AgentInterrupted`.
+    pub restart: Option<bool>,
     /// ADR-0134 decision 4 (M3.10): `AgentStarted.account_id` when it is an account id (`acct-` and 16 lowercase hex), else empty.
     /// Shown to the owner's full window only.
     pub account_id: String,
@@ -2205,6 +2208,7 @@ impl View {
                         }),
                         confinement: confinement_word(&e.confinement),
                         confinement_on_restart: confinement_word(&e.confinement_on_restart),
+                        restart: None,
                         account_id: account_word(&e.account_id),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
@@ -2278,6 +2282,7 @@ impl View {
                         launch_settings: Vec::new(),
                         confinement: String::new(),
                         confinement_on_restart: String::new(),
+                        restart: None,
                         account_id: String::new(),
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
@@ -2310,6 +2315,7 @@ impl View {
                 a.session.config = None;
                 a.session.commands = None;
                 a.set_state(AgentState::Done, ev.at_ms);
+                a.restart = None;
                 a.interrupted = Some(InterruptedView {
                     resumable: e.resumable,
                     at_ms: e.interrupted_at_ms,
@@ -2480,6 +2486,7 @@ impl View {
                     a.session.commands = None;
                     a.running = false;
                     a.exit_code = Some(e.exit_code);
+                    a.restart = e.restartable.then_some(e.resumable);
                     a.awaiting_restart_start = false;
                     a.run_since = pos;
                     // t-6322: a stop someone asked for (the node's `STOPPED_ON_REQUEST`, `i32::MIN`) ends any carry.
@@ -4492,6 +4499,25 @@ pub(crate) mod tests {
             (b.kind.as_str(), b.project_id.as_str()),
             ("claude-code", "p")
         );
+        // ADR-0060 Amendment C: an ended agent its node offers to restart says so; its next start clears it, and a node that does not
+        // say it offers nothing.
+        let exited = |restartable: bool, resumable: bool| {
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: i32::MIN,
+                restartable,
+                resumable,
+            })
+        };
+        v.apply(&ev("n1", 9, exited(true, true)));
+        assert_eq!(v.agents["n1/a"].restart, Some(true));
+        v.apply(&ev("n1", 10, exited(true, false)));
+        assert_eq!(v.agents["n1/a"].restart, Some(false));
+        v.apply(&ev("n1", 11, exited(false, false)));
+        assert_eq!(v.agents["n1/a"].restart, None);
+        v.apply(&ev("n1", 12, exited(true, true)));
+        v.apply(&ev("n1", 13, started("a")));
+        assert_eq!(v.agents["n1/a"].restart, None);
     }
 
     /// t-577: an agent's confinement and the level a restart would apply reach the view from `AgentStarted`, a later
@@ -5409,6 +5435,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         assert!(v.session_replay().is_empty(), "dropped when the agent ends");
@@ -5489,6 +5516,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 3,
+                ..Default::default()
             }),
         ));
         let a = &v.agents["n1/a"];
@@ -5799,6 +5827,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         assert_eq!(shown(&v), "");
@@ -5870,6 +5899,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         assert_eq!(shown(&v), none);
@@ -5899,6 +5929,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             })
         };
         let shown = |v: &View| {
@@ -5987,6 +6018,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         assert_eq!(shown(&v), (0, 0));
@@ -6056,6 +6088,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
             Body::AgentInterrupted(AgentInterrupted {
                 agent_id: "a".into(),
@@ -6098,6 +6131,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         assert_eq!(since(&v), Some((AgentState::Done, 70)));
@@ -6211,6 +6245,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         assert!(held(&v).is_empty());
@@ -7008,6 +7043,7 @@ pub(crate) mod tests {
             Body::AgentExited(AgentExited {
                 agent_id: "gone".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         ));
         f.push(ev(

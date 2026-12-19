@@ -656,7 +656,9 @@ fn fitted_window_snapshot(
                 parent_node_id: a.parent_node_id.clone(),
                 parent_node_agent_id: a.parent_node_agent_id.clone(),
                 interrupted: a.interrupted.is_some(),
-                resumable: a.interrupted.as_ref().is_some_and(|i| i.resumable),
+                resumable: a.interrupted.as_ref().is_some_and(|i| i.resumable)
+                    || a.restart == Some(true),
+                restartable: a.restart.is_some(),
                 interrupted_at_ms: a.interrupted.as_ref().map_or(0, |i| i.at_ms),
                 folder: a
                     .interrupted

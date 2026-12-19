@@ -6744,6 +6744,7 @@ mod server_tests {
             Body::AgentExited(v1::AgentExited {
                 agent_id: id.into(),
                 exit_code: code,
+                ..Default::default()
             })
         };
         let now = now_ms();

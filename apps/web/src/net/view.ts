@@ -204,6 +204,7 @@ export interface AgentV {
   session?: SessionModel; // ADR-0058: options, context and its own cost, once reported
   parentId?: string; // ADR-0057: the hub-wide key of the agent that started it
   interrupted?: InterruptedV; // ADR-0060: it was running when its machine stopped; cleared by its next start
+  restartable?: { resumable: boolean }; // ADR-0060 Amendment C: an ended agent a person may bring back; cleared by its next start
   skipsPermissions?: boolean; // ADR-0059: started with an option that skips permissions, for its whole life
   resumePermissionReason?: ResumePermissionReason;
   // t-577 (ADR-0047): how its run is confined, and the stricter level a new start would get now (only when it differs).
@@ -626,6 +627,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(a.running && a.runId?.length === 16 ? { runId: a.runId } : {}),
       tokens: num(a.inputTokens) + num(a.outputTokens),
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
+      ...(!a.running && !a.interrupted && a.restartable ? { restartable: { resumable: !!a.resumable } } : {}),
       ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) || Math.min(num(a.stateSinceMs), Date.now()) } : {}),
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.skipsPermissions ? undefined : resumePermissionReason(a.resumePermissionReason),
@@ -1331,6 +1333,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       a.sinceMs = num(b.interruptedAtMs) || at;
       a.resumed = undefined;
       a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning };
+      a.restartable = undefined;
       if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; // F1421: ended, as the hub drops them
       v.agents.set(key, a);
       dropSkipCards(v, key);
@@ -1344,6 +1347,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         if (a.state !== 4 || !a.sinceMs) a.sinceMs = at;
         a.resumed = undefined;
         a.running = false; a.runId = undefined; a.state = 4 /* done */; a.exitCode = e.agentExited.exitCode ?? 0;
+        a.restartable = e.agentExited.restartable ? { resumable: !!e.agentExited.resumable } : undefined; // ADR-0060 Amendment C
         // ADR-0101: an always answer lives in the agent's process.
         a.alwaysAllowed = undefined;
         a.runsInside = undefined; // ADR-0094: and so does the program run inside it
@@ -1677,6 +1681,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       endedMs: a.running ? undefined : a.sinceMs || undefined,
       session: a.session,
       parentId: a.parentId,
+      ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
       interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
       skipsPermissions: !!a.skipsPermissions,
       resumePermissionReason: a.resumePermissionReason,

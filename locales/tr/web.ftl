@@ -1519,6 +1519,7 @@ closed-ok = Tamamlandı
 closed-failed = Hatayla bitti (çıkış kodu { $code })
 closed-failed-signal = Hatayla bitti
 closed-note = Terminali artık yok. Geride bıraktıkları aşağıda.
+closed-note-resume = Terminali kapandı; bu, geride bıraktığı. Devam Et onu aynı klasörde, konuşmasının ortasından geri getirir.
 closed-machine = Makine
 closed-folder = Klasör
 closed-branch = Dal

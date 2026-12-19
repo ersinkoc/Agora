@@ -69,7 +69,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           </div>
         </div>
         {gaveUp && <p className="m-0" data-gave-up>{noticeText(gaveUp, t)}</p>}
-        <p className="muted m-0">{t(agent.interrupted ? (agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : 'closed-note')}</p>
+        <p className="muted m-0">{t(agent.interrupted ? (agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : agent.restartable?.resumable ? 'closed-note-resume' : 'closed-note')}</p>
         <RestartClosed key={agent.id} agent={agent} />
         {agent.interrupted?.stillRunning && onResume && <div className="flex flex-wrap gap-2">
           <button type="button" className="button button--primary" disabled={resuming} onClick={() => onResume('stop')}>{t('action-stop-old')}</button>
@@ -77,6 +77,9 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
         {agent.interrupted && !agent.interrupted.stillRunning && onResume && <div className="flex flex-wrap gap-2">
           {agent.interrupted.resumable && <button type="button" className="button button--primary" disabled={resuming} onClick={() => onResume('resume')}><Icon name="play" className="size-4" />{t('action-resume')}</button>}
           <button type="button" className={agent.interrupted.resumable ? 'button' : 'button button--primary'} disabled={resuming} onClick={() => onResume('again')}>{t('action-start-again')}</button>
+        </div>}
+        {!agent.interrupted && agent.restartable?.resumable && onResume && <div className="flex flex-wrap gap-2">
+          <button type="button" className="button" disabled={resuming} onClick={() => onResume('resume')}><Icon name="play" className="size-4" />{t('action-resume')}</button>
         </div>}
         {resumeError && <p role="alert" className="m-0 text-danger">{t(resumeReasonKey(resumeError))}</p>}
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-m border border-line bg-surface-1 p-4 text-[0.8125rem]">

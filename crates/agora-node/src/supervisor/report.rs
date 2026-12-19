@@ -865,6 +865,7 @@ impl Supervisor {
             .agents
             .iter()
             .map(|(id, e)| AgentView {
+                resumable_kind: self.resumable(&e.agent.kind),
                 directory: e.agent.worktree.is_none(),
                 terminal: e.terminal.is_some(),
                 level: e.agent.level,
@@ -908,6 +909,7 @@ impl Supervisor {
             .collect();
         out.extend(self.adapters.iter().map(|(id, e)| {
             AgentView {
+                resumable_kind: self.resumable(&e.agent.kind),
                 directory: e.agent.worktree.is_none(),
                 terminal: false,
                 level: e.agent.level,

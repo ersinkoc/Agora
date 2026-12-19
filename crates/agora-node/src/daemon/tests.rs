@@ -374,6 +374,7 @@ mod announce_tests {
 
     fn view(id: &str, running: bool, terminal: bool) -> AgentView {
         AgentView {
+            resumable_kind: false,
             launch_settings: Vec::new(),
             directory: false,
             terminal: terminal && running,
@@ -1086,6 +1087,58 @@ mod announce_tests {
             })
             .collect();
         assert_eq!(states, [("own".into(), true), ("seen".into(), false)]);
+    }
+
+    /// ADR-0060 Amendment C: an exit offers a person a restart while the ledger keeps the run, and a Resume of its own session only
+    /// when the node holds a session id and the agent's kind can continue one.
+    #[test]
+    fn an_exit_offers_a_restart_and_a_resume_only_for_a_kind_that_can_continue() {
+        let s = sink("restart-offer");
+        let dir = std::env::temp_dir().join(format!(
+            "agora-announce-{}-restart-offer-ledger",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = std::sync::Arc::new(crate::ledger::Ledger::open(&dir, 1).unwrap());
+        s.set_ledger(std::sync::Arc::clone(&ledger));
+        for id in ["resumes", "kind-cannot", "no-session"] {
+            launched(&s, id, true);
+        }
+        for id in ["resumes", "kind-cannot"] {
+            ledger.observe(
+                &Body::AgentSessionReported(v1::AgentSessionReported {
+                    agent_id: id.into(),
+                    session_id: "sess-1".into(),
+                }),
+                2,
+            );
+        }
+        let mark = s.next_seq() - 1;
+        for (id, kind_resumes) in [
+            ("resumes", true),
+            ("kind-cannot", false),
+            ("no-session", true),
+        ] {
+            s.record_exit(&AgentId::new(id), 0, true, kind_resumes);
+        }
+        let offers: Vec<(String, bool, bool)> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::AgentExited(x) => Some((x.agent_id, x.restartable, x.resumable)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            offers,
+            [
+                ("resumes".to_string(), true, true),
+                ("kind-cannot".to_string(), true, false),
+                ("no-session".to_string(), true, false),
+            ]
+        );
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A stop that cancels a pending restart (the agent's process exited, and its exit and terminal's close were recorded) records
@@ -2190,6 +2243,7 @@ mod process_record_tests {
         use crate::supervisor::{AgentView, SupervisorEvent};
         use agora_core::AgentState;
         let view = |running: bool, state: AgentState| AgentView {
+            resumable_kind: false,
             launch_settings: Vec::new(),
             directory: false,
             terminal: true,
@@ -2593,6 +2647,7 @@ mod event_redaction_tests {
         r.note(&Body::AgentExited(v1::AgentExited {
             agent_id: "a1".into(),
             exit_code: 0,
+            ..Default::default()
         }));
         r.note(&Body::TerminalOpened(v1::TerminalOpened {
             terminal_id: "t1".into(),

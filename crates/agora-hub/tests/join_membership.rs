@@ -96,6 +96,7 @@ fn a_project_with_no_remaining_facts_is_not_treated_as_still_shared_when_it_retu
             Body::AgentExited(v1::AgentExited {
                 agent_id: "a".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
         );
     }

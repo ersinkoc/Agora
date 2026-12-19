@@ -1969,6 +1969,7 @@ mod rollup_tests {
                 "exit" => f.feed(Body::AgentExited(v1::AgentExited {
                     agent_id: "a-1".into(),
                     exit_code: 0,
+                    ..Default::default()
                 })),
                 "interrupt" => f.feed(Body::AgentInterrupted(v1::AgentInterrupted {
                     agent_id: "a-1".into(),

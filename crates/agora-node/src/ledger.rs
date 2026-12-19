@@ -1226,6 +1226,18 @@ impl Ledger {
         self.st().entries.get(agent_id).cloned()
     }
 
+    /// ADR-0060 Amendment C: what `AgentExited.restartable` and `resumable` say for an agent that just ended: `Some(resumable)` while a
+    /// person may bring it back (the ledger keeps its run, it did not end for a reason no one may undo), `resumable` being whether the
+    /// node holds its own session id. Read when the exit is said, before the ledger learns the exit itself.
+    pub fn restart_offer(&self, agent_id: &str) -> Option<bool> {
+        let st = self.st();
+        let e = st.entries.get(agent_id)?;
+        let may = !e.ended || e.end == END_SELF || e.end == END_REQUEST;
+        // The id is one the node would put on a command line (`session_files::argv_safe`). Whether the agent's kind can continue a
+        // session at all is the supervisor's to say ([`Supervisor::resumable`]); the caller ands it in.
+        may.then_some(!e.session_id.is_empty() && crate::session_files::argv_safe(&e.session_id))
+    }
+
     /// ADR-0155: the run of an agent's first start, copied alone under the lock (the mesh asks for it on every line of an agent whose
     /// project has a team, so not the whole entry).
     pub fn first_run(&self, agent_id: &str) -> Option<[u8; 16]> {
@@ -2639,6 +2651,7 @@ mod tests {
             Body::AgentExited(v1::AgentExited {
                 agent_id: id.into(),
                 exit_code: code,
+                ..Default::default()
             })
         };
         let dir = temp("end-by-request");
@@ -2672,6 +2685,35 @@ mod tests {
         assert_eq!(again.get("agent-3").unwrap().end, END_RESUME_FAILED);
     }
 
+    /// ADR-0060 Amendment C: what the node says an ended agent offers a person: a restart while the ledger keeps the run, unless it
+    /// failed to resume; resumable when the node holds its session id.
+    #[test]
+    fn the_restart_an_ended_agent_offers_follows_its_end_and_its_session() {
+        let exited = |id: &str, code: i32| {
+            Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                exit_code: code,
+                ..Default::default()
+            })
+        };
+        let l = Ledger::open(&temp("restart-offer"), 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert_eq!(l.restart_offer("agent-1"), Some(false), "no session id yet");
+        l.observe(&exited("agent-1", 0), 2);
+        assert_eq!(l.restart_offer("agent-1"), Some(false), "ended by itself");
+        assert!(l.end_by_request("agent-1", 3));
+        assert_eq!(
+            l.restart_offer("agent-1"),
+            Some(false),
+            "stopped on request"
+        );
+        l.observe(&started("agent-3", "/wt/c", ""), 4);
+        l.observe(&exited("agent-3", 0), 5);
+        assert!(l.end_by_failed_resume("agent-3", 6));
+        assert_eq!(l.restart_offer("agent-3"), None, "failed to resume");
+        assert_eq!(l.restart_offer("agent-9"), None, "never held");
+    }
+
     /// t-6322 (ADR-0167 Amendment B): why a run ended is kept: `self` for its own exit, `request` for a stop someone asked for; an exit
     /// held before the start keeps its word; a restart clears it; it is kept through a restart of the node, and an entry from before
     /// (no word, or one this node does not write) is not known.
@@ -2681,6 +2723,7 @@ mod tests {
             Body::AgentExited(v1::AgentExited {
                 agent_id: id.into(),
                 exit_code: code,
+                ..Default::default()
             })
         };
         let dir = temp("end-cause");
@@ -3392,6 +3435,7 @@ mod tests {
             Body::AgentExited(v1::AgentExited {
                 agent_id: id.into(),
                 exit_code: 143,
+                ..Default::default()
             })
         };
         let dir = temp("stopping");
@@ -3419,6 +3463,7 @@ mod tests {
             &Body::AgentExited(v1::AgentExited {
                 agent_id: "agent-6".into(),
                 exit_code: STOPPED_ON_REQUEST,
+                ..Default::default()
             }),
             6,
         );
@@ -3444,6 +3489,7 @@ mod tests {
             Body::AgentExited(v1::AgentExited {
                 agent_id: id.into(),
                 exit_code: 1,
+                ..Default::default()
             })
         };
         let dir = temp("exit-first");
@@ -3740,6 +3786,7 @@ mod tests {
             &Body::AgentExited(v1::AgentExited {
                 agent_id: "agent-1".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
             6,
         );
@@ -3889,6 +3936,7 @@ mod tests {
                 &Body::AgentExited(v1::AgentExited {
                     agent_id: "agent-1".into(),
                     exit_code: 0,
+                    ..Default::default()
                 }),
                 5,
             );
@@ -3918,6 +3966,7 @@ mod tests {
             &Body::AgentExited(v1::AgentExited {
                 agent_id: "agent-1".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
             3,
         );
@@ -4168,6 +4217,7 @@ mod tests {
         let exit = Body::AgentExited(v1::AgentExited {
             agent_id: id.into(),
             exit_code: 1,
+            ..Default::default()
         });
         l.picked_at_start(id);
         l.observe(&started(id, "/wt/a", ""), 1);
@@ -4200,6 +4250,7 @@ mod tests {
             Body::AgentExited(v1::AgentExited {
                 agent_id: id.into(),
                 exit_code: 1,
+                ..Default::default()
             })
         };
         let l = Ledger::in_memory();
@@ -4255,6 +4306,7 @@ mod tests {
             &Body::AgentExited(v1::AgentExited {
                 agent_id: "agent-2".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
             1_300,
         );
@@ -4327,6 +4379,7 @@ mod tests {
                     &Body::AgentExited(v1::AgentExited {
                         agent_id: id,
                         exit_code: 0,
+                        ..Default::default()
                     }),
                     100 + i as u64,
                 );
@@ -4387,6 +4440,7 @@ mod tests {
                 &Body::AgentExited(v1::AgentExited {
                     agent_id: id,
                     exit_code: 0,
+                    ..Default::default()
                 }),
                 t,
             );
@@ -4410,6 +4464,7 @@ mod tests {
                 &Body::AgentExited(v1::AgentExited {
                     agent_id: id.into(),
                     exit_code: 0,
+                    ..Default::default()
                 }),
                 10,
             );
@@ -4564,6 +4619,7 @@ mod tests {
             &Body::AgentExited(v1::AgentExited {
                 agent_id: "agent-1".into(),
                 exit_code: 0,
+                ..Default::default()
             }),
             3,
         );

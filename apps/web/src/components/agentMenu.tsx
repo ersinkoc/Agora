@@ -42,7 +42,7 @@ export interface AgentMenuFacts {
 
 /** What ended the agent offers to do again: resume it, start it again, or stop its old process first (as its row's button). */
 export const restartOf = (a: AgentTileModel): ResumeAction | undefined =>
-  a.interrupted ? (a.interrupted.stillRunning ? 'stop' : a.interrupted.resumable ? 'resume' : 'again') : undefined;
+  a.interrupted ? (a.interrupted.stillRunning ? 'stop' : a.interrupted.resumable ? 'resume' : 'again') : a.closed && a.restartable?.resumable ? 'resume' : undefined;
 const RESTART_LABEL: Record<ResumeAction, string> = { stop: 'action-stop-old', resume: 'action-resume', again: 'action-start-again' };
 
 export function agentMenuItems(a: AgentTileModel, f: AgentMenuFacts): MenuItem[] {
