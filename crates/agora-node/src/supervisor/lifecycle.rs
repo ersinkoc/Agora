@@ -362,23 +362,21 @@ impl Supervisor {
             }
             _ => None,
         };
-        // The socket check for an open is separate from all reporting checks. A kind without
-        // hooks (including Shell) must never acquire a reporting identity just to open a link.
-        let mut open_only = None;
-        if let (Some(browser), Some(socket)) = (&self.browser, extras.socket.as_deref()) {
-            if report_token.is_none() {
-                open_only = new_report_token().ok().inspect(|token| {
-                    cfg.env
-                        .retain(|(k, _)| k != REPORT_SOCKET_ENV && k != REPORT_TOKEN_ENV);
-                    cfg.env
-                        .push((REPORT_SOCKET_ENV.into(), socket.display().to_string()));
-                    cfg.env.push((REPORT_TOKEN_ENV.into(), token.clone()));
-                });
-            }
-            if report_token.is_some() || open_only.is_some() {
+        // A host can remove its reporting credentials before starting a tool. Give each run
+        // a separate open-only pair. Neither an inherited pair nor a manifest chooses it.
+        let open_vars = [OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV];
+        cfg.env_remove.extend(open_vars.map(String::from));
+        cfg.env
+            .retain(|(name, _)| !open_vars.iter().any(|key| name.eq_ignore_ascii_case(key)));
+        let open_only = match (&self.browser, extras.socket.as_deref()) {
+            (Some(browser), Some(socket)) => new_report_token().ok().inspect(|token| {
+                cfg.env
+                    .push((OPEN_URL_SOCKET_ENV.into(), socket.display().to_string()));
+                cfg.env.push((OPEN_URL_TOKEN_ENV.into(), token.clone()));
                 crate::open_url::launch_env(browser, &mut cfg.env);
-            }
-        }
+            }),
+            _ => None,
+        };
         if cfg.sandbox.is_some() && agora_platform::PRIVATE_TEMP {
             let temp = crate::sandbox::agent_temp(worktree).display().to_string();
             cfg.env.push(("TMPDIR".into(), temp.clone()));
@@ -427,7 +425,6 @@ impl Supervisor {
             scoped,
             report_token,
             open_only,
-            opens: self.browser.is_some() && extras.socket.is_some(),
             host_protocol: host.as_ref().map(|h| h.protocol),
             native_claude_hooks: (!self.self_report_off && sb.level == crate::sandbox::Level::Off)
                 .then(|| extras.native_claude_hooks.clone())

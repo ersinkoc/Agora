@@ -468,6 +468,8 @@ fn browser_launcher_preserves_a_single_address_as_data() {
         .arg(address)
         .env("AGORA_AGENT_SOCKET", &socket)
         .env("AGORA_REPORT_TOKEN", "fixture")
+        .env_remove("AGORA_OPEN_URL_SOCKET")
+        .env_remove("AGORA_OPEN_URL_TOKEN")
         .env("VAR", "must stay literal")
         .output()
         .unwrap();
@@ -509,14 +511,44 @@ fn here_keeps_the_local_opener_and_installs_no_browser_helpers() {
 
 #[test]
 fn open_url_through_browser_without_hooks() {
-    let log = std::env::temp_dir().join(format!("agora-browser-log-{}", std::process::id()));
+    check_browser("browser", "");
+}
+
+#[test]
+fn browser_child_can_open_after_host_strips_report_credentials() {
+    check_browser("stripped", DIRECT_HOOKS);
+}
+
+#[test]
+fn incomplete_browser_credentials_refuse_without_printing_the_address() {
+    let output = Command::new(AGORA)
+        .args(["open-url", "https://example.test/link?state=FAKE123"])
+        .env_remove("AGORA_OPEN_URL_SOCKET")
+        .env("AGORA_OPEN_URL_TOKEN", "fixture")
+        .env_remove("AGORA_AGENT_SOCKET")
+        .env_remove("AGORA_REPORT_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !error.is_empty()
+            && !error.contains("example.test")
+            && !error.contains("FAKE123")
+            && !error.contains("fixture")
+    );
+}
+
+fn check_browser(name: &str, hooks: &str) {
+    let log = std::env::temp_dir().join(format!("agora-browser-log-{name}-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
     let env = format!(
-        "AGORA_FAKE_OPEN_LOG = {}\nAGORA_FAKE_USE_BROWSER = \"yes\"\n",
+        "AGORA_FAKE_OPEN_LOG = {}\nAGORA_FAKE_USE_BROWSER = \"yes\"\n{hooks}",
         serde_json::to_string(&log.display().to_string()).unwrap()
     );
     let Some(_rig) = rig_with(
-        "browser",
+        name,
         &env,
         r#"[[frame]]
 text = "Opening"

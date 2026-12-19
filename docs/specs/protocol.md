@@ -1917,7 +1917,7 @@ Named in the schema step (t-11156). The node offers `open_url.v1` from step 3a (
 nothing published changed.
 
 - **The node (step 3a).** `agora open-url ADDRESS` sends one line, `agora/open_url {token, url}`, on the agent's own socket
-  (`AGORA_AGENT_SOCKET`, with the run's `AGORA_REPORT_TOKEN`), the first line of a connection of its own, answered
+  (`AGORA_OPEN_URL_SOCKET`, with the run's `AGORA_OPEN_URL_TOKEN`), the first line of a connection of its own, answered
   `{"offered": true}` and closed. The node checks the process that connected is the agent's or below it (T80) and the token is the
   run's, then reads its policy: `links.open_in = window` (the default) offers, `here` refuses (`disabled`) and the machine opens links
   as before. With `auto`, the policy chooses `window` only when the node sees no graphical session. An unknown value or an
@@ -1929,7 +1929,9 @@ nothing published changed.
   take's answer is never kept for its idempotency key.
 - **The agent's launcher (step 3b, t-11342).** At startup the node prepares a `BROWSER` launcher when its policy selects `window`.
   It gives each new terminal agent with a mesh socket the launcher and, on Linux and macOS, the opener shims described in ADR-0196.
-  A run without a reporting token gets an open-only token in the same variable. Only `agora/open_url` accepts this token. Reports,
+  Each such run receives a separate open-only pair. A host may leave it for its tools while stripping its reporting pair.
+  For compatibility, the CLI uses `AGORA_AGENT_SOCKET` and `AGORA_REPORT_TOKEN` only if both open-only variables are absent.
+  The node still accepts the run's reporting token for opens. Only `agora/open_url` accepts the open-only token. Reports,
   stands and host requests still require their own permissions. The helpers pass addresses as arguments and never store tokens.
 - **The hub and the window (t-11425).** The hub agrees on `open_url.v1`, relays each `OpenUrlOffered` to the agent's owner and the
   person who started it, and sends the unscoped owner's `OpenUrlTake` to a machine that agreed on it (`protocol.capability_missing`

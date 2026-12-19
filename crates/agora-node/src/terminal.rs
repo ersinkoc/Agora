@@ -1105,7 +1105,7 @@ impl TerminalHandle {
     }
 
     pub(crate) fn open_url_token(&self) -> Option<&str> {
-        self.open_only.as_deref().or_else(|| self.report_token())
+        self.open_only.as_deref()
     }
 
     #[must_use]

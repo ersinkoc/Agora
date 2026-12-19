@@ -239,7 +239,13 @@ fn main() -> ExitCode {
         // ADR-0196 (B): as a program the agent runs opens an address through `BROWSER`.
         if let (Some(program), Some(url)) = (&reporter, &frame.open_url) {
             let mut command = if std::env::var_os("AGORA_FAKE_USE_BROWSER").is_some() {
-                std::process::Command::new(std::env::var_os("BROWSER").unwrap_or_default())
+                // Like a host that keeps reporting credentials out of its tools.
+                let mut browser =
+                    std::process::Command::new(std::env::var_os("BROWSER").unwrap_or_default());
+                browser
+                    .env_remove("AGORA_REPORT_TOKEN")
+                    .env_remove("AGORA_AGENT_SOCKET");
+                browser
             } else {
                 let mut command = std::process::Command::new(program);
                 command.arg("open-url");

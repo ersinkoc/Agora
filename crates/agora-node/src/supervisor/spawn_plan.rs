@@ -149,7 +149,6 @@ pub(super) struct Planned {
     pub(super) scoped: bool,
     pub(super) report_token: Option<String>,
     pub(super) open_only: Option<String>,
-    pub(super) opens: bool,
     /// ADR-0190: the protocol version this launch speaks as a host.
     pub(super) host_protocol: Option<u32>,
     pub(super) native_claude_hooks: Option<NativeClaudeHooks>,
@@ -325,7 +324,7 @@ impl Drop for SpawnPlan {
 }
 
 /// t-10581 S3: `cfg` made into the same launch without its hooks file: its arguments out ([`without_args`]), no grant, and (`reports`,
-/// neither host mode nor the browser launcher) no report socket or token, so a run without hooks reports nothing. False, `cfg` unchanged, when the arguments
+/// not a host-mode run) no report socket or token, so a run without hooks reports nothing. False, `cfg` unchanged, when the arguments
 /// are not in it.
 fn without_hooks_file(cfg: &mut PtyConfig, args: &[String], reports: bool) -> bool {
     if !without_args(&mut cfg.argv, args) {
@@ -371,8 +370,7 @@ fn spawn_planned(
         launch_file,
         scoped,
         mut report_token,
-        mut open_only,
-        opens,
+        open_only,
         host_protocol,
         native_claude_hooks: _,
         namespaced,
@@ -425,7 +423,7 @@ fn spawn_planned(
     // ADR-0050 Amendment D: "the launch uses screen detection without the settings argument". Nothing of the refused start ran.
     if let (Err(e), Some(args)) = (&started, &hook_fallback) {
         if agora_platform::hook_grant_refused(e)
-            && without_hooks_file(&mut cfg, args, host_protocol.is_none() && !opens)
+            && without_hooks_file(&mut cfg, args, host_protocol.is_none())
         {
             let why = e
                 .get_ref()
@@ -437,12 +435,8 @@ fn spawn_planned(
                 id.as_str()
             );
             if host_protocol.is_none() {
-                // No process ran yet. Keep only the right to open, never the right to report.
-                if opens && open_only.is_none() {
-                    open_only = report_token.take();
-                } else {
-                    report_token = None;
-                }
+                // The independent browser token remains open-only.
+                report_token = None;
             }
             started = match folder {
                 Some(f) => agora_platform::spawn_in(&cfg, f),

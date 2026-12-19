@@ -64,13 +64,7 @@ fn scratch(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     let data = dir.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    // Keep the probe and wake route independent of ADR-0196's browser launcher.
-    // Under the window policy even a tool without hooks receives an open-only token.
-    std::fs::write(
-        data.join("policy"),
-        "mesh.tell_idle = true\nlinks.open_in = here\n",
-    )
-    .unwrap();
+    std::fs::write(data.join("policy"), "mesh.tell_idle = true\n").unwrap();
     std::fs::create_dir_all(dir.join("manifests")).unwrap();
     (dir, repo, data)
 }
@@ -262,6 +256,7 @@ fn each_answer_to_the_probe_decides_the_launch_and_the_wake_route() {
         let text = std::fs::read_to_string(&out).unwrap();
         let args = text.lines().next().unwrap_or_default().to_string();
         let var = |name: &str| text.lines().any(|l| l.starts_with(&format!("{name}=")));
+        assert!(var("AGORA_OPEN_URL_SOCKET") && var("AGORA_OPEN_URL_TOKEN"));
         let sup = n.supervisor.lock().unwrap();
         let route = sup.notice_route(&agent).map(|(r, _)| r);
         let protocol = sup.host_protocol(&agent);

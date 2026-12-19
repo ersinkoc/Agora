@@ -353,8 +353,12 @@ From the hub and window step (t-11425):
   TUI footer.
 
 From the launcher step (step 3b, t-11342):
-- Until t-11536 gives opens their own variables, a hookless screen run under `window` receives `AGORA_AGENT_SOCKET` and
-  `AGORA_REPORT_TOKEN` for opening links only. It still has no reporting or host rights (ADR-0190 decision 5).
+- Each run with the launcher gets its own socket and token variables, `AGORA_OPEN_URL_SOCKET` and `AGORA_OPEN_URL_TOKEN`
+  (t-11536). A host can remove its reporting credentials before starting a program and leave this pair for link offers.
+  Only `agora/open_url` accepts this token. The process tree check still applies. A hookless run gets no reporting
+  credentials for opening links (ADR-0190 decision 5).
+- For older nodes, the opener uses the reporting pair only if both link variables are absent. An incomplete pair fails
+  without printing the address or trying a local browser.
 - Windows uses a native `agora-browser.exe` copy of the binary. This corrects the `.cmd` detail in option B so an address stays
   one argument and never passes through a batch interpreter. The copy enters `open-url` before CLI options or commands are read.
 - The node reads `links.open_in` at startup to install the helpers. Restart the node and launch a fresh terminal to change the

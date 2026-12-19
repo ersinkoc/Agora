@@ -4714,6 +4714,7 @@ mod host_launch_tests {
             return;
         }
         let (root, repo, mut sup, program) = rig("host", HOST);
+        sup.browser = Some(agora_platform::BrowserLauncher::install(&root, &program).unwrap());
         let spec = sup
             .kinds
             .get("hosty")
@@ -4747,6 +4748,19 @@ mod host_launch_tests {
             socket.is_some_and(|s| s.ends_with("mesh.sock")),
             "{socket:?}"
         );
+        let open = var(&text, crate::supervisor::OPEN_URL_TOKEN_ENV).unwrap();
+        let full = var(&text, "AGORA_REPORT_TOKEN").unwrap();
+        assert!(open != full);
+        assert_eq!(sup.open_url_token(&a, open), Ok(()));
+        assert_eq!(sup.open_url_token(&a, full), Ok(()));
+        assert!(sup.stand_facts(&a, Some((open, None)), "Stop").is_err());
+        let report = crate::supervisor::HookReport {
+            token: open,
+            state: "idle",
+            seq: 1,
+            session: None,
+        };
+        assert!(sup.report_hook(&a, &report, Instant::now()).is_err());
         // The token the tool holds is this process's own, the one the report socket checks.
         assert_eq!(
             var(&text, "AGORA_REPORT_TOKEN").map(str::to_string),
@@ -4866,7 +4880,10 @@ mod host_launch_tests {
             .start(&start_request(&repo, &root), Instant::now())
             .unwrap();
         let text = wrote(&root);
-        let token = var(&text, crate::supervisor::REPORT_TOKEN_ENV).unwrap();
+        assert!(var(&text, crate::supervisor::REPORT_TOKEN_ENV).is_none());
+        assert!(var(&text, crate::supervisor::REPORT_SOCKET_ENV).is_none());
+        assert!(var(&text, crate::supervisor::OPEN_URL_SOCKET_ENV).is_some());
+        let token = var(&text, crate::supervisor::OPEN_URL_TOKEN_ENV).unwrap();
         assert!(var(&text, "BROWSER").is_some());
         assert_eq!(sup.open_url_token(&a, token), Ok(()));
         assert_eq!(sup.open_url_token(&a, "different"), Err("token"));
@@ -4931,7 +4948,10 @@ mod host_launch_tests {
             .plan_terminal(&id, "p", "hosty", &["x".to_string()], &repo, &extras)
             .unwrap();
         let removed = plan.env_removed();
-        for name in crate::supervisor::HOST_ENV {
+        for name in crate::supervisor::HOST_ENV.into_iter().chain([
+            crate::supervisor::OPEN_URL_SOCKET_ENV,
+            crate::supervisor::OPEN_URL_TOKEN_ENV,
+        ]) {
             assert!(removed.iter().any(|n| n == name), "{name} in {removed:?}");
         }
         let _ = (&mut sup, std::fs::remove_dir_all(&root));

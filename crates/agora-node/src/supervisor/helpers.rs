@@ -700,6 +700,9 @@ pub(super) fn selected_worktree_directory(
 /// ADR-0118 decision 2: the variables a terminal agent with hooks is given: its mesh socket and its run's report token.
 pub const REPORT_SOCKET_ENV: &str = "AGORA_AGENT_SOCKET";
 pub const REPORT_TOKEN_ENV: &str = "AGORA_REPORT_TOKEN";
+/// ADR-0196: a tool may pass these to children without sharing its reporting identity.
+pub const OPEN_URL_SOCKET_ENV: &str = "AGORA_OPEN_URL_SOCKET";
+pub const OPEN_URL_TOKEN_ENV: &str = "AGORA_OPEN_URL_TOKEN";
 /// ADR-0118 decision 3: reports taken per agent per second.
 pub const REPORT_RATE: u32 = 20;
 /// ADR-0091 step 4: plan-limit reports taken per agent per second (a status line runs at most every 300 ms), counted apart from the

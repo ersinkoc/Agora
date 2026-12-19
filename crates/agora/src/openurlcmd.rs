@@ -1,6 +1,6 @@
 //! ADR-0196 (B): `agora open-url ADDRESS`, run by a program inside an agent that wants to open an address in a browser (through
 //! `BROWSER` and the opener shims the node sets, or by hand). It asks the agent's own node, on the agent's socket with its run's token
-//! (`AGORA_AGENT_SOCKET`, `AGORA_REPORT_TOKEN`), to offer the address in the window; nothing is opened on this machine. Exit 0: offered;
+//! (`AGORA_OPEN_URL_SOCKET`, `AGORA_OPEN_URL_TOKEN`, or the report pair on older nodes), to offer the address in the window; nothing is opened on this machine. Exit 0: offered;
 //! 1: refused or no answer, with the reason on standard error, so an opener can fall back; 2: not one address.
 
 use std::path::Path;
@@ -57,8 +57,24 @@ fn run(say: &Say, args: &[String]) -> u8 {
         say.err(key!("cli-open-url-usage"), &[]);
         return 2;
     };
-    let socket = std::env::var_os(agora_node::supervisor::REPORT_SOCKET_ENV);
-    let token = std::env::var(agora_node::supervisor::REPORT_TOKEN_ENV).ok();
+    use agora_node::supervisor::{
+        OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+    };
+    // Never combine fields from different pairs or fall back on a partial installation.
+    let (socket, token) = match (
+        std::env::var_os(OPEN_URL_SOCKET_ENV),
+        std::env::var_os(OPEN_URL_TOKEN_ENV),
+    ) {
+        (None, None) => (
+            std::env::var_os(REPORT_SOCKET_ENV),
+            std::env::var_os(REPORT_TOKEN_ENV),
+        ),
+        pair => pair,
+    };
+    let socket = socket.filter(|value| !value.is_empty());
+    let token = token
+        .and_then(|value| value.into_string().ok())
+        .filter(|value| !value.is_empty());
     let (Some(socket), Some(token)) = (socket, token) else {
         say.err(key!("cli-open-url-no-agent"), &[]);
         return 1;

@@ -60,7 +60,8 @@ pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{
     await_first_reports, FirstReport, HookMailFacts, HookReport, StandFacts, FIRST_REPORT_WAIT,
-    MAX_QUOTA_REPORTS, QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
+    MAX_QUOTA_REPORTS, OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV, QUOTA_REPORT_RATE, REPORT_RATE,
+    REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
 };
 use launch::*;
 #[cfg(test)]
