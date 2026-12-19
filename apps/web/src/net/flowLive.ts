@@ -28,12 +28,8 @@ function stepsOf(text: Uint8Array): Flow | undefined {
   return flow ?? undefined;
 }
 
-/** What the window knows of a board's flow: from its last change, else from the cards' runs, else nothing. */
-export function flowOf(key: string, changes: ReadonlyMap<string, FlowChangedV> | undefined, tasks: readonly { flowRun?: TaskFlowRun }[],
-  me?: { id: string; name: string }): ProjectFlow | undefined {
-  const { projectId } = flowKeyParts(key);
-  const c = changes?.get(key);
-  if (c) {
+/** A flow as its writer's last change `c` left it. */
+function fromChange(key: string, projectId: string, c: FlowChangedV, me?: { id: string; name: string }): ProjectFlow {
     const s = c.statement;
     const flow = s ? stepsOf(s.text) : undefined;
     return {
@@ -47,13 +43,28 @@ export function flowOf(key: string, changes: ReadonlyMap<string, FlowChangedV> |
       ...(s && me && s.signerDeviceId === me.id ? { setBy: { you: true, device: me.name } } : {}),
       ...(s ? {} : { known: 'state' as const }),
     };
-  }
+}
+
+/** What the window knows of a board's flow: from its last change, else from the cards' runs, else nothing. */
+export function flowOf(key: string, changes: ReadonlyMap<string, FlowChangedV> | undefined, tasks: readonly { flowRun?: TaskFlowRun }[],
+  me?: { id: string; name: string }): ProjectFlow | undefined {
+  const { projectId } = flowKeyParts(key);
+  const c = changes?.get(key);
+  if (c) return fromChange(key, projectId, c, me);
   // (ii): runs not ended name the flow running; a flow whose runs are all paused is not known to run.
   const runs = tasks.flatMap((t) => (t.flowRun && t.flowRun.state !== 'ended' ? [t.flowRun] : []));
   const live = runs.find((r) => r.state === 'running' || r.state === 'waiting');
   if (!live) return undefined;
   return { key, projectId, name: live.name, sha: live.sha, state: 'enabled', bindings: [], limits: DEFAULT_LIMITS, issuedAtMs: 0, expiresAtMs: 0,
     changedAtMs: 0, includeSkipPermissions: false, known: 'runs' };
+}
+
+/** ADR-0169 Amendment D (t-11088 c1): every flow in force on a board, in the order enabled, the one enabled last at the end; a hub that
+ *  keeps one flow, or a window it sent the last one only, lists that one. One ended is listed while it is the board's last flow. */
+export function flowsOf(key: string, changes: ReadonlyMap<string, FlowChangedV> | undefined, me?: { id: string; name: string }): ProjectFlow[] {
+  const { projectId } = flowKeyParts(key);
+  const c = changes?.get(key);
+  return c ? [...(c.beside ?? []), c].map((f) => fromChange(key, projectId, f, me)) : [];
 }
 
 /** A refusal of FlowEnable or FlowStop, as the words key the window shows. */
@@ -134,6 +145,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
       const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
       return f && f.state !== 'enabled' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
     },
+    flows: (key) => flowsOf(key, o.changes, o.device),
     ...(o.dismiss ? { dismiss: (key: string) => {
       const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
       if (f && f.state !== 'enabled') o.dismiss?.(key, `${f.sha}:${f.changedAtMs}`);

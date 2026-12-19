@@ -13,7 +13,7 @@ import { hubNow } from '../net/hubClock';
 import { blockedByFlow, isBackEdge, loopMax, runPhrase, stepSentence, type FlowEdge, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
-import { useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
+import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
 import './flows.css';
 
 const SpecialistNotice = lazy(() => import('./SpecialistFlow').then(m => ({ default: m.SpecialistNotice })));
@@ -153,8 +153,8 @@ const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle',
 /** A card's run line: where the task is in its flow, and how many times it went back. The phrase wraps to two lines; the whole sentence is
  *  in its title. */
 export function FlowRunLine({ flowKey, run }: { flowKey: string | undefined; run: TaskFlowRun }) {
-  const { flow } = useProjectFlow(flowKey);
-  const sameFlow = flow && flow.sha === run.sha ? flow : undefined;
+  const { flow, flows } = useProjectFlow(flowKey);
+  const sameFlow = flowOfRun(flows, flow, run);
   const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings);
   return (
     <span className={`flow-run flow-run--${p.tone}`} title={p.title} data-flow-run={run.stepId}>
@@ -185,7 +185,7 @@ function backEdgeInto(flow: ProjectFlow, stepId: string): FlowEdge | undefined {
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
 export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
-  const { source, flow } = useProjectFlow(flowKey);
+  const { source, flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
   const run = task.flowRun;
   const blocked = blockedByFlow(task);
@@ -196,7 +196,7 @@ export function TaskFlowSection({ flowKey, task }: { flowKey: string | undefined
       <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-unknown')}</dd></dl>
     </section> : null;
   }
-  const sameFlow = flow && flow.sha === run.sha ? flow : undefined;
+  const sameFlow = flowOfRun(flows, flow, run);
   const index = sameFlow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
   const step = index >= 0 && sameFlow?.flow ? stepSentence(sameFlow.flow, index, sameFlow.bindings) : undefined;
   const back = sameFlow ? backEdgeInto(sameFlow, run.stepId) : undefined;

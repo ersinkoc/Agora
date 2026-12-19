@@ -581,7 +581,11 @@ kept, with others kept, is `flow.stale_version`. Each flow's checks have their o
 from this step, whatever its policy. A flow paused at its budget is relayed as its enable, never as a stop, since the pause lasts only
 until the budget's hour turns; a check already running on a node for it finishes, as a pause stops new steps, not the one in flight. A
 node downgraded and upgraded again forgets its marks, and one drops its oldest mark after 32 newer ends, so a hub could relay an ended
-flow back to it until the owner's next statement; both need a hostile hub as well. The window (c) follows.
+flow back to it until the owner's next statement; both need a hostile hub as well. The window's model (c1): it asks for every flow
+(`Subscribe.many_flows`) and keeps a board's flows as the hub's view does, the one enabled last with the others in force beside it in the
+order enabled. Another flow enabled or paused while the last is in force puts that one beside; the last one's end brings the newest beside
+in its place, and a change of a flow beside, judged against its own version, moves that one only. A card's run line and Flow section
+find the run's flow by hash among them. The Flow page's list (c2) and Set up's Add or Replace (c3) follow.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

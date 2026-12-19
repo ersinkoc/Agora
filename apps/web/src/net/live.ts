@@ -457,7 +457,9 @@ export function connectLive(o: LiveOptions): Live {
       if (crediting) clearTimeout(crediting);
       crediting = undefined;
       // ADR-0139: this window pays for relayed frames with credits (an older hub ignores the field and the credits).
-      const sub = agora.v1.Subscribe.encode({ ...(synced ? { afterPos: view.pos } : {}), relayCredits: true, localReviewBoards: true, scopedSharedBoards: true, teamRestatements: true }).finish();
+      const sub = agora.v1.Subscribe.encode({ ...(synced ? { afterPos: view.pos } : {}), relayCredits: true, localReviewBoards: true, scopedSharedBoards: true, teamRestatements: true,
+        // ADR-0169 Amendment D (t-11088 c1): every flow in force on a board, not only the one enabled last.
+        manyFlows: true }).finish();
       s.send(encodeFrame({ streamId: STREAM_EVENTS, kind: EVENT_KIND.SUBSCRIBE, payload: sub }));
       // The hub answers a subscription with nothing when nothing happened since our position (a hub that restarted with no
       // machine connected yet), so the window would say "Connecting" until the next event. The hub sends what the subscription

@@ -109,6 +109,17 @@ describe('a flow on the board (t-6005)', () => {
     expect(run.querySelector('[aria-label="Went back 2 times"]')).not.toBeNull();
   });
 
+  it('words a card of a flow beside the last one by its own flow (ADR-0169 Amendment D, t-11088 c1)', () => {
+    const base = fixedFlowSource('p', AT);
+    const beside = base.flow('p')!;
+    const last = { ...beside, name: 'bugs', sha: 'ee'.repeat(32), flow: undefined };
+    mount({ ...base, flow: () => last, flows: () => [beside, last] }, <><FlowRunLine flowKey="p" run={runs.get(1)!} />
+      <TaskFlowSection flowKey="p" task={board.tasks[0]!} /></>);
+    expect(host.querySelector('[data-flow-run]')!.getAttribute('title')).toBe('Flow lead-dev-review, step 2: Give it to Developer');
+    expect(host.querySelector('[data-flow-section]')!.textContent).toContain('2 · Give it to Developer');
+    expect(host.querySelector('[data-flow-stop="task"]')).not.toBeNull();
+  });
+
   it('shows the Flow section with the note and the check’s output apart, and Stop for this task', () => {
     mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={board.tasks[0]!} />);
     const section = host.querySelector('[data-flow-section]')!;

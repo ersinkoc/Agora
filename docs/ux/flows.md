@@ -182,6 +182,10 @@ A window knows a board's flow from two sources, best first (`flowOf`, `apps/web/
 2. The cards' `TaskSnapshot.flow_run`. A card running or waiting on a flow says that the flow runs, by its name and version, and nothing
    more.
 
+A board may keep up to eight flows in force (ADR-0169 Amendment D). The window asks the hub for each of them
+(`Subscribe.many_flows`; an older hub sends the one enabled last) and keeps them in the order enabled, the one enabled last at the end,
+as the hub keeps them (`flowsOf`). A card's run line and its Flow section find the run's flow by its hash among them.
+
 With only the second source, or a change without its statement, the window says what it does not know. The board's line reads "set up
 before this window opened", with no limits and no "until". The Flow page has no meters and does not say who does each part. Set up's
 "This replaces …" names the flow only. Stop works, because it needs only the version.

@@ -85,6 +85,8 @@ export interface FlowSource {
   offered: (key: string) => boolean;
   specialistsOffered?: (key: string) => boolean;
   flow: (key: string) => ProjectFlow | undefined;
+  /** ADR-0169 Amendment D (t-11088): every flow in force on the board, in the order enabled, the one `flow` gives at the end. */
+  flows?: (key: string) => readonly ProjectFlow[];
   /** Each machine of the project with its own choice. */
   machines: (key: string) => readonly FlowMachine[];
   /** This window may set up and stop the project's flow (the owner, with a device key). */
@@ -137,10 +139,14 @@ export function flowKeyParts(key: string): { projectId: string; writer: string }
   } catch { return { projectId: key, writer: '' }; }
 }
 
-/** The project's flow and whether flows are offered at all. */
-
-export function useProjectFlow(key: string | undefined): { source?: FlowSource; offered: boolean; flow?: ProjectFlow } {
+/** The project's flow and whether flows are offered at all; with several flows in force (ADR-0169 Amendment D), `flows` lists them. */
+export function useProjectFlow(key: string | undefined): { source?: FlowSource; offered: boolean; flow?: ProjectFlow; flows: readonly ProjectFlow[] } {
   const source = useContext(FlowContext);
-  if (!source || key === undefined || !source.offered(key)) return { offered: false };
-  return { source, offered: true, flow: source.flow(key) };
+  if (!source || key === undefined || !source.offered(key)) return { offered: false, flows: [] };
+  const flow = source.flow(key);
+  return { source, offered: true, flow, flows: source.flows?.(key) ?? (flow ? [flow] : []) };
 }
+
+/** The flow a card's run belongs to, by its hash: one of the board's flows, or none this window knows. */
+export const flowOfRun = (flows: readonly ProjectFlow[], flow: ProjectFlow | undefined, run: { sha: string }): ProjectFlow | undefined =>
+  flows.find((f) => f.sha === run.sha) ?? (flow?.sha === run.sha ? flow : undefined);

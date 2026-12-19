@@ -4,11 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
 import { flowEnableMessage, signSpecialistFlowEnable, signFlowEnable, type FlowEnableRequestFields } from './flowEnable';
-import { flowOf, flowRefusal, liveFlowSource, type LiveFlowInputs } from './flowLive';
-import { applyFlowChanged, type FlowChangedV } from './flowRun';
+import { flowOf, flowRefusal, flowsOf, liveFlowSource, type LiveFlowInputs } from './flowLive';
+import { applyFlowChanged, applyFlowUse, type FlowChangedV } from './flowRun';
 import { applyEvent, fromSnapshot } from './view';
 import { teamKey } from './team';
-import { flowKey } from '../flows/flowSource';
+import { flowKey, flowOfRun } from '../flows/flowSource';
 import { LEAD_DEV_REVIEW_TOML } from '../flows/flowTemplate';
 import type { TaskFlowRun } from '../flows/flow';
 
@@ -366,4 +366,113 @@ it('folds shared-board projectId in flowKey and applyFlowChanged (F517102)', () 
   }, 100);
   const key = flowKey({ projectId: 'github.com/Acme/Repo#root' })!;
   expect(flowOf(key, flows, [])).toBeDefined();
+});
+
+describe('several flows on a board (ADR-0169 Amendment D, t-11088 c1)', () => {
+  const sha = (n: number) => new Uint8Array(32).fill(n);
+  const hexOf = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
+  const flow = (n: number, state: agora.v1.FlowState, version: number, withStatement = true) =>
+    changed(state, version, { name: `flow-${n}`, flowSha256: sha(n), ...(withStatement && state === S.FLOW_STATE_ENABLED ? { statement: statement({ name: `flow-${n}`, teamVersion: version }) } : {}) });
+  const list = (flows: Map<string, FlowChangedV>) => flowsOf(P, flows).map((f) => `${f.name}:${f.state}`);
+
+  it('keeps a flow added beside the last, lists them in the order enabled, and flow() stays the one enabled last', () => {
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 10);
+    applyFlowChanged(flows, 'hub', flow(2, S.FLOW_STATE_ENABLED, 4), 20);
+    expect(list(flows)).toEqual(['flow-1:enabled', 'flow-2:enabled']);
+    expect(flowOf(P, flows, [])?.name).toBe('flow-2');
+    // Each keeps its own statement and limits.
+    expect(flowsOf(P, flows).map((f) => f.flow?.name)).toEqual(['lead-dev-review', 'lead-dev-review']);
+    expect(flowsOf(P, flows).every((f) => f.limits.tasks === 4)).toBe(true);
+  });
+
+  it('pauses a flow beside at its own, older version, and keeps its statement; the last one is not moved', () => {
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 10);
+    applyFlowChanged(flows, 'hub', flow(2, S.FLOW_STATE_ENABLED, 4), 20);
+    expect(applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_BUDGET_SPENT, 3), 30)).toBe(true);
+    expect(list(flows)).toEqual(['flow-1:budget_spent', 'flow-2:enabled']);
+    expect(flowsOf(P, flows)[0]?.flow?.name).toBe('lead-dev-review');
+    // A change of a flow beside older than the version it holds is late.
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 5), 40);
+    expect(applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_STOPPED, 3), 50)).toBe(false);
+  });
+
+  it('a flow beside stopped leaves the list alone; the last one ended brings the newest beside in its place', () => {
+    const flows = new Map<string, FlowChangedV>();
+    for (const [n, v] of [[1, 3], [2, 4], [3, 5]] as const) applyFlowChanged(flows, 'hub', flow(n, S.FLOW_STATE_ENABLED, v), v);
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_STOPPED, 3), 10);
+    expect(list(flows)).toEqual(['flow-2:enabled', 'flow-3:enabled']);
+    applyFlowChanged(flows, 'hub', flow(3, S.FLOW_STATE_EXPIRED, 5), 11);
+    expect(list(flows)).toEqual(['flow-2:enabled']);
+    expect(flowOf(P, flows, [])?.name).toBe('flow-2');
+    // The last one, alone, ends as today: the window keeps it, ended, to say so.
+    applyFlowChanged(flows, 'hub', flow(2, S.FLOW_STATE_STOPPED, 4), 12);
+    expect(list(flows)).toEqual(['flow-2:stopped']);
+  });
+
+  it('a replacement ends the flow it replaced, told before the new one or after it', () => {
+    const before = new Map<string, FlowChangedV>();
+    applyFlowChanged(before, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 1);
+    applyFlowChanged(before, 'hub', flow(2, S.FLOW_STATE_ENABLED, 4), 2);
+    applyFlowChanged(before, 'hub', flow(2, S.FLOW_STATE_REPLACED, 5), 3);
+    applyFlowChanged(before, 'hub', flow(3, S.FLOW_STATE_ENABLED, 5), 4);
+    expect(list(before)).toEqual(['flow-1:enabled', 'flow-3:enabled']);
+    const after = new Map<string, FlowChangedV>();
+    applyFlowChanged(after, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 1);
+    applyFlowChanged(after, 'hub', flow(3, S.FLOW_STATE_ENABLED, 5), 2);
+    applyFlowChanged(after, 'hub', flow(1, S.FLOW_STATE_REPLACED, 5), 3);
+    expect(list(after)).toEqual(['flow-3:enabled']);
+  });
+
+  it('enabling a flow beside again makes it the last; the one that was last goes beside', () => {
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 1);
+    applyFlowChanged(flows, 'hub', flow(2, S.FLOW_STATE_ENABLED, 4), 2);
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 5), 3);
+    expect(list(flows)).toEqual(['flow-2:enabled', 'flow-1:enabled']);
+    expect(flowOf(P, flows, [])?.name).toBe('flow-1');
+  });
+
+  it('keeps each flow\'s own count, and at most eight flows', () => {
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 1);
+    applyFlowChanged(flows, 'hub', flow(2, S.FLOW_STATE_ENABLED, 4), 2);
+    expect(applyFlowUse(flows, 'hub', { projectId: P, flowSha256: sha(1), use: { tasksTaken: 2, checksThisHour: 1 } })).toBe(true);
+    expect(applyFlowUse(flows, 'hub', { projectId: P, flowSha256: sha(2), use: { tasksTaken: 1, checksThisHour: 0 } })).toBe(true);
+    expect(applyFlowUse(flows, 'hub', { projectId: P, flowSha256: sha(9), use: { tasksTaken: 1, checksThisHour: 0 } })).toBe(false);
+    expect(flowsOf(P, flows).map((f) => f.used)).toEqual([{ tasks: 2, checksThisHour: 1 }, { tasks: 1, checksThisHour: 0 }]);
+    for (let n = 3; n <= 10; n++) applyFlowChanged(flows, 'hub', flow(n, S.FLOW_STATE_ENABLED, n + 2), n);
+    expect(flowsOf(P, flows).map((f) => f.name)).toEqual([3, 4, 5, 6, 7, 8, 9, 10].map((n) => `flow-${n}`));
+  });
+
+  it('reads every flow of a board from a snapshot, in the order enabled, one paused among them with its count', () => {
+    const v = fromSnapshot({ pos: 1, flows: [
+      { change: flow(1, S.FLOW_STATE_ENABLED, 3) },
+      { change: flow(2, S.FLOW_STATE_BUDGET_SPENT, 4), use: { tasksTaken: 4, checksThisHour: 0 } },
+      { change: flow(3, S.FLOW_STATE_ENABLED, 5), use: { tasksTaken: 1, checksThisHour: 2 } },
+    ] });
+    expect(list(v.flows!)).toEqual(['flow-1:enabled', 'flow-2:budget_spent', 'flow-3:enabled']);
+    expect(flowsOf(P, v.flows).map((f) => f.used?.tasks)).toEqual([undefined, 4, 1]);
+    // A change seen live moves the one it names.
+    applyEvent(v, 2, { producerId: 'hub', atMs: 50, body: 'flowChanged' as const, flowChanged: flow(1, S.FLOW_STATE_STOPPED, 3) });
+    expect(list(v.flows!)).toEqual(['flow-2:budget_spent', 'flow-3:enabled']);
+  });
+
+  it('asks the hub for every flow of a board', async () => {
+    const { readFileSync } = await import('node:fs');
+    const live = readFileSync('src/net/live.ts', 'utf8');
+    const sub = live.slice(live.indexOf('agora.v1.Subscribe.encode('), live.indexOf('.finish()', live.indexOf('agora.v1.Subscribe.encode(')));
+    expect(sub).toContain('manyFlows: true');
+  });
+
+  it('finds a card\'s flow by its run\'s hash, among every flow of the board', () => {
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'hub', flow(1, S.FLOW_STATE_ENABLED, 3), 1);
+    applyFlowChanged(flows, 'hub', flow(2, S.FLOW_STATE_ENABLED, 4), 2);
+    const all = flowsOf(P, flows);
+    expect(flowOfRun(all, flowOf(P, flows, []), { sha: hexOf(1) })?.name).toBe('flow-1');
+    expect(flowOfRun(all, flowOf(P, flows, []), { sha: hexOf(2) })?.name).toBe('flow-2');
+    expect(flowOfRun(all, flowOf(P, flows, []), { sha: hexOf(7) })).toBeUndefined();
+  });
 });

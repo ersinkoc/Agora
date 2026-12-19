@@ -35,6 +35,9 @@ export interface FlowChangedV {
   /** ADR-0176: its writer's count, kept only for this flow while it is in force (`applyFlowUse`). */
   use?: { tasks: number; checksThisHour: number };
   pins?: SpecialistPin[];
+  /** ADR-0169 Amendment D (t-11088 c1): the board's other flows in force beside this one, the flow enabled last, in the order enabled.
+   *  Kept on the last one only, as the hub keeps them (`flows_beside`): when it ends, the newest of them takes its place. */
+  beside?: readonly FlowChangedV[];
   statement?: {
     text: Uint8Array;
     bindings: FlowBinding[];
@@ -88,9 +91,20 @@ function statementOf(s: agora.v1.FlowStatement.$Properties | null | undefined): 
   };
 }
 
+/** A writer keeps at most eight flows in force on a board (ADR-0169 Amendment D): the last one and seven beside it. */
+const MAX_BESIDE = 7;
+const inForce = (f: FlowChangedV): boolean => f.state === 'enabled' || f.state === 'budget_spent';
+const withBeside = (f: FlowChangedV, beside: readonly FlowChangedV[]): FlowChangedV => {
+  const { beside: _, ...rest } = f;
+  return beside.length ? { ...rest, beside } : rest;
+};
+
 /**
  * Keeps a writer's `FlowChanged`: from the hub for the shared board, from the machine itself for its own board. A change at an older
  * team version than the one held is late and kept out; `REPLACED` of another version leaves the one that replaced it.
+ *
+ * ADR-0169 Amendment D (t-11088 c1), as the hub's view keeps them: another flow enabled while the last is in force goes beside it; the
+ * last one's end brings the newest beside in its place; a change of a flow beside moves that one only, against its own version.
  */
 export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: string, c: agora.v1.FlowChanged.$Properties, atMs: number): boolean {
   const state = c.state != null ? STATE[c.state] : undefined;
@@ -98,22 +112,59 @@ export function applyFlowChanged(flows: Map<string, FlowChangedV>, producer: str
   if (!c.projectId || !state || version === undefined || c.flowSha256?.length !== 32) return false;
   const writer = producer === 'hub' ? '' : producer;
   const key = keyOf(c.projectId, writer);
-  const held = flows.get(key);
+  const last = flows.get(key);
   const sha = hex(c.flowSha256);
+  const beside = last?.beside ?? [];
+  const at = beside.findIndex((f) => f.sha === sha);
+  if (last && at >= 0 && last.sha !== sha) {
+    const kept = beside[at]!;
+    if (BigInt(kept.teamVersion) > version) return false;
+    const others = beside.filter((_, i) => i !== at);
+    if (state === 'enabled') {
+      // The same flow enabled again: it becomes the last, and the one that was the last goes beside it while in force.
+      const moved = changed(kept, c, state, version, sha, writer, atMs);
+      flows.set(key, withBeside(moved, [...others, ...(inForce(last) ? [withBeside(last, [])] : [])].slice(-MAX_BESIDE)));
+    } else if (state === 'budget_spent') {
+      flows.set(key, withBeside(last, beside.map((f, i) => (i === at ? changed(kept, c, state, version, sha, writer, atMs) : f))));
+    } else {
+      flows.set(key, withBeside(last, others));
+    }
+    return true;
+  }
+  const held = last;
   if (held && BigInt(held.teamVersion) > version) return false;
   if (held && state === 'replaced' && held.sha !== sha) return false;
+  if (held && held.sha !== sha && (state === 'enabled' || state === 'budget_spent')) {
+    // Another flow: the last one, while in force, goes beside the new one (a replacement tells it replaced, before or after). A
+    // snapshot lists a board's flows in the order enabled, one paused at its budget among them.
+    const next = changed(undefined, c, state, version, sha, writer, atMs);
+    flows.set(key, withBeside(next, [...beside, ...(inForce(held) ? [withBeside(held, [])] : [])].slice(-MAX_BESIDE)));
+    return true;
+  }
+  if (held && held.sha === sha && state !== 'enabled' && state !== 'budget_spent' && beside.length) {
+    // The last one ended: the newest beside takes its place.
+    flows.set(key, withBeside(beside[beside.length - 1]!, beside.slice(0, -1)));
+    return true;
+  }
+  const next = changed(held?.sha === sha ? held : undefined, c, state, version, sha, writer, atMs);
+  flows.set(key, withBeside(next, beside));
+  return true;
+}
+
+/** A flow's record after its writer's change `c`, carrying from `same` (the same flow as held) what the change does not say. */
+function changed(same: FlowChangedV | undefined, c: agora.v1.FlowChanged.$Properties, state: FlowState,
+  version: bigint, sha: string, writer: string, atMs: number): FlowChangedV {
   const statement = statementOf(c.statement);
   // The same text can be installed again with different assignments. A budget pause alone can inherit its pins.
   const pins = statement && c.specialistPins?.length ? c.specialistPins.map(p => ({
     slot: p.slot ?? '', id: String(p.role?.id ?? 0), revision: String(p.role?.revision ?? 0), run: hex(p.runId ?? new Uint8Array()),
-  })) : state === 'budget_spent' && held?.sha === sha && held.teamVersion === version.toString() ? held.pins : undefined;
-  flows.set(key, { ...(pins ? { pins } : {}), projectId: c.projectId, writer, name: c.name ?? '', sha, state, teamVersion: version.toString(), atMs,
+  })) : state === 'budget_spent' && same?.sha === sha && same.teamVersion === version.toString() ? same.pins : undefined;
+  return { ...(pins ? { pins } : {}), projectId: c.projectId ?? '', writer, name: c.name ?? '', sha, state, teamVersion: version.toString(), atMs,
     // A stop or end of the same flow keeps what its enable said.
-    ...(statement ? { statement } : held?.sha === sha && held.statement ? { statement: held.statement } : {}),
+    ...(statement ? { statement } : same?.sha === sha && same.statement ? { statement: same.statement } : {}),
     // ADR-0176: an enable gives a fresh budget, its count unknown until told; a pause of the same flow (still in force) keeps it, and
     // its end drops it.
-    ...(state === 'budget_spent' && held?.sha === sha && held.use ? { use: held.use } : {}) });
-  return true;
+    ...(state === 'budget_spent' && same?.sha === sha && same.use ? { use: same.use } : {}) };
 }
 
 /** ADR-0176 (agent-224): a writer's count of its flow's use, applied only under the flow this window holds in force for that board,
@@ -122,7 +173,15 @@ export function applyFlowUse(flows: Map<string, FlowChangedV>, producer: string,
   if (!c.projectId || c.flowSha256?.length !== 32 || !c.use) return false;
   const key = keyOf(c.projectId, producer === 'hub' ? '' : producer);
   const held = flows.get(key);
-  if (!held || held.sha !== hex(c.flowSha256) || (held.state !== 'enabled' && held.state !== 'budget_spent')) return false;
-  flows.set(key, { ...held, use: { tasks: c.use.tasksTaken ?? 0, checksThisHour: c.use.checksThisHour ?? 0 } });
+  const sha = hex(c.flowSha256);
+  const use = { tasks: c.use.tasksTaken ?? 0, checksThisHour: c.use.checksThisHour ?? 0 };
+  // ADR-0169 Amendment D (t-11088 c1): a flow beside the last one keeps its own count.
+  const at = held && held.sha !== sha ? (held.beside ?? []).findIndex((f) => f.sha === sha && inForce(f)) : -1;
+  if (held && at >= 0) {
+    flows.set(key, { ...held, beside: held.beside!.map((f, i) => (i === at ? { ...f, use } : f)) });
+    return true;
+  }
+  if (!held || held.sha !== sha || !inForce(held)) return false;
+  flows.set(key, { ...held, use });
   return true;
 }
