@@ -1,6 +1,9 @@
 // Window first load against the 1.5 s (cold) / 500 ms (cached) budgets (ADR-0022, docs/design/performance.md): a real hub and node, a
-// signed-in session copied into fresh contexts. Cold = a new context (empty HTTP cache); cached = a reload of the same page. The time of
-// the first drawn window element, FCP and LCP, at CPU x1 and x4 (a slow laptop's proxy), seven rounds each.
+// signed-in session copied into fresh contexts. Cold = a new context (empty HTTP cache). Then two reloads of the same page (t-10969):
+// "first reload" is the one on which Chrome's V8 writes its code cache for the window's scripts, on the main thread (~150 ms at CPU x4
+// on blackview and gmktec), which it does once per browser profile and build; "cached" is the reload after it, the steady state every
+// later start sees, and the one the 500 ms budget is held to (performance.md "Which load is the cached first load"). The time of the
+// first drawn window element, FCP and LCP, at CPU x1 and x4 (a slow laptop's proxy), seven rounds each.
 //
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chromium> [AGORA_PERF_BIN=<release agora>] node scripts/perf-first-load.mjs
 import { startStack } from './browser-harness.mjs';
@@ -25,14 +28,16 @@ try {
     });
     return cdp;
   };
+  // The pause after each load lets the page finish what follows its first paint (the code cache is written after the scripts ran), so
+  // the next load starts from a settled page.
   const measure = async (p) => {
     await p.waitForFunction(() => window.__shellAt, null, { timeout: 30000 });
-    await p.waitForTimeout(400);
+    await p.waitForTimeout(1500);
     return p.evaluate(() => ({ shell: window.__shellAt, fcp: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0, lcp: window.__m.lcp }));
   };
   const rows = {};
   for (const throttle of [1, 4]) {
-    const cold = [], cached = [];
+    const cold = [], first = [], cached = [];
     for (let i = 0; i < 7; i++) {
       const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 }, storageState: state });
       const p = await ctx.newPage();
@@ -40,12 +45,14 @@ try {
       await p.goto(`${origin}/#/`, { waitUntil: 'commit' });
       cold.push(await measure(p));
       await p.reload({ waitUntil: 'commit' });
+      first.push(await measure(p));
+      await p.reload({ waitUntil: 'commit' });
       cached.push(await measure(p));
       await ctx.close();
     }
-    rows[throttle] = { cold, cached };
+    rows[throttle] = { cold, 'first reload': first, cached };
   }
-  for (const t of [1, 4]) for (const k of ['cold', 'cached']) {
+  for (const t of [1, 4]) for (const k of ['cold', 'first reload', 'cached']) {
     const r = rows[t][k]; const f = (key) => `${pct(r.map((x) => x[key]), 50).toFixed(0)} (min ${Math.min(...r.map((x) => x[key])).toFixed(0)}, max ${Math.max(...r.map((x) => x[key])).toFixed(0)})`;
     console.log(`CPU x${t} ${k}: window drawn p50 ${f('shell')} ms; FCP ${f('fcp')}; LCP ${f('lcp')} (n=${r.length})`);
   }

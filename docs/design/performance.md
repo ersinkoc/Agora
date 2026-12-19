@@ -871,6 +871,8 @@ What the table says and does not say:
   over 50 ms); macOS had none on 0.3.86. These are the same tasks that delay the echo above. What they spend was not traced here.
 - **The cached first load at CPU ×4 misses** (720 ms against 500 ms; macOS 193 ms). At CPU ×1 it is 147 ms, and cold loads are inside
   1.5 s at both rates. The ×4 rate is a slow laptop's stand-in on top of this CPU, not a measured slow laptop.
+  Measured again on the same build (t-10969), the reload after a cold load was 440 ms at ×4 on gmktec, and 289 ms for the reload after
+  that: see "Which load is the cached first load" below.
 - **Twelve panes were not measured**, as on macOS: the window's layouts show at most six panes; more terminals are tabs, not drawn.
 - The hub start is of an empty hub. A hub with a large event log pays the replay (see "Hub cold start against history size" above).
 - The frame figures are software frames in headless Chrome (`PERF_HEADED=1` was not run: nobody was at the machine).
@@ -936,6 +938,33 @@ behind the other panes' bytes in flight, which are paid for only once xterm has 
 p95 50 to 93 ms (13 to 25 / 32 to 34 quiet). Holding or gathering the other panes was tried before and did not help (t-3175, t-3204).
 That leaves the graphics-card renderer, which has none of the rows' style, layout or paint, and which this script cannot measure
 yet (it reads the rows' text).
+
+### Which load is the cached first load (t-10969, 2026-12-19)
+
+ADR-0022's "≤ 500 ms cached" does not say which load it means. Until t-10969, `perf-first-load.mjs` timed the reload right after a cold
+load. That one reload is a different load from every later one: on it, Chrome's V8 writes its code cache for the window's scripts, on
+the main thread, after they ran and before the first paint (`v8.produceModuleCache` in a trace). It does so once per browser profile and
+build. The loads after it read that cache. Release builds of deabf8ebe, headless Chromium, CPU ×4, window drawn, p50 of 7:
+
+| Machine | Cold | First reload | Second reload | Third reload |
+| --- | --- | --- | --- | --- |
+| blackview | 797 ms | 433 ms | 295 ms | 277 ms |
+| gmktec | 752 ms | 440 ms | 289 ms | 260 ms |
+
+At CPU ×1 the same steps are 279 / 114 / 77 / 73 ms (blackview) and 282 / 122 / 78 / 74 ms (gmktec). In a trace of the first reload at
+×4 the code cache costs about 150 ms: index 26 ms, `windowMain` 44, `teamActions` (the generated protocol) 50, and the rest smaller.
+
+The script now reports the three loads apart: cold, the first reload, and the cached load (the second reload, what a person sees on
+every start after the first). The 500 ms budget is held to the cached load (the project leader's call, 2026-12-19). The first reload is
+reported so a growth in the code the window runs before its first paint still shows, since that cost grows with it.
+
+Where the cached load at ×4 goes (a trace of the second reload with the CPU profiler, blackview, ~360 ms traced): React's first render
+about 90 ms; the browser's own work (style, layout, module set-up) about 110 ms; reading and checking all 24 starter themes about 46 ms
+(the palette's "Theme" rows and the closed theme chooser each asked for every theme); the English Fluent file's parse about 32 ms; the
+protocol module's own set-up about 17 ms. 33eb0e1ac reads a starter theme only when it is chosen or the chooser opens: at ×4, the first
+reload went from 440 and 442 ms to 388 and 406 ms and the cached load from 277 and 290 ms to 253 and 244 ms (two alternating pairs of
+7 rounds on blackview). The script as it is now, on deabf8ebe with that change (blackview, window drawn p50 of 7): CPU ×1 cold 291,
+first reload 104, cached 67 ms; CPU ×4 cold 774, first reload 431, cached 248 ms, inside the budget.
 
 ### Binary size with web assets
 
