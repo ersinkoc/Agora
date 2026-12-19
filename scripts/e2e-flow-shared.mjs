@@ -14,12 +14,13 @@
 // AGORA_E2E_SPECIALISTS=1 also pins the Developer to a specialty on an activation candidate (ADR-0185).
 // AGORA_E2E_SPECIALIST_RESTARTS=1 with it adds t-9195's restarts (ADR-0185 step 13): D's run ends and starts again while task 2 waits for its
 // report (the run pauses, nothing of the flow moves), lap's node and the hub restart (still paused), and the owner binds D's new run,
-// assigns the specialty again and enables the flow again with fresh signed pins (the task is given again and goes on). Linux only (it
-// finds D's adapter by /proc).
+// assigns the specialty again and enables the flow again with fresh signed pins (the task is given again and goes on); then t-10412:
+// task 3's check (a 30 s script) runs on lap when the owner clears the specialty, and the hub ends it (ADR-0191). Linux only (it finds
+// D's adapter by /proc, and the check is a shell script).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the shared Flow page in both themes.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -55,7 +56,16 @@ const lapDir = join(own, 'lap-clone');
 for (const d of [deskDir, lapDir]) execFileSync('git', ['clone', '-q', origin0, d], { env: genv, stdio: 'ignore' });
 
 // The template's check, changed to one that needs no toolchain: true while the project tracks a file `pass`.
-const CHECK = 'argv = ["git", "ls-files", "--error-unmatch", "pass"]';
+// t-10412 (with the restart switch, Linux): the same check from a script in each clone, which first marks its start and waits 30 s while
+// the clone holds `slow`, then marks its return; a check the hub ends (ADR-0191) never writes the return.
+const restarts = process.env.AGORA_E2E_SPECIALISTS === '1' && process.env.AGORA_E2E_SPECIALIST_RESTARTS === '1';
+const CHECK_LINE = restarts ? 'sh slow-check.sh' : 'git ls-files --error-unmatch pass';
+const CHECK = restarts ? 'argv = ["sh", "slow-check.sh"]' : 'argv = ["git", "ls-files", "--error-unmatch", "pass"]';
+if (restarts) {
+  for (const d of [deskDir, lapDir]) {
+    writeFileSync(join(d, 'slow-check.sh'), 'if [ -e slow ]; then touch check-started; sleep 30; touch check-returned; fi\nexec git ls-files --error-unmatch pass\n');
+  }
+}
 
 let stack;
 const clients = [];
@@ -128,7 +138,7 @@ try {
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
     await sleep(1000);
     if (!(await shellShown(page))) throw new Error('e2e-flow-shared needs the window shell (AGORA_E2E_FRAME=shell or unset)');
-    await goPlace(page, 'Board');
+    await goPlace(page, 'Projects');
     const all = page.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ });
     await all.first().click();
     await boardButton.first().waitFor({ timeout: 30000 });
@@ -194,7 +204,7 @@ try {
   // The template, its check changed in the steps editor.
   await setup.locator('[data-flow-edit-step="3"]').click();
   const command = setup.locator('[data-flow-edit-field="argv"]');
-  await command.fill('git ls-files --error-unmatch pass');
+  await command.fill(CHECK_LINE);
   await command.press('Enter');
   await setup.locator('[data-flow-edit-text]').first().click();
   const written = await setup.locator('[data-flow-text]').inputValue();
@@ -342,6 +352,43 @@ try {
     const goesOn = await until(async () => await reviewOf(T2, t2), 120000);
     check(!!goesOn && isR(goesOn.owner), `the check passes and R gets task 2's review (${said(goesOn)})`);
     if (goesOn) await mr.tool('task_complete', { task_id: goesOn.task_id, summary: 'second looks right' });
+    // The owner accepts task 2, which ends its run, so the flow takes the next task.
+    await openBoard();
+    const card2 = page.locator('li[data-task-id]').filter({ hasText: T2 }).filter({ hasNot: page.locator('text=second looks right') });
+    await card2.first().waitFor({ timeout: 30000 });
+    const read2 = card2.first().getByRole('button', { name: 'Read report', exact: true });
+    const accept2 = card2.first().getByRole('button', { name: 'Accept', exact: true });
+    if (await read2.count()) await read2.first().click();
+    if (await until(async () => (await accept2.count()) > 0 && !(await accept2.first().isDisabled()), 30000)) await accept2.first().click();
+    const accepted2 = await until(async () => (await task(ml, t2))?.status === 'done', 30000);
+    check(!!accepted2, `the owner's Accept takes task 2 to Done (${said(await task(ml, t2))})`);
+
+    // t-10412 (ADR-0191): a check running on lap when the owner clears the pinned assignment. The run pauses at once (stale pins), and
+    // the hub ends the check on lap: it never returns, no review task is made, and nothing of it counts.
+    writeFileSync(join(lapDir, 'slow'), '');
+    const T3 = 'e2e shared flow: third';
+    const t3 = (await ml.tool('task_create', { title: T3, labels: ['flow'] }))?.task_id;
+    const given3 = await until(async () => isD(await holder(t3)), 90000);
+    check(!!t3 && !!given3, `task 3 is given to D on lap (${said(await task(ml, t3))})`);
+    const done3 = await md3.tool('task_complete', { task_id: t3, summary: 'done' });
+    check(!done3?.error, `D reports task 3 (${said(done3)})`);
+    const started = await until(() => existsSync(join(lapDir, 'check-started')), 60000);
+    check(!!started, 'task 3\'s check starts on lap (its start marker)');
+    await openBoard();
+    await page.locator('[data-project-tab="team"]').click();
+    const remove = page.locator('[data-project-team]').getByRole('button', { name: 'Remove assignment' });
+    await remove.click();
+    const cleared = await until(async () => (await remove.count()) === 0, 15000);
+    check(!!cleared, 'the owner clears the Developer\'s specialty while the check runs');
+    const paused3 = await until(async () => (await cardText(T3)).includes(pausedText), 60000);
+    check(!!paused3, `task 3's run pauses: its pins went stale (${await cardText(T3)})`);
+    await sleep(35000);
+    check(!existsSync(join(lapDir, 'check-returned')), 'the running check was ended on lap: 35 s later it never returned');
+    // ADR-0191: it was the hub that ended it, by its run id, once no run waited on it.
+    const hubLog = readFileSync(join(own, 'hub.log'), 'utf8');
+    check(/a check no run waits on was ended on lap/.test(hubLog), 'the hub ended it on lap (FlowCheckEnd): its log says so');
+    check(!(await reviewOf(T3, t3)), 'and no review task is made for task 3');
+    rmSync(join(lapDir, 'slow'), { force: true });
   }
 
   // ---- Stop, from the window.

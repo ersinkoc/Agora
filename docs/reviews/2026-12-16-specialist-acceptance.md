@@ -163,10 +163,19 @@ After task 1's ordinary pass, task 2 is given to the pinned Developer D on lap, 
 What this covers of the list below, with fakes: item 4 at its "waiting for the report" step on the hub's board (the pinned run gone
 rather than the assignment edited) including "enabling again goes on", and item 5's "read back paused after a node and a hub restart".
 Still open: item 3 (the fake adapter claims at once, so there is no gap between the give and the claim to restart in), item 4 at "a
-check running" and "a give in flight" and on a machine's own board, item 5's "the pins are those the owner signed" and "an unrelated
+give in flight" and on a machine's own board, item 5's "the pins are those the owner signed" and "an unrelated
 team edit does not make them stale", and items 1, 2 and 6, which need real agents. Two things the owner meets on the way, for t-9208's
 owner-window reasons: after a pinned run changes, the role shows unbound and the specialty assignment is gone, and only binding the role
 again (the test does it from the CLI) brings the Team panel's assignment back.
+
+**Item 4 at "a check running" (t-10412, 2026-12-19).** The same script and switches on a private activation candidate of
+`d0821d00b` (ADR-0191 complete: c64d335d4), blackview: after task 2 is accepted, task 3 is given to D, D reports, and its check, a
+script in lap's clone that marks its start and waits 30 s while the clone holds `slow`, starts on lap. The owner clears the Developer's
+specialty in the Team panel while it runs: task 3's run pauses (its pins went stale), the hub ends the check on lap with
+`FlowCheckEnd` (its log: "a check no run waits on was ended on lap"), the check never returns (35 s later no return marker), and no
+review task is made. Green in two runs; red with the hub's sweep turned off (never pushed): the check returns and the hub logs no end.
+The fake-agent part of t-10412 is therefore met; the same on a machine's own board is ADR-0185 step 10's own test
+(`a_pinned_runs_running_check_is_ended_when_its_pins_go_stale`, 00999d31b).
 
 ## Pinned runs on two real machines (t-9195)
 
