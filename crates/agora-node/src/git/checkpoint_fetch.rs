@@ -56,6 +56,8 @@ const RUNS_PROGRAMS: &str = r"^(core\.(sshcommand|gitproxy|askpass|alternaterefs
 /// The node's checkpoint fetches: present only while the policy's `task.checkpoint_fetch` is on.
 pub(crate) struct CheckpointFetch {
     allowed: &'static str,
+    /// [`DEADLINE`]; a test that is not about the deadline gives itself more (t-10871: git starting slowly on a loaded machine missed it).
+    deadline: Duration,
     data_dir: Option<PathBuf>,
     started: Mutex<HashMap<String, VecDeque<u64>>>,
 }
@@ -74,9 +76,17 @@ impl CheckpointFetch {
     fn with_transports(allowed: &'static str) -> Self {
         Self {
             allowed,
+            deadline: DEADLINE,
             data_dir: None,
             started: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// With another deadline than the node's [`DEADLINE`] (tests that are not about it).
+    #[cfg(test)]
+    fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
     }
 
     /// Whether one more fetch for `project` at `now_ms` stays within [`PER_PROJECT`] a minute; counted when it does.
@@ -219,7 +229,7 @@ fn fetch_checkpoint(
     branch: &str,
     fetch: &CheckpointFetch,
 ) -> Result<Option<String>, GitError> {
-    let deadline = Instant::now() + DEADLINE;
+    let deadline = Instant::now() + fetch.deadline;
     let refused = |what: &str| GitError::Io(format!("checkpoint fetch refused: {what}"));
     if task.is_empty() || task.len() > MAX_TASK_BYTES {
         return Err(refused("task"));
@@ -638,6 +648,21 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    /// The deadline of a test that is not about the deadline (t-10871): the node's [`DEADLINE`] is 3 s, which a fetch's few git
+    /// processes miss when they start slowly on a loaded machine (full-suite runs on WHITE and gmktec), and the look then keeps its first
+    /// answer. Only [`the_deadline_ends_what_the_fetch_started`] keeps the node's own.
+    const LOADED: Duration = Duration::from_secs(60);
+
+    /// The node's fetch ([`CheckpointFetch::new`]) with the [`LOADED`] deadline.
+    fn node_fetch() -> CheckpointFetch {
+        CheckpointFetch::new().with_deadline(LOADED)
+    }
+
+    /// A fetch with transports `allowed` (a folder, `file`, which a node never fetches from) and the [`LOADED`] deadline.
+    fn fetch_with(allowed: &'static str) -> CheckpointFetch {
+        CheckpointFetch::with_transports(allowed).with_deadline(LOADED)
+    }
+
     /// Keeps a test's git away from the person's own settings: no system config (Git for Windows' sets `credential.helper=manager`), no
     /// global config, and Git Credential Manager never asks, so no test starts the person's credential helpers or reads their config.
     pub(super) fn away_from_the_person(command: &mut Command) -> &mut Command {
@@ -715,7 +740,7 @@ mod tests {
         let (root, _) = remote_and_clone("private-config");
         let down = root.join("down");
         git(&down, &["config", "extensions.worktreeConfig", "true"]);
-        let snapshot = Snapshot::prepare(&down, None, Instant::now() + DEADLINE).unwrap();
+        let snapshot = Snapshot::prepare(&down, None, Instant::now() + LOADED).unwrap();
         for key in [
             "http.proxy",
             "http.extraHeader",
@@ -732,7 +757,7 @@ mod tests {
             let (status, out) = super::super::bounded(
                 snapshot.command(&down),
                 &["config", "--show-scope", "--get", key],
-                Instant::now() + DEADLINE,
+                Instant::now() + LOADED,
                 1024,
             )
             .unwrap();
@@ -748,7 +773,7 @@ mod tests {
         let (root, tip) = remote_and_clone("promisor");
         let down = root.join("down");
         git(&down, &["config", "remote.origin.promisor", "true"]);
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let error = fetch_checkpoint(&down, "t-1", &[tip], "feat", &fetch).unwrap_err();
         assert!(matches!(error, GitError::Io(reason) if reason.contains("promisor remote")));
         let _ = std::fs::remove_dir_all(&root);
@@ -767,7 +792,7 @@ mod tests {
         let down = root.join("shallow");
         let boundary = down.join(".git/shallow");
         let before = std::fs::read(&boundary).unwrap();
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
             CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
@@ -808,7 +833,7 @@ mod tests {
     fn a_checkpoints_private_refs_go_once_the_checkout_holds_it_or_they_age() {
         let (root, tip) = remote_and_clone("drop-refs");
         let down = root.join("down");
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let private = format!("refs/agora/checkpoint/{}", hex("t-1"));
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
@@ -848,7 +873,7 @@ mod tests {
         let down = root.join("down");
         git(&down, &["config", "include.path", "fixture-config"]);
         assert!(matches!(
-            Snapshot::prepare(&down, None, Instant::now() + DEADLINE),
+            Snapshot::prepare(&down, None, Instant::now() + LOADED),
             Err(GitError::Io(reason)) if reason.contains("checkout config")
         ));
         let _ = std::fs::remove_dir_all(&root);
@@ -858,7 +883,7 @@ mod tests {
     fn the_snapshot_refuses_a_replaced_checkout_git_directory() {
         let (root, _) = remote_and_clone("replaced-git");
         let down = root.join("down");
-        let snapshot = Snapshot::prepare(&down, None, Instant::now() + DEADLINE).unwrap();
+        let snapshot = Snapshot::prepare(&down, None, Instant::now() + LOADED).unwrap();
         std::fs::rename(down.join(".git"), down.join("previous-git")).unwrap();
         git(&down, &["init", "-q", "-b", "main"]);
         assert!(matches!(
@@ -873,7 +898,7 @@ mod tests {
     #[test]
     fn a_node_fetches_over_https_and_ssh_only_with_no_tags_submodules_or_fetch_head() {
         assert_eq!(ALLOWED, "https:ssh");
-        assert_eq!(CheckpointFetch::new().allowed, "https:ssh");
+        assert_eq!(node_fetch().allowed, "https:ssh");
         assert_eq!(
             fetch_args(
                 "https://h/r.git",
@@ -927,7 +952,7 @@ mod tests {
             CheckpointReach::Missing(tip.clone())
         );
         assert_eq!(refs(&down), before, "nothing fetched while off");
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
         // t-3933: held only at the private ref this look wrote, which the look names for the target's prompt.
         assert_eq!(
@@ -965,7 +990,7 @@ mod tests {
                 std::fs::hard_link(&planted, &at).unwrap();
             }))
         });
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let reach = look(&down, Some(&fetch), &tip, 0);
         BEFORE_PUBLISH.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(
@@ -1000,12 +1025,12 @@ mod tests {
         let rt = root.join("rt");
         let before = refs(&rt);
         assert!(matches!(
-            Snapshot::prepare(&rt, None, Instant::now() + DEADLINE),
+            Snapshot::prepare(&rt, None, Instant::now() + LOADED),
             Err(GitError::PrivateRef(
                 crate::git::PrivateRefRefusal::Reftable
             ))
         ));
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         assert_ne!(
             look(&rt, Some(&fetch), &tip, 0),
             CheckpointReach::Fetched(format!("refs/agora/checkpoint/{}/branch", hex("t-1")))
@@ -1030,32 +1055,18 @@ mod tests {
             &root.join("up"),
             &["config", "uploadpack.allowAnySHA1InWant", "true"],
         );
-        let fetch = CheckpointFetch::with_transports("file");
-        // One fetch has the node's 3 s deadline, which git starting slowly on a loaded machine can miss: the look then keeps its first
-        // answer, `Missing`. Ask again (a minute later by the limit's own clock) until the commits are there, within a generous bound;
-        // the deadline is not what this test is about, and the node's is unchanged.
-        let until = Instant::now() + Duration::from_secs(150);
-        let mut attempt = 0u64;
-        let mut reach;
-        loop {
-            reach = Some(
-                checkpoint_look(
-                    &down,
-                    "p",
-                    "t-1",
-                    std::slice::from_ref(&tip),
-                    "",
-                    Some(&fetch),
-                    attempt * 2 * MINUTE_MS,
-                )
-                .unwrap(),
-            );
-            attempt += 1;
-            if reach == Some(CheckpointReach::Reachable) || Instant::now() >= until {
-                break;
-            }
-        }
-        assert_eq!(reach, Some(CheckpointReach::Reachable));
+        let fetch = fetch_with("file");
+        let reach = checkpoint_look(
+            &down,
+            "p",
+            "t-1",
+            std::slice::from_ref(&tip),
+            "",
+            Some(&fetch),
+            0,
+        )
+        .unwrap();
+        assert_eq!(reach, CheckpointReach::Reachable);
         assert!(refs(&down).contains(&format!("refs/agora/checkpoint/{}/commit-0", hex("t-1"))));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1067,7 +1078,7 @@ mod tests {
         let (root, tip) = remote_and_clone("transports");
         let down = root.join("down");
         let before = refs(&down);
-        let fetch = CheckpointFetch::new();
+        let fetch = node_fetch();
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
             CheckpointReach::Missing(tip.clone())
@@ -1099,7 +1110,7 @@ mod tests {
                     &url,
                     "+refs/heads/feat:refs/agora/x",
                 ],
-                Instant::now() + DEADLINE,
+                Instant::now() + LOADED,
                 0,
             )
             .unwrap()
@@ -1113,7 +1124,7 @@ mod tests {
     /// person's global config would not stop it (only scopes `local` and `worktree` count).
     #[test]
     fn a_checkout_whose_config_runs_a_program_is_not_fetched_from() {
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         for (key, value) in [
             ("core.sshCommand", "touch ran"),
             ("credential.helper", "!touch ran"),
@@ -1167,7 +1178,7 @@ mod tests {
         let args = fetch_args("https://127.0.0.1:9/r.git", &[refspec]);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let (status, _) =
-            super::super::bounded(command, &args, Instant::now() + DEADLINE, 0).unwrap();
+            super::super::bounded(command, &args, Instant::now() + LOADED, 0).unwrap();
         assert!(!status.success(), "nothing listens there");
         let after = refs(&down);
         assert!(
@@ -1190,7 +1201,7 @@ mod tests {
     fn the_remote_is_the_branchs_own_or_the_only_one() {
         let (root, tip) = remote_and_clone("remote");
         let down = root.join("down");
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         git(&down, &["remote", "add", "second", "file:///nowhere"]);
         assert_eq!(
             look(&down, Some(&fetch), &tip, 0),
@@ -1212,7 +1223,7 @@ mod tests {
     /// At most six fetches a minute per project, counted when they start (failed ones too); another project has its own count.
     #[test]
     fn fetches_are_bounded_per_project() {
-        let fetch = CheckpointFetch::new();
+        let fetch = node_fetch();
         for i in 0..6 {
             assert!(fetch.take("p", 1_000 + i));
         }
@@ -1222,7 +1233,7 @@ mod tests {
         // The seventh look, once the bound is reached, fetches nothing.
         let (root, tip) = remote_and_clone("bound");
         let down = root.join("down");
-        let files = CheckpointFetch::with_transports("file");
+        let files = fetch_with("file");
         for _ in 0..6 {
             assert!(files.take("p", 0));
         }
@@ -1267,7 +1278,7 @@ mod tests {
         .unwrap();
         let _ = Command::new("chmod").arg("755").arg(&script).status();
         let planted = slash(&script);
-        let fetch = CheckpointFetch::new();
+        let fetch = node_fetch();
         // Control: written before the check, the key refuses the fetch.
         git(&down, &["config", "core.sshCommand", &planted]);
         assert_eq!(
@@ -1406,7 +1417,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let down = root.join("down");
         let url = format!("http://127.0.0.1:{}/r.git", unauthorized_server());
         git(&down, &["remote", "set-url", "origin", &url]);
-        let fetch = CheckpointFetch::with_transports("http");
+        let fetch = fetch_with("http");
         // Control: a 401 from this server starts the helpers git is given.
         let (given, given_ran) = marker_script(&root, "given");
         let mut control = Command::new("git");
@@ -1478,7 +1489,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
             .save(&data)
             .unwrap();
         let (planted, planted_ran) = marker_script(&root, "alternates");
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let reach = look_writing_in_the_window(
             &down,
             &fetch,
@@ -1548,17 +1559,32 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let _ = Command::new("chmod").arg("755").arg(&stub).status();
         TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(slash(&stub)));
         let fetch = CheckpointFetch::new();
-        let began = Instant::now();
-        assert_eq!(
-            look(&down, Some(&fetch), &tip, 0),
-            CheckpointReach::Missing(tip.clone())
-        );
-        let took = began.elapsed();
+        // The node's own deadline, which this test is about. On a loaded machine the checks before the fetch can use it up before ssh
+        // starts (t-10871): such a look shows nothing about what the deadline ends, so it is asked again (a minute later by the limit's
+        // own clock) until ssh started, within a generous bound.
+        let until = Instant::now() + Duration::from_secs(120);
+        let mut attempt = 0u64;
+        loop {
+            let _ = std::fs::remove_file(&pid_file);
+            let began = Instant::now();
+            assert_eq!(
+                look(&down, Some(&fetch), &tip, attempt * 2 * MINUTE_MS),
+                CheckpointReach::Missing(tip.clone())
+            );
+            let took = began.elapsed();
+            assert!(
+                took < DEADLINE + std::time::Duration::from_secs(3),
+                "the look came back after {took:?}"
+            );
+            attempt += 1;
+            let started = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|p| p.trim().parse::<u32>().ok());
+            if started.is_some() || Instant::now() >= until {
+                break;
+            }
+        }
         TEST_SSH.with(|ssh| *ssh.borrow_mut() = None);
-        assert!(
-            took < DEADLINE + std::time::Duration::from_secs(3),
-            "the look came back after {took:?}"
-        );
         let pid: u32 = std::fs::read_to_string(&pid_file)
             .expect("the ssh stub ran")
             .trim()
@@ -1599,7 +1625,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         .unwrap();
         let _ = Command::new("chmod").arg("755").arg(&stub).status();
         TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(slash(&stub)));
-        let reach = look(&down, Some(&CheckpointFetch::new()), &tip, 0);
+        let reach = look(&down, Some(&node_fetch()), &tip, 0);
         TEST_SSH.with(|ssh| *ssh.borrow_mut() = None);
         assert_eq!(reach, CheckpointReach::Missing(tip.clone()));
         assert_eq!(
@@ -1629,7 +1655,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         .unwrap();
         let _ = Command::new("chmod").arg("755").arg(&stub).status();
         TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(slash(&stub)));
-        let fetch = CheckpointFetch::new();
+        let fetch = node_fetch();
         let asked = || std::fs::read_to_string(&log).unwrap_or_default();
         // Control: the server is asked for git-upload-pack on the URL's path.
         assert_eq!(
@@ -1685,7 +1711,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let url = format!("file://{}", root.join("up").display());
         git(&down, &["remote", "set-url", "origin", &url]);
         let before = refs(&down);
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let reach = look_writing_in_the_window(
             &down,
             &fetch,
@@ -1723,7 +1749,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let url = format!("file://{}", slash(&root.join("up")));
         git(&down, &["remote", "set-url", "origin", &url]);
         let (other, other_tip) = other_repository(&root, "other");
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let private = format!("refs/agora/checkpoint/{}/branch", hex("t-1"));
         for (what, config) in [
             ("remote.<url>.url", format!("[remote \"{url}\"]\n\turl = {other}\n")),
@@ -1788,7 +1814,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let url = format!("http://127.0.0.1:{}/r.git", unauthorized_server());
         git(&down, &["remote", "set-url", "origin", &url]);
         let (proxy, offered) = counting_listener();
-        let fetch = CheckpointFetch::with_transports("http");
+        let fetch = fetch_with("http");
         let config = format!("[remote \"{url}\"]\n\tproxy = http://127.0.0.1:{proxy}\n");
         let before = std::fs::read_to_string(down.join(".git/config")).unwrap();
         let reach = look_writing_in_the_window(&down, &fetch, &tip, config);
@@ -1988,7 +2014,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let down = root.join("down");
         let url = format!("http://127.0.0.1:{}/r.git", unauthorized_server());
         git(&down, &["remote", "set-url", "origin", &url]);
-        let fetch = CheckpointFetch::with_transports("http");
+        let fetch = fetch_with("http");
         let mut used = Vec::new();
         for file in WINDOW_FILES {
             let (proxy, offered) = counting_listener();
@@ -2016,7 +2042,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
     fn an_http_resolve_written_in_the_window_reaches_no_other_address() {
         let (root, tip) = remote_and_clone("http-resolve-window");
         let down = root.join("down");
-        let fetch = CheckpointFetch::with_transports("http");
+        let fetch = fetch_with("http");
         let mut used = Vec::new();
         for file in WINDOW_FILES {
             let (port, offered) = counting_listener();
@@ -2048,7 +2074,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
     fn an_http_extra_header_written_in_the_window_is_never_sent() {
         let (root, tip) = remote_and_clone("http-header-window");
         let down = root.join("down");
-        let fetch = CheckpointFetch::with_transports("http");
+        let fetch = fetch_with("http");
         let planted = |heads: &Heads| {
             heads.lock().unwrap().iter().any(|head| {
                 head.to_ascii_lowercase()
@@ -2086,7 +2112,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
     fn a_cookie_file_written_in_the_window_is_neither_read_nor_written() {
         let (root, tip) = remote_and_clone("http-cookie-window");
         let down = root.join("down");
-        let fetch = CheckpointFetch::with_transports("http");
+        let fetch = fetch_with("http");
         let jar_text = "127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tplanted\twindow\n";
         let sent = |heads: &Heads| {
             heads
@@ -2144,7 +2170,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         // The fixture: unverified, git sends no request.
         window_control(&down, ".git/config", "", &url);
         assert_eq!(read(), 0, "an untrusted certificate was accepted");
-        let fetch = CheckpointFetch::with_transports("https");
+        let fetch = fetch_with("https");
         let mut used = Vec::new();
         for file in WINDOW_FILES {
             for config in [
@@ -2178,7 +2204,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
     fn a_linked_reflog_folder_is_never_written_through() {
         let (root, tip) = remote_and_clone("reflog-link");
         let down = root.join("down");
-        let fetch = CheckpointFetch::with_transports("file");
+        let fetch = fetch_with("file");
         let outside = root.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("branch"), b"unchanged").unwrap();

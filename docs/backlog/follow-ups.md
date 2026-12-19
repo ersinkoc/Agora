@@ -588,11 +588,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - `uplink_client::tests::a_hub_that_goes_silent_is_dropped_after_the_deadline_so_the_node_dials_again` at `uplink_client.rs:5715`
     (`Err(Suspended)`, not `Silent`; unproven: `FAST`'s 250 ms `suspended_after` was reached by a paused thread, as
     `an_idle_hub_that_answers_pings_is_never_dropped` found before and fixed there with its own `Liveness`).
-- `agora-node`'s `git::checkpoint_fetch::tests::a_checkpoint_without_a_branch_fetches_its_commits` (`checkpoint_fetch.rs`, `left Missing(tip)`,
-  `right Reachable`) failed in the same parallel run on WHITE: the node's 3 s fetch `DEADLINE` ran out. The
-  test now asks the look again, for up to 150 s, until the commits are there (WHITE, two cores and the parallel lib: 3 of 5 passed before,
-  5 of 5 after). Still red when one git fetch needs more than 3 s: with the test and 16 busy threads on one core, 0 of 5 before and after
-  (about 35 attempts in 150 s, each over the deadline). No test-only seam in the node's deadline (decided with agent-224).
 - **Docker visual's `pack-{export,import,keys}-desktop-{dark,light}` are not byte-stable, but never fail** (blackview, agent-205,
   2026-12-08, t-4543, on 7bf84fc75 with current baselines). In three back-to-back `--update` runs, these six shots differed byte
   for byte between runs, and the other 20 never did. Each pair differed by 3–31 pixels, max channel Δ 1–4, and pixelmatch at the
