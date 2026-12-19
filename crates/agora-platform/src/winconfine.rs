@@ -6531,6 +6531,26 @@ mod program_readers_tests {
                 "*S-1-3-4:(OI)(CI)(RX,D,DC)",
             ])
             .output();
+        // An administrator's token (CI's runner) may still change the tree's permissions after this: then the tree is not one the
+        // user may not change, and this test has nothing to show.
+        let changeable = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .access_mode(0x0004_0000) // WRITE_DAC
+                .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
+                .open(&program)
+                .is_ok()
+        };
+        if changeable {
+            let _ = std::process::Command::new("cmd")
+                .args(["/c", "rmdir", "/s", "/q"])
+                .arg(&root)
+                .output();
+            eprintln!(
+                "skipped: this user may still change the tree's permissions (an administrator)"
+            );
+            return;
+        }
         let file = root.join("data").join("program-readers");
         let c = Confinement::in_ledger_dir(
             &sandbox(&root, &program),
