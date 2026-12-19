@@ -1,1 +1,0 @@
-- Four new agent card designs show current activity time, remaining context, session options and why messages are waiting. All eight new fields are available in the card editor.

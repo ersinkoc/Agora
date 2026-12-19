@@ -1,1 +1,0 @@
-- The manual of each release is now also published as a static website, `manual-<version>.zip`, among the release's files: one page per topic and an index, readable offline (t-10730).

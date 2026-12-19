@@ -6,6 +6,39 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.87
+
+- Your Agora's store is still at version 29, as in 0.3.86, 0.3.85, 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- WrongStack 1.8.16 or newer runs in host mode: it reports its own state, takes its mail and is told of waiting messages through Agora's host protocol, so Agora no longer reads its screen or types into it. Its line in the window says which provider, model and effort it runs, also after you change them in its own screen, and you can start it with a provider, a model and an effort chosen in the start window (a resume keeps them). On Windows, such a host tool now reaches Agora at all: its reports and messages used to miss Agora's pipe.
+- The board's Review column can accept several reports at once: **Choose several**, choose the cards or **Choose all**, then **Accept**. Each report is accepted as it was when you chose it; one that changed since then is left for you to read.
+- An agent whose machine is away says so ("Machine away, last seen 5 minutes ago") instead of its last state, its chat no longer invites you to write above the waiting line, and its Conversation and Terminal tab say "Shown when <machine> is back" and fill in by themselves once it is.
+- On Linux 6.7 or newer, the `worktree-offline` confinement level now works: a confined agent can make no TCP connection and listen on
+  no TCP port, localhost included, so a local model must be reached through a unix socket. UDP is not refused. Older kernels still
+  refuse the level, and `agora doctor` says which case your machine is.
+- In Safari on a Mac with Full Keyboard Access off, Tab now reaches the "Agora was updated" notice's Close button from Reload, and Shift+Tab goes back.
+- A Claude Code agent that the node resumed or restarted just before the node was stopped hard keeps the conversation it went on
+  with. The node now writes that conversation's id down before the agent starts, so the next node follows it instead of refusing the
+  agent's reports and resuming the earlier conversation.
+- When a project's leader gives a task to an agent on a machine that asks for your OK before anyone types there, Needs you now says
+  so, with **Allow typing** for that agent; the leader can then give the task again.
+- A Linux machine's card says when its confined agents get no namespace of their own (they share its terminals and shared memory), why,
+  and, for the owner, the one command to run as administrator to give it back.
+- Small wording and display fixes on 0.3.86's new screens: a project row says "1 machine" (not "One machine") as it says "2 machines"; the Everyone room says "Keep for offline machines"; an agent card writes its context figures as 42,000 / 100,000; Accept several shows a changed report's reason in calm text, keeping red for a decision that failed.
+- The manual comes with every release as a small website (`manual-<version>.zip` among the release's files, readable offline), and **Settings → About and updates** has a **Manual** row and the command palette **Open the manual**, both opening your version's release page.
+- A theme chosen right after another device's choice arrives is no longer undone by the sync (it kept the other device's choice when both fell in the same moment).
+- A machine whose updates your Agora keeps refusing (agora doctor: "could not keep update N") can start over: stop it, run
+  `agora node reset-buffer`, and start it again. The waiting updates are set aside and kept, never deleted.
+- Plan limits: a machine now tells when the default login of Claude Code or Codex changed, so a login that was swapped no longer
+  counts for the old login's group; its readings wait as "not tied to one account" until you confirm the route again.
+- `install.sh` no longer prints curl's `404` for a release address that has no release yet while another address answers; the error is shown only when no address does.
+- On Linux and macOS, Agora no longer uses an agent keeper from before 0.3.45 (link version 1 or 2). Such a keeper and the agents it keeps
+  go on running, and `agora doctor` and `agora status` name it and say to run `agora down --agents`, then `agora`.
+- Four new agent card designs show current activity time, remaining context, session options and why messages are waiting. All eight new fields are available in the card editor.
+- A running check on a board card shows invisible characters in its command as escapes, just like the flow preview.
+- When you message everyone again within the once-a-minute or six-an-hour limit, the window's Everyone room, `agora hub broadcast` and the terminal client say when you can send again, instead of a general "too many changes".
+- Installing Claude Code from the agent list gets 2.1.345.
+
 ## 0.3.86
 
 - Your Agora's store is still at version 29, as in 0.3.85, 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).

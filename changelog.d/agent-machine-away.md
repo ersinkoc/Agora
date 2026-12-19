@@ -1,1 +1,0 @@
-- An agent whose machine is away says so in its head and session row ("Machine away, last seen 5 minutes ago") instead of its last state ("Idle"); its chat leaves out "Nothing said yet" above the line that waits for the machine, and a terminal agent's Conversation says its lines are shown when the machine is back, then reads them, instead of loading for ever.

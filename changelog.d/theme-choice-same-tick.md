@@ -1,1 +1,0 @@
-- A theme chosen right after another device's choice arrives is no longer undone by the sync (it kept the other device's choice when both fell in the same moment) (t-10764).

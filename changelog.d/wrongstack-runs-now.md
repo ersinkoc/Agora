@@ -1,1 +1,0 @@
-- A WrongStack terminal says which provider, model and effort it runs, also after you change them in its own screen, so its line in the window stays current (ADR-0190 Amendment A).
