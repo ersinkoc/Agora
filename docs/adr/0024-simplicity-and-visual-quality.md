@@ -142,8 +142,9 @@ tokens-only rule, the kit, the complexity budget and Amendment A's shell.
 
 ## Amendment C (2026-12-19, t-11020): six places, one list and its detail, a thing's settings with the thing
 
-Status: Proposed. Drafted by agent-272 for the maintainer ("we must gather the content and the UI into one complete system; ours is a
-tangle"), with t-11008 (the Board place) and t-11014 (Machines). Nothing is built on it before it is accepted. It amends Amendment A's
+Status: Accepted (the maintainer, 2026-12-19, about 11:20, relayed by agent-224: "önerilerine evet": C1 concept A, C2 to C5 as
+recommended, the map under Machines). Proposed the same day. Drafted by agent-272 for the maintainer ("we must gather the content and
+the UI into one complete system; ours is a tangle"), with t-11008 (the Board place) and t-11014 (Machines). It amends Amendment A's
 list of places (item 1), its right sidebar (item 3, as t-3974 brought the sidebar back) and its phone bar, and keeps Amendment B whole.
 
 **Why.** The [window audit](../reviews/2026-12-19-window-ia-audit.md) counted 11 icon bar entries, 6 right sidebar tabs, 5 panes in
@@ -185,7 +186,7 @@ code and the audit's survey, in the desktop window with the shell. The screen wa
 
 **Concepts.**
 
-- **A. Six places (recommended).** Home, Agents, Projects, Team chat, Machines, Settings. Needs you becomes Home's queue; Changes,
+- **A. Six places (chosen).** Home, Agents, Projects, Team chat, Machines, Settings. Needs you becomes Home's queue; Changes,
   Board and Usage move into a project's or a machine's sections; Office and Health move into Machines.
 - **B. Needs you first.** Needs you replaces Home as the first place, and Home's agents by state move to Agents' overview. It is also
   six places, but the window opens on a list that is empty most of the day.
@@ -248,10 +249,10 @@ navigation (place → item; a tab is a section of the item, not a level), and al
   Home's queue, the sidebar trimmed, Tools trimmed, pane migration; S6 Settings scoped, gallery and audit inside, the old frame gone;
   S7 the phone; S8 the desktop app's Connect screen and menus.
 
-**Decisions for the maintainer.**
+**Decided** (the maintainer, 2026-12-19: "önerilerine evet").
 
-- C1: concept A (recommended), B or C.
-- C2: Projects / Projeler replaces Board / Pano (recommended).
-- C3: the right sidebar keeps only Needs you and Clipboard (recommended), or keeps its tabs as links to their places.
-- C4: the place panes leave Tools and the pane chooser (recommended), or stay as panes that show a place beside the terminals.
-- C5: the phone's bottom bar becomes Home, Agents, Projects, Team chat, Machines (recommended).
+- C1: concept A.
+- C2: Projects / Projeler replaces Board / Pano.
+- C3: the right sidebar keeps only Needs you and Clipboard.
+- C4: the place panes leave Tools and the pane chooser.
+- C5: the phone's bottom bar becomes Home, Agents, Projects, Team chat, Machines.

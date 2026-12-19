@@ -24,20 +24,6 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
-### 2026-12-19 · The window's places (ADR-0024 Amendment C, t-11020)
-
-[ADR-0024 Amendment C](../adr/0024-simplicity-and-visual-quality.md#amendment-c-2026-12-19-t-11020-six-places-one-list-and-its-detail-a-things-settings-with-the-thing)
-(Proposed) follows the [window audit](../reviews/2026-12-19-window-ia-audit.md). It proposes six places, the same list-and-detail
-pattern in every place, and each thing's settings kept with the thing. The maintainer decides:
-
-- **C1.** Concept A, B or C. A is recommended: Home, Agents, Projects, Team chat, Machines, Settings.
-- **C2.** Whether Projects replaces Board. Recommended.
-- **C3.** Whether the right sidebar keeps only Needs you and Clipboard. Recommended.
-- **C4.** Whether the place panes leave Tools. Recommended.
-- **C5.** Whether the phone's bar becomes Home, Agents, Projects, Team chat, Machines. Recommended.
-
-Sheets of the target follow before the build.
-
 ### 2026-12-19 · A terminal that missed output while the window was away (ADR-0100 Amendment B, t-8862)
 
 After a reconnect the web window keeps its own history and misses what the program wrote meanwhile (only a reload brings it back).
@@ -54,6 +40,15 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-19 · Six places, one list and its detail (ADR-0024 Amendment C, t-11020)
+
+The maintainer answered "önerilerine evet" (relayed by agent-224, 19 December, about 11:20).
+[ADR-0024 Amendment C](../adr/0024-simplicity-and-visual-quality.md#amendment-c-2026-12-19-t-11020-six-places-one-list-and-its-detail-a-things-settings-with-the-thing)
+is Accepted with concept A: Home, Agents, Projects, Team chat, Machines, Settings. Projects replaces Board; the right sidebar keeps
+Needs you and Clipboard; the place panes leave Tools; the phone's bar is Home, Agents, Projects, Team chat, Machines; the map goes
+under Machines. Sheets first, then the build one place per phase, Machines and Projects first, each with the Docker visual, its e2e
+and the first-load budget, old addresses redirecting.
 
 ### 2026-12-19 · A key's echo may pass the window's credit right after the key (ADR-0139 Amendment A, t-10990)
 
