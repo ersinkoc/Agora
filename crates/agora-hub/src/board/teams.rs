@@ -249,6 +249,19 @@ pub(crate) fn team_json(team: &TeamState, granted_by: Option<&str>) -> Option<Va
                 stored["grant_by"] = json!({"version": grant.version, "user": user});
             }
         }
+        // ADR-0169 Amendment D (t-11088): the other flows in force, beside the one enabled last (`flow`, which the board writes with what
+        // it has done), as the owner's statements in the order enabled. An older hub ignores them and keeps the one enabled last.
+        let flows = team.flows();
+        if flows.len() > 1 {
+            stored["flows"] = json!(flows[..flows.len() - 1]
+                .iter()
+                .map(|f| f
+                    .statement
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>())
+                .collect::<Vec<_>>());
+        }
         if team.definitions().next().is_some() {
             // The enclosing board owns the project key, including after alias merges.
             let wire = agora_mesh::specialists::catalogue("", team);
@@ -326,10 +339,35 @@ pub(crate) fn team_of(stored: &Value) -> Option<TeamState> {
         .and_then(Value::as_str)
         .and_then(|text| unhex_up_to(text, MAX_FLOW_STATEMENT))
         .and_then(|bytes| flow_from_statement(&bytes));
-    Some(match flow {
-        Some(flow) => team_now.clone().with_flow(Some(flow)).unwrap_or(team_now),
-        None => team_now,
-    })
+    let Some(flow) = flow else {
+        return Some(team_now);
+    };
+    // ADR-0169 Amendment D (t-11088): the other flows in force, each from its statement alone, kept only beside the one enabled last and
+    // only all together as a set the team can hold; a damaged set is left out, the one enabled last kept.
+    let others = team
+        .get("flows")
+        .and_then(Value::as_array)
+        .filter(|all| all.len() < agora_core::team::MAX_FLOWS)
+        .and_then(|all| {
+            all.iter()
+                .map(|text| {
+                    unhex_up_to(text.as_str()?, MAX_FLOW_STATEMENT)
+                        .and_then(|bytes| flow_from_statement(&bytes))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .filter(|others| others.iter().all(|o| o.version < flow.version));
+    if let Some(mut set) = others {
+        set.push(flow.clone());
+        if let Ok(with) = team_now.clone().with_flows(set) {
+            return Some(with);
+        }
+    }
+    if team.get("flows").is_some() {
+        // Operational log, not UI text: the person would otherwise see flows vanish after a restart without a word (agent-249).
+        crate::log_line!("board.load: a team's other flows could not be read back; the flow enabled last is kept");
+    }
+    Some(team_now.clone().with_flow(Some(flow)).unwrap_or(team_now))
 }
 
 /// t-3205 S11b: the person a stored board says set `team`'s grant in force (`team` as [`team_of`] read it from `stored`): only for
@@ -996,6 +1034,80 @@ mod tests {
             &team()
         )
         .is_none());
+    }
+
+    /// ADR-0169 Amendment D (t-11088): several flows in force are stored beside the one enabled last (`flow`) as `flows`, the owner's
+    /// statements in the order enabled, and read back as that set; one flow is stored as before. A damaged set (a statement that does
+    /// not read, one enabled after the last, a hash twice, more than the cap) is left out with the one enabled last and the team kept.
+    #[test]
+    fn several_flows_are_stored_beside_the_last_and_read_back_as_a_set() {
+        let statement = |version: u64, text: &str| {
+            let flow = text.as_bytes().to_vec();
+            prost::Message::encode_to_vec(&agora_protocol::v1::FlowStatement {
+                project_id: "p".into(),
+                name: text.into(),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow,
+                team_version: version,
+                expires_at_ms: 2_000,
+                signature: vec![7; 64],
+                ..Default::default()
+            })
+        };
+        let kept = |version, text| flow_from_statement(&statement(version, text)).unwrap();
+        let one = team().with_flow(Some(kept(1, "bugs"))).unwrap();
+        assert!(
+            team_json(&one, None).unwrap().get("flows").is_none(),
+            "one flow is stored as before"
+        );
+        let three = team()
+            .with_flows(vec![
+                kept(1, "bugs"),
+                kept(2, "features"),
+                kept(3, "given back"),
+            ])
+            .unwrap();
+        let mut good = team_json(&three, None).unwrap();
+        assert_eq!(
+            good["flows"],
+            json!([
+                hex_of(&statement(1, "bugs")),
+                hex_of(&statement(2, "features"))
+            ])
+        );
+        good["flow"] = flow_json(&three, None).unwrap();
+        let back = team_of(&json!({ "team": good })).unwrap();
+        assert_eq!(back, three);
+        assert_eq!(back.flow().map(|f| f.version), Some(3));
+        // What the board's flow has done is still the one enabled last's.
+        assert_eq!(
+            flow_of(&json!({ "team": good }), &back).map(|f| f.run.sha256),
+            Some(kept(3, "given back").sha256)
+        );
+        let last_only = team().with_flow(Some(kept(3, "given back"))).unwrap();
+        let damaged = |others: Value| {
+            let mut t = good.clone();
+            t["flows"] = others;
+            team_of(&json!({ "team": t })).unwrap()
+        };
+        let nine: Vec<_> = (0..8)
+            .map(|i| hex_of(&statement(1, &format!("f{i}"))))
+            .collect();
+        for others in [
+            json!(["zz", hex_of(&statement(2, "features"))]),
+            json!([
+                hex_of(&statement(3, "later")),
+                hex_of(&statement(1, "bugs"))
+            ]),
+            json!([hex_of(&statement(1, "bugs")), hex_of(&statement(2, "bugs"))]),
+            json!([hex_of(&statement(1, "given back"))]),
+            json!(nine),
+            json!("not a list"),
+        ] {
+            assert_eq!(damaged(others.clone()), last_only, "{others}");
+        }
     }
 
     fn hex_of(bytes: &[u8]) -> String {

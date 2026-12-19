@@ -53,6 +53,10 @@ const VERSION_5: u32 = 5;
 const VERSION_6: u32 = 6;
 /// Project specialists (ADR-0185). Older readers must set the file aside.
 const VERSION_7: u32 = 7;
+/// ADR-0169 Amendment D (t-11088): the store's version once a team holds several flows in force. A node that reads only [`VERSION_7`]
+/// sets the store aside instead of keeping only the one enabled last (and a release that reads it takes it back). It keeps specialists
+/// too.
+const VERSION_8: u32 = 8;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
 /// Node-local board retention (G020 (b); decisions.md, the maintainer 2026-12-11; t-6162): a project keeps its newest this many
@@ -777,7 +781,7 @@ impl LocalBoards {
                         stored.review_off.is_subset(&stored.projects)
                             && !stored.tasks.iter().any(Row::has_transfer_state)
                     }
-                    VERSION_4 | VERSION_5 | VERSION_6 | VERSION_7 => {
+                    VERSION_4 | VERSION_5 | VERSION_6 | VERSION_7 | VERSION_8 => {
                         stored.review_off.is_subset(&stored.projects)
                     }
                     _ => false,
@@ -794,12 +798,18 @@ impl LocalBoards {
                 if teams::any_flow(&boards.teams) && stored.version < VERSION_5 {
                     return Err(invalid());
                 }
-                if (stored.version == VERSION_7)
-                    != boards
-                        .teams
-                        .values()
-                        .any(|t| t.definitions().next().is_some())
+                // Specialists only at their version or later; at VERSION_7 always some.
+                let specialists = boards
+                    .teams
+                    .values()
+                    .any(|t| t.definitions().next().is_some());
+                if (stored.version == VERSION_7 && !specialists)
+                    || (specialists && stored.version < VERSION_7)
                 {
+                    return Err(invalid());
+                }
+                // Several flows (ADR-0169 Amendment D) only at their version, and that version only for them.
+                if (stored.version == VERSION_8) != teams::any_flows(&boards.teams) {
                     return Err(invalid());
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
@@ -1643,7 +1653,9 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if self
+        if teams::any_flows(&self.teams) {
+            VERSION_8
+        } else if self
             .teams
             .values()
             .any(|t| t.definitions().next().is_some())
@@ -3031,6 +3043,102 @@ mod tests {
         std::fs::write(dir.join(FILE), serde_json::to_vec(&stored).unwrap()).unwrap();
         let mut mesh = Mesh::new(Limits::default());
         assert!(LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut mesh, true).is_err());
+    }
+
+    /// ADR-0169 Amendment D (t-11088): several flows in force are written beside the one enabled last, at [`VERSION_8`], and read back in
+    /// the order enabled through a restart; one flow alone is written as before. A store that is not as this node writes it is not read.
+    #[test]
+    fn several_flows_are_kept_at_their_own_version_and_read_back_in_order() {
+        use agora_core::team::TeamChange;
+        let kept = |version: u64, name: &str| {
+            let flow = name.as_bytes().to_vec();
+            crate::mesh_server::team_writer::flow_of(&agora_protocol::v1::FlowStatement {
+                project_id: "p".into(),
+                name: name.into(),
+                team_version: version,
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow,
+                expires_at_ms: u64::MAX,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let add = |version: u64, name: &str| TeamChange::FlowAdd {
+            flow: kept(version, name),
+            ended: Vec::new(),
+        };
+        let dir = fresh_dir("several-flows");
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap()
+        };
+        let versions = |board: &LocalBoards| {
+            board
+                .team("p")
+                .flows()
+                .iter()
+                .map(|f| f.version)
+                .collect::<Vec<_>>()
+        };
+        let (mut board, mesh) = reopen(&dir);
+        // As enabling does: the board keeps a runtime for the flow enabled last (one per flow comes with the writer's step).
+        let mut enable = |version: u64, name: &str| {
+            board.flows.insert(
+                "p".into(),
+                flows::FlowRuntime::enabled(kept(version, name).sha256),
+            );
+            board
+                .change_team(&mesh, "p", |t| t.apply(version - 1, &add(version, name)))
+                .unwrap();
+        };
+        enable(1, "bugs");
+        let one = read();
+        assert_eq!(one["version"], VERSION_5);
+        assert!(
+            one["teams"][0].get("flows").is_none(),
+            "one flow is written as before"
+        );
+        enable(2, "features");
+        enable(3, "given back");
+        let stored = read();
+        assert_eq!(stored["version"], VERSION_8);
+        assert_eq!(stored["teams"][0]["flows"].as_array().unwrap().len(), 2);
+        assert_eq!(versions(&board), [1, 2, 3]);
+        drop(board);
+        let (restored, _mesh) = reopen(&dir);
+        assert_eq!(versions(&restored), [1, 2, 3]);
+        assert_eq!(restored.team("p").flow().map(|f| f.version), Some(3));
+        drop(restored);
+        let opens = |stored: &serde_json::Value| {
+            std::fs::write(dir.join(FILE), serde_json::to_vec(stored).unwrap()).unwrap();
+            let mut mesh = Mesh::new(Limits::default());
+            LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut mesh, true).is_ok()
+        };
+        let changed = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut s = stored.clone();
+            change(&mut s);
+            s
+        };
+        // Several flows at an older version; the others out of order; others without the one enabled last; the last one written among
+        // the others; version 8 with one flow only.
+        assert!(!opens(&changed(&|s| s["version"] = json!(VERSION_7))));
+        assert!(!opens(&changed(&|s| {
+            s["teams"][0]["flows"].as_array_mut().unwrap().reverse()
+        })));
+        assert!(!opens(&changed(&|s| {
+            s["teams"][0].as_object_mut().unwrap().remove("flow");
+        })));
+        assert!(!opens(&changed(&|s| {
+            let t = &mut s["teams"][0];
+            let last = t["flow"].clone();
+            t["flow"] = t["flows"][1].clone();
+            t["flows"][1] = last;
+        })));
+        assert!(!opens(&changed(&|s| {
+            s["teams"][0].as_object_mut().unwrap().remove("flows");
+        })));
+        assert!(opens(&stored), "and as written, it opens");
     }
 
     /// ADR-0155 decision 8: a team is written in the board's own file (version 2), answered only once durable, and read back at its

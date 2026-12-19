@@ -35,6 +35,11 @@ pub(super) struct StoredTeam {
     /// at [`super::VERSION_5`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     flow: Option<String>,
+    /// ADR-0169 Amendment D (t-11088): the other flows in force beside [`Self::flow`] (which is the one enabled last), each the owner's
+    /// signed statement in lowercase hex, in the order they were enabled. Only in a store at [`super::VERSION_8`]; a team with one flow
+    /// is written as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flows: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     specialists: Option<String>,
 }
@@ -129,9 +134,14 @@ impl StoredTeam {
             grant: team
                 .grant()
                 .map(|g| g.statement.iter().map(|b| format!("{b:02x}")).collect()),
-            flow: team
-                .flow()
-                .map(|f| f.statement.iter().map(|b| format!("{b:02x}")).collect()),
+            flow: team.flow().map(|f| statement_hex(&f.statement)),
+            flows: {
+                let all = team.flows();
+                all[..all.len().saturating_sub(1)]
+                    .iter()
+                    .map(|f| statement_hex(&f.statement))
+                    .collect()
+            },
         }
     }
 }
@@ -144,6 +154,16 @@ pub(super) fn any_grant(teams: &BTreeMap<String, TeamState>) -> bool {
 /// Whether any team holds a flow: then the store is written at [`super::VERSION_5`].
 pub(super) fn any_flow(teams: &BTreeMap<String, TeamState>) -> bool {
     teams.values().any(|t| t.flow().is_some())
+}
+
+/// ADR-0169 Amendment D (t-11088): whether any team holds several flows: then the store is written at [`super::VERSION_8`].
+pub(super) fn any_flows(teams: &BTreeMap<String, TeamState>) -> bool {
+    teams.values().any(|t| t.flows().len() > 1)
+}
+
+/// A signed statement as the store keeps it: lowercase hex of its bytes.
+fn statement_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Lowercase hex of at most `max` bytes, read back.
@@ -204,13 +224,25 @@ pub(super) fn restore(stored: Vec<StoredTeam>) -> std::io::Result<BTreeMap<Strin
             Some(text) => Some(stored_grant(text).ok_or_else(invalid)?),
             None => None,
         };
-        let flow = match &team.flow {
-            Some(text) => Some(stored_flow(text).ok_or_else(invalid)?),
-            None => None,
-        };
+        // The other flows first, in the order they were enabled, then the one enabled last; several only beside it.
+        if !team.flows.is_empty() && team.flow.is_none() {
+            return Err(invalid());
+        }
+        let flows = team
+            .flows
+            .iter()
+            .chain(&team.flow)
+            .map(|text| stored_flow(text))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(invalid)?;
         let state = TeamState::restore_with_grant(team.version, members, grant)
-            .and_then(|t| t.with_flow(flow))
+            .and_then(|t| t.with_flows(flows))
             .map_err(|_| invalid())?;
+        // Read back exactly as it was written: the one enabled last is the one kept as `flow`, the others in the order enabled.
+        let back = StoredTeam::from_team(&team.project, &state);
+        if back.flow != team.flow || back.flows != team.flows {
+            return Err(invalid());
+        }
         let state = if let Some(text) = team.specialists {
             let bytes = unhex(&text, agora_mesh::specialists::MAX_BYTES).ok_or_else(invalid)?;
             let wire: agora_protocol::v1::SpecialistCatalogue =
