@@ -1,5 +1,5 @@
 # 0196. A link or a browser-open from a machine's terminal opens where the person is
-Status: Proposed
+Status: Accepted 2026-12-19 (the maintainer, about 12:50, relayed by agent-224: "1 ve 2 için evet", the schema included), as recommended: A1, B1, sign-in steps 1 and 2, `links.open_in = window` by default, the macOS `open` shim, D1 to D3, D4 and D5 not now
 Date: 2026-12-19
 Task: t-11156
 
@@ -287,7 +287,35 @@ DevTools port exists, after it is measured). D4 and D5 are not proposed now. Bui
   - `docs/specs/preview.md` (`to`);
   - a new spec section for offers.
 
-## Open questions for the maintainer
+## Decision
+
+The maintainer accepted the recommendation on 2026-12-19 (about 12:50, relayed by agent-224: "1 ve 2 için evet"), the schema
+included. The open questions below are answered as proposed:
+1. A loopback link goes through Preview on every machine.
+2. A program's open is offered in the window, never opened by itself.
+3. `links.open_in` is `window` by default.
+4. The macOS `open` shim is installed.
+5. Sign-in steps 1 and 2 are built now; the desktop app's catcher is its own later decision.
+6. D2 and D3 are built (D3 after its measurement), and D4 is not.
+7. D5 is not built now.
+8. The schema is as written, with field numbers given at the schema step.
+
+### Build notes
+
+The order is the recommendation's: the schema step first (its numbers from `origin/main`'s last fields, sent to agent-224), then the
+node (`agora open-url`, the launcher and shims, the offers), the hub, the window, then D2 and D3. agent-249 reads every step, and
+agent-14 reads the preview and desktop parts. These constraints from agent-249's and agent-14's reads are checked in each read:
+1. **`to`.** No byte below 0x20, no 0x7f, no `\`; exactly one leading `/`; resolved against a fixed base and same-origin; refused,
+   never stripped; the red cases named under (A) are hub tests.
+2. **The hub keeps no secret.** It never logs or stores an entry's `to` or an `OpenUrlTaken` answer, and its access log and tracing
+   never record an entry's query. The threat model's row names both.
+3. **A plain Shell's token** is good for `open-url` only, never a report, a stand or another token-gated call.
+4. **The shims** find the real opener with their own folder skipped (absolute `/usr/bin/open` on macOS), so they never loop.
+5. **D2 reads arguments only.** `argc` strings of `KERN_PROCARGS2` on macOS, `ProcessCommandLineInformation` on Windows, never a
+   process environment.
+6. **`redirect_uri`** is percent-decoded and parsed before its host and port are read; one that does not parse is no callback.
+
+## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?
    (Proposed: yes, A1. One click either way, and the window cannot reliably tell that it runs on that machine.)

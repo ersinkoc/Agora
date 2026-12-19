@@ -53,23 +53,6 @@ words-only `delivery_outcome` notice per sender when the acknowledgement arrives
 `mesh.wake_notice.v1`. Options, exact proto additions and costs are in the amendment; the no-schema local audit line is
 drafted (t-11064, waits for its read). No code or schema change before the maintainer's word; agent-249 reads the build.
 
-### 2026-12-19 · A link or a browser-open from a remote terminal opens where the person is (ADR-0196, t-11156)
-
-[ADR-0196](../adr/0196-a-link-from-a-remote-terminal-opens-where-the-person-is.md) (Proposed) answers the maintainer's request of
-2026-12-19.
-- (A) A loopback link clicked in a machine's terminal opens through Preview on that machine. The preview's entry gains a `to` path.
-- (B) A program's `BROWSER`, `xdg-open` or `open` on a node goes to `agora open-url`. The window then offers the address on the agent's
-  pane and never opens it by itself. The full address stays on the node.
-- A sign-in that waits on the node's localhost finishes by pasting the address the browser stopped at. The desktop app's local catcher
-  is a later step.
-- A node setting `links.open_in` (`window` by default, `here` for the person's own computer) decides where opens go.
-- (D) A real browser that a program starts in an agent's tree is noticed by the node. The pane says "A browser is open on <machine>",
-  with Close, and with View through Preview where it has a DevTools port. Own screenshots or a virtual display are not proposed now.
-
-Schema: `OpenUrlOffered`, `OpenUrlTake`/`OpenUrlTaken`, `open_url.v1`, `BrowserSeen`, `BrowserGone`, `BrowserClose`.
-Recommended (agent-58): A1 and B1, sign-in steps 1 and 2, `window` by default, the macOS `open` shim, D1 to D3, the schema as
-written.
-
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
@@ -78,6 +61,23 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-19 · A link or a browser-open from a remote terminal opens where the person is (ADR-0196, t-11156)
+
+The maintainer answered "1 ve 2 için evet" (relayed by agent-224, 19 December, about 12:50), the schema included.
+[ADR-0196](../adr/0196-a-link-from-a-remote-terminal-opens-where-the-person-is.md) is Accepted as recommended:
+- (A1) a loopback link clicked in a machine's terminal opens through Preview on that machine, the browser's entry with a strict `to`
+  path;
+- (B1) a program's `BROWSER`, `xdg-open` or `open` on a node goes to `agora open-url`, offered on the agent's pane and never opened by
+  itself, the full address kept on the node;
+- sign-in steps 1 and 2 (codes first, then finishing by the pasted address); the desktop app's catcher is its own later decision;
+- `links.open_in = window` by default, and the macOS `open` shim installed;
+- (D1 to D3) a browser in an agent's tree shown with Close, View through Preview where it has a DevTools port (after the measurement);
+  D4 and D5 not now.
+
+Schema: `OpenUrlOffered`, `OpenUrlTake`/`OpenUrlTaken`, `open_url.v1`, `BrowserSeen`, `BrowserGone`, `BrowserClose`. Built by
+agent-58: the schema step first, then the node, the hub, the window, then D2 and D3. agent-249 reads every step and agent-14 the
+preview and desktop parts, against the build notes in the ADR's Decision part.
 
 ### 2026-12-19 · Several flows per project (ADR-0169 Amendment D, t-11088)
 
