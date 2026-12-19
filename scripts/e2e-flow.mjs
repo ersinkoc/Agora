@@ -151,7 +151,9 @@ try {
   const template = await text.inputValue();
   check(template.includes('name = "lead-dev-review"') && template.includes('argv = ["cargo", "test"]'), 'the dialog starts from the template');
   await setup.locator('[data-flow-edit-text]').first().click();
-  // A drag that would change what the flow does is refused: give-reviewer (row 6) above the branch.
+  // A drag that would change what the flow does is refused: give-reviewer (row 6) above the branch. Since the template cards
+  // (675d8f181) the row starts below a 900 px window: scrolled into view first, else the press lands outside the dialog and closes it.
+  await setup.locator('[data-flow-edit-grip="5"]').scrollIntoViewIfNeeded();
   const grip = await setup.locator('[data-flow-edit-grip="5"]').boundingBox();
   const branchRow = await setup.locator('[data-flow-step="tests-passed"]').boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
