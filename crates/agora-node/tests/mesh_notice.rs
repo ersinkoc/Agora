@@ -1379,7 +1379,9 @@ fn a_message_resumes_an_agent_whose_run_ended_by_itself_and_not_one_a_person_sto
     env.wait("the ready box", || {
         env.screen(&ended).ends_with("BOOT-FOOTER>")
     });
-    env.prompt(&ended, "first");
+    // t-11462: keys reach its terminal straight, not as a person's prompt: a run that ends within 10 s of a person's input
+    // is the person's close (ADR-0167 Amendment C), never kept for mail.
+    env.type_raw(&ended, "first\r");
     env.wait("its own end", || {
         !running(&ended) && env.node().mesh.is_dormant(&AgentId::new(ended.as_str()))
     });
@@ -1396,6 +1398,15 @@ fn a_message_resumes_an_agent_whose_run_ended_by_itself_and_not_one_a_person_sto
         .unwrap();
     env.wait("the stop", || !running(&stopped));
     assert!(!env.node().mesh.is_dormant(&AgentId::new(stopped.as_str())));
+    // t-11462 (ADR-0167 Amendment C point 2): one the person ended (its end right after the person's prompt, as a typed `/exit`
+    // ends it) is the person's close: not kept either.
+    let closed = env.launch_by_person("once");
+    env.wait("the third ready box", || {
+        env.screen(&closed).ends_with("BOOT-FOOTER>")
+    });
+    env.prompt(&closed, "first");
+    env.wait("the person's close", || !running(&closed));
+    assert!(!env.node().mesh.is_dormant(&AgentId::new(closed.as_str())));
     // A message to the ended one is taken; after the grace (20 s) it is resumed.
     env.send(&ended, &["come back"]);
     let end = Instant::now() + Duration::from_secs(60);
@@ -1447,6 +1458,7 @@ fn a_message_resumes_an_agent_whose_run_ended_by_itself_and_not_one_a_person_sto
     let a: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(a["result"]["isError"], true, "{a}");
     assert!(!env.audit().contains(&format!("mesh_resume {stopped}")));
+    assert!(!env.audit().contains(&format!("mesh_resume {closed}")));
     let _ = env.client().call(Cmd::AgentStop(v1::AgentStop {
         agent_id: ended.clone(),
         ..Default::default()
@@ -1465,7 +1477,9 @@ fn the_sender_is_told_when_mail_does_not_resume_an_ended_agent() {
     env.wait("the ready box", || {
         env.screen(&ended).ends_with("BOOT-FOOTER>")
     });
-    env.prompt(&ended, "first");
+    // t-11462: keys reach its terminal straight, not as a person's prompt: a run that ends within 10 s of a person's input
+    // is the person's close (ADR-0167 Amendment C), never kept for mail.
+    env.type_raw(&ended, "first\r");
     env.wait("its own end", || {
         env.node().mesh.is_dormant(&AgentId::new(ended.as_str()))
     });
@@ -1546,7 +1560,9 @@ fn a_handoff_resumes_an_ended_agent_that_then_holds_the_task() {
     env.wait("the ready box", || {
         env.screen(&ended).ends_with("BOOT-FOOTER>")
     });
-    env.prompt(&ended, "first");
+    // t-11462: keys reach its terminal straight, not as a person's prompt: a run that ends within 10 s of a person's input
+    // is the person's close (ADR-0167 Amendment C), never kept for mail.
+    env.type_raw(&ended, "first\r");
     env.wait("its own end", || {
         env.node().mesh.is_dormant(&AgentId::new(ended.as_str()))
     });
@@ -1636,7 +1652,9 @@ fn dormant_once(env: &Env) -> String {
     env.wait("the ready box", || {
         env.screen(&id).ends_with("BOOT-FOOTER>")
     });
-    env.prompt(&id, "first");
+    // t-11462: keys reach its terminal straight, not as a person's prompt: a run that ends within 10 s of a person's input
+    // is the person's close (ADR-0167 Amendment C), never kept for mail.
+    env.type_raw(&id, "first\r");
     env.wait("its own end", || {
         env.node().mesh.is_dormant(&AgentId::new(id.as_str()))
     });
@@ -1798,7 +1816,8 @@ fn the_resume_bound_holds_across_a_restart() {
         env.wait("the box again", || {
             env.screen(&id).ends_with("BOOT-FOOTER>")
         });
-        env.prompt(&id, "again");
+        // t-11462: keys straight to its terminal, not a person's prompt (that would be the person's close).
+        env.type_raw(&id, "again\r");
         wait_long("its own end", &|| is_dormant(&env, &id));
     }
     let a = send_answer(&env, "r4", &id);

@@ -6810,6 +6810,87 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-11462 (ADR-0167 Amendment C point 2): a run that ends within 10 s of the person's input to it (a typed `exit`, `/exit`, Ctrl-D)
+    /// is the person's close: it leaves the mesh, its mail is refused, and the ledger keeps it as asked for, so neither the resume nor a
+    /// node's start with the line on ever brings it back; even under `off`. A run nobody typed into goes dormant as before.
+    #[test]
+    fn a_run_the_person_closed_by_typing_is_never_kept_for_mail() {
+        use crate::mesh_notice::WakeTerminal;
+        use agora_protocol::v1::{self, event::Body};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        use crate::mesh_server::server::{closed_by_person, PERSON_CLOSE_MS};
+        assert!(closed_by_person(1_000, 1_000 + PERSON_CLOSE_MS));
+        assert!(!closed_by_person(1_000, 1_001 + PERSON_CLOSE_MS));
+        assert!(!closed_by_person(0, 5_000), "never typed into");
+        let dir = std::env::temp_dir().join(format!("agora-person-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ledger = crate::ledger::Ledger::in_memory();
+        let now = now_ms();
+        for (id, run) in [("a1", 1u8), ("a2", 2), ("a3", 3)] {
+            ledger.observe(
+                &Body::AgentStarted(v1::AgentStarted {
+                    agent_id: id.into(),
+                    project_id: "p".into(),
+                    worktree_id: "/wt/a".into(),
+                    kind: "fake".into(),
+                    run_id: vec![run; 16],
+                    ..Default::default()
+                }),
+                now,
+            );
+            ledger.observe(
+                &Body::AgentExited(v1::AgentExited {
+                    agent_id: id.into(),
+                    exit_code: 0,
+                    ..Default::default()
+                }),
+                now,
+            );
+        }
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.mesh.lock().unwrap().reserve_ids(10_000, 20_000);
+        for id in ["a1", "a2", "a3", "b1"] {
+            server.register(notice_info(id)).unwrap();
+        }
+        let end = |id: &str| ledger.get(id).unwrap().end;
+        server.notices().set_wake_resume(WakeTerminal::Any);
+        server.person_input(&AgentId::new("a1"));
+        server.leave_ended(&AgentId::new("a1"), "finished", &ledger);
+        server.leave_ended(&AgentId::new("a2"), "finished", &ledger);
+        assert!(
+            !server.is_dormant(&AgentId::new("a1")),
+            "the person's close"
+        );
+        assert_eq!(end("a1"), crate::ledger::END_REQUEST);
+        assert!(
+            server.is_dormant(&AgentId::new("a2")),
+            "nobody typed: its own end"
+        );
+        assert_eq!(end("a2"), crate::ledger::END_SELF);
+        let b = AgentId::new("b1");
+        assert!(server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "hello", &[], None, now_ms())
+            .is_err());
+        // Under `off` the close is kept too, so turning the line on later does not make it dormant at the node's start.
+        server.notices().set_wake_resume(WakeTerminal::Off);
+        server.person_input(&AgentId::new("a3"));
+        server.leave_ended(&AgentId::new("a3"), "finished", &ledger);
+        assert_eq!(end("a3"), crate::ledger::END_REQUEST);
+        drop(server);
+        let again = MeshServer::new(&dir.join("m2"), Limits::default()).unwrap();
+        again.notices().set_wake_resume(WakeTerminal::Any);
+        again.restore_dormants(&ledger, "n", &[]);
+        assert!(!again.is_dormant(&AgentId::new("a1")) && !again.is_dormant(&AgentId::new("a3")));
+        assert!(again.is_dormant(&AgentId::new("a2")));
+        drop(again);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// t-6322 (ADR-0167 Amendment B): a run that ended by itself and went dormant keeps its inbox and read mark through a restart of
     /// the node: what came while it was dormant is written with the run that ended, put back at the next start before the sweep, and
     /// the agent that comes back (a resume keeps its id) finds it all, read as far as it had read.

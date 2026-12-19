@@ -1519,6 +1519,8 @@ closed-ok = Tamamlandı
 closed-failed = Hatayla bitti (çıkış kodu { $code })
 closed-failed-signal = Hatayla bitti
 closed-note = Terminali artık yok. Geride bıraktıkları aşağıda.
+# t-11462 (ADR-0167 Amendment C): a closed agent its machine keeps for mail; Remove (closed-forget) stands beside it.
+closed-wakes-on-mail = Makinesi onu posta için tutuyor: ona gelen bir mesaj onu burada yeniden başlatır. Kapalı kalması için kaldırın.
 closed-note-resume = Terminali kapandı; bu, geride bıraktığı. Devam Et onu aynı klasörde, konuşmasının ortasından geri getirir.
 closed-machine = Makine
 closed-folder = Klasör
@@ -4961,7 +4963,7 @@ agent-unread-why = { $reason ->
 agent-unread-open = Ekip sohbetinde göster
 # ADR-0175 karar 6: makinesinin mesaj ulaştıramadığı çalışan ajan; açıklama, makinenin nedenine göre ipucudur.
 agent-wakes-on-mail = Postayla yeniden başlar
-agent-wakes-on-mail-explain = Çalışması kendiliğinden bitti; başka bir ajandan gelen posta onu yeniden başlatır
+agent-wakes-on-mail-explain = Çalışması kendiliğinden bitti; ona gelen bir mesaj onu yeniden başlatır. Kapalı kalması için kaldırın
 agent-no-mail = Posta alamıyor
 agent-no-mail-explain = { $reason ->
     [no_mesh_tool] Agora posta aracı yok, bu yüzden diğer ajanlardan gelen mesajlar okunmadan bekliyor

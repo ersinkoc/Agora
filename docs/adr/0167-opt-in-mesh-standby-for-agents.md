@@ -1,5 +1,5 @@
 # ADR-0167: Opt-in Mesh standby for agents
-Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11
+Status: Accepted (the maintainer explicitly approved ADR-0167); Amendment A Accepted 2026-12-10; Amendment B Accepted 2026-12-11; Amendment C Accepted 2026-12-19
 
 ## Context
 
@@ -177,3 +177,55 @@ data on existing messages. If the build finds otherwise, it stops and asks.
 
 **Other options.** (b) Default `off`: the owner turns it on per machine. Rejected by the maintainer's answer. (c) Keep the agent
 running instead of resuming it (never let a session end): not within the node's reach for agents that end themselves.
+
+## Amendment C (Accepted 2026-12-19): a terminal the person closed stays closed
+
+Status: **Accepted** 2026-12-19 (t-11462), proposed the same day: the maintainer approved it ("onaylıyorum", about 16:25, relayed by
+agent-224). Written on gmktec-ubuntu (Claude Code, agent-62).
+
+**Why.** On 2026-12-19 at about 15:30 the maintainer closed a terminal on blackview with `exit`, and to him "wake on mail" brought
+it straight back. Which terminal it was is not known any more, so this amendment covers both ways it can happen:
+
+- **A plain shell.** blackview's shell agent-290 ended with `exit` at 15:34. The session ledger records every end as `self` unless a
+  stop was asked for through the node (a window's Stop, the terminal client's, `agora agent stop`). So a shell's `exit` (code 0) was
+  recorded as its own end. Every agent joins the mesh, a shell too, so under the default `mesh.wake_resume = leader` the shell was
+  kept dormant. The window then listed it as "Wakes on mail", and the next direct item from the leader would have started a shell.
+  A shell has no mesh tools and no agent in it, so it cannot read that mail anyway.
+- **An agent the person ended.** Amendment B's "Why" counts "its own `/exit`" among the ends it resumes. But in an agent's terminal,
+  `/exit`, `exit` or Ctrl-D is typed by the person. Its run is recorded as `self`, so the leader's next message starts it again.
+  The person meant the opposite.
+
+**Decision.** Amendment B's point 2, "Which agents", gains two exclusions, and point 7 gains one line.
+
+1. **A plain shell is never resumed for mail.** The ledger records the end of a run of the node's built-in `shell` kind
+   (`manifests::SHELL_KIND`) as `request`, whatever its exit code. It is never kept dormant, a node that starts again does not make it
+   dormant from the ledger (an entry an older node wrote as `self` included), and mail to it is refused as for any ended agent. A
+   person can still restart it (ADR-0060 Amendment C), as after a Stop.
+2. **A run the person ended is the person's close.** When a run ends by itself within 10 s of the person's last input to that agent,
+   the ledger records its end as `request`, as for a person's stop. The input counted is a window's or the terminal client's
+   `TerminalInput` or `AgentPrompt`, the same input that ends an `inbox_wait` at once; a prompt the node or another agent typed never
+   counts. A typed `exit`, `/exit` or Ctrl-D is that case. This holds whatever `mesh.wake_resume` says, so turning the line on later
+   does not make such a run dormant. The run leaves the mesh, mail to it is refused, and only a person starts it again. A run that
+   ends by itself with no input from the person in the 10 s before its end (an agent that finished its session, a crash the node gave
+   up restarting) is kept for mail as before.
+3. **Channel posts.** Unchanged and confirmed: only a direct item resumes an agent (point 4). A `#project` post, a message to every
+   agent (ADR-0192), a presence notice or a timeout resumes nothing. The broker notes a dormant arrival only for a direct item that is
+   not a broadcast.
+4. **The window says it.** A closed agent its machine keeps for mail says so in its pane, in words, with **Remove** (forget) beside
+   them, so a person who closed it can keep it closed. The "Wakes on mail" chip's explanation says the same.
+
+**What is lost.** A run that a person ended by typing in its terminal is no longer brought back by its leader's mail, even if the
+person would have liked it back. The person starts it again, or restarts it from the window. Two inputs count that the person did not mean as one, and
+both err on the safe side (the run is not kept, never woken by mistake): a window's `TerminalInput` also carries xterm's focus reports
+(`ESC[I`/`ESC[O` with focus reporting on) and a paste, so a run that ends by itself while the person only clicks into its pane is read
+as the person's close; and `agora agent prompt` from the owner's command line is an `AgentPrompt` too, so a run nudged that way that
+finishes within 10 s is not kept (agent-249's read, t-11462).
+
+**Other options.** (a) Ask the window to mark a close: not every close goes through a window (the terminal client, `exit` typed in
+a phone's terminal), and the node is where the input and the end meet. (b) A longer window than 10 s: an agent that ends its own
+session within a minute of the person's last prompt is common, and it would no longer be resumed for mail. (c) Leave the rule and
+let `agora agent standby ID off` keep such an agent out: it needs the person to know beforehand that their `exit` will not hold.
+
+**Build** (t-11462): the ledger's shell rule and `ended_by_itself`; the mesh server's `leave_ended` with `PERSON_CLOSE_MS`; tests in
+`ledger.rs`, `mesh_server/tests.rs`, `control/tests.rs` (the resume for mail now uses an agent kind) and `tests/mesh_notice.rs` (a
+person's prompt that ends the run is not kept); the closed pane's words; mesh-tools.md.

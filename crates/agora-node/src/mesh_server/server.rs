@@ -3422,13 +3422,29 @@ impl MeshServer {
     /// t-6322 (ADR-0167 Amendment B): `agent`'s run ended (`reason`, the presence word): it goes dormant when the machine's
     /// `mesh.wake_resume` is not off, the ledger says the run ended by itself and which run it was, and the owner did not decline
     /// standby for that run; otherwise it leaves the mesh as before. The ledger has learned the end already (the exit's event is
-    /// written before the supervision loop gets here).
+    /// written before the supervision loop gets here). t-11462 (Amendment C point 2): a run that ended within [`PERSON_CLOSE_MS`] of
+    /// the person's last input to it (a typed `exit`, `/exit` or Ctrl-D) is the person's close: the ledger keeps it as asked for,
+    /// whatever the line, so it is never resumed for mail, not even after the node starts again with the line turned on.
     pub fn leave_ended(
         &self,
         agent: &AgentId,
         reason: &'static str,
         ledger: &crate::ledger::Ledger,
     ) {
+        let now = now_ms();
+        let typed_at = self
+            .agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent)
+            .map_or(0, |a| a.typed_at.load(Ordering::Acquire));
+        if closed_by_person(typed_at, now)
+            && ledger
+                .get(agent.as_str())
+                .is_some_and(|e| e.ended && e.end == crate::ledger::END_SELF)
+        {
+            ledger.end_by_request(agent.as_str(), now);
+        }
         let notices = self.notices();
         let ended_by_itself = (notices.wake_resume() != crate::mesh_notice::WakeTerminal::Off)
             .then(|| ledger.get(agent.as_str()))
@@ -3439,12 +3455,10 @@ impl MeshServer {
         // t-6413 (F2b): the owner turned standby off for this run, and the decline goes once the run is no longer live: the ledger
         // keeps the no, so a node's restart does not make it dormant after all.
         if ended_by_itself.is_some() && keep.is_none() {
-            ledger.end_by_request(agent.as_str(), now_ms());
+            ledger.end_by_request(agent.as_str(), now);
         }
         match keep {
-            Some(run) => {
-                self.go_dormant(agent, reason, run, now_ms().saturating_add(DORMANT_KEEP_MS))
-            }
+            Some(run) => self.go_dormant(agent, reason, run, now.saturating_add(DORMANT_KEEP_MS)),
             None => self.unregister_because(agent, reason),
         }
     }
@@ -3952,6 +3966,15 @@ const INBOX_FLUSH_EVERY: Duration = Duration::from_millis(50);
 
 /// t-6322 (ADR-0167 Amendment B point 3): how long a run that ended by itself is kept dormant for mail after it ended.
 pub const DORMANT_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// t-11462 (ADR-0167 Amendment C point 2): a run that ends by itself this soon after the person's last input to it (a typed `exit`,
+/// `/exit` or Ctrl-D) is the person's close, never resumed for mail.
+pub const PERSON_CLOSE_MS: u64 = 10_000;
+
+/// Whether a run that ended at `ended_ms` was closed by the person, who last typed into it or prompted it at `typed_at_ms` (0: never).
+pub fn closed_by_person(typed_at_ms: u64, ended_ms: u64) -> bool {
+    typed_at_ms > 0 && ended_ms.saturating_sub(typed_at_ms) <= PERSON_CLOSE_MS
+}
 
 /// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,
 /// briefly, no file I/O) and then written.

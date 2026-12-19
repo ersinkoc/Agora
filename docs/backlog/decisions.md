@@ -14,6 +14,9 @@ and the macOS shutdown decision. On 2026-12-19 the maintainer accepted ADR-0194 
 [ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
 ("önerilerine evet"): the entry package stays at `s` and the Linux binary limit is 42,000,000 bytes, recorded in the ADR and
 [performance.md](../design/performance.md) in the same commit; code cuts stay a card (t-10993).
+On 2026-12-19 the maintainer approved [ADR-0167 Amendment C](../adr/0167-opt-in-mesh-standby-for-agents.md#amendment-c-accepted-2026-12-19-a-terminal-the-person-closed-stays-closed)
+("onaylıyorum", about 16:25, relayed by agent-224): a plain shell's end and a run that ends within 10 s of the person's input are never
+resumed for mail, and a closed agent kept for mail says so beside Remove; built in the same commit (t-11462).
 ADR-0139 Amendment A (accepted 2026-12-19, "ADR-0139 evet") was measured first as he chose: the wait for room is 16 to 17 % of a key's
 out → back, so its change is not built ([ADR-0139](../adr/0139-a-windows-terminal-output-is-paced-by-what-it-has-read.md), c73066b49).
 Closed 2026-12-09 ("18: kapat"): the macOS keychain prompt

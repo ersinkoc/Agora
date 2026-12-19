@@ -1250,13 +1250,18 @@ impl Ledger {
     }
 
     /// t-6322 (ADR-0167 Amendment B): the agents whose last run ended by itself, with that run known, and ended after `since_ms`:
-    /// those a node may keep dormant for mail.
+    /// those a node may keep dormant for mail. t-11462 (Amendment C point 1): never a plain shell, even one an older node recorded
+    /// as `self`.
     pub fn ended_by_itself(&self, since_ms: u64) -> Vec<Entry> {
         self.st()
             .entries
             .values()
             .filter(|e| {
-                e.ended && e.end == END_SELF && e.run.is_some() && e.updated_at_ms > since_ms
+                e.ended
+                    && e.end == END_SELF
+                    && e.run.is_some()
+                    && e.updated_at_ms > since_ms
+                    && e.kind != crate::manifests::SHELL_KIND
             })
             .cloned()
             .collect()
@@ -2363,7 +2368,12 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             // Running again (a restart after a crash, a resume): neither ended nor interrupted. Unless its exit was recorded first.
             let early = take_early_exit(&mut st.early_exits, &a.agent_id);
             e.ended = early.is_some();
-            e.end = early.unwrap_or_default().to_string();
+            e.end = match early {
+                // t-11462: a plain shell's end is never its own (see `AgentExited` below).
+                Some(_) if e.kind == crate::manifests::SHELL_KIND => END_REQUEST,
+                other => other.unwrap_or_default(),
+            }
+            .to_string();
             e.interrupted_at_ms = 0;
             let changed = *e != before;
             if changed {
@@ -2429,7 +2439,13 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
         Body::AgentExited(x) => match st.entries.get_mut(&x.agent_id) {
             Some(e) if !e.ended => {
                 e.ended = true;
-                e.end = end_of(x.exit_code).to_string();
+                // t-11462 (ADR-0167 Amendment C point 1): a plain shell has no agent to read mail, so its end is never its own.
+                e.end = if e.kind == crate::manifests::SHELL_KIND {
+                    END_REQUEST
+                } else {
+                    end_of(x.exit_code)
+                }
+                .to_string();
                 e.interrupted_at_ms = 0;
                 (e.pid, e.process_group, e.process_started) = (0, 0, 0);
                 e.process_since_ms = 0;
@@ -2712,6 +2728,56 @@ mod tests {
         assert!(l.end_by_failed_resume("agent-3", 6));
         assert_eq!(l.restart_offer("agent-3"), None, "failed to resume");
         assert_eq!(l.restart_offer("agent-9"), None, "never held");
+    }
+
+    /// t-11462 (ADR-0167 Amendment C point 1): a plain shell's end is never its own, whatever its exit code, even an exit held before
+    /// its start; and a shell an older node recorded as `self` is never offered for dormancy.
+    #[test]
+    fn a_plain_shells_end_is_never_its_own() {
+        let shell = |id: &str, run: u8| {
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.into(),
+                project_id: "p".into(),
+                node_id: "n".into(),
+                worktree_id: "/wt/s".into(),
+                kind: crate::manifests::SHELL_KIND.into(),
+                run_id: vec![run; 16],
+                ..Default::default()
+            })
+        };
+        let exited = |id: &str, code: i32| {
+            Body::AgentExited(v1::AgentExited {
+                agent_id: id.into(),
+                exit_code: code,
+                ..Default::default()
+            })
+        };
+        let l = Ledger::in_memory();
+        l.observe(&shell("agent-1", 1), 1);
+        l.observe(&exited("agent-1", 0), 2);
+        assert_eq!(l.get("agent-1").unwrap().end, END_REQUEST, "a typed exit");
+        l.observe(&shell("agent-2", 2), 1);
+        l.observe(&exited("agent-2", 1), 2);
+        assert_eq!(l.get("agent-2").unwrap().end, END_REQUEST, "any code");
+        // The exit came before the start was recorded (F1620).
+        l.observe(&exited("agent-3", 0), 1);
+        l.observe(&shell("agent-3", 3), 2);
+        assert_eq!(l.get("agent-3").unwrap().end, END_REQUEST, "held exit");
+        // An agent's own end is still its own.
+        l.observe(&started("agent-4", "/wt/a", ""), 1);
+        l.observe(&exited("agent-4", 0), 2);
+        assert_eq!(l.get("agent-4").unwrap().end, END_SELF);
+        // A shell an older node wrote as `self`.
+        l.observe(&shell("agent-5", 5), 1);
+        l.observe(&exited("agent-5", 0), 2);
+        l.st().entries.get_mut("agent-5").unwrap().end = END_SELF.into();
+        let offered: Vec<String> = l
+            .ended_by_itself(0)
+            .into_iter()
+            .map(|e| e.agent_id)
+            .collect();
+        assert!(!offered.contains(&"agent-5".to_string()), "{offered:?}");
+        assert!(!offered.iter().any(|id| id != "agent-4"), "{offered:?}");
     }
 
     /// t-6322 (ADR-0167 Amendment B): why a run ended is kept: `self` for its own exit, `request` for a stop someone asked for; an exit

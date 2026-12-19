@@ -7,6 +7,7 @@ import { resumeReasonKey } from '../net/directory';
 import { endedWithError, shownExitCode, type AgentTileModel, type ResumeAction } from '../model';
 import { ago, duration } from '../net/time';
 import { Icon } from './Icon';
+import { showsWakesOnMail } from './NoMailChip';
 import { StateMark } from './StateBadge';
 import { StatusMark } from './kit';
 import { visible } from '../net/hidden';
@@ -57,6 +58,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
   const stopped = !!agent.interrupted && !failed;
   const ran = agent.startedMs && agent.endedMs ? duration(agent.endedMs - agent.startedMs) : undefined;
   const changes = agent.filesChanged ?? 0;
+  const waitsForMail = showsWakesOnMail(agent);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6">
       <div className="mx-auto grid max-w-xl gap-4">
@@ -70,6 +72,12 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
         </div>
         {gaveUp && <p className="m-0" data-gave-up>{noticeText(gaveUp, t)}</p>}
         <p className="muted m-0">{t(agent.interrupted ? (agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : agent.restartable?.resumable ? 'closed-note-resume' : 'closed-note')}</p>
+        {/* t-11462 (ADR-0167 Amendment C): a run its machine keeps for mail says so, with Remove beside it, so a person who closed it
+            can keep it closed. */}
+        {waitsForMail && <div className="flex flex-wrap items-center gap-2 rounded-m border border-line bg-surface-1 p-3" data-closed-wakes>
+          <p className="m-0 min-w-0 flex-1">{t('closed-wakes-on-mail')}</p>
+          {onForget && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
+        </div>}
         <RestartClosed key={agent.id} agent={agent} />
         {agent.interrupted?.stillRunning && onResume && <div className="flex flex-wrap gap-2">
           <button type="button" className="button button--primary" disabled={resuming} onClick={() => onResume('stop')}>{t('action-stop-old')}</button>
@@ -98,7 +106,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           {onStart && <button type="button" className="button" onClick={onStart}><Icon name="plus" className="size-4" />{t('action-start-agent')}</button>}
           <span className="flex-1" />
           <button type="button" className="button" onClick={onDismiss}>{t('closed-dismiss')}</button>
-          {onForget && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
+          {onForget && !waitsForMail && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
           {onRemoveWorkspace && <button type="button" className="button" onClick={onRemoveWorkspace}><Icon name="trash" className="size-4" />{t('closed-remove-workspace')}</button>}
         </div>
         {forgetError && <p role="alert" className="m-0 text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</p>}

@@ -1592,6 +1592,8 @@ closed-ok = Finished
 closed-failed = Ended with an error (exit code { $code })
 closed-failed-signal = Ended with an error
 closed-note = Its terminal is gone. This is what it left behind.
+# t-11462 (ADR-0167 Amendment C): a closed agent its machine keeps for mail; Remove (closed-forget) stands beside it.
+closed-wakes-on-mail = Its machine keeps it for mail: a message for it starts it again here. Remove it to keep it closed.
 closed-note-resume = Its terminal is gone; this is what it left. Resume brings it back in the same folder and picks up its conversation.
 closed-machine = Machine
 closed-folder = Folder
@@ -5194,7 +5196,7 @@ agent-unread-open = Show them in Team chat
 # ADR-0175 decision 6: a running agent its machine cannot bring messages to, a neutral chip beside the unread one; the explanation is
 # its tooltip, by the machine's reason (a reason this window does not know reads as `other`).
 agent-wakes-on-mail = Wakes on mail
-agent-wakes-on-mail-explain = Its run ended by itself, and a message from another agent starts it again
+agent-wakes-on-mail-explain = Its run ended by itself, and a message for it starts it again. Remove it to keep it closed
 agent-no-mail = Can't receive mail
 agent-no-mail-explain = { $reason ->
     [no_mesh_tool] It has no Agora mail tool, so messages from other agents wait unread

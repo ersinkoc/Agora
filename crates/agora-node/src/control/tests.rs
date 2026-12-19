@@ -1043,7 +1043,8 @@ mod idempotency_tests {
                     project_id: project.clone(),
                     node_id: "n".into(),
                     worktree_id: repo.to_string_lossy().into_owned(),
-                    kind: "shell".into(),
+                    // t-11462: an agent kind, not the plain shell (a shell's end is never its own, so never resumed for mail).
+                    kind: "sh-agent".into(),
                     level: 1,
                     run_id: vec![6; 16],
                     ..Default::default()
@@ -1062,7 +1063,7 @@ mod idempotency_tests {
         let mut sup = bare_supervisor();
         sup.register(
             agora_adapters::Manifest::parse(
-                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+                "kind = \"sh-agent\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
             )
             .unwrap(),
         );
@@ -1089,7 +1090,7 @@ mod idempotency_tests {
         assert_eq!(
             code(resume_agent_by_person(&n.ctx, "agent-7", false)),
             Some(ErrorCode::AgentSessionMissing),
-            "stopped on request: a shell has no session to continue, only Start again"
+            "stopped on request: no session id kept to continue, only Start again"
         );
         let r = resume_agent_by_person(&n.ctx, "agent-7", true);
         let by_person: Vec<AgentId> = n
@@ -1132,7 +1133,7 @@ mod idempotency_tests {
         git(&repo, &["commit", "-q", "-m", "init"]);
         let manifest = |program: &str| {
             agora_adapters::Manifest::parse(&format!(
-                "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{program}\"]\n"
+                "kind = \"sh-agent\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{program}\"]\n"
             ))
             .unwrap()
         };
@@ -1153,7 +1154,7 @@ mod idempotency_tests {
         let started = execute(
             &n.ctx,
             &Cmd::AgentStart(v1::AgentStart {
-                kind: "shell".into(),
+                kind: "sh-agent".into(),
                 ..Default::default()
             }),
         )
@@ -1174,7 +1175,7 @@ mod idempotency_tests {
                 project_id: first.project.to_string(),
                 node_id: "n".into(),
                 worktree_id: first.worktree.to_string_lossy().into_owned(),
-                kind: "shell".into(),
+                kind: "sh-agent".into(),
                 level: 1,
                 run_id: vec![6; 16],
                 ..Default::default()

@@ -277,7 +277,11 @@ is not listed and has no reach: its mail is refused.
 **Resume for mail (Amendment B, t-6322).** The node policy line `mesh.wake_resume = off | leader | any` (default `leader`; any other
 value and an unreadable policy file are `off`; read when the node starts) is the owner's consent to resume an agent of this machine
 whose run **ended by itself** (its process exited, or the node gave up restarting it; the session ledger keeps why each run ended,
-`end` `self` or `request`), when a direct item comes for it. Such a run is kept *dormant* instead of leaving the mesh: its tasks,
+`end` `self` or `request`), when a direct item comes for it. Amendment C (t-11462) keeps two ends out, recorded as `request`: a run of
+the plain `shell` kind, whatever its exit code, and a run that ended within 10 s of the person's last input to it (a window's or the
+terminal client's keys or prompt; a typed `exit`, `/exit` or Ctrl-D), whatever the line says. Neither is ever kept dormant nor
+resumed for mail. The window's pane of a closed agent kept for mail says so, with Remove beside it.
+A run kept for mail is *dormant* instead of leaving the mesh: its tasks,
 leases and asks are given back and the `presence` notice goes as before, but its inbox and read mark are kept for 7 days, and a direct
 message, a reply, another machine's post or a person's message is still filed there (never an `ask`, a `#channel` post or the hub's
 team or board notices: those stay `mesh.recipient_unknown`). A `handoff` from an agent of this node takes too (step 2b-2a): the task
