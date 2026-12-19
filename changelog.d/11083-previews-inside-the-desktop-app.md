@@ -1,0 +1,1 @@
+- On macOS, the desktop app now shows a preview inside its own window, with the same size buttons and element selection as the web window, instead of sending you to your browser. Older apps and other systems keep opening the browser. (ADR-0194)

@@ -247,3 +247,12 @@ measurements above run before slice 4 claims a system.
   frame (the page sees `ok`, so there is no Retry and no fallback); if 4b cannot make that release, it ships with the desktop branch turned off.
   Nit kept for later: a page restored from the back-forward cache keeps a frame pointing at a closed mirror (a `pageshow` with `persisted` could
   re-enter); unlikely in a Tauri webview.
+- **Slice 4b (t-11083): the native macOS run passes (2026-12-19, ersins-macbook-air, agent-14).** The real Tauri debug bundle (WKWebView) against a
+  scratch hub, node and a two-page preview server, with demo data: connect, sign in, open a manual port, and the pane frames
+  `http://127.0.0.1:<mirror>/` with no ticket in the address; the page draws (light and dark screenshots) and a typed `/second` loads. A preview page's
+  `fetch(credentials: "include")` to another loopback port arrives with no cookie; its `window.top.location = …` leaves the window on the
+  tunnel (the spy never sees the request); Close ends the mirror (it answered 200, then refused). Not run natively: the refused-mirror
+  fallback (vitest and the browser e2e cover it). **The macOS release gate is met.** WebKitGTK (agent-249, Linux) and WebView2 (Windows) have
+  their own runs; until each passes, that system is not claimed as supported. Slice 5 (this commit): threat-model T160, ADR-0048
+  Amendment I, the manual's preview row, the changelog line.
+

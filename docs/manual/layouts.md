@@ -45,7 +45,7 @@ Panels:
 | `messages` | messages between agents |
 | `usage` | tokens, context and time |
 | `map` | a live map of the hub, the machines and their agents, with the messages between them, plus the 3D Office in the web and desktop window |
-| `preview` | an agent's local web app (a port you opened on one of your machines), in a frame of its own |
+| `preview` | an agent's local web app (a port you opened on one of your machines), in a frame of its own (in the desktop app on macOS it opens inside the app; elsewhere it opens in your browser) |
 | `theme` | the theme editor (web window) |
 | `empty` | a chooser |
 

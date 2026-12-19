@@ -440,3 +440,21 @@ tunnel's page, and its test is weaker. The command is recommended.
 The current tunnel's main page may call `open_flow_settings` with a machine id to check availability or open the packaged confirmation.
 The app matches the id, hub address and pinned CA against the live identity in the running node's data folder. The hub's page never
 passes a setting or path. Only the bundled page in the `flow-policy` window has the local permissions to read and save the choice.
+
+## Amendment I (Accepted 2026-12-19 with ADR-0194, t-11083): the hub's page may ask the app for a preview's loopback mirror
+
+Status of this amendment: **Accepted** 2026-12-19 as the amendment [ADR-0194](0194-previews-inside-the-desktop-app.md) names as its slice 5
+(the maintainer, about 10:30, relayed by agent-224: "önerilerine evet"). It supersedes Amendment B's option (b): previews inside the app no longer wait.
+
+**Why.** Amendment B sent every preview to the person's browser. The maintainer asked for previews inside the app, with element selection.
+
+**Decision.** Two more commands for the hub's page, granted beside the others for the tunnel's page only (`HUB_PAGE_COMMANDS`, now seven):
+- `preview_mirror_open(port, ticket)` starts a loopback listener for that preview's pool port, enters it with the single-use ticket over the
+  pinned CA, keeps the entry credential inside the app, and answers the mirror's port; it fails with `refused`, `limit`, `port`, `ticket` or
+  `entry`. `preview_mirror_close(port)` ends it. At most 16 mirrors; they end when the person switches hub, forgets it, or the app ends.
+- The page frames `http://127.0.0.1:<mirror>/` with the frame's `sandbox` unchanged (no top navigation, no popups that escape). The shell's
+  navigation rule lets a mirror's port load in a frame and never as the window's page. A page from an older app, or an app that refuses,
+  keeps the browser fallback of Amendment B.
+- Nothing else changes: the page still gets no file, process or network command, and the mirror is not a general proxy (it carries one preview's
+  origin only). Threat model: T160.
+
