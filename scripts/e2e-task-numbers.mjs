@@ -7,7 +7,7 @@
 //      task's details.
 //   3. Team chat's reading pane: the number standing as a word is a link that opens Board with the task's details, while the same
 //      number in `t-N.md` and `src/t-N` stays text.
-// Chromium only (the copy is read back from the clipboard). Only shells and the fake agent's mesh relay are used; see
+// Chromium also reads back the clipboard. Only shells and the fake agent's mesh relay are used; see
 // browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> writes task-numbers-e2e-{board,details}.png, and -failed.png on a failure.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -54,7 +54,9 @@ try {
   stack = await startStack({ meshRelay: true });
   const { page, run, bin, env, home, proj, origin, errors } = stack;
   page.setDefaultTimeout(15000);
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  // Playwright WebKit does not offer these clipboard permissions. Keep the click and its feedback in both engines.
+  const chromium = page.context().browser().browserType().name() === 'chromium';
+  if (chromium) await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   const id = out => out.match(/agent-\d+/)?.[0];
   const a = id(run(['agent', 'start', 'shell', '--cwd', proj]));
   const b = id(run(['agent', 'start', 'shell', '--cwd', proj]));
@@ -79,7 +81,7 @@ try {
   await number(notes).click();
   const copied = await page.locator(`[data-task-number="${notes.id}"][aria-label="Copied ${notes.id}"]`).waitFor({ timeout: 5000 }).then(() => true, () => false);
   check(copied, `a click on the number says "Copied ${notes.id}"`);
-  check((await page.evaluate(() => navigator.clipboard.readText())) === notes.id, 'and copies it');
+  if (chromium) check((await page.evaluate(() => navigator.clipboard.readText())) === notes.id, 'and copies it');
   check(await details.count() === 0, 'and opens nothing');
   if (shots) await page.screenshot({ path: join(shots, 'task-numbers-e2e-board.png') });
   const filter = page.getByPlaceholder('Filter by number, title, agent or machine');
@@ -91,7 +93,7 @@ try {
 
   // 2. The command palette, from another place.
   await goPlace(page, 'Home');
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
   await page.keyboard.type(notes.id);
   const option = page.getByRole('option', { name: `Open ${notes.id}: ${notes.title}` });
   check(await option.waitFor().then(() => true, () => false), `the palette lists "Open ${notes.id}: ${notes.title}"`);
