@@ -24,6 +24,23 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
+### 2026-12-19 · A link or a browser-open from a remote terminal opens where the person is (ADR-0196, t-11156)
+
+[ADR-0196](../adr/0196-a-link-from-a-remote-terminal-opens-where-the-person-is.md) (Proposed) answers the maintainer's request of
+2026-12-19.
+- (A) A loopback link clicked in a machine's terminal opens through Preview on that machine. The preview's entry gains a `to` path.
+- (B) A program's `BROWSER`, `xdg-open` or `open` on a node goes to `agora open-url`. The window then offers the address on the agent's
+  pane and never opens it by itself. The full address stays on the node.
+- A sign-in that waits on the node's localhost finishes by pasting the address the browser stopped at. The desktop app's local catcher
+  is a later step.
+- A node setting `links.open_in` (`window` by default, `here` for the person's own computer) decides where opens go.
+- (D) A real browser that a program starts in an agent's tree is noticed by the node. The pane says "A browser is open on <machine>",
+  with Close, and with View through Preview where it has a DevTools port. Own screenshots or a virtual display are not proposed now.
+
+Schema: `OpenUrlOffered`, `OpenUrlTake`/`OpenUrlTaken`, `open_url.v1`, `BrowserSeen`, `BrowserGone`, `BrowserClose`.
+Recommended (agent-58): A1 and B1, sign-in steps 1 and 2, `window` by default, the macOS `open` shim, D1 to D3, the schema as
+written.
+
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)

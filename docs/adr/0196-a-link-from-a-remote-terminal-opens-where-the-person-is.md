@@ -1,0 +1,273 @@
+# 0196. A link or a browser-open from a machine's terminal opens where the person is
+Status: Proposed
+Date: 2026-12-19
+Task: t-11156
+
+Proposed by gmktec-ubuntu/agent-58 for the project leader (agent-224), from the maintainer's request of 2026-12-19. When a link is
+clicked in a terminal of a remote machine, or a program there opens a browser, the window must catch it, as similar tools do for
+remote terminals. The maintainer added: "agents on my remote machines run under Agora; if they open a browser there I can't see it and
+it gets messy". So this ADR also covers (D), a program that starts a real browser window on that machine. agent-14 (previews, the desktop app) and agent-249 read it before it goes to the maintainer. It needs a schema step
+(one event, one command, one capability), so it needs the maintainer's explicit OK (AGENTS.md).
+
+Builds on [ADR-0088](0088-preview-an-agents-local-web-server-in-the-window.md) (a preview is an owner-approved forward to a node's
+loopback port; Amendment B, the node suggests a listening port),
+[ADR-0194](0194-previews-inside-the-desktop-app.md) (previews inside the desktop app through loopback mirrors),
+[ADR-0118](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md) (a run's report token on its mesh socket),
+[ADR-0067](0067-remote-access-screen-password-and-mobile.md) (remote access, the phone) and
+[ADR-0050](0050-windows-agent-confinement.md) (confined agents). Touches the threat model (networking, untrusted terminal content).
+
+## Context
+
+- **A click.** `apps/web/src/terminal/renderer.ts` `activateLink` hands an OSC 8 link or a plain address to `links.ts` `openLink`,
+  which opens any `http`/`https` address without credentials in the person's own browser (`noopener,noreferrer`). The desktop app
+  does the same through the system's opener (`docs/ux/main-window.md`, "Links in the desktop app"). So `http://localhost:5173/` printed
+  by a dev server on a remote node opens the **person's own** `localhost:5173`: the wrong machine. At best nothing answers there, and at
+  worst a different program on the person's computer does.
+- **A program opens a browser.** Programs that want a browser (an agent's sign-in, `gh auth login --web`, a test runner's report, a
+  dev server's "open in browser") run `$BROWSER`, `xdg-open`, `open` or `start` on the node's machine. On a headless node this fails
+  (most programs then print the address and wait). On a node with a desktop, it opens a browser in front of whoever sits at that
+  machine, usually nobody. Agora sees none of it.
+- **Sign-in callbacks.** Many sign-in flows (OAuth with a loopback redirect) open the provider's page and wait on
+  `http://localhost:<P>/callback` **on the node**. The provider sends the person's browser to that address after the sign-in. From the
+  person's computer, that address is their own machine, so the callback never reaches the waiting program. Programs that offer a
+  device code or a pasted code (Claude Code's pasted code, `gh`'s one-time code) need only the first page to open.
+- What exists: a forward to a node's loopback port is opened only by the person's signed action (ADR-0088 decision 2). It refuses the
+  node's own ports and ports below 1024 (decision 3) and shows in the Preview pane, inside the desktop app through a mirror (ADR-0194).
+  An agent can only *suggest* a port (`PreviewSuggested`, `preview_suggest`), never open one.
+
+## Options
+
+### (A) A loopback link clicked in a machine's terminal
+
+- **A1. Through Preview (recommended).** A link whose host is loopback goes to the Preview pane instead of the person's browser. Loopback
+  means `localhost`, a name ending in `.localhost`, `127.0.0.0/8`, `::1` or `0.0.0.0`. The pane names the machine and the port with
+  **Open**: one click, no second question. It reuses a forward this device already has to that machine and port. It never opens
+  without the click: the link's text is the program's (untrusted), and a forward still names its port in the person's signature.
+  Once open, the frame goes to the link's own path and query (below). Other links keep today's `openLink`.
+- **A2. Ask each time** ("Open on <machine> or on this computer?"). One more question on every click. It answers the rare case where the
+  window and the node are on the same computer, which A1 also handles: a forward to its own loopback works there too.
+- **A3. Leave it** (today): wrong for every remote machine.
+
+The path: today a forward's entry (`/.agora-preview/enter?t=…`) ends in a `302` to `/`. A1 adds one optional entry parameter, `to`, an
+absolute path with its query, at most 2 KiB. It must start with a single `/`, never `//` or `/\`, so it cannot become an open redirect,
+and the hub's `302` goes there instead. This is an addition to the hub's HTTP API. It is not in `schema/`. An older hub ignores the
+parameter and lands on `/`. The rest of A1 is window-only: the window already knows each pane's machine, and Preview's open and enter
+need nothing new.
+
+### (B) A program on a node asks to open an address
+
+- **B1. Offer it in the window (recommended).** The node gives every terminal and agent it starts a way to hand an address to Agora
+  (below). The node passes it to the windows of the person who started that agent, and the window **offers** it on that agent's pane:
+  "<agent> wants to open accounts.example.com/oauth/authorize · Open · Dismiss". Nothing opens by itself.
+- **B2. Open it automatically in the person's browser.** One less click, but a program, or anything an agent ran, could put any page
+  in front of the person. Rejected: terminal and mesh content is untrusted.
+- **B3. Print only.** The node does nothing and the program prints its address, which the person clicks (then A applies). This is today
+  for programs that print. It misses programs that only open, and every callback still goes to the wrong machine.
+
+**How a program hands an address over (B1).**
+
+- **`agora open-url <address>`**, a subcommand of the node's own binary. It reaches the node on the agent's mesh socket
+  (`AGORA_AGENT_SOCKET`) with the run's token (`AGORA_REPORT_TOKEN`, ADR-0118), so the node knows which agent and run asked.
+  - A terminal that has no token today (a plain Shell) gets one for this purpose only.
+  - Where the platform gives the peer's process id (Linux `SO_PEERCRED`, macOS `LOCAL_PEERPID`), the node also checks that the caller is
+    in that agent's process tree. That platform code lives in `agora-platform`.
+  - It answers at once ("offered in the window") and exits 0, so the program goes on waiting for its callback as it would for a
+    browser.
+- **`BROWSER`**: the node sets `BROWSER` to a small launcher it writes under its own folder, `<home>/bin/agora-browser`, which runs
+  `agora open-url "$1"` (`.cmd` on Windows). This catches Python's `webbrowser`, Rust's `webbrowser`, `gh` and the other CLIs that honour
+  `BROWSER`.
+- **Per system, on `PATH`, where safe:**
+  - **Linux**: an `xdg-open` shim first on the agent's `PATH`. It takes a single `http`/`https` argument; anything else (a file, a
+    `mailto:`) goes to the real `xdg-open`, found on the rest of `PATH`. Also `sensible-browser`, `x-www-browser` and `www-browser`
+    (Go's `pkg/browser`, for one, tries these and not `BROWSER`).
+  - **macOS**: an `open` shim on the same rule (one `http`/`https` argument; else `/usr/bin/open` with the same arguments). `open` is used
+    for much more than browsers, so the shim never touches other arguments.
+  - **Windows**: `BROWSER` only. `start` and `rundll32 url.dll` call the shell directly and cannot be caught without hooking the
+    process, which Agora does not do.
+  - A program that bundles its own opener (some npm packages ship their own `xdg-open` copy) or calls one by absolute path is not
+    caught. It behaves as today: a browser on that machine, or its printed address.
+- **When the node keeps the local opener.** A node setting `links.open_in` takes `window` (default), `here` or `auto`.
+  - `window` routes every program's open to the person, also on a machine with a screen. This is what the maintainer asked for: a
+    browser opened on a remote machine's screen is one nobody sees.
+  - `here` keeps today's local opener; the node sets no `BROWSER` and installs no shims. It is meant for the person's own computer when
+    it also runs a node: there, an offer in the window costs one click that today's `open https://…` does not.
+  - `auto` means `window` when the machine has no graphical session the node can see (Linux with neither `DISPLAY` nor
+    `WAYLAND_DISPLAY` in the node's environment, a Windows service session, a macOS node started with no user's GUI session), and
+    `here` otherwise.
+  - The window's Settings, on the machine's page, offer the choice. It is a node policy, so the hub cannot change it (ADR-0020).
+
+**What the window gets.**
+
+- **No address in the event store.** The node keeps each offer in memory for 10 minutes and sends an event,
+  `OpenUrlOffered { agent_id, offer_id, scheme, host, port, path (cut to 120 characters, no query, no fragment), loopback: bool,
+  callback_port (0 when none), expires_at_ms }`. The full address can carry a sign-in's state or a one-time code, so it is never in the
+  event, the event store or an audit row, and never in a log line. It reaches only the person who presses Open.
+- **Open** sends `OpenUrlTake { offer_id }` to the node, answered by `OpenUrlTaken { url }`. Only the person who started the agent may
+  take it, the rule the hub already uses for `PreviewSuggested` (ADR-0088 Amendment A point 7). The take may repeat while the offer
+  lives, so a sign-in can be retried.
+- **Capability** `open_url.v1`: a node that offers it sets `BROWSER` and the shims. A window or hub without it changes nothing.
+- **The address the node accepts:** `http`/`https` only, no user name or password, at most 2 KiB, and a host the URL parser
+  accepts. The window shows it as the browser reads it (punycode host, `\` as `/`), never in the program's own spelling, as the terminal
+  link hover does (t-5244).
+- **Floods.** At most 3 offers a minute per agent and 5 waiting per agent (the oldest goes). An address equal to a waiting one renews
+  it instead of adding one. The window shows the newest offer with "and N more".
+
+**A sign-in that waits on the node's localhost.** The node marks an offer `callback_port = P` when its query has a `redirect_uri`,
+`redirect_url` or `callback` parameter whose host is loopback with port P. Then:
+
+1. **Codes first.** The pane's line says to prefer the program's device-code or pasted-code way when it has one; for those, Open is the
+   whole flow. This is the safest way, and it is no work for Agora.
+2. **Finish by address (every window, recommended).** After **Open**, the line becomes "Finish sign-in: paste the address your browser
+   stopped at" with a field. The browser shows "can't connect to localhost:P" and the person copies that address. The window checks
+   that its host is loopback and its port is P, then opens it through a forward to P on the agent's machine (A1, with `to` = its path
+   and query). The waiting program gets its callback on its own machine. The forward is the person's own signed open, as any preview.
+3. **The desktop app catches it (later step).** During the offer's life, the app may listen on the person's own `127.0.0.1:P` and carry
+   that one callback through a mirror (ADR-0194) to the forward on P. Then the redirect completes with no paste. It is new network
+   surface on the person's computer (loopback only, one port, a few minutes, the `Host` checked to be `localhost:P` or
+   `127.0.0.1:P`), and P may be taken there. So it is a separate step, with
+   step 2 as the fallback.
+
+### (C) Where the person sees it
+
+- **The agent's pane.** Its offers show in one line under the pane's head, the same place and style as t-10944's "Started a server on
+  port N" line: "<agent> wants to open <host/path> · Open · Dismiss", or "· Preview" for a loopback one. This is in the pane, the
+  full-size view and the phone's agent screen. Dismiss is window-local, as for suggestions.
+- **The Preview pane.** A loopback offer, and a clicked loopback link (A1), open there.
+- **The phone.** The same line on the agent screen. Open opens the phone's browser; loopback ones go to the phone's Preview screen.
+- **The terminal client (`agora tui`).** The footer says "<agent> wants to open <host/path>" (as t-11018 does for suggestions), and a key
+  opens it on the computer the TUI runs on, through `agora_platform::open_url`, which is the person's. A loopback one says to open it
+  from Preview in the window, since the TUI has no frame.
+- **More ⋯** carries the same dot as for an unseen suggestion (t-10930) when an offer waits on an agent not on screen.
+- **A browser in an agent's tree (D2).** It is the same line on the pane, with Close, and View when it has a DevTools port. The
+  machine's page lists the browsers open on it, so one on an agent not on screen can be found and closed.
+
+### (D) A real browser window that a program starts on the machine
+
+Some programs open a browser window themselves, not through an opener: a headed Playwright or Puppeteer run, a Chrome DevTools MCP
+server, `npx playwright show-report`, an agent's "browser use" tool. They start Chromium, Firefox or WebKit directly. On a machine with
+a desktop session that window shows on its screen, where the person is not. On a headless machine the program either runs it headless
+or fails.
+
+- **D1. Opens are not shown there (with B).** With `links.open_in = window` (the default above), every open that goes through
+  `BROWSER`, `xdg-open`, `open` or the `sensible-browser` family is offered to the person, and no browser opens on the remote screen.
+  This needs nothing beyond B.
+- **D2. The node says when a browser runs in an agent's tree (recommended).** The node already walks each agent's process tree for its
+  listeners (ADR-0088 Amendment B, `agora-platform` `listeners.rs`). The same walk can notice a browser by its executable: `chrome`,
+  `chromium`, `google-chrome`, `msedge`, `firefox`, Playwright's `headless_shell`, WebKit's `MiniBrowser` and the `.app` and `.exe`
+  equivalents. It reads the command line only to tell three things: whether it runs `--headless`, whether it has
+  `--remote-debugging-port=<N>`, and which process is the browser's root, not a renderer child. It keeps nothing else and logs no content.
+  - A new event, `BrowserSeen { agent_id, browser_id, kind (chromium/firefox/webkit), headed: bool, devtools_port (0 when none) }`, is
+    sent when it appears, and `BrowserGone { agent_id, browser_id }` when it ends. Each agent shows at most 4.
+  - The pane's line says "A browser is open on <machine> (<agent>)", or "A headless browser is running" for a headless one, with
+    **Close**.
+  - **Close** asks the node to end that browser's process tree. It is the person's action on their own agent's process, checked on the
+    node: the browser is still in that agent's tree, with the same start time. It does not stop the agent. For an agent that drives the
+    browser, ending it is the same as the browser crashing, so that agent sees an error.
+  - Cost: an executable-name match in the existing walk, two events, one command. The walk only looks at browsers when the agent has
+    a new process, as for listeners.
+- **D3. See it through Preview, when it has a DevTools port.** A Chromium started with `--remote-debugging-port=N` listens on the node's
+  loopback port N: Puppeteer does this by default (on a random port), and so does anything started with that flag by hand. **View**
+  opens that port through Preview (A1). There Chromium's own page lists the open tabs, and its DevTools shows each one live, with a screencast, through the
+  forward's WebSocket.
+  - The node's own port suggestion (ADR-0088 Amendment B) names such a port as a browser's, not as the agent's app.
+  - This reuses the forward and needs no new code on the node. A Playwright browser started with `--remote-debugging-pipe` (its
+    default) has no port, so it gets only D2's line and Close.
+  - It must be measured before it is promised. Recent Chromium versions check a DevTools WebSocket's `Origin` and refuse one they were
+    not started to accept (`--remote-allow-origins`). The forward sets `Host` to `localhost:N` but carries the preview origin as
+    `Origin`, so whether View works depends on how the program started its browser.
+  - The risk is the person's own: DevTools controls that browser fully, its cookies and logged-in pages included. Opening it is the
+    person's signed forward to that port, as any preview.
+- **D4. Agora takes its own screenshots or a screencast (not now).** The node would speak the DevTools protocol to the agent's browser,
+  or run each agent's browsers in a virtual display (Xvfb on Linux) and stream that display through a forward (VNC). It works for
+  every browser and any window, but costs a protocol client or a display server and a viewer in the node and the window, plus a
+  sizable new surface. It is not proposed now, and it can come later on top of D2 if D3 falls short.
+- **D5. Hide the screen from agents (a Linux option).** `agents.display = none` would start agents without `DISPLAY` and
+  `WAYLAND_DISPLAY`, so a headed browser cannot open a window: it fails at once, and most tools then go headless. It is simple, but it
+  breaks an agent's legitimate GUI test, and macOS and Windows have no equivalent. It could be a machine setting, off by default. It is
+  an open question, not part of the recommendation.
+
+## Recommendation
+
+A1 and B1 together, with sign-in steps 1 and 2 now and step 3 (the desktop app's callback catcher) as a later decision. For (D): D1
+(B's default `links.open_in = window`), D2 (the node says a browser is open and can close it) and D3 (View through Preview where a
+DevTools port exists, after it is measured). D4 and D5 are not proposed now. Build order once accepted:
+
+1. **A1, window only.** Loopback links go through Preview, plus the hub's `to` parameter. Check: vitest, e2e on a throwaway node,
+   Docker visual.
+2. **Schema step.** `OpenUrlOffered`, `OpenUrlTake` and `OpenUrlTaken`, and `open_url.v1`, with fixtures. agent-249 reads.
+3. **The node.** `agora open-url`, the token and peer check, `BROWSER`, the shims, `links.open_in`, the offer table and its limits.
+   Tests with `agora-fake-agent` and a fake program that runs `$BROWSER` and `xdg-open`.
+4. **The window.** The pane line, Open/Take, finish by address, and the phone.
+5. **The TUI footer line.**
+6. **D2 and D3.** The browser walk in `agora-platform`, `BrowserSeen`/`BrowserGone`, Close, the pane line and View; the
+   `--remote-allow-origins` measurement first.
+7. **Docs.** The threat model rows, `docs/ux`, and the manual.
+
+## Risks and how they are met
+
+- **Phishing through a program-chosen address.**
+  - Nothing opens without the person's click.
+  - The line shows the real host, as the browser reads it, first, and never the program's text.
+  - Only `http`/`https`; no credentials.
+  - An offer carries no Agora authority: opening it is the same as clicking a link.
+- **A loopback link aimed at a sensitive port.** A1 opens nothing until Open. The forward keeps ADR-0088's refusals (the node's own
+  ports, below 1024), and it names the port in the person's signature.
+- **Secrets in addresses.** The full address stays on the node (in memory, 10 minutes). It reaches only the person who takes it and is
+  never in an event, the event store, an audit row or a log line.
+- **A flood of offers.** 3 a minute and 5 waiting per agent; repeats are merged; the window shows the newest offer.
+- **Confined agents (ADR-0050, ADR-0160).** The launcher and shims run inside the same confinement. They reach only the agent's own
+  mesh socket, which the confinement already allows; their folder is read-only to the agent. A confined agent gains no new way out.
+- **The holder.** Terminals run under the holder. The variables are set when the terminal starts, so a terminal the holder keeps
+  across a node restart keeps them, and its offers end with the node (the table is in memory). After the restart the program's next
+  open is offered again.
+- **Closing a browser (D2).** Close ends only a browser root process in that agent's own tree, checked again on the node by its start
+  time, so a process id reused by another program is never ended. It never stops the agent, and the hub cannot send it on its own.
+- **Reading command lines (D2).** Only for processes already in an agent's tree, and only the three facts named. Nothing is kept or
+  logged.
+- **An agent that types its own address into another agent.** Unchanged: mesh content never opens anything (invariant). An offer is
+  only ever from the agent's own process tree.
+
+## Consequences
+
+- **Schema:** for (B) one event, one command and its answer, and one capability. For (D) two events and one command. Additive;
+  fixtures added.
+- **Hub:**
+  - routes `OpenUrlTake` like the preview commands;
+  - gives an offer only to the person who started its agent;
+  - adds `to` on a preview's entry.
+- **Node:**
+  - `agora open-url`, the launcher and shims, `links.open_in`;
+  - the offer table;
+  - a peer-pid check in `agora-platform` for Linux and macOS;
+  - the browser walk and Close (D2), in `agora-platform` per system.
+- **Window:**
+  - loopback links through Preview;
+  - the offer line, finish by address, the phone.
+- **The TUI:** a footer line.
+- **The threat model:**
+  - a row for program-chosen addresses (phishing, floods, secrets in addresses);
+  - a row for the callback path;
+  - for step 3 later, the person's local listener.
+- **Docs:**
+  - `docs/ux/terminal-fidelity.md` (links);
+  - `docs/ux/main-window.md` (links in the desktop app);
+  - `docs/specs/preview.md` (`to`);
+  - a new spec section for offers.
+
+## Open questions for the maintainer
+
+1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?
+   (Proposed: yes, A1. One click either way, and the window cannot reliably tell that it runs on that machine.)
+2. **(B)** Offer in the window and never open by itself? (Proposed: yes, B1.)
+3. **`links.open_in` defaults to `window`**, so every open on every machine goes to the person, with `here` set per machine for the
+   person's own computer? (Proposed: yes, after the maintainer's words. `auto` is the alternative: a window offer only where no
+   graphical session is seen.)
+4. **The macOS `open` shim:** install it, given that `open` is used for much more than browsers and only a single `http`/`https`
+   argument is caught? (Proposed: yes.)
+5. **Sign-in callbacks:** steps 1 and 2 now, the desktop app's local catcher (step 3) as its own later decision? (Proposed: yes.)
+6. **(D):** the node says when a browser runs in an agent's tree, with Close (D2), and offers View through Preview where a DevTools
+   port exists (D3, after it is measured)? Own screenshots or a virtual display (D4) not now? (Proposed: yes, yes, not now.)
+7. **D5:** a Linux machine setting `agents.display = none`, off by default? (Proposed: not now. Revisit if D1 to D3 leave windows on
+   remote screens.)
+8. **The schema:** `OpenUrlOffered`, `OpenUrlTake`/`OpenUrlTaken`, `open_url.v1`, and for (D) `BrowserSeen`, `BrowserGone` and
+   `BrowserClose`, with numbers given at the schema step. (Proposed: yes.)
