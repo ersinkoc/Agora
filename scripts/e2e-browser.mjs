@@ -43,8 +43,8 @@ try {
   await page.click('button:has-text("Send")');
   // Requests are answered on Home (the agent's pane and the details panel); the full-size view shows only that it waits.
   await page.goto(`${origin}/#/`);
-  // Under the window shell a request's home is the Needs you place (t-3703); the old frame shows it on Home.
-  await goPlace(page, 'Needs you');
+  // Under the window shell a request's home is Home's queue (t-11053; before it, the Needs you place), shown whole once chosen.
+  await goPlace(page, 'Home');
   const allow = page.getByRole('button', { name: 'Allow', exact: true }).locator('visible=true');
   await allow.first().waitFor({ timeout: 15000 });
   check(true, 'a request sent from the window makes the chat agent ask permission, and the request shows up');

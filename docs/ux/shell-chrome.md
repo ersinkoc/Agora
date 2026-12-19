@@ -104,13 +104,23 @@ For Agents (the others follow the same parts):
 An empty place's second area (an empty Board or Changes) is never a blank column: it shows the place's calm line and one hint (what
 will appear there, or the next step), in the muted colour, at the top of the area; it does not collapse, so the main area does not jump
 when something arrives (agent-191, from mac/agent-67's check; agent-85, t-4126). Team chat lists its rooms by name instead (t-5392).
-Needs you with nothing waiting has no second area at all (t-5470): its main area says so once, with its empty state, and the list
-comes back with the first request (the saved fold is not touched).
+Home's list is the queue (ADR-0024 Amendment C, S5c, t-11053; `shell/HomeQueue.tsx`, `net/homeQueue.ts`): **Needs you** (requests and
+machines asking to join, the one that runs out first on top, then the agents that wait in their terminals), **Review** (reports
+waiting for the person's decision on a board they may decide), **Unread messages** (rooms and conversations with messages their agents
+have not read, the latest five, each "N unread", under Team chat's count; a row opens Team chat there, and **Open Team chat** follows
+when there are more), each drawn only while it holds something, and **Overview**
+last. Choosing a request shows it whole in the main area with Allow and Deny; a machine asking to join, its card; a report,
+its task with the Board's own Read report, Accept and Return to Backlog; the Overview, the agents by state (Needs you, Working, Finished or failed,
+Stopped or idle: an agent that waits is not counted as working). Under a request or a report, a quiet **Working** list (at most five)
+follows in the card's column; the list's own Overview row is the way to the rest. With nothing chosen, Home opens on what runs out first, else the first report (its address replaced, not a
+step for Back), else the Overview, written as plain `#/home` so the first request that comes still opens; the Overview the person chose
+(`#/home/overview`) stays while requests arrive. No row answers anything. The Needs you place is gone; its count is on Home's icon, and
+`#/needs`, `#/approvals/<id>` and `#/home/needs/<id>` land on Home (`#/home/review/<task>` and `#/home/overview` are its other items).
 
-Needs you's rows end with how long each request has waited and how long it has left, short (**4 min · 2 min left**): the wait from when
+Home's request rows end with how long each request has waited and how long it has left, short (**4 min · 2 min left**): the wait from when
 the agent asked (`requestedAtMs`; left out when unknown), the rest until it expires (left out when it does not). In its last minute the
-rest is counted in seconds and drawn in the needs-you colour. The request card shows the same line under its title (t-4156), its wait worded as Needs you's page says it (**asked 4 min ago · 2 min
-left**, t-4479), as do Home's request card and the phone's.
+rest is counted in seconds and drawn in the needs-you colour. The request card shows the same line under its title (t-4156), its wait worded as Home's request page says it (**asked 4 min ago · 2 min
+left**, t-4479), as does the phone's.
 
 While the window waits for the hub's first word and knows no machine or agent yet, Agents shows the list's and the pane's shape in
 grey (the kit's skeleton, still under reduced motion), and only after 300 ms, so a fast load never flashes it. It never says "no
@@ -126,16 +136,15 @@ place: **Needs you** and **Clipboard**. Changes, Projects, Team chat and Usage a
 
 - 320 px wide at first (dragged on its inner edge, 260 to 560 px), a 40 px header with the tab's name and a close button, then
   the two icon tabs (Needs you with its count as a pill, `Alt Shift 1`; Clipboard, `Alt Shift 2`), then the tab's list. A key keeps
-  its subject: when the Needs you place leaves its tab out, `Alt Shift 2` is still Clipboard, and `Alt Shift 3…6` open nothing here.
+  its subject: when Home leaves its Needs you tab out, `Alt Shift 2` is still Clipboard, and `Alt Shift 3…6` open nothing here.
 - Closed, it keeps a 44 px rail of the same icons with their counts; a click opens it on that tab. The tab is remembered per window;
   open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open, except
-  Home (ADR-0024 Amendment B, K5): there it starts as its rail when its Needs you tab would only say "Nothing else waits", decided as
-  Home is entered (once the hub's lists have come), so it never opens or folds by itself while the person looks.
-- The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card stays in
-  the Needs you place. It never repeats a request the main area shows: on Home it leaves out Home's first and lists the others, or
-  "Nothing else waits" (t-4267; `screens/sidebar-{home,needs}-{1440,1280}-{dark,light}.png`). On the Needs you place it has no Needs
-  you tab, as the main area is that place: it opens on Clipboard, with no tab row (the header names the one subject; the closed rail
-  keeps its icon and `Alt Shift 2`), and the subject this browser chose stays saved (t-5470). A saved
+  Settings, Team chat and Home: Home shows the queue itself, so there the sidebar stays its rail unless the person opens it (ADR-0024
+  Amendment C, t-11053); it never opens by itself when a request arrives.
+- The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card is Home's.
+  It never repeats what the window shows (t-4267): on Home, whose list is the queue, it has no Needs you tab: it opens on Clipboard,
+  with no tab row (the header names the one subject; the closed rail keeps its icon and `Alt Shift 2`), and the subject this browser
+  chose stays saved (t-5470). A saved
   subject the sidebar no longer has (Changes, Projects, Team chat, Usage) opens Needs you.
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
@@ -145,7 +154,7 @@ place: **Needs you** and **Clipboard**. Changes, Projects, Team chat and Usage a
 24 px, `text-12`, each part a button with the bar's hover state, the focus ring and an `aria-label` that says the fact in words
 ("3 agents need you"), and a way in:
 
-- left: **3 of 4 machines** (Machines), **4 working** (Agents, State tab), **3 need you** in the needs-you colour (Needs you),
+- left: **3 of 4 machines** (Machines), **4 working** (Agents, State tab), **3 need you** in the needs-you colour (Home),
   **8 unread** (Team chat), and an install this window started, an update the person asked for, or a hand-on this window sent
   while it lasts (built in t-3845 2b; the hand-on in t-4140);
 - right: the plan warning in the needs-you colour when a plan is near its limit (Usage), then the window's own notes (public reach,

@@ -400,7 +400,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
 
 // Home: the fleet as a console (docs/ux/visual-language.md, "Glance"). Everything is derived from the props (render is pure): the counts,
 // the queue of what needs you and the tiles are one memoised pass over the list; the clock only moves the times.
-export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed }: {
+export function FleetConsole({ fleet, machines, approvals, usage, link, now, onOpen, onStart, onResolve, onReview, onRetry, pairing, guest, watching, onMore, framed, queue = true }: {
   fleet: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   approvals: readonly ApprovalModel[];
@@ -423,6 +423,9 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   // and the request card say those counts), no Group by control (the Agents list's own; Home groups by project, which reads best), and
   // (t-4419) nothing between the head and the request or over the grid: no error line and no model select.
   framed?: boolean;
+  /** t-11053 (ADR-0024 Amendment C): false where the list beside it shows what needs you (Home's Overview): no request card, no join
+   *  card, and no tile says its request. */
+  queue?: boolean;
 }) {  const roles = useAgentRoles();
 
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
@@ -460,7 +463,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const body = empty ? (
     <>
       <DiskAlertsBlock alerts={disks} />
-      {view.attention.length > 0 && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} />}
+      {queue && view.attention.length > 0 && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} />}
       {pairing && <PairRecentList recent={pairing.recent} />}
       <FleetEmpty kind={empty} machines={machines} onStart={onStart} onRetry={onRetry} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />
     </>
@@ -471,7 +474,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
         <h2 className="fleet-home-head__title">{t('home-title')}</h2>
         <span className="muted">{homeFacts}</span>
       </header>}
-      {(!framed || view.attention.length > 0) && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} all={allAsks} onAll={setAllAsks} />}
+      {queue && (!framed || view.attention.length > 0) && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} onMore={onMore} review={framed} all={allAsks} onAll={setAllAsks} />}
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>
@@ -487,7 +490,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
           <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
             <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
             <div className="fleet-grid fleet-grid--home">
-              {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+              {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: !queue || carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
             </div>
           </section>
         ))}

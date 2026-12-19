@@ -83,6 +83,7 @@ import { PLACES } from '../shell/places';
 import { addressOfPlace } from '../net/placeAddress';
 import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
+import { homeNeedsItem } from '../net/homeItem';
 import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type ShellHost } from '../shell/place';
 import { openBoardPage } from '../shell/boardProject';
 
@@ -289,17 +290,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // t-4267 (UI round 3, R3-6): in the shell whether the right sidebar is open is remembered per place once the person opens or folds it
   // there. Settings and Team chat start folded, and other places with no choice follow the window's sidebar default (t-3974).
   const [placeSidebar, setPlaceSidebar] = useState<SidebarChoices>(() => loadSidebarChoices());
-  // ADR-0024 Amendment B (K5): on Home, with no choice of the person's there, the sidebar starts as its rail when its Needs you tab would
-  // only say "Nothing else waits" (Home's card shows the one request). It is decided as Home is entered, so it never opens or folds by
-  // itself while the person looks; the rail's counts still say what arrives. Until the hub's lists have come it is the rail, and the
-  // choice is made once they have.
-  const homeStart = useRef<{ entered: boolean; open: boolean }>({ entered: false, open: false });
-  if (shellAt.place !== 'home') homeStart.current = { entered: false, open: false };
-  else if (!homeStart.current.entered && link === 'live') {
-    const side = withoutMain(mainNeeds('home', undefined, approvals, fleet, pairing?.cards ?? []), { approvals, attention: needsAttention(fleet), pairing });
-    homeStart.current = { entered: true, open: sidebarHasNews(side) };
-  }
-  const placeDefault = shellAt.place === 'home' ? homeStart.current.open : shellAt.place !== 'settings' && shellAt.place !== 'chat';
+  // t-11053 (ADR-0024 Amendment C): Home's list is the queue, so with no choice of the person's there the sidebar stays folded on Home; its
+  // rail's counts still say what arrives.
+  const placeDefault = shellAt.place !== 'home' && shellAt.place !== 'settings' && shellAt.place !== 'chat';
   const showHere = placeSidebar[shellAt.place] ?? (placeDefault && showDetails);
   const detailsShown = showHere && (endRoom || overFloor);
   const foldedForRoom = showHere && !detailsShown;
@@ -545,7 +538,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     openAgent: (id: string) => { openFromFleet(id); goPlace('agents', id); },
     openFromHome: (id: string) => { openFromFleet(id); goPlace('agents', id); },
     openTool: (panel: ToolPanel, agentId?: string) => { openTool(panel, agentId); goPlace('agents'); },
-    showNeeds: () => goPlace('needs'), showChanges: () => { openBoardPage(ALL_BOARDS, 'changes'); goPlace('board', ALL_BOARDS); },
+    showNeeds: () => goPlace('home'), showChanges: () => { openBoardPage(ALL_BOARDS, 'changes'); goPlace('board', ALL_BOARDS); },
     showMessages: (id: string) => { setChatFocus(id); goPlace('chat', id); },
     showPreview: previews ? () => { goPlace('agents'); showPanel('preview'); } : undefined,
   });
@@ -610,12 +603,12 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [themeAsked, setThemeAsked] = useState(0);
   // t-4267: the shell's right sidebar never repeats what needs you that the main area shows (Home's first request, Needs you's chosen one
   // or, with none chosen, all of them): it lists the others, or says nothing else waits.
-  const shownInMain = mainNeeds(shellAt.place, shellAt.item, approvals, fleet, pairing?.cards ?? []);
+  const shownInMain = mainNeeds(shellAt.place, approvals, fleet, pairing?.cards ?? []);
   const sideNeeds = withoutMain(shownInMain, { approvals, attention, pairing });
   const inspector = <Inspector fleet={fleet} machines={machines} now={now} pairing={sideNeeds.pairing} attention={sideNeeds.attention} approvals={sideNeeds.approvals}
-          calm={shownInMain ? t('shell-sidebar-nothing-else') : undefined} without={shellAt.place === 'needs' ? 'needs' : undefined} notice={notice} changed={changed} boards={boards} messages={messages} {...(heldMessages ? { heldMessages } : {})} usage={usage} projects={projects} onOpen={onOpen}
+          calm={shownInMain ? t('shell-sidebar-nothing-else') : undefined} without={shellAt.place === 'home' ? 'needs' : undefined} notice={notice} changed={changed} boards={boards} messages={messages} {...(heldMessages ? { heldMessages } : {})} usage={usage} projects={projects} onOpen={onOpen}
           onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined}
-          onRequest={(id) => goPlace('needs', id)} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
+          onRequest={(id) => goPlace('home', homeNeedsItem(id))} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={setDetailsOpen} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
   // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
   const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({
     ...item, ...(item.run ? { run: () => { goPlace('agents'); item.run?.(); } } : {}), ...(item.items ? { items: inAgents(item.items) } : {}),

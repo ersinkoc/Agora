@@ -30,13 +30,14 @@ export function bucketOf(a: AgentTileModel): FleetFilter | undefined {
 const RANK: Record<UiState, number> = { 'needs-you': 0, working: 1, idle: 3, finished: 4, unknown: 5 };
 export const rankOf = (a: AgentTileModel): number => (endedWithError(a) ? 2 : a.closed ? (stopped(a) ? 3 : 4) : RANK[a.state]);
 
-// Home's three groups (ADR-0024 Amendment B, K6): what is live (needs you or working), what ended (finished or failed: it may want a
-// look) and what is quiet (stopped with its machine, idle or not known). Each keeps the urgency order inside; an empty group is left out.
-export type HomeGroup = 'working' | 'ended' | 'quiet';
-export const HOME_GROUPS: readonly HomeGroup[] = ['working', 'ended', 'quiet'];
+// Home's groups (ADR-0024 Amendment B, K6; Amendment C, t-11053): what waits for you, what works, what ended (finished or failed: it
+// may want a look) and what is quiet (stopped with its machine, idle or not known). An agent that waits for you is not counted as working,
+// as the status bar does not. Each keeps the urgency order inside; an empty group is left out.
+export type HomeGroup = 'waiting' | 'working' | 'ended' | 'quiet';
+export const HOME_GROUPS: readonly HomeGroup[] = ['waiting', 'working', 'ended', 'quiet'];
 export function homeGroupOf(a: AgentTileModel): HomeGroup {
   const b = bucketOf(a);
-  return b === 'needs-you' || b === 'working' ? 'working' : b === 'finished' || b === 'failed' ? 'ended' : 'quiet';
+  return b === 'needs-you' ? 'waiting' : b === 'working' ? 'working' : b === 'finished' || b === 'failed' ? 'ended' : 'quiet';
 }
 export function homeGroups(list: readonly AgentTileModel[]): { key: HomeGroup; agents: AgentTileModel[] }[] {
   const by = new Map<HomeGroup, AgentTileModel[]>(HOME_GROUPS.map((g) => [g, []]));

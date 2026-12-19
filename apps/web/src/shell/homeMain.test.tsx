@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// t-4271 (the t-4232 gap audit, item 5): Needs you's main area draws the chosen request whole (the full density, the agent's full text
+// t-11053 (ADR-0024 Amendment C): Home holds the queue the Needs you place had. t-4271 (the t-4232 gap audit, item 5): the main area draws the chosen request whole (the full density, the agent's full text
 // open, "Allow always" where offered), and opens on the first request when none is chosen, as Board opens on a project. It is display
 // only, so these pin that the answer rules hold there as on every surface (T44): the dwell, again whenever another request is shown;
 // one answer, held across the window (the right sidebar's card and this share the window's holds); no answers in a viewer's window, none
@@ -15,7 +15,8 @@ import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { AnswerHoldsProvider } from '../components/useAnswerGuard';
-import { PLACES, needsOrder } from './places';
+import { PLACES } from './places';
+import { homeNeedsItem, needsQueue } from '../net/homeQueue';
 import { Shell } from './Shell';
 import type { PlaceProps } from './place';
 
@@ -53,7 +54,7 @@ type Draw = { item?: string; approvals?: ApprovalModel[]; link?: PanelState['lin
 const draw = ({ item, approvals = [ask(), later], link = 'live', resolve, go = vi.fn<Go>(), extra }: Draw = {}) => {
   const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals, attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link };
   const actions = { openAgent: () => {}, ...(resolve === null ? {} : { resolve: resolve ?? vi.fn(() => true) }) } as unknown as HostActions;
-  const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'needs', item, go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
+  const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item: item === undefined || item === 'overview' ? item : homeNeedsItem(item), go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
   act(() => root.render(<AnswerHoldsProvider listed={approvals.map((x) => x.id)}><Shell places={PLACES} props={props} start={null} end={null} />{extra}</AnswerHoldsProvider>));
   return { go, actions };
 };
@@ -61,10 +62,10 @@ const main = () => host.querySelector('main') as HTMLElement;
 const button = (text: string, within: ParentNode = main()) => [...within.querySelectorAll('button')].find((b) => b.textContent === text) as HTMLButtonElement | undefined;
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-describe('Needs you’s main area', () => {
+describe('Home’s main area, a request', () => {
   it('opens on the request that expires first, whole, and names it in the crumb', () => {
     const { go } = draw({ approvals: [later, ask()] });
-    expect(go).toHaveBeenCalledWith('needs', 'n1/p1', true);
+    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('n1/p1'), true);
     const page = main().querySelector('[data-needs-page]');
     expect(page?.querySelector('h2')?.textContent).toBe('claude · amber wants to run a command');
     expect(page?.textContent).toContain('cargo test -p agora-hub');
@@ -73,9 +74,9 @@ describe('Needs you’s main area', () => {
 
   it('puts a request with no deadline after the ones that expire, so it never opens first', () => {
     const open = ask({ id: 'n1/p3', localId: 'p3', expiresAtMs: 0 });
-    expect(needsOrder({ approvals: [open, later, ask()] }).map((x) => x.id)).toEqual(['n1/p1', 'n1/p2', 'n1/p3']);
+    expect(needsQueue([open, later, ask()], []).map((x) => x.key)).toEqual(['n1/p1', 'n1/p2', 'n1/p3']);
     const { go } = draw({ approvals: [open, later] });
-    expect(go).toHaveBeenCalledWith('needs', 'n1/p2', true);
+    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('n1/p2'), true);
   });
 
   it('shows the chosen one, with the agent’s full text open, not one click away', () => {
@@ -167,7 +168,8 @@ describe('Needs you’s main area', () => {
 
   it('names the machine first on a list row, so a narrow list cuts the request’s words, not where it runs (t-5394)', () => {
     draw();
-    const lines = [...host.querySelectorAll('.shell-list .shell-two > span')].map((x) => x.textContent);
+    // The two requests lead the list (the agents that wait without one and the Overview follow).
+    const lines = [...host.querySelectorAll('[data-home-queue] .kit-row__sub')].map((x) => x.textContent).slice(0, 2);
     expect(lines.length).toBe(2);
     for (const line of lines) expect(line).toMatch(/^laptop · \S/);
   });
@@ -248,9 +250,24 @@ describe('Needs you’s main area', () => {
     expect(rows[1]?.textContent).toContain('codex · rose');
   });
 
-  it('keeps the calm line when nothing waits', () => {
+  it('opens the Overview when nothing waits, without writing it as a choice, so the first request that comes still opens', () => {
     const { go } = draw({ approvals: [] });
     expect(go).not.toHaveBeenCalled();
-    expect(main().textContent).toContain('All calm');
+    expect(main().querySelector('[data-home-head]')).not.toBeNull();
+    expect(draw({ approvals: [ask()] }).go).toHaveBeenCalledWith('home', homeNeedsItem('n1/p1'), true);
+    // The Overview the person chose stays, and a request that was answered gives way to Home alone.
+    expect(draw({ item: 'overview' }).go).not.toHaveBeenCalled();
+    expect(draw({ item: 'gone', approvals: [] }).go).toHaveBeenCalledWith('home', undefined, true);
+  });
+
+  it('keeps a request named in the address until the hub’s lists have come: a reload or a copied link opens it, not the first', () => {
+    // A reload of #/home/needs/n1/p2 draws before the snapshot: nothing is listed yet, and the address must stay.
+    const go = vi.fn<Go>();
+    draw({ item: 'n1/p2', approvals: [], link: 'connecting', go });
+    expect(go).not.toHaveBeenCalled();
+    // The lists come with the link: the named request opens, though n1/p1 runs out first.
+    draw({ item: 'n1/p2', approvals: [ask(), later], link: 'live', go });
+    expect(go).not.toHaveBeenCalled();
+    expect(main().querySelector('[data-needs-page]')?.textContent).toContain('+12 −3');
   });
 });

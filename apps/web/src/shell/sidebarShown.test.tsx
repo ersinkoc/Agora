@@ -26,20 +26,19 @@ const fleet = [agent('n1/a'), agent('n1/b'), agent('n1/c', { state: 'working' })
 const two = [ask('r1', 'n1/a', 1000), ask('r2', 'n1/b', 2000)];
 
 describe('what the main area shows of what needs you', () => {
-  it("is Home's first request, Needs you's chosen one, all of Needs you with none chosen, and nothing elsewhere", () => {
-    expect([...mainNeeds('home', undefined, two, fleet)!.approvals]).toEqual(['r1']);
-    expect([...mainNeeds('needs', 'r2', two, fleet)!.approvals]).toEqual(['r2']);
-    expect(mainNeeds('needs', undefined, two, fleet)?.all).toBe(true);
-    expect(mainNeeds('board', undefined, two, fleet)).toBeUndefined();
-    expect(mainNeeds('home', undefined, [], [agent('n1/c', { state: 'working' })])).toBeUndefined();
+  // t-11053 (ADR-0024 Amendment C): Home's list is the whole queue, so on Home the sidebar has nothing of it left to say.
+  it("is all of it on Home while anything waits, and nothing elsewhere", () => {
+    expect(mainNeeds('home', two, fleet)?.all).toBe(true);
+    expect(mainNeeds('home', [], fleet)?.all).toBe(true);
+    expect(mainNeeds('board', two, fleet)).toBeUndefined();
+    expect(mainNeeds('home', [], [agent('n1/c', { state: 'working' })])).toBeUndefined();
   });
 
-  it('leaves the sidebar the others: the request, and its agent, not again', () => {
-    const left = withoutMain(mainNeeds('home', undefined, two, fleet), { approvals: two, attention: fleet.filter((a) => a.state === 'needs-you') });
-    expect(left.approvals.map((x) => x.id)).toEqual(['r2']);
-    expect(left.attention.map((a) => a.id)).toEqual(['n1/b']);
-    const none = withoutMain(mainNeeds('needs', undefined, two, fleet), { approvals: two, attention: fleet });
+  it('leaves the sidebar nothing on Home, and all of it elsewhere', () => {
+    const none = withoutMain(mainNeeds('home', two, fleet), { approvals: two, attention: fleet });
     expect([none.approvals.length, none.attention.length]).toEqual([0, 0]);
+    const all = withoutMain(mainNeeds('agents', two, fleet), { approvals: two, attention: fleet });
+    expect([all.approvals.length, all.attention.length]).toEqual([2, 3]);
   });
 });
 
@@ -80,27 +79,27 @@ describe('the window shell', () => {
   const go = (name: string) => act(() => { ([...document.querySelectorAll('nav.shell-bar button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name)) as HTMLButtonElement).click(); });
   const sidebarSwitch = () => document.querySelector('[data-sidebar-switch]') as HTMLButtonElement;
 
-  it("on Home lists only the requests after Home's first, and says nothing else waits when there is only that one", async () => {
+  // t-11053 (ADR-0024 Amendment C): Home shows the queue itself, so its sidebar stays folded there unless the person opens it.
+  it('stays folded on Home, and lists every request in another place', async () => {
     localStorage.setItem('agora.shell.place', 'home');
     draw(two);
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(side().getAttribute('data-open')).toBe('false');
+    go('Agents');
     expect(side().getAttribute('data-open')).toBe('true');
-    expect(sideAsks().some((x) => x.includes('r1.rs'))).toBe(false);
+    expect(sideAsks().some((x) => x.includes('r1.rs'))).toBe(true);
     expect(sideAsks().some((x) => x.includes('r2.rs'))).toBe(true);
-    // Only claude · a waits now (b works): the sidebar has nothing else to list.
-    draw(two.slice(0, 1), [agent('n1/a'), agent('n1/b', { state: 'working' }), agent('n1/c', { state: 'working' })]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(sideAsks()).toEqual([]);
-    expect(side().textContent).toContain('Nothing else waits.');
   });
 
-  it('remembers it folded on Board, open on Home, across places and a reload', async () => {
+  it('remembers it folded on Board and opened on Home, across places and a reload', async () => {
     localStorage.setItem('agora.shell.place', 'board');
     draw([]);
     expect(side().getAttribute('data-open')).toBe('true'); // the default: open
     act(() => sidebarSwitch().click());
     expect(side().getAttribute('data-open')).toBe('false');
     go('Home');
+    expect(side().getAttribute('data-open')).toBe('false'); // Home's default: folded
+    act(() => sidebarSwitch().click());
     expect(side().getAttribute('data-open')).toBe('true');
     go('Projects');
     expect(side().getAttribute('data-open')).toBe('false');
@@ -109,28 +108,17 @@ describe('the window shell', () => {
     forgetLoaded();
     draw([]);
     expect(side().getAttribute('data-open')).toBe('false');
-    expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toEqual({ board: false });
+    expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toEqual({ board: false, home: true });
   });
 
-  // ADR-0024 Amendment B (K5): Home's sidebar starts as its rail when it would only say "Nothing else waits"; the choice is made as Home
-  // is entered, and the person's own choice there wins.
-  it('starts as its rail on a quiet Home, open on a Home with more than its one request, and keeps the person choice', async () => {
-    const quiet = [agent('n1/a'), agent('n1/b', { state: 'working' }), agent('n1/c', { state: 'working' })];
+  it('does not open on Home by itself when requests arrive or Home is entered again', async () => {
     localStorage.setItem('agora.shell.place', 'home');
-    draw(two.slice(0, 1), quiet);
+    draw(two.slice(0, 1));
     expect(side().getAttribute('data-open')).toBe('false');
-    // A second request arrives while the person looks: the sidebar does not open by itself.
     draw(two);
     expect(side().getAttribute('data-open')).toBe('false');
-    // Entered again with two requests waiting, it starts open.
-    go('Projects');
-    go('Home');
-    expect(side().getAttribute('data-open')).toBe('true');
-    // The person folds it on Home: that wins from now on, also with news.
-    act(() => sidebarSwitch().click());
     go('Projects');
     go('Home');
     expect(side().getAttribute('data-open')).toBe('false');
-    expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toMatchObject({ home: false });
   });
 });

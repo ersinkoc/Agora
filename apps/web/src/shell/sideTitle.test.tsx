@@ -32,7 +32,6 @@ afterEach(() => {
   localStorage.clear();
 });
 
-// An agent waits in its terminal, so Needs you has a second area (t-5470: with nothing waiting it has none).
 const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: demoAgents.slice(0, 1), changed: [], messages: [], boards: [], projects: [], now: 0, link: 'live' };
 const props = (place: PlaceProps['nav']['place']): PlaceProps => ({
   state, sources: {}, actions: { start: () => {} } as unknown as HostActions, nav: { place, item: undefined, go: () => {} },
@@ -42,7 +41,7 @@ const draw = (place: PlaceProps['nav']['place']) => act(() => root.render(<Shell
 
 describe('the second area’s head', () => {
   it('has no title beside the labelled icon bar, keeps its name and its fold button', () => {
-    for (const place of ['home', 'needs', 'agents', 'board', 'chat', 'usage', 'machines', 'settings'] as const) {
+    for (const place of ['home', 'agents', 'board', 'chat', 'usage', 'machines', 'settings'] as const) {
       draw(place);
       const side = host.querySelector('aside.shell-side');
       expect(side, place).not.toBeNull();
@@ -58,15 +57,15 @@ describe('the second area’s head', () => {
     const tall = window.innerHeight;
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
     try {
-      draw('needs');
-      expect(host.querySelector('.shell-side__head h2')?.textContent).toBe('Needs you');
+      draw('home');
+      expect(host.querySelector('.shell-side__head h2')?.textContent).toBe('Home');
     } finally {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: tall });
     }
   });
   it('names the place in its title when the icon bar shows icons only', () => {
     saveBarVariant('icons');
-    draw('needs');
-    expect(host.querySelector('.shell-side__head h2')?.textContent).toBe('Needs you');
+    draw('home');
+    expect(host.querySelector('.shell-side__head h2')?.textContent).toBe('Home');
   });
 });

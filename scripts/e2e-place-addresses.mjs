@@ -21,7 +21,7 @@ try {
   // Old and new addresses, each from Home: the place it names is the one marked, and the address is the place's new one.
   const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects'],
     ['#/messages', 'Team chat', '#/chat'], ['#/chat', 'Team chat', '#/chat'], ['#/usage', 'Usage', '#/usage'], ['#/office', 'Map', '#/office'],
-    ['#/needs', 'Needs you', '#/home/needs'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents'], ['#/machines', 'Machines', '#/machines']];
+    ['#/needs', 'Home', '#/home'], ['#/approvals/gone', 'Home', '#/home'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents'], ['#/machines', 'Machines', '#/machines']];
   for (const [address, place, written] of table) {
     await goPlace(page, 'Home');
     // Home's address first, and its hashchange handled: a hash set before that event runs makes both events read the row's address,
@@ -32,15 +32,17 @@ try {
     await page.waitForFunction((p) => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith(p), place).catch(() => {});
     const at = await here();
     check(at.startsWith(place), `${address} opens ${place} (the icon bar marks "${at}")`);
-    // Projects opens on a project of its own choosing, so its address gains the project (replaced, not a step for Back).
-    const reads = (h) => h === written || (written === '#/projects' && h.startsWith('#/projects/'));
-    await page.waitForFunction(([w, p]) => window.location.hash === w || (p && window.location.hash.startsWith(`${w}/`)), [written, written === '#/projects'], { timeout: 3000 }).catch(() => {});
+    // Projects opens on a project of its own choosing and Home on what waits first, else its Overview (t-11053), so their address gains
+    // that item (replaced, not a step for Back).
+    const chooses = written === '#/projects' || written === '#/home';
+    const reads = (h) => h === written || (chooses && h.startsWith(`${written}/`));
+    await page.waitForFunction(([w, p]) => window.location.hash === w || (p && window.location.hash.startsWith(`${w}/`)), [written, chooses], { timeout: 3000 }).catch(() => {});
     check(reads(await hashNow()), `${address} then reads ${written} (${await hashNow()})`);
     if (address === '#/changes') check(await page.locator('main [data-project-view="changes"][aria-current="page"]').count() === 1, '#/changes opens All projects on its Changes tab');
   }
   // S2: a move through the icon bar writes the place's address, and Back and Forward walk them, the place following.
   await goPlace(page, 'Home');
-  check((await hashNow()) === '#/home', `Home writes #/home (${await hashNow()})`);
+  check((await hashNow()) === '#/home', `Home writes #/home, its Overview with nothing waiting (${await hashNow()})`);
   await goPlace(page, 'Team chat');
   check((await hashNow()) === '#/chat', `Team chat writes #/chat (${await hashNow()})`);
   await goPlace(page, 'Projects');

@@ -55,8 +55,8 @@ Bind   = { "agent": string } | { "follow": "attention" | "selection" }
 offered in Show…, the empty pane's chooser or the palette; the panel commands keep only Preview (a phone's palette keeps Projects, Team
 chat and Usage as its own screens until S7). The ids stay in the format, so a saved layout still reads. In the window's shell a saved
 pane of a moved panel (browser storage only, nothing on the hub) opens as the empty pane with one way to its place
-(`MOVED_PANES`, `apps/web/src/net/placeAddress.ts`; today Home, Needs you, Projects, Team chat, Usage and Map, changed as S3, S4 and
-S5c move places). `theme.editor` opens Settings › Appearance on both layouts. Saved theme panes still render.
+(`MOVED_PANES`, `apps/web/src/net/placeAddress.ts`; today Home (`fleet` and, since S5c, `approvals`), Projects, Team chat, Usage and
+Map, changed as S3 and S4 move places). `theme.editor` opens Settings › Appearance on both layouts. Saved theme panes still render.
 
 A panel id this client does not know (a newer client's panel) is kept in the layout and drawn as a visible
 **"unknown panel"** placeholder; it never fails the layout. A `bind` this client does not understand is dropped, the pane

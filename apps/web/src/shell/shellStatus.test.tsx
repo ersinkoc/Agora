@@ -32,7 +32,7 @@ const state = (over: Partial<PanelState> = {}): PanelState => ({
   fleet, machines: demoMachines as MachineModel[], approvals: demoApprovals, attention: [], changed: [], messages: [], boards: [], projects: [],
   now: 0, link: 'live', ...over,
 });
-const places = (needs: number, unread: number): Place[] => PLACES.map((p) => p.id === 'needs' ? { ...p, useCount: undefined, count: () => needs }
+const places = (needs: number, unread: number): Place[] => PLACES.map((p) => p.id === 'home' ? { ...p, useCount: undefined, count: () => needs }
   : p.id === 'chat' ? { ...p, useCount: undefined, count: () => unread } : p);
 const draw = (needs: number, unread: number, s = state()) => {
   const went: PlaceId[] = [];
@@ -54,10 +54,12 @@ describe('the status bar\'s live facts (t-3977)', () => {
     const labels = [...bar.querySelectorAll('button')].map((b) => b.textContent);
     expect(labels.indexOf('3 working')).toBeLessThan(labels.indexOf('2 need you'));
     expect(labels.indexOf('2 need you')).toBeLessThan(labels.indexOf('8 unread'));
+    // Home, drawn here, first chooses what it opens on (t-11053); only the clicks count below.
+    went.splice(0);
     act(() => working?.click());
     act(() => needs?.click());
     act(() => unread?.click());
-    expect(went).toEqual(['agents', 'needs', 'chat']);
+    expect(went).toEqual(['agents', 'home', 'chat']);
   });
 
   it('leaves a fact out while it is zero, and the needs fact in the needs colour', () => {

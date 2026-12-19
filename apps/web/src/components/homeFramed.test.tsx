@@ -61,10 +61,10 @@ describe("the shell's Home", () => {
     expect(head.textContent).toContain('4 agents on 1 machine · 2 need you');
   });
 
-  it('draws the agents as short cards under state headings (ADR-0024 Amendment B, K6), each naming its machine and project', () => {
+  it('draws the agents as short cards under state headings (ADR-0024 Amendment B, K6; Needs you apart since t-11053), each naming its machine and project', () => {
     draw(true);
-    expect([...host.querySelectorAll('.fleet-home-group__title')].map((h) => h.textContent)).toEqual(['Working3', 'Stopped or idle1']);
-    expect(host.querySelectorAll('.fleet-grid')).toHaveLength(2);
+    expect([...host.querySelectorAll('.fleet-home-group__title')].map((h) => h.textContent)).toEqual(['Needs you2', 'Working1', 'Stopped or idle1']);
+    expect(host.querySelectorAll('.fleet-grid')).toHaveLength(3);
     for (const g of host.querySelectorAll('.fleet-grid')) expect(g.classList.contains('fleet-grid--home')).toBe(true);
     expect(host.querySelector('.fleet-group__head')).toBeNull();
     const section = host.querySelector('.fleet-home-group') as HTMLElement;

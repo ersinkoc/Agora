@@ -30,9 +30,11 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   one click away when the short form leaves something out. The row and the dialog offer Allow and Deny only for what `decidableInline`
   shows whole; anything else has **Review**.
 - **The side panel's card follows Home's rule** (t-4475, R6-1, agent-191's decision on the round 5 close audit): Allow (and Allow
-  always) only beside a request `decidableInline` shows whole. Anything else (an edit, whose lines Needs you's page draws; a long, cut or
+  always) only beside a request `decidableInline` shows whole. Anything else (an edit, whose lines Home's request page draws; a long, cut or
   structured ask; a request that offers only "always") has **Review** (primary) and **Deny**, which needs no reading and keeps the guard
-  (T44). Review opens that request on Needs you's page under the window shell, where it is drawn whole with every answer; in the old
+  (T44). Review opens that request on Home's request page under the window shell (t-11053), where it is drawn whole with every answer.
+  Once it is answered, the next request (the one that runs out first) takes its place on the page, as a new card whose dwell starts again,
+  so a second click on the same spot answers nothing; in the old
   frame it opens the agent, as Home's Review does, and so does the Office's card, the same component. The cards above a terminal and
   above a chat's composer are unchanged. Screens: `docs/ux/screens/sidebar-request-review/agents-{1440,1280}-{dark,light}.png`.
 - **A short chat pane (#1082):** a pane shorter than 400 px (header and composer included; the card never changes that height) draws

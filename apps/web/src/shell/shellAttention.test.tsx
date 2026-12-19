@@ -9,6 +9,7 @@ import { App } from '../App';
 import { demoApprovals } from '../fixtures';
 import { setLanguage } from '../i18n';
 import { attentionPrefs } from '../net/attention';
+import { homeNeedsItem } from '../net/homeQueue';
 import { runCommand } from '../keys/registry';
 
 
@@ -99,7 +100,7 @@ describe('the window shell and a request (t-3703)', () => {
     expect(place()).toBe('machines');
   });
 
-  it('a notification\'s click opens the Needs you place with the request chosen', async () => {
+  it('a notification\'s click opens Home with the request chosen (t-11053)', async () => {
     attentionPrefs.setNotify('generic');
     localStorage.setItem('agora.shell.place', 'board');
     window.location.hash = '#/';
@@ -111,8 +112,8 @@ describe('the window shell and a request (t-3703)', () => {
     focused = true;
     await act(async () => { sent[sent.length - 1]?.onclick?.(); });
     await wait(0);
-    expect(place()).toBe('needs');
-    expect(localStorage.getItem('agora.shell.item')).toBe(demoApprovals[0]?.id);
+    expect(place()).toBe('home');
+    expect(localStorage.getItem('agora.shell.item')).toBe(homeNeedsItem(demoApprovals[0]?.id ?? ''));
     expect(card()).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import type { MachineModel } from '../net/view';
 import { Icon, type IconName } from '../components/Icon';
 import { LUCIDE } from '../components/iconSet';
 import { loadBarVariant, loadPlace, parsePlace, savePlace } from './nav';
+import { homeNeedsItem } from '../net/homeQueue';
 import { PLACES, needsCount } from './places';
 import { machineOrder, machineRole } from './MachinesPlace';
 import { Shell } from './Shell';
@@ -24,7 +25,7 @@ const state = (over: Partial<PanelState> = {}): PanelState => ({
 
 describe('the shell places', () => {
   it('lists the places in the bar order, Settings at the foot', () => {
-    expect(PLACES.map((p) => p.id)).toEqual(['home', 'needs', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings']);
+    expect(PLACES.map((p) => p.id)).toEqual(['home', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings']);
     expect(PLACES.filter((p) => p.foot).map((p) => p.id)).toEqual(['settings']);
   });
   it('names every place in English and Turkish', () => {
@@ -112,18 +113,6 @@ describe('while the link is down', () => {
     expect(html).toContain(t('shell-link-connecting'));
     expect(html).not.toContain(t('shell-link-offline'));
   });
-  it('Home\'s machine dots follow the link, and none counts as online', () => {
-    const Second = PLACES.find((p) => p.id === 'home')?.Second;
-    if (!Second) throw new Error('no Home list');
-    const online = (demoMachines as MachineModel[]).filter((m) => m.online).length;
-    expect(online).toBeGreaterThan(0);
-    const live = renderToStaticMarkup(<Second {...props('home', {})} />);
-    expect(live.match(/shell-dot shell-dot--on/g)?.length).toBe(online);
-    expect(live).toContain(`${online}/${demoMachines.length}`);
-    const down = renderToStaticMarkup(<Second {...props('home', { link: 'offline' }, since)} />);
-    expect(down).not.toContain('shell-dot--on');
-    expect(down).toContain(`0/${demoMachines.length}`);
-  });
   it('the Agents list\'s offline card offers Retry', () => {
     const Second = PLACES.find((p) => p.id === 'agents')?.Second;
     if (!Second) throw new Error('no Agents list');
@@ -204,15 +193,17 @@ describe('the Team chat place', () => {
 });
 
 describe('the Home place', () => {
-  it('shows the first request alone and leads to Needs you for the rest (ADR-0024 Amendment A)', () => {
+  // t-11053 (ADR-0024 Amendment C): Home's list is the queue, and its main area shows the chosen request alone, never a second copy of the list.
+  it('shows the chosen request alone, with no "more in Needs you" and no other request', () => {
     const Main = PLACES.find((p) => p.id === 'home')?.Main;
     if (!Main) throw new Error('no Home place');
     const first = demoApprovals[0];
     if (!first) throw new Error('no demo request');
     const second = { ...first, id: 'demo/2', localId: '2', agentId: 'a2', agentName: 'codex · teal', action: 'Run npm test', detail: '' };
     const html = renderToStaticMarkup(<Main state={state({ approvals: [first, second] })} sources={{}} actions={{ answers: { status: () => 'ready' } } as unknown as HostActions}
-      nav={{ place: 'home', go: () => {} }} host={{ workspace: () => null, panel: () => null, agentList: () => null }} />);
-    expect(html).toContain('1 more in Needs you');
+      nav={{ place: 'home', item: homeNeedsItem(first.id), go: () => {} }} host={{ workspace: () => null, panel: () => null, agentList: () => null }} />);
+    expect(html).toContain('data-needs-page');
+    expect(html).not.toContain('more in Needs you');
     expect(html).not.toContain('Run npm test');
   });
 });

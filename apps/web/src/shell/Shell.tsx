@@ -104,7 +104,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         : t('shell-status-offline', { time: new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(since) });
   // The status bar's live facts (t-3977): the agents working, those that need you (Needs you's count) and Team chat's unread.
   const working = props.state.fleet.filter((a) => a.state === 'working' && !a.closed).length;
-  const needs = counts.get('needs') ?? 0;
+  const needs = counts.get('home') ?? 0;
   const unread = counts.get('chat') ?? 0;
   const button = (p: Place) => {
     const n = counts.get(p.id) ?? 0;
@@ -169,7 +169,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>
         {working > 0 && <button type="button" aria-label={t('shell-status-working-name', { count: working })} onClick={() => props.nav.go('agents')}><span aria-hidden className="shell-dot shell-dot--working" />{t('shell-status-working', { count: working })}</button>}
-        {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('needs')}><Icon name="bell" className="size-3.5" />{t('shell-status-needs', { count: needs })}</button>}
+        {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('home')}><Icon name="bell" className="size-3.5" />{t('shell-status-needs', { count: needs })}</button>}
         {unread > 0 && <button type="button" aria-label={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}><Icon name="chat" className="size-3.5" />{t('shell-status-unread', { count: unread })}</button>}
         <WorkStatus state={props.state} nav={props.nav} />
         <span className="shell-status__gap" aria-hidden />

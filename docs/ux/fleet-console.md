@@ -17,12 +17,15 @@ rendered page for it.
 
 ## What is on it
 
-**In the window shell** (t-3703; t-4241, UI round 3), Home is drawn as the frame draws it (`docs/ux/mockups/2026-12-shell/notes-199.md`,
+**In the window shell** Home's list is the queue (ADR-0024 Amendment C, S5c, t-11053; [shell-chrome.md](shell-chrome.md#second-area)), and
+this console is its **Overview**: the same head and agents by state (Needs you first, then Working, Finished or failed, Stopped or idle),
+with no request card, since the list beside it holds them. What follows is the console where it still draws its requests (the old
+frame until S6, a pane of `fleet`), drawn as the frame drew it (t-3703; t-4241, UI round 3; `docs/ux/mockups/2026-12-shell/notes-199.md`,
 "Home"):
 - **Head:** "Home" and its facts, "7 agents on 3 machines · 1 needs you" (t-4358, round 4).
 - **First request:** shown as one request card right under the head, with nothing between them (no "Needs you" heading, which stays
-  for screen readers, and no "Jump to the next agent" hint: its key stays in the palette and Keyboard; t-4419, round 5), and "N more
-  in Needs you" leading to the Needs you place.
+  for screen readers, and no "Jump to the next agent" hint: its key stays in the palette and Keyboard; t-4419, round 5); the others
+  follow it in the queue (the "N more in Needs you" link went with the Needs you place, t-11053).
   - **Read whole:** a plain request (the fleet console's rule, `decidableInline`) has **Review**, **Deny** and **Allow**, Allow as its
     one primary action. Review opens the agent, where the whole request is.
   - **Something to read:** any other request (an edit's diff, a long command) has **Review**, its primary, and **Deny** (t-4419).

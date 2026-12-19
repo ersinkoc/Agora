@@ -1,0 +1,191 @@
+// Home (ADR-0024 Amendment C, concept A; t-11053 S5c; docs/ux/mockups/2026-12-places, Home): one list of what is waiting for the person:
+// Needs you (the request that runs out first on top), Review (reports waiting for their decision), Unread (rooms and conversations with
+// messages their agents have not read) and, last, the Overview. The main area shows the chosen one: a request with Allow and Deny, a machine
+// asking to join, a report with Accept and Return to Backlog, or the Overview, today's agents by state. Answers are the same signed ones the old
+// Needs you place and the Board send, through the same components (NeedsRequest, PairRequest, BoardReview): no row answers anything.
+import { useContext, useEffect, useMemo } from 'react';
+import { t } from '../i18n';
+import { AskTimes } from '../components/AskTimes';
+import { askKind, askTitle } from '../components/ApprovalRequest';
+import { BoardEditContext } from '../components/BoardTaskDetails';
+import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
+import { FleetConsole } from '../components/FleetConsole';
+import { GiveRefusedCards } from '../components/GiveRefusedCard';
+import { Icon } from '../components/Icon';
+import { AgentAvatar, ListGroup, ListRow } from '../components/kit';
+import { PairRequest } from '../components/PairRequest';
+import { peerText } from '../components/pairChoice';
+import { useAgentMenu } from '../components/agentMenu';
+import { teamUnread } from '../components/UnreadChip';
+import { agentKindOf } from '../net/fleet';
+import { HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
+import { visible } from '../net/view';
+import { chatLabel } from './ChatPlace';
+import { MainHead } from './mainHead';
+import { NeedsRequest } from './NeedsRequest';
+import type { PanelState } from '../layout/panels';
+import type { PlaceProps } from './place';
+import { SideHead } from './sideHead';
+
+/** How many working agents Home shows under a request or a report (the rest are in the Overview). */
+const WORKING_SHOWN = 5;
+
+/** The chosen item's name for the header's breadcrumb: the request's title, the report's task, or Overview. */
+export function homeItemLabel(s: PanelState, item: string): string | undefined {
+  const at = parseHomeItem(item);
+  if (!at) return undefined;
+  if (at.kind === 'overview') return t('home-overview');
+  if (at.kind === 'review') { const r = reviewQueue(s.boards).find((x) => x.task.id === at.id); return r ? visible(r.task.title) : undefined; }
+  const x = s.approvals.find((y) => y.id === at.key);
+  return x ? askTitle(x) : undefined;
+}
+
+const held = (p: Pick<PlaceProps, 'state' | 'host'>) => p.host.heldMessages ?? p.state.messages;
+
+/** The reports the person may decide here (a frozen board, or one this window cannot read or sign for, is left to its Board). */
+function useReviews(boards: PlaceProps['state']['boards']): ReviewEntry[] {
+  const api = useContext(BoardReviewContext);
+  return useMemo(() => reviewQueue(boards).filter((r) => reviewMayDecide(api, r.board.writer?.id, r.board.frozen)), [boards, api]);
+}
+
+function useHomeLists(p: PlaceProps) {
+  const { state, actions } = p;
+  const needs = useMemo(() => needsQueue(state.approvals, state.fleet, actions.pairing?.cards), [state.approvals, state.fleet, actions.pairing?.cards]);
+  const reviews = useReviews(state.boards);
+  const messages = held(p);
+  const unread = useMemo(() => unreadQueue(state.fleet, messages), [state.fleet, messages]);
+  return { needs, reviews, unread };
+}
+
+export function HomeSecond(p: PlaceProps) {
+  const { state, nav, actions } = p;
+  const { needs, reviews, unread } = useHomeLists(p);
+  const menuFor = useAgentMenu('row');
+  const live = state.fleet.filter((a) => !a.closed);
+  const machines = new Set(live.map((a) => a.machineId || a.machine)).size;
+  const choose = (item: string) => nav.go('home', item);
+  return <>
+    <SideHead labelKey="home-title" />
+    <div className="shell-list" data-home-queue="">
+      {/* The icon's count (requests and agents that wait, an agent once), and the machines asking to join, which only this list shows. */}
+      {needs.length > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs" />}
+      {needs.map((it) => {
+        if (it.kind === 'approval') {
+          // The asking agent's avatar (the bell when the window does not know it); the second line names the machine first, so a narrow
+          // list cuts the request's words, not where it runs (t-5394).
+          const x = it.approval;
+          const a = it.agent;
+          return <ListRow key={it.key} current={nav.item === homeNeedsItem(it.key)} onClick={() => choose(homeNeedsItem(it.key))} menu={a ? menuFor(a) : undefined}
+            leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
+            label={visible(x.agentName || x.machineName || x.action)} sub={`${x.machineName ? `${visible(x.machineName)} · ` : ''}${t(`office-asks-${askKind(x)}`)}`}
+            meta={<><AskTimes approval={x} className="shell-meta" /><span aria-hidden className="shell-dot shell-dot--needs" /></>} />;
+        }
+        if (it.kind === 'pair') {
+          return <ListRow key={it.key} current={nav.item === homeNeedsItem(it.key)} onClick={() => choose(homeNeedsItem(it.key))}
+            leading={<Icon name="machine" className="size-4 text-needs-you" />} label={<bdi>{peerText(it.card.name)}</bdi>} sub={t('pair-row-where')}
+            meta={<span aria-hidden className="shell-dot shell-dot--needs" />} />;
+        }
+        // An agent that waits in its terminal: its row opens the agent, where the question is.
+        const a = it.agent;
+        return <ListRow key={it.key} onClick={() => actions.openAgent(a.id)} menu={menuFor(a)} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
+          label={visible(a.name)} sub={[a.machine, a.project].filter(Boolean).map((s) => visible(s as string)).join(' · ')} meta={<span aria-hidden className="shell-dot shell-dot--needs" />} />;
+      })}
+      {reviews.length > 0 && <ListGroup label={t('board-review-label')} count={reviews.length} />}
+      {reviews.map((r) => <ListRow key={r.task.id} current={nav.item === homeReviewItem(r.task.id)} onClick={() => choose(homeReviewItem(r.task.id))}
+        leading={<Icon name="check" className="size-4 text-muted" />} label={visible(r.task.title)}
+        sub={[r.board.project, r.task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')} />)}
+      {/* Team chat's count, as its icon and the status bar say it; the rows are its rooms and conversations, the latest five. */}
+      {unread.length > 0 && <ListGroup label={t('home-group-unread')} count={teamUnread(state.fleet)} />}
+      {unread.slice(0, UNREAD_SHOWN).map((u) => <ListRow key={u.key} onClick={() => nav.go('chat', u.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
+        label={chatLabel({ ...state, messages: held(p) }, u.key) ?? u.key} sub={t('home-unread-count', { count: u.count })} />)}
+      {unread.length > UNREAD_SHOWN && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm home-queue__more" data-home-unread-more=""
+        onClick={() => nav.go('chat')}>{t('home-open-chat')}</button>}
+      <ListRow overview current={nav.item === HOME_OVERVIEW || (nav.item === undefined && homeDefault(needs, reviews) === HOME_OVERVIEW)} onClick={() => choose(HOME_OVERVIEW)} leading={<Icon name="home" className="size-4 text-muted" />}
+        label={t('home-overview')} sub={t('home-head-facts', { agents: live.length, machines })} />
+    </div>
+  </>;
+}
+
+/** A few of the agents at work, quiet, under a request or a report (the mockup's "Working"); the list's last row is the Overview. */
+function WorkingNow({ p }: { p: PlaceProps }) {
+  const working = workingAgents(p.state.fleet);
+  if (working.length === 0) return null;
+  return <section className="home-working" aria-label={t('home-group-working')} data-home-working="">
+    <ListGroup label={t('home-group-working')} count={working.length} />
+    {working.slice(0, WORKING_SHOWN).map((a) => <ListRow key={a.id} onClick={() => p.actions.openAgent(a.id)}
+      leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />} label={visible(a.name)}
+      sub={[a.machine, a.project].filter(Boolean).map((s) => visible(s as string)).join(' · ')} />)}
+  </section>;
+}
+
+/** A report in Review, whole: who reported what, then the report with Accept and Return to Backlog (the Board's own, BoardReview). */
+function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
+  const editing = useContext(BoardEditContext);
+  const writer = board.writer?.id;
+  const cardApi = writer ? editing?.machine?.(writer) : editing;
+  // ADR-0195: a report on a task that builds on one not accepted yet waits; which one is read from the task's details, as the Board does.
+  const waits = !!task.fields?.waitsOnReview || (!writer && !!task.fields?.waits && !!cardApi?.reviewDeps);
+  const read = cardApi?.read;
+  // A dependency this board does not show (archived, or on another board) is not named: it may be done there.
+  const statusOf = (id: string) => board.tasks.find((x) => x.taskId === id)?.status;
+  const blockedBy = waits && read ? async () => (await read(board.projectId, task.taskId)).dependsOn?.find((id) => { const s = statusOf(id); return !!s && s !== 'done'; }) : undefined;
+  return <>
+    <MainHead lead={<Icon name="check" className="size-5 text-muted" />} title={visible(task.title)} facts={[board.project, task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')}
+      state={<span className="kit-tag">{t('board-review-label')}</span>} />
+    <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={board.projectId} taskId={task.taskId} review={task.review}
+      writer={writer} frozen={board.frozen} waits={waits} blockedBy={blockedBy} />
+  </>;
+}
+
+export function HomeMain(p: PlaceProps) {
+  const { state, actions, nav } = p;
+  const { needs, reviews } = useHomeLists(p);
+  const pick = (item: string | undefined) => {
+    const at = parseHomeItem(item);
+    const ask = at?.kind === 'needs' ? needs.find((x) => x.key === at.key && x.kind !== 'agent') : undefined;
+    const report = at?.kind === 'review' ? reviews.find((r) => r.task.id === at.id) : undefined;
+    return { ask, report, shown: at?.kind === 'overview' || !!ask || !!report };
+  };
+  // With nothing chosen, or a choice that is gone (answered, decided), open on what runs out first, at once, and say so in the address
+  // (replaced, not a step for Back: S2b). The overview the window falls back to is not written as a choice: the hub's lists come after the
+  // first draw, and their first request must still open. The overview the person chose stays: a request that arrives is not pushed in
+  // front of what they are reading. A choice the lists do not hold yet is not gone: a reload, Back after one, or a copied link draws before
+  // the hub's lists, which have all come once the link is live (the snapshot holds the requests and boards, and the owner's join requests
+  // come before the ping's answer), so the address is kept until then.
+  const chosen = pick(nav.item);
+  const fallback = homeDefault(needs, reviews);
+  const { ask, report } = chosen.shown ? chosen : pick(fallback);
+  const write = fallback === HOME_OVERVIEW ? undefined : fallback;
+  const listed = state.link === 'live' || nav.item === undefined;
+  useEffect(() => { if (listed && !chosen.shown && nav.item !== write) nav.go('home', write, true); }, [listed, chosen.shown, write, nav]);
+  const notices = <div className="grid gap-2 empty:hidden" data-plugin-notice-needs="">
+    {state.notice && <p role="alert" className="text-danger m-0">{state.notice}</p>}
+    <GiveRefusedCards />
+  </div>;
+  if (ask?.kind === 'approval') {
+    const agent = ask.agent;
+    const resolve = actions.resolve;
+    return <div className="shell-scroll">
+      {notices}
+      {/* Keyed by the request: another one shown is a new card, whose dwell starts again (T44). */}
+      <NeedsRequest key={ask.approval.id} approval={ask.approval} agent={agent} project={agent?.project} stale={state.link !== 'live'} onOpen={agent ? () => actions.openAgent(agent.id) : undefined}
+        onResolve={resolve ? (ok, choice, always) => resolve(ask.approval, ok, choice, always) : undefined} />
+      <WorkingNow p={p} />
+    </div>;
+  }
+  if (ask?.kind === 'pair') {
+    const pairing = actions.pairing;
+    return <div className="shell-scroll">
+      {notices}
+      {pairing && <PairRequest key={ask.card.id} inline wide request={ask.card} offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(ask.card, a, r, tr)} />}
+      <WorkingNow p={p} />
+    </div>;
+  }
+  if (report) return <div className="shell-scroll">{notices}<ReviewDetail key={report.task.id} entry={report} /><WorkingNow p={p} /></div>;
+  // The Overview: today's Home, the agents by state, without its request card (the list above shows what needs you).
+  return <div className="min-h-0 flex-1 overflow-y-auto">
+    {notices}
+    <FleetConsole fleet={state.fleet} machines={state.machines} approvals={state.approvals} usage={state.usage} link={state.link} now={state.now} onOpen={actions.openFromHome} onStart={actions.start} onResolve={actions.resolve}
+      onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} framed queue={false} />
+  </div>;
+}

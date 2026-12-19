@@ -5,10 +5,10 @@
 // Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
 import { ALL_BOARDS, type PlaceId } from '../shell/place';
 import { machineAddressParts } from '../shell/machineItem';
+import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem } from './homeItem';
 
 export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
 
-const NEEDS_YOU: PlaceId = 'needs';
 const decode = (s: string | undefined): string | undefined => { if (!s) return undefined; try { return decodeURIComponent(s) || undefined; } catch { return undefined; } };
 const target = (place: PlaceId, item?: string, section?: string): PlaceTarget => ({ place, ...(item === undefined ? {} : { item }), ...(section === undefined ? {} : { section }) });
 
@@ -16,7 +16,7 @@ const target = (place: PlaceId, item?: string, section?: string): PlaceTarget =>
  *  The window never offers them; S3, S4 and S5c each change a line here as their place moves (Map and Usage into Machines, Projects,
  *  Needs you into Home). */
 export const MOVED_PANES: Readonly<Record<string, PlaceId>> = Object.freeze({
-  fleet: 'home', approvals: NEEDS_YOU, tasks: 'board', messages: 'chat', usage: 'usage', map: 'office',
+  fleet: 'home', approvals: 'home', tasks: 'board', messages: 'chat', usage: 'usage', map: 'office',
 });
 /** The place a pane of `panel` now points to; none for a panel that is still offered. */
 export const movedPane = (panel: string): PlaceId | undefined => (Object.hasOwn(MOVED_PANES, panel) ? MOVED_PANES[panel] : undefined);
@@ -40,15 +40,17 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
     case 'catalog': return target('settings', first === 'plugins' ? 'plugins/catalog' : 'appearance/catalog');
     case 'theme': return target('settings', 'appearance');
     case 'audit': return target('settings', 'audit');
-    case 'needs': return target(NEEDS_YOU);
-    case 'approvals': return target(NEEDS_YOU, decode(first));
+    // t-11053 (S5c): Needs you is Home's queue; a request's old address opens it there.
+    case 'needs': return target('home');
+    case 'approvals': return homeItem(decode(first), homeNeedsItem);
     case 'board': return target('board');
     case 'changes': return target('board', ALL_BOARDS, 'changes');
     case 'usage': return target('usage');
     case 'office': return target('office');
     case 'messages': return target('chat', decode(first));
-    // New: #/home[/needs/<approval>], #/agents[/<agent>], #/projects[/<project>[/<tab>]], #/chat[/<room>].
-    case 'home': return first === 'needs' ? target(NEEDS_YOU, decode(second)) : target('home');
+    // New: #/home[/needs/<approval or join>|/review/<task>|/overview], #/agents[/<agent>], #/projects[/<project>[/<tab>]], #/chat[/<room>].
+    case 'home': return first === 'needs' ? homeItem(decode(second), homeNeedsItem) : first === 'review' ? homeItem(decode(second), homeReviewItem)
+      : first === HOME_OVERVIEW ? target('home', HOME_OVERVIEW) : target('home');
     case 'agents': return target('agents', decode(first));
     case 'projects': return target('board', decode(first), decode(second));
     case 'chat': return target('chat', decode(first));
@@ -72,6 +74,9 @@ function itemOfSegments(rest: readonly string[]): string | undefined {
   return parts.join('/') || undefined;
 }
 
+/** Home with one of its items, or Home alone when the address names none. */
+const homeItem = (key: string | undefined, item: (key: string) => string): PlaceTarget => (key ? target('home', item(key)) : target('home'));
+
 const withItem = (base: string, item: string | undefined): string => (item ? `${base}/${encodeURIComponent(item)}` : base);
 
 // Every written address round-trips through placeOfAddress. Machines (S3) writes `#/machines[/<machine>[/<part>]]`, its id one encoded
@@ -79,8 +84,10 @@ const withItem = (base: string, item: string | undefined): string => (item ? `${
 export function addressOfPlace(place: PlaceId, item?: string): string {
   switch (place) {
     case 'settings': return withSegments('#/settings', item ? item.split('/') : []);
-    case 'home': return '#/home';
-    case NEEDS_YOU: return withItem('#/home/needs', item);
+    case 'home': {
+      const at = parseHomeItem(item);
+      return at?.kind === 'needs' ? withItem('#/home/needs', at.key) : at?.kind === 'review' ? withItem('#/home/review', at.id) : at ? `#/home/${HOME_OVERVIEW}` : '#/home';
+    }
     case 'agents': return withItem('#/agents', item);
     case 'board': return withItem('#/projects', item);
     case 'chat': return withItem('#/chat', item);

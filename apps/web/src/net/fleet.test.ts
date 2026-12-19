@@ -61,14 +61,15 @@ describe('fleet order', () => {
 });
 
 describe("Home's state groups (ADR-0024 Amendment B, K6)", () => {
-  it('puts live agents under Working, ended ones under Finished or failed and the rest under Stopped or idle, urgent first inside', () => {
+  it('puts agents that wait for you under Needs you, working ones under Working, ended ones under Finished or failed and the rest under Stopped or idle, urgent first inside', () => {
     const list = [
       agent('i1', { state: 'idle' }), agent('f1', { state: 'finished', closed: true, exitCode: 0 }), agent('w1'),
       agent('x1', { state: 'working', closed: true, exitCode: 2 }), agent('n1', { state: 'needs-you' }), agent('u1', { state: 'unknown' }),
       agent('s1', { state: 'working', closed: true, interrupted: { resumable: true } }), agent('lf', { state: 'finished' }),
     ];
     expect(homeGroups(list).map((g) => [g.key, g.agents.map((a) => a.id)])).toEqual([
-      ['working', ['n1', 'w1']],
+      ['waiting', ['n1']],
+      ['working', ['w1']],
       ['ended', ['x1', 'f1', 'lf']],
       ['quiet', ['i1', 's1', 'u1']],
     ]);

@@ -53,9 +53,10 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/Quota.tsx': { uses: 11, why: 'the quota warning sign (triangle and percentage)' },
   'components/sessionChoice.ts': { uses: 2, why: 'the context meter at 80 % or more, the quota warning sign family' },
   'shell/place.ts': { uses: 2, why: "a place badge's needs-you tone, in its type and its comment (t-3703)" },
-  'shell/places.tsx': { uses: 4, why: "Needs you's place: its badge tone and the bell of each waiting request (t-3703); a project row's count of what waits for the person (the kit's needs tone, twice)" },
+  'shell/places.tsx': { uses: 1, why: "Home's badge tone: it carries Needs you's count (t-3703; t-11053)" },
   'shell/projectOverview.tsx': { uses: 1, why: "a project's Overview: the Needs you tile is the only tinted one (ADR-0024 Amendment C, S4)" },
-  'shell/Shell.tsx': { uses: 3, why: "the icon bar draws a needs-you place's badge amber (t-3703); the status bar's \"N need you\" fact (t-3977)" },
+  'shell/Shell.tsx': { uses: 1, why: "the icon bar draws a needs-you place's badge amber (t-3703)" },
+  'shell/HomeQueue.tsx': { uses: 3, why: "Home's queue (t-11053): its Needs you group's count, and the bell and the machine of a request or a join whose asker the window does not know" },
   'shell/shell.css': { uses: 11, why: "the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a project's needs-you count and a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977), and a disk running low in the machine health view (ADR-0136, #1280)" },
 };
 
@@ -64,14 +65,13 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
 const TAB_ID: Record<string, { uses: number; why: string }> = {
   'components/rail.ts': { uses: 4, why: "the tab id: in the RailTab type, the tab's entry in the sidebar, the fallback tab and the tab order" },
   'components/Inspector.tsx': { uses: 4, why: 'the tab id: opening the Needs you tab and showing its list; no move to it while it is left out (t-5470)' },
-  'components/Console.tsx': { uses: 7, why: 'the tab id: the first tab, and the tab left out on the Needs you place (t-5470, with its place id); and Review opening it; the shell going to the Needs you place, and the side card\'s Review going to its request there (t-4475); the Office\'s "in the sidebar" line opening it (t-4478)' },
-  'shell/nav.ts': { uses: 1, why: 'the place id: Needs you among the places this browser may remember (t-3703)' },
-  'shell/sidebarShown.ts': { uses: 1, why: "the place id: what Needs you's main area shows, which the right sidebar leaves out (t-4267)" },
-  'shell/place.ts': { uses: 1, why: 'the place id: Needs you in the PlaceId type (t-3703)' },
-  'shell/places.tsx': { uses: 7, why: "the place id and the side panel's Needs you view it draws: its entry, a request chosen in it, Home's Review and its 'more in Needs you' going there, and the view's tab (t-3703)" },
+  'components/Console.tsx': { uses: 4, why: 'the tab id: the first tab, and the tab left out on Home (t-5470, t-11053); Review opening it; the Office\'s "in the sidebar" line opening it (t-4478)' },
+  'shell/places.tsx': { uses: 2, why: "the side panel's Needs you view's tab, in the types of the views a place's main area draws and of their bodies (t-3703, S4)" },
+  'shell/HomeQueue.tsx': { uses: 1, why: 'the word of a request or a join among Home\'s items (t-11053)' },
+  'net/homeItem.ts': { uses: 3, why: 'the word of a request or a join among Home\'s items, its address part and its kind (t-11053)' },
   'layout/builtinPanels.tsx': { uses: 1, why: 'the tab id: the Needs you panel (approvals) draws that tab of the side panel' },
-  'App.tsx': { uses: 2, why: "the place id: a notification's click asks the shell for the Needs you place (t-3703); the phone's Needs you screen given to PhoneHome (t-4269)" },
-  'net/placeAddress.ts': { uses: 3, why: 'the place id and the old address word: the old Needs you addresses open that place (t-11050)' },
+  'App.tsx': { uses: 1, why: "the phone's Needs you screen given to PhoneHome (t-4269)" },
+  'net/placeAddress.ts': { uses: 3, why: 'the old and new address words: the old Needs you addresses and a request\'s address open Home (t-11050, t-11053)' },
   'phone/nav.ts': { uses: 2, why: "the phone's Needs you screen: its kind in PhoneScreen and the address that opens it (t-4269)" },
   'phone/Phone.tsx': { uses: 6, why: "the phone's Needs you screen and bottom-bar tab: the tab id and its entry, the view's type, its title, and what it lists (t-4269, t-4361)" },
 };

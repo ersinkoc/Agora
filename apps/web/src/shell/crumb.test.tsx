@@ -9,6 +9,7 @@ import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { MachineModel } from '../net/view';
 import { PLACES, agentsTrail } from './places';
+import { homeNeedsItem } from '../net/homeQueue';
 import { machinesPlace } from './MachinesPlace';
 import { planLabel, usagePlace } from './places/usage';
 import { Shell } from './Shell';
@@ -107,8 +108,8 @@ describe('the crumb past the place', () => {
     act(() => root.render(<Shell places={PLACES} props={{ ...p, state: { ...p.state, ...more } }} start={null} end={null} />));
   };
   it('names a chosen request by its ask, as its card does', () => {
-    draw('needs', 'demo/2', { approvals: [demoStartApproval] as unknown as PanelState['approvals'] });
-    expect(crumbs()).toEqual(['Needs you', 'claude · amber wants to start another agent']);
+    draw('home', homeNeedsItem('demo/2'), { approvals: [demoStartApproval] as unknown as PanelState['approvals'] });
+    expect(crumbs()).toEqual(['Home', 'claude · amber wants to start another agent']);
   });
   it('names the Settings section the main area shows, also the first one when none was chosen', () => {
     draw('settings', undefined);

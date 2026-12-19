@@ -73,11 +73,11 @@ describe('how long a request waited and has left', () => {
     expect(left?.getAttribute('data-ask-left')).toBe(urgency);
   });
 
-  it('ends each Needs you row with it', () => {
-    const needs = PLACES.find((p) => p.id === 'needs')!;
-    const Second = needs.Second!;
-    const state = { approvals: [ask({ requestedAtMs: NOW - 4 * 60_000, expiresAtMs: NOW + 2 * 60_000 })], attention: [], fleet: [] };
-    act(() => root.render(<Second state={state as never} nav={{ place: 'needs', go: () => {} } as never} actions={{} as never} sources={{} as never} host={{} as never} />));
+  it('ends each Needs you row on Home with it', () => {
+    const home = PLACES.find((p) => p.id === 'home')!;
+    const Second = home.Second!;
+    const state = { approvals: [ask({ requestedAtMs: NOW - 4 * 60_000, expiresAtMs: NOW + 2 * 60_000 })], attention: [], fleet: [], boards: [], messages: [] };
+    act(() => root.render(<Second state={state as never} nav={{ place: 'home', go: () => {} } as never} actions={{} as never} sources={{} as never} host={{} as never} />));
     expect(line()?.textContent).toBe('4 min · 2 min left');
     expect(line()?.className).toBe('shell-meta');
   });

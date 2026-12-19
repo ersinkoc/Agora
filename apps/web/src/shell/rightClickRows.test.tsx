@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // t-5511 slice 2: the window shell's rows answer a right click with their own ⋯'s items: a project row (Home, Board) its project menu, a
-// machine row (Home, Machines) the machine card's menu, a row in Needs you its agent's menu, never Allow or Deny.
+// machine row (Machines) the machine card's menu, a request row on Home its agent's menu, never Allow or Deny (t-11053: Home's list is the
+// queue, its projects and machines are Projects' and Machines').
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,9 +46,9 @@ const rightClick = (el: Element | null | undefined): boolean => {
 const labels = () => openContextMenuNow()?.items.map((x) => x.label);
 
 describe('the shell\'s rows answer a right click with their own menu (t-5511)', () => {
-  it('a project row on Board and Home: the same items as its ⋯', () => {
-    for (const place of ['board', 'home']) {
-      draw(place, place === 'board' ? 'demo-login' : undefined);
+  it('a project row on Board: the same items as its ⋯', () => {
+    for (const place of ['board']) {
+      draw(place, 'demo-login');
       const row = host.querySelector('aside [data-shell-project="demo-login"]');
       expect(rightClick(row?.querySelector('.kit-row'))).toBe(true);
       expect(openContextMenuNow()?.label).toBe(t('project-actions', { name: 'login-fix' }));
@@ -57,8 +58,8 @@ describe('the shell\'s rows answer a right click with their own menu (t-5511)', 
     }
   });
 
-  it('a machine row on Home and Machines: the machine card\'s menu, starting an agent there while it is online', () => {
-    for (const place of ['home', 'machines']) {
+  it('a machine row on Machines: the machine card\'s menu, starting an agent there while it is online', () => {
+    for (const place of ['machines']) {
       draw(place);
       const online = (demoMachines as MachineModel[]).find((m) => m.online);
       if (!online) throw new Error('no online demo machine');
@@ -73,8 +74,8 @@ describe('the shell\'s rows answer a right click with their own menu (t-5511)', 
     }
   });
 
-  it('a request in Needs you: its agent\'s menu, with no Allow or Deny', () => {
-    draw('needs');
+  it('a request on Home: its agent\'s menu, with no Allow or Deny', () => {
+    draw('home');
     const first = demoApprovals.find((x) => demoAgents.some((a) => a.id === x.agentId));
     const agent = demoAgents.find((a) => a.id === first?.agentId);
     if (!first || !agent) throw new Error('no demo request with an agent');

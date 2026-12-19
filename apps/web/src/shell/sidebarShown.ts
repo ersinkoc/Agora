@@ -1,7 +1,7 @@
 // t-4267 (UI round 3, R3-6; the t-4232 gap audit, item 1): the right sidebar's Needs you tab never repeats what the main area already
 // shows. At 1440 px one request was drawn three times (Home's card, the sidebar, the status bar). Pure: the window passes what it has.
 import type { AgentTileModel } from '../model';
-import { attentionList, collapseAttention, type AttentionItem } from '../net/fleet';
+import { attentionList, type AttentionItem } from '../net/fleet';
 import type { PairCard } from '../net/pairing';
 import type { ApprovalModel } from '../net/view';
 import type { PlaceId } from './place';
@@ -17,22 +17,13 @@ const of = (items: readonly AttentionItem[], all = false): MainNeeds => ({
 });
 
 /**
- * What the main area shows for a place:
- * - Home: its first row of what needs you (one request, or many identical ones as one row), as FleetConsole draws it;
- * - Needs you: the request chosen in it, or with none chosen every request (its main area lists them all);
+ * What the window shows of what needs you outside the right sidebar:
+ * - Home: all of it (t-11053, ADR-0024 Amendment C: its list is the queue, and the sidebar stays folded there);
  * - any other place: nothing.
  */
-export function mainNeeds(place: PlaceId, item: string | undefined, approvals: readonly ApprovalModel[], fleet: readonly AgentTileModel[], pairs: readonly PairCard[] = []): MainNeeds | undefined {
-  if (place === 'home') {
-    const first = collapseAttention(attentionList(approvals, fleet, pairs))[0];
-    return first ? of(first.kind === 'one' ? [first.item] : first.items) : undefined;
-  }
-  if (place === 'needs') {
-    const one = item !== undefined ? approvals.find((x) => x.id === item) : undefined;
-    if (one) return of([{ kind: 'approval', key: one.id, approval: one }]);
-    return approvals.length + pairs.length + fleet.filter((a) => a.state === 'needs-you' && !a.closed).length > 0 ? { ...of([]), all: true } : undefined;
-  }
-  return undefined;
+export function mainNeeds(place: PlaceId, approvals: readonly ApprovalModel[], fleet: readonly AgentTileModel[], pairs: readonly PairCard[] = []): MainNeeds | undefined {
+  if (place !== 'home') return undefined;
+  return attentionList(approvals, fleet, pairs).length > 0 ? { ...of([]), all: true } : undefined;
 }
 
 /** The sidebar's Needs you lists without what the main area shows. */

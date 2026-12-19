@@ -480,6 +480,16 @@
 /* t-4418 (R5-1): Needs you's chosen request is the page: the ask as the title with where and when beside it, then one card across the
    width with the change, the input as it came and the answers at its foot. */
 /* t-4478: the main area's scroll gives the page its margin (`.shell-scroll`); a second one here held the card to about 660 px in 756. */
+/* t-11053 (ADR-0024 Amendment C): Home's "Working" under a request or a report: a quiet list with no frame, so the request stays the one
+   thing that stands out. It takes the card's column: its head runs from the card's left edge to its right, the count at the card's end.
+   After a request card, whose page already ends with its own space, it adds none, so the step is the Overview's between its groups. */
+.home-working { display: grid; gap: 1px; margin-top: var(--space-6); }
+.needs-page + .home-working { margin-top: 0; }
+.home-working > .kit-group { padding-inline: 0; }
+/* Home's list ends with its Overview row, so the rule the overview row draws under itself has nothing to divide there. */
+[data-home-queue] .kit-row--overview { margin-bottom: 0; }
+[data-home-queue] .kit-row--overview::after { content: none; }
+.home-queue__more { justify-self: start; margin: var(--space-1) 0 0 var(--space-2); }
 .needs-page { display: grid; gap: var(--space-3); padding: 0 0 var(--space-6); min-width: 0; }
 .needs-page__head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); min-width: 0; }
 .needs-page__ask { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); min-width: 0; }

@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import type { PlaceId } from './place';
 
-const PLACE_IDS: readonly PlaceId[] = ['home', 'needs', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings'];
+const PLACE_IDS: readonly PlaceId[] = ['home', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings'];
 export const parsePlace = (raw: unknown): PlaceId | undefined => PLACE_IDS.find((p) => p === raw);
 
 const PLACE_KEY = 'agora.shell.place';

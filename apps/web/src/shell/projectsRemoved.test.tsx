@@ -56,10 +56,6 @@ const drawBoard = (item = 'demo-login') => {
   const { Main, Second } = placeOf('board');
   act(() => root.render(<><aside className="shell-side"><Second {...props('board', item)} /></aside><main>{Main && <Main {...props('board', item)} />}</main></>));
 };
-const drawHome = () => {
-  const { Second } = placeOf('home');
-  act(() => root.render(<aside className="shell-side"><Second {...props('home')} /></aside>));
-};
 const click = (el: Element | null | undefined) => act(() => { (el as HTMLElement | null)?.click(); });
 const boardRows = () => [...host.querySelectorAll('aside [data-board-projects] [data-shell-project]')].map((r) => r.getAttribute('data-shell-project'));
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role=menu] [role=menuitem]')].find((b) => b.textContent?.trim() === label);
@@ -132,20 +128,8 @@ describe('Board follows the person\'s project list (t-5494)', () => {
   });
 });
 
-describe('Home\'s Projects follow the person\'s project list (t-5494)', () => {
-  const homeRows = () => [...host.querySelectorAll('aside [data-shell-project]')].map((r) => r.getAttribute('data-shell-project'));
-
-  it('lists no removed project and puts pinned ones first, each with the project ⋯', () => {
-    drawHome();
-    const before = homeRows();
-    expect(before).toContain('demo-api-tests');
-    expect(host.querySelector('aside [data-shell-project="demo-login"] button[aria-label="Actions for login-fix"]')).not.toBeNull();
-    act(() => { removeProject('demo-api-tests'); });
-    expect(homeRows()).not.toContain('demo-api-tests');
-    act(() => { pinProject('demo-ui', true, 'ui-polish'); });
-    expect(homeRows()[0]).toBe('demo-ui');
-  });
-
+// t-11053 (ADR-0024 Amendment C): Home no longer lists projects; Projects (Board) is their one list.
+describe('Board\'s quiet and removed projects (t-5494)', () => {
   it('groups quiet boards (no running agent, no open card, no online workspace) under collapsed Quiet projects with Remove', () => {
     const { Second } = placeOf('board');
     const quietBoard = { projectId: 'demo-quiet', project: 'quiet-repo', folders: [{ nodeId: 'offline-node', machine: 'off', path: '/q' }], tasks: [], leases: [] };

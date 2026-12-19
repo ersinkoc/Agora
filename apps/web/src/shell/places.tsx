@@ -2,16 +2,13 @@
 // subject: Home is the fleet console, Needs you / Board / Team chat / Changes the side panel's views, Agents the window's panes, Office
 // the map's 3D Office. Usage and Settings are agent-199's (places/usage, places/settings).
 import { SideHead } from './sideHead';
-import { useGiveNoticeCount } from '../components/GiveRefusedCard';
 import { MainHead } from './mainHead';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
-import { AskTimes } from '../components/AskTimes';
 import { BoardRecovery } from '../components/BoardRecover';
 import { BoardColumns } from '../components/BoardView';
 import { takeOpenTask, useOpenTaskAsk, usePendingOpenTask } from '../components/boardQuery';
-import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, DetailTabs, ListGroup, ListRow, SegmentedControl } from '../components/kit';
 import { agentKindOf } from '../net/fleet';
@@ -19,12 +16,13 @@ import { needsAttention } from '../model';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { NeedsRequest } from './NeedsRequest';
 import { useGroupBy } from '../net/fleetPrefs';
-import { FleetConsole } from '../components/FleetConsole';
 import type { PanelState } from '../layout/panels';
 import { settingsPlace } from './places/settings';
 import { usagePlace } from './places/usage';
 import { machinesPlace } from './MachinesPlace';
 import { chatPlace } from './ChatPlace';
+import { HomeMain, HomeSecond, homeItemLabel } from './HomeQueue';
+import { needsCount } from '../net/homeQueue';
 import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import { ALL_BOARDS, type Crumb, type Place, type PlaceProps } from './place';
 import { visible } from '../net/hidden';
@@ -38,15 +36,9 @@ import { useProjectColourOf } from '../net/projectColour';
 import { pinnedFirst, projectRowActions, useProjectMenu, useProjectRemoval } from '../components/SidebarProjects';
 import { Menu } from '../layout/Menu';
 import { contextMenu } from '../layout/ContextMenu';
-import { useAgentMenu } from '../components/agentMenu';
-import { machineRowMenu } from '../components/NetworkView';
-import { offlineWord } from '../components/JoinAgain';
 
-// What needs you: every request, and every agent that waits without one (the same count as the window's status line).
-export function needsCount(s: Pick<PanelState, 'approvals' | 'fleet'>): number {
-  const attention = needsAttention([...s.fleet]);
-  return attention.length + s.approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length;
-}
+// What needs you (net/homeQueue.ts): Home's count, the status bar's.
+export { needsCount };
 
 const running = (s: PanelState) => s.fleet.filter((a) => !a.closed).length;
 const doing = (s: PanelState) => s.boards.reduce((n, b) => n + (b.writer ? 0 : b.tasks.filter((x) => x.status === 'claimed').length), 0);
@@ -99,61 +91,6 @@ function namedBoards(s: Pick<PanelState, 'fleet' | 'boards'>): PanelState['board
   return s.boards.map((b) => { const name = names.get(foldProjectId(b.projectId)); return name && name !== b.project ? { ...b, project: name } : b; });
 }
 
-// The projects the fleet has agents in: name, agents, machines, and how many of them need you.
-function useProjects(state: PanelState) {
-  return useMemo(() => {
-    const names = projectNames(state.fleet);
-    const m = new Map<string, { id: string; name: string; agents: number; machines: Set<string>; needs: number }>();
-    for (const a of state.fleet) {
-      if (a.closed || !a.projectId) continue;
-      const key = foldProjectId(a.projectId);
-      const p = m.get(key) ?? { id: a.projectId, name: names.get(key) ?? a.projectId, agents: 0, machines: new Set<string>(), needs: 0 };
-      p.agents++;
-      p.machines.add(a.machine);
-      if (a.state === 'needs-you') p.needs++;
-      m.set(key, p);
-    }
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [state.fleet]);
-}
-
-function HomeSecond({ state, nav, actions }: PlaceProps) {
-  // t-5494: a project the person removed from their list is not listed (its agents still are, on Home and in Agents); pinned ones first.
-  const list = useProjectList();
-  const all = useProjects(state);
-  const projects = pinnedFirst(all.filter((p) => !isProjectRemoved(list, p.id)), list, (p) => p.id, (p) => p.name);
-  const colourOf = useProjectColourOf(state.fleet);
-  const removal = useProjectRemoval(runningIn(state.fleet), 'm-0 mb-1.5');
-  // t-5390: a machine's dot follows the link too; while it is down, none is known to be online.
-  const live = state.link === 'live';
-  const online = live ? state.machines.filter((m) => m.online).length : 0;
-  return <>
-    <SideTitle labelKey="home-title" />
-    <div className="shell-list">
-      {/* t-5434: no Projects heading with nothing under it (the first run), as Board's list. */}
-      {projects.length > 0 && <Group label={t('shell-projects')} />}
-      {removal.line}
-      {projects.map((p) => <ProjectRow key={p.id} id={p.id} name={p.name} colourOf={colourOf} onRemove={removal.ask}>
-        <ListRow leading={<Icon name="folder" className="size-4 text-muted" />} onClick={() => nav.go('board', p.id)}
-          label={<span className="shell-two"><b>{p.name}</b><span>{t('shell-project-line', { count: p.agents, machines: [...p.machines].join(', ') })}</span></span>}
-          meta={p.needs > 0 ? <span className="shell-count shell-count--needs">{p.needs}</span> : undefined} />
-      </ProjectRow>)}
-      <Group label={t('shell-machines')} count={`${online}/${state.machines.length}`} />
-      {state.machines.map((m) => <ListRow key={m.id} href={`#/machines/${encodeURIComponent(m.id)}`} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} />}
-        label={<span className="shell-two"><b>{m.name}</b><span>{m.online ? t('ide-status-agents', { count: state.fleet.filter((a) => !a.closed && a.machineId === m.id).length }) : offlineWord(m)}</span></span>} />)}
-    </div>
-    {removal.dialog}
-  </>;
-}
-
-// Home: the first request as a card with "N more in Needs you", then the agents (ADR-0024 Amendment A).
-const HomeMain = ({ state, actions, nav }: PlaceProps) => (
-  <div className="min-h-0 flex-1 overflow-y-auto">
-    <FleetConsole fleet={state.fleet} machines={state.machines} approvals={state.approvals} usage={state.usage} link={state.link} now={state.now} onOpen={actions.openFromHome} onStart={actions.start} onResolve={actions.resolve}
-      onReview={() => nav.go('needs')} onMore={() => nav.go('needs')} onRetry={actions.retry} pairing={actions.pairing} guest={state.guest} watching={state.watching} framed />
-  </div>
-);
-
 // The side panel's views as main areas, as their panes draw them.
 function DetailsMain(p: PlaceProps & { tab: 'needs' | 'board' | 'messages' | 'changes'; head?: ReactNode }) {
   return <div className="shell-scroll">
@@ -164,57 +101,6 @@ function DetailsMain(p: PlaceProps & { tab: 'needs' | 'board' | 'messages' | 'ch
 function DetailsBody({ tab, state, sources, actions }: PlaceProps & { tab: 'needs' | 'board' | 'messages' | 'changes' }) {
   return <Details tab={tab} fleet={state.fleet} machines={state.machines} now={state.now} pairing={actions.pairing} attention={state.attention} approvals={state.approvals} notice={state.notice} changed={state.changed} boards={state.boards} messages={state.messages} usage={state.usage} projects={state.projects} onOpen={actions.openAgent}
       onResolve={actions.resolve} stale={state.link !== 'live'} loadChanges={tab === 'changes' && state.link === 'live' ? sources.loadDiff : undefined} onReview={sources.loadDiff ? actions.review : undefined} onPane={sources.loadDiff ? (id) => actions.openTool('changes', id) : undefined} />;
-}
-
-// Needs you: the requests, the one that expires first on top (the second area's order, and the one the main area opens on).
-// A request with no deadline (expiresAtMs 0) waits after the ones that expire (agent-191's review of t-4271).
-const deadline = (x: { expiresAtMs: number }) => x.expiresAtMs || Infinity;
-export const needsOrder = (s: Pick<PanelState, 'approvals'>) => [...s.approvals].sort((a, b) => deadline(a) - deadline(b));
-// t-5470: Needs you's second area lists the requests and the agents that wait in their terminals; with neither it is not drawn.
-const needsNothing = (state: PanelState) => state.approvals.length === 0 && state.attention.length === 0;
-
-function NeedsSecond({ state, nav, actions }: PlaceProps) {
-  const list = needsOrder(state);
-  // t-5511: a row's right click is its agent's menu (never Allow or Deny: those stay on the signed request).
-  const menuFor = useAgentMenu('row');
-  const waiting = state.attention.filter((a) => !state.approvals.some((x) => x.agentId === a.id));
-  return <>
-    <SideTitle labelKey="attention-title" />
-    <div className="shell-list">
-      {list.map((x) => {
-        // t-4362 (a): the asking agent's avatar (the bell when the window does not know the agent) and the needs dot after how long it waited.
-        // The second line names the machine first, so a narrow list cuts the request's words, not where it runs (t-5394).
-        const a = state.fleet.find((f) => f.id === x.agentId);
-        return <ListRow key={x.id} current={nav.item === x.id} onClick={() => nav.go('needs', x.id)} menu={a ? menuFor(a) : undefined}
-          leading={a ? <AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" /> : <Icon name="bell" className="size-4 text-needs-you" />}
-          label={<span className="shell-two"><b>{x.agentName || x.machineName || x.action}</b><span>{x.machineName ? `${x.machineName} · ` : ''}{t(`office-asks-${askKind(x)}`)}</span></span>}
-          meta={<><AskTimes approval={x} className="shell-meta" /><span aria-hidden className="shell-dot shell-dot--needs" /></>} />;
-      })}
-      {waiting.map((a) => <ListRow key={a.id} onClick={() => actions.openAgent(a.id)} menu={menuFor(a)} leading={<span aria-hidden className="shell-dot shell-dot--needs" />}
-        label={<span className="shell-two"><b>{a.name}</b><span>{a.machine}{a.project ? ` · ${a.project}` : ''}</span></span>} />)}
-    </div>
-  </>;
-}
-
-// The chosen request whole (t-4271, NeedsRequest.tsx): the chosen one, else the one that expires first, as Board opens on a project; the
-// crumb and the row follow it. With no request, show the agents that wait or the main area's empty state.
-function NeedsMain(p: PlaceProps) {
-  const { item, go } = p.nav;
-  const list = needsOrder(p.state);
-  const one = list.find((x) => x.id === item) ?? list[0];
-  useEffect(() => { if (one && item !== one.id) go('needs', one.id, true); }, [one, item, go]);
-  const gives = useGiveNoticeCount();
-  if (!one && (p.state.attention.length || p.actions.pairing?.cards.length || p.state.notice || gives)) return <DetailsMain {...p} tab="needs" />;
-  if (!one) return <div className="shell-scroll" data-plugin-notice-needs="">
-    <EmptyState icon="check" title={t('attention-empty')} hint={t('shell-calm-needs-hint')} />
-  </div>;
-  const agent = p.state.fleet.find((a) => a.id === one.agentId);
-  const resolve = p.actions.resolve;
-  return <div className="shell-scroll">
-    {/* Keyed by the request: another one shown is a new card, whose dwell starts again (T44). */}
-    <NeedsRequest key={one.id} approval={one} agent={agent} project={agent?.project} stale={p.state.link !== 'live'} onOpen={agent ? () => p.actions.openAgent(agent.id) : undefined}
-      onResolve={resolve ? (ok, choice, always) => resolve(one, ok, choice, always) : undefined} />
-  </div>;
 }
 
 // Agents: one list, four groupings (the same preference Home's tiles follow); its head (filter, project, tabs) is the list's own.
@@ -452,7 +338,7 @@ function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page:
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', ...(id === 'changes' ? { count: changed.length } : {}) }))} current={page}
       label={t('projects-tabs')} onSelect={(id) => openBoardPage(board.projectId, id)} attrs={(id) => ({ 'data-project-view': id })} />
     {/* The columns are the scroll area's direct child, as before (shell.css `:has(> [data-board-frame])`), so they fill its height. */}
-    {page === 'overview' && <ProjectOverview board={board} state={state} onNeeds={() => p.nav.go('needs')} onOpen={(to) => openBoardPage(board.projectId, to)} />}
+    {page === 'overview' && <ProjectOverview board={board} state={state} onNeeds={() => p.nav.go('home')} onOpen={(to) => openBoardPage(board.projectId, to)} />}
     {page === 'columns' && <>
       <BoardRecovery board={board} />
       <BoardFilters board={board} />
@@ -475,8 +361,8 @@ function OfficeMain({ host }: PlaceProps) {
 }
 
 export const PLACES: readonly Place[] = [
-  { id: 'home', icon: 'home', labelKey: 'home-title', Second: HomeSecond, Main: HomeMain },
-  { id: 'needs', icon: 'bell', labelKey: 'attention-title', shortKey: 'shell-place-needs-short', count: needsCount, tone: 'needs', itemLabel: (s, id) => { const x = s.approvals.find((y) => y.id === id); return x ? askTitle(x) : undefined; }, Second: NeedsSecond, empty: needsNothing, Main: NeedsMain },
+  // t-11053 (ADR-0024 Amendment C): Home holds the queue, so it carries Needs you's count; the Needs you place is gone.
+  { id: 'home', icon: 'home', labelKey: 'home-title', count: needsCount, tone: 'needs', itemLabel: homeItemLabel, Second: HomeSecond, Main: HomeMain },
   { id: 'agents', icon: 'agents', labelKey: 'shell-place-agents', count: running, trail: agentsTrail, leave: ({ host }) => host.project?.choose(''), Second: AgentsSecond, Main: AgentsMain },
   { id: 'board', icon: 'board', labelKey: 'shell-place-board', count: doing, itemLabel: (s, id) => id === ALL_BOARDS ? t('shell-all-projects') : namedBoards(s).find((b) => sameProject(b.projectId, id))?.project, Second: BoardSecond, Main: BoardMain },
   chatPlace,

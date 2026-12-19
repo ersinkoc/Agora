@@ -192,12 +192,13 @@ it('keeps the Windows title bar through standalone and narrow app routes', async
 });
 
 describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140)', () => {
-  it('Home\'s list of what needs you', async () => {
+  // t-11053 (S5c): Home opens on the request, whole (NeedsRequest), from its queue.
+  it('Home\'s request, whole', async () => {
     await windowAs(MEMBER);
-    await until(() => expect(answers(document.querySelector('.fleet-ask'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    await until(() => expect(answers(document.querySelector('[data-needs-page]'))).toEqual([t('approval-deny'), t('approval-allow')]));
     again();
     await windowAs(VIEWER);
-    await until(() => expect(document.querySelector('.fleet-ask')?.textContent).toContain('src/auth.rs'));
+    await until(() => expect(document.querySelector('[data-needs-page]')?.textContent).toContain('src/auth.rs'));
     expect(answers(document.body)).toEqual([]);
   });
 
@@ -266,7 +267,7 @@ describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140
 
   it('an older hub (no role named) keeps the answers', async () => {
     await windowAs(UNSPECIFIED);
-    await until(() => expect(answers(document.querySelector('.fleet-ask'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    await until(() => expect(answers(document.querySelector('[data-needs-page]'))).toEqual([t('approval-deny'), t('approval-allow')]));
   });
 });
 

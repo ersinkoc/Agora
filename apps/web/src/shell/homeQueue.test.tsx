@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+// t-11053 (ADR-0024 Amendment C, concept A): Home's list is the queue: Needs you, Review, Unread messages, then the Overview, each group only when
+// it holds something. A report opens whole with the Board's own Read report, Accept and Return to Backlog; an unread row goes to Team chat; once
+// chosen, the Overview stays while a request arrives; under a request only the agents at work are listed, never one that waits.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { PanelState } from '../layout/panels';
+import type { HostActions } from '../layout/builtinPanels';
+import { BoardReviewContext } from '../components/BoardReview';
+import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from '../net/homeQueue';
+import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from '../net/view';
+import { PLACES } from './places';
+import { Shell } from './Shell';
+import type { PlaceProps } from './place';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  setLanguage('en');
+  localStorage.clear();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  document.body.replaceChildren();
+});
+
+const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
+  ({ id, name: `claude · ${id}`, accent: 'var(--agent-teal)', kind: 'claude', machine: 'laptop', machineId: 'n1', workspace: 'w', project: 'shop', projectId: 'shop', state: 'working', preview: '', terminal: true, ...over });
+const ask = (id: string, agentId: string, expiresAtMs = 0): ApprovalModel =>
+  ({ id, node: 'n1', localId: id, agentId, agentName: `claude · ${agentId}`, machineName: 'laptop', action: 'run_command', detail: 'cargo test', expiresAtMs }) as ApprovalModel;
+const report: BoardTaskModel = { id: 'shop:t-7', taskId: 't-7', title: 'Fix the login redirect', status: 'review', owner: 'codex · rose', review: { revision: 3, state: 'pending' } };
+const board = (tasks: BoardTaskModel[]): BoardModel => ({ projectId: 'shop', project: 'shop', folders: [], leases: [], tasks });
+const fleet = [agent('amber', { state: 'needs-you' }), agent('sky'), agent('teal'), agent('rose', { state: 'idle', unreadMessages: 1, unreadSinceMs: 0 })];
+const talk: MessageModel = { from: 'sky', fromId: 'sky', to: 'rose', toId: 'rose', body: 'hi', atMs: 5, crossMachine: false };
+
+type Go = PlaceProps['nav']['go'];
+const review = { read: vi.fn(), decide: vi.fn() };
+const draw = ({ item, approvals = [ask('r1', 'amber', 1000)], boards = [board([report])], messages = [talk], agents = fleet, go = vi.fn<Go>() }:
+  { item?: string; approvals?: ApprovalModel[]; boards?: BoardModel[]; messages?: MessageModel[]; agents?: AgentTileModel[]; go?: ReturnType<typeof vi.fn<Go>> } = {}) => {
+  const state: PanelState = { fleet: agents, machines: [], approvals, attention: [], changed: [], messages, boards, projects: [], now: 0, link: 'live' };
+  const actions = { openAgent: vi.fn(), openFromHome: vi.fn(), resolve: vi.fn(() => true) } as unknown as HostActions;
+  const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item, go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
+  act(() => root.render(<BoardReviewContext.Provider value={review}><Shell places={PLACES} props={props} start={null} end={null} /></BoardReviewContext.Provider>));
+  return { go, actions };
+};
+const list = () => host.querySelector('[data-home-queue]') as HTMLElement;
+const main = () => host.querySelector('main') as HTMLElement;
+const groups = () => [...list().querySelectorAll('.kit-group')].map((g) => [g.querySelector('.kit-group__label')?.textContent, g.querySelector('.kit-count')?.textContent]);
+const rowNamed = (text: string) => [...list().querySelectorAll<HTMLElement>('.kit-row')].find((r) => r.textContent?.includes(text));
+
+describe("Home's queue", () => {
+  it('lists Needs you, Review and Unread under their counts, then the Overview row last', () => {
+    draw({ item: homeNeedsItem('r1') });
+    expect(groups()).toEqual([['Needs you', '1'], ['Review', '1'], ['Unread messages', '1']]);
+    const rows = [...list().querySelectorAll('.kit-row')];
+    expect(rows.at(-1)?.hasAttribute('data-overview')).toBe(true);
+    expect(rows.at(-1)?.textContent).toContain('Overview');
+    expect(list().querySelector('.kit-count--needs')?.textContent).toBe('1');
+  });
+
+  it('leaves out a group with nothing in it, and has no projects or machines of its own', () => {
+    draw({ item: HOME_OVERVIEW, approvals: [], boards: [], messages: [] });
+    // Only amber, which waits in its terminal, and the Overview: no Review and no Unread group.
+    expect(groups()).toEqual([['Needs you', '1']]);
+    expect(list().querySelectorAll('.kit-row')).toHaveLength(2);
+    expect(list().querySelector('[data-shell-project]')).toBeNull();
+  });
+
+  it('opens a report whole: who reported what, its Review state, and the Board’s own Read report', () => {
+    const { go } = draw({ approvals: [] });
+    expect(go).toHaveBeenCalledWith('home', homeReviewItem('shop:t-7'), true);
+    draw({ item: homeReviewItem('shop:t-7'), approvals: [] });
+    expect(main().querySelector('h2')?.textContent).toBe('Fix the login redirect');
+    expect(main().textContent).toContain('shop · codex · rose');
+    expect([...main().querySelectorAll('button')].map((b) => b.textContent)).toContain('Read report');
+    expect(rowNamed('Fix the login redirect')?.getAttribute('aria-current')).toBe('true');
+  });
+
+  it('lists no report this window cannot decide', () => {
+    const { go } = draw({ approvals: [], boards: [{ ...board([report]), frozen: true }] });
+    // Home falls back to its Overview without writing it as a choice (a request that comes next still opens).
+    expect(go).not.toHaveBeenCalled();
+    expect(rowNamed('Overview')?.getAttribute('aria-current')).toBe('true');
+    expect(groups().map((g) => g[0])).not.toContain('Review');
+  });
+
+  it('goes to Team chat from an unread row, never draws the talk here', () => {
+    const { go } = draw({ item: HOME_OVERVIEW });
+    act(() => rowNamed('1 unread')?.click());
+    expect(go).toHaveBeenLastCalledWith('chat', expect.stringContaining('rose'));
+    expect(host.querySelector('[data-home-unread-more]')).toBeNull();
+  });
+
+  it('lists the latest five unread and links Team chat for the rest, under the head with Team chat\'s count', () => {
+    const readers = Array.from({ length: 7 }, (_, i) => agent(`r${i}`, { state: 'idle', unreadMessages: 1, unreadSinceMs: 0 }));
+    const talks = readers.map((a, i): MessageModel => ({ from: 'sky', fromId: 'sky', to: a.id, toId: a.id, body: 'hi', atMs: 10 + i, crossMachine: false }));
+    const { go } = draw({ item: HOME_OVERVIEW, approvals: [], boards: [], messages: talks, agents: [agent('sky'), ...readers] });
+    expect(groups()).toEqual([['Unread messages', '7']]);
+    expect([...list().querySelectorAll('.kit-row__sub')].filter((x) => x.textContent === '1 unread')).toHaveLength(5);
+    const more = host.querySelector<HTMLButtonElement>('[data-home-unread-more]');
+    expect(more?.textContent).toBe('Open Team chat');
+    act(() => more?.click());
+    expect(go).toHaveBeenLastCalledWith('chat');
+  });
+
+  it('keeps the Overview once chosen while a request waits, and shows its agents without a request card', () => {
+    const { go } = draw({ item: HOME_OVERVIEW });
+    expect(go).not.toHaveBeenCalled();
+    expect(main().querySelector('[data-home-head]')).not.toBeNull();
+    expect(main().textContent).not.toContain('Allow');
+    const titles = [...main().querySelectorAll('.fleet-home-group__title')].map((h) => h.firstChild?.textContent);
+    expect(titles.slice(0, 2)).toEqual(['Needs you', 'Working']);
+  });
+
+  it('lists under a request only the agents at work, never the one that waits', () => {
+    draw({ item: homeNeedsItem('r1') });
+    const working = main().querySelector('[data-home-working]') as HTMLElement;
+    expect(working.querySelector('.kit-count')?.textContent).toBe('2');
+    expect(working.textContent).toContain('claude · sky');
+    expect(working.textContent).not.toContain('claude · amber');
+  });
+
+  it('opens on what runs out first again once the chosen request is gone', () => {
+    const { go } = draw({ item: homeNeedsItem('gone'), approvals: [ask('r2', 'amber', 5000)] });
+    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('r2'), true);
+  });
+});

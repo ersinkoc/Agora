@@ -168,6 +168,7 @@ import { useOnScreen } from './net/onScreen';
 import { AnswerHoldsProvider } from './components/useAnswerGuard';
 import { attentionList } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
+import { homeNeedsItem } from './net/homeItem';
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, panelAvailable } from './layout/panels';
 import { addressOfPlace, placeOfAddress } from './net/placeAddress';
@@ -1626,7 +1627,7 @@ export function App() {
     // Agents, and a request to join goes to Home, where the window for new machines is.
     if (shellDrawn) {
       if (!atWindow) go('#/');
-      if (it.kind === 'approval') requestPlace('needs', it.approval.id);
+      if (it.kind === 'approval') requestPlace('home', homeNeedsItem(it.approval.id));
       else if (it.kind === 'agent') requestPlace('agents', it.agent.id);
       else requestPlace('home');
       return;
