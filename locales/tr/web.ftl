@@ -435,6 +435,7 @@ team-role-badge-away = { $role }: { $state }
 team-state-not-running = Çalışmıyor
 team-state-offline = Çevrimdışı
 team-state-unseen = Bu pencerede gösterilmiyor
+team-state-restarted = Yeniden başladı
 # t-5807: Haritanın Ekip sekmesi, projenin ekibi yukarıdan aşağıya.
 map-tabs = Haritanın gösterdiği
 map-tab-fleet = Genel durum
@@ -457,6 +458,7 @@ team-map-bound = Bu çalışma
 team-map-bound-hint = Rolü şu anda gördüğünüz çalışmaya ait.
 team-leader-not-running = Lider çalışmıyor
 team-leader-offline = Lider çevrimdışı
+team-leader-restarted = Lider yeniden başladı
 team-member-unseen = { $machine } üzerinde { $agent }
 team-role-about = Bu rol ne yapar
 team-role-leader-about = Projenin işlerini koordine edin. Panoyu ve kimlerin müsait olduğunu kontrol edin, sıradaki teslimatları netleştirin, kararları ve engelleri proje sahibine bildirin. Bu çalıştırmada size açık olan pano işlemlerini kullanın. Onay gereken kararları proje sahibine iletin.

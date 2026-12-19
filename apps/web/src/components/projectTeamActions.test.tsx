@@ -168,6 +168,9 @@ describe('ADR-0155 the owner changes the team', () => {
     show({ agents: [agent('agent-1', 1, 21), agent('agent-2', 2, 12)] });
     const row = document.querySelector('[data-team-member="m1/agent-1"]');
     expect(row?.getAttribute('data-team-state')).toBe('not-running');
+    // t-9208: it runs (a new run the role is not given to yet), so it does not say "not running".
+    expect(row?.textContent).toContain('Leader restarted');
+    expect(row?.textContent).not.toContain('not running');
     await click(row?.querySelector('[data-team-actions]'));
     await click(row?.querySelector('[data-team-action="current-run"]'));
     expect([sent[0]?.body.teamRoleSet?.role, runHex(sent[0]?.body.teamRoleSet?.expectedRunId ?? undefined)]).toEqual([agora.v1.TeamRole.TEAM_ROLE_LEADER, hex(21)]);

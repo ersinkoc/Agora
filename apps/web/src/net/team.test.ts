@@ -229,7 +229,8 @@ describe('t-5806 roles wherever an agent is named', () => {
     ];
     expect([...agentRoles([one, other], agents, new Set(['m1']))]).toEqual([
       ['m1/a1', { role: 'leader' }],
-      ['m1/a2', { role: 'developer', away: 'not-running' }],
+      // t-9208: it runs again under a run the role is not given to yet.
+      ['m1/a2', { role: 'developer', away: 'restarted' }],
       ['m2/b1', { role: 'reviewer', away: 'offline' }],
     ]);
     // A closed agent keeps its role, away.

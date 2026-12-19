@@ -261,7 +261,7 @@ export function rolesByAgent(team: TeamV | undefined, agents: readonly TeamAgent
 }
 
 /** t-5806: an agent's role where it is named, and why its run is not the one at work when it is not (`RoleBadge`'s `away`). */
-export interface AgentRoleV { role: TeamRoleName; away?: 'not-running' | 'offline' }
+export interface AgentRoleV { role: TeamRoleName; away?: 'not-running' | 'restarted' | 'offline' }
 
 /**
  * t-5806: every shown agent's team role across the window's teams, by agent tile id (`<node>/<agent>`), as `teamRows` matches it: its first
@@ -274,10 +274,18 @@ export function agentRoles(teams: Iterable<TeamV> | undefined, agents: readonly 
     if (team.stale) continue;
     for (const row of teamRows(team, agents, online)) {
       if (!row.agent) continue;
-      roles.set(row.agent.id, { role: row.member.role, ...(row.state === 'live' ? {} : { away: row.state === 'offline' ? 'offline' : 'not-running' }) });
+      roles.set(row.agent.id, { role: row.member.role, ...(row.state === 'live' ? {} : { away: row.state === 'offline' ? 'offline' : runsAgain(row) ? 'restarted' : 'not-running' }) });
     }
   }
   return roles;
+}
+
+/**
+ * t-9208: a member whose agent runs again under a run the role is not given to yet (ADR-0155 point 1: a new run has no binding until the
+ * owner gives it the role): it is running, so it is "restarted", not "not running"; the Team tab offers the role to that run.
+ */
+export function runsAgain(row: TeamRow<TeamAgentLike>): boolean {
+  return row.state === 'not-running' && !!row.agent && !row.agent.closed && !!row.agent.runId?.length && !!row.member.boundRun;
 }
 
 /** The team's rows, leader first, then by role; each with the agent this window shows for it, if any. */

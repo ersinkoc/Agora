@@ -458,6 +458,7 @@ team-role-badge-away = { $role }: { $state }
 team-state-not-running = Not running
 team-state-offline = Offline
 team-state-unseen = Not shown in this window
+team-state-restarted = Restarted
 # t-5807: the Map's Team tab, the project's team drawn top-down.
 map-tabs = What the map shows
 map-tab-fleet = Fleet
@@ -480,6 +481,7 @@ team-map-bound = This run
 team-map-bound-hint = Its role belongs to the run you see now.
 team-leader-not-running = Leader not running
 team-leader-offline = Leader offline
+team-leader-restarted = Leader restarted
 team-member-unseen = { $agent } on { $machine }
 team-role-about = What this role does
 team-role-leader-about = Coordinate the project's work. Check the board and who is available, clarify the next deliverables, and keep the owner informed of decisions and blockers. Use the board actions available to your current run. Ask the owner for decisions that require their approval.

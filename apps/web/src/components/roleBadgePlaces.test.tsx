@@ -38,7 +38,7 @@ afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); se
 const run = (byte: number) => new Uint8Array(16).fill(byte);
 const tile = (id: string, name: string, first: number, live: number): AgentTileModel => ({ id: `m1/${id}`, name, kind: 'claude', accent: 'var(--agent-teal)',
   machine: 'm1', machineId: 'm1', workspace: '/w', project: 'agora', projectId: 'p', state: 'working', preview: '', firstRunId: runHex(run(first)), runId: run(live) });
-// The leader runs its bound run; the reviewer was restarted (another run); the third agent has no role.
+// The leader runs its bound run; the reviewer was restarted (another run, t-9208: "Restarted", not "Not running"); the third agent has no role.
 const fleet = [tile('a1', 'claude · amber', 1, 11), tile('a2', 'codex · teal', 2, 99), tile('a3', 'gemini · sky', 3, 13)];
 const team: TeamV = { projectId: 'p', writer: '', version: '3', members: [
   { identity: { node: 'm1', agent: 'a1', firstRun: runHex(run(1))! }, role: 'leader', boundRun: runHex(run(11)) },
@@ -47,7 +47,7 @@ const team: TeamV = { projectId: 'p', writer: '', version: '3', members: [
 const source: TeamSource = { teams: new Map([[teamKey('p', ''), team]]), agents: fleet, online: new Set(['m1']), speaks: () => true };
 const draw = (node: React.ReactNode) => act(() => root.render(<TeamContext.Provider value={source}>{node}</TeamContext.Provider>));
 const said = (b: Element | null | undefined) => b && `${b.getAttribute('data-team-role-badge')}${b.hasAttribute('data-team-role-away') ? ` ${b.getAttribute('data-team-role-away')}` : ''}`;
-const EXPECTED = ['leader', 'reviewer not-running', null];
+const EXPECTED = ['leader', 'reviewer restarted', null];
 
 describe('t-5806 a role badge wherever an agent is named', () => {
   it('the sidebar row, in a word that is an icon where the row is narrow', () => {
@@ -60,7 +60,7 @@ describe('t-5806 a role badge wherever an agent is named', () => {
     const [icon, word] = [...(badge('a1')?.children ?? [])];
     expect([word?.textContent, word?.className]).toEqual(['Leader', '@max-[15rem]:sr-only']);
     expect([icon?.tagName, icon?.getAttribute('aria-hidden')]).toEqual(['svg', 'true']);
-    expect(badge('a2')?.getAttribute('title')).toBe('Reviewer: Not running');
+    expect(badge('a2')?.getAttribute('title')).toBe('Reviewer: Restarted');
   });
 
   it('Team chat\'s author line', () => {
@@ -73,7 +73,7 @@ describe('t-5806 a role badge wherever an agent is named', () => {
   it('the map\'s agent, in its name and tooltip too', () => {
     draw(<FleetMap machines={[{ id: 'm1', name: 'm1', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: 1 }]} fleet={fleet} messages={[]} onOpen={() => {}} />);
     const agents = [...host.querySelectorAll('.fleet-map__agent')];
-    expect(agents.map((g) => g.querySelector('title')?.textContent)).toEqual(['claude · amber · Leader · Working', 'codex · teal · Reviewer: Not running · Working', 'gemini · sky · Working']);
+    expect(agents.map((g) => g.querySelector('title')?.textContent)).toEqual(['claude · amber · Leader · Working', 'codex · teal · Reviewer: Restarted · Working', 'gemini · sky · Working']);
     expect(agents.map((g) => said(g.querySelector('[data-team-role-badge]')))).toEqual(EXPECTED);
     expect(agents[0]?.getAttribute('aria-label')).toContain('Leader');
   });
@@ -83,7 +83,7 @@ describe('t-5806 a role badge wherever an agent is named', () => {
     draw(<TeamChatComposer fleet={fleet} />);
     act(() => { host.querySelector<HTMLButtonElement>('.team-composer__to button[aria-haspopup="menu"]')!.click(); });
     const items = [...document.querySelectorAll('[role="menu"] [role="menuitemradio"]')].map((b) => b.textContent);
-    expect(items).toEqual(['Everyone in agora', 'claude · amberLeader', 'codex · tealReviewer: Not running', 'gemini · sky']);
+    expect(items).toEqual(['Everyone in agora', 'claude · amberLeader', 'codex · tealReviewer: Restarted', 'gemini · sky']);
   });
 
   it('the pane\'s head', () => {

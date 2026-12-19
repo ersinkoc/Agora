@@ -3,7 +3,7 @@ import { t } from '../../i18n';
 import type { TeamRoleName } from '../../net/team';
 
 /** Why a role's agent is not the one at work now: its run is not the one the team bound, or its machine is not connected. */
-export type RoleAway = 'not-running' | 'offline';
+export type RoleAway = 'not-running' | 'restarted' | 'offline';
 
 /** t-5806: a role in words, as a picker's quiet hint or a name's tooltip says it: "Leader", "Leader not running", "Developer: Offline". */
 export function roleWords(role: TeamRoleName | undefined, away?: RoleAway): string | undefined {

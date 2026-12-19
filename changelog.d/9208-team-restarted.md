@@ -1,0 +1,1 @@
+- The Team tab and an agent's role chip say **Restarted** for a role whose agent runs again under a new run, instead of **Not running**; the member's **⋯** still offers **Give the role to its current run** (t-9208).

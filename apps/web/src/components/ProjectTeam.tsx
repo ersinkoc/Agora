@@ -16,7 +16,7 @@ import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
-import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
+import { TEAM_ROLES, runsAgain, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamIneligible, teamRefusal, teamRequest, type IneligibleCandidate, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { forgetRoleStart, roleStartRows, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { resetAtText } from '../net/quota';
@@ -70,6 +70,8 @@ export function useTeamTab(board: Pick<BoardModel, 'writer' | 'teamWriter'>): bo
 
 
 function stateWords(row: TeamRow<AgentTileModel>): string {
+  // t-9208: the agent runs again under a run the role is not given to yet; the member's actions offer the role to that run.
+  if (runsAgain(row)) return t(row.member.role === 'leader' ? 'team-leader-restarted' : 'team-state-restarted');
   if (row.member.role === 'leader' && row.state === 'not-running') return t('team-leader-not-running');
   if (row.member.role === 'leader' && row.state === 'offline') return t('team-leader-offline');
   return t(`team-state-${row.state}`);
