@@ -689,11 +689,23 @@ mod tests {
             .iter()
             .any(|l| l.port == port));
         drop(listener);
-        assert!(!scan
-            .round(|| vec![me])
-            .unwrap()
-            .iter()
-            .any(|l| l.port == port));
+        // This binary's tests run in parallel in this one process: another of them may be given the freed port at once and hold it for
+        // a moment, which is again a listener of this pid. So the port must be gone within a short while, not at the very next round.
+        let gone = (0..40).any(|_| {
+            let gone = !scan
+                .round(|| vec![me])
+                .unwrap()
+                .iter()
+                .any(|l| l.port == port);
+            if !gone {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            gone
+        });
+        assert!(
+            gone,
+            "port {port} still listened on by this process 2 s after its listener was dropped"
+        );
     }
 
     /// Measurement for ADR-0088 Amendment B on Windows (run by hand: `--ignored --nocapture`): the two table reads, a round with
