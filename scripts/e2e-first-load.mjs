@@ -1,7 +1,7 @@
 // A new person's first window (follow-ups, t-4097's leftovers): every other browser script starts its shell on Agents (`chooseFrame`),
 // so none sees the window a person gets with nothing stored but the sign-in. Here a real hub and node, and a window with no frame, place
 // or grouping chosen: it must draw the window shell (the default, t-3703) on Home, with Home in front in the icon bar and its main area
-// drawn, and no page error. AGORA_E2E_FRAME is not read: a first load has no frame chosen.
+// drawn, and no page error.
 // The sign-in screen comes from the entry alone (t-6575): before the code is typed, the window is not drawn, its chunk is fetched only
 // after the form's first paint (in idle time, so before the sign-in), and once; after the sign-in the window draws from it; after a
 // reload with the session stored the sign-in screen is never drawn. Run at 1440 × 900 and in the phone frame (390 × 844).

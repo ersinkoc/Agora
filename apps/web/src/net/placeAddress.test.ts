@@ -33,8 +33,18 @@ describe('placeOfAddress', () => {
     // t-11057: the old filter folders keep their address; Team chat opens All messages with that chip on (or Show activity, for activity).
     for (const filter of ['from-me', 'needs-reply', 'activity']) expect(placeOfAddress(`#/chat/${filter}`)).toEqual({ place: 'chat', item: filter });
   });
+  it('keeps old Settings links and opens catalogs and activity inside their sections', () => {
+    for (const [hash, item] of [
+      ['#/device/flows', 'flows'], ['#/device/passkeys', 'passkeys'], ['#/theme', 'appearance'],
+      ['#/catalog', 'appearance/catalog'], ['#/catalog/plugins', 'plugins/catalog'], ['#/audit', 'audit'],
+      ['#/settings/terminal/terminal-history', 'terminal/terminal-history'],
+    ] as const) expect(placeOfAddress(hash), hash).toEqual({ place: 'settings', item });
+    for (const address of ['#/settings', '#/device', '#/settings/%zz', '#/settings/a%2Fb']) {
+      expect(placeOfAddress(address)).toEqual({ place: 'settings' });
+    }
+  });
   it('leaves what is not a place’s address to the rest of the window', () => {
-    for (const h of ['', '#', '#/', '#/demo', '#/agent/a1', '#/machines', '#/machines/laptop', '#/settings', '#/device', '#/device/flows', '#/audit', '#/gallery', '#/boards', '#/needsyou', '#/homes']) {
+    for (const h of ['', '#', '#/', '#/demo', '#/agent/a1', '#/machines', '#/machines/laptop', '#/gallery', '#/boards', '#/needsyou', '#/homes']) {
       expect(placeOfAddress(h), h).toBeUndefined();
     }
   });
@@ -49,11 +59,11 @@ describe('placeOfAddress', () => {
 
 describe('addressOfPlace (S2: the address the shell writes)', () => {
   it('writes the new form, and reading it back gives the same place and item', () => {
-    const moves: [PlaceId, string | undefined][] = [['home', undefined], ['needs', undefined], ['needs', 'ap-7'], ['agents', undefined], ['agents', 'laptop:a1'],
+    const moves: [PlaceId, string | undefined][] = [['settings', undefined], ['settings', 'appearance/catalog'], ['settings', 'terminal/a b'], ['settings', 'a:1/b/c'], ['home', undefined], ['needs', undefined], ['needs', 'ap-7'], ['agents', undefined], ['agents', 'laptop:a1'],
       ['board', undefined], ['board', 'id:4f2c'], ['chat', undefined], ['chat', 'm-12'], ['board', 'a/b c?#d']];
     for (const [place, item] of moves) {
       const address = addressOfPlace(place, item);
-      expect(address, `${place} ${item}`).toMatch(/^#\/(home|agents|projects|chat)(\/|$)/);
+      expect(address, `${place} ${item}`).toMatch(/^#\/(home|agents|projects|chat|settings)(\/|$)/);
       expect(placeOfAddress(address), address).toEqual(item === undefined ? { place } : { place, item });
     }
     expect(addressOfPlace('board', 'id:4f2c')).toBe('#/projects/id%3A4f2c');
@@ -62,11 +72,11 @@ describe('addressOfPlace (S2: the address the shell writes)', () => {
     expect(addressOfPlace('board', '*')).toBe('#/projects/*');
     expect(placeOfAddress('#/projects/*')).toEqual({ place: 'board', item: '*' });
   });
-  it('keeps the old address of the places that move later, and the window’s for Machines and Settings', () => {
+  it('keeps the old address of the places that move later, and the window’s for Machines', () => {
     expect(addressOfPlace('usage')).toBe('#/usage');
     expect(addressOfPlace('office')).toBe('#/office');
     for (const place of ['usage', 'office'] as const) expect(placeOfAddress(addressOfPlace(place))).toEqual({ place });
     expect(addressOfPlace('machines', 'laptop')).toBe('#/');
-    expect(addressOfPlace('settings', 'appearance')).toBe('#/');
+    expect(addressOfPlace('settings', 'terminal/a b')).toBe('#/settings/terminal/a%20b');
   });
 });

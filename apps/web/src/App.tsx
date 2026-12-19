@@ -76,6 +76,8 @@ import { ReachSettings } from './components/ReachSettings';
 import { loadReach, openAddress } from './net/hubReach';
 import { Console, type ConsoleProject } from './components/Console';
 import type { SettingsHost } from './shell/place';
+import { shownBoard } from './shell/places';
+import { boardPageOf, openBoardPage } from './shell/boardProject';
 import { settingsTarget } from './shell/places/settings/sections';
 import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
@@ -149,7 +151,7 @@ import { presetsSync } from './net/presetsSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
-import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
+import { PhoneAgent, PhoneBar, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview, usePhone } from './phone/Phone';
 import { PHONE_DETAILS, PHONE_MORE, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, needsYou, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
@@ -157,7 +159,7 @@ import { CopyRefusedNotice } from './components/CopyRefusedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
 import { clearReloadDrafts } from './net/reloadDrafts';
-import { ownAddress, useShellOn, writeAddress } from './shell/nav';
+import { ownAddress, writeAddress } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
 import { soundPrefs } from './net/sounds';
@@ -168,8 +170,7 @@ import { requestPanel, requestPlace, requestProject, requestTool } from './layou
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, panelAvailable } from './layout/panels';
 import { addressOfPlace, placeOfAddress } from './net/placeAddress';
-import { boardPageOf, openBoardPage } from './shell/boardProject';
-import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
+import { decodeHash, isMachinesHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
 import { SettingsScreens } from './pages/SettingsScreens';
 import { themeStore } from './themes/store';
 import { themeName } from './themes/messages';
@@ -179,7 +180,6 @@ import { keyStore } from './keys/store';
 import { IS_MAC } from './keys/strokes';
 import { ariaKey, commandLabel, shownKey, useKeymap } from './keys/view';
 import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
-import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
 import { AGORA_VERSION, pluginStore } from './plugins/store';
 import { FlowContext, type FlowSource } from './flows/flowSource';
@@ -271,13 +271,13 @@ export function App() {
   const phoneNow = useRef(phone);
   useEffect(() => { phoneNow.current = phone; }, [phone]);
   // Under the shell a request has one home (ADR-0024 Amendment A): Home's card, the Needs you place and its count; no card over the window.
-  const shellOn = useShellOn();
   const demoAgentUpdatesHere = useDemoAgentUpdates();
   // The shell is drawn only by the window (Console) on a larger screen: pages without it (This device, My machines, …) keep every surface.
-  const shellDrawn = shellOn && !phone;
+  const shellDrawn = !phone;
   // Under the shell a place's address (S2: `#/projects/<id>`, …) is the window itself, as the bare `#/` and the demo page's are: going "back
   // to the window" from there moves nothing.
-  const inPlace = shellDrawn && placeOfAddress(hash) !== undefined;
+  const address = useMemo(() => placeOfAddress(hash), [hash]);
+  const inPlace = shellDrawn && address !== undefined;
   const atWindow = inPlace || ['', '#/', '#/demo'].includes(hash);
   const [cardDesigns, setCardDesigns] = useState(false);
   const openCardDesigns = useCallback(() => setCardDesigns(true), []);
@@ -1273,8 +1273,7 @@ export function App() {
     return () => { current = false; };
   }, [anchorWorkspaceKeys]);
   // The development page and #/demo show sample boards (t-3703); a hub's window shows only its own.
-  // The demo's boards in the shell and on a phone (t-4361: the phone's Board place draws a project's tasks); the old frame's demo has none.
-  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub || !(shellOn || phone) ? [] : demo?.demoBoards ?? []; }, [live, hub, shellOn, phone, agentNames, anchorWorkspaces, demo]);
+  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub ? [] : demo?.demoBoards ?? []; }, [live, hub, agentNames, anchorWorkspaces, demo]);
   // ADR-0130: the owner and members read accepted-task notices from their visible Review-enabled projects.
   const noticesOwner = !!api && role === 'owner';
   const noticeList = useProjectNotices(api?.command, live, role === 'owner' || role === 'member', link === 'live');
@@ -1634,11 +1633,12 @@ export function App() {
     const agent = it.kind === 'pair' ? undefined : it.agent;
     if (agent) { open(agent.id); return; }
     go('#/');
-    if (!phone) requestPanel('fleet');
   }, [go, open, phone, hash, shellDrawn, atWindow]);
-  // The theme editor is a panel of the window: from any other page, back to the window first.
-  // A phone has no panels: there the editor is a screen of its own (ADR-0067 rung 2).
-  const editTheme = useCallback(() => { if (phone) { go('#/theme'); return; } if (!atWindow) go('#/'); requestPanel('theme'); }, [go, atWindow, phone]);
+  // The editor is a detail of Appearance on either layout. Keep the demo address intact.
+  const editTheme = useCallback(() => {
+    if (!phone && hash === '#/demo') requestPlace('settings', 'appearance/editor');
+    else go('#/settings/appearance/editor');
+  }, [go, hash, phone]);
   // Home is what Console / PhoneHome draw (the chain below); any other page gets requests as queued floating cards.
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
@@ -1654,33 +1654,43 @@ export function App() {
   // ADR-0172 (t-6009): the GitHub tab's connect on demo data, the review surface for its screenshots; treated as the Settings demo is.
   const githubDemo = hash === '#/gallery/github';
   const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo;
-  // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
-  const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
-  // t-3703: under the shell Settings is a place. An old address (#/device[/<section>] or #/settings: a link, a bookmark, Settings >
-  // Keyboard's way in, an older desktop app's ⌘,) opens the place on its section (Machines for `machines`) and the address goes back to
-  // the window. Without the shell (the old frame, a phone) it is still the page.
-  const settingsPage = isSettingsHash(hash) && !shellDrawn;
-  useEffect(() => {
-    if (!shellDrawn || !isSettingsHash(hash)) return;
-    const to = settingsSelection(hash.split('/').slice(2).join('/'));
-    window.location.replace('#/');
-    if (to && 'place' in to) requestPlace(to.place);
-    else requestPlace('settings', to?.row ? `${to.section}/${to.row}` : to?.section);
-  }, [hash, shellDrawn]);
-  // ADR-0024 Amendment C: under the shell a place's address opens that place on its item: a link, a notification, Back and Forward. An old
-  // address (#/needs, #/board, #/changes, #/usage, #/office, #/messages, #/approvals/<id>, t-11050) first takes its new form in place.
-  // The address the shell itself just wrote (a person's move, S2) is where it is already, so nothing is asked again.
+  const openSettingsFlow = useCallback(() => {
+    const id = shownBoard(boardList, consoleProject?.id);
+    if (id) openBoardPage(id, 'flow');
+    requestPlace('board', id);
+  }, [boardList, consoleProject?.id]);
+  // The phone keeps its own history. The shell replaces legacy links and keeps a section or row in the address.
+  const settingsPage = phone && address?.place === 'settings';
+  const settingsPath = address?.item ?? '';
+  const flowFromAddress = useRef(openSettingsFlow);
+  flowFromAddress.current = openSettingsFlow;
   useEffect(() => {
     const own = ownAddress(hash);
-    const to = shellDrawn ? placeOfAddress(hash) : undefined;
-    if (!to || own) return;
-    // A project's tab (#/projects/<id>/<tab>, and #/changes: All projects' Changes) opens before the place does.
-    const page = to.place === 'board' && to.item ? boardPageOf(to.section) : undefined;
-    if (page && to.item) openBoardPage(to.item, page);
-    writeAddress(addressOfPlace(to.place, to.item), true);
-    requestPlace(to.place, to.item);
-  }, [hash, shellDrawn]);
-  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
+    if (!shellDrawn || !address || own) return;
+    let { place, item } = address;
+    if (place === 'settings') {
+      if (item === 'updates') {
+        window.location.replace('#/machines');
+        return;
+      }
+      const selected = settingsSelection(item);
+      if (selected && 'place' in selected) {
+        if (selected.place === 'board') {
+          flowFromAddress.current();
+          return;
+        }
+        place = selected.place;
+        item = undefined;
+      } else {
+        item = selected?.row ? `${selected.section}/${selected.row}` : selected?.section;
+      }
+    }
+    const page = place === 'board' && item ? boardPageOf(address.section) : undefined;
+    if (page && item) openBoardPage(item, page);
+    writeAddress(addressOfPlace(place, item), true);
+    requestPlace(place, item);
+  }, [address, hash, shellDrawn]);
+  const showsHome = current === undefined && hash !== '#/gallery' && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
   const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
@@ -1688,7 +1698,7 @@ export function App() {
   useEffect(() => () => { if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current); }, []);
   const showPairing = useCallback(() => {
     go('#/');
-    if (shellDrawn) requestPlace('home'); else if (!phone) requestPanel('fleet');
+    if (shellDrawn) requestPlace('home');
     if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current);
     pairingFocusTimer.current = window.setTimeout(() => {
       pairingFocusTimer.current = undefined;
@@ -1715,7 +1725,7 @@ export function App() {
       setClipboardOpening({ owner: clipboard });
     } } : false,
     'attention.next': { run: next },
-    'go.home': { run: () => { go('#/'); if (shellDrawn) requestPlace('home'); else if (!phone) requestPanel('fleet'); } },
+    'go.home': { run: () => { go('#/'); if (shellDrawn) requestPlace('home'); } },
     'agent.start': hub && changes ? { run: () => { toWindow(); openStart(); } } : false,
     // ADR-0096: "Start Helper" with the default ready agent (Settings → Helper); without a usable preset it is not offered.
     'helper.start': hub && changes && helperPreset ? { run: () => { toWindow(); openReady(helperPreset); }, label: t('palette-start-ready', { name: readyName(helperPreset) }) } : false,
@@ -1737,11 +1747,11 @@ export function App() {
     // Under the shell, Settings is a place of the window (t-3703); This device's page stays for old links and the phone.
     'go.settings': shellDrawn ? { run: () => { toWindow(); requestPlace('settings'); } } : extra('settings'),
     'go.keyboard': { run: () => go('#/device/keyboard') },
-    'go.audit': hub ? { run: () => go('#/audit') } : false,
+    'go.audit': hub && role === 'owner' ? { run: () => go('#/audit') } : false,
     // The language, here as in Settings (the title bar has no picker of its own: visual pass 2026-11, finding 13).
     ...Object.fromEntries((['system', 'en', 'tr'] as const).map((l) => [`language.${l}`, { run: () => { chooseLanguage(l); } }])),
     'theme.editor': { run: editTheme },
-    'chat.everyone': everyone && (phone || shellDrawn) ? { run: () => {
+    'chat.everyone': everyone ? { run: () => {
       if (phone) go(chatHash('everyone'));
       else { toWindow(); requestPlace('chat', 'everyone'); }
     } } : false,
@@ -1855,7 +1865,7 @@ export function App() {
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
   const needsSignIn = (!hub || locked) && !import.meta.env.DEV && hash !== '#/gallery' && hash !== '#/demo' && !settingsDemo;
   // Keep the claim across routes with app headers. Sign-in and standalone demos keep the system frame.
-  const ownsFrame = useOwnFrame(window, !needsSignIn && hash !== '#/gallery' && !catalogTab && !settingsDemo);
+  const ownsFrame = useOwnFrame(window, !needsSignIn && hash !== '#/gallery' && !settingsDemo);
   if (needsSignIn) {
     return <SignInPage onSubmit={trySignIn} onPasskey={passkeysSupported() ? trySignInPasskey : undefined} notice={signInNotice ? t(signInNotice) : undefined} passwordRequired={info.passwordRequired} key={linkCode ?? ''} initialCode={linkCode} locked={locked} approval={signInApproval} onAsk={() => { void askOwner(); }} onAskAgain={() => { void askOwner(); }} />;
   }
@@ -1894,10 +1904,17 @@ export function App() {
     ? { loadKinds: deviceProps.loadKinds, loadVersions: loadAgentVersions, selfUpdates: deviceProps.selfUpdates }
     : !hub && demoAgentUpdates() ? demoAgentUpdatesHere : undefined;
   const settingsHost: SettingsHost = {
-    reach: { hub: !!hub, agents: !!deviceProps.loadKinds, shared: !!deviceProps.shared },
+    openFlow: openSettingsFlow,
+    openUpdates: () => go('#/machines'),
+    reach: { hub: !!hub, audit: !!hub && role === 'owner', agents: !!deviceProps.loadKinds, shared: !!deviceProps.shared },
     waiting: deviceProps.others?.filter((d) => d.waiting && !d.removed).length ?? 0,
     // Only a section Settings knows reaches the page; any other word draws nothing.
-    draw: (section) => { const to = settingsTarget(section); return to && 'section' in to ? <DevicePage {...deviceProps} only={to.section} /> : undefined; },
+    draw: (section) => {
+      const to = settingsTarget(section);
+      if (!to || !('section' in to)) return;
+      if (to.section === 'audit') return hub && role === 'owner' ? <AuditPage load={(who) => loadAudit(hub.token, who)} /> : null;
+      return <DevicePage {...deviceProps} only={to.section} />;
+    },
   };
 
   return (
@@ -1973,8 +1990,8 @@ export function App() {
     <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage owner={!hub || ownsMachines(role)} focus={machineOfHash(hash)} machines={live ? machines(live) : hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined)} restart={hub && changes && ownsMachines(role) ? restartMachine : (!hub && demo?.demoRestart() ? demo.demoRestartMachine : undefined)} hubCanPlainRestart={hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : !!demo?.demoRestart()} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined} agentUpdates={agentUpdates}
-        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={hash.split('/').slice(2).join('/')} host={settingsHost} go={go} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
+      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage owner={!hub || ownsMachines(role)} focus={machineOfHash(hash)} machines={live ? machines(live) : hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined)} restart={hub && changes && ownsMachines(role) ? restartMachine : (!hub && demo?.demoRestart() ? demo.demoRestartMachine : undefined)} hubCanPlainRestart={hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : !!demo?.demoRestart()} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined} agentUpdates={agentUpdates}
+        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
@@ -2000,7 +2017,7 @@ export function App() {
         ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
-        : <Console shell={shellOn} agents={agents} machines={live ? machines(live) : hub || !shellOn ? [] : demo?.demoMachines ?? []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
+        : <Console agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
@@ -2031,7 +2048,6 @@ export function App() {
         approvals={approvalsNow} close={() => setCardDesigns(false)} />}
       {palette && <CommandPalette more={needsSignIn ? undefined : paletteTasks} items={needsSignIn ? items : [...items, ...settingsPaletteEntries({
         reach: settingsHost.reach,
-        ...(shellDrawn ? {} : { legacy: { devices: deviceProps.device ? 'device' : deviceProps.others?.length ? 'devices' : undefined } }),
       }, (path) => go(`#/device/${path}`))]} onClose={(chosen) => {
         if (chosen?.id !== 'clipboard.open') paletteOrigin.current = undefined;
         setPalette(false);

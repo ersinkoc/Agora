@@ -39,7 +39,7 @@ afterEach(() => {
 
 // One agent waits in its terminal, so Needs you has a second area too (t-5470: with nothing waiting it has none).
 const draw = () => act(() => root.render(<Console agents={[agent('n1/a'), { ...agent('n1/b'), state: 'needs-you' }]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
-  onOpen={() => {}} link="live" shell />));
+  onOpen={() => {}} link="live" />));
 const wrap = () => host.querySelector<HTMLElement>('.shell-side-wrap');
 const edge = () => wrap()?.querySelector<HTMLElement>('[role="separator"]');
 const width = () => wrap()?.style.getPropertyValue('--shell-side-w');
@@ -96,7 +96,7 @@ describe('the second area of the window shell', () => {
   it('names Start an agent in a label it can hide when the area is narrow, with the name kept as its tooltip', () => {
     localStorage.setItem('agora.shell.place', 'agents');
     act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
-      onOpen={() => {}} onStart={() => {}} link="live" shell />));
+      onOpen={() => {}} onStart={() => {}} link="live" />));
     const start = host.querySelector<HTMLButtonElement>('.shell-side__head button[title="Start an agent"]');
     expect(start?.querySelector('[data-label]')?.textContent).toBe('Start an agent');
     expect(start?.parentElement?.querySelector('[data-side-fold]')).not.toBeNull();

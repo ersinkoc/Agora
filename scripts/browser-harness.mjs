@@ -247,7 +247,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       await context.addInitScript((by) => {
         try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', by); } catch { /* the default then */ }
       }, groupBy);
-      // t-3703: the shell or the old frame (AGORA_E2E_FRAME), scripts/e2e-frame.mjs.
+      // Open the shell on Agents (scripts/e2e-frame.mjs).
       await chooseFrame(context);
     }
     const page = await context.newPage();

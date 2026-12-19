@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 const draw = (link: 'live' | 'offline' | 'connecting') => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]}
-  terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} shell />));
+  terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} />));
 const card = () => host.querySelector<HTMLElement>('aside.shell-side [data-offline-card]');
 const linkMark = () => host.querySelector<HTMLElement>('.shell')?.dataset.link;
 
@@ -80,7 +80,7 @@ describe('the shell while the link is down (t-4151)', () => {
 describe('the agent pane\'s helper permissions while the link is down (t-5476)', () => {
   const failed = 'Could not read or change the helper permissions.';
   const drawWith = (link: 'live' | 'offline', helperGrants: () => Promise<never>) => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]}
-    messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} shell helperGrants={helperGrants} revokeGrant={async () => {}} />));
+    messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} helperGrants={helperGrants} revokeGrant={async () => {}} />));
   const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
 
   it('says nothing while offline, and a failure once live again is said as before', async () => {
@@ -105,7 +105,7 @@ describe('the agent pane\'s helper permissions while the link is down (t-5476)',
     let there = false;
     const reads = vi.fn(() => there ? Promise.resolve([]) : Promise.reject(new Error('machine away')));
     const drawMachine = (online: boolean) => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[machine(online)]} approvals={[]}
-      messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" shell helperGrants={reads} revokeGrant={async () => {}} />));
+      messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" helperGrants={reads} revokeGrant={async () => {}} />));
     drawMachine(false);
     await settle();
     expect(host.textContent).not.toContain(failed);
@@ -120,7 +120,7 @@ describe('the agent pane\'s helper permissions while the link is down (t-5476)',
     const machine = (online: boolean) => ({ id: 'n1', name: 'laptop', os: 'linux' as const, online, agentsRunning: 1, lastSeenMs: 0 });
     const chat = { ...agent('n1/a'), terminal: false };
     const drawMachine = (online: boolean) => act(() => root.render(<Console agents={[chat]} machines={[machine(online)]} approvals={[]}
-      messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" shell sendPrompt={async () => true} />));
+      messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" sendPrompt={async () => true} />));
     drawMachine(false);
     expect(host.querySelector('[data-machine-away]')).not.toBeNull();
     drawMachine(true);

@@ -74,7 +74,7 @@ describe('the window shell', () => {
     vi.useRealTimers();
   });
   const draw = (approvals: ApprovalModel[], agents = fleet) => act(() => root.render(<Console agents={agents} machines={[]} approvals={approvals} messages={[]} terminalFor={() => demoSource('x')}
-    onOpen={() => {}} onResolve={() => {}} link="live" shell />));
+    onOpen={() => {}} onResolve={() => {}} link="live" />));
   const side = () => document.querySelector('.shell-end') as HTMLElement;
   const sideAsks = () => [...side().querySelectorAll('section.approval-req')].map((c) => c.textContent ?? '');
   const go = (name: string) => act(() => { ([...document.querySelectorAll('nav.shell-bar button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name)) as HTMLButtonElement).click(); });

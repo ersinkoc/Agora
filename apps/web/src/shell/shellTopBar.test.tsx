@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { setLanguage, t } from '../i18n';
 
-vi.mock('./nav', async (original) => ({ ...(await original<typeof import('./nav')>()), useShellOn: () => true }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

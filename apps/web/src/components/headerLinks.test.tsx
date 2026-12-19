@@ -55,12 +55,16 @@ describe('Settings and Machines icons in the title bar', () => {
     for (const a of host.querySelectorAll('a')) expect(a.getAttribute('tabindex')).toBeNull();
   });
 
-  it('sit in the window title bar before Lock, replacing the text "This device"', () => {
+  it('sit together in the shell bar while Lock stays in the title bar', () => {
     const props = { agents: [], machines: [], approvals: [], messages: [], terminalFor: () => demoSource('x'), onOpen: () => {}, onResolve: () => {}, link: 'live' as const };
     const html = renderToStaticMarkup(<Console {...props} onLock={() => {}} />);
-    expect(html).toContain('aria-label="Settings"');
-    expect(html).toContain('aria-label="Machines"');
-    expect(html.indexOf('aria-label="Machines"')).toBeLessThan(html.indexOf('>Lock<'));
+    const start = html.indexOf('<nav class="shell-bar"');
+    expect(start).toBeGreaterThan(-1);
+    const bar = html.slice(start, html.indexOf('</nav>', start));
+    expect(bar).toContain('title="Settings"');
+    expect(bar).toContain('title="Machines"');
+    expect(bar).not.toContain('>Lock<');
+    expect(html).toContain('>Lock<');
     expect(html).not.toContain('>This device<');
   });
 });
@@ -70,7 +74,11 @@ describe('the map button in the title bar', () => {
 
   it('opens the map on its 3D Office from the window, named in English and in Turkish', async () => {
     try { localStorage.clear(); } catch { /* none here */ }
-    await act(async () => { root.render(<Console {...props} />); });
+    await act(async () => { root.render(<><HeaderLinks /><Console {...props} /></>); });
+    const place = host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Map"]');
+    await act(async () => { place?.click(); });
+    expect(host.querySelector('main[data-place="office"] button[aria-pressed="true"]')?.textContent).toBe('3D');
+    await act(async () => { host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Agents"]')?.click(); });
     const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map"]');
     expect(map?.getAttribute('title')).toBe('Map');
     expect(map?.querySelector('svg')).not.toBeNull();

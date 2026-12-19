@@ -2,6 +2,7 @@
 // ADR-0068 rung 4: the whole window, connected to a stand-in hub as its owner. Every command the window has on screen is in the command
 // palette, under its name, with the key it has now; a key changed in Settings > Keyboard is the key the palette, the title bar and a key
 // press use; nothing a key or the palette does can answer a request.
+import { savePlace } from '../shell/nav';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -66,6 +67,7 @@ afterEach(() => {
 
 const tick = async (n: number) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); };
 async function window_() {
+  savePlace('agents');
   window.location.hash = '#/';
   await act(async () => { root.render(<App />); });
   const s = HubSocket.last as HubSocket;

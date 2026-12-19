@@ -94,7 +94,9 @@ export interface Place {
 /** What the Settings place needs from the window (agent-199's seam): which sections this window can offer, how many devices wait to be let
  *  in (marked on Devices), and one section drawn as its own page. */
 export interface SettingsHost {
-  readonly reach: { readonly hub: boolean; readonly agents: boolean; readonly shared: boolean };
+  readonly reach: import('./places/settings/sections').SettingsReach;
   readonly waiting: number;
+  readonly openUpdates?: () => void;
+  readonly openFlow?: () => void;
   readonly draw: (section: string) => ReactNode;
 }

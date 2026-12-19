@@ -25,28 +25,28 @@ Each script starts a throw-away hub and node with `agora-fake-agent` only (`scri
 "fixture", which use the web app's own Vite server and fake data. The node and its agents get a scratch user home too (HOME, and
 USERPROFILE, HOMEDRIVE and HOMEPATH on Windows: `scripts/scratch-home.mjs`), never the person's, whose `~/.claude` a Windows run once
 showed in its screenshots (t-10891); `startStack` checks it at start, and `scripts/check-scratch-home.mjs` (ci.yml's rust job, all three
-systems) proves the helper does. `AGORA_E2E_FRAME=shell|old` chooses the frame (`scripts/e2e-frame.mjs`);
-unset is the app's default, the shell. ci.yml's web job runs the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
-that list from ci.yml, frames included; the others are run by hand when their area changes. "WebKit" in the CI column: ci.yml runs it again
-in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both frames where it takes one (t-4513): 2.9 minutes of the job for these steps, 5.2 for all of its WebKit steps (run 48171450921).
+systems) proves the helper does. The browser harness opens the shell on Agents (`scripts/e2e-frame.mjs`). The web job in ci.yml runs the scripts marked CI (CI runs by hand), and `scripts/local-ci.sh` reads
+that list from ci.yml; the others are run by hand when their area changes. "WebKit" in the CI column: ci.yml runs it again
+in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) (t-4513): 2.9 minutes of the job for these steps, 5.2 for all of its WebKit steps (run 48171450921).
 
 Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
 and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as
 `note axe` for a person to look at. It reads axe-core from PW_DIR beside playwright-core, says SKIP where it is missing, and fails there
-under `AGORA_E2E_AXE=1`, which ci.yml's web job sets. axe does not judge focus or announcements, so the scripts check those themselves:
+under `AGORA_E2E_AXE=1`, which The web job in ci.yml sets. axe does not judge focus or announcements, so the scripts check those themselves:
 where the focus goes when the control that had it goes (Accept several, the restart dialog, the preview line), that Tab stays inside a
 dialog over another, and the More dot's 3:1 contrast. Checked so far: Accept several, the Everyone room, the restart dialog, the
 machine-away views, the card design editor, task numbers (Board, details, Team chat) and the preview line with More and its card.
 
 | Action | Script | Frame | CI |
 | --- | --- | --- | --- |
-| A pane's head card: Restart (asks, stops, opens Start with the kind chosen) and Stop (asks, closes) | `e2e-live-controls` | shell and old | yes, and WebKit |
+| A pane's head card: Restart (asks, stops, opens Start with the kind chosen) and Stop (asks, closes) | `e2e-live-controls` | shell | yes, and WebKit |
 | A pane's ⋯ Restart… (an agent in the project folder and one in its own working copy) | `e2e-restart-agent` | shell only | yes |
-| Lock (the agents keep running; a reload stays signed out) | `e2e-live-controls` | shell and old | yes, and WebKit |
-| Board's Add task on a shared board | `e2e-live-controls` | shell and old | yes, and WebKit |
+| Settings scopes, search, old bookmarks, theme and plugin catalogs and activity | `e2e-settings-scope` | shell and phone | yes |
+| Lock (the agents keep running; a reload stays signed out) | `e2e-live-controls` | shell | yes, and WebKit |
+| Board's Add task on a shared board | `e2e-live-controls` | shell | yes, and WebKit |
 | Moving a pane by pointer (Chromium and WebKit) | `e2e-pane-move` | default | yes |
 | A chat's message box in a crowded window | `e2e-pane-composer` | default | yes, and WebKit |
-| The Agents list, tabs and file rows without a bar on one side, in a narrow pane and on a touch screen | `e2e-explorer-no-bars` (built demo) | shell and old | WebKit only |
+| The Agents list, tabs and file rows without a bar on one side, in a narrow pane and on a touch screen | `e2e-explorer-no-bars` (built demo) | shell | WebKit only |
 | A pane's tabs with whole names, or behind **+N**, from 1100 to 1920 px | `e2e-tab-names` (demo) | shell | yes, and WebKit |
 | Nothing crosses a tab's frame: pane tabs with every mark at 1440, 1024 and 390 px and in narrow panes, and the window's other tab rows | `e2e-tab-frame` | shell | yes, and WebKit |
 | The Agents list at 220, 288 and 480 px, 100 and 125 %: a project's name whole or at its floor, its counts and + ⋯ in its head, each agent once, line two one fact (t-4238; an empty context box counted as a second until t-6626) | `e2e-agents-list-fit` (fixture) | shell | yes |
@@ -67,7 +67,7 @@ machine-away views, the card design editor, task numbers (Board, details, Team c
 | A flow on a machine's own board, set up and stopped from the window: it gives, checks and reviews with fake agents; a card's Stop for one task ends that task's run only (ADR-0169, t-6653) | `e2e-flow` | default | yes |
 | A shared project's flow, which the hub runs across two machines: set up and stopped from the window (ADR-0169 Amendment A) | `e2e-flow-shared` | default | yes |
 | The owner moves and adds cards on a machine's own board from the window (ADR-0163) | `e2e-machine-board-edit` | default | yes |
-| Writing in Team chat (each agent gets it as a person's message) | `e2e-team-chat-post` | shell and old | WebKit only |
+| Writing in Team chat (each agent gets it as a person's message) | `e2e-team-chat-post` | shell | WebKit only |
 | Team chat's composer in a room: a typed draft keeps its room when another is chosen, and only that room's agents get it | `e2e-live-controls` | shell | yes, and WebKit |
 | Team chat after a reload | `e2e-team-chat-reload` | default | yes |
 | Agora was updated, by keyboard alone from a terminal: Tab stays in it, Esc out of the palette gives it back, the palette's Go to the notice reaches Reload, Tab Close, Enter reloads (desktop and phone, en and tr) | `e2e-update-notice-keys` | default | yes |

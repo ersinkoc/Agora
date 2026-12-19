@@ -122,8 +122,7 @@ Usage, Settings); a page's own filter (Board, Changes, Files, Team chat) is the 
 ## Right sidebar
 
 Beside the main area, never over it (t-3974 part 1). Since ADR-0024 Amendment C (S5, t-11053) it holds only what is needed beside any
-place: **Needs you** and **Clipboard**. Changes, Projects, Team chat and Usage are places of their own and are not repeated here; the
-old frame (`agora.shell=off`) keeps its six tabs until S6.
+place: **Needs you** and **Clipboard**. Changes, Projects, Team chat and Usage are places of their own and are not repeated here.
 
 - 320 px wide at first (dragged on its inner edge, 260 to 560 px), a 40 px header with the tab's name and a close button, then
   the two icon tabs (Needs you with its count as a pill, `Alt Shift 1`; Clipboard, `Alt Shift 2`), then the tab's list. A key keeps
@@ -138,10 +137,6 @@ old frame (`agora.shell=off`) keeps its six tabs until S6.
   you tab, as the main area is that place: it opens on Clipboard, with no tab row (the header names the one subject; the closed rail
   keeps its icon and `Alt Shift 2`), and the subject this browser chose stays saved (t-5470). A saved
   subject the sidebar no longer has (Changes, Projects, Team chat, Usage) opens Needs you.
-- In the old frame's rail, **Projects** lists the person's list as Board does (ADR-0157): a project removed from the left list is not
-  offered there, and each row has the same ⋯ (Pin, Colour, Remove from list, with Undo) (t-10620). **Team chat** leads with its
-  composer, over the messages the window holds (up to 50, newest first, as the Team chat place), so what was just sent shows under it;
-  the tab's count stays the recent messages' (t-10620).
 - Below 1280 px it is closed by default (at 1200 px six panes beside it were too narrow for a chat); at the phone width there is
   none (the phone has its tabs).
 

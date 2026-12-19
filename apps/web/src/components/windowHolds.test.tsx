@@ -3,6 +3,7 @@
 // held in the side panel, on Home and in the attention dialog, and the other way round; the side panel closed and opened again finds its
 // holds where they were; a pane moved or resized starts that surface's dwell again (a pane taking the focus does not); a switch's card is
 // off while busy, and in the window a failed switch answer (also the phone's) frees it again. Each case is drawn in the style of cardDwell.test.tsx, with the surfaces under one window (`AnswerHoldsProvider`).
+import { savePlace } from '../shell/nav';
 import { act, Fragment, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -268,6 +269,7 @@ describe('a pane rearranged starts the dwell again (#1048)', () => {
   });
 
   it('in the window: a card above a terminal waits again after its pane moves, and a click that focuses a pane holds nothing back', () => {
+    savePlace('agents');
     forgetLoaded();
     saveWorkspace({ ws: workspaceOf(layout()), touched: true });
     const sent: string[] = [];

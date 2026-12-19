@@ -69,7 +69,7 @@ try {
     if (window !== window.top) return;
     for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value);
   }, storage);
-  // The frame AGORA_E2E_FRAME asks for (scripts/e2e-frame.mjs); the shell starts on Agents, where the stored layout's panes are.
+  // The shell starts on Agents, where the stored layout's panes are.
   await chooseFrame(context);
   page = await context.newPage();
   const messages = new Map();

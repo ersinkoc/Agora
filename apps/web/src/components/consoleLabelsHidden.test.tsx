@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { savePlace } from '../shell/nav';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ let root: Root;
 beforeEach(() => {
   setLanguage('en');
   window.localStorage.clear();
+  savePlace('agents');
   forgetLoaded();
   saveWorkspace({ ws: saved, touched: true });
   host = document.createElement('div');
@@ -74,13 +76,12 @@ it('keeps the explicit project selected through an empty fleet and lets the pers
     terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" projectScope={{ selected, select }} />));
   render([agent({ projectId: selected.id, project: selected.name })]);
   render([]);
-  const picker = [...host.querySelectorAll('select')].find((item) => item.options[0]?.textContent === 'All projects')!;
-  expect(picker.value).toBe(selected.id);
+  const picker = host.querySelector<HTMLButtonElement>('button[aria-label$=": Widget"]');
+  expect(picker?.textContent).toContain(selected.name);
   expect(select).not.toHaveBeenCalled();
-  act(() => {
-    picker.value = '';
-    picker.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  act(() => picker?.click());
+  const all = [...document.querySelectorAll<HTMLButtonElement>('[role=menu] button')].find((item) => item.textContent?.includes('All projects'));
+  act(() => all?.click());
   expect(select).toHaveBeenCalledOnce();
   expect(select).toHaveBeenCalledWith(undefined);
 });

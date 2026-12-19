@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 const draw = () => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]}
-  terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" shell />));
+  terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" />));
 const needs = () => [...host.querySelectorAll<HTMLButtonElement>('nav.shell-bar button')].find((b) => b.querySelector('svg') && b.title === t('attention-title'));
 
 describe('the icon bar names the Needs you place in a word that fits', () => {

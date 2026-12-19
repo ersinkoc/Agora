@@ -23,57 +23,44 @@ const key = (el: Element, k: string) => act(() => { el.dispatchEvent(new Keyboar
 
 function Harness({ onTab }: { onTab: (t: RailTab, remember?: boolean) => void }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<RailTab>('changes');
+  const [tab, setTab] = useState<RailTab>('clipboard');
   return <Inspector attention={needsYou} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]} onOpen={() => {}} onResolve={() => {}}
     open={open} onOpenChange={setOpen} tab={tab} onTab={(x, r) => { setTab(x); onTab(x, r); }} />;
 }
 
 describe('the rail as a drawer', () => {
-  it('moves focus into the panel when opened, and Esc closes it and returns focus to its icon', () => {
-    act(() => root.render(<Harness onTab={() => {}} />));
-    const icon = host.querySelector<HTMLElement>('#rail-changes') as HTMLElement;
-    act(() => icon.click());
-    const panel = host.querySelector<HTMLElement>('#inspector-panel');
-    expect(panel).not.toBeNull();
-    expect(document.activeElement).toBe(panel);
-    key(panel as HTMLElement, 'Escape');
-    expect(host.querySelector('#inspector-panel')).toBeNull();
-    expect(document.activeElement).toBe(icon);
-  });
-  it('Esc on the rail icon itself closes the panel and keeps focus on the icon', () => {
-    act(() => root.render(<Harness onTab={() => {}} />));
-    const icon = host.querySelector<HTMLElement>('#rail-changes') as HTMLElement;
-    act(() => icon.click());
-    icon.focus();
-    key(icon, 'Escape');
-    expect(host.querySelector('#inspector-panel')).toBeNull();
-    expect(document.activeElement).toBe(icon);
-  });
-  it('the close button and pressing the open icon again also return focus to the icon', () => {
-    act(() => root.render(<Harness onTab={() => {}} />));
-    const icon = host.querySelector<HTMLElement>('#rail-changes') as HTMLElement;
-    act(() => icon.click());
-    act(() => (host.querySelector('#inspector-panel button') as HTMLElement).click());
-    expect(host.querySelector('#inspector-panel')).toBeNull();
-    expect(document.activeElement).toBe(icon);
-    act(() => icon.click());
-    act(() => icon.click());
-    expect(host.querySelector('#inspector-panel')).toBeNull();
-    expect(document.activeElement).toBe(icon);
-  });
+  const icon = () => host.querySelector<HTMLElement>('#rail-clipboard')!;
+  for (const how of ['panel Escape', 'tab Escape', 'close button', 'active tab']) {
+    it(`moves focus into the panel and back to the new rail icon on ${how}`, async () => {
+      act(() => root.render(<Harness onTab={() => {}} />));
+      act(() => icon().click());
+      const panel = host.querySelector<HTMLElement>('#inspector-panel')!;
+      expect(document.activeElement).toBe(panel);
+      if (how === 'panel Escape') key(panel, 'Escape');
+      if (how === 'tab Escape') {
+        icon().focus();
+        key(icon(), 'Escape');
+      }
+      if (how === 'close button') act(() => panel.querySelector('button')!.click());
+      if (how === 'active tab') act(() => icon().click());
+      expect(host.querySelector('#inspector-panel')).toBeNull();
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(document.activeElement).toBe(icon());
+    });
+  }
 });
 
 describe('the rail icons', () => {
   it('carry their count in the accessible name', () => {
     act(() => root.render(<Harness onTab={() => {}} />));
     expect(host.querySelector('#rail-needs')?.getAttribute('aria-label')).toBe('Needs you, 1');
-    expect(host.querySelector('#rail-changes')?.getAttribute('aria-label')).toBe('Changes'); // no count, no suffix
+    expect(host.querySelector('#rail-clipboard')?.getAttribute('aria-label')).toBe('Clipboard'); // no count, no suffix
     expect(railLabel('Messages', 0)).toBe('Messages');
   });
   it('are moved to Needs you without being remembered when something new needs you', () => {
     const calls: [RailTab, boolean | undefined][] = [];
     const onTab = (t: RailTab, r?: boolean) => { calls.push([t, r]); };
-    const first = (list: readonly AgentTileModel[]) => <Inspector attention={list} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]} onOpen={() => {}} onResolve={() => {}} open onOpenChange={() => {}} tab="changes" onTab={onTab} />;
+    const first = (list: readonly AgentTileModel[]) => <Inspector attention={list} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]} onOpen={() => {}} onResolve={() => {}} open onOpenChange={() => {}} tab="clipboard" onTab={onTab} />;
     act(() => root.render(first([])));
     act(() => root.render(first(needsYou)));
     expect(calls).toEqual([['needs', false]]);

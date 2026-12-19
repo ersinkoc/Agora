@@ -297,17 +297,18 @@ jobs:
       - name: A chat log keeps following its newest entry through a window or pane resize (#1060)
         run: node scripts/e2e-chat-follow-resize.mjs
         timeout-minutes: 5
+      - name: Settings scopes, search and bookmarks on a desktop and a phone
+        run: node scripts/e2e-settings-scope.mjs
+        timeout-minutes: 5
       - name: Team chat still shows a message after a reload (ADR-0103)
         run: node scripts/e2e-team-chat-reload.mjs
         timeout-minutes: 5
-      - name: A pane's head card Restart and Stop, Board's Add task on a shared board, and Lock, under both frames (t-4441)
-        run: |
-          AGORA_E2E_FRAME=shell node scripts/e2e-live-controls.mjs
-          AGORA_E2E_FRAME=old node scripts/e2e-live-controls.mjs
+      - name: A pane's head card Restart and Stop, Board's Add task on a shared board, and Lock (t-4441)
+        run: node scripts/e2e-live-controls.mjs
         timeout-minutes: 10
       # The script reads the shell's Agents count, so it runs under the shell only (t-4448).
       - name: A pane's ⋯ Restart… asks, stops the agent and opens the Start window with its place chosen (t-4126)
-        run: AGORA_E2E_FRAME=shell node scripts/e2e-restart-agent.mjs
+        run: node scripts/e2e-restart-agent.mjs
         timeout-minutes: 5
       # Every other script starts the shell on Agents (chooseFrame); this one opens the window a new person gets.
       - name: A new person's first window opens the shell on Home, with nothing stored but the sign-in (t-4097's leftovers)
@@ -357,22 +358,19 @@ jobs:
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
-      # t-4513: the key checks of what a person does in the window, again in WebKit (the desktop app's engine on macOS), under both frames
-      # where the script takes AGORA_E2E_FRAME: WebKit-only reds (a Team chat room name race, the phone) were found by hand before. The
+      # t-4513: the key checks of what a person does in the window, again in WebKit (the desktop app's engine on macOS)
+      # with the shell: WebKit-only reds (a Team chat room name race, the phone) were found by hand before. The
       # binaries and WebKit are the ones above; these steps add 2.9 minutes to this job (run 48171450921;
       # all WebKit steps 5.2), which still ends well before the rust jobs.
-      - name: A pane's head card, Board's Add task and Lock under WebKit, under both frames (t-4513)
-        run: |
-          AGORA_E2E_FRAME=shell node scripts/e2e-live-controls.mjs
-          AGORA_E2E_FRAME=old node scripts/e2e-live-controls.mjs
+      - name: A pane's head card, Board's Add task and Lock under WebKit (t-4513)
+        run: node scripts/e2e-live-controls.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10
-      - name: Writing in Team chat reaches each agent as a person's message, under WebKit and both frames (t-4513)
+      - name: Writing in Team chat reaches each agent as a person's message, under WebKit (t-4513)
         run: |
-          AGORA_E2E_FRAME=shell node scripts/e2e-team-chat-post.mjs
-          AGORA_E2E_FRAME=old node scripts/e2e-team-chat-post.mjs
-          AGORA_E2E_FRAME=shell node scripts/e2e-everyone.mjs
+          node scripts/e2e-team-chat-post.mjs
+          node scripts/e2e-everyone.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10
@@ -381,10 +379,9 @@ jobs:
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 5
-      - name: The Agents list, tabs and file rows have no bar, under WebKit and both frames (t-4513)
+      - name: The Agents list, tabs and file rows have no bar, under WebKit (t-4513)
         run: |
-          AGORA_E2E_FRAME=shell node scripts/e2e-explorer-no-bars.mjs
-          AGORA_E2E_FRAME=old node scripts/e2e-explorer-no-bars.mjs
+          node scripts/e2e-explorer-no-bars.mjs
         env:
           E2E_ENGINE: webkit
         timeout-minutes: 10

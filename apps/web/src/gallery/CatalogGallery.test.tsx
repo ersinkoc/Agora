@@ -67,7 +67,7 @@ afterEach(async () => {
   act(() => { for (const u of themeStore.state().user) themeStore.remove(u.id); themeStore.reset(); });
 });
 
-async function render(tab: GalleryTab = 'themes') { act(() => root.render(<CatalogGallery tab={tab} onTab={() => {}} onBack={() => {}} />)); await flush(); }
+async function render(tab: GalleryTab = 'themes') { act(() => root.render(<CatalogGallery tab={tab} onTab={() => {}} />)); await flush(); }
 const ids = (attr: string) => [...host.querySelectorAll(`[${attr}]`)].map((e) => e.getAttribute(attr));
 const button = (el: ParentNode, label: string) => [...el.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement;
 const setValue = (el: HTMLInputElement | HTMLSelectElement, value: string) => {

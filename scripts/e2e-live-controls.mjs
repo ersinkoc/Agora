@@ -1,17 +1,17 @@
 // Round 5's live-hub checks (agent-28): the controls the demo cannot show, on a real hub and node with fake agents only
-// (agora-fake-agent), under the frame AGORA_E2E_FRAME chooses (run it under both, `shell` and `old`).
+// (agora-fake-agent), in the window shell.
 // - A pane's head card (t-4359): Restart asks, stops the agent and opens the Start window with its kind chosen (Start there starts it
 //   again); Stop asks and closes the agent. Before the fix beside this script, Restart from the head card stopped the agent and then
 //   opened nothing: the confirm that held the plan was the head card's, which is gone once the agent is closed.
-// - Board's Add task on the shared board (a project on two machines): the shell's second-area head, or the old frame's board window.
+// - Board's Add task on the shared board (a project on two machines): the shell's second-area head.
 //   The task reaches the hub's board (an agent's task_list sees it) and its card shows.
 // - Team chat's composer in a room (the shell's): a draft is never retargeted by choosing another room, and goes to its own room's agents.
 // - Lock: the window signs out and the sign-in screen shows; the agents keep running; a reload stays signed out.
-// Team chat's post to everyone, under both frames, is e2e-team-chat-post.mjs (and its reload checks); the pane ⋯ Restart… is
+// Team chat's post to everyone is e2e-team-chat-post.mjs (and its reload checks); the pane ⋯ Restart… is
 // e2e-restart-agent.mjs.
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 //
-//   PW_DIR=<dir with node_modules/playwright-core> AGORA_E2E_FRAME=shell node scripts/e2e-live-controls.mjs
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-live-controls.mjs
 // See browser-harness.mjs for prerequisites. AGORA_TEST_BINARY names the agora binary (else target/debug/agora).
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

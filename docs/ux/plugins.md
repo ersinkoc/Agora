@@ -418,7 +418,7 @@ plain text to copy. Nothing in a window installs. The window asks the hub with `
 
 ### In the gallery
 
-The window's **Gallery** (`#/catalog/plugins`, ADR-0120) shows the catalog's plugins as cards with their screenshots, popularity and
+The **Gallery** under Settings → Plugins (`#/catalog/plugins`, ADR-0120) shows the catalog's plugins as cards with their screenshots, popularity and
 day, what each asks to see, and the owner's command to copy; see [themes.md, "The gallery"](themes.md#the-gallery). The Plugins
 dialog's catalog list links to it.
 

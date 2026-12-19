@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { savePlace } from '../shell/nav';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -28,6 +29,7 @@ it.each([
   vi.useFakeTimers();
   setLanguage('en');
   localStorage.clear();
+  savePlace('agents');
   forgetLoaded();
   forgetClosed();
   const host = document.createElement('div');

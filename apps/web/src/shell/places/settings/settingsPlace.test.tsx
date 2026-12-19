@@ -30,6 +30,22 @@ describe('the Settings place', () => {
     }
   });
 
+  it('names the scope before the section and limits activity to the owner', () => {
+    const owner = host({ reach: { hub: true, agents: true, shared: true, audit: true } });
+    for (const [section, scope] of [['appearance', 'this window on this device'], ['devices', 'your account'], ['audit', 'your Agora']] as const) {
+      const html = renderToStaticMarkup(<Main {...props(section, owner)} />);
+      expect(html).toContain(`<b>${scope}</b>`);
+      expect(html.indexOf('data-applies-to')).toBeLessThan(html.indexOf('data-drawn'));
+    }
+    expect(renderToStaticMarkup(<Main {...props('audit', host())} />)).toContain('data-drawn="appearance"');
+  });
+
+  it('names the open section only once above its settings', () => {
+    const html = renderToStaticMarkup(<Main {...props('terminal', host())} />);
+    expect(html).toContain('<h2 class="shell-main__title">Terminal</h2>');
+    expect(html).not.toContain('class="set-card__h">Terminal</h3>');
+  });
+
   it('lists the sections a window offers, the chosen one current, and marks a waiting device', () => {
     const html = renderToStaticMarkup(<Second {...props('passkeys', host({ waiting: 2 }))} />);
     expect(html.match(/class="kit-row"/g)).toHaveLength(12);
@@ -65,10 +81,10 @@ describe('the Settings place', () => {
 
   it('names the section the main area shows in the breadcrumb, old anchors included, and the first when none was chosen (t-4268)', () => {
     const crumb = (item: string | undefined) => settingsPlace.trail?.(props(item, host())).map((c) => c.label);
-    expect(crumb('helper')).toEqual(['Helpers']);
+    expect(crumb('helper')).toEqual(['Your Agora', 'Helpers']);
     const first = SETTINGS_SECTIONS.find((s) => s.id === firstSection(host().reach));
     expect(first).toBeDefined();
-    expect(crumb(undefined)).toEqual([t(first?.labelKey ?? '')]);
+    expect(crumb(undefined)).toEqual(['This window', t(first?.labelKey ?? '')]);
     expect(crumb('machines')).toEqual(crumb(undefined));
   });
 });

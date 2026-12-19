@@ -43,7 +43,6 @@ import { FilesDialog } from '../components/FilesDialog';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import { StartApproval, type StartChoice } from '../components/StartApproval';
-import { ThemeEditor } from '../themes/ThemeEditor';
 import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
@@ -767,7 +766,7 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'messages' && onChat ? <PhoneChat item={item} {...(message !== undefined ? { message } : {})} fleet={agents} messages={chatMessages} onFolder={onChat} onBack={onBack} onOpen={onOpen} />
-        : tab === 'board' && boards.length > 0 ? <PhoneBoard boards={boards} machines={machines ?? []} />
+        : tab === 'board' && boards.length > 0 ? <PhoneBoard key={item} boards={boards} machines={machines ?? []} openFlow={item === 'flow'} />
         : tab === 'usage' ? <div className="phone-details"><PhoneUsage fleet={agents} machines={machines ?? []} /></div>
         : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={tab === 'changes' ? changedFolders(agents) : []} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>
@@ -782,7 +781,7 @@ const PHONE_BOARD_KEY = 'agora.shell.board.last';
 function phoneBoardId(board: BoardModel) {
   return board.writer ? boardKey(board) : board.projectId;
 }
-function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machines: readonly MachineModel[] }) {
+function PhoneBoard({ boards, machines, openFlow }: { openFlow: boolean; boards: readonly BoardModel[]; machines: readonly MachineModel[] }) {
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
   const board = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? (chosen ? boards.find(b => sameProject(b.projectId, chosen)) : undefined) ?? boards[0];
   const choose = (next: BoardModel | undefined) => {
@@ -790,7 +789,8 @@ function PhoneBoard({ boards, machines }: { boards: readonly BoardModel[]; machi
     setChosen(phoneBoardId(next));
     try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
   };
-  const [detail, setDetail] = useState<{ project: string; page: ProjectSection }>();
+  const [detail, setDetail] = useState<{ project: string; page: ProjectSection } | undefined>(() =>
+    openFlow && board ? { project: phoneBoardId(board), page: 'flow' } : undefined);
   const views = useProjectViews(board ?? PHONE_NO_BOARD);
   const selected = board && phoneBoardId(board);
   // The first role replaces the empty copy with a machine board for this team alone.
@@ -849,19 +849,6 @@ export function PhoneOffice({ state, onBack, loadHistory }: { state: OfficeState
           <Office state={state} onOpen={toAgent} onHandOff={toAgent} loadHistory={loadHistory} />
         </Suspense></PartBoundary>}
       </div>
-    </PhoneShell>
-  );
-}
-
-// The theme editor (ADR-0068 rung 2) on a phone: a screen with Back, since the phone has no panels.
-export function PhoneTheme({ onBack }: { onBack: () => void }) {
-  return (
-    <PhoneShell label={t('theme-editor-title')}
-      top={<>
-        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
-        <h1 className="phone-title">{t('theme-editor-title')}</h1>
-      </>}>
-      <ThemeEditor />
     </PhoneShell>
   );
 }

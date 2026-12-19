@@ -8,22 +8,20 @@
 
 ## The window shell (t-3703, ADR-0024 Amendment A)
 
-The window's new frame (t-3703 S2; mockup: [mockups/2026-12-shell](mockups/2026-12-shell/index.html)). It replaces the left list and
-keeps the right panel as its right sidebar (t-3974); the panes, panels and dialogs inside it are the ones described below. It is the default (t-3703 S5);
-for now `agora.shell=off` in the browser's storage brings back the old frame (the rest of this page). A first load opens the Home place,
-so panes someone arranged before show in the Agents place, and a saved pane with the agents overview is not drawn (Home is that
-overview now); it stays saved, for the old frame. A browser test chooses its frame with `AGORA_E2E_FRAME=shell` or `old` (`scripts/e2e-frame.mjs`); without it the test gets the
-default, the shell. A window narrower than 700 px keeps the phone's layout either way.
+The shell is the window's only desktop layout. It opens on Home the first time and keeps the panes in Agents.
+An older saved overview pane stays in the layout data. Home shows that overview now. Below 700 px the phone layout takes over.
+[Settings](settings.md) keeps the catalogs and activity log in their own sections.
 
-**Addresses** (ADR-0024 Amendment C, S2): every place and its chosen item has an address the shell writes as a person moves: `#/home`,
-`#/home/needs[/<request>]`, `#/agents[/<agent>]`, `#/projects[/<project>]` (`#/projects/*` is All projects; the old `#/changes` lands on
-its Changes tab), `#/chat[/<room or filter>]` (Usage and the Map keep `#/usage` and `#/office` until they move into Machines; Machines
-and Settings keep their own pages' addresses until S3 and S6). A person's move adds a step to Back; the item a place opens on by itself
-(the first project, the first unread room, the oldest request) and the place first shown on a load replace the address instead, so Back
-never stops on them. Back, Forward, a reload and a copied link open the place and item the address names; an older address (`#/board`,
-`#/messages`, `#/needs`, …) still lands and takes its new form. The phone keeps its own screens' addresses, and a phone widened into the
-window opens the place its address names; with `agora.shell=off` nothing is written (`net/placeAddress.ts`, `shell/nav.ts`
-`writeAddress`).
+**Addresses** (ADR-0024 Amendment C, S2, S4 and S6) follow the chosen place and item.
+The window writes `#/home`, `#/home/needs[/<request>]`, `#/agents[/<agent>]`, `#/projects[/<project>]`,
+`#/chat[/<room or filter>]` and `#/settings[/<section>[/<row>]]`.
+All projects has the address `#/projects/*`. The old `#/changes` link opens its Changes tab.
+Usage and the Map keep `#/usage` and `#/office` until they move into Machines. Machines keeps its page until S3.
+A person's move adds a step to Back. An automatic first choice (the first project, the first unread room or
+the oldest request) replaces the address instead, as does the first place shown on load. Back, Forward, a reload
+and a copied link open the place and item named by the address. Older links such as `#/board`, `#/messages`,
+`#/needs` and `#/device` still work and take their new form. The phone keeps its own addresses. Widening a phone
+into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav.ts`).
 
 - **Icon bar** (left, 76 px with labels, or icons only): Home, Needs you, Agents, Projects (Changes is its tab since S4), Team chat,
   Usage, Machines, Map, and Settings at the foot. Each has its count as a badge (Needs you in the needs-you colour, with one pulse for a
@@ -67,12 +65,9 @@ window opens the place its address names; with `agora.shell=off` nothing is writ
   from it, and a page stays open until Tasks or the project's own row is chosen again. Team chat (t-4360; the list pattern of ADR-0024 Amendment C, t-11057): All messages first, as the list's overview row (every message the window holds, at most 50; the right sidebar's tab shows the 5 newest; its count is the unread, the number the icon bar's badge shows), then Everyone (the owner's page), then the group Rooms, one per project ("Everyone in shop-api", the composer's own target and the one name of the project's channel: a post to `#project` is in its room and its rows say "→ Everyone in shop-api", never the hash; any other channel is listed by its name), then the group Direct, the conversations two agents had alone ("claude · amber and codex · teal"; never a channel post). Each row fits one line, its name cut with an ellipsis and whole in its title, with how many of its messages are unread at its end, else when the last came under it; an agent's unread counts in the room or the conversation its messages came in, never both, so a room never shows a count and opens on "No messages yet" (t-4476); a room and the composer's Everyone name a project as most of its agents' machines name its folder, ties to the first alphabetically, so a project in "rev" on one machine and "desk-rev" on another reads the same in every window (t-4476); a row shows its messages in the main area, and an agent's unread chip still opens the messages written to that agent under a row of its own. The place opens on the room or conversation chosen last in this browser, else on the first room with unread messages, else the first conversation with some, else on All messages; a message and a row say when as the rest of the window does, "6 min ago", the exact time in the tooltip (t-4500); All messages chosen by hand stays chosen (t-4421). The main area is a two-column mailbox (t-5993: message list of at least 360 px on the left, reading pane on the right, never a modal; stacked on narrow screens), with search (`title` tooltip hints), `Mark all read` (only while one of the view's messages is unread), then the filters as chips, All · To me · From me · Needs a reply, which filter whatever is open (All messages, a room or a conversation), and **Show activity**, one switch at the chips' end, off at first (on, it folds start/done pairs into a duration pill); the old folder addresses keep working (`#/chat/to-me`, `from-me`, `needs-reply` open All messages on that chip, `#/chat/activity` with the switch on). Each empty view says what would be in it (no match for the search; nothing written to you; nothing you wrote; nothing waiting for your reply; only activity so far; nobody has written in this room; these two haven't written to each other) (t-11057); grouped multi-part `PIECE` attachment cards, clickable task/hash/path/agent chips, and the composer pinned at the foot of the reading pane: in a room it writes to the room's Everyone, and in All messages to the Everyone of the room of the message being read (none, until the person chooses, for a message no running agent's project holds); Reply on a message aims it at that message's sender and says so ("Reply to codex · teal") with a × back to the room, where it goes back by itself once the reply is sent (t-11057). All messages and a project's room also list the rows the right sidebar's Team chat gives the person (t-6613): an accepted task's notice and a flow's message to the person, as plain text, by time among the messages (a notice before a message of the same time); To me lists the flow's messages too, as they are addressed to the person. They are read where they stand: the search finds them by their words, but they are never opened, marked or archived. Team chat starts with the right sidebar folded so the mailbox gets the width. Changes:
   the projects with changes. Machines (t-4271): All machines (how many are online), then each machine in the main area's order with its
   state and how many agents run there; a row shows that machine alone ([dark](screens/machines-side-1280-dark.png), [light](screens/machines-side-1280-light.png)). The main area's head ends in **Add a machine** (t-5295), Home's first-run words, which unfolds Home's join steps under it ([dark](screens/machines-add-1280-dark.png), [light](screens/machines-add-1280-light.png)); it is the owner's, so a guest or a viewer does not see it. Usage: a filter, All plans (how many, and how many at 80 % or more), each plan, then each project.
-  Settings: eleven short sections in four groups (`docs/reviews/2026-12-07-settings-regroup.md`): This window (Appearance,
-  Notifications, Terminal, Keyboard), Agents (Agents, Helpers, Shared with agents, Plugins), Security (Sign-in and lock, Devices
-  and trust, which says how many of your devices wait for your approval) and Advanced; a window without a hub lists only the
-  sections it can use.
-- **Right sidebar** (t-3974 part 1, the maintainer's request; [shell-chrome.md](shell-chrome.md#right-sidebar)): the old frame's right
-  panel in a column of its own beside the main area, never over it. Open, it has the subject's title and a close button, a row of
+  Settings lists three groups, **This window**, **You** and **Your Agora**. Its sections start with **Applies to**.
+  Only available sections appear. [Settings](settings.md) lists them and the addresses that open them.
+- **Right sidebar** (t-3974 part 1, the maintainer's request; [shell-chrome.md](shell-chrome.md#right-sidebar)): a panel in a column of its own beside the main area, never over it. Open, it has the subject's title and a close button, a row of
   icon tabs (Needs you with its count, Alt+Shift+1, and Clipboard, Alt+Shift+2: the other subjects are places since ADR-0024
   Amendment C S5), then the subject, at the width
   dragged on its inner edge (320 px at first; a double-click resets it). Closed, a 44 px rail of the same icons stays; one opens it
@@ -106,10 +101,9 @@ window opens the place its address names; with `agora.shell=off` nothing is writ
   Sun 3:58 PM", with the long form in its tooltip, t-4422), the agents on it and where it is signed in, then tokens by project (since
   each agent started; no money), the fullest contexts and each machine's subscription accounts (its default login, ADR-0149; t-10475). The
   right sidebar's Usage tab and the phone's Usage draw the same page. A project shows its plans' reports, its agents, and **Plans it may use**: one
-  chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time: Notifications,
-  Terminal, Plugins and Advanced are drawn by the place, the others are that section's cards of This device's page (`#/device`, which
-  the phone and the old frame still draw; under the shell an address of it, `#/device[/<section>]` or `#/settings`, opens this place on
-  that section, and `machines` the Machines place). Notifications has no Card/Banner choice, since under the shell no card or banner opens.
+  chip per plan, saved when pressed (ADR-0156) and read-only without the owner's key. Settings shows one section at a time.
+  Both `#/device[/<section>]` and `#/settings[/<section>]` open Settings. The theme gallery, the plugin catalog
+  and the owner's Activity log open there too. Notifications has no Card/Banner choice, since under the shell no card or banner opens.
 - **Top bar:** the mark (opens Home), where you are, the search and command field, the connection only when it is not live (its
   Retry is in the offline banner, t-5390), and on the right **Tools ▾** (Terminal, Changes, Files and the other tools, beside the focused agent) and **Choose theme**
   (the palette), as the maintainer asked (t-3974), then **More ⋯**, the right sidebar's switch and Lock. More is always there:
@@ -171,7 +165,7 @@ window opens the place its address names; with `agora.shell=off` nothing is writ
   card, the Needs you place and its counts. A machine asking to join and the address card still open; the tab title, the app badge and
   a notification in the background still count. Clicking that notification opens the Needs you place with the request chosen (an agent
   that waits opens in Agents, a machine asking to join on Home), and the palette's Home goes to the Home place. A page that does not draw
-  the shell (My machines, the audit log, the catalogs) keeps the card and the banner.
+  the shell (My machines) keeps the card and the banner.
 - The window remembers the place, its item and the bar's form in this browser (`agora.shell.place`, `agora.shell.item`,
   `agora.shell.bar`). Motion uses the motion tokens and stops under reduced motion; none runs in the terminal.
 
@@ -902,8 +896,10 @@ sign: everything it says is on screen too.
 - Scope selector (all machines or one project); connected node count.
 - Approvals indicator with count; opens the approvals queue (`approvals.md`).
 - Global kill switch (stop all agents) behind a confirmation.
-- Right end of the bar, in this order: layout, theme, the **Map and 3D Office** icon button (a folded map: it brings the window back if another page is open and shows the Map panel's 3D Office over the whole window, title bar and side panels included, under any dialog, ADR-0129; **Back to the window** or Esc leaves the map in its pane with the layout as it was; the Map panel remembers in this browser which of its two views was last chosen; not on a phone, which has no panes for it), then two icon links, **Settings** (a gear, `#/device`, also `#/settings`) and **Machines** (stacked servers, `#/machines`), then **Lock**. Each is a link with a tooltip and an accessible name (no visible text); the one whose page is open is marked (`aria-current="page"`, accent colour and an underline). The same icons end the title bar of Settings and Machines. On a phone the bottom bar has the same two entries.
-- **Settings** is a place of the window with its sections in four groups (t-3703, [settings.md](settings.md)); on a phone a list of the same sections, each opening as its own screen (t-5516). Every section is a **settings card**: an icon chip, a title, one line on what it is for and its state as a pill or its one action, then setting rows (name and hint at the start, control at the end).
+- The icon bar offers **Map**, **Settings** and **Machines**. A page outside the shell has links to Settings
+  and Machines. Its **Map** button on a desktop opens the 3D Office over the window (ADR-0129).
+  **Back to the window** or Esc leaves the Office place open.
+- **Settings** is a place of the window with its sections in three groups (t-11054, [settings.md](settings.md)); on a phone a list of the same sections, each opening as its own screen (t-5516). The section heading and scope precede its cards. Setting rows put the name and hint at the start and the control at the end.
   - **Name and fingerprint:** the device name as the machines' lists name it (its browser and system, then the end of its id: "Chrome · Linux · cfab"; the whole id in its tooltip, t-5434) and the fingerprint in mono; the pill says how many machines trust this browser ("Trusted on 2 machines", or "Not trusted yet"); while a machine does not trust it, **Ask another device to approve** with its outcome, and the `agora node trust` command.
   - **Appearance:** the colour scheme as a segmented control (System, Dark, Light; the same choice as the title bar's buttons) and the language; **Edit theme**, the gallery and theme sync under **More**.
   - **Needs you:** the attention mode as a segmented control (Card, Banner, Nothing extra; arrows move and choose); notifications in the background as a switch that asks the browser for permission only when it is turned on, disabled with the reason when the browser blocks or has none; once on, a second switch adds the agent and machine names, with what they may show.

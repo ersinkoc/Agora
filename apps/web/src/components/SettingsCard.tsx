@@ -1,6 +1,10 @@
-import { useId, type ReactNode } from 'react';
+import { createContext, useContext, useId, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import type { Tone } from './kit';
+
+// A section already named by the window or phone needs no second copy of the same heading.
+// Subsections and the all-sections gallery keep their card headings.
+export const SettingsHeading = createContext<string | undefined>(undefined);
 
 // One Settings section as a card (redesign PR 8): an icon chip, a title, one line on what the section is for and, at the end, its state
 // as a pill or its one action; then its setting rows (kit SettingRow, a form, or a list), each under a hairline. `id` is the section's
@@ -9,16 +13,18 @@ export function SettingsCard({ id, icon, tone = 'accent', title, description, en
   id?: string; icon: IconName; tone?: Tone; title: ReactNode; description?: ReactNode; end?: ReactNode; children?: ReactNode;
 }) {
   const titleId = useId();
+  const heading = useContext(SettingsHeading);
+  const named = heading !== undefined && heading === title;
   return (
-    <section id={id ? `settings-${id}` : undefined} aria-labelledby={titleId} className="set-card">
-      <div className="set-card__head">
-        <span aria-hidden className={`kit-chip set-card__icon kit-tone-${tone}`}><Icon name={icon} /></span>
+    <section id={id ? `settings-${id}` : undefined} aria-labelledby={named ? undefined : titleId} aria-label={named ? heading : undefined} className="set-card">
+      {(!named || description || end) && <div className="set-card__head">
+        {!named && <span aria-hidden className={`kit-chip set-card__icon kit-tone-${tone}`}><Icon name={icon} /></span>}
         <div className="set-card__title">
-          <h3 id={titleId} className="set-card__h">{title}</h3>
+          {!named && <h3 id={titleId} className="set-card__h">{title}</h3>}
           {description ? <p className="set-card__desc">{description}</p> : null}
         </div>
         {end ? <div className="set-card__end">{end}</div> : null}
-      </div>
+      </div>}
       {children}
     </section>
   );

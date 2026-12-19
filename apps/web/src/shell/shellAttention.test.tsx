@@ -11,7 +11,6 @@ import { setLanguage } from '../i18n';
 import { attentionPrefs } from '../net/attention';
 import { runCommand } from '../keys/registry';
 
-vi.mock('./nav', async (original) => ({ ...(await original<typeof import('./nav')>()), useShellOn: () => true }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -77,21 +76,21 @@ describe('the window shell and a request (t-3703)', () => {
     expect(place()).toBeUndefined();
     await act(async () => { expect(runCommand('go.settings')).toBe(true); });
     await wait(0);
-    expect(window.location.hash).toBe('#/');
+    expect(window.location.hash).toBe('#/settings');
     expect(place()).toBe('settings');
   });
 
-  it('an old Settings address opens the place on its section, and the address goes back to the window', async () => {
+  it('an old Settings address opens the place on its section, and uses its current address', async () => {
     window.location.hash = '#/device/keyboard';
     await act(async () => { root.render(<App />); });
     await wait(0);
-    expect(window.location.hash).toBe('#/');
+    expect(window.location.hash).toBe('#/settings/keyboard');
     expect(place()).toBe('settings');
     expect(document.querySelector('[data-settings-section]')?.getAttribute('data-settings-section')).toBe('keyboard');
     // An old anchor (sessions, now in Sign-in and lock, which needs a hub) still opens the place; `machines` is a place of its own.
     await act(async () => { window.location.hash = '#/device/sessions'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
     await wait(0);
-    expect(window.location.hash).toBe('#/');
+    expect(window.location.hash).toBe('#/settings/sign-in');
     expect(place()).toBe('settings');
     await act(async () => { window.location.hash = '#/settings/machines'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
     await wait(0);

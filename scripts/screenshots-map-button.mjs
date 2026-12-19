@@ -14,7 +14,7 @@ const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbo
 for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
   // The map button is the old frame's (the window shell's top bar leaves the Office to the icon bar, t-4268).
-  await chooseFrame(ctx, 'old');
+  await chooseFrame(ctx);
   const page = await ctx.newPage();
   await page.goto(`${base}#/demo`);
   // The demo opens the "Needs you" card at once; Esc is Later.

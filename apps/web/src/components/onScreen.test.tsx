@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // What the window says is on screen (net/onScreen.ts), which the sounds (never for the focused agent) and the finished mark (cleared once
 // seen) read: the agents whose own view is in a visible pane, and the focused pane's agent; not a background tab, not a tool, not Home.
+import { savePlace } from '../shell/nav';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +24,8 @@ const agents = ['n1/a', 'n1/b', 'n1/c', 'n1/d'].map(agent);
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); forgetLoaded(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); savePlace('agents');
+  forgetLoaded(); });
 
 function drawWith(rootNode: LayoutNode, focus: string) {
   forgetLoaded();
@@ -42,9 +44,9 @@ describe('what the window says is on screen', () => {
     expect([...onScreen.get().visible].sort()).toEqual(['n1/a', 'n1/b']);
   });
 
-  it('has no focused agent when the focused pane is Home, and nothing once the window is gone', () => {
+  it('has no focused agent when the focused pane is a tool, and nothing once the window is gone', () => {
     drawWith({ type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [
-      { type: 'pane', id: 'p1', panel: 'fleet' }, { type: 'pane', id: 'p2', panel: 'terminal', bind: { agent: 'n1/b' } },
+      { type: 'pane', id: 'p1', panel: 'changes' }, { type: 'pane', id: 'p2', panel: 'terminal', bind: { agent: 'n1/b' } },
     ] }, 'p1');
     expect(onScreen.get().focused).toBeUndefined();
     expect([...onScreen.get().visible]).toEqual(['n1/b']);

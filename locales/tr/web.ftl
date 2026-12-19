@@ -1010,7 +1010,7 @@ machine-typing-free = ajanlarına yazmak hiç onayınızı istemez
 machine-typing-team = ajanlarına yazmak her seferinde onay ister, çünkü üzerindeki bir cihaz bazı projelerle sınırlı
 machine-typing-unread = her şey onayınızı ister, çünkü politikası okunamıyor
 machine-typing-unread-line = her şey onayınızı ister, çünkü politikasındaki bir satır okunamıyor
-audit-title = Hareketler
+audit-title = Etkinlik günlüğü
 # t-935: changed with the English text; needs a native read.
 audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.
 audit-person = Kişi
@@ -1020,7 +1020,7 @@ audit-empty = Henüz bir şey olmadı.
 audit-owner-only = Hareketleri yalnızca Agora'nın sahibi görebilir.
 audit-signed-out = Oturumunuz kapandı. Hareketleri görmek için yeniden giriş yapın.
 audit-failed = Hareketler yüklenemedi.
-audit-link = Hareketler
+audit-link = Etkinlik günlüğü
 audit-outcome-done = Tamam
 audit-outcome-sent = Gönderildi, henüz yanıt yok
 audit-outcome-allowed-once = Bir kez izin verildi
@@ -5087,9 +5087,14 @@ shell-needs-more = Sizi bekleyenlerde { $count } tane daha
 # Settings place (t-3703, agent-199): its sections in the shell's second area
 # t-3703: needs a native read.
 shell-settings-sections = Ayar bölümleri
+shell-settings-scope-window = bu cihazdaki bu pencere
+shell-settings-scope-you = hesabınız
+shell-settings-scope-agora = Agora’nız
 shell-settings-group-window = Bu pencere
-shell-settings-group-agents = Ajanlar
-shell-settings-group-security = Güvenlik
+shell-settings-group-you = Siz
+shell-settings-group-agora = Agora’nız
+shell-settings-accounts = Hesaplar
+shell-settings-updates = Makine güncellemeleri
 shell-settings-appearance = Görünüm
 shell-settings-notifications = Bildirimler
 shell-settings-terminal = Terminal

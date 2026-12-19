@@ -11,8 +11,7 @@
 //   Then that machine keeps a newer team than the hub states (ADR-0174): the window says so on the Team tab and the machine's row,
 //   and after `agora team reset-kept` there the line goes.
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
-// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Runs under either frame
-// (AGORA_E2E_FRAME=shell or old, scripts/e2e-frame.mjs; unset is the app's default, the shell).
+// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the Team tab in both themes.
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

@@ -29,7 +29,7 @@ const errors = [];
 async function open(scheme, setup) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
   // The shots show the themes on the old frame's window (its Layout button, `.ide`); the window shell's own are in the visual baselines.
-  await chooseFrame(ctx, 'old');
+  await chooseFrame(ctx);
   // The demo's "Needs you" card would cover the window: these shots are of the theme (This device > Needs you > Off).
   await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* dismissed below */ } });
   const page = await ctx.newPage();

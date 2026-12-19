@@ -33,9 +33,9 @@ try {
   }
 
   await page.goto(`${origin}/#/audit`);
-  await page.getByRole('heading', { name: 'Activity' }).waitFor();
+  await page.getByRole('heading', { name: 'Activity log' }).waitFor();
   for (const { label } of requests) {
-    const row = page.locator('li.machine').filter({ has: page.getByText(label, { exact: true }) });
+    const row = page.locator('#settings-audit li').filter({ has: page.getByText(label, { exact: true }) });
     await row.waitFor();
     assert.match(await row.innerText(), new RegExp(`owner[\\s\\S]*${agent}[\\s\\S]*laptop`));
     const request = await row.getByText(`from ${agent}`, { exact: false }).boundingBox();

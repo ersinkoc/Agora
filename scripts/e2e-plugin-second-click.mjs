@@ -82,7 +82,7 @@ try {
     const where = (t) => (t instanceof Element ? `${t.tagName.toLowerCase()}${t.hasAttribute('data-plugin-frame') ? '[frame]' : ''}${t.hasAttribute('data-plugin-box') ? '[box]' : ''}${t.hasAttribute('inert') ? '[inert]' : ''}` : String(t));
     for (const type of ['pointerdown', 'click']) addEventListener(type, (e) => console.log(`agora-e2e-window ${type} ${where(e.target)}`), true);
   }, storage);
-  // The frame AGORA_E2E_FRAME asks for (scripts/e2e-frame.mjs); the shell starts on Agents, where the plugin's pane is.
+  // The shell starts on Agents, where the plugin's pane is.
   await chooseFrame(ctx);
   const page = await ctx.newPage();
   if (cpu > 1 && engine === 'chromium') await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: cpu });

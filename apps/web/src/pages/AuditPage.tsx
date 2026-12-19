@@ -3,10 +3,10 @@ import { actionKey, outcomeKind, outcomeMark, type AuditResult, type AuditRow } 
 import { errorText } from '../net/errorText';
 import { getLanguage, t } from '../i18n';
 import { CodeDetails } from '../components/CodeDetails';
-import { PageFrame } from './PageFrame';
+import { SettingsCard } from '../components/SettingsCard';
 
 // Who did what on this hub, newest first. The hub shows it to its owner only.
-export function AuditPage({ load, onBack }: { load: (who: string) => Promise<AuditResult>; onBack: () => void }) {
+export function AuditPage({ load }: { load: (who: string) => Promise<AuditResult> }) {
   const [who, setWho] = useState('');
   const [result, setResult] = useState<AuditResult | undefined>();
   useEffect(() => {
@@ -15,18 +15,20 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
     return () => { live = false; clearTimeout(timer); };
   }, [who, load]);
   return (
-    <PageFrame title={t('audit-title')} onBack={onBack}>
-      <p className="muted">{t('audit-intro')}</p>
-      <label>
-        <span className="muted">{t('audit-person')}</span>{' '}
-        <input value={who} onChange={(e) => setWho(e.target.value)} autoComplete="off" spellCheck={false} />
-      </label>
+    <SettingsCard id="audit" icon="history" title={t('audit-title')}>
+      <div className="grid gap-3 p-4">
+        <p className="m-0 text-sm text-muted">{t('audit-intro')}</p>
+        <label className="grid min-w-0 max-w-sm gap-1 text-sm">
+          {t('audit-person')}
+          <input className="min-w-0" value={who} onChange={(e) => setWho(e.target.value)} autoComplete="off" spellCheck={false} />
+        </label>
+      </div>
       {result === undefined ? null : !result.ok ? (
-        <p role="alert">{t(`audit-${result.reason}`)}</p>
+        <p className="m-0 px-4 pb-4" role="alert">{t(`audit-${result.reason}`)}</p>
       ) : result.rows.length === 0 ? (
-        <p className="muted">{t('audit-empty')}</p>
+        <p className="m-0 px-4 pb-4 text-muted">{t('audit-empty')}</p>
       ) : (
-        <ul className="machines">
+        <ul className="m-0 grid min-w-0 list-none p-0">
           {result.rows.map((r) => {
             const decision = r.action.startsWith('approval.decision.');
             const outcome = outcomeKind(r.outcome);
@@ -34,7 +36,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
             const action = actionLabel(r.action, r.count);
             const role = roleLabel(r);
             return (
-              <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
+              <li key={r.id} className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line px-4 py-3 text-sm wrap-anywhere">
                 <span className="muted">{new Date(r.atMs).toLocaleString(getLanguage())}</span>
                 {/* K18: a reported decision whose device this hub does not know names the device instead of a person. */}
                 {mark && !r.who && r.device
@@ -44,7 +46,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
                     ? <span className="muted min-w-0 max-w-24 wrap-anywhere">{r.who}</span>
                     : <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{r.who}</strong>}
                 {r.session ? <span className="muted mono" title={t('audit-session-hint')}>{t('audit-session', { id: r.session })}</span> : null}
-                <span className={decision ? 'min-w-0 wrap-anywhere md:flex-1' : undefined}>{decision && r.agentId
+                <span className="min-w-0 flex-1 basis-36 wrap-anywhere">{decision && r.agentId
                   ? t('audit-approval-from-agent', { kind: action, agent: r.agentId })
                   : action}</span>
                 {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{targetLabel(r.action, r.node)}</span> : null}
@@ -64,7 +66,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
           })}
         </ul>
       )}
-    </PageFrame>
+    </SettingsCard>
   );
 }
 

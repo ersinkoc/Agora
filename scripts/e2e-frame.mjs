@@ -1,26 +1,19 @@
-// t-3703: which frame a test window draws, the window shell or the old one, chosen with AGORA_E2E_FRAME=shell|old (unset keeps the app's
-// default, the shell). Under the shell the window opens on the Agents place, the agent list beside the panes, which is what the scripts
-// written for the old frame look for. A choice already in the page's storage is kept, so a place the script goes to survives a reload.
-export const E2E_FRAME = process.env.AGORA_E2E_FRAME === 'shell' || process.env.AGORA_E2E_FRAME === 'old' ? process.env.AGORA_E2E_FRAME : undefined;
-
-export async function chooseFrame(context, frame = E2E_FRAME) {
-  await context.addInitScript((frame) => {
+// Open Agents the first time. Respect the place a script has chosen on a reload.
+export async function chooseFrame(context) {
+  await context.addInitScript(() => {
     try {
-      if (frame && localStorage.getItem('agora.shell') === null) localStorage.setItem('agora.shell', frame === 'shell' ? 'on' : 'off');
-      // The shell, chosen or the default, starts on Agents (the old frame never reads the place).
-      if (frame !== 'old' && localStorage.getItem('agora.shell.place') === null) localStorage.setItem('agora.shell.place', 'agents');
+      if (localStorage.getItem('agora.shell.place') === null) localStorage.setItem('agora.shell.place', 'agents');
     } catch { /* the default then */ }
-  }, frame ?? null);
+  });
 }
 
-/** Whether the window draws the shell (its icon bar of places), once either frame is on the page. A window under 700 px is the phone's
- *  (`.phone`), which draws neither frame: it is no shell, so `goPlace` there returns at once instead of waiting 30 s for a marker. */
+/** Phones use their own navigation. */
 export async function shellShown(page) {
-  await page.locator('.ide, nav.shell-bar, .phone').first().waitFor({ timeout: 30000 });
+  await page.locator('nav.shell-bar, .phone').first().waitFor({ timeout: 30000 });
   return (await page.locator('nav.shell-bar').count()) > 0;
 }
 
-/** Under the shell, go to a place by its icon in the bar (its name starts the button's label: "Agents, 3"); the old frame stays. A click on
+/** Under the shell, go to a place by its icon in the bar (its name starts the button's label: "Agents, 3"). A click on
  *  the place already shown folds its second area, so that click is made only to unfold it. */
 export async function goPlace(page, name) {
   if (!(await shellShown(page))) return;
@@ -50,6 +43,6 @@ export async function openLayout(page) {
 /** Opens the 3D Office: the old frame's map button, or under the shell the Office place in the icon bar (t-4268: the top bar no longer
  *  repeats it). */
 export async function openOffice(page) {
-  if (await shellShown(page)) await goPlace(page, 'Office');
+  if (await shellShown(page)) await goPlace(page, 'Map');
   else await page.getByRole('button', { name: 'Map and 3D Office' }).first().click();
 }

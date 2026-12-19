@@ -4,13 +4,16 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { getLanguage, t } from '../../../i18n';
 import { Button, SegmentedControl, Toggle } from '../../../components/kit';
-import { SettingsBlock, SettingsCard } from '../../../components/SettingsCard';
+import { SettingsBlock, SettingsCard, SettingsHeading } from '../../../components/SettingsCard';
+import { CatalogGallery } from '../../../gallery/CatalogGallery';
+import { ThemeEditor } from '../../../themes/ThemeEditor';
+import type { SettingsHost } from '../../place';
 import { PluginsDialog } from '../../../plugins/PluginsDialog';
 import { SyncedItems } from '../../../themes/SyncPanels';
 import { usePlugins } from '../../../plugins/usePlugins';
 import { isReadCapability } from '../../../plugins/capabilities';
 import { LINE_HEIGHTS, SCROLLBACKS, terminalPrefs, type TerminalPrefs } from '../../../terminal/prefs';
-import type { SettingsSection } from './sections';
+import { SETTINGS_SECTIONS, type SettingsSection } from './sections';
 import { NotificationsSection } from './NotificationsSection';
 import { PreferenceRow, ResetSection } from '../../../settings/PreferenceRow';
 import { MoreRows } from '../../../settings/MoreRows';
@@ -81,11 +84,14 @@ export function AdvancedSection() {
 // Plugins (moved from the palette-only dialog): what each added plugin is and may see, one line each; managing them (adding, what each
 // may see, the status order, notices) still opens the plugins dialog, until its screens are drawn here.
 export function PluginsSection() {
-  const { plugins, safe } = usePlugins();
+  const { plugins, safe, catalog } = usePlugins();
   const [open, setOpen] = useState(false);
   return (
     <SettingsCard id="plugins" icon="puzzle" title={t('shell-settings-plugins')} description={t(safe ? 'plugins-safe' : 'plugins-intro')}
-      end={<Button onClick={() => setOpen(true)}>{t('shell-settings-plugins-manage')}</Button>}>
+      end={<>
+        {!safe && catalog?.on && <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/catalog/plugins" data-gallery-link="">{t('catalog-gallery-open')}</a>}
+        <Button onClick={() => setOpen(true)}>{t('shell-settings-plugins-manage')}</Button>
+      </>}>
       {plugins.length === 0
         ? <SettingsBlock><p className="muted m-0">{t('shell-settings-plugins-none')}</p></SettingsBlock>
         : <ul className="set-list">{plugins.map((p) => (
@@ -109,3 +115,25 @@ export const SELF_SECTIONS: Partial<Record<SettingsSection, (row?: string) => Re
   plugins: () => <PluginsSection />,
   advanced: () => <AdvancedSection />,
 };
+
+/** A catalog or the theme editor is a detail of its section, with the same Back destination on both layouts. */
+export function SettingsBody({ section, row, host, choose }: {
+  section: SettingsSection;
+  row?: string;
+  host?: SettingsHost;
+  choose: (path: string) => void;
+}) {
+  if (row === 'catalog' && (section === 'appearance' || section === 'plugins')) {
+    return <CatalogGallery tab={section === 'plugins' ? 'plugins' : 'themes'}
+      onTab={(tab) => choose(tab === 'plugins' ? 'plugins/catalog' : 'appearance/catalog')} />;
+  }
+  if (row === 'editor' && section === 'appearance') return <>
+    <Button variant="ghost" size="sm" onClick={() => choose('appearance')}>{t('catalog-gallery-back')}</Button>
+    <ThemeEditor />
+  </>;
+  const self = SELF_SECTIONS[section];
+  const def = SETTINGS_SECTIONS.find((s) => s.id === section);
+  return <SettingsHeading.Provider value={def && t(def.labelKey)}>
+    {self ? self(row) : host?.draw(section)}
+  </SettingsHeading.Provider>;
+}

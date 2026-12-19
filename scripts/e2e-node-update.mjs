@@ -171,7 +171,7 @@ try {
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
-  // t-3703: the shell or the old frame (AGORA_E2E_FRAME), scripts/e2e-frame.mjs.
+  // Open the shell on Agents (scripts/e2e-frame.mjs).
   await chooseFrame(context);
   const page = await context.newPage();
   page.setDefaultTimeout(20000);

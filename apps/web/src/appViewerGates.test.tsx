@@ -3,6 +3,7 @@
 // person's role, with a running agent that waits on a request, its helper, and a chat agent. A viewer's window offers none of what the hub
 // would refuse (and write down in the owner's Activity); a member's window, on the same hub, does, so every "none" here is a real one.
 // An older hub (no `Welcome`, role unspecified) keeps the window as it was.
+import { savePlace } from './shell/nav';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -111,7 +112,11 @@ afterEach(() => {
 });
 
 /** The window at `hash`, connected as `role` (`UNSPECIFIED`: an older hub, which sends no `Welcome`). */
-async function windowAs(role: agora.v1.PersonRole, hash = '#/') {
+async function windowAs(role: agora.v1.PersonRole, hash = '#/', agents = false) {
+  if (agents) {
+    vi.stubGlobal('innerWidth', 1440);
+    savePlace('agents');
+  }
   window.location.hash = hash;
   await act(async () => { root.render(<App />); });
   const s = HubSocket.last as HubSocket;
@@ -152,6 +157,12 @@ const asked = () => (HubSocket.last?.sent ?? []).map((b) => decodeFrame(b)).filt
 const buttons = (within: ParentNode | null) => [...(within?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim() ?? '');
 // Allow, Deny and "Allow always" in both its words (ADR-0101).
 const ANSWERS = [t('approval-allow'), t('approval-deny'), t('approval-allow-always'), t('approval-allow-always-kept')];
+// The shell can already have opened the first agent. Clicking a focused row closes it.
+async function openFirstAgent() {
+  const row = document.querySelector('[data-agent-row="n1/a1"]');
+  if (row?.getAttribute('aria-current') !== 'true') await click(row);
+  expect(document.querySelector('[data-pane][data-agent="n1/a1"]')).not.toBeNull();
+}
 const answers = (within: ParentNode | null) => buttons(within).filter((b) => ANSWERS.includes(b));
 const click = async (el: Element | null) => {
   if (!el) throw new Error('nothing to click');
@@ -190,12 +201,12 @@ describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140
     expect(answers(document.body)).toEqual([]);
   });
 
-  it('the attention dialog', async () => {
+  it('the attention dialog over My machines', async () => {
     focused = true;
-    await windowAs(MEMBER);
+    await windowAs(MEMBER, '#/machines');
     await until(() => expect(answers(document.querySelector('.attention-card'))).toEqual([t('approval-deny'), t('approval-allow')]));
     again();
-    await windowAs(VIEWER);
+    await windowAs(VIEWER, '#/machines');
     await until(() => expect(document.querySelector('.attention-card')?.textContent).toContain('src/auth.rs'));
     const card = document.querySelector('.attention-card');
     expect(answers(card)).toEqual([]);
@@ -205,13 +216,13 @@ describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140
   it('the agent\'s pane in the window and the side panel', async () => {
     const pane = () => document.querySelector('[data-pane][data-agent="n1/a1"]');
     const panel = () => document.querySelector('.inspector__panel');
-    await windowAs(MEMBER);
-    await click(document.querySelector('[data-agent-row="n1/a1"]'));
+    await windowAs(MEMBER, '#/', true);
+    await openFirstAgent();
     await until(() => expect(answers(pane())).toEqual([t('approval-deny'), t('approval-allow')]));
     expect(answers(panel())).toEqual([t('approval-deny'), t('approval-allow')]);
     again();
-    await windowAs(VIEWER);
-    await click(document.querySelector('[data-agent-row="n1/a1"]'));
+    await windowAs(VIEWER, '#/', true);
+    await openFirstAgent();
     await until(() => expect(pane()?.textContent).toContain('src/auth.rs'));
     expect(panel()?.textContent).toContain('src/auth.rs');
     expect(answers(document.body)).toEqual([]);
@@ -273,14 +284,14 @@ describe('a viewer\'s window has nothing to type to a chat agent, and its settin
   ] as const) {
     it(where, async () => {
       phone = onPhone;
-      await windowAs(MEMBER, hash);
+      await windowAs(MEMBER, hash, open);
       if (open) await click(document.querySelector('[data-agent-row="n1/c1"]'));
       await until(() => expect(box()).not.toBeNull());
       expect(buttons(document.body)).toContain(t('prompt-send'));
       expect(document.body.textContent).toMatch(new RegExp(`${t('prompt-intro')}|${t('chat-empty')}`.replace(/[.?]/g, '\\$&')));
       expect(await modeOff()).toBe(false);
       again();
-      await windowAs(VIEWER, hash);
+      await windowAs(VIEWER, hash, open);
       if (open) await click(document.querySelector('[data-agent-row="n1/c1"]'));
       expect(box()).toBeNull();
       expect(buttons(document.body)).not.toContain(t('prompt-send'));
@@ -295,12 +306,12 @@ describe('a viewer\'s window has nothing to type to a chat agent, and its settin
 
 describe('a viewer\'s window offers no other change the hub would refuse (ADR-0106, #1141 review)', () => {
   it('a helper\'s grants are not listed to be revoked', async () => {
-    await windowAs(MEMBER);
-    await click(document.querySelector('[data-agent-row="n1/a1"]'));
+    await windowAs(MEMBER, '#/', true);
+    await openFirstAgent();
     await until(() => expect(asked()).toContain('grantList'));
     again();
-    await windowAs(VIEWER);
-    await click(document.querySelector('[data-agent-row="n1/a1"]'));
+    await windowAs(VIEWER, '#/', true);
+    await openFirstAgent();
     expect(document.querySelector('[data-agent-row="n1/a1"][aria-pressed="true"]')).not.toBeNull();
     expect(asked()).not.toContain('grantList');
   });
@@ -329,8 +340,8 @@ describe('a viewer\'s window offers no other change the hub would refuse (ADR-01
 
   it('a grant for the whole machine shows once, in the status bar, and in no agent\'s pane (t-4403)', async () => {
     grantScope = 'node';
-    await windowAs(MEMBER);
-    await click(document.querySelector('[data-agent-row="n1/a1"]'));
+    await windowAs(MEMBER, '#/', true);
+    await openFirstAgent();
     await click(document.querySelector('[data-agent-row="n1/h1"]'));
     await until(() => expect(document.querySelector('[data-region="status-line"] [data-typing-grant]')?.textContent).toContain('You can type · 1 h 0 min · all on Box'));
     expect(document.querySelectorAll('[data-typing-grant]')).toHaveLength(1);

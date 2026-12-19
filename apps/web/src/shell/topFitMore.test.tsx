@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 const draw = (link: 'live' | 'offline' | 'connecting') => act(() => root.render(<Console agents={[agent]} machines={[]} approvals={[]} messages={[]}
-  terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} onRetry={() => {}} shell />));
+  terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} onRetry={() => {}} />));
 const fold = () => host.querySelector<HTMLElement>('header.shell-top')?.dataset.fold ?? '0';
 const more = () => host.querySelector<HTMLButtonElement>('.shell-top__more button') as HTMLButtonElement;
 const rows = () => [...document.querySelectorAll<HTMLButtonElement>('[role=menu] [role^=menuitem]')];

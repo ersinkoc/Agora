@@ -3,7 +3,6 @@
 // in one step for the person; plugins show the screenshots the hub kept and the command the hub's owner runs (nothing installs a plugin
 // from here). Every text from a catalog is shown as text. Popularity is the number the catalog publishes; Agora counts nothing.
 import { copyOrSay } from '../net/copyRefused';
-import { PublicReach } from '../components/SignedIn';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Button, SegmentedControl } from '../components/kit';
@@ -24,7 +23,7 @@ export type GalleryTab = 'themes' | 'plugins';
 /** How many theme files are fetched at once for the cards' previews. */
 const PREVIEW_AT_ONCE = 3;
 
-export function CatalogGallery({ tab, onTab, onBack }: { tab: GalleryTab; onTab: (tab: GalleryTab) => void; onBack: () => void }) {
+export function CatalogGallery({ tab, onTab }: { tab: GalleryTab; onTab: (tab: GalleryTab) => void }) {
   const ask = useSyncExternalStore(subscribeCatalogSource, catalogSource, catalogSource);
   const { catalog: plugins, plugins: installed } = usePlugins();
   const [themes, setThemes] = useState<CatalogList | undefined>();
@@ -42,14 +41,10 @@ export function CatalogGallery({ tab, onTab, onBack }: { tab: GalleryTab; onTab:
   const items = tab === 'themes' ? themeEntries : pluginEntries;
   const order = sort ?? defaultSort(items);
   return (
-    <main className="mx-auto grid w-full max-w-6xl content-start gap-4 p-4 sm:p-6" aria-labelledby="gallery-title" data-catalog-gallery="">
+    <section className="grid min-w-0 content-start gap-4" aria-label={t('catalog-gallery-title')} data-catalog-gallery="">
       <div className="flex flex-wrap items-center gap-3">
-        <Button size="sm" variant="ghost" onClick={onBack}>{t('catalog-gallery-back')}</Button>
-        <h1 id="gallery-title" className="m-0 text-title font-semibold">{t('catalog-gallery-title')}</h1>
         <SegmentedControl<GalleryTab> label={t('catalog-gallery-show')} value={tab} onChange={(k) => { onTab(k); setSort(undefined); }}
           items={[{ value: 'themes', label: t('catalog-gallery-themes', { count: themeEntries.length }) }, { value: 'plugins', label: t('catalog-gallery-plugins', { count: pluginEntries.length }) }]} />
-        <PublicReach variant="bar" />
-        <span className="flex-1" />
         <input type="search" className="min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-64" value={query} onChange={(e) => setQuery(e.target.value)}
           placeholder={t(tab === 'themes' ? 'catalog-gallery-search-themes' : 'catalog-gallery-search-plugins')} aria-label={t(tab === 'themes' ? 'catalog-gallery-search-themes' : 'catalog-gallery-search-plugins')} />
         <label className="flex items-center gap-2 text-sm text-muted">
@@ -64,7 +59,7 @@ export function CatalogGallery({ tab, onTab, onBack }: { tab: GalleryTab; onTab:
         ? <ThemeGrid list={themes} entries={sorted(themeEntries, order).filter((e) => matches(e, query))} ask={ask} />
         : <PluginGrid list={plugins} entries={sorted(pluginEntries, order).filter((e) => matches(e, query))}
             installed={(id) => installed.find((p) => !p.dev && p.plugin.manifest.id === id)?.plugin.manifest.version} />}
-    </main>
+    </section>
   );
 }
 

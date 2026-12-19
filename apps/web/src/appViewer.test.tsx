@@ -69,7 +69,9 @@ describe('the window and the person\'s role (ADR-0106)', () => {
     expect(html).not.toContain(t('action-start-agent'));
     expect(html).not.toContain(t('fleet-firstrun-title'));
     expect(html).toContain(t('fleet-watch-title'));
-    expect(html).toContain(t('fleet-watch-empty'));
+    await act(async () => { host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Agents"]')?.click(); });
+    expect(host.innerHTML).toContain(t('fleet-watch-empty'));
+    expect(host.innerHTML).not.toContain(t('action-start-agent'));
     expect(asked()).not.toContain('pairStatus');
     expect(asked()).not.toContain('usageReport');
   });

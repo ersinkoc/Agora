@@ -183,12 +183,13 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await pickTheme('Edit theme');
-  await page.waitForFunction(() => location.hash === '#/theme', null, { timeout: 5000 }).catch(() => {});
-  check(await page.locator('.phone section[aria-label="Theme"]').count() === 1, 'on a phone, Edit theme opens the editor as a screen of its own');
+  await page.locator('[data-settings-section="appearance"] section[aria-label="Theme"]').waitFor();
+  check(true, 'on a phone, Edit theme opens the editor inside Appearance');
   if (shots) await page.screenshot({ path: join(shots, 'phone-390x844-theme-editor-large-text.png') });
-  await page.getByRole('button', { name: 'Back to the list', exact: true }).click();
-  await page.waitForFunction(() => location.hash === '#/', null, { timeout: 5000 });
-  check(true, 'Back leaves the theme editor for the list');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-settings-section="appearance"] [data-settings-only]').waitFor();
+  check(true, 'Back leaves the theme editor for Appearance');
+  await page.goto(`${origin}/#/`);
   await pickTheme('Theme: Dark');
 
   // The key bar's bytes reach the program: `cat -v` shows Esc and an arrow as text; Ctrl then c ends it.

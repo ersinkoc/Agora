@@ -7,7 +7,6 @@ import { MissingProjects } from './MissingProjects';
 import { HeldTooLong } from './HeldTooLong';
 import { visible } from '../net/hidden';
 import type { UsageSummary } from '../net/usage';
-import { hasUsage } from '../net/usageView';
 import { SideUsage } from '../shell/places/usage';
 import { ClipboardPanel } from './ClipboardPanel';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
@@ -37,7 +36,7 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, tabs = false, foldedNote, calm, without }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, tab, onTab, pairing, foldedNote, calm, without }: {
   // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
   calm?: string;
   fleet?: readonly AgentTileModel[];
@@ -75,24 +74,20 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   onTab: (tab: RailTab, remember?: boolean) => void;
   // ADR-0065: machines asking to join, answered in their full cards here.
   pairing?: PairingUi;
-  // The window shell's right sidebar (t-3974, docs/ux/shell-chrome.md): open, the subjects are a row of tabs under the panel's title,
-  // with no rail beside it; closed, the rail stays.
-  tabs?: boolean;
   // t-5470: the subject the main area already is (Needs you on its own place), left out of the tabs; the saved choice is not changed.
   without?: RailTab;
 }) {
   // ADR-0155 Amendment B: a give that waits for the owner's OK to type is one more thing that needs the person.
   const gives = useGiveNoticeCount();
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
-  // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
-  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }, tabs).filter((x) => x.id !== without);
+  const items = railItems(needs).filter((x) => x.id !== without);
   const active = resolveTab(tab, items);
   const label = t(items.find((x) => x.id === active)?.labelKey ?? 'attention-title');
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.
   const panel = useRef<HTMLElement>(null);
   const focusPanel = useRef(false);
   // In the tab form the tab unmounts with the panel: focus goes to its icon on the rail once that is drawn.
-  const close = () => { onOpenChange(false); if (tabs) setTimeout(() => document.getElementById(`rail-${active}`)?.focus(), 0); else document.getElementById(`rail-${active}`)?.focus(); };
+  const close = () => { onOpenChange(false); setTimeout(() => document.getElementById(`rail-${active}`)?.focus(), 0); };
   const press = (id: RailTab) => { if (open && id === active) close(); else { focusPanel.current = true; onTab(id); onOpenChange(true); } };
   useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open, active]);
   // Something new that needs the user wins over a subject that is quietly open; one that goes away does not pull the user back.
@@ -111,7 +106,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   const keymap = useKeymap();
   // The arrow keys walk the rail (a vertical tab list: Up and Down, Home and End; the tab form's row: the inline arrows); Escape closes
   // the drawer and returns to its icon.
-  const across = tabs && open;
+  const across = open;
   // One subject only (the shell's sidebar on the Needs you place, S5): the header already names it, so the open panel has no tab row and
   // is named by its header; the closed rail keeps its icon, and its key still works.
   const tabRow = across && items.length > 1;
@@ -139,10 +134,10 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
     </button>;
   };
 
-  return <aside className={`inspector${tabs ? ' inspector--tabs' : ''}`} aria-label={t('console-activity')} data-open={open}>
+  return <aside className="inspector inspector--tabs" aria-label={t('console-activity')} data-open={open}>
     {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role={across && !tabRow ? 'region' : 'tabpanel'} aria-labelledby={across && !tabRow ? 'inspector-title' : `rail-${active}`}
       onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
-      <div className={`flex ${tabs ? 'h-10' : 'h-9'} flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1`}>
+      <div className="flex h-10 flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1">
         <h2 id="inspector-title" className="panel-title">{label}</h2>
         <button type="button" className="ide-iconbtn" onClick={close} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="close" /></button>
       </div>

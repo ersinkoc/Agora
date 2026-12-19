@@ -839,8 +839,8 @@ machine, nothing shown while off, the list once on, a preview and an install, an
 
 ### The gallery
 
-[ADR-0120](../adr/0120-a-gallery-for-the-community-catalogs.md): both community catalogs on one screen, **Gallery** (`#/catalog`,
-`#/catalog/plugins`), opened from Settings (Appearance), the theme editor's catalog section, the Plugins dialog and the command palette
+[ADR-0120](../adr/0120-a-gallery-for-the-community-catalogs.md): the **Gallery** in Settings, under Appearance for themes (`#/catalog`)
+and Plugins for plugins (`#/catalog/plugins`), opened from Settings (Appearance), the theme editor's catalog section, the Plugins dialog and the command palette
 (`gallery.open`). Not offered in safe mode.
 
 ![The Gallery: two themes drawn in their own colours, Harbour's details open (Dark)](../screenshots/adr120-gallery-dark.png)

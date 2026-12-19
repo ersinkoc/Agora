@@ -50,7 +50,7 @@ afterEach(() => {
 
 const previews = { state: { previews: [], status: {} }, actions: {} } as unknown as Parameters<typeof Console>[0]['previews'];
 const draw = (link: 'live' | 'offline' | 'connecting', withPreviews = false) => act(() => root.render(<Console agents={[agent]} machines={[]} approvals={[]} messages={[]}
-  terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} onRetry={() => {}} shell {...(withPreviews ? { previews } : {})} />));
+  terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} onRetry={() => {}} {...(withPreviews ? { previews } : {})} />));
 const fold = () => host.querySelector<HTMLElement>('header.shell-top')?.dataset.fold ?? '0';
 const more = () => host.querySelector<HTMLButtonElement>('.shell-top__more button') as HTMLButtonElement;
 

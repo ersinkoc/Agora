@@ -45,8 +45,7 @@ export interface PanelInfo {
   readonly binds: 'nothing' | 'agent';
   /** Can request a terminal stream or history. Only a pane on screen draws, so only it subscribes (ADR-0068 §7); only such a panel is given one. */
   readonly streams: boolean;
-  /** Drawn where the window asks for it but never offered in Show… or the empty pane's chooser (the theme editor, which Settings takes in
-   *  S6; until then `theme.editor` opens its pane). Set by the window, never by a plugin. */
+  /** Drawn where the window asks for it but never offered in Show… or the empty pane's chooser (saved theme panes still render). Set by the window, never by a plugin. */
   readonly unlisted?: boolean;
   /** Alone in the window it is drawn without a pane bar (Home, the empty pane). Every other panel always has the host's bar. */
   readonly lone?: boolean;

@@ -17,7 +17,9 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
     expect(phoneScreen('#/agent/laptop%2Fa1')).toEqual({ kind: 'agent', id: 'laptop/a1' });
     expect(phoneScreen('#/approvals/laptop%2Fp%201')).toEqual({ kind: 'approval', id: 'laptop/p 1' });
     expect(phoneScreen('#/machines')).toEqual({ kind: 'page' });
-    expect(phoneScreen('#/theme')).toEqual({ kind: 'theme' });
+    for (const hash of ['#/theme', '#/catalog/plugins', '#/settings/appearance/editor', '#/device/terminal']) {
+      expect(phoneScreen(hash)).toEqual({ kind: 'page' });
+    }
     expect(phoneScreen('#/preview')).toEqual({ kind: 'preview' });
     expect(phoneScreen('#/office')).toEqual({ kind: 'office' });
     // The side panel's deep subjects, each a screen of its own on a phone.
@@ -43,7 +45,6 @@ describe('phone navigation (ADR-0067 rung 2)', () => {
   it('goes back to the list from an agent or a page, and nowhere from the list', () => {
     expect(backOf({ kind: 'agent', id: 'x' })).toBe('#/');
     expect(backOf({ kind: 'page' })).toBe('#/');
-    expect(backOf({ kind: 'theme' })).toBe('#/');
     // t-4421: the places opened from More go back to More; the board is a tab of the bar, More itself goes back to the list.
     expect(backOf({ kind: 'office' })).toBe('#/more');
     expect(backOf({ kind: 'details', tab: 'messages' })).toBe('#/more');

@@ -1,6 +1,6 @@
 // Middle widths (700–1023 px, issue #1069): the Agents list stacks above the panes there, and its Group by control must be fully
 // visible and pressable, not covered by the panes' tab bar. Uses the built web app's demo window (`#/demo`, no hub).
-// Under the window shell (t-3703; AGORA_E2E_FRAME, scripts/e2e-frame.mjs) the list is the Agents place's second area beside the
+// Under the window shell (scripts/e2e-frame.mjs) the list is the Agents place's second area beside the
 // panes, and its grouping control is the "Show agents by" tabs: the same checks, with the panes' tab bar right of the list.
 //
 //   cd apps/web && npm ci && npm run build

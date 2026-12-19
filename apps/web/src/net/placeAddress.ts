@@ -27,11 +27,18 @@ export const NEW_ADDRESS: Readonly<Record<string, string>> = {
 };
 
 /** The place an address names (old or new), with the item and section chosen in it; none for an address that is not a place's: the window,
- *  `#/demo`, and the pages that have their own handling (an agent, Machines, Settings). */
+ *  `#/demo`, and the pages that have their own handling (an agent, Machines). */
 export function placeOfAddress(hash: string): PlaceTarget | undefined {
-  const [head = '', first, second] = hash.replace(/^#\//, '').split('/');
+  const [head = '', ...rest] = hash.replace(/^#\//, '').split('/');
+  const [first, second] = rest;
   switch (head) {
     // Old.
+    case 'device':
+    // Section and row ids cannot contain slashes. An encoded slash must not select another row.
+    case 'settings': return target('settings', rest.some((s) => /%2f/i.test(s)) ? undefined : itemOfSegments(rest));
+    case 'catalog': return target('settings', first === 'plugins' ? 'plugins/catalog' : 'appearance/catalog');
+    case 'theme': return target('settings', 'appearance');
+    case 'audit': return target('settings', 'audit');
     case 'needs': return target(NEEDS_YOU);
     case 'approvals': return target(NEEDS_YOU, decode(first));
     case 'board': return target('board');
@@ -48,13 +55,26 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
   }
 }
 
+// Section/row and other multi-part paths keep the slashes between their parts.
+const withSegments = (base: string, parts: readonly string[]): string =>
+  parts.length ? `${base}/${parts.map(encodeURIComponent).join('/')}` : base;
+
+function itemOfSegments(rest: readonly string[]): string | undefined {
+  const parts: string[] = [];
+  for (const raw of rest) {
+    const part = decode(raw);
+    if (!part) return undefined;
+    parts.push(part);
+  }
+  return parts.join('/') || undefined;
+}
+
 const withItem = (base: string, item: string | undefined): string => (item ? `${base}/${encodeURIComponent(item)}` : base);
 
-/** The address the shell writes for a place and its item (S2), which `placeOfAddress` reads back. Usage and Office keep their old
- *  address until S3 moves them into Machines (it still lands); Machines and Settings have the window's own until S3 and S6,
- *  because their pages still have handling of their own (`#/machines` is its page, `#/settings` turns into the place and back). */
+// Every written address round-trips through placeOfAddress. Machines keeps its page until S3.
 export function addressOfPlace(place: PlaceId, item?: string): string {
   switch (place) {
+    case 'settings': return withSegments('#/settings', item ? item.split('/') : []);
     case 'home': return '#/home';
     case NEEDS_YOU: return withItem('#/home/needs', item);
     case 'agents': return withItem('#/agents', item);

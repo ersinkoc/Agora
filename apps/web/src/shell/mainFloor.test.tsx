@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 const draw = () => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
-  onOpen={() => {}} link="live" shell />));
+  onOpen={() => {}} link="live" />));
 const end = () => host.querySelector<HTMLElement>('.shell .shell-end');
 const railOpen = () => end()?.querySelector<HTMLButtonElement>('.rail button[aria-expanded]');
 

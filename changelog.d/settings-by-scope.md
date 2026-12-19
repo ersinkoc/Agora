@@ -1,0 +1,1 @@
+- Settings groups controls by what they affect. Find accounts, machine updates and project flows from search, and browse themes, plugins and activity without leaving Settings (ADR-0024 Amendment C, t-11054).

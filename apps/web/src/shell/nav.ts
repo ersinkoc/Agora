@@ -1,6 +1,6 @@
 // Where the shell is (a place and the item chosen in it) and how its icon bar is drawn, remembered in this browser. Pure apart from
 // storage, which may be blocked: then a choice holds for this visit.
-import { useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import type { PlaceId } from './place';
 
 const PLACE_IDS: readonly PlaceId[] = ['home', 'needs', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings'];
@@ -107,28 +107,10 @@ const onResize = (cb: () => void) => { window.addEventListener('resize', cb); re
 export const useWindowWidth = (): number => useSyncExternalStore(onResize, () => window.innerWidth, () => 1280);
 export const useWindowHeight = (): number => useSyncExternalStore(onResize, () => window.innerHeight, () => 800);
 
-// The shell replaces the old frame (agent list, right rail and panels), and is the default (t-3703 S5): `agora.shell=off` in this browser
-// brings the old frame back for now. Unit tests keep the old frame unless they ask.
-const SHELL_KEY = 'agora.shell';
-/** What this browser's storage asks for: the shell unless `agora.shell=off` (storage blocked: the default). */
-export function shellWanted(kv: Pick<Storage, 'getItem'> | undefined): boolean {
-  try { return kv?.getItem(SHELL_KEY) !== 'off'; } catch { return true; }
-}
-export function shellEnabled(kv: Pick<Storage, 'getItem'> | undefined = storage()): boolean {
-  return import.meta.env.MODE === 'test' ? false : shellWanted(kv);
-}
-
 // A narrow window keeps the phone-sized frame, never the shell: one query for the window and the shell.
 const NARROW = '(max-width: 699px)';
 export const subscribeNarrow = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(NARROW) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
 export const isNarrow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW).matches;
-/** Whether this window draws the shell: wanted when the page opened (a switch takes a reload), and the window not narrow. */
-export function useShellOn(): boolean {
-  const [wanted] = useState(shellEnabled);
-  const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
-  return wanted && !narrow;
-}
-
 function storage(): Storage | undefined {
   try { return typeof window !== 'undefined' ? window.localStorage : undefined; } catch { return undefined; }
 }

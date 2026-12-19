@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { DiskFigures, MachineFigures, MachineModel } from '../net/view';
 import { glanceDisk, glanceOf } from './MachineGauges';
-import { Inspector } from './Inspector';
+import { Details, Inspector } from './Inspector';
 
 const GB = 1024 ** 3;
 const NOW = 1_800_000_000_000;
@@ -31,12 +31,13 @@ describe('machines at a glance', () => {
     expect(glanceDisk([])).toBeUndefined();
   });
 
-  it('keeps Usage in the rail whenever a machine is known', () => {
+  it('shows Usage in its detail and leaves it out of the rail even when a machine is known', () => {
     const rail = (machines?: MachineModel[]) => renderToStaticMarkup(<Inspector machines={machines} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]}
       onOpen={() => {}} onResolve={() => {}} open onOpenChange={() => {}} tab="usage" onTab={() => {}} />);
     const shown = rail([machine('laptop', true, figures())]);
-    expect(shown).toContain('id="rail-usage"');
-    expect(shown).toContain('data-usage-all="side"'); // the tab draws All plans (t-10475); a machine's figures are Machines'
+    expect(shown).not.toContain('id="rail-usage"');
+    const usage = renderToStaticMarkup(<Details machines={[machine('laptop', true, figures())]} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]} onOpen={() => {}} tab="usage" />);
+    expect(usage).toContain('data-usage-all="side"'); // the tab draws All plans (t-10475); a machine's figures are Machines'
     // Neither usage nor a machine: no Usage tab, as before.
     expect(rail()).not.toContain('id="rail-usage"');
     expect(rail([])).not.toContain('id="rail-usage"');

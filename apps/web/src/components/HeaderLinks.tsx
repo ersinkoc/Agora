@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { isMachinesHash, isSettingsHash } from '../net/paletteExtras';
-import { requestOffice, requestPanel } from '../layout/requests';
+import { requestOffice, requestPlace } from '../layout/requests';
 import { usePhone } from '../phone/Phone';
 import { Icon, type IconName } from './Icon';
 
@@ -19,11 +19,11 @@ export interface HeaderPlaces { at: string; go: (place: 'office' | 'settings' | 
 const subscribe = (cb: () => void) => { window.addEventListener('hashchange', cb); return () => window.removeEventListener('hashchange', cb); };
 
 // The map is a panel of the window, not a page: from another page the window comes back first, and the request waits for it. The map
-// then shows its 3D Office over the whole window; "Back to the window" (or Esc) leaves the map in its pane, the layout as it was.
+// then shows its 3D Office over the whole window; "Back to the window" (or Esc) leaves the Office place open.
 export function openOffice() {
   if (!['', '#/', '#/demo'].includes(window.location.hash)) window.location.hash = '#/';
   requestOffice();
-  requestPanel('map');
+  requestPlace('office');
 }
 
 // `hash`: the page's own, when it knows it; else the address bar is followed (and nothing is marked while rendering on a server).

@@ -6,30 +6,19 @@ import { SETTINGS_REGISTER } from './register';
 
 interface SearchScope {
   reach: SettingsReach;
-  legacy?: { devices?: 'device' | 'devices' };
 }
 
 export interface SettingsSearchEntry {
-  readonly section: SettingsSection;
+  readonly section: SettingsSection | 'accounts' | 'updates' | 'flows';
   readonly sectionLabel: string;
   readonly anchor: string;
-  readonly place?: 'board';
+  readonly place?: 'board' | 'usage' | 'machines';
   readonly row?: string;
   readonly label: string;
   readonly words: string;
   readonly icon: NonNullable<PaletteItem['icon']>;
 }
 
-// The legacy page uses its existing anchors. Sections and individual rows absent there become searchable when that page uses the shell.
-const LEGACY_ANCHORS: Partial<Record<SettingsSection, string>> = {
-  appearance: 'appearance',
-  notifications: 'notifications',
-  keyboard: 'keyboard',
-  agents: 'agents',
-  helpers: 'helper',
-  shared: 'shared',
-  'sign-in': 'lock',
-};
 const SECTION_DESCRIPTIONS: Partial<Record<SettingsSection, string>> = {
   notifications: 'shell-settings-notifications-line',
   terminal: 'shell-settings-terminal-line',
@@ -39,18 +28,15 @@ const SECTION_DESCRIPTIONS: Partial<Record<SettingsSection, string>> = {
   about: 'shell-settings-about-line',
   advanced: 'shell-settings-advanced-line',
 };
-const LEGACY_ROWS = new Set(['color-scheme', 'language', 'theme-sync', 'idle-lock']);
-
-export function settingsSearchEntries({ reach, legacy }: SearchScope): SettingsSearchEntry[] {
-  const entries = SETTINGS_REGISTER.sections.flatMap((section) => {
+export function settingsSearchEntries({ reach }: SearchScope): SettingsSearchEntry[] {
+  const entries: SettingsSearchEntry[] = SETTINGS_REGISTER.sections.flatMap((section) => {
     if (!shownSection(section.id, reach)) return [];
-    const anchor = legacy ? (section.id === 'devices' ? legacy.devices : LEGACY_ANCHORS[section.id]) : section.id;
-    if (!anchor) return [];
+    const anchor = section.id;
     const sectionLabel = t(section.labelKey);
     const description = SECTION_DESCRIPTIONS[section.id];
     const words = description ? `${sectionLabel} ${t(description)}` : sectionLabel;
     const entry: SettingsSearchEntry = { section: section.id, sectionLabel, anchor, label: sectionLabel, words, icon: section.icon };
-    const rows = SETTINGS_REGISTER.rows.filter((row) => row.section === section.id && (!legacy || LEGACY_ROWS.has(row.id)));
+    const rows = SETTINGS_REGISTER.rows.filter((row) => row.section === section.id);
     return [entry, ...rows.map((row) => {
       const label = t(row.labelKey);
       return {
@@ -61,18 +47,18 @@ export function settingsSearchEntries({ reach, legacy }: SearchScope): SettingsS
       };
     })];
   });
-  if (reach.hub && !legacy) {
-    const label = t('shell-settings-flows-link');
-    const boardLabel = t('shell-place-board');
-    entries.push({
-      section: 'agents',
-      sectionLabel: boardLabel,
-      anchor: 'flows',
-      place: 'board',
-      label,
-      words: [label, t('shell-settings-flows-hint'), boardLabel].join(' '),
-      icon: 'flow',
-    });
+  if (reach.hub) {
+    const links = [
+      ['accounts', 'usage', 'ide-tab-usage', 'shell-settings-accounts', 'agents'],
+      ['updates', 'machines', 'shell-place-machines', 'shell-settings-updates', 'download'],
+      ['flows', 'board', 'shell-place-board', 'shell-settings-flows-link', 'flow'],
+    ] as const;
+    for (const [anchor, place, placeKey, labelKey, icon] of links) {
+      const label = t(labelKey);
+      const sectionLabel = t(placeKey);
+      const hint = place === 'board' ? t('shell-settings-flows-hint') : '';
+      entries.push({ anchor, place, label, icon, section: anchor, sectionLabel, words: [label, sectionLabel, hint].join(' ') });
+    }
   }
   return entries;
 }
@@ -95,11 +81,13 @@ export function settingsPaletteEntries(scope: SearchScope, go: (path: string) =>
   }));
 }
 
-export function settingsSelection(path: string | undefined): { section: SettingsSection; row?: string } | { place: 'machines' | 'board' } | undefined {
+export function settingsSelection(path: string | undefined): { section: SettingsSection; row?: string } | { place: 'machines' | 'board' | 'usage' } | undefined {
   const parts = path?.split('/') ?? [];
   const [anchor, row] = parts;
   const target = settingsTarget(anchor);
   if (!target || 'place' in target) return target;
+  if (parts.length === 2 && ((row === 'catalog' && (target.section === 'appearance' || target.section === 'plugins'))
+    || (row === 'editor' && target.section === 'appearance'))) return { ...target, row };
   const setting = parts.length === 2 && SETTINGS_REGISTER.rows.find((entry) => entry.id === row && entry.section === target.section);
   return setting ? { ...target, row: setting.id } : target;
 }

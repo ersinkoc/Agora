@@ -25,7 +25,7 @@ const apply = async page => {
 const saved = page => page.evaluate(() => JSON.parse(localStorage.getItem('fleet.cardThemes.v1')).custom);
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en' });
-  await chooseFrame(ctx, 'shell');
+  await chooseFrame(ctx);
   const access = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en' });
   await chooseFrame(access.context(), 'shell');
   await access.goto(url.replace('#/demo', '#/device/appearance'));

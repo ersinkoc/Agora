@@ -1,12 +1,11 @@
-// Settings' sections (t-3703, docs/reviews/2026-12-07-settings-regroup.md §2): eleven short sections in four groups, which of them a
-// window shows, and where each old `#/device/<anchor>` lands now. Pure data, so the second area and the tests read the same list.
+// The same section order, scope and bookmark targets serve the shell and the phone.
 import type { IconName } from '../../../components/Icon';
 
 export type SettingsSection =
   | 'appearance' | 'notifications' | 'terminal' | 'keyboard'
   | 'agents' | 'helpers' | 'shared' | 'plugins'
   | 'sign-in' | 'devices'
-  | 'about' | 'advanced';
+  | 'audit' | 'about' | 'advanced';
 
 export interface SectionDef {
   readonly id: SettingsSection;
@@ -16,34 +15,38 @@ export interface SectionDef {
 }
 
 export interface SectionGroup {
-  /** The group's short title; undefined draws only a gap (Advanced stands alone). */
-  readonly labelKey?: string;
+  readonly labelKey: string;
+  readonly scopeKey: string;
   readonly sections: readonly SectionDef[];
 }
 
 export const SETTINGS_GROUPS: readonly SectionGroup[] = [
-  { labelKey: 'shell-settings-group-window', sections: [
+  { labelKey: 'shell-settings-group-window', scopeKey: 'shell-settings-scope-window', sections: [
     { id: 'appearance', labelKey: 'shell-settings-appearance', icon: 'palette' },
     { id: 'notifications', labelKey: 'shell-settings-notifications', icon: 'bell' },
     { id: 'terminal', labelKey: 'shell-settings-terminal', icon: 'terminal' },
     { id: 'keyboard', labelKey: 'shell-settings-keyboard', icon: 'keyboard' },
   ] },
-  { labelKey: 'shell-settings-group-agents', sections: [
+  { labelKey: 'shell-settings-group-you', scopeKey: 'shell-settings-scope-you', sections: [
+    { id: 'sign-in', labelKey: 'shell-settings-sign-in', icon: 'lock' },
+    { id: 'devices', labelKey: 'shell-settings-devices', icon: 'globe' },
+  ] },
+  { labelKey: 'shell-settings-group-agora', scopeKey: 'shell-settings-scope-agora', sections: [
     { id: 'agents', labelKey: 'shell-settings-agents', icon: 'agents' },
     { id: 'helpers', labelKey: 'shell-settings-helpers', icon: 'plus' },
     { id: 'shared', labelKey: 'shell-settings-shared', icon: 'puzzle' },
     { id: 'plugins', labelKey: 'shell-settings-plugins', icon: 'puzzle' },
-  ] },
-  { labelKey: 'shell-settings-group-security', sections: [
-    { id: 'sign-in', labelKey: 'shell-settings-sign-in', icon: 'lock' },
-    { id: 'devices', labelKey: 'shell-settings-devices', icon: 'globe' },
-  ] },
-  // Audit 2026-12-09: after a gap, About and updates, then Advanced.
-  { sections: [
+    { id: 'audit', labelKey: 'audit-title', icon: 'history' },
     { id: 'about', labelKey: 'shell-settings-about', icon: 'download' },
     { id: 'advanced', labelKey: 'shell-settings-advanced', icon: 'settings' },
   ] },
 ];
+
+export function sectionGroup(id: SettingsSection): SectionGroup {
+  const group = SETTINGS_GROUPS.find((g) => g.sections.some((s) => s.id === id));
+  if (!group) throw new Error(id);
+  return group;
+}
 
 export const SETTINGS_SECTIONS: readonly SectionDef[] = SETTINGS_GROUPS.flatMap((g) => g.sections);
 
@@ -51,6 +54,8 @@ export const SETTINGS_SECTIONS: readonly SectionDef[] = SETTINGS_GROUPS.flatMap(
 export interface SettingsReach {
   /** Signed in to a hub (Sign-in and lock, Devices and trust, Shared with agents need one). */
   readonly hub: boolean;
+  /** Only the owner can read activity. */
+  readonly audit?: boolean;
   /** The machines' agent kinds can be read (Agents). */
   readonly agents: boolean;
   /** A shared-with-agents source is open (Shared with agents). */
@@ -62,6 +67,7 @@ export function shownSection(id: SettingsSection, reach: SettingsReach): boolean
     case 'agents': return reach.agents;
     case 'shared': return reach.shared;
     case 'sign-in': case 'devices': return reach.hub;
+    case 'audit': return reach.audit === true;
     default: return true;
   }
 }
@@ -72,7 +78,7 @@ export const shownGroups = (reach: SettingsReach): SectionGroup[] =>
 
 /** Where an anchor lands: a section, or the Machines place (the Machines card left Settings). Old anchors keep working, so a saved link
  *  or a bookmark still lands (regroup §2, "Old anchors and words that name a place"). Unknown anchors land nowhere. */
-export type SettingsTarget = { readonly section: SettingsSection } | { readonly place: 'machines' | 'board' };
+export type SettingsTarget = { readonly section: SettingsSection } | { readonly place: 'machines' | 'board' | 'usage' };
 
 const OLD_ANCHORS: Readonly<Record<string, SettingsSection>> = {
   device: 'devices',
@@ -86,7 +92,8 @@ const OLD_ANCHORS: Readonly<Record<string, SettingsSection>> = {
 
 export function settingsTarget(anchor: string | undefined): SettingsTarget | undefined {
   if (!anchor) return undefined;
-  if (anchor === 'machines') return { place: 'machines' };
+  if (anchor === 'accounts') return { place: 'usage' };
+  if (anchor === 'machines' || anchor === 'updates') return { place: 'machines' };
   if (anchor === 'flows') return { place: 'board' };
   const old = Object.prototype.hasOwnProperty.call(OLD_ANCHORS, anchor) ? OLD_ANCHORS[anchor] : undefined;
   if (old) return { section: old };

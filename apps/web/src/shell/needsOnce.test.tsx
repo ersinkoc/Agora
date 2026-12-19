@@ -56,7 +56,7 @@ describe('the Needs you place says what needs you once (t-5470)', () => {
 
   it('leaves the Needs you tab out of the right sidebar there, opening on the next subject without saving it', () => {
     const onTab = vi.fn();
-    const draw = (without?: 'needs', open = true) => act(() => root.render(<Inspector tabs open={open} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]}
+    const draw = (without?: 'needs', open = true) => act(() => root.render(<Inspector open={open} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]}
       onOpen={() => {}} onResolve={() => {}} onOpenChange={() => {}} tab="needs" onTab={onTab} {...(without ? { without } : {})} />));
     draw();
     expect(host.querySelector('#rail-needs')).not.toBeNull();

@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 const draw = () => act(() => root.render(<Console agents={agents} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
-  onOpen={() => {}} link="live" shell />));
+  onOpen={() => {}} link="live" />));
 const end = () => host.querySelector<HTMLElement>('.shell .shell-end');
 const tabs = () => [...(end()?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])].map((b) => b.getAttribute('aria-label'));
 

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { savePlace } from '../shell/nav';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -23,6 +24,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   setLanguage('en');
   localStorage.clear();
+  savePlace('agents');
   forgetLoaded();
   saveWorkspace({ ws: workspaceOf({ version: LAYOUT_VERSION, root: { type: 'pane', id: 'p1', panel: 'agent', bind: { agent: 'n1/a1' } } }), touched: true });
   host = document.createElement('div');

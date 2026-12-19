@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import { act, useState } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MessageModel } from '../net/view';
-import { Inspector } from './Inspector';
-import type { RailTab } from './rail';
 import { TeamChat } from './TeamChat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -160,14 +158,11 @@ describe('agent text is untrusted', () => {
 
 describe('the reading view from the keyboard', () => {
   function Harness({ messages }: { messages: MessageModel[] }) {
-    const [open, setOpen] = useState(true);
-    const [tab, setTab] = useState<RailTab>('messages');
-    return <Inspector fleet={[teal]} now={NOW} attention={[]} approvals={[]} changed={[]} boards={[]} messages={messages} projects={[]} onOpen={() => {}} onResolve={() => {}}
-      open={open} onOpenChange={setOpen} tab={tab} onTab={setTab} />;
+    return <TeamChat fleet={[teal]} now={NOW} messages={messages} />;
   }
-  it('a row is a button in the tab order; Esc closes the view only, the panel stays open and focus is back on the row', async () => {
+  it('a row is a button in the tab order; Esc closes the view only, the list stays open and focus is back on the row', async () => {
     act(() => root.render(<Harness messages={[msg({ body: long }), msg({ body: 'Second.' })]} />));
-    expect(host.querySelector('#inspector-panel h2')?.textContent).toBe('Team chat');
+    expect(host.querySelector('ul[aria-label="Team chat"]')).not.toBeNull();
     const row = rows()[0] as HTMLButtonElement;
     expect(row.tagName).toBe('BUTTON');
     expect(row.tabIndex).toBe(0);
@@ -178,11 +173,11 @@ describe('the reading view from the keyboard', () => {
     expect(dialog()?.contains(document.activeElement)).toBe(true); // focus moved into the view
     key('Escape');
     expect(dialog()).toBeNull();
-    expect(host.querySelector('#inspector-panel')).not.toBeNull(); // the panel under it did not close
+    expect(rows()[0]).toBe(row);
     await tick();
     expect(document.activeElement).toBe(rows()[0]);
-    key('Escape'); // a second Escape is the panel's again
-    expect(host.querySelector('#inspector-panel')).toBeNull();
+    key('Escape');
+    expect(document.activeElement).toBe(row);
   });
   it('the view has a labelled close button that also returns to the row', async () => {
     act(() => root.render(<Harness messages={[msg({ body: long })]} />));

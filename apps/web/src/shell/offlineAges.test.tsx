@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 const draw = (link: 'live' | 'offline' | 'connecting', agents: AgentTileModel[]) => act(() => root.render(<Console agents={agents} machines={[]} approvals={[]}
-  messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} shell />));
+  messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} />));
 const words = () => host.querySelector<HTMLElement>('aside.shell-side [data-agent-state-words]')?.textContent;
 const runningTime = () => host.querySelector(`main [title="${t('session-elapsed-hint')}"]`);
 

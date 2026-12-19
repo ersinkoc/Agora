@@ -49,14 +49,13 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
           <Icon name="palette" />{t('cards-choose-design')}
         </Button>}
       </SettingRow>}
-      {/* Rare rows (audit §G): editing the theme, the gallery and theme sync wait under More. */}
+      {onTheme && <SettingRow label={t('settings-theme-more')} hint={t('settings-theme-more-hint')}>
+        {() => <>
+          <Button variant="ghost" size="sm" onClick={onTheme}>{t('theme-edit')}</Button>
+          <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/catalog" data-gallery-link="">{t('catalog-gallery-open')}</a>
+        </>}
+      </SettingRow>}
       <MoreRows changed={sync.setting.changed}>
-        {onTheme && <SettingRow label={t('settings-theme-more')} hint={t('settings-theme-more-hint')}>
-          {() => <>
-            <Button variant="ghost" size="sm" onClick={onTheme}>{t('theme-edit')}</Button>
-            <a className="kit-btn kit-btn--ghost kit-btn--sm" href="#/catalog" data-gallery-link="">{t('catalog-gallery-open')}</a>
-          </>}
-        </SettingRow>}
         <ThemeSyncRow {...sync} />
       </MoreRows>
     </SettingsCard>

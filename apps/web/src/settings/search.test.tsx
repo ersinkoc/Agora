@@ -50,18 +50,16 @@ describe('Settings search', () => {
     expect(findSettings(settingsSearchEntries({ reach }), 'KAYDIRMA GEÇMİŞİ')[0]?.row).toBe('terminal-history');
   });
 
-  it('offers the same reachable rows to the palette and suppresses shell-only results on the legacy page', () => {
-    const scope = { reach, legacy: { devices: 'device' as const } };
-    const opens = vi.fn();
-    const entries = settingsSearchEntries(scope);
-    const palette = settingsPaletteEntries(scope, opens);
-    expect(palette).toHaveLength(entries.length);
-    expect(entries.some((entry) => entry.section === 'terminal')).toBe(false);
-    expect(entries.find((entry) => entry.row === 'idle-lock')?.anchor).toBe('lock');
-    palette.find((item) => item.id === 'settings-idle-lock')?.run();
-    expect(opens).toHaveBeenCalledWith('lock/idle-lock');
-    expect(settingsSearchEntries({ reach: { hub: false, agents: false, shared: false } })
-      .some((entry) => ['sign-in', 'devices', 'agents', 'shared'].includes(entry.section))).toBe(false);
+  it('keeps unavailable sections and remote destinations out of offline search', () => {
+    const entries = settingsSearchEntries({ reach: { hub: false, agents: false, shared: false } });
+    expect(entries.some((entry) => entry.place || ['audit', 'sign-in', 'devices', 'agents', 'shared'].includes(entry.section))).toBe(false);
+  });
+
+  it.each([['en', 'account', 'update'], ['tr', 'hesap', 'güncelleme']])('finds accounts and machine updates in %s', (lang, accounts, updates) => {
+    setLanguage(lang);
+    const entries = settingsSearchEntries({ reach });
+    expect(findSettings(entries, accounts).some((entry) => entry.place === 'usage')).toBe(true);
+    expect(findSettings(entries, updates).some((entry) => entry.place === 'machines')).toBe(true);
   });
 
   it.each(['en', 'tr'])('opens every %s search result at the same destination from the palette', (language) => {
@@ -103,6 +101,11 @@ describe('Settings search', () => {
     expect(settingsSelection('passkeys')).toEqual({ section: 'sign-in' });
     expect(settingsSelection('machines')).toEqual({ place: 'machines' });
     expect(settingsSelection('flows')).toEqual({ place: 'board' });
+    expect(settingsSelection('accounts')).toEqual({ place: 'usage' });
+    expect(settingsSelection('updates')).toEqual({ place: 'machines' });
+    expect(settingsSelection('appearance/editor')).toEqual({ section: 'appearance', row: 'editor' });
+    expect(settingsSelection('plugins/catalog')).toEqual({ section: 'plugins', row: 'catalog' });
+    expect(settingsSelection('terminal/catalog')).toEqual({ section: 'terminal' });
   });
 
   it('indexes Flows in Settings search in English and Turkish and points to Board (t-6971)', () => {

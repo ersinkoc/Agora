@@ -37,8 +37,9 @@ export function FindSettings({ entries, onChoose, children }: {
   const matches = findSettings(entries, query);
   const groups = new Map<string, { label: string; entries: SettingsSearchEntry[] }>();
   for (const match of matches) {
-    const group = groups.get(match.section);
-    if (group) group.entries.push(match); else groups.set(match.section, { label: match.sectionLabel, entries: [match] });
+    const key = match.place ?? match.section;
+    const group = groups.get(key);
+    if (group) group.entries.push(match); else groups.set(key, { label: match.sectionLabel, entries: [match] });
   }
   const choose = (entry: SettingsSearchEntry) => { setQuery(''); onChoose(entry); };
   return (
@@ -61,7 +62,7 @@ export function FindSettings({ entries, onChoose, children }: {
         {searching ? (matches.length ? [...groups].map(([section, group]) => (
           <section key={section} aria-label={group.label}>
             <h3>{group.label}</h3>
-            {group.entries.map((entry) => <ListRow key={entry.row ?? entry.section} label={entry.row ? entry.label : t('settings-find-open-section', { name: entry.sectionLabel })}
+            {group.entries.map((entry) => <ListRow key={entry.row ?? entry.anchor} label={entry.row || entry.place ? entry.label : t('settings-find-open-section', { name: entry.sectionLabel })}
               onClick={() => choose(entry)} />)}
           </section>
         )) : <p role="status">{t('settings-find-empty')}</p>) : children}

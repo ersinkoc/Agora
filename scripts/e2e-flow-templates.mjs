@@ -110,7 +110,7 @@ try {
     await page.goto(`${origin}/#/`);
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
     await sleep(1000);
-    if (!(await shellShown(page))) throw new Error('e2e-flow-templates needs the window shell (AGORA_E2E_FRAME=shell or unset)');
+    if (!(await shellShown(page))) throw new Error('e2e-flow-templates needs the window shell');
     await goPlace(page, 'Projects');
     const all = page.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ });
     await all.first().click();

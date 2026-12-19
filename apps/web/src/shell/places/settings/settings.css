@@ -1,6 +1,4 @@
-/* Settings' second area (t-3703): groups with a short title, Advanced after a gap, and the waiting mark on Devices and trust. */
 .shell-settings__group { display: grid; gap: 1px; }
-.shell-settings__gap { height: var(--space-3); }
 .shell-settings__flows { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border); }
 .shell-settings__flows-btn {
   display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 40px;
@@ -12,6 +10,7 @@
 .shell-settings__waiting { color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
 /* One section at one readable width (the mockup's 880 px), whatever the window's. */
 .shell-settings__main > * { max-width: 880px; }
+.shell-settings__main > .kit-applies { margin-bottom: var(--space-4); }
 /* Notifications' "Tell me when": two choices, one under the other, each with Play while sounds are on. */
 .shell-settings__checks { display: grid; gap: var(--space-2); justify-items: start; }
 .shell-settings__check { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 28px; }
@@ -31,7 +30,7 @@
 }
 [data-setting-revealed] { background: var(--tint-accent); outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* Settings without the shell (a phone, the old frame; audit §A): the groups and their sections as one full-width list of 48 px rows, and a
+/* Settings on a phone (audit §A): the groups and their sections as one full-width list of 48 px rows, and a
    section as its own screen. */
 .set-screens { display: grid; gap: var(--space-3); min-width: 0; }
 .set-screens__list { display: grid; gap: var(--space-3); }

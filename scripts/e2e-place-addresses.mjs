@@ -1,7 +1,6 @@
 // t-11050 (ADR-0024 Amendment C, S1) in a real browser: every old address of a place opens that place and takes its new form; the new
 // addresses open theirs; moving between places writes each one's address and Back returns (S2); on a phone Settings' Flows row
-// (#/device/flows) opens the board screen, not a blank page; a phone widened into the window opens its place; and with the shell off
-// nothing is written.
+// (#/device/flows) opens the project's Flow and a phone widened into the window opens its place.
 // See browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> is not used.
 import { startStack } from './browser-harness.mjs';
 import { goPlace } from './e2e-frame.mjs';
@@ -62,7 +61,7 @@ try {
   await page.goto(`${origin}/#/device/flows`);
   await page.waitForTimeout(800);
   const body = (await page.locator('body').innerText()).trim();
-  check((await hashNow()) === '#/board', `#/device/flows on a phone goes to the board screen (${await hashNow()})`);
+  check((await hashNow()) === '#/board/flow', `#/device/flows on a phone goes to the board screen (${await hashNow()})`);
   check(body.length > 20, 'and the page is not blank');
   // A phone writes no place address of its own; widened into the window, the phone's Team chat address opens Team chat and takes its new form.
   await page.goto(`${origin}/#/messages`);
@@ -72,11 +71,13 @@ try {
   await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
   await page.waitForFunction(() => window.location.hash.startsWith('#/chat'), null, { timeout: 3000 }).catch(() => {});
   check((await here()).startsWith('Team chat') && (await hashNow()).startsWith('#/chat'), `widened, it opens Team chat at #/chat (${await here()}, ${await hashNow()})`);
-  // With the shell turned off (the old frame) nothing writes a place's address: the window stays at #/.
+  // The retired preference cannot take a person out of the shell on reload.
   await page.evaluate(() => localStorage.setItem('agora.shell', 'off'));
-  await page.goto(`${origin}/#/`);
-  await page.waitForTimeout(1200);
-  check((await hashNow()) === '#/', `with the shell off the window stays at #/ (${await hashNow()})`);
+  await page.goto(`${origin}/#/device/terminal/terminal-history`);
+  await page.reload();
+  await page.locator('main[data-place="settings"] [data-settings-section="terminal"]').waitFor();
+  await page.waitForURL('**/#/settings/terminal/terminal-history');
+  check((await here()).startsWith('Settings'), 'the old preference keeps the bookmarked setting in the shell');
   await page.evaluate(() => localStorage.removeItem('agora.shell'));
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } catch (e) {

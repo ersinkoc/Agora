@@ -22,7 +22,7 @@ const row = (id: number, outcome: string, over: Partial<AuditRow> = {}): AuditRo
 describe('an Activity outcome', () => {
   it('is said in words, with the code in Details', async () => {
     const rows = [row(1, 'approval.signature_invalid'), row(2, 'node.offline'), row(3, 'something.new'), row(4, 'ok'), row(5, 'viewer', { action: 'user.role' }), row(6, 'something.new', { action: 'user.add' })];
-    await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows })} onBack={() => {}} />); });
+    await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows })} />); });
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); // the page asks on a timer
     const items = [...host.querySelectorAll('li')];
     expect(items[0]?.textContent).toContain('Could not verify the answer.');
@@ -51,7 +51,7 @@ describe('an Activity outcome', () => {
     const rows = [dec(1, 'allowed_once:late'), dec(2, 'denied:machine'), dec(3, 'allowed_always'), row(4, 'ok:late'),
       { ...dec(5, 'allowed_once:machine'), who: '', device: 'web-77aa' }];
     const render = async () => {
-      await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows: [...rows] })} onBack={() => {}} />); });
+      await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows: [...rows] })} />); });
       await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
       return [...host.querySelectorAll('li')];
     };

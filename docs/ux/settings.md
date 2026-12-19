@@ -1,9 +1,16 @@
 # Settings
 
-In the desktop window, **Settings** is the active place while a settings section is open. On a phone (and in the old frame without
-the shell) Settings has the same sections and groups: `#/device` lists them under **Find a setting**, one 48 px row each, and a
-section opens as its own screen (`#/device/<section>`) whose **Settings** button leads back to the list. An old address
-(`#/device/passkeys`, `#/device/sounds`, …) opens the section that holds it now; `#/device/machines` opens Machines.
+**Settings** groups its sections by who or what a change affects. A line at the start of each section names its scope.
+
+- **This window** holds Appearance, Notifications, Terminal and Keyboard.
+- **You** holds Sign-in and lock and Devices and trust.
+- **Your Agora** holds Agents, Helpers, Shared with agents, Plugins, Activity log (owner only), About and updates and Advanced.
+
+The window keeps the list beside the chosen section. On a phone, `#/settings` lists the groups under **Find a setting**.
+A section opens on its own screen. **Settings** goes back to the list. Older links such as `#/device/passkeys` and
+`#/device/sounds` still open their sections. The theme gallery (`#/catalog`) opens inside Appearance, the plugin catalog
+(`#/catalog/plugins`) inside Plugins and `#/audit` in Activity log. The old phone link `#/theme` opens Appearance. **Edit theme** opens the editor inside Appearance on both layouts.
+
 The gallery's `#/gallery/settings` draws every section on demo data, in its groups, on one sheet (the visual baseline). The right sidebar starts folded there.
 If you open it in Settings, the window remembers that choice for Settings.
 
@@ -17,12 +24,13 @@ changed settings for confirmation. In Appearance, turning theme sync back on rec
 on the hub. In Sign-in and lock, Reset applies to the idle timer. Keyboard still offers **Reset all** for keybindings.
 
 Each section keeps its common rows open and folds its rare ones under **More** at its end: Terminal's lines of history and readable
-colours, Appearance's theme editor, gallery and theme sync, and Keyboard's keys that stay as they are. **More** opens by itself while
+colours, Appearance's theme sync, and Keyboard's keys that stay as they are. **More** opens by itself while
 a row inside differs from its default, and when **Find a setting** marks a row inside it.
 
 Use **Find a setting** above the section links to search names and descriptions in the window’s language. Choosing a result opens
 its section and briefly marks the matching row. Press **Ctrl+F** or **⌘F** in Settings to focus the field. The command palette uses
-the same entries when you search from elsewhere in the window.
+the same entries when you search from elsewhere in the window. Search for **account** to see plans in Usage,
+**update** for Machines, or **flow** for the selected project's Flow. The same links are available in Turkish.
 
 - **This device, removed.** The hub refuses to register the removed browser with its old key. The owner can still trust that key
   by hand on an individual machine. **Start again with a new key** lets the browser ask for approval again. Other open tabs of the

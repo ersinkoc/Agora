@@ -112,8 +112,7 @@ describe('the crumb past the place', () => {
   });
   it('names the Settings section the main area shows, also the first one when none was chosen', () => {
     draw('settings', undefined);
-    expect(crumbs()).toHaveLength(2);
-    expect(crumbs()[0]).toBe('Settings');
+    expect(crumbs()).toEqual(['Settings', 'This window', 'Appearance']);
     expect(host.querySelector('.shell-crumb__part--here')?.textContent).toBe(host.querySelector('.shell-side [aria-current]')?.textContent);
   });
 });

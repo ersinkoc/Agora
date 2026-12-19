@@ -51,7 +51,7 @@ describe('a place Settings points at (t-11050)', () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
     try {
       draw('flows');
-      expect(window.location.hash).toBe('#/board');
+      expect(window.location.hash).toBe('#/board/flow');
     } finally { vi.unstubAllGlobals(); }
   });
   it('takes it to the window when there is no phone', () => {
@@ -71,17 +71,17 @@ describe('Settings without the shell', () => {
   it('lists the groups and their sections, the ones this window offers', () => {
     draw('');
     expect([...host.querySelectorAll('.set-screens__title')].map((h) => h.textContent))
-      .toEqual([t('shell-settings-group-window'), t('shell-settings-group-agents'), t('shell-settings-group-security')]);
+      .toEqual([t('shell-settings-group-window'), t('shell-settings-group-you'), t('shell-settings-group-agora')]);
     expect(rows()).toEqual([
       [t('shell-settings-appearance'), '#/device/appearance'],
       [t('shell-settings-notifications'), '#/device/notifications'],
       [t('shell-settings-terminal'), '#/device/terminal'],
       [t('shell-settings-keyboard'), '#/device/keyboard'],
+      [t('shell-settings-sign-in'), '#/device/sign-in'],
+      [t('shell-settings-devices'), '#/device/devices'],
       [t('shell-settings-agents'), '#/device/agents'],
       [t('shell-settings-helpers'), '#/device/helpers'],
       [t('shell-settings-plugins'), '#/device/plugins'],
-      [t('shell-settings-sign-in'), '#/device/sign-in'],
-      [t('shell-settings-devices'), '#/device/devices'],
       [t('shell-settings-about'), '#/device/about'],
       [t('shell-settings-advanced'), '#/device/advanced'],
     ]);
