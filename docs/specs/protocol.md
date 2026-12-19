@@ -1939,7 +1939,9 @@ nothing published changed.
   window keeps the live offers (`expires_at_ms`, a renewal replacing its offer) and says the agent's newest in one line of its pane,
   its full-size view and the phone's agent screen: "<agent> wants to open <host/path>" and how many more. Open takes the offer and
   opens the answer in a new tab with no opener, only when it is `http(s)` on the offer's own scheme, host and port; an opened offer
-  leaves the line. A loopback offer says Preview instead and is a card in the Preview pane. Dismiss is window-local.
+  leaves the line. A loopback offer says Preview instead and is a card in the Preview pane. Both the node and the
+  window treat localhost names, loopback and unspecified addresses, including their IPv4-mapped IPv6 forms, as local.
+  The window also checks the returned host before opening a tab. Dismiss is window-local.
 
 - **`OpenUrlOffered`** (`Event` 143, capability `open_url.v1`): a program in an agent's process tree asked to open an `http` or
   `https` address (`agora open-url`, the `BROWSER` launcher, or the `xdg-open` and `open` shims). The fields are `agent_id`,

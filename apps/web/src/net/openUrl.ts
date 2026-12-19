@@ -31,6 +31,20 @@ type OfferWire = {
   loopback?: boolean | null; callbackPort?: unknown; expiresAtMs?: unknown;
 };
 
+/** Older nodes can miss a local address. URL normalizes long IPv6 and dotted mapped IPv4
+ *  to bracketed hex, so the first mapped word starts with 7f for all of 127/8. */
+function loopbackHost(host: string): boolean {
+  let name: string;
+  try {
+    const authority = host.includes(':') ? `[${host}]` : host;
+    name = new URL(`http://${authority}/`).hostname.replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  return name === 'localhost' || name.endsWith('.localhost') || name === '0.0.0.0' || /^127(\.\d+){3}$/.test(name)
+    || name === '[::]' || name === '[::1]' || name === '[::ffff:0:0]' || /^\[::ffff:7f[0-9a-f]{2}:/.test(name);
+}
+
 /** `list` with the offer a machine sent; a renewal (the same machine, agent and offer) replaces the one it renews. Anything that is not
  *  an offer's shape is dropped: a machine's words are shown, so its host and path are kept only as plain, short text. */
 export function applyOffer(list: readonly OpenUrlOffer[], producer: string, wire: OfferWire | undefined, atMs: number): OpenUrlOffer[] {
@@ -49,7 +63,7 @@ export function applyOffer(list: readonly OpenUrlOffer[], producer: string, wire
     host,
     port,
     path: visible(String(wire?.path ?? '/')).slice(0, 120) || '/',
-    loopback: !!wire?.loopback,
+    loopback: !!wire?.loopback || loopbackHost(host),
     callbackPort: callback >= 1 && callback <= 65535 ? callback : 0,
     expiresAtMs: num(wire?.expiresAtMs),
     atMs,
@@ -68,12 +82,13 @@ export function offerText(o: OpenUrlOffer): string {
 /** The address a take answered, when it is one this window opens: a plain web address on the offer's own host and port. Anything else
  *  (another scheme, another host, a password) is never opened. */
 export function takenLink(o: OpenUrlOffer, url: string): string | undefined {
+  if (o.loopback) return undefined;
   const href = safeLink(url);
   if (!href) return undefined;
   const u = new URL(href);
   const port = Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (u.protocol !== `${o.scheme}:` || host !== o.host || port !== o.port) return undefined;
+  if (u.protocol !== `${o.scheme}:` || host !== o.host || port !== o.port || loopbackHost(host)) return undefined;
   return href;
 }
 

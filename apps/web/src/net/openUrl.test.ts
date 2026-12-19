@@ -52,6 +52,30 @@ describe('the address the line names', () => {
   });
 });
 
+describe('a local address stays on the offering machine', () => {
+  it.each([
+    'localhost', 'APP.Localhost.', '127.9.8.7', '0.0.0.0', '::', '::1', '0:0:0:0:0:0:0:0', '0:0:0:0:0:0:0:1',
+    '::ffff:127.0.0.1', '::ffff:7f09:807', '0:0:0:0:0:ffff:7fff:ffff', '::ffff:0.0.0.0', '::ffff:0:0',
+  ])('keeps %s in Preview even if the machine missed it', (host) => {
+    const offer = applyOffer([], 'mac', wire({ host, loopback: false }), 1)[0]!;
+    expect(offer.loopback).toBe(true);
+    const authority = host.includes(':') ? `[${host}]` : host;
+    expect(takenLink({ ...offer, loopback: false }, `https://${authority}/cb`)).toBeUndefined();
+  });
+
+  it('respects a machine marking its own address local', () => {
+    const offer = applyOffer([], 'mac', wire({ loopback: true }), 1)[0]!;
+    expect(offer.loopback).toBe(true);
+    expect(takenLink(offer, 'https://auth.example.com/')).toBeUndefined();
+  });
+
+  it.each(['localhost.example.com', '127.example.org', '::2', '::7f00:1', '::ffff:192.0.2.1', '2001:db8::1'])(
+    'keeps %s non-local', (host) => {
+      expect(applyOffer([], 'mac', wire({ host }), 1)[0]!.loopback).toBe(false);
+    },
+  );
+});
+
 describe('the address a take answered', () => {
   const [o] = applyOffer([], 'laptop', wire(), 1);
   it('is opened only on the offer\'s own scheme, host and port', () => {
@@ -62,7 +86,7 @@ describe('the address a take answered', () => {
       'https://user:pw@auth.example.com/authorize', 'javascript:alert(1)', '',
     ]) expect(takenLink(o!, other)).toBeUndefined();
     const [six] = applyOffer([], 'laptop', wire({ scheme: 'http', host: '::1', port: 8080 }), 1);
-    expect(takenLink(six!, 'http://[::1]:8080/cb')).toBe('http://[::1]:8080/cb');
+    expect(takenLink(six!, 'http://[::1]:8080/cb')).toBeUndefined();
   });
 });
 
@@ -85,6 +109,7 @@ describe('the offers More ⋯ says', () => {
     list = applyOffer(list, 'laptop', wire({ offerId: 'o-2', host: 'b.example.com' }), 30);
     list = applyOffer(list, 'laptop', wire({ agentId: 'a2', offerId: 'o-1' }), 20);
     list = applyOffer(list, 'laptop', wire({ agentId: 'a3', offerId: 'o-1', scheme: 'http', host: '127.0.0.1', port: 5173, loopback: true }), 40);
+    list = applyOffer(list, 'laptop', wire({ agentId: 'a4', host: '::ffff:127.0.0.1', loopback: false }), 50);
     expect(waitingElsewhere(list, new Set()).map((o) => [o.agentId, o.offerId])).toEqual([['laptop/a1', 'o-2'], ['laptop/a2', 'o-1']]);
     // An agent on screen has its own line: More says nothing of it.
     expect(waitingElsewhere(list, new Set(['laptop/a1'])).map((o) => o.agentId)).toEqual(['laptop/a2']);

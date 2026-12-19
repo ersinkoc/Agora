@@ -184,7 +184,7 @@ fn host_and_port(authority: &str) -> Option<(String, Option<u16>)> {
     Some((host, port))
 }
 
-/// `localhost`, a name under `.localhost`, `127.0.0.0/8`, `0.0.0.0` or `::1`.
+/// Preview handles local names, loopback and unspecified addresses, including mapped IPv4.
 fn loopback(host: &str) -> bool {
     let name = host.strip_suffix('.').unwrap_or(host);
     if name == "localhost" || name.ends_with(".localhost") {
@@ -193,7 +193,13 @@ fn loopback(host: &str) -> bool {
     if let Ok(v4) = name.parse::<Ipv4Addr>() {
         return v4.is_loopback() || v4.is_unspecified();
     }
-    name.parse::<Ipv6Addr>().is_ok_and(|v6| v6.is_loopback())
+    name.parse::<Ipv6Addr>().is_ok_and(|v6| {
+        v6.is_loopback()
+            || v6.is_unspecified()
+            || v6
+                .to_ipv4_mapped()
+                .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+    })
 }
 
 /// The port of the first [`CALLBACK_KEYS`] parameter whose value, percent-decoded once, is an address on this machine's loopback
@@ -384,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn loopback_is_localhost_its_names_127_8_0_0_0_0_and_ipv6_one() {
+    fn loopback_includes_local_names_unspecified_and_mapped_local_addresses() {
         for url in [
             "http://localhost/",
             "http://app.localhost/",
@@ -393,6 +399,10 @@ mod tests {
             "http://127.9.8.7/",
             "http://0.0.0.0:3000/",
             "http://[::1]/",
+            "http://[::]:3000/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:7f09:807]/",
+            "http://[::ffff:0.0.0.0]/",
         ] {
             assert!(parse(url).unwrap().loopback, "{url}");
         }
@@ -400,6 +410,8 @@ mod tests {
             "http://localhost.example.com/",
             "http://10.0.0.1/",
             "http://[::2]/",
+            "http://[::ffff:192.0.2.1]/",
+            "http://[::7f00:1]/",
             "http://mylocalhost/",
         ] {
             assert!(!parse(url).unwrap().loopback, "{url}");
