@@ -64,7 +64,13 @@ fn scratch(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
     let data = dir.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    std::fs::write(data.join("policy"), "mesh.tell_idle = true\n").unwrap();
+    // Keep the probe and wake route independent of ADR-0196's browser launcher.
+    // Under the window policy even a tool without hooks receives an open-only token.
+    std::fs::write(
+        data.join("policy"),
+        "mesh.tell_idle = true\nlinks.open_in = here\n",
+    )
+    .unwrap();
     std::fs::create_dir_all(dir.join("manifests")).unwrap();
     (dir, repo, data)
 }
