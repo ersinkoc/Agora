@@ -265,6 +265,10 @@ jobs:
       - name: An agent whose machine is away says so in every view, and each comes back by itself (t-10920)
         run: node scripts/e2e-machine-away.mjs
         timeout-minutes: 5
+      # t-10959: ADR-0070's acceptance script was in no CI step (the t-10920 audit).
+      - name: A machine or hub that goes silent without ending is noticed, and all come back by themselves (ADR-0070)
+        run: node scripts/e2e-link-silent.mjs
+        timeout-minutes: 6
       - name: About and updates' Manual row and the palette's Open the manual open this version's release page (t-10920)
         run: node scripts/e2e-manual.mjs
         timeout-minutes: 5

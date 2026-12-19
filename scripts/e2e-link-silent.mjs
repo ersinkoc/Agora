@@ -31,7 +31,8 @@ try {
   const binary = process.env.BINARY;
   stack = await startStack({ hostname: 'laptop-host', ...(binary ? { binary } : {}) });
   const { page, run, proj, hubDir, origin, errors } = stack;
-  const bin = binary ?? join(root, 'target/debug/agora');
+  // The binary the harness started (BINARY, else AGORA_TEST_BINARY or AGORA_PERF_BIN, else the debug build), so the restarted hub is the same.
+  const bin = stack.bin;
   const port = new URL(origin).port;
   page.setDefaultTimeout(15000);
   const machine = 'section[data-machine-id="laptop"]';
