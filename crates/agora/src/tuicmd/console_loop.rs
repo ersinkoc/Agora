@@ -726,7 +726,7 @@ pub(super) fn console(
             }
             last_waiting = waiting;
         }
-        if let Some(pane) = chat.as_mut() {
+        if let Some(pane) = chat.as_mut().filter(|p| p.stream != 0) {
             match session.chat_next(pane.stream, Duration::from_millis(1)) {
                 // ADR-0090: a later version of an entry replaces the one shown.
                 ChatEvent::Lines(lines, replace) => {
@@ -737,9 +737,18 @@ pub(super) fn console(
                         replace,
                     );
                 }
+                // t-10876: an agent that still runs keeps its pane (its lines and the line being typed) while the stream is down
+                // (its machine went away); `follow_chat` opens it again once the machine is back. One that ended closes it.
                 ChatEvent::Ended => {
-                    if let Some(p) = chat.take() {
-                        session.terminal_close(p.stream);
+                    session.terminal_close(pane.stream);
+                    pane.stream = 0;
+                    let runs = c.snapshot.as_ref().is_some_and(|s| {
+                        s.agents
+                            .iter()
+                            .any(|a| a.agent_id == pane.agent && a.running)
+                    });
+                    if !runs {
+                        chat = None;
                     }
                     redraw = true;
                 }
@@ -777,8 +786,17 @@ pub(super) fn console(
             match p.pump(session) {
                 Pumped::Nothing => {}
                 Pumped::Changed => redraw = true,
+                // t-10876: the terminal of an agent that still runs keeps its screen while it is not relayed (its machine went
+                // away); `follow` watches it again once the machine is back. One whose agent ended goes.
                 Pumped::Ended => {
-                    preview = None;
+                    let runs = c.snapshot.as_ref().is_some_and(|s| {
+                        s.agents.iter().any(|a| a.agent_id == p.agent && a.running)
+                    });
+                    if runs {
+                        p.stop(session);
+                    } else {
+                        preview = None;
+                    }
                     redraw = true;
                 }
                 Pumped::Lost => {
@@ -1248,7 +1266,8 @@ fn older_on_scroll(
         p.older.failed = false;
         return;
     }
-    if !up {
+    // t-10876: a pane that is not open (its machine is away) asks nothing; earlier messages load once it is back.
+    if !up || p.stream == 0 {
         return;
     }
     let Some(before) = agora_tui::chat::older_ask(&p.entries, &p.older) else {

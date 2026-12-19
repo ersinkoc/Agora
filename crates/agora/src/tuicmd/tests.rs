@@ -3877,6 +3877,140 @@ mod viewer_console_tests {
         }
     }
 
+    /// t-10876: a chat agent's tab while its machine is away asks the machine nothing: it keeps a pane that is not open, with the
+    /// line typed before. Once the machine is back it is asked again (this hub has no such machine, so the ask fails), and the
+    /// waiting pane and its line stay.
+    #[test]
+    fn a_chat_tab_asks_an_away_machine_nothing_and_asks_again_once_it_is_back() {
+        let h = hub(PersonRoleOnHub::Member);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        let mut s = c.snapshot.clone().unwrap();
+        s.approvals.clear();
+        s.nodes[0].online = false;
+        let drafts =
+            std::collections::HashMap::from([("n1/agent-1".to_string(), b"hello".to_vec())]);
+        let (mut chat, mut failed) = (None, None);
+        let opened = follow_chat(
+            &mut session,
+            &s,
+            Some("n1/agent-1"),
+            &mut chat,
+            &mut failed,
+            &drafts,
+        );
+        assert_eq!(opened, Ok(false));
+        let p = chat.as_ref().unwrap();
+        assert_eq!(
+            (p.agent.as_str(), p.stream, p.typed.as_slice()),
+            ("n1/agent-1", 0, b"hello".as_slice())
+        );
+        assert!(failed.is_none(), "nothing was asked of the machine");
+        // Again while away: still nothing.
+        let _ = follow_chat(
+            &mut session,
+            &s,
+            Some("n1/agent-1"),
+            &mut chat,
+            &mut failed,
+            &drafts,
+        );
+        assert!(failed.is_none());
+        s.nodes[0].online = true;
+        let _ = follow_chat(
+            &mut session,
+            &s,
+            Some("n1/agent-1"),
+            &mut chat,
+            &mut failed,
+            &drafts,
+        );
+        assert!(failed.is_some(), "asked once the machine is back");
+        assert_eq!(
+            chat.as_ref().map(|p| (p.stream, p.typed.as_slice())),
+            Some((0, b"hello".as_slice()))
+        );
+    }
+
+    /// t-10876: the chat of an agent whose machine is away says when its conversation will show and that the line waits for the
+    /// machine; Enter sends nothing and keeps the line. Lines already read stay, without the "Shown when" line.
+    #[test]
+    fn an_away_machines_chat_says_it_waits_and_keeps_the_line() {
+        use agora_protocol::v1::{ChatEntry, ChatRole};
+        let say = Say(agora_i18n::Catalog::english());
+        let h = hub(PersonRoleOnHub::Member);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        connected_role(&mut session, &mut c);
+        if let Some(s) = c.snapshot.as_mut() {
+            s.approvals.clear();
+            s.nodes[0].online = false;
+            s.nodes[0].hostname = "lap".into();
+        }
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let mut pane = chat_pane(&c);
+        let area = Area::new(0, 0, 100, 30);
+        let shown = say.text(
+            key!("tui-shown-when-back"),
+            &[("machine", Arg::Str("lap".into()))],
+        );
+        let drawn = conversation_lines(&say, &c, &pane, area);
+        assert!(drawn.contains(&shown), "{drawn:?}");
+        assert!(
+            drawn
+                .iter()
+                .any(|l| l.starts_with("Waiting for its machine to connect again")),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.iter().all(|l| !l.contains("Type a request")),
+            "{drawn:?}"
+        );
+        for b in b"hi\r" {
+            chat_input(&say, &mut session, &rx, &mut c, &mut pane, &[*b]);
+        }
+        assert_eq!(pane.typed, b"hi");
+        assert_eq!(
+            pane.note,
+            say.text(
+                key!("tui-chat-away-kept"),
+                &[("machine", Arg::Str("lap".into()))]
+            )
+        );
+        assert_eq!(rows(&h), Vec::<(String, String)>::new(), "nothing was sent");
+        pane.entries = vec![ChatEntry {
+            entry_id: 1,
+            role: ChatRole::Agent as i32,
+            text: "all done".into(),
+            ..Default::default()
+        }];
+        let drawn = conversation_lines(&say, &c, &pane, area);
+        assert!(!drawn.contains(&shown), "{drawn:?}");
+        assert!(drawn.iter().any(|l| l.contains("all done")), "{drawn:?}");
+        assert!(drawn.last().is_some_and(|l| l.ends_with("hi")), "{drawn:?}");
+    }
+
+    /// t-10876: a terminal agent's tab while its machine is away asks the machine nothing; once it is back it is asked again.
+    #[test]
+    fn a_terminal_tab_asks_an_away_machine_nothing() {
+        let h = hub(PersonRoleOnHub::Member);
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut s = console().snapshot.unwrap();
+        s.nodes[0].online = false;
+        s.terminals.push(agora_protocol::v1::TerminalSnapshot {
+            agent_id: "n1/agent-1".into(),
+            node_id: "n1".into(),
+            ..Default::default()
+        });
+        let (mut preview, mut tried) = (None, None);
+        follow(&mut session, &s, "n1/agent-1", &mut preview, &mut tried);
+        assert!(preview.is_none() && tried.is_none(), "nothing was asked");
+        s.nodes[0].online = true;
+        follow(&mut session, &s, "n1/agent-1", &mut preview, &mut tried);
+        assert!(tried.is_some(), "asked once the machine is back");
+    }
+
     /// The chat pane of the console's agent, as [`follow_chat`] opens it.
     fn chat_pane(c: &Console) -> ChatPane {
         ChatPane {

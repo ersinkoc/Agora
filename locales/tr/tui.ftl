@@ -748,6 +748,10 @@ tui-layout-error-too-many = çok fazla bölmesi var (en çok 32).
 
 ## ADR-0090 adım 7: yapılandırılmış bir ajanın konuşması (düşünme, araç durumu, plan adımları, Turu durdur, çalışırken ayarlar).
 tui-chat-hint-rich = Bir istek yazıp Enter'a basın · /mode, /model, /effort ya da /set nasıl çalıştığını değiştirir · /stop turu bitirir · /thinking düşünmeyi gösterir · Ctrl-] geri döner
+# t-10876: an agent whose machine is away: its chat waits for the machine (the window's prompt-machine-away, terminal-past-away).
+tui-chat-away = Makinesinin yeniden bağlanması bekleniyor. Buraya yazdıklarınız korunur; makine geri gelince gönderebilirsiniz · Ctrl-] geri döner
+tui-chat-away-kept = { $machine } bağlı değil, bu yüzden hiçbir şey gönderilmedi. Yazdıklarınız korunur: makine geri gelince Enter'a yeniden basın.
+tui-shown-when-back = { $machine } geri geldiğinde gösterilir.
 tui-chat-thought = düşünüyor (gizli; /thinking gösterir)
 tui-chat-thought-plain = düşünüyor (gizli)
 tui-chat-thought-shown = düşünme:

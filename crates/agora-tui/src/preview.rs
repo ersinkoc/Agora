@@ -292,6 +292,10 @@ impl Preview {
     /// focus ([`TILE_BATCH`]), so several flooding panes never hold up the keyboard or the pane being typed in (ADR-0068 decision 7).
     pub fn pump_up_to(&mut self, session: &mut Session, most: usize) -> Pumped {
         let mut seen = Pumped::Nothing;
+        // Stopped ([`Preview::stop`]): the screen stays as it was, nothing is read.
+        if self.stream == 0 {
+            return seen;
+        }
         if !self.behind
             && self.in_band
             && self
@@ -362,7 +366,25 @@ impl Preview {
 
     /// Stops watching.
     pub fn close(self, session: &mut Session) {
-        session.terminal_close(self.stream);
+        if self.stream != 0 {
+            session.terminal_close(self.stream);
+        }
+    }
+
+    /// t-10876: stops watching but keeps the screen it shows (the agent's machine went away, so its terminal is not relayed): the
+    /// screen stays as it was until the view is opened again once the machine is back.
+    pub fn stop(&mut self, session: &mut Session) {
+        if self.stream != 0 {
+            session.terminal_close(self.stream);
+        }
+        self.stream = 0;
+        self.behind = false;
+        self.repaint_at = None;
+    }
+
+    /// Whether it still watches the terminal (not [`Preview::stop`]ped).
+    pub fn is_open(&self) -> bool {
+        self.stream != 0
     }
 }
 

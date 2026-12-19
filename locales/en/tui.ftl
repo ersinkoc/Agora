@@ -787,6 +787,10 @@ tui-layout-error-too-many = it has too many panes (at most 32).
 
 ## ADR-0090 step 7: a structured agent's conversation (thinking, tool status, plan steps, Stop turn, settings while it runs).
 tui-chat-hint-rich = Type a request and press Enter · /mode, /model, /effort or /set change how it runs · /stop ends the turn · /thinking shows the thinking · Ctrl-] goes back
+# t-10876: an agent whose machine is away: its chat waits for the machine (the window's prompt-machine-away, terminal-past-away).
+tui-chat-away = Waiting for its machine to connect again. What you type here is kept, and you can send it once it is back · Ctrl-] goes back
+tui-chat-away-kept = { $machine } is not connected, so nothing was sent. What you typed is kept: press Enter again once it is back.
+tui-shown-when-back = Shown when { $machine } is back.
 tui-chat-thought = thinking (hidden; /thinking shows it)
 tui-chat-thought-plain = thinking (hidden)
 tui-chat-thought-shown = thinking:

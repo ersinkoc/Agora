@@ -824,7 +824,14 @@ pub(super) fn follow(
     tried: &mut Option<(String, Instant)>,
 ) {
     let wanted = snapshot.terminals.iter().any(|t| t.agent_id == selected);
-    if wanted && preview.as_ref().is_some_and(|p| p.agent == selected) {
+    // t-10876: while the agent's machine is away nothing is asked of it; a screen already shown stays until it is back, and is
+    // watched again then.
+    let away = agora_tui::split::machine_away(snapshot, selected).is_some();
+    if wanted
+        && preview
+            .as_ref()
+            .is_some_and(|p| p.agent == selected && (p.is_open() || away))
+    {
         return;
     }
     if let Some(p) = preview.take() {
@@ -833,6 +840,7 @@ pub(super) fn follow(
     // A terminal that could not be opened (its machine not back yet after a reconnect) is tried again every 2 s, not on every
     // turn of the loop.
     if wanted
+        && !away
         && !tried
             .as_ref()
             .is_some_and(|(a, at)| a == selected && at.elapsed() < RETRY_OPEN)

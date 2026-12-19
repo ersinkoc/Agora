@@ -643,6 +643,19 @@ pub(crate) fn machine_offline(s: &Snapshot, node: &str) -> bool {
     s.nodes.iter().any(|n| n.node_id == node && !n.online)
 }
 
+/// The name of the machine of the running agent `agent_id` (hub-wide id) while that machine is away, as the tree names it; `None` when
+/// the agent is not running or its machine is connected (t-10876: its chat and terminal wait for the machine instead of asking it).
+pub fn machine_away(s: &Snapshot, agent_id: &str) -> Option<String> {
+    let a = s
+        .agents
+        .iter()
+        .find(|a| a.agent_id == agent_id && a.running)?;
+    s.nodes
+        .iter()
+        .find(|n| n.node_id == a.node_id && !n.online)
+        .map(|n| plain(name(n)))
+}
+
 /// The state a running agent is shown in: unknown while its machine is away (what it last reported is not known now, so it is never
 /// drawn working, idle or waiting; the window's "Machine away", t-10753), else what it reported.
 pub(crate) fn shown_state(s: &Snapshot, a: &AgentSnapshot) -> AgentState {
@@ -2152,6 +2165,34 @@ mod tests {
             "{:?}",
             d.lines
         );
+    }
+
+    /// t-10876: the machine of a running agent is named while it is away, as the tree names it, and only then.
+    #[test]
+    fn an_away_machine_is_named_for_its_running_agents_only() {
+        let mut s = snapshot();
+        let node = s.agents[0].node_id.clone();
+        let id = s.agents[0].agent_id.clone();
+        s.agents[0].running = true;
+        for n in &mut s.nodes {
+            n.online = n.node_id != node;
+            if n.node_id == node {
+                n.display_name = "lap\u{1b}[31m".into();
+            }
+        }
+        assert_eq!(machine_away(&s, &id).as_deref(), Some("lap[31m"));
+        assert_eq!(machine_away(&s, "nowhere/agent-9"), None);
+        s.agents[0].running = false;
+        assert_eq!(
+            machine_away(&s, &id),
+            None,
+            "an agent that ended waits for nothing"
+        );
+        s.agents[0].running = true;
+        for n in &mut s.nodes {
+            n.online = true;
+        }
+        assert_eq!(machine_away(&s, &id), None);
     }
 
     /// t-10874: the classic list and the split frame say "Machine away" for a running agent whose machine is not connected, as the

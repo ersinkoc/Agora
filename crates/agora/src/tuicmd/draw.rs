@@ -37,6 +37,9 @@ pub(super) fn conversation_lines(say: &Say, c: &Console, p: &ChatPane, pane: Are
         let at = lines.len().saturating_sub(input);
         lines.splice(at..at, waiting);
     }
+    if let Some(a) = f.away {
+        lines.insert(0, a);
+    }
     if let Some(h) = head {
         lines.insert(0, h);
     }
@@ -118,7 +121,17 @@ pub(super) fn draw_console(
             .is_some_and(|s| s.agents.iter().any(|a| a.agent_id == id && !a.running))
     });
     let ended_text = say.text(key!("tui-state-finished"), &[]);
-    let no_screen = ended.then_some(ended_text.as_str());
+    // t-10876: one whose machine is away says when its screen will show, instead of "opening" while nothing is asked.
+    let away_text = c
+        .app
+        .active_agent()
+        .and_then(|id| agora_tui::split::machine_away(c.snapshot.as_ref()?, id))
+        .map(|m| say.text(key!("tui-shown-when-back"), &[("machine", Arg::Str(m))]));
+    let no_screen = if ended {
+        Some(ended_text.as_str())
+    } else {
+        away_text.as_deref()
+    };
     // M8.9: the panels that read the snapshot (team chat, map, usage, tasks), only those a pane shows.
     let changes: Vec<_> = c
         .changes
@@ -322,6 +335,8 @@ pub(super) fn chat_shows_request(
 /// left for the conversation, how it reads, and whether the window only watches.
 struct ConversationFrame {
     head: Option<String>,
+    /// t-10876: the line that stands for a conversation not read yet while its machine is away ("Shown when lap is back").
+    away: Option<String>,
     waiting: Vec<String>,
     speaker: String,
     size: (usize, usize),
@@ -337,8 +352,20 @@ fn conversation_frame(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> Conve
         .as_ref()
         .and_then(|a| agora_tui::chat::session_line(a, &p.options, &text))
         .map(|l| plain(&l));
-    let room = usize::from(pane.height)
-        .saturating_sub(usize::from(head.is_some()) + usize::from(!p.note.is_empty()));
+    // t-10876: an agent whose machine is away waits for it; a conversation not read yet says when it will show.
+    let machine = c
+        .snapshot
+        .as_ref()
+        .and_then(|s| agora_tui::split::machine_away(s, &p.agent));
+    let away = machine.as_ref().filter(|_| p.entries.is_empty()).map(|m| {
+        say.text(
+            key!("tui-shown-when-back"),
+            &[("machine", Arg::Str(m.clone()))],
+        )
+    });
+    let room = usize::from(pane.height).saturating_sub(
+        usize::from(head.is_some()) + usize::from(!p.note.is_empty()) + usize::from(away.is_some()),
+    );
     // A request of this agent that waits takes the input line's place: what it asks, and the keys that answer it.
     let watching = c.app.viewer;
     let waiting: Vec<String> = c
@@ -362,6 +389,7 @@ fn conversation_frame(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> Conve
     });
     ConversationFrame {
         head,
+        away,
         waiting,
         speaker,
         size: (usize::from(pane.width), room.max(2)),
@@ -370,6 +398,7 @@ fn conversation_frame(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> Conve
             output: p.output,
             rich: agora_tui::chat::is_rich(&p.entries, &p.options),
             turn_over,
+            away: machine.is_some(),
         },
         watching,
     }
@@ -394,6 +423,7 @@ pub(super) fn conversation_max_back(say: &Say, c: &Console, p: &ChatPane, pane: 
 /// A chat agent's conversation shown in the console's pane (ADR-0063): its stream, what came, and the line being typed.
 pub(super) struct ChatPane {
     pub(super) agent: String,
+    /// The conversation's stream; 0 while it is not open (t-10876: its machine is away, or its stream ended while the agent runs).
     pub(super) stream: u32,
     pub(super) entries: Vec<ChatEntry>,
     pub(super) typed: Vec<u8>,
@@ -415,6 +445,11 @@ pub(super) struct ChatPane {
 
 /// The conversation follows the active tab: opened when a chat agent's tab comes to the front, closed when another does. An agent
 /// whose conversation could not be opened is not tried again until another tab has been in front.
+///
+/// t-10876: while the agent's machine is away nothing is asked of it (the hub would only answer `node.offline`): the tab keeps a pane
+/// that is not open (stream 0), with the lines it already read and the line being typed, and its hint says it waits for the machine.
+/// A pane whose stream ended while its agent runs stays the same way; either is opened by itself once the machine is back, and reads
+/// the conversation afresh. Answers whether a stream was opened.
 pub(super) fn follow_chat(
     session: &mut Session,
     s: &Snapshot,
@@ -427,16 +462,27 @@ pub(super) fn follow_chat(
         s.agents.iter().any(|a| a.agent_id == *id && a.running)
             && !s.terminals.iter().any(|t| t.agent_id == *id)
     });
-    if chat.as_ref().map(|p| p.agent.as_str()) == wanted {
+    let same = chat.as_ref().map(|p| p.agent.as_str()) == wanted;
+    if same && chat.as_ref().is_some_and(|p| p.stream != 0) {
         return Ok(false);
     }
-    if let Some(p) = chat.take() {
-        session.terminal_close(p.stream);
+    if !same {
+        if let Some(p) = chat.take() {
+            if p.stream != 0 {
+                session.terminal_close(p.stream);
+            }
+        }
     }
     let Some(id) = wanted else {
         *failed = None;
         return Ok(false);
     };
+    if agora_tui::split::machine_away(s, id).is_some() {
+        if chat.is_none() {
+            *chat = Some(new_pane(session, s, id, drafts));
+        }
+        return Ok(false);
+    }
     if failed
         .as_ref()
         .is_some_and(|(f, at)| f == id && at.elapsed() < RETRY_OPEN)
@@ -446,37 +492,61 @@ pub(super) fn follow_chat(
     let (node, local) = id.split_once('/').unwrap_or(("", id));
     match session.chat_open(node, local) {
         Ok(stream) => {
-            *chat = Some(ChatPane {
-                agent: id.to_string(),
-                stream,
-                entries: Vec::new(),
-                typed: drafts.get(id).cloned().unwrap_or_default(),
-                note: String::new(),
-                confirming: None,
-                snapshot: s.agents.iter().find(|a| a.agent_id == id).cloned(),
-                options: session
-                    .configs()
-                    .options
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_default(),
-                commands: session
-                    .configs()
-                    .commands
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_default(),
-                thoughts: false,
-                output: false,
-                older: agora_tui::chat::Older::default(),
-            });
+            // What a waiting pane held is read again from the machine (the live conversation first, earlier pages on the wheel).
+            let p = chat.get_or_insert_with(|| new_pane(session, s, id, drafts));
+            p.stream = stream;
+            p.entries.clear();
+            p.older = agora_tui::chat::Older::default();
+            p.note.clear();
             *failed = None;
             Ok(true)
+        }
+        // The machine left before the hub's snapshot said so: the pane waits as for an away machine, nothing to report.
+        Err(code) if code == "node.offline" => {
+            if chat.is_none() {
+                *chat = Some(new_pane(session, s, id, drafts));
+            }
+            *failed = Some((id.to_string(), Instant::now()));
+            Ok(false)
         }
         Err(code) => {
             *failed = Some((id.to_string(), Instant::now()));
             Err(code)
         }
+    }
+}
+
+/// A chat pane for `id` that is not open yet (stream 0): what the agent runs with, its settings and commands as last reported, and the
+/// line typed for it before.
+fn new_pane(
+    session: &Session,
+    s: &Snapshot,
+    id: &str,
+    drafts: &std::collections::HashMap<String, Vec<u8>>,
+) -> ChatPane {
+    ChatPane {
+        agent: id.to_string(),
+        stream: 0,
+        entries: Vec::new(),
+        typed: drafts.get(id).cloned().unwrap_or_default(),
+        note: String::new(),
+        confirming: None,
+        snapshot: s.agents.iter().find(|a| a.agent_id == id).cloned(),
+        options: session
+            .configs()
+            .options
+            .get(id)
+            .cloned()
+            .unwrap_or_default(),
+        commands: session
+            .configs()
+            .commands
+            .get(id)
+            .cloned()
+            .unwrap_or_default(),
+        thoughts: false,
+        output: false,
+        older: agora_tui::chat::Older::default(),
     }
 }
 
@@ -511,9 +581,20 @@ pub(super) fn chat_input(
         }
         return;
     }
+    let away = c
+        .snapshot
+        .as_ref()
+        .and_then(|s| agora_tui::split::machine_away(s, &pane.agent));
     for &b in bytes {
         match b {
             b'\r' | b'\n' if paste => pane.typed.push(b' '),
+            // t-10876: the agent's machine is away: nothing goes out (the hub would refuse it); the line stays for when it is back.
+            b'\r' | b'\n' if away.is_some() => {
+                pane.note = say.text(
+                    key!("tui-chat-away-kept"),
+                    &[("machine", Arg::Str(away.clone().unwrap_or_default()))],
+                );
+            }
             // A request of this agent waits: the draft stays until it is answered (Alt+Y / Alt+N), so no message goes out with a
             // permission pending. Stop turn and showing the thinking still work then (ADR-0090: a turn that waits for an answer is the
             // one a person most wants to stop; the node withdraws its requests).

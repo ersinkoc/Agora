@@ -304,6 +304,7 @@ pub(super) fn chat(
                 output,
                 rich: agora_tui::chat::is_rich(&entries, &options),
                 turn_over,
+                away: false,
             };
             let lines = plain_chat_lines(
                 say,

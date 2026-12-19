@@ -1129,13 +1129,15 @@ fn follow_convos(session: &mut Session, c: &mut Console) -> Result<bool, ()> {
         changed |= !keep;
         keep
     });
+    // t-10876: nothing is asked of an away machine; a conversation already read stays as it was until the machine is back.
     let due = wanted.iter().find(|a| {
-        c.convos.iter().find(|cv| cv.agent == **a).is_none_or(|cv| {
-            cv.stream == 0
-                && cv
-                    .failed
-                    .is_some_and(|at| at.elapsed() >= Duration::from_secs(5))
-        })
+        agora_tui::split::machine_away(s, a).is_none()
+            && c.convos.iter().find(|cv| cv.agent == **a).is_none_or(|cv| {
+                cv.stream == 0
+                    && cv
+                        .failed
+                        .is_some_and(|at| at.elapsed() >= Duration::from_secs(5))
+            })
     });
     if let Some(agent) = due.cloned() {
         let (node, local) = agent.split_once('/').unwrap_or(("", &agent));

@@ -324,7 +324,8 @@ pub(super) fn sync_tiles(
     }
     tried.retain(|_, at| at.elapsed() < RETRY_OPEN);
     tiles.open_missing(&want, |a| {
-        if tried.contains_key(a) {
+        // t-10876: nothing is asked of an away machine; its pane is watched once the machine is back.
+        if tried.contains_key(a) || agora_tui::split::machine_away(s, a).is_some() {
             return None;
         }
         let in_band = agora_tui::client::repaints_in_band(session, s, a);

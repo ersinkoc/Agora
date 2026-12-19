@@ -1086,6 +1086,7 @@ pub fn chat_archive_rows(
             thoughts: false,
             output: false,
             turn_over: true,
+            away: false,
         },
         &[],
     )
@@ -1297,12 +1298,13 @@ fn chat_parts(
     let hint_id = match foot {
         Foot::Watching => key!("tui-chat-watching"),
         Foot::Elsewhere => key!("tui-layout-chat-focus"),
+        Foot::Input if view.away => key!("tui-chat-away"),
         Foot::Input => crate::chat::hint_key(view.rich),
     };
     let mut hint = wrap_row(&t(hint_id, &[]), hint_width, hint_width);
     // ADR-0090: a line that is `/` and a first word asks for one of the agent's own commands: the ones that match, one row each, take
     // the hint's place while it is typed. The agent's words are plain text, cut to the width.
-    if foot == Foot::Input {
+    if foot == Foot::Input && !view.away {
         let matches = crate::chat::slash_matches(commands, typed);
         if !matches.is_empty() {
             hint = matches
@@ -1657,6 +1659,76 @@ mod tests {
         assert!(
             line.contains("mode=Plan") && line.contains("model=Two"),
             "{line}"
+        );
+    }
+
+    /// t-10876: while the agent's machine is away the hint says the line waits for it (whatever is typed, `/` commands included), and
+    /// the line being typed stays; the scroll bound counts the same rows.
+    #[test]
+    fn an_away_machines_chat_hint_says_the_line_waits_for_it() {
+        let commands = vec![agora_protocol::v1::AgentCommand {
+            name: "compact".into(),
+            ..Default::default()
+        }];
+        let away = crate::chat::View {
+            away: true,
+            rich: true,
+            ..Default::default()
+        };
+        for typed in ["", "hello", "/c"] {
+            let drawn = render_chat_view_back_with(
+                &[],
+                "a",
+                typed,
+                (60, 10),
+                false,
+                &t,
+                false,
+                away,
+                0,
+                &commands,
+            );
+            assert!(
+                drawn.iter().any(|l| l.contains("tui-chat-away")),
+                "{typed}: {drawn:?}"
+            );
+            assert!(
+                drawn
+                    .iter()
+                    .all(|l| !l.contains("tui-chat-hint") && !l.starts_with("/compact")),
+                "{typed}: {drawn:?}"
+            );
+            assert!(
+                drawn.last().is_some_and(|l| l.ends_with(typed)),
+                "{typed}: {drawn:?}"
+            );
+        }
+        let here = crate::chat::View {
+            away: false,
+            ..away
+        };
+        let usual = render_chat_view_back_with(
+            &[],
+            "a",
+            "",
+            (60, 10),
+            false,
+            &t,
+            false,
+            here,
+            0,
+            &commands,
+        );
+        assert!(
+            usual.iter().any(|l| l.contains("tui-chat-hint-rich")),
+            "{usual:?}"
+        );
+        // A watcher's chat has no line to type on, away or not.
+        let watching =
+            render_chat_view_back_with(&[], "a", "", (60, 10), false, &t, true, away, 0, &[]);
+        assert!(
+            watching.iter().any(|l| l.contains("tui-chat-watching")),
+            "{watching:?}"
         );
     }
 

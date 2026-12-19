@@ -349,6 +349,8 @@ pub struct View {
     /// The turn is over (the agent is not working): a call still waiting or running is shown stopped (#908; ACP leaves that to the
     /// client).
     pub turn_over: bool,
+    /// The agent's machine is away (t-10876): the hint under the conversation says the line waits for it, and keeps what is typed.
+    pub away: bool,
 }
 
 /// An entry in words, without its speaker; rows separated by `\n`. `None`: the caller's own reading (text, a diff, a notice).
