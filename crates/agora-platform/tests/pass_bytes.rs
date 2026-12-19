@@ -83,6 +83,8 @@ fn piped(role: &str, pass: Option<PassedFd>) -> PipedStart {
         cwd: None,
         sandbox: None,
         pass,
+        pipe_stderr: false,
+        end_with_parent: false,
     }
 }
 

@@ -201,40 +201,43 @@ impl Kept {
     }
 }
 
-/// The command for `check` in `dir`: its words, a clean environment, no input, its output piped; confined as the agent is when
-/// `place.sandbox` says so (confined first: on macOS that makes a new command, which keeps the folder and environment but not the
-/// streams).
-fn command(check: &Check, place: &Place, dir: &Path) -> Result<std::process::Command, Refused> {
+/// The start for `check` in `dir`: its words, a clean environment, its output and error piped, bound to this node; confined as the
+/// agent is when `place.sandbox` says so. Its input is a pipe [`run`] closes at once (no input).
+fn start(check: &Check, place: &Place, dir: &Path) -> Result<agora_platform::PipedStart, Refused> {
     let (program, args) = check.argv.split_first().ok_or(Refused::Start)?;
-    let mut cmd = std::process::Command::new(program);
-    cmd.args(args).current_dir(dir).env_clear();
-    cmd.envs(agora_platform::system_env());
-    cmd.envs(agora_platform::check_env(place.sandbox.is_some()));
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = Vec::new();
+    env.extend(
+        agora_platform::system_env()
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into())),
+    );
+    env.extend(
+        agora_platform::check_env(place.sandbox.is_some())
+            .into_iter()
+            .map(|(k, v)| (k.into(), v)),
+    );
     if let Some(p) = &place.path {
-        cmd.env("PATH", p);
+        env.push(("PATH".into(), p.clone()));
     }
     if let Some(h) = &place.home {
-        cmd.env("HOME", h);
+        env.push(("HOME".into(), h.clone()));
     }
-    cmd.envs(check.env.iter().map(|(k, v)| (k, v)));
-    if let Some(sandbox) = place.sandbox {
-        let git =
-            agora_platform::confine_command(&mut cmd, sandbox).map_err(|_| Refused::Confinement)?;
-        if let Some(file) = git {
-            cmd.envs(agora_platform::git_config_env(&file));
-        }
-    }
-    // t-10418: the check and what it started end when this node ends, however it ends (a stop, a kill, a crash): a node that has no
-    // clean-up of its own never leaves a check's shell running on unwatched. After the confinement, on the command that will run: on
-    // macOS the confinement makes a new command (a `sandbox-exec` wrapper), which would drop a watcher set before it. The watcher is
-    // forked before the program runs: on Linux inside the same Landlock domain as the check (the ruleset limits files, and nothing the watcher calls); on macOS before `sandbox-exec`, so unconfined. The confined test is its guard.
-    agora_platform::end_with_parent(&mut cmd);
-    agora_platform::no_console_window(&mut cmd);
-    agora_platform::keep_only_standard_streams(&mut cmd);
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    Ok(cmd)
+    env.extend(check.env.iter().map(|(k, v)| (k.into(), v.into())));
+    Ok(agora_platform::PipedStart {
+        program: program.into(),
+        args: args.iter().map(Into::into).collect(),
+        env,
+        cwd: Some(dir.to_path_buf()),
+        sandbox: place.sandbox.cloned(),
+        pass: None,
+        pipe_stderr: true,
+        // t-10418: the check and what it started end when this node ends, however it ends (a stop, a kill, a crash): a node that
+        // has no clean-up of its own never leaves a check's shell running on unwatched. t-10811: on Linux the start step binds it, so
+        // the node forks nothing for it (a fork here held every descriptor of the node for 15 ms at the median, measured on gmktec);
+        // elsewhere the fork path does, as before. `run` starts and waits on the same thread: the parent-death signal follows the
+        // starting thread, so it must live as long as the check does.
+        end_with_parent: true,
+    })
 }
 
 /// Runs `check` at `place` until it ends, its time limit passes or `stop` is set; `redact` replaces the node's known secret values.
@@ -249,13 +252,20 @@ pub fn run(
         Ok(d) => d,
         Err(r) => return Ended::Refused(r),
     };
-    let mut cmd = match command(check, place, &dir) {
+    let piped = match start(check, place, &dir) {
         Ok(c) => c,
         Err(r) => return Ended::Refused(r),
     };
-    let Ok((mut child, tree)) = agora_platform::spawn_bounded_child(&mut cmd) else {
-        return Ended::Refused(Refused::Start);
+    let (mut child, tree) = match agora_platform::start_piped_tree(&piped) {
+        Ok(started) => started,
+        // Where the agent's confinement cannot be put on the check (`confine_command`'s refusal), it does not run (fails closed).
+        Err(e) if piped.sandbox.is_some() && e.kind() == std::io::ErrorKind::Unsupported => {
+            return Ended::Refused(Refused::Confinement)
+        }
+        Err(_) => return Ended::Refused(Refused::Start),
     };
+    // No input: the check reads the end at once.
+    drop(child.stdin.take());
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let streams: [Option<Box<dyn Read + Send>>; 2] = [
         child

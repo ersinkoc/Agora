@@ -1594,6 +1594,8 @@ impl Adapter {
             cwd: cfg.cwd.clone(),
             sandbox: cfg.sandbox.clone(),
             pass: None,
+            pipe_stderr: false,
+            end_with_parent: false,
         }
     }
 

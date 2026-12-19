@@ -830,33 +830,44 @@ pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
     let Ok(parent) = libc::pid_t::try_from(std::process::id()) else {
         return;
     };
-    // SAFETY: runs in the child between fork and exec. The child is single-threaded there; it and the watcher call only
-    // async-signal-safe system calls (`prctl`, `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit` and, in the watcher, `syscall`
-    // for `close_range` and `pidfd_open`, `close`, `poll`, `getpgid`, `kill`) and touch no memory but copied integers and stack values.
+    // SAFETY: runs in the child between fork and exec, which is what `bind_to_parent` asks.
     unsafe {
-        cmd.pre_exec(move || {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            if libc::getppid() != parent {
-                libc::raise(libc::SIGTERM);
-                return Ok(());
-            }
-            let child = libc::getpid();
-            let middle = libc::fork();
-            if middle == 0 {
-                if libc::fork() == 0 {
-                    watch_parent_for(parent, child);
-                }
-                libc::_exit(0);
-            }
-            if middle > 0 {
-                let mut status = 0;
-                while libc::waitpid(middle, &mut status, 0) < 0
-                    && *libc::__errno_location() == libc::EINTR
-                {}
-            }
-            Ok(())
-        });
+        cmd.pre_exec(move || bind_to_parent(parent));
     }
+}
+
+/// [`end_with_parent`]'s part in the child, for the process `parent` (this process's own parent: the node, also when the start step
+/// runs it, t-10811). Sets the parent-death signal, ends this process at once when `parent` already ended (it was reparented), and
+/// forks the watcher off.
+///
+/// # Safety
+/// Only in a process about to `exec`, single-threaded there: it and the watcher call only async-signal-safe system calls (`prctl`,
+/// `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit` and, in the watcher, `syscall` for `close_range` and `pidfd_open`,
+/// `close`, `poll`, `getpgid`, `kill`) and touch no memory but copied integers and stack values.
+pub(crate) unsafe fn bind_to_parent(parent: libc::pid_t) -> io::Result<()> {
+    // SAFETY: the caller's contract.
+    unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+        if libc::getppid() != parent {
+            libc::raise(libc::SIGTERM);
+            return Ok(());
+        }
+        let child = libc::getpid();
+        let middle = libc::fork();
+        if middle == 0 {
+            if libc::fork() == 0 {
+                watch_parent_for(parent, child);
+            }
+            libc::_exit(0);
+        }
+        if middle > 0 {
+            let mut status = 0;
+            while libc::waitpid(middle, &mut status, 0) < 0
+                && *libc::__errno_location() == libc::EINTR
+            {}
+        }
+    }
+    Ok(())
 }
 
 /// How long the watcher of [`end_with_parent`] waits, after the child ended, to learn whether this process is ending too.

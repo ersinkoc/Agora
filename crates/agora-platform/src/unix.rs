@@ -879,16 +879,19 @@ static THROUGH_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 #[cfg(target_os = "linux")]
 const OWN_IMAGE: &str = "/proc/self/exe";
 
-/// What a program on pipes (an adapter) has applied before its program runs, on the fork path and in the start step alike (ADR-0160
-/// step 4): Landlock, then every descriptor from 3 close-on-exec (`confine_command`, then `keep_only_standard_streams`), but the one
-/// a start passes (ADR-0162 (b)).
+/// What a program on pipes (an adapter, a flow check) has applied before its program runs, on the fork path and in the start step
+/// alike (ADR-0160 step 4): Landlock, a session of its own, bound to `parent` when given ([`crate::end_with_parent`], t-10811), then
+/// every descriptor from 3 close-on-exec (`confine_command`, then `keep_only_standard_streams`), but the one a start passes (ADR-0162
+/// (b)).
 ///
 /// # Safety
-/// Only in a process about to `exec`: async-signal-safe calls only (the Landlock calls, fcntl, close_range, getrlimit).
+/// Only in a process about to `exec`: async-signal-safe calls only (the Landlock calls, setsid, fcntl, close_range, getrlimit, and
+/// [`crate::linux::bind_to_parent`]'s).
 #[cfg(target_os = "linux")]
 pub(crate) unsafe fn apply_command_steps(
     ruleset: Option<&crate::linux::Ruleset>,
     pass: Option<libc::c_int>,
+    parent: Option<libc::pid_t>,
 ) -> io::Result<()> {
     if let Some(r) = ruleset {
         r.enforce()?;
@@ -898,6 +901,11 @@ pub(crate) unsafe fn apply_command_steps(
     // [`crate::kill_process_tree`]).
     // SAFETY: the caller's contract: a process about to `exec` (a fresh fork, never a group leader); `setsid` is async-signal-safe.
     cvt(unsafe { libc::setsid() })?;
+    // t-10811: after the session, so the watcher is in the program's group and ends with it, as on the fork path of t-10418.
+    if let Some(p) = parent {
+        // SAFETY: the caller's contract: a process about to `exec`.
+        unsafe { crate::linux::bind_to_parent(p)? };
+    }
     cloexec_from(3);
     if let Some(fd) = pass {
         // SAFETY: the caller's contract: a process about to `exec`.
@@ -932,8 +940,13 @@ pub(crate) fn start_piped(
     let git_config = {
         let mut ruleset = s.sandbox.as_ref().map(confined_ruleset).transpose()?;
         let git_config = ruleset.as_mut().and_then(|r| r.git_config.take());
+        let parent = if s.end_with_parent {
+            libc::pid_t::try_from(std::process::id()).ok()
+        } else {
+            None
+        };
         // SAFETY: runs between fork and exec; the ruleset was made before the fork.
-        unsafe { cmd.pre_exec(move || apply_command_steps(ruleset.as_ref(), pass_fd)) };
+        unsafe { cmd.pre_exec(move || apply_command_steps(ruleset.as_ref(), pass_fd, parent)) };
         git_config
     };
     #[cfg(not(target_os = "linux"))]
@@ -950,11 +963,19 @@ pub(crate) fn start_piped(
         unsafe {
             cmd.pre_exec(|| cvt(libc::setsid()).map(|_| ()));
         }
+        // After the confinement, which makes a new command on macOS (as `crate::end_with_parent` asks), and after the session.
+        if s.end_with_parent {
+            crate::end_with_parent(&mut cmd);
+        }
         git_config
     };
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(if s.pipe_stderr {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
         .env_clear()
         .envs(s.env.iter().map(|(k, v)| (k, v)));
     if let Some(file) = git_config {
@@ -992,6 +1013,10 @@ pub(crate) fn start_piped_held(
     step: &std::path::Path,
     ask: HolderAsk<'_>,
 ) -> io::Result<Started> {
+    // t-10811: a held program's parent is the holder, which outlives the node: never one bound to its parent.
+    if s.end_with_parent {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
     // ADR-0162 (b): taken once, here, so the fallback below can never be a second start of its own.
     let passed = s.pass.as_ref().map(|p| p.take()).transpose()?;
     start_piped_through(s, step, passed, Some(ask))
@@ -1027,7 +1052,8 @@ fn start_piped_through(
         env: env.into_iter().collect(),
         cwd: s.cwd.clone(),
         held: false,
-        die_with_parent: false,
+        // t-10811: on pipes, the step binds the program to the node ([`apply_command_steps`]).
+        die_with_parent: s.end_with_parent,
         limits: crate::ProcessLimits::default(),
         namespaces: None,
         ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
@@ -1073,7 +1099,15 @@ fn start_piped_through(
     }
     let (input, to_input) = std::io::pipe()?;
     let (from_output, output) = std::io::pipe()?;
-    let error = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?;
+    let (from_error, error) = if s.pipe_stderr {
+        let (from, to) = std::io::pipe()?;
+        (Some(from), to.into())
+    } else {
+        (
+            None,
+            std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned()?,
+        )
+    };
     let (mut child, _) = crate::linuxstep::start(
         step,
         &plan,
@@ -1089,6 +1123,8 @@ fn start_piped_through(
     child.stdout = Some(std::process::ChildStdout::from(std::os::fd::OwnedFd::from(
         from_output,
     )));
+    child.stderr =
+        from_error.map(|e| std::process::ChildStderr::from(std::os::fd::OwnedFd::from(e)));
     Ok(Started::Child(child))
 }
 

@@ -139,8 +139,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). On Linux a node now starts the terminal agents it
   starts itself (confined ones always, unconfined ones when it has no holder) through `agora start-step` from its own image
   ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
-  memory, and its adapters, confined or not, the same way (step 4). What still forks: the holder's own starts and its own start, a
-  terminal or adapter start on macOS, and update/doctor's tests. On macOS (t-4600, measured on the Mac 2026-12-08, the live node's
+  memory, and its adapters, confined or not, the same way (step 4), and its flow checks (step 4c, t-10811: measured on gmktec at
+  the node's shape, 8.9 ms median through a fork, with another thread's mapping stalled 2.9 ms at p99, against 2.6 ms and 0.05 ms
+  through the step; 25 ms against 2.6 at 120 MiB). What still forks: the holder's own starts and its own start (a 3 MiB process,
+  1.4 ms), a terminal, adapter or flow-check start on macOS, and update/doctor's tests.
+  On macOS (t-4600, measured on the Mac 2026-12-08, the live node's
   shape: 40 MB touched, 47 threads; p50 / p99 ms) the fork itself is cheap and does not grow with memory: 0.73 / 0.93 at 40 MB and at
   120 MB. The window was the close-on-exec step: with no `close_range` it called `fcntl` on every number up to the soft
   `RLIMIT_NOFILE` (65,533 calls on a node started from a shell), so an adapter start took 6.0 / 6.5 and a terminal start 6.6 / 7.0.

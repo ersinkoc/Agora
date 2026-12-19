@@ -59,6 +59,8 @@ fn start(dir: &Path, script: &str) -> PipedStart {
             ..Default::default()
         }),
         pass: None,
+        pipe_stderr: false,
+        end_with_parent: false,
     }
 }
 

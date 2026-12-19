@@ -4833,11 +4833,14 @@ pub struct Bound {
 /// Its watcher is forked in the child before `exec`, so the child holds copies of every descriptor of this process for two more
 /// forks and a wait. In the small launcher that is about 1.5 ms; at the node's size (measured on blackview, 120 MB resident, 35
 /// threads) it is about 15 ms per spawn, 31 to 36 ms at p99, against about 6.5 ms for a plain fork. That is too much for the node's
-/// hot paths (agent starts, terminals), so those never use it; a flow check is a rare spawn (at most 120 an hour a project, ADR-0169),
-/// made on the check's own thread, that runs for seconds or minutes, so the cost is acceptable there. Called after a confinement is put on the
-/// child (on macOS that makes a new command): on Linux the watcher then runs inside the child's Landlock domain, which limits files
-/// and nothing the watcher calls; on macOS it is forked before `sandbox-exec`, so unconfined. It sends `SIGTERM` only: a child
-/// that traps or ignores it survives the end of this process. A flow check interrupted by the node's end is simply not answered.
+/// hot paths (agent starts, terminals), so those never use it. A flow check is bound through [`PipedStart::end_with_parent`]: on
+/// Linux the start step binds it, so the node forks nothing for it (t-10811: on gmktec at the node's shape the fork path held the
+/// node's descriptors 15 ms at the median and stalled another thread's 1 MiB mapping up to 4 ms at p99).
+///
+/// Called after a confinement is put on the child (on macOS that makes a new command): on Linux the watcher then runs inside the
+/// child's Landlock domain, which limits files and nothing the watcher calls; on macOS it is forked before `sandbox-exec`, so
+/// unconfined. It sends `SIGTERM` only: a child that traps or ignores it survives the end of this process. A flow check
+/// interrupted by the node's end is simply not answered.
 pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(target_os = "linux")]
     linux::end_with_parent(cmd);
@@ -6277,8 +6280,9 @@ pub fn start_terminals_through_step() {
     unix::use_start_step();
 }
 
-/// A program started on pipes of its own (an adapter): its standard input and output are pipes to this process, its standard error
-/// is this process's, and it gets exactly `env` (nothing of this process's environment is inherited).
+/// A program started on pipes of its own (an adapter, a flow check): its standard input and output are pipes to this process, its
+/// standard error is this process's (or a pipe, `pipe_stderr`), and it gets exactly `env` (nothing of this process's environment is
+/// inherited).
 #[derive(Debug, Clone)]
 pub struct PipedStart {
     pub program: PathBuf,
@@ -6290,6 +6294,12 @@ pub struct PipedStart {
     pub sandbox: Option<Sandbox>,
     /// ADR-0162 (b): as [`PtyConfig::pass`].
     pub pass: Option<PassedFd>,
+    /// t-10811: its standard error is a pipe too ([`std::process::Child::stderr`] is set).
+    pub pipe_stderr: bool,
+    /// t-10811: ends with this process as [`end_with_parent`] makes it (a flow check, t-10418). On Linux through the start step the
+    /// step binds it, so this process forks nothing for it. Refused for a start the holder runs ([`start_piped_through_holder`]):
+    /// the holder outlives this process.
+    pub end_with_parent: bool,
 }
 
 /// Starts `s` with its standard input and output piped ([`std::process::Child::stdin`] and `stdout` are set), keeping only its
@@ -6414,9 +6424,14 @@ fn piped_command(s: &PipedStart) -> io::Result<std::process::Command> {
         .flatten();
     no_console_window(&mut cmd);
     keep_only_standard_streams(&mut cmd);
+    // `end_with_parent` does nothing here: on Windows the job [`start_piped_tree`] puts it in ends it.
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(if s.pipe_stderr {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::inherit()
+        })
         .env_clear()
         .envs(s.env.iter().map(|(k, v)| (k, v)));
     if let Some(file) = git_config {

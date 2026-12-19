@@ -52,8 +52,9 @@ const KNOWN: u32 = HELD
     | CWD
     | PIPES
     | PASS;
-/// What a program on pipes never has: its steps are the ruleset and close-on-exec from 3 only.
-const TERMINAL_ONLY: u32 = HELD | DIE_WITH_PARENT | NAMESPACES | NS_TERMINALS | CPU | MEMORY;
+/// What a program on pipes never has: its steps are the ruleset, close-on-exec from 3 and, when it is bound to the node
+/// (`DIE_WITH_PARENT`, t-10811), the node's watcher only.
+const TERMINAL_ONLY: u32 = HELD | NAMESPACES | NS_TERMINALS | CPU | MEMORY;
 
 /// ADR-0151's namespace plan as it travels: the bytes [`crate::linux::NamespacePlan`] holds, made by the node, never again by the step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,14 +77,16 @@ pub(crate) struct Plan {
     pub(crate) cwd: Option<PathBuf>,
     /// A held folder travels as the second descriptor (F1012).
     pub(crate) held: bool,
+    /// A terminal agent: `SIGHUP` when the node's starting thread ends. A program on pipes (t-10811, a flow check): bound to the node
+    /// as [`crate::end_with_parent`] binds it on the fork path, the node being the process at the other end of the step's socket.
     pub(crate) die_with_parent: bool,
     pub(crate) limits: crate::ProcessLimits,
     pub(crate) namespaces: Option<NamespaceParts>,
     /// The ruleset's handled rights, when a ruleset travels as the last descriptor.
     pub(crate) ruleset_handled: Option<u64>,
     /// A program on its own standard input, output and error, which travel as the first three descriptors, instead of a terminal
-    /// (ADR-0160 step 4, an adapter): no held folder, namespaces, parent-death signal, limits or session; only the ruleset and
-    /// every descriptor from 3 close-on-exec, as `confine_command` and `keep_only_standard_streams` do on the fork path.
+    /// (ADR-0160 step 4, an adapter): no held folder, namespaces or limits; only the ruleset, a session of its own, the binding to
+    /// the node when `die_with_parent` says so, and every descriptor from 3 close-on-exec, as the fork path does.
     pub(crate) pipes: bool,
     /// ADR-0162 (b): the variable the step sets to the number of the descriptor that travels last, which stays open in the agent.
     pub(crate) pass: Option<OsString>,
@@ -933,9 +936,24 @@ fn become_agent(socket: &OwnedFd) -> Report {
         .stdout(std::process::Stdio::from(output))
         .stderr(std::process::Stdio::from(error));
     if plan.pipes {
+        // t-10811: the node is the process that made this step's socket (its peer). Read here, before the program runs: a node gone
+        // by then is caught in the program by `getppid`, which is no longer the node.
+        let parent = if plan.die_with_parent {
+            match crate::unixhold::peer_of(socket.as_raw_fd())
+                .ok()
+                .and_then(|p| libc::pid_t::try_from(p.pid).ok())
+            {
+                Some(p) => Some(p),
+                None => return refused(Refused::NotASocket),
+            }
+        } else {
+            None
+        };
         // SAFETY: this process is about to `exec` and has one thread; `apply_command_steps` makes async-signal-safe calls only.
         unsafe {
-            cmd.pre_exec(move || crate::unix::apply_command_steps(ruleset.as_ref(), pass_fd));
+            cmd.pre_exec(move || {
+                crate::unix::apply_command_steps(ruleset.as_ref(), pass_fd, parent)
+            });
         }
     } else {
         let steps = crate::unix::TerminalSteps {
@@ -1528,19 +1546,46 @@ mod tests {
         let mut no_rules = piped();
         no_rules.ruleset_handled = None;
         assert_eq!(no_rules.descriptors(), 3);
-        // A held folder, namespaces, the parent-death signal or limits never travel with pipes.
+        // A held folder, namespaces or limits never travel with pipes (the binding to the node does, t-10811: the test below).
         let mut held = piped();
         held.cwd = None;
         held.held = true;
         let mut ns = piped();
         ns.namespaces = full().namespaces;
-        let mut death = piped();
-        death.die_with_parent = true;
         let mut cpu = piped();
         cpu.limits.cpu_seconds = Some(1);
         let mut memory = piped();
         memory.limits.memory_bytes = Some(1);
-        for plan in [held, ns, death, cpu, memory] {
+        for plan in [held, ns, cpu, memory] {
+            assert_eq!(
+                Plan::decode(&plan.encode()),
+                Err(Refused::Malformed),
+                "{plan:?}"
+            );
+        }
+    }
+
+    /// t-10811: a program on pipes bound to the node (a flow check) is the pipes plan with `DIE_WITH_PARENT`, still version 1, pinned
+    /// by a fixture of its own; before t-10811 the step refused that flag with pipes. Still never with a held folder, namespaces or
+    /// limits.
+    #[test]
+    fn a_plan_on_pipes_bound_to_the_node_is_pinned_by_its_fixture() {
+        let fixture = include_bytes!("../fixtures/start-step-plan-pipes-parent-v1.bin");
+        let mut bound = piped();
+        bound.die_with_parent = true;
+        assert_eq!(bound.encode(), fixture);
+        assert_eq!(Plan::decode(fixture), Ok(bound.clone()));
+        assert_eq!(fixture[MAGIC.len()], VERSION);
+        // The one flag more than the plain pipes plan.
+        let plain = include_bytes!("../fixtures/start-step-plan-pipes-v1.bin");
+        let flags =
+            |b: &[u8]| u32::from_le_bytes(b[MAGIC.len() + 1..MAGIC.len() + 5].try_into().unwrap());
+        assert_eq!(flags(fixture), flags(plain) | DIE_WITH_PARENT);
+        let mut ns = bound.clone();
+        ns.namespaces = full().namespaces;
+        let mut cpu = bound;
+        cpu.limits.cpu_seconds = Some(1);
+        for plan in [ns, cpu] {
             assert_eq!(
                 Plan::decode(&plan.encode()),
                 Err(Refused::Malformed),
