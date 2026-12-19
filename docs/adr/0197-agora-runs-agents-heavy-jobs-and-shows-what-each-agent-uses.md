@@ -290,10 +290,11 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   is said: the CPU share of all CPUs since the previous reading, the highest memory seen, and a figure said again only when it moved past
   section 1's steps, at most once every 10 s per agent. Every running agent is read every 10 s while the hub agreed on `agent.resources.v1`
   (the node offers it; the hub agrees from its own step), from the machine's first reading on (a share needs its number of CPUs): the idle
-  agents' 60 s rate of section 1 is left out, since a round costs little (the commit's measured line). **It departs from section 1 on
-  Windows and macOS for now**: both read the agent's tree from one process table reading each round (on Windows a toolhelp snapshot, about
-  47 ms a round by section 6, instead of the agent's job object; on macOS a walk every round instead of one only when a process appeared or
-  ended), under the 1 % budget but not section 1's way; the job object and the cached walk are cards of their own (t-11529, t-11530).
+  agents' 60 s rate of section 1 is left out, since a round costs little (the commit's measured line). On Windows an agent whose job
+  Agora named (the next note, t-11529) is read from that job, as section 1 says, and its outliving processes counted the same way as a
+  scope's; an agent without one (a holder older than that step) falls back to the process table. **macOS departs from section 1 for
+  now**: it walks the agent's tree every round instead of only when a process appeared or ended, under the 1 % budget but not section
+  1's way; the cached walk is a card of its own (t-11530).
   **`children` stays empty for now**: a child's age needs a start time in seconds, which only Linux's reading gives; it comes with the
   window's step, per system.
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on

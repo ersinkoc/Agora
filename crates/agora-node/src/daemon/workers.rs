@@ -27,7 +27,8 @@ pub(super) fn agents_memory(roots: &[u32]) -> u64 {
 }
 
 /// ADR-0197 (t-11275): one reading of what each running agent uses, from `roots` (each agent's own process). An agent in a scope of its
-/// own (Linux with a user manager) is read from its cgroup, which also holds the processes that left its tree; any other from one
+/// own (Linux with a user manager) is read from its cgroup, and one on Windows from the job Agora made for it (t-11529); both also hold
+/// the processes that left its tree. Any other is read from one
 /// reading of the process table walked from its process, each member's CPU time and memory summed. An agent whose process cannot be
 /// read is left out. A scope counts as the agent's own only when this node named it for that agent (`own_scope_of`): a node that
 /// itself runs in an agent's scope (a test, an agent's own node) never reads that scope as each of its agents'.
@@ -45,10 +46,18 @@ pub(super) fn agent_readings(
     let mut table: Option<Option<agora_platform::ProcessTable>> = None;
     let mut out = Vec::with_capacity(roots.len());
     for (agent, root) in roots {
-        if let Some(scope) = agora_platform::agent_scope_usage(*root)
+        // The agent's own aggregate: its scope's cgroup (Linux), or the job Agora made for it (Windows, t-11529: read by the job's name,
+        // no handle kept). Either holds the processes that left the agent's tree; the peak is the system's where it keeps one (a job's
+        // counts commit, not memory in use, so it is left to the sampler).
+        let own = agora_platform::agent_scope_usage(*root)
             .filter(|s| own_scope_of(&s.unit, agent.as_str(), std::process::id()))
-        {
-            let pids: std::collections::BTreeSet<u32> = scope.pids.iter().copied().collect();
+            .map(|s| (s.pids, s.cpu_usec, s.memory_bytes, s.memory_peak_bytes))
+            .or_else(|| {
+                agora_platform::agent_job_reading(*root)
+                    .map(|j| (j.pids, j.cpu_usec, j.memory_bytes, 0))
+            });
+        if let Some((members, cpu_usec, memory_bytes, memory_peak_bytes)) = own {
+            let pids: std::collections::BTreeSet<u32> = members.iter().copied().collect();
             let (outliving, memo) = outliving_step(&pids, memos.get(agent), || {
                 let tree: std::collections::BTreeSet<u32> = table
                     .get_or_insert_with(|| agora_platform::ProcessTable::read().ok())
@@ -64,9 +73,9 @@ pub(super) fn agent_readings(
             out.push((
                 agent.clone(),
                 Reading {
-                    cpu_ms: scope.cpu_usec / 1000,
-                    memory_bytes: scope.memory_bytes,
-                    memory_peak_bytes: scope.memory_peak_bytes,
+                    cpu_ms: cpu_usec / 1000,
+                    memory_bytes,
+                    memory_peak_bytes,
                     processes: u32::try_from(pids.len()).unwrap_or(u32::MAX),
                     outliving,
                 },

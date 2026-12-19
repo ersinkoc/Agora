@@ -306,6 +306,45 @@ mod memory_tests {
             "no scope of its own: nothing outlives a tree it cannot see"
         );
     }
+
+    /// ADR-0197 build note (t-11529): on Windows an agent started in a terminal of Agora's own is read from its job, by the job's name
+    /// (the memo of an agent read from its own aggregate is kept; one read from the process table has none).
+    #[test]
+    fn a_windows_agent_is_read_from_its_job() {
+        if std::env::consts::OS != "windows" {
+            return;
+        }
+        let mut pty = agora_platform::spawn(&agora_platform::PtyConfig::new(vec![
+            "cmd.exe".into(),
+            "/c".into(),
+            "ping -n 30 127.0.0.1 >nul".into(),
+        ]))
+        .expect("spawn");
+        let pid = pty.pid();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while agora_platform::agent_job_reading(pid).map_or(0, |j| j.pids.len()) < 2
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let agent = AgentId::new("agent-1");
+        let mut memos = HashMap::new();
+        let readings = agent_readings(&[(agent.clone(), pid)], &mut memos);
+        let _ = pty.kill();
+        let _ = pty.wait();
+        assert_eq!(readings.len(), 1, "{readings:?}");
+        let (_, r) = &readings[0];
+        assert!(r.processes >= 2, "cmd and ping: {r:?}");
+        assert!(r.memory_bytes > 0, "{r:?}");
+        assert_eq!(
+            r.memory_peak_bytes, 0,
+            "a job's peak is left to the sampler: {r:?}"
+        );
+        assert!(
+            memos.contains_key(&agent),
+            "read from the job, not the process table"
+        );
+    }
 }
 
 #[cfg(test)]
