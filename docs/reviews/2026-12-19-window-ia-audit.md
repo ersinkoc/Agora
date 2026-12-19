@@ -45,16 +45,22 @@ File manager (tools of an agent); Agent, Conversation; Empty pane.
 
 ### Pages outside the shell
 
-These replace the whole window: no icon bar, their own top line and a Back.
+These replace the whole window: no icon bar, their own top line and a Back. (`#/device/…` is Settings: inside the shell it opens the
+Settings place; only the phone and the old frame draw it as a page.)
 
 | Route | Page | Back goes to |
 | --- | --- | --- |
 | `#/machines` | Machines (Your Agora, every machine card) | Home |
 | `#/machines/<id>` | One machine, "Manage": Flow permission, Machine settings, Maintenance, Permissions, Resources and agents | "All machines" (`#/machines`) |
-| `#/agent/<id>` | One agent, full window (Focus) | Home |
-| `#/catalog`, `#/catalog/plugins` | Themes and plugins gallery | Home |
+| `#/agent/<id>` | One agent, full window (Focus); notifications and links in messages open it | Home (read in `App.tsx`; the survey's id was not a demo agent) |
+| `#/catalog`, `#/catalog/plugins` | Themes and plugins gallery, opened from Settings → Appearance, the plugins dialog and the palette | Home |
 | `#/audit` | Hub audit log | Home |
-| `#/device/…` (without the shell) | Settings as a page | — |
+
+### A second frame, hidden
+
+The window still carries the frame it had before the shell (agent list, right rail and panels, `.ide`). Nothing in the window switches
+to it: only `agora.shell=off` in the browser's storage does (`shell/nav.ts`). It is a second navigation system kept alive in the code
+and in tests that ask for it.
 
 ### The phone
 
@@ -122,6 +128,9 @@ On Home at 1440 one request is shown four times at once: the icon bar's count, t
    and as panes (Tools); the person must know which is which.
 7. **The phone's More is a second menu of places**, nine rows deep, with Settings and Start among them.
 8. **The desktop app's Connect screen and Flow permission window** have no way back and speak in words of their own (above).
+9. **Counts disagree between screens.** In the same demo the status bar and More say "2 of 3 machines online" and Home counts
+   7 agents, while the phone's Machines page says "2 of 2 machines online, 5 agents running"; Home lists Laptop with 4 agents and
+   Laptop's own page lists 5. Each screen counts with its own rule (online only, running only, closed ones or not).
 
 ![Board: the project's views as a faint strip; Show (filters) at the foot of the projects list](2026-12-19-window-ia-audit/board-1440-dark.png)
 ![A machine's Manage: a page outside the window with its own top line](2026-12-19-window-ia-audit/machine-page-1440-dark.png)
@@ -148,7 +157,7 @@ flowchart LR
     Home --> Needs[Needs you]
     Agents
     Board -->|views strip| Tasks & Team & Flow & Workspaces
-    Board -->|strip's More| GitHub & BoardSettings[Board settings]
+    Board -->|"strip's More"| GitHub & BoardSettings["Board settings"]
     Chat[Team chat]
     Changes
     Usage
@@ -157,19 +166,19 @@ flowchart LR
     Health -.->|opens| Office
     Settings
   end
-  RS[Right sidebar: Needs you · Changes · Projects · Team chat · Clipboard · Usage] -.duplicates.-> Needs & Changes & Board & Chat & Usage
-  Tools[Tools menu: panes] -.duplicates.-> Needs & Board & Chat & Usage & Office
-  Machines -->|Manage| MP[#/machines/id: outside the shell]
-  MP -->|All machines| MS[#/machines: outside the shell]
+  RS["Right sidebar: Needs you · Changes · Projects · Team chat · Clipboard · Usage"] -.duplicates.-> Needs & Changes & Board & Chat & Usage
+  Tools["Tools menu: panes"] -.duplicates.-> Needs & Board & Chat & Usage & Office
+  Machines -->|Manage| MP["#/machines/id (outside the shell)"]
+  MP -->|All machines| MS["#/machines (outside the shell)"]
   MS -->|Back| Home
   MP -->|Agent settings| Settings
-  Link[Notification or link] --> Focus[#/agent/id: outside the shell]
-  Settings -.-> Catalog[#/catalog: outside the shell]
+  Link["Notification or link"] --> Focus["#/agent/id (outside the shell)"]
+  Settings -.-> Catalog["#/catalog (outside the shell)"]
 ```
 
 ## 6. What this asks of the target
 
-- **Fewer places, each owning its things.** Today 11 icon bar entries, 6 right sidebar tabs, 5 Tools panes and 5 pages outside the
+- **Fewer places, each owning its things.** Today 11 icon bar entries, 6 right sidebar tabs, 5 Tools panes and 6 pages outside the
   shell reach about 9 subjects. Each subject should have one home; other surfaces may point to it (a count, a link) but not repeat it.
 - **One pattern everywhere: a list, then the chosen item's detail beside it, on the same screen.** Projects and Machines are the two
   places that break it most (a faint strip of views; a page outside the window).
