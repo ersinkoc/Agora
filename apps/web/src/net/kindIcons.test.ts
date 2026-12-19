@@ -20,7 +20,7 @@ describe('kind marks', () => {
       expect(url.startsWith('data:') ? decodeURIComponent(url) : url).toMatch(url.startsWith('data:') ? five : /wrongstack[^/]*\.svg$/);
     }
     expect(kindIcon('antigravity-acp')).toBe(registryIcon('gemini'));
-    expect((table as { sources?: Record<string, string> }).sources?.wrongstack).toMatch(/github\.com\/WrongStack\/WrongStack\) working tree, sent by its team 2026-12-19 \(MIT, Copyright/);
+    expect((table as { sources?: Record<string, string> }).sources?.wrongstack).toMatch(/github\.com\/WrongStack\/WrongStack\) at commit cd3646874, sent by its team 2026-12-19 \(MIT, Copyright/);
   });
 
   it('draws every icon of its own in one colour, plain SVG only, and names where each one came from', () => {
