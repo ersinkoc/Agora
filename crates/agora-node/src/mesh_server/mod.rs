@@ -1062,8 +1062,9 @@ pub fn stand_wait(
                 Ok(StandLook::Park(r, seq)) => match run {
                     None => {
                         run = Some((r, seq));
-                        reports.stand_noted(agent, None);
+                        // The reach says `waiting` before the park is audited, so whoever reads " stand parked" reads it too.
                         reports.stand_reach(agent, true);
+                        reports.stand_noted(agent, None);
                         _reach = Some(StandReach { reports, agent });
                     }
                     // Another run of the agent (a run id first seen unknown is taken as it becomes known).
