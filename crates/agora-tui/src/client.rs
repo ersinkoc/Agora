@@ -363,6 +363,9 @@ pub struct Seen {
     activity: std::collections::HashMap<String, agora_protocol::v1::AgentActivity>,
     /// ADR-0106: a `Welcome` frame that arrived while another call was waiting (via `set_aside`).
     welcome: Option<(PersonRole, Vec<String>)>,
+    /// ADR-0088 (t-11018): the preview suggestions the machines sent after the snapshot, until the console says them
+    /// ([`Session::take_suggestions`]); at most [`crate::suggested::MAX_WAITING`], the oldest dropped.
+    suggestions: std::collections::VecDeque<crate::suggested::Suggested>,
 }
 
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
@@ -747,6 +750,21 @@ impl Seen {
                         self.configs_changed = true;
                     }
                 }
+            }
+            // ADR-0088 (t-11018): a machine saw a server listening; one from before the snapshot is old news, and a port outside
+            // 1-65535 is no port (as the window's reducer).
+            Some((producer, Some(agora_protocol::v1::event::Body::PreviewSuggested(e))))
+                if newer && (1..=65535).contains(&e.port) =>
+            {
+                if self.suggestions.len() >= crate::suggested::MAX_WAITING {
+                    self.suggestions.pop_front();
+                }
+                self.suggestions.push_back(crate::suggested::Suggested {
+                    node: producer.clone(),
+                    agent_id: e.agent_id.clone(),
+                    port: e.port,
+                    noted: !e.note.trim().is_empty(),
+                });
             }
             _ => {}
         }
@@ -1166,6 +1184,11 @@ impl Session {
     /// ADR-0130: how many notice hints the hub sent this session; a change says to read the notices again.
     pub fn notice_hints(&self) -> u64 {
         self.seen.notice_hints
+    }
+
+    /// ADR-0088 (t-11018): the preview suggestions the machines sent since the last call, oldest first.
+    pub fn take_suggestions(&mut self) -> Vec<crate::suggested::Suggested> {
+        self.seen.suggestions.drain(..).collect()
     }
 
     /// ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted), and (ADR-0169 Amendment B) the flows'
@@ -4370,6 +4393,54 @@ mod same_process_tests {
             Body::PersonalNoticesChanged(agora_protocol::v1::PersonalNoticesChanged {}),
         ));
         assert_eq!(seen.notice_hints, 2);
+    }
+
+    /// ADR-0088 (t-11018): a preview suggestion after the snapshot waits for the console, named by its machine; one at or before the
+    /// snapshot is old news, a port outside 1-65535 is none, and at most `MAX_WAITING` wait, the oldest dropped.
+    #[test]
+    fn preview_suggestions_after_the_snapshot_wait_for_the_console() {
+        use crate::suggested::{Suggested, MAX_WAITING};
+        let mut seen = Seen {
+            snapshot_pos: Some(7),
+            ..Seen::default()
+        };
+        let suggest = |agent: &str, port: u32, note: &str| {
+            Body::PreviewSuggested(agora_protocol::v1::PreviewSuggested {
+                agent_id: agent.into(),
+                port,
+                note: note.into(),
+            })
+        };
+        seen.note(&at(7, suggest("agent-1", 3000, "")));
+        seen.note(&at(8, suggest("agent-3", 5173, "")));
+        seen.note(&at(8, suggest("agent-3", 0, "")));
+        seen.note(&at(8, suggest("agent-3", 70_000, "")));
+        seen.note(&at(9, suggest("", 8080, " my app ")));
+        assert_eq!(
+            Vec::from(std::mem::take(&mut seen.suggestions)),
+            [
+                Suggested {
+                    node: "mac".into(),
+                    agent_id: "agent-3".into(),
+                    port: 5173,
+                    noted: false,
+                },
+                Suggested {
+                    node: "mac".into(),
+                    agent_id: String::new(),
+                    port: 8080,
+                    noted: true,
+                },
+            ]
+        );
+        for port in 1..=40 {
+            seen.note(&at(10, suggest("agent-3", port, "")));
+        }
+        assert_eq!(seen.suggestions.len(), MAX_WAITING);
+        assert_eq!(
+            seen.suggestions.front().map(|s| s.port),
+            Some(41 - MAX_WAITING as u32)
+        );
     }
 
     /// ADR-0091 (M8.9): the plan-limit readings replayed at the snapshot's position and sent since are kept for the Usage panel, each

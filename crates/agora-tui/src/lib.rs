@@ -31,6 +31,7 @@ pub mod review;
 pub mod role;
 pub mod sessions;
 pub mod split;
+pub mod suggested;
 pub mod termio;
 pub mod theme;
 pub mod tool;

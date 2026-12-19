@@ -33,6 +33,9 @@ pub(super) struct Console {
     pub(super) note: Note,
     /// ADR-0065: the machines that ask to join, for an owner's session. Memory only.
     pub(super) pair: agora_tui::pair::Book,
+    /// ADR-0088 (t-11018): the machines' preview suggestions said lately in the footer, so a repeat within the minute is not said
+    /// again. Memory only.
+    pub(super) suggested: agora_tui::suggested::Said,
     /// #1086, #1099: what the hub said of this person's role on this connection (`PairStatus`, or a folder refused for the role), for
     /// the folder picker. Asked again after a lost link, since the hub ends a connection when the role changes.
     pub(super) role: agora_tui::picker::Role,
@@ -370,6 +373,7 @@ impl Console {
             links: agora_tui::termio::LinkConfirm::default(),
             note: Note::default(),
             pair: agora_tui::pair::Book::default(),
+            suggested: agora_tui::suggested::Said::default(),
             role: agora_tui::picker::Role::Unknown,
             colors,
             typing_refused: None,

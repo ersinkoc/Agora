@@ -421,6 +421,11 @@ tui-cleanup-failed = Could not forget a machine ({ $code }); { $count } forgotte
 tui-cleanup-role = Only the owner can clean up old machines. Nothing was sent.
 tui-app-start-read = You read the whole request. Press y to allow it or n to deny it.
 
+# ADR-0088: a machine saw a server listening. The terminal cannot show the page; the window's Preview opens it.
+tui-preview-suggested = { $agent } says its app is on port { $port } ({ $machine }). Open it from Preview in the window.
+tui-preview-suggested-started = { $agent } started a server on port { $port } ({ $machine }). Open it from Preview in the window.
+tui-preview-suggested-machine = Port { $port } was reported on { $machine }. Open it from Preview in the window.
+
 # ADR-0065: the owner's card for a machine that asks to join (the same words as the web's pair-*).
 tui-pair-machine-title = A new machine wants to join
 tui-pair-browser-title = A browser wants to sign in

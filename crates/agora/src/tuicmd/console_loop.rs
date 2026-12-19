@@ -189,6 +189,19 @@ pub(super) fn console(
             c.notice = pair_result_line(say, &name, ended);
             redraw = true;
         }
+        // ADR-0088 (t-11018): a machine saw an agent's server listening. A terminal cannot show the page, so the footer says who
+        // started it, where, and that the window's Preview opens it; nothing is opened here. Not over a long notice open above it.
+        for x in session.take_suggestions() {
+            if c.note.open {
+                continue;
+            }
+            if let Some(s) = c.snapshot.as_ref() {
+                if c.suggested.take(&x, Instant::now()) {
+                    c.notice = agora_tui::suggested::line(s, &x, &text);
+                    redraw = true;
+                }
+            }
+        }
         let rows = c
             .snapshot
             .as_ref()

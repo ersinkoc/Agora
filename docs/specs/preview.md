@@ -140,6 +140,11 @@ machine, asked when the pane is first shown in that window (each one is an Activ
 Opening a suggested or manually entered machine and port reuses an active forward this device already opened there. If a
 machine explicitly selected in the manual chooser goes offline, the window asks for a fresh machine selection.
 
+The terminal client (`agora tui`, `crates/agora-tui/src/suggested.rs`; t-11018) cannot show a page. A `PreviewSuggested` that comes
+after its snapshot is one footer line, in the window's words, ending "Open it from Preview in the window". It never shows the agent's
+note and opens nothing. A machine and port said within the minute are not said again (the node's repeat that brings a note), and no line
+is put over a long notice open above the footer.
+
 ## Not decided by the ADR (left open for the next steps)
 - How the per-forward token is minted and presented to the preview origin (an HTTP surface, not a protocol message here).
 - The exact subdomain or separate-port scheme and its configuration.

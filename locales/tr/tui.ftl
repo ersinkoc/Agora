@@ -391,6 +391,11 @@ tui-cleanup-failed = Bir makine unutulamadı ({ $code }); öncesinde { $count } 
 tui-cleanup-role = Eski makineleri yalnızca sahip temizleyebilir. Hiçbir şey gönderilmedi.
 tui-app-start-read = İsteğin tamamını okudunuz. İzin vermek için y, reddetmek için n.
 
+# ADR-0088: bir makine dinleyen bir sunucu gördü. Terminal sayfayı gösteremez; pencerenin Önizleme bölümü açar.
+tui-preview-suggested = { $agent }, uygulamasının { $port } portunda olduğunu söylüyor ({ $machine }). Pencerede Önizleme'den açın.
+tui-preview-suggested-started = { $agent }, { $port } portunda bir sunucu başlattı ({ $machine }). Pencerede Önizleme'den açın.
+tui-preview-suggested-machine = { $machine } üzerinde { $port } portu bildirildi. Pencerede Önizleme'den açın.
+
 # ADR-0065: the owner's card for a machine that asks to join (the same words as the web's pair-*).
 tui-pair-machine-title = Yeni bir makine katılmak istiyor
 tui-pair-browser-title = Bir tarayıcı oturum açmak istiyor
