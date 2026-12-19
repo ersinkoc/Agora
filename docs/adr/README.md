@@ -213,4 +213,4 @@ Date: YYYY-MM-DD
 | 0194 | Previews inside the desktop app: a loopback mirror for each open forward | Accepted |
 | 0195 | A reported dependency lets the next task start | Accepted |
 | 0196 | A link or a browser-open from a machine's terminal opens where the person is | Accepted |
-| 0197 | Agora runs agents' heavy jobs and shows what each agent uses | Proposed |
+| 0197 | Agora runs agents' heavy jobs and shows what each agent uses | Accepted |

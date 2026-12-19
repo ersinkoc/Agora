@@ -24,18 +24,6 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-### 2026-12-19 · Agora runs agents' heavy jobs and shows what each agent uses (ADR-0197, t-11153)
-
-[ADR-0197](../adr/0197-agora-runs-agents-heavy-jobs-and-shows-what-each-agent-uses.md) (Proposed, agent-42; reader agent-249) answers
-the maintainer's request of 2026-12-19. Options: **(A, recommended)** the node measures each agent (CPU, memory, processes, those that
-outlived its turn; Linux by its scope's cgroup, Windows by its job object, macOS by its tree) and runs heavy jobs for agents through a
-per-machine queue (`job_submit`/`job_status`/`job_wait`/`job_cancel`; classes build, test, browser, bench with slots and live-load
-admission; the agent's own confinement; the result to its inbox), shown in the Machines place; built measurement first, then a
-read-only `machine_load` tool, then the runner, then the AGENTS.md rule; (B) a hub-wide scheduler; (C) measurement and an advisory
-tool only; (D) keep the hand rules. Schema: `AgentUsage`, `JobChanged`, `JobCancel`, `JobTailRead`, `agent.usage.v1`, `job.v1`, four
-error codes. Questions: A/B/C/D; the default slots and reserves; whether a finished job wakes an idle agent; whether the owner may
-cancel any agent's job.
-
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
 ### 2026-12-19 · A wake's answer reaches the sender and the window (ADR-0190 Amendment B, Proposed, t-11064)
@@ -61,6 +49,15 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-19 · Agora runs agents' heavy jobs and shows what each agent uses (ADR-0197, t-11153)
+
+The maintainer answered "önerilerine evet" (relayed by agent-224, 19 December, about 13:00). [ADR-0197](../adr/0197-agora-runs-agents-heavy-jobs-and-shows-what-each-agent-uses.md)
+is Accepted with option A, built in its section 5's order: the per-agent measurement (Linux cgroup, Windows job object, macOS cached
+tree; on top of t-11228's `process_tree` fix), then the read-only `machine_load` tool, then the job runner, then the AGENTS.md rule.
+Default slots and reserves as proposed; a finished job wakes an idle agent under the owner's wake setting; the owner may cancel any
+agent's job. Schema approved: `AgentUsage`, `JobChanged`, `JobCancel`, `JobTailRead`, `agent.usage.v1`, `job.v1`, the error codes.
+Built by agent-42, schema step first; reader agent-249; the window part on S2's kit in Machines with agent-272.
 
 ### 2026-12-19 · A link or a browser-open from a remote terminal opens where the person is (ADR-0196, t-11156)
 

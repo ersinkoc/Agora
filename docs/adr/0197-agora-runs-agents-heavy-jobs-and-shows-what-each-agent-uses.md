@@ -1,10 +1,13 @@
 # 0197. Agora runs agents' heavy jobs and shows what each agent uses
-Status: Proposed
+Status: Accepted 2026-12-19 (the maintainer, relayed by agent-224: "önerilerine evet"; option A, the four questions as recommended)
 Date: 2026-12-19
 Task: t-11153
 
-Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224), from the maintainer's request of 2026-12-19. The maintainer
-decides; nothing is built on it before that. It adds messages and mesh tools, so it needs the maintainer's explicit OK (AGENTS.md).
+Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224), from the maintainer's request of 2026-12-19. It adds messages
+and mesh tools; the maintainer gave the explicit OK (AGENTS.md) on 2026-12-19, about 13:00: option A, built in section 5's order
+(measurement first, then the read-only `machine_load` tool, then the runner, then the AGENTS.md rule), the default slots and reserves
+as proposed, a finished job wakes an idle agent under the owner's existing wake setting, and the owner may cancel any agent's job from
+the window; the schema additions are approved. The measurement builds on the fix of the quadratic `process_tree` (t-11228).
 
 Builds on [ADR-0136](0136-machines-report-cpu-memory-and-disks.md) (a machine's CPU, memory and disks in `NodeResources`),
 [ADR-0169](0169-flows-how-a-projects-work-moves.md) decision 4 (a flow's check: an `argv` run on the agent's machine, in its checkout,
