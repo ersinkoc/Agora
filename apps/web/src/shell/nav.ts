@@ -1,6 +1,6 @@
 // Where the shell is (a place and the item chosen in it) and how its icon bar is drawn, remembered in this browser. Pure apart from
 // storage, which may be blocked: then a choice holds for this visit.
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { PlaceId } from './place';
 
 const PLACE_IDS: readonly PlaceId[] = ['home', 'agents', 'board', 'chat', 'usage', 'machines', 'office', 'settings'];
@@ -35,12 +35,29 @@ export function writeAddress(address: string, replace = false, bar: AddressBar |
   if (now === '#/demo' || now === address || (address === '#/' && now === '')) return;
   ownWrite = address;
   if (replace || now === '' || now === '#/') bar.replace(address); else bar.hash = address;
+  for (const take of written) take(bar.hash);
 }
+// t-11532: the window follows its own write at once (the location reads it already), not at the write's hashchange. Two changes made in
+// one moment have their events read the location after both, so a write followed by a change back to the address before would
+// otherwise net to no change, and the window would stay where the write took it.
+const written = new Set<(hash: string) => void>();
 /** True, once, for the address change the shell's own write made: the window then leaves the place as it is, because it is there already. */
 export function ownAddress(hash: string): boolean {
   const own = ownWrite !== undefined && ownWrite === hash;
   ownWrite = undefined;
   return own;
+}
+
+/** The window's address (its hash), followed as it changes, and a way to go to another. */
+export function useHash(): [string, (h: string) => void] {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const on = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', on);
+    written.add(setHash);
+    return () => { window.removeEventListener('hashchange', on); written.delete(setHash); };
+  }, []);
+  return [hash, (h) => { window.location.hash = h; }];
 }
 
 /** The icon bar: a short label under each icon (76 px), or icons only (52 px) where the hover gives the name. */

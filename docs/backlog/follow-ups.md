@@ -21,13 +21,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Home's Overview repeats Needs you** (t-11053, agent-272's design read of S5c, 2026-12-19). The Overview's first group lists the
   agents that need the person, which Home's list already shows as its first rows. For the maintainer: should the Overview drop that
   group now that Home is the queue?
-- **Two address changes in one moment are read as one** (t-11532, from t-11053, agent-279, found by S5c's run of `e2e-place-addresses`, 2026-12-19).
-  App's `useHash` reads `window.location.hash` when each hashchange arrives, so when a second change follows the first before its event is
-  handled (a script that clicks a place and sets an address at once), both events read the second address. When that is the address the
-  window had before, the hash state does not change, the place effect never runs, and the window stays where the click took it. A person
-  never makes two changes that fast. A counter that re-runs the effect on each event looped (React #185) with S2b's own writes, so the
-  fix needs the effect to tell each event's address apart (`HashChangeEvent.newURL` in the browser; jsdom's tests need a look first). The
-  e2e waits for the click's hashchange before it types the next address.
 - **WrongStack's desktop session hosts outlive their agents** (t-11462's second finding, agent-62 from blackview's lines, 2026-12-19).
   On blackview six `wrongstack-desktop-native --session-host` processes ran, one per past session, after their agents were stopped or
   forgotten. agent-289 (WrongStack) left the mesh on `agora agent stop` at 13:41 and joined again 21 s later with no Agora wake or

@@ -160,7 +160,7 @@ import { CopyRefusedNotice } from './components/CopyRefusedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
 import { clearReloadDrafts } from './net/reloadDrafts';
-import { ownAddress, writeAddress } from './shell/nav';
+import { ownAddress, useHash, writeAddress } from './shell/nav';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
 import { soundPrefs } from './net/sounds';
@@ -209,16 +209,6 @@ import { grantOffered, moveOnQuotaOffered, signGrant as signTeamGrant, type Gran
 function optionForbidden(e: unknown): string {
   const policy = (e as { params?: Record<string, string> }).params?.policy;
   return policy === 'confined_only' ? 'start-option-confined-only' : 'start-option-forbidden';
-}
-
-function useHash(): [string, (h: string) => void] {
-  const [hash, setHash] = useState(window.location.hash);
-  useEffect(() => {
-    const on = () => setHash(window.location.hash);
-    window.addEventListener('hashchange', on);
-    return () => window.removeEventListener('hashchange', on);
-  }, []);
-  return [hash, (h) => { window.location.hash = h; }];
 }
 
 // The icon of each tool in the command palette (the same ones the tool panes use).

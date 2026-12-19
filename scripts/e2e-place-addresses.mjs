@@ -24,10 +24,6 @@ try {
     ['#/needs', 'Home', '#/home'], ['#/approvals/gone', 'Home', '#/home'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents'], ['#/machines', 'Machines', '#/machines']];
   for (const [address, place, written] of table) {
     await goPlace(page, 'Home');
-    // Home's address first, and its hashchange handled: a hash set before that event runs makes both events read the row's address,
-    // which the window already holds from the last row (#/chat after #/messages), so it stays on Home (useHash's race, t-11532).
-    await page.waitForFunction(() => window.location.hash.startsWith('#/home'), undefined, { timeout: 5000 }).catch(() => {});
-    await page.evaluate(() => new Promise((r) => { addEventListener('hashchange', () => setTimeout(r, 0), { once: true }); setTimeout(r, 500); }));
     await page.evaluate((a) => { window.location.hash = a; }, address);
     await page.waitForFunction((p) => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith(p), place).catch(() => {});
     const at = await here();
@@ -40,6 +36,19 @@ try {
     check(reads(await hashNow()), `${address} then reads ${written} (${await hashNow()})`);
     if (address === '#/changes') check(await page.locator('main [data-project-view="changes"][aria-current="page"]').count() === 1, '#/changes opens All projects on its Changes tab');
   }
+  // t-11532: a click on a place and an address set in the same moment are two changes, and the window goes where the last one says, even
+  // back to the address it had (both hashchange events then read the location after the second change).
+  await page.evaluate(() => { window.location.hash = '#/chat'; });
+  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
+  const clicked = await page.evaluate(() => {
+    const home = [...document.querySelectorAll('nav.shell-bar button')].find((b) => /^Home\b/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''));
+    home?.click();
+    window.location.hash = '#/chat';
+    return home !== undefined;
+  });
+  check(clicked, 'the icon bar has Home to click');
+  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat'), undefined, { timeout: 3000 }).catch(() => {});
+  check((await here()).startsWith('Team chat') && (await hashNow()) === '#/chat', `a click on Home and #/chat in one moment end on Team chat (${await here()}, ${await hashNow()})`);
   // S2: a move through the icon bar writes the place's address, and Back and Forward walk them, the place following.
   await goPlace(page, 'Home');
   check((await hashNow()) === '#/home', `Home writes #/home, its Overview with nothing waiting (${await hashNow()})`);
