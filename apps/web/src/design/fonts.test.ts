@@ -153,8 +153,9 @@ describe('the shipped UI font', () => {
 
   it('has every character the locales write in the file whose range claims it (Turkish ğ ş ı İ and → included)', () => {
     const fonts = list.map((f) => ({ ...f, has: hasGlyph(cmapOf(readFileSync(`src/design/${f.file}`))) }));
+    // tui.ftl is the terminal client's: its text is drawn by the person's terminal font, never by these files (its "★ Leader", t-11227).
     const ftl = readdirSync('../../locales').flatMap((lang) =>
-      readdirSync(`../../locales/${lang}`).filter((f) => f.endsWith('.ftl')).map((f) => readFileSync(`../../locales/${lang}/${f}`, 'utf8')));
+      readdirSync(`../../locales/${lang}`).filter((f) => f.endsWith('.ftl') && f !== 'tui.ftl').map((f) => readFileSync(`../../locales/${lang}/${f}`, 'utf8')));
     // Inter draws no ▸ and no ⋯: those two fall back to the system font, and nothing else may.
     const outside = new Set(['▸', '⋯']);
     const used = new Set([...ftl.join('')].filter((ch) => (ch.codePointAt(0) ?? 0) >= 0x20 && !outside.has(ch)));
