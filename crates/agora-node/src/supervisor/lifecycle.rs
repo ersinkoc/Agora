@@ -247,6 +247,11 @@ impl Supervisor {
             .is_some_and(|p| agora_platform::is_scope_helper(p));
         if let Some(profile) = &mut cfg.sandbox {
             profile.read.extend(extras.read.iter().cloned());
+            // Only the node's executable and its own launcher files, never the home or bin directory.
+            if let Some(browser) = self.browser.as_ref().filter(|_| extras.socket.is_some()) {
+                profile.read.extend(browser.files.iter().cloned());
+                profile.node_reads.extend(browser.files.iter().cloned());
+            }
             // Every one is the node's own choice for this launch (its files for the agent, its program), never the agent's: macOS
             // reopens those below the node's closed folders (`Sandbox::node_reads`).
             profile.node_reads.extend(extras.read.iter().cloned());
@@ -357,6 +362,23 @@ impl Supervisor {
             }
             _ => None,
         };
+        // The socket check for an open is separate from all reporting checks. A kind without
+        // hooks (including Shell) must never acquire a reporting identity just to open a link.
+        let mut open_only = None;
+        if let (Some(browser), Some(socket)) = (&self.browser, extras.socket.as_deref()) {
+            if report_token.is_none() {
+                open_only = new_report_token().ok().inspect(|token| {
+                    cfg.env
+                        .retain(|(k, _)| k != REPORT_SOCKET_ENV && k != REPORT_TOKEN_ENV);
+                    cfg.env
+                        .push((REPORT_SOCKET_ENV.into(), socket.display().to_string()));
+                    cfg.env.push((REPORT_TOKEN_ENV.into(), token.clone()));
+                });
+            }
+            if report_token.is_some() || open_only.is_some() {
+                crate::open_url::launch_env(browser, &mut cfg.env);
+            }
+        }
         if cfg.sandbox.is_some() && agora_platform::PRIVATE_TEMP {
             let temp = crate::sandbox::agent_temp(worktree).display().to_string();
             cfg.env.push(("TMPDIR".into(), temp.clone()));
@@ -404,6 +426,8 @@ impl Supervisor {
             launch_file,
             scoped,
             report_token,
+            open_only,
+            opens: self.browser.is_some() && extras.socket.is_some(),
             host_protocol: host.as_ref().map(|h| h.protocol),
             native_claude_hooks: (!self.self_report_off && sb.level == crate::sandbox::Level::Off)
                 .then(|| extras.native_claude_hooks.clone())

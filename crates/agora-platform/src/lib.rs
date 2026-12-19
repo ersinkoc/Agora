@@ -5974,6 +5974,184 @@ fn rundll32_path(system_root: Option<&str>) -> String {
     format!("{root}\\System32\\rundll32.exe")
 }
 
+/// ADR-0196: whether this process has a graphical session for a local browser.
+pub fn graphical_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        ["DISPLAY", "WAYLAND_DISPLAY"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::graphical_session()
+    }
+    #[cfg(windows)]
+    {
+        windows::graphical_session()
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
+/// ADR-0196: the one BROWSER program and the command names intercepted on an agent's PATH.
+/// Only this private directory goes first on PATH, never the node's whole bin directory.
+pub struct BrowserLauncher {
+    pub browser: PathBuf,
+    pub shims: Option<PathBuf>,
+    pub files: Vec<PathBuf>,
+}
+
+impl BrowserLauncher {
+    /// The Windows copy accepts only an address, before parsing any CLI command or option.
+    pub fn running() -> bool {
+        cfg!(windows)
+            && std::env::args_os().next().is_some_and(|arg| {
+                std::path::Path::new(&arg)
+                    .file_stem()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("agora-browser"))
+            })
+    }
+
+    pub fn install(home: &std::path::Path, program: &std::path::Path) -> io::Result<Self> {
+        let bin = home.join("bin");
+        ensure_private_dir(&bin)?;
+        let mut files = vec![program.to_path_buf()];
+        #[cfg(windows)]
+        let browser = {
+            // An untrusted URL must never go through a command interpreter.
+            let path = bin.join("agora-browser.exe");
+            install_launcher(program, program, &path)?;
+            files.push(path.clone());
+            path
+        };
+        #[cfg(not(windows))]
+        let mut write = |path: PathBuf, script: &str| -> io::Result<()> {
+            write_private(&path, script.as_bytes())?;
+            set_executable(&path, true)?;
+            files.push(path);
+            Ok(())
+        };
+        #[cfg(not(windows))]
+        let browser = {
+            let program_name = program.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+            let path = bin.join("agora-browser");
+            let exe = program_name.replace('\'', "'\\''");
+            write(
+                path.clone(),
+                &format!("#!/bin/sh\nexec '{exe}' open-url \"$@\"\n"),
+            )?;
+            path
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let shims = {
+            let dir = bin.join("openers");
+            ensure_private_dir(&dir)?;
+            #[cfg(target_os = "linux")]
+            let names = [
+                "xdg-open",
+                "sensible-browser",
+                "x-www-browser",
+                "www-browser",
+            ];
+            #[cfg(target_os = "macos")]
+            let names = ["open"];
+            let launcher = browser
+                .to_str()
+                .ok_or(io::ErrorKind::InvalidInput)?
+                .replace('\'', "'\\''");
+            let start = format!(
+                r#"#!/bin/sh
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*) exec '{launcher}' "$1" ;;
+    esac
+fi
+"#
+            );
+            #[cfg(target_os = "macos")]
+            let fallback = "exec /usr/bin/open \"$@\"\n";
+            #[cfg(target_os = "linux")]
+            let fallback = r#"rest=$PATH:
+while [ -n "$rest" ]; do
+    dir=${rest%%:*}
+    rest=${rest#*:}
+    real=${dir:-.}/${0##*/}
+    if [ -f "$real" ] && [ -x "$real" ] && ! [ "$real" -ef "$0" ]; then
+        exec "$real" "$@"
+    fi
+done
+exit 127
+"#;
+            let script = start + fallback;
+            for name in names {
+                write(dir.join(name), &script)?;
+            }
+            Some(dir)
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let shims = None;
+        Ok(Self {
+            browser,
+            shims,
+            files,
+        })
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+#[test]
+fn browser_launcher_only_routes_single_web_addresses_and_never_reenters_its_folder() {
+    use std::{fs, process::Command};
+    let root = std::env::temp_dir().join(format!("browser 'launch {}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let real = root.join("real");
+    fs::create_dir_all(&real).unwrap();
+    let exe = root.join("fake cli");
+    fs::write(&exe, "#!/bin/sh\nprintf 'cli:%s\\n' \"$@\"\n").unwrap();
+    set_executable(&exe, true).unwrap();
+    let launcher = BrowserLauncher::install(&root, &exe).unwrap();
+    let shims = launcher.shims.unwrap();
+    let alias = root.join("also here");
+    std::os::unix::fs::symlink(&shims, &alias).unwrap();
+    let path = std::env::join_paths([&shims, &alias, &real]).unwrap();
+    for name in [
+        "xdg-open",
+        "www-browser",
+        "sensible-browser",
+        "x-www-browser",
+    ] {
+        let other = real.join(name);
+        fs::write(&other, "#!/bin/sh\nprintf 'real:%s\\n' \"$@\"\n").unwrap();
+        set_executable(&other, true).unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new(shims.join(name))
+                .args(args)
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let url = "https://example.test/a?x=1&b=$HOME";
+        assert_eq!(run(&[url]), format!("cli:open-url\ncli:{url}\n"));
+        assert_eq!(
+            run(&["http://example.test"]),
+            "cli:open-url\ncli:http://example.test\n"
+        );
+        assert_eq!(run(&["file with spaces"]), "real:file with spaces\n");
+        assert_eq!(run(&["mailto:a@b"]), "real:mailto:a@b\n");
+        assert_eq!(
+            run(&[url, "--other"]),
+            format!("real:{url}\nreal:--other\n")
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// Opens `url` in the user's browser: `open` on macOS, `rundll32 url.dll,FileProtocolHandler` on Windows (the address is one argument
 /// of a program, never read by `cmd.exe`), `xdg-open` elsewhere. A `url` that [`is_openable_url`] refuses is not passed to anything
 /// (`InvalidInput`). An error means no browser could be asked (the caller then shows the address); a helper still running after a few

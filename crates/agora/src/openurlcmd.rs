@@ -82,8 +82,15 @@ fn run(say: &Say, args: &[String]) -> u8 {
 }
 
 /// The command.
-pub(crate) fn open_url(say: &Say, args: &[String]) -> ExitCode {
-    ExitCode::from(run(say, args))
+pub(crate) fn open_url(say: &Say, args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let Ok(args) = args
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        say.err(key!("open_url-refused"), &[("reason", "address".into())]);
+        return ExitCode::FAILURE;
+    };
+    ExitCode::from(run(say, &args))
 }
 
 #[cfg(test)]

@@ -894,6 +894,18 @@ pub(crate) fn rename_no_replace(from: &std::path::Path, to: &std::path::Path) ->
     }
 }
 
+/// Only the Aqua bootstrap session has a desktop. The process's bootstrap session
+/// stays the same across policy reads.
+pub(crate) fn graphical_session() -> bool {
+    static GUI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GUI.get_or_init(|| {
+        std::process::Command::new("/bin/launchctl")
+            .arg("managername")
+            .output()
+            .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"Aqua")
+    })
+}
+
 #[cfg(test)]
 fn profile(sb: &crate::Sandbox) -> io::Result<String> {
     build_profile(sb, sb.git_config_file().as_deref(), None)

@@ -225,6 +225,17 @@ impl Node {
         let owner = read_policy(&cfg.data_dir.join(POLICY_FILE));
         sup.set_skip_permissions(owner.skip_permissions);
         sup.set_self_report(owner.self_report);
+        // ADR-0196: write no helpers when the owner wants the local opener. A setup failure
+        // leaves PATH and BROWSER alone and never prevents a terminal from starting.
+        if owner.open_in_window {
+            let home = super::node_home(cfg).unwrap_or_else(|| cfg.data_dir.clone());
+            match agora_platform::own_program()
+                .and_then(|exe| agora_platform::BrowserLauncher::install(&home, &exe))
+            {
+                Ok(launcher) => sup.browser = Some(launcher),
+                Err(e) => crate::log_line!("open-url: cannot prepare the browser launcher: {e}"),
+            }
+        }
         sup.set_registry_policy(read_policy(&cfg.data_dir.join(POLICY_FILE)).registry);
         // ADR-0117 Amendment A: the signed detection-rule list, read only under the owner's `manifests.updates`; one that is refused
         // is said once here and leaves the built-in rules.

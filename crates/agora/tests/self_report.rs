@@ -443,11 +443,106 @@ fn an_open_from_a_program_of_the_agent_is_offered_with_its_parts_alone() {
 }
 
 #[test]
+fn browser_launcher_preserves_a_single_address_as_data() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("browser-args-{}", std::process::id()));
+    let launcher = agora_platform::BrowserLauncher::install(&dir, Path::new(AGORA)).unwrap();
+    let socket = dir.join("test.sock");
+    let listener = agora_platform::local_listen(&socket).unwrap();
+    let served = std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        let mut stream = listener.accept().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .unwrap();
+        stream
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"offered\":true}}\n")
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    });
+    let address = r#"https://example.test/a?x=" & | ^ %VAR%"#;
+    let out = Command::new(&launcher.browser)
+        .arg(address)
+        .env("AGORA_AGENT_SOCKET", &socket)
+        .env("AGORA_REPORT_TOKEN", "fixture")
+        .env("VAR", "must stay literal")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let line = served.join().unwrap();
+    assert_eq!(line["method"], "agora/open_url");
+    assert_eq!(line["params"]["url"], address);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn here_keeps_the_local_opener_and_installs_no_browser_helpers() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-local-links-{}", std::process::id()));
+    let repo = home.join("demo");
+    let Some(rig) = rig_in(
+        home,
+        repo,
+        None,
+        "links.open_in = here\n",
+        fake_agent(),
+        "",
+        SCRIPT,
+        AGORA,
+    ) else {
+        return;
+    };
+    for name in [
+        "bin/agora-browser",
+        "bin/agora-browser.exe",
+        "bin/openers",
+        "data/bin/openers",
+    ] {
+        assert!(!rig.home.join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn open_url_through_browser_without_hooks() {
+    let log = std::env::temp_dir().join(format!("agora-browser-log-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let env = format!(
+        "AGORA_FAKE_OPEN_LOG = {}\nAGORA_FAKE_USE_BROWSER = \"yes\"\n",
+        serde_json::to_string(&log.display().to_string()).unwrap()
+    );
+    let Some(_rig) = rig_with(
+        "browser",
+        &env,
+        r#"[[frame]]
+text = "Opening"
+open_url = "https://example.test/link?a=1&b=2"
+delay_ms = 120000
+"#,
+    ) else {
+        return;
+    };
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end
+        && !std::fs::read_to_string(&log).is_ok_and(|text| text.ends_with('\n'))
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let result = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(log);
+    assert_eq!(result, "OPEN[0]\n");
+}
+
+#[test]
 fn a_kind_without_hooks_reports_nothing() {
     let Some(rig) = rig("off", false, SCRIPT) else {
         return;
     };
-    // The same script runs the same command, but the node gave this agent no token: its state stays what the screen says (nothing).
+    // The same script runs the same command, but an open-only token cannot report: its state stays what the screen says (nothing).
     std::thread::sleep(Duration::from_secs(8));
     let state = rig.state();
     assert!(

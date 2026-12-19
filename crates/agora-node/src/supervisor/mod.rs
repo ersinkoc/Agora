@@ -1897,6 +1897,8 @@ pub struct Supervisor {
     restarts_due: Vec<restart::RestartStep>,
     /// t-5903: [`Supervisor::shutdown`] ran; a start that made its worktree without the lock meanwhile launches nothing.
     shut_down: bool,
+    /// ADR-0196: installed by this node only for the window policy.
+    pub(crate) browser: Option<agora_platform::BrowserLauncher>,
     /// ADR-0118: the owner's `agents.self_report = off`: no report token is given and every report is refused.
     self_report_off: bool,
     /// ADR-0190 slice 2: the host protocol probes' answers, kept per program file ([`crate::host_probe::Probes`]); warmed on a thread of its
@@ -1979,6 +1981,7 @@ impl Supervisor {
             fork_look_until: Instant::now(),
             restarts_due: Vec::new(),
             shut_down: false,
+            browser: None,
             self_report_off: false,
             host_probes: Arc::default(),
             hooks_root: None,

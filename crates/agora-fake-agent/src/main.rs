@@ -238,8 +238,15 @@ fn main() -> ExitCode {
         }
         // ADR-0196 (B): as a program the agent runs opens an address through `BROWSER`.
         if let (Some(program), Some(url)) = (&reporter, &frame.open_url) {
-            let code = std::process::Command::new(program)
-                .args(["open-url", url])
+            let mut command = if std::env::var_os("AGORA_FAKE_USE_BROWSER").is_some() {
+                std::process::Command::new(std::env::var_os("BROWSER").unwrap_or_default())
+            } else {
+                let mut command = std::process::Command::new(program);
+                command.arg("open-url");
+                command
+            };
+            let code = command
+                .arg(url)
                 .stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status()

@@ -628,6 +628,8 @@ pub struct TerminalHandle {
     line: Arc<InputLine>,
     /// ADR-0118 decision 2: the token this process was given to report its own state with (`AGORA_REPORT_TOKEN`), when it was.
     report_token: Option<String>,
+    /// ADR-0196: never exposed by report_token(), so no report, stand or host call can use it.
+    open_only: Option<String>,
     /// ADR-0190: the host protocol version this process was started to speak, when it was started in host mode (decided at the launch,
     /// never worked out again from a cache that may have changed since).
     host_protocol: Option<u32>,
@@ -1022,6 +1024,7 @@ impl TerminalHandle {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            open_only: None,
             host_protocol: None,
             taken_up: false,
             native_session_hooks: None,
@@ -1058,7 +1061,12 @@ impl TerminalHandle {
 
     /// ADR-0118: the report token this process was started with (a replacement process gets a new handle and a new token).
     #[must_use]
-    pub(crate) fn with_report_token(mut self, token: Option<String>) -> Self {
+    pub(crate) fn with_run_tokens(
+        mut self,
+        token: Option<String>,
+        open_only: Option<String>,
+    ) -> Self {
+        self.open_only = open_only;
         self.report_token = token;
         self
     }
@@ -1094,6 +1102,10 @@ impl TerminalHandle {
     /// taken up from the holder, which reports through the screen until its next launch).
     pub fn report_token(&self) -> Option<&str> {
         self.report_token.as_deref()
+    }
+
+    pub(crate) fn open_url_token(&self) -> Option<&str> {
+        self.open_only.as_deref().or_else(|| self.report_token())
     }
 
     #[must_use]
@@ -2321,6 +2333,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            open_only: None,
             host_protocol: None,
             taken_up: false,
             native_session_hooks: None,
@@ -2368,6 +2381,7 @@ mod tests {
             inputs: Arc::default(),
             line: Arc::default(),
             report_token: None,
+            open_only: None,
             host_protocol: None,
             taken_up: false,
             native_session_hooks: None,

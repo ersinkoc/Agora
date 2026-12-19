@@ -835,6 +835,26 @@ impl Descriptor {
     }
 }
 
+/// A service has a noninteractive window station, even if a person is signed in.
+pub(crate) fn graphical_session() -> bool {
+    use windows_sys::Win32::System::StationsAndDesktops::{
+        GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
+    };
+    const VISIBLE: u32 = 1; // WSF_VISIBLE
+    let mut flags = USEROBJECTFLAGS::default();
+    // SAFETY: the process owns its window station, and the size matches the writable structure.
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            GetProcessWindowStation(),
+            UOI_FLAGS,
+            (&raw mut flags).cast(),
+            std::mem::size_of::<USEROBJECTFLAGS>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    ok != 0 && flags.dwFlags & VISIBLE != 0
+}
+
 /// A security descriptor from `sddl`, for tests that make objects another process could have made (`winconfine::stop_event_tests`).
 #[cfg(test)]
 pub(crate) struct TestDescriptor(Descriptor);

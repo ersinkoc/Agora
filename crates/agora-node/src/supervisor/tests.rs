@@ -4856,6 +4856,36 @@ mod host_launch_tests {
     }
 
     #[test]
+    fn open_url_only_run_cannot_report_or_stand() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, repo, mut sup, program) = rig("open-only", r#"{"version":"1.0"}"#);
+        sup.browser = Some(agora_platform::BrowserLauncher::install(&root, &program).unwrap());
+        let a = sup
+            .start(&start_request(&repo, &root), Instant::now())
+            .unwrap();
+        let text = wrote(&root);
+        let token = var(&text, crate::supervisor::REPORT_TOKEN_ENV).unwrap();
+        assert!(var(&text, "BROWSER").is_some());
+        assert_eq!(sup.open_url_token(&a, token), Ok(()));
+        assert_eq!(sup.open_url_token(&a, "different"), Err("token"));
+        assert_eq!(sup.report_token(&a), None);
+        assert!(matches!(
+            sup.stand_facts(&a, Some((token, None)), "Stop"),
+            Err("disabled")
+        ));
+        let report = crate::supervisor::HookReport {
+            token,
+            state: "idle",
+            seq: 1,
+            session: None,
+        };
+        assert!(sup.report_hook(&a, &report, Instant::now()).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn an_older_tool_is_started_as_before_with_no_flag_and_none_of_the_variables() {
         if !agora_platform::PTY_SUPPORTED {
             return;

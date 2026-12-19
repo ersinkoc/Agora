@@ -1,6 +1,5 @@
-// ADR-0196 (B, C, step 3a): a program an agent runs asks its machine to open an address (`agora open-url`, as a sign-in does), and the
-// window offers it in the agent's pane in a real browser: a throw-away hub and node, and an agent of the Shell kind with a `[hooks]`
-// table (whose runs get a report token) that asks to open a sign-in's address and then its own loopback server. The line names the
+// ADR-0196 (B, C, step 3b): a plain Shell with no hooks asks to open its local server through BROWSER and a sign-in through the
+// platform opener. The node and hub are disposable. The window shows both offers in a real browser. The line names the
 // newest address with "and one more address", never its query; Open asks the machine for the full address and opens it in a new tab
 // with no opener, and the line goes on to the loopback one, which offers Preview and brings the Preview pane; Dismiss hides the line
 // in this window. Neither the hub's log nor its files keep the address's query.
@@ -28,9 +27,6 @@ const freePort = () => new Promise((resolve) => {
 });
 const port = await freePort();
 const LOOPBACK = `http://127.0.0.1:${port}/`;
-const hooks = '[hooks]\nformat = "claude_settings_json"\nflag = ["--settings", "{hooks_file}"]\ntrust_ms = 1000\n'
-  + '[[hooks.event]]\nname = "UserPromptSubmit"\nstate = "working"\n';
-
 /** Every file under `dir` that holds `text` (the hub's database and logs are bytes: a plain search is enough). */
 const holding = (dir, text) => {
   const found = [];
@@ -56,8 +52,11 @@ try {
   // The agent starts a web server (so its pane also says "Started a server", t-10944), offers its own loopback address, then the
   // sign-in: the line names the newest. The agent then waits, as a CLI waits for its sign-in.
   const serve = `require('node:http').createServer((q, s) => s.end('dev')).listen(${port}, '127.0.0.1')`;
-  const script = `'${process.execPath}' -e "${serve}" & sleep 2; '${bin}' open-url '${LOOPBACK}'; '${bin}' open-url '${SIGN_IN}'; echo offered:$?; sleep 600`;
-  stack = await startStack({ binary: bin, shellLaunch: ['sh', '-c', script], shellManifest: hooks, logDir });
+  const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
+  // Never run a real system browser if the node failed to install its private launcher.
+  const guard = `case "$BROWSER" in */bin/agora-browser) ;; *) exit 1 ;; esac; [ "$(command -v ${opener})" = "\${BROWSER%/*}/openers/${opener}" ] || exit 1`;
+  const script = `${guard}; '${process.execPath}' -e "${serve}" & sleep 2; "$BROWSER" '${LOOPBACK}'; "${opener}" '${SIGN_IN}'; echo offered:$?; sleep 600`;
+  stack = await startStack({ binary: bin, shellLaunch: ['sh', '-c', script], logDir });
   const { page, errors, start } = stack;
   page.setDefaultTimeout(20_000);
   const shots = process.env.AGORA_SCREENSHOTS;
@@ -79,7 +78,8 @@ try {
   await start('Shell');
   const agentUrl = page.url();
   const line = page.locator('[data-open-url-offer]');
-  await line.waitFor({ timeout: 45_000 });
+  // The loopback offer can render before the sign-in reaches the pane.
+  await line.filter({ hasText: 'auth.example.com/authorize and one more address' }).waitFor({ timeout: 45_000 });
   const said = await line.innerText();
   assert.match(said, /wants to open auth\.example\.com\/authorize and one more address/);
   assert.match(said, /sign in with a code/);

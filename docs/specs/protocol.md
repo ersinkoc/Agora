@@ -1920,12 +1920,17 @@ nothing published changed.
   (`AGORA_AGENT_SOCKET`, with the run's `AGORA_REPORT_TOKEN`), the first line of a connection of its own, answered
   `{"offered": true}` and closed. The node checks the process that connected is the agent's or below it (T80) and the token is the
   run's, then reads its policy: `links.open_in = window` (the default) offers, `here` refuses (`disabled`) and the machine opens links
-  as before. A value other than those two, or an unreadable policy file, is `here`. Then it reads the address strictly (http/https,
+  as before. With `auto`, the policy chooses `window` only when the node sees no graphical session. An unknown value or an
+  unreadable policy file means `here`. Then it reads the address strictly (http/https,
   printable ASCII with no `\`, no user or password, at most 2 KiB, a host of letters, digits, `-` and `.` or a bracketed IPv6
   address, and a host ending in a number only as a dotted IPv4 address), and keeps the offer in memory: 10 minutes, at most 3 a
   minute and 5 waiting per agent (a sixth drops the oldest), and an equal address renews its offer. A refusal is `open_url.refused`
-  with its `reason`; `agora open-url` says it and exits 1. `open_url.v1` is offered at each dial while the policy says `window`. A
+  with its `reason`; `agora open-url` says it and exits 1. `open_url.v1` is offered at each dial while the policy selects `window`. A
   take's answer is never kept for its idempotency key.
+- **The agent's launcher (step 3b, t-11342).** At startup the node prepares a `BROWSER` launcher when its policy selects `window`.
+  It gives each new terminal agent with a mesh socket the launcher and, on Linux and macOS, the opener shims described in ADR-0196.
+  A run without a reporting token gets an open-only token in the same variable. Only `agora/open_url` accepts this token. Reports,
+  stands and host requests still require their own permissions. The helpers pass addresses as arguments and never store tokens.
 - **The hub and the window (t-11425).** The hub agrees on `open_url.v1`, relays each `OpenUrlOffered` to the agent's owner and the
   person who started it, and sends the unscoped owner's `OpenUrlTake` to a machine that agreed on it (`protocol.capability_missing`
   otherwise, never sent). It keeps no offer and never logs or audits a take's answer (its audit row names the action alone). The

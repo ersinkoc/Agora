@@ -352,6 +352,16 @@ From the hub and window step (t-11425):
 - **Not in this step:** the More ⋯ dot for a non-loopback offer on an agent not on screen (a loopback one has it as a card), and the
   TUI footer.
 
+From the launcher step (step 3b, t-11342):
+- Windows uses a native `agora-browser.exe` copy of the binary. This corrects the `.cmd` detail in option B so an address stays
+  one argument and never passes through a batch interpreter. The copy enters `open-url` before CLI options or commands are read.
+- The node reads `links.open_in` at startup to install the helpers. Restart the node and launch a fresh terminal to change the
+  environment. Each offer also checks the current policy. An unreadable policy or an unknown value keeps opens local.
+- With `auto`, Linux checks for a nonempty `DISPLAY` or `WAYLAND_DISPLAY`, macOS checks the Aqua bootstrap session and Windows checks
+  whether the process's window station is visible.
+- Only `bin/openers` goes first on the agent's path. Files and commands with options keep their local opener. A plain Shell has a
+  separate per-run token that only the open check accepts. A process taken up from a holder needs a fresh launch for a new token.
+
 ## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?

@@ -120,7 +120,7 @@ pub struct Policy {
     /// off, and so does an unreadable policy file: the event names files of the folder.
     pub held_notice: bool,
     /// ADR-0196 (B): whether an agent's open of an address is offered in the window (`links.open_in = window`, the default), with
-    /// `open_url.v1` and `agora open-url` taken, or opened by this machine as before (`here`). A value other than `window` or `here`
+    /// `open_url.v1` and `agora open-url` taken, or opened by this machine as before (`here`). `auto` keeps a visible graphical session local. An unknown value
     /// is `here` and a line not understood, and so is an unreadable policy file: an offer sends the address's host and path to the
     /// window, so a typo never starts that. (`auto` comes with the opener shims.)
     pub open_in_window: bool,
@@ -857,10 +857,11 @@ pub fn policy_of(text: &str) -> Policy {
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },
-                // ADR-0196 (B): anything but `window` or `here` opens here (nothing is offered) and is a line not understood.
+                // ADR-0196 (B): an unknown value opens here (nothing is offered) and is a line not understood.
                 "links.open_in" => match unquote(v) {
                     "window" => p.open_in_window = true,
                     "here" => p.open_in_window = false,
+                    "auto" => p.open_in_window = !agora_platform::graphical_session(),
                     _ => {
                         p.open_in_window = false;
                         p.problems.push(line.chars().take(80).collect());

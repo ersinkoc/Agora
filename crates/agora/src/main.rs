@@ -715,6 +715,10 @@ fn acp_bridge(args: &[String]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    if agora_platform::BrowserLauncher::running() {
+        let say = Say(Catalog::for_locale(&agora_i18n::catalog::locale_from_env()));
+        return openurlcmd::open_url(&say, std::env::args_os().skip(1));
+    }
     // ADR-0160: a node's start step becomes a terminal agent with exactly the environment and descriptors the node gave it, so before
     // anything here reads or changes either; it prints nothing.
     if std::env::args_os().nth(1).as_deref()
@@ -756,9 +760,8 @@ fn main() -> ExitCode {
         return rootstepcmd::run(&args, &say);
     }
     // ADR-0196 (B): run by a program inside an agent with the address as it was given, so before the parsing of flags.
-    if std::env::args().nth(1).as_deref() == Some("open-url") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        return openurlcmd::open_url(&say, &args);
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("open-url")) {
+        return openurlcmd::open_url(&say, std::env::args_os().skip(2));
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(

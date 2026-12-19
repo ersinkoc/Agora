@@ -23,6 +23,34 @@ pub const PATH_SHOWN: usize = 120;
 /// The query parameters that name a sign-in's callback ([`Address::callback_port`]).
 const CALLBACK_KEYS: [&str; 3] = ["redirect_uri", "redirect_url", "callback"];
 
+/// Only change the child's environment. Respect a PATH supplied by the manifest or launch.
+pub(crate) fn launch_env(
+    browser: &agora_platform::BrowserLauncher,
+    env: &mut Vec<(String, String)>,
+) {
+    env.retain(|(name, _)| !name.eq_ignore_ascii_case("BROWSER"));
+    env.push(("BROWSER".into(), browser.browser.display().to_string()));
+    let Some(dir) = &browser.shims else { return };
+    let path = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PATH")
+        .map(|(_, v)| std::ffi::OsString::from(v))
+        .or_else(|| std::env::var_os("PATH"));
+    let paths = std::iter::once(dir.clone()).chain(
+        path.iter()
+            .flat_map(std::env::split_paths)
+            .filter(|p| p != dir),
+    );
+    if let Some(joined) = std::env::join_paths(paths)
+        .ok()
+        .and_then(|p| p.into_string().ok())
+    {
+        env.retain(|(name, _)| name != "PATH");
+        env.push(("PATH".into(), joined));
+    }
+}
+
 /// Whether the policy in `data` sends the agents' opens to the window (`links.open_in = window`, the default); never without a data
 /// folder. Read again at each dial and each open, so a change of the policy is followed without a restart.
 pub fn offered_for(data: Option<&std::path::Path>) -> bool {
@@ -436,7 +464,10 @@ mod tests {
         assert!(!p.open_in_window && p.problems.is_empty());
         let p = policy_of("links.open_in = \"window\"\n");
         assert!(p.open_in_window && p.problems.is_empty());
-        for typo in ["links.open_in = auto\n", "links.open_in = windows\n"] {
+        let auto = policy_of("links.open_in = auto\n");
+        assert!(auto.problems.is_empty());
+        assert_eq!(auto.open_in_window, !agora_platform::graphical_session());
+        for typo in ["links.open_in = unknown\n", "links.open_in = windows\n"] {
             let p = policy_of(typo);
             assert!(!p.open_in_window && p.problems.len() == 1, "{typo}");
         }

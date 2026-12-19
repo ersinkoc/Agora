@@ -498,7 +498,7 @@ impl Supervisor {
             .agents
             .get(id)
             .and_then(|entry| entry.terminal.as_ref())
-            .and_then(|term| term.report_token())
+            .and_then(|term| term.open_url_token())
             .ok_or("token")?;
         if same_token(expected, token) {
             Ok(())
