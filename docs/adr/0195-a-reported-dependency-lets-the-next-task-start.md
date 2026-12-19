@@ -1,10 +1,12 @@
 # 0195. A reported dependency lets the next task start
-Status: Proposed
+Status: Accepted 2026-12-19 (the maintainer, relayed by agent-224: "önerilerine evet"; option A, the three questions as recommended)
 Date: 2026-12-19
+Task: t-10995
 
-Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224). The maintainer decides; nothing is built on it before that. It
-amends [ADR-0125](0125-review-a-task-before-accepting-it.md) decision 1 ("leaves dependencies blocked") and adds a field to `schema/`, so
-it needs the maintainer's explicit OK (AGENTS.md).
+Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224). It amends [ADR-0125](0125-review-a-task-before-accepting-it.md)
+decision 1 ("leaves dependencies blocked") and adds a field to `schema/`; the maintainer gave the explicit OK (AGENTS.md) on 2026-12-19,
+about 10:30: option A on every board with Review, with no switch, `waits` worded as question 3 describes, and the schema additions
+(`TaskFields.waits_on_review`, `board.review_deps.v1`). Built under t-10995, schema step first.
 
 Builds on [ADR-0125](0125-review-a-task-before-accepting-it.md) (Review: a report waits for a person's Accept or Return),
 [ADR-0131](0131-an-idle-agent-can-ask-for-the-next-task.md) (idle pickup takes "the first open task whose dependencies are accepted") and

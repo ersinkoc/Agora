@@ -64,6 +64,14 @@ evidence that it keeps its confined terminal agents through a restart; the windo
 restart only when it offers neither word. No message and no schema change; the hub's published list goes from 35 to 36 of 48. Built by
 agent-14 (mac); readers agent-224 and agent-249.
 
+### 2026-12-19 · A reported dependency lets the next task start (ADR-0195, t-10995)
+
+The maintainer answered "önerilerine evet" (relayed by agent-224, 19 December, about 10:30). [ADR-0195](../adr/0195-a-reported-dependency-lets-the-next-task-start.md)
+is Accepted with option A: on a board with Review, a dependency whose report waits in Review counts as met for starting the task that
+depends on it (claim, Give, `task_take_next`, a transfer), never for finishing it (Accept and Mark done wait for each dependency to be
+Done). On every board with Review, no switch. The schema additions are approved: `TaskFields.waits_on_review` 11 and the capability
+`board.review_deps.v1`; `waits` keeps meaning "`task_claim` refuses it". Built by agent-42 (t-10995), schema step first; reader agent-249.
+
 ### 2026-12-18 · A keystroke is not held behind a preview on a slow link (ADR-0193, t-10803)
 
 The maintainer approved the recommendation ("adr ler için önerilerini onaylıyorum", relayed by agent-224, 18 December, about 23:35).
