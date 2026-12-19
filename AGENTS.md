@@ -153,6 +153,10 @@ scripts/             repository checks (`check-docs.sh`)
 - Protocol changes get golden fixtures; a fixture for a published message is never edited, only added.
 - Agent manifests get fixture screens (captured terminal bottoms) with expected states.
 - Integration tests use `agora-fake-agent`, never real agents, accounts, or tokens.
+- **A UI change never loses a feature (the maintainer, 2026-12-19).** Removing a true duplicate is fine; making something the person
+  used unreachable or broken is not. Every web change runs `node scripts/e2e-reachable.mjs` on its exact tree before the push and adds
+  a row to `scripts/reachable.json` for what it adds. A row leaves that list only with the maintainer's OK, and a change that moves
+  or removes anything lists it (before → now) for him before it lands.
 - Cross-platform behavior is tested on Linux, macOS, and Windows: by the machine of each OS before it pushes, and in CI when it is
   started (before a release).
 
