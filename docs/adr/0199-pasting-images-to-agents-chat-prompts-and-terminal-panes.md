@@ -22,17 +22,27 @@ SSH-only server has no display), and nothing else carries the image. The chat co
 `{ agent_id, text }` (`schema/agora/v1/commands.proto:515`), and the ACP bridge sends `"prompt": [{"type": "text", …}]`
 (`crates/agora-adapters/src/acp/node.rs:120`).
 
-**What each kind takes** (to be measured with the fake agents before the build; what is known now is marked):
+**What each kind takes** (measured 2026-12-20 on a Mac with the tools installed here, no account, no model call; "not measured" is left where a
+real turn is needed, which is build step 1's second half, on a person's machine):
 
-| Kind | By path typed in the prompt | By clipboard key | As ACP image content |
+| Kind (version) | Image by path in the prompt | By the tool's clipboard key | As ACP image content |
 |---|---|---|---|
-| Claude Code | Reads an image path in the prompt and attaches it (its documented behaviour; **not yet measured here**) | Its paste key reads the machine's clipboard (**not measured**; needs a display) | n/a (its ACP adapter is a separate process, `antigravity`/`claude` ACP rows differ) |
-| Codex | `-i/--image <FILE>` is a launch flag (**seen**, codex-cli 0.179.0); a path in the TUI prompt (**not measured**) | Its paste key reads the machine's clipboard (**not measured**) | via `codex` ACP adapters only if they advertise it |
-| WrongStack | **unknown**: `wstack --help` (this machine) lists no image option | **unknown** | `wstack acp serve`: needs its `initialize` answer |
-| Any ACP agent (`opencode-acp`, `wrongstack-acp`, …) | n/a | n/a | only if `initialize` says `agentCapabilities.promptCapabilities.image` (ACP: an agent must accept text and resource links, images only when it says so) |
+| Claude Code (2.1.353) | Not measured. `claude --help` has no image flag; its documented prompt behaviour is to attach an image path it is given. | Not measured (needs a display and a real turn). | Its ACP adapter is a separate process, not installed here. |
+| Codex (0.179.0) | A launch flag, **seen**: `codex --image/-i <FILE>...` "image(s) to attach to the initial prompt" (also under `codex exec`). A path typed in the running TUI: not measured. | Not measured. | Not installed here. |
+| WrongStack (1.8.17) | **No image option** in `wstack --help` (no image, attach, paste or screenshot line). The TUI's behaviour: not measured, no documentation found. | Not measured. | **Seen: `image: true`** (below). |
+| `wstack acp serve` | n/a | n/a | `promptCapabilities {image: true, audio: false, embeddedContext: true}` |
+| `opencode acp` (2.4.5) | n/a | n/a | `promptCapabilities {image: true, embeddedContext: true}` |
+| `agora-fake-agent` (ACP mode) | n/a | n/a | advertises **no** `promptCapabilities` yet: the build adds a flag to advertise `image` and to report the blocks it got, so the bridge is tested without a real agent. |
 
-So no one design fits every kind, and a kind-by-kind field is needed (decision 5). The measurement is the first build step and may change
-the table, not the design.
+How the ACP rows were taken: send `initialize` (`protocolVersion` 1, no client capabilities) to the agent's stdio and read
+`result.agentCapabilities.promptCapabilities`; no session and no model were started. **Both real ACP agents here accept images**, so decision 4's
+image block is the main path for chat mode, and the text-path fallback only for an agent that says no. For the terminal kinds the two facts
+that are firm are that Codex takes image files by path at launch and that WrongStack's TUI documents nothing, so the manifest value for
+WrongStack stays `none` until its authors answer (question 4) or a person runs the one real-turn check below on a machine with a login.
+
+The one real-turn check left (one person, once per kind, with a real account; not done here): in the running TUI, type a path to a PNG
+in the prompt and send; note whether the model sees it (answers about its content). Do the same with the kind's own paste key for
+the clipboard. Record the result in this table.
 
 **What a design must keep.** The hub cannot widen a node's policy ([ADR-0020](0020-approval-authority.md)); typing
 into an agent stays gated as typing; the node decides where bytes land, never the hub or the page (file-drop, option (b)); an agent
@@ -107,7 +117,7 @@ only one that needs no file on disk. It does nothing for a terminal pane.
 
 ## Build order (after the decision)
 
-1. Measure each kind with `agora-fake-agent` and the real tools on a person's machine; fill the table; write the manifest values.
+1. The `initialize` rows are measured (above). Teach `agora-fake-agent` ACP mode to advertise `image`; one person runs the real-turn check per kind; write the manifest values.
 2. Schema (`agent.attach`, `AgentPrompt.attachment_ids`, capability), golden fixtures, `docs/specs/protocol.md`, the threat-model rows. Risky:
    independent review.
 3. Node: the store, bounds, cleanup, read set; ACP image blocks and the text fallback.
