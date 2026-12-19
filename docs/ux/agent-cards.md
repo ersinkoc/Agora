@@ -1,8 +1,9 @@
 # Proposal: richer agent cards, and a card that opens to its actions (t-11470)
 
-Status: **Proposed**, design first (revised after agent-272's read, 2026-12-19). The request (the maintainer, 2026-12-19): in the left menu's
-agent lists, take the card themes much further, and maybe a flip: turn a card over to a back side where actions can be done. The read
-changed the flip into a card that opens in place (no 3D, section 3). Nothing here is built. Readers: the leader, the design reader
+Status: **Proposed**, design first (revised after agent-272's read and the leader's word, 2026-12-19). The request (the maintainer, 2026-12-19):
+in the left menu's agent lists, take the card themes much further, and maybe a flip: turn a card over to a back side where actions can be
+done. The flip stays the default, being his own idea; the design reader's in-place opening is shown as the alternative (section 3), and
+`glass` and `tab` stay in the sheet as an open question. Nothing here is built. Readers: the leader, the design reader
 (agent-272), then the maintainer. Sheets (both themes, 1440 and 390):
 [shapes](mockups/2026-12-agent-cards/shapes-dark-1440.png) ([light](mockups/2026-12-agent-cards/shapes-light-1440.png),
 [390 dark](mockups/2026-12-agent-cards/shapes-dark-390.png), [390 light](mockups/2026-12-agent-cards/shapes-light-390.png)) and the
@@ -37,8 +38,9 @@ All on design tokens, both themes, en and tr, no new dependency. Nothing is remo
 
 1. **New frames and a fill that use the agent's colour** (sheet 1). `aura` (the agent colour tints the start of the card, with a thin border
    in it; this is the new fill `agent`) and `ring` (the avatar wears the state ring; a working agent's ring breathes). `compact` (a rounded
-   one-line card, one name for it) is a density, below. Dropped after the read: `glass` (it reads as `panel`) and `tab` (a coloured bar on
-   each card is the thick decorative edge the visual language retired, and it reads as DetailTabs).
+   one-line card, one name for it) is a density, below. Open question for the maintainer: `glass` (a top light and the shadow token, no
+   backdrop-filter) and `tab` (a top edge in the agent colour). The design reader would drop both: `glass` reads as `panel`, and a coloured bar on
+   each card is the thick decorative edge the visual language retired and reads as DetailTabs.
 2. **The colour rule.** An agent's colour (`--agent-*`) is assigned, never a state. Amber is Needs you's, so an amber agent shows its
    colour on its avatar only. Rose sits next to the error hue, and beside a failed or exited state it would read as an error, so a rose agent
    shows its colour on its avatar only too. Violet, teal, slate, sky and mint may tint a frame, a fill or the ring. The frame of an amber or
@@ -59,14 +61,19 @@ cross-fades its colour in 160 ms. Nothing animates `box-shadow` or layout except
 elements that already exist. No `backdrop-filter`, no `will-change`, no filters. A list of 100 cards must still render in the existing budget:
 a benchmark number goes in the commit that adds `rich`.
 
-## 3. A card that opens to its actions (sheet 2)
+## 3. The card's actions: the flip (default) and an in-place alternative (sheet 2)
 
-**What it is.** A card opens in place to its actions: the same card grows by a panel under its face. (The first draft turned the card over
-in 3D; the back is about ten times the face's height, so the card grows anyway and a rotation on a growing box looks broken. The user words
-say **More**, never "flip".) The face's ⋯ is the **More** control (▴ while open). A right click, Shift+F10, the context-menu key and a long press on a
-phone open it too, so there is no second menu to learn on a list row.
+**What it is.** A card's back is the one place for an agent's quick actions. The face's ⋯ is the **More** control (↺ when the card is turned).
+A right click, Shift+F10, the context-menu key and a long press on a phone turn the card too, so there is no second menu to learn on a list row.
+The user words say **More**, never "flip".
 
-**The panel holds** (a closed list; an action the window cannot do is left out, as `AgentMenuActions` does today):
+**Default: the card turns over** (the maintainer's idea): 160 ms `rotateY` on that one card, its box easing to the back's height in the same
+time (the back is about ten times the face's height, so the neighbours move down). The face fades at 90 degrees; the back is built then.
+**Alternative (the design reader's):** the card opens in place, a panel growing under its face by height and cross-fade, with no 3D on any
+path; the reduced-motion path is then the only path. Both hold the same actions and the same focus rules; the choice is only how it moves
+(question 4). The rest of this section applies to both; "the panel" means the back or the opened part.
+
+**The back (or panel) holds** (a closed list; an action the window cannot do is left out, as `AgentMenuActions` does today):
 - Do: Prompt, Open in new pane, Give a task, **Stop or Resume, never both** (Stop asks first; Resume only for an agent a person stopped or one
   that ended by itself and its machine still keeps, ADR-0060 C), Open preview (**only for an agent that has one**), Copy last reply.
 - Organise: Rename, Colour, Move to (another project), Copy agent address, Card design for this agent.
@@ -78,10 +85,10 @@ phone open it too, so there is no second menu to learn on a list row.
 - **One card is open at a time.** Opening another closes the first. An open card closes when the list scrolls it out of view.
 - Focus moves to the first action and, on closing, returns to More of the same card.
 - The panel is built when first opened (lazily): the list holds no hidden panels.
-- **Motion:** 160 ms height and cross-fade on that one card; neighbours move down. No 3D on any path. Under reduced motion or the theme's
-  `motion: reduced|off` it opens at once.
-- **Screen readers:** a disclosure: More has `aria-expanded` and names its agent; the panel is a labelled `group` right after the card.
-  Nothing is hidden or made `inert`.
+- **Motion:** flip: 160 ms `rotateY` on that one card only, no other card gets a 3D transform or `will-change`; alternative: 160 ms height and
+  cross-fade. Under reduced motion or the theme's `motion: reduced|off`: a cross-fade (flip) or at once (alternative), never a rotation.
+- **Screen readers:** a disclosure, not a rotation: More has `aria-expanded` and names its agent; the back or panel is a labelled `group`.
+  With the flip the face is `inert` while the back shows; the alternative hides nothing. Nothing is announced as "flipped".
 - **Phone:** the same list opens as a bottom sheet (the Amendment C pattern for details), 44 px targets, swipe down or Back closes it.
 - **Narrow lists:** two columns of buttons at the card's width (about 280 px); at 240 px one column.
 
@@ -110,4 +117,5 @@ Window budget (embedded 1,800,000 now): steps 1 and 2 are CSS and a few lines; s
 
 1. Retire the row's ⋯ and right-click menu in favour of the panel (this proposal), or keep the menu and add More beside it?
 2. Is `rich` (sparkline, CPU) wanted before ADR-0197 lands, with the facts hidden until then?
-3. Are `aura` and `ring` the right two new frames, with `compact` as a density?
+3. Are `aura` and `ring` the right two new frames, with `compact` as a density? Are `glass` and `tab` wanted?
+4. Should a card turn over (the default, 3D on the one card) or open in place (the design reader's alternative)?
