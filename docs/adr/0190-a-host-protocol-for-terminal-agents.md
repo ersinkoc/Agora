@@ -370,3 +370,175 @@ session events, no schema change): yes or no?
   version 2 run's `session_start` with all three, a child's `route_changed` (taken, its model never sent, also past the gap), a bad
   effort and a provider with `://` each dropped alone, an empty model, and (Unix: a script tool that lists `[1]`) a version 1 run
   whose values are never taken. Removing the own-process check or the version check each turns it red.
+
+## Amendment B. A wake's answer reaches the sender and the window (t-11064)
+
+Status: Proposed 2026-12-19 (waits for the maintainer's decision; no schema or code built from it)
+Date: 2026-12-19
+Task: t-11064
+
+### Context
+
+Decision 3 gives the host's acknowledgement three facts: `accepted`, `turn_started` and a bounded `reason`. The node's own
+`mesh-notices.log` keeps only `accepted` today (a no-schema line naming them is drafted under t-11064, not yet on main); neither a sender nor the window sees them. `send_message`'s `wake` / `wake_reason`
+answer is computed before the wake is tried (`Mesh::delivery_estimate`) and is only an estimate: the spec says it proves no turn
+began. The window's unread/wake chip reads `AgentUnreadChanged.wake_reason` (`UnreadWakeReason`: no leader, different leader, first
+turn, busy, local policy); it has no value for an accepted wake and cannot tell "started" from "accepted, waiting". Issue #1286's
+last part asks for both.
+
+No existing message carries this to the window safely: appending values to `UnreadWakeReason` would be shown by an older window as
+its Fluent `*[5]` fallback ("Message wake-ups are off") because it has no other fallback, and the sender's synchronous `send_message`
+answer cannot carry an acknowledgement that arrives after the quiet period and up to 5 s of acknowledgement wait.
+
+### W0: reading the host's feature word (WrongStack's report, white/agent-154)
+
+**Correction (2026-12-19).** An earlier wording said ADR-0147 Amendment C bars a person-started host run from the wake. That is
+wrong for a host run the machine's `mesh.wake_terminal` covers (or the owner enrolled): `Route::Host` is a terminal route
+(`Route::is_terminal`, asserted for Host and Terminal at `crates/agora-node/src/mesh_notice.rs:2363`), the machine's covered
+set is built from terminal routes (`crates/agora-node/src/daemon/workers.rs:1043-1054`), `Seen.machine` is true for it (`:1160`),
+and `tick` treats it as a standby run (`mesh_notice.rs:1020-1029`) whose gate passes at `:1114`. With `mesh.wake_terminal = any`,
+a person-started host run is woken and the audit says `host_notice agent-289 count=N accepted` (seen in
+`~/.agora/data/mesh-notices.log` on blackview, 2026-12-19). The `helper` person-started bar only gates `told_by_policy`
+(`policy.covers(kind) && helper`) for a non-standby notice; it does not block a host run covered by `mesh.wake_terminal` or
+enrollment.
+
+What is missing is the probe's feature list. Today `host_probe` reads only `version_path` and `versions_path`
+(`crates/agora-node/src/host_probe.rs:83-101`), and `HostSpec` has no feature path
+(`crates/agora-adapters/src/manifest.rs:400-413`), so the node cannot read WrongStack's `hostProtocol.features` word `standby`.
+WrongStack 1.8.17 (working tree) lists `standby` under `hostProtocol.features` for the TUI surface only (CLI and ACP do not list
+it), with wake-as-turn the default under `--from-agora`.
+
+**Proposed decision (W0, no new wire message).**
+
+- `[host]` gains an optional `features_path` (a dotted path like `versions_path`, at most 128 bytes; `hostProtocol.features` for
+  WrongStack), a JSON array of at most 16 strings of at most 32 bytes each. Absent means no features. Unknown words are ignored, and
+  a malformed list gives no features rather than refusing host mode. The list is cached with `Choice::Host` in the probe's answer
+  (`host_probe.rs:169-176`).
+- Key the host rule on the exact feature word `standby` per probe answer: a host-mode run whose probe features include it is a
+  host whose surface can take the direct-mail wake as a turn (WrongStack TUI under `--from-agora`); a surface that does not
+  advertise it is not assumed to support standby wake-as-turn. The existing direct-mail wake path is unchanged: covered by
+  `mesh.wake_terminal` or enrollment (`mesh_notice.rs:1020-1029`), direct items only (`:1036-1046`), the same first-turn gate
+  (ADR-0190 decision 3), quiet time after a person's key in the host's own screen (`:1877-1879`), the same 5 minute gap after
+  `busy`, `approval_pending`, `rate_limited` or no answer (`:432-434`), and the same 20 wakes an hour budget shared with mail
+  blocks and `mesh.wake_terminal` (`:1147-1165`). No person-started bypass is added, because the covered host path already wakes
+  as verified above.
+- No new wire message, event, capability or schema: the feature is local to the node's probe and host rule; the wake remains
+  decision 3's notification and acknowledgement.
+
+### Identity for a host run
+
+Today a host run gets no identity variable: `AGORA_AGENT_ID` is absent from the node and the docs, and the host environment is
+exactly the four variables of `HOST_ENV` (`crates/agora-node/src/supervisor/host_launch.rs:16-21,66-78`): `AGORA_AGENT_SOCKET`,
+`AGORA_REPORT_TOKEN`, `AGORA_HOST_PROTOCOL`, `AGORA_AGENT_BIN`. The socket and token bind the run to its agent; the host starts
+its mesh bridge as `agora mesh stdio --socket $AGORA_AGENT_SOCKET` and reports with `AGORA_REPORT_TOKEN`
+(`crates/agora-fake-agent/src/host.rs:310-326` and `:179-184`).
+
+- **Option (a): a fifth variable `AGORA_AGENT_ID`.** The run's mesh id, display only, never a credential. It does not exist
+  today; it would add one variable to `HOST_ENV` and `host_variables` and a value the node takes from the agent record at launch.
+- **Option (b): ask the mesh for the self row.** This exists today without a new variable: `workspace_status {}` returns
+  `agents: [{ id, ... , you }]` (`docs/specs/mesh-tools.md:772-774`) with `you: true` on the caller's row
+  (`crates/agora-mesh/src/awareness.rs:342,450`), and `agents_list` includes the caller
+  (`crates/agora-mesh/src/broker.rs:1861-1862`). The host already has the mesh bridge through
+  `AGORA_AGENT_BIN mesh stdio --socket $AGORA_AGENT_SOCKET`.
+- **Recommendation: (b).** It needs no new environment variable or launch change; the host takes the `id` of the row with
+  `you: true` from `workspace_status`. If a display name is needed before the first MCP call, option (a) can be added later; it
+  must never be used as a credential.
+
+### The window
+
+- **W1: append to the existing enum.** Add `UNREAD_WAKE_REASON_STARTED = 6` and `UNREAD_WAKE_REASON_ACCEPTED_WAITING = 7` to
+  `UnreadWakeReason`; the existing `AgentUnreadChanged.wake_reason = 5` and `AgentSnapshot.unread_wake_reason = 67` carry them, with
+  no new fields or capability. Smallest schema addition, but an older window shows values 6 and 7 as "Message wake-ups are off"; the
+  window protocol has no client capability to withhold them. Not recommended unless an old window may show a wrong reason.
+- **W2 (recommended): a new outcome enum and new optional fields.** Add one enum and two fields, gated to hubs that agree on a new
+  node capability; old windows ignore fields they do not know and show the current reason from `wake_reason` unchanged. The outcome
+  is bounded words only: `STARTED` (the host started a turn for the wake) and `ACCEPTED_WAITING` (the host accepted it without
+  starting a turn). No new event, no new client capability, no message text or id.
+- **W3: a new `AgentWakeOutcome` event (and snapshot field).** Same information with a new event arm and capability; more hub storage,
+  projection, session and gating code than W2 for no extra detail. Not recommended.
+
+### The sender
+
+- **S1 (recommended): an asynchronous delivery notice when the ack arrives.** When the node records a host wake's outcome, the senders
+  of the direct items that wake counted get one words-only notice in their inbox, kind `delivery_outcome` (body
+  `notice=started|accepted_waiting|declined|unreached count=<n> route=host reason=<word>`, `reply_to` the newest item's id). It is
+  never counted unread and is never a wake, as `delivery_failed` and `delivery_waiting` are not. A sender on another machine is told
+  through its machine as an overdue notice is (ADR-0175 decision 6), using a new `MeshPost.node_notice` word `outcome` and the
+  existing body field; the hub validates and carries it only on a link that agreed on the new capability. Nothing new is stored in
+  the hub's event store; the notice is the broker's existing per-recipient inbox item.
+- **S2: put it in the `send_message` answer.** Not possible synchronously: the wake is tried later (unread age, quiet time, retry)
+  and an acknowledgement can take up to 5 s; holding the MCP call open would change `send_message` into a blocking wait and still
+  miss a declined/unreached retry. A deferred MCP response would be a larger contract change than S1. Not recommended.
+- **S3: explain it only in the window.** The pane already shows the agent working when a turn starts, but the sender's own agent
+  cannot read that and an accepted, waiting wake is invisible. Not enough.
+
+### Exact schema additions (W2, recommended)
+
+In `schema/agora/v1/events.proto`, after `UnreadWakeReason`:
+
+```proto
+// ADR-0190 Amendment B (t-11064): what the bound host's acknowledgement said for the latest wake of this agent, only with
+// mesh.unread_wake_outcome.v1 and while count > 0. Words only, no message id, body or host text.
+enum UnreadWakeOutcome {
+  UNREAD_WAKE_OUTCOME_UNSPECIFIED = 0;
+  UNREAD_WAKE_OUTCOME_STARTED = 1;
+  UNREAD_WAKE_OUTCOME_ACCEPTED_WAITING = 2;
+}
+```
+
+In `message AgentUnreadChanged` (`schema/agora/v1/events.proto`), after `wake_reason = 5`:
+
+```proto
+  // ADR-0190 Amendment B (t-11064): the latest host wake's outcome; sent only with mesh.unread_wake_outcome.v1, and cleared when
+  // the count drops to 0 as wake_reason is.
+  UnreadWakeOutcome wake_outcome = 6;
+```
+
+In `message AgentSnapshot` (`schema/agora/v1/client.proto`), after `resume_permission_reason = 68`:
+
+```proto
+  // ADR-0190 Amendment B (t-11064): the last AgentUnreadChanged.wake_outcome kept for a window that opens later; cleared with
+  // unread_messages, absent when no host outcome is known.
+  UnreadWakeOutcome unread_wake_outcome = 69;
+```
+
+Two handshake capability words (strings, not proto): `mesh.unread_wake_outcome.v1` for the node-hub link and
+`mesh.wake_notice.v1` for the cross-machine sender notice. Both are added to `NAMED` in `crates/agora-protocol/src/handshake.rs`; the
+node sends the new field and node_notice word only on a link that agreed, and the hub keeps the field only from such a link.
+
+### What the window says
+
+The chip adds the outcome beside the existing wake reason, in Fluent (en/tr):
+
+- `STARTED`: en "Wake started a turn", tr "Uyandırma bir tur başlattı" (short chip: "started" / "başladı").
+- `ACCEPTED_WAITING`: en "Wake accepted, no turn started yet", tr "Uyandırma kabul edildi, henüz tur başlamadı" (short chip:
+  "accepted, waiting" / "kabul edildi, bekliyor").
+
+The existing reason words stay as they are; the outcome is additional, never text from the host, a sender or a message.
+
+### Cost
+
+- W2 + S1: one enum and two fields in `schema/` (generated Rust and TypeScript types, schema check/golden proof); a node change to
+  keep the host outcome per agent and send `wake_outcome` at most once per change (bounded, cleared with the count, rate limited like
+  the existing 5 s unread change); a hub session/projection/snapshot change (kept while count > 0, cleared with it, no store schema);
+  two handshake words and gated stripping; the broker/node notice path for `delivery_outcome` (local and cross-machine, bounded to
+  senders of direct woke items, never unread, never a wake, rate limited as the existing notice path); window
+  `model.ts`/`net/view.ts`/`UnreadChip`/`CardFace` and en/tr Fluent; tests on node (fake host ack started/accepted-waiting/declined),
+  hub (kept, cleared, gated), protocol (stripped without capability) and web (chip words, old reason unchanged). No new proto message
+  and no hub event-store migration.
+- S1 adds no proto field: `MeshPost.node_notice` is an existing string and `MeshPost.body` already carries the bounded words; the hub
+  needs a validator for the new word and the same two-machine test shape as `delivery_waiting`.
+- Security: the notice and the enum carry only counts and fixed words; no sender, body, path or message id except the existing
+  reply-to link to the newest item; the host's word is already bounded and checked by the existing `notify_ack` path (T158), and a
+  child tool still cannot forge it.
+
+### Questions for the maintainer
+
+1. Accept W2 (new `UnreadWakeOutcome` enum, `AgentUnreadChanged.wake_outcome = 6`, `AgentSnapshot.unread_wake_outcome = 69`,
+   `mesh.unread_wake_outcome.v1`) or W1 (append two `UnreadWakeReason` values, with the old-window mismatch it brings)?
+2. Accept S1 (one `delivery_outcome` notice per sender when the host ack arrives, local and through `MeshPost.node_notice` under
+   `mesh.wake_notice.v1`) rather than a synchronous `send_message` answer?
+3. Build order after approval: schema step, then node + hub, then window, then docs and tests; the local audit line (t-11064 part a)
+   is drafted with no schema change (agent-289's export, waits for its read before it lands).
+4. Accept W0: read the host's probe feature list through an optional `[host] features_path` and key on the exact `standby` word (WrongStack TUI only, wake-as-turn default under `--from-agora`), leaving the existing direct-mail wake rules and budget unchanged and adding no wire message.
+5. Identity for a host run: accept option (b) (the host reads `workspace_status` and takes the `id` of its `you: true` row; exists today, recommended) or option (a) (add a fifth `AGORA_AGENT_ID` variable, display only, never a credential; does not exist today)?
