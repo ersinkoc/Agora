@@ -43,7 +43,7 @@ Bind   = { "agent": "MACHINE/AGENT_ID" } | { "follow": "attention" } | { "follow
 | `messages` | Ajanlar arasındaki mesajlar |
 | `usage` | Token, bağlam ve süre bilgileri |
 | `map` | Agora’nın, makinelerin, ajanların ve aralarındaki mesajların canlı haritası. Web ve masaüstü penceresinde ayrıca 3B Ofis |
-| `preview` | Makinelerinizden birinde açtığınız bağlantı noktasındaki yerel web uygulaması, kendi çerçevesinde (macOS masaüstü uygulamasında uygulamanın içinde açılır; diğer yerlerde tarayıcınızda) |
+| `preview` | Makinelerinizden birinde açtığınız bağlantı noktasındaki yerel web uygulaması, kendi çerçevesinde (macOS, Windows ve Linux masaüstü uygulamasında uygulamanın içinde açılır; web penceresinde ya da uygulama açamadığında tarayıcınızda) |
 | `theme` | Tema düzenleyicisi (web penceresi) |
 | `empty` | Seçim ekranı |
 
