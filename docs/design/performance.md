@@ -957,6 +957,42 @@ p95 119 to 127. Of it: 8 to 12 / 46 ms until the echo is queued on the hub, 0.5 
 without room), 32 to 41 / 56 to 82 ms after the hub sent it. The wait for room is 16 to 17 % of out → back on average, so the
 amendment's change (echoes past the credit) is not built; the numbers are in the ADR.
 
+### Terminal echo and 20 busy panes on a real display (t-9976, t-9977, macOS, 2026-12-19)
+
+The Linux audit (t-9942, headless, software frames) missed two lines: key → echo frame p95 34 to 35 ms with 4 and 12 quiet panes, and
+59.2 fps with one noisy pane and 19 active. Rerun on hardware: Apple M4 MacBook Air, Google Chrome in a window on the built-in display
+(60 Hz, ANGLE Metal), release build of `a9a7379a1`'s tree (the hub, node and web bundle from one export), `perf-panes.mjs` with
+`PERF_HEADED=1` and the new `PERF_PANES=<n>` (a grid of n shells written as the window's own layout) and `PERF_FANOUT=1`, three runs
+each, the page's drawing (DOM) and the graphics-card renderer (`PERF_GPU=1`, WebGL on the M4, read from xterm's buffer). Other agents'
+work shared the machine (load average about 4).
+
+| Panes (all quiet but one) | Drawing | Key → echo frame, p95 per run (ms) | p50 per run (ms) |
+| --- | --- | --- | --- |
+| 4 | page (DOM) | 35.5, 35.5, 35.5 | 31.5, 31.2, 18.8 |
+| 12 | page (DOM) | 35.0, 33.8, 32.7 | 18.1, 18.2, 17.8 |
+| 4 | card (GPU) | 35.8, 35.9, 35.4 | 19.1, 34.3, 33.3 |
+| 12 | card (GPU) | 35.4, 35.8, 35.5 | 30.8, 27.5, 28.9 |
+
+**The echo is two display frames at p95 on a real screen too, so it is not software frame pacing.** The key reaches the page's draw
+within 2 ms (the Linux audit's send → reply 1.5 ms); what the figure counts is the wait for the frame that follows the change. p50 sits
+at one frame (about 18 ms) or two (about 31 to 34 ms) from run to run, and p95 is always two frames (33.4 + a few ms): the step is
+quantised by a 60 Hz clock, so a p95 ≤ 16 ms is not reachable by measuring "key → the frame after the text changed" on this display. It
+is a measurement matter, not a window cost. The budget's meaning should be "the echo is drawn in the first frame after it arrives":
+t-9976 stays open for that reading (the page's frame-by-frame check of whether the change landed in the next frame, not the one after).
+The graphics-card renderer is not faster than the DOM one here (p95 the same, p50 mostly two frames): the card's renderer reads from
+xterm's buffer and waits for xterm's own draw, then the next frame.
+
+| 1 noisy pane and 19 ticking (one line a second) | Drawing | Frames a second | p95 / max frame (ms) | Frames over 25 ms | Long tasks |
+| --- | --- | --- | --- | --- | --- |
+| 10.1 s window, 1 GB offered | page (DOM), 3 runs | 59.9, 59.9, 59.9 | 18.3 to 18.6 / 18.6 to 18.7 | 0 of 604 | 0 |
+| 10.1 s window, 1 GB offered | card (GPU), 3 runs | 59.9, 59.9, 59.9 | 18.3 to 18.4 / 18.7 to 18.8 | 0 of 604 | 0 |
+| 100 MB, printed at 57 MB/s (1.7 s) | page / card, 3 runs each | 59.4 to 59.7 | 17.8 to 18.5 / 18.5 to 18.7 | 0 | 0 |
+
+**t-9977 is met on hardware:** 60 fps (59.9) with 20 panes, one of them printing far above 10 MB/s (57 MB/s when the page has 100 MB to
+draw; the 1 GB run printed for the whole 10 s window), no frame over 25 ms and no long task, in both drawings. The Linux audit's
+59.2 fps and eight slow frames were software frames. Not measured here: a second window, a remote node (the loopback hub only), a
+display above 60 Hz.
+
 ### Which load is the cached first load (t-10969, 2026-12-19)
 
 ADR-0022's "≤ 500 ms cached" does not say which load it means. Until t-10969, `perf-first-load.mjs` timed the reload right after a cold

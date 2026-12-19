@@ -6,6 +6,8 @@
 // PERF_ECHO_PANES is how many panes the echo steps (one key against the others' output) have on screen: 6 (the default, a 3 × 2 layout) or 4.
 // PERF_SCALE is the page's device scale factor (Windows display scaling: 1.25 and 1.5); the default is 1. PERF_HEADED=1 draws in a
 // Chromium window with the GPU (browser-harness.mjs) instead of headless software frames.
+// PERF_PANES=<n> runs the idle baseline and the quiet echo step in a grid of n shells (12, 20, ...); with PERF_FANOUT=1 it also times one
+// flooding pane against the others printing a line a second.
 // PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
 // stream came back, and when the row changed (wall-clock milliseconds, so they line up with an `strace -tt` of the hub or the node), and
 // writes them to <file> as JSON.
@@ -38,7 +40,9 @@ try {
   const { page, origin, start, proj } = stack;
   if (windows) for (const bytes of [megabytes * 1_000_000, megabytes * 10_000_000]) writeFileSync(join(proj, `flood-${bytes}.txt`), `${line}\n`.repeat(Math.ceil(bytes / (line.length + 1))).slice(0, bytes));
   page.setDefaultTimeout(20_000);
-  for (let i = 0; i < 6; i++) await start('Shell');
+  // PERF_PANES=<n>: a grid of n shells (12, 20, ...) instead of the 1/4/6 presets; see `grid` below.
+  const gridMode = Number(process.env.PERF_PANES ?? 0);
+  for (let i = 0; i < Math.max(6, gridMode); i++) await start('Shell');
   if (process.env.PERF_SPLIT) {
     // Every frame the page sends or gets: wall-clock time (the event's own time for one that arrives), direction, stream, payload size
     // and whether the payload holds an `a` (the typed key). One frame per WebSocket message (net/frame.ts).
@@ -102,6 +106,26 @@ try {
     await openLayout(page);
     await page.getByRole('menuitem', { name: item, exact: true }).or(page.getByRole('menuitemradio', { name: item, exact: true })).first().click();
   };
+  // PERF_PANES=<n>: n terminal panes in a grid (rows of at most 4 columns), written as the window's own layout (the shells' agents are
+  // read from the layout the starts left) and loaded by a reload, as an imported layout would be.
+  const grid = async (n) => {
+    const agents = await page.evaluate(() => {
+      const found = new Set();
+      const walk = (x) => { if (x && typeof x === 'object') { if (x.type === 'pane' && x.bind?.agent) found.add(x.bind.agent); Object.values(x).forEach(walk); } };
+      for (const key of ['agora.workspace.v1']) { try { walk(JSON.parse(localStorage.getItem(key) ?? 'null')); } catch { /* none */ } }
+      return [...found];
+    });
+    if (agents.length < n) throw new Error(`PERF_PANES=${n} needs ${n} shells in the layout, the window has ${agents.length}`);
+    const cols = Math.min(4, n);
+    const rows = Math.ceil(n / cols);
+    let id = 0;
+    const cell = (agent) => ({ type: 'pane', id: `g${id++}`, panel: 'terminal', bind: { agent } });
+    const row = (list) => (list.length === 1 ? cell(list[0]) : { type: 'split', direction: 'row', ratios: list.map(() => 1 / list.length), children: list.map(cell) });
+    const lines = Array.from({ length: rows }, (_, r) => agents.slice(r * cols, Math.min(n, (r + 1) * cols)));
+    const root = lines.length === 1 ? row(lines[0]) : { type: 'split', direction: 'column', ratios: lines.map(() => 1 / lines.length), children: lines.map(row) };
+    await page.evaluate((w) => localStorage.setItem('agora.workspace.v1', JSON.stringify(w)), { version: 1, layout: { version: 1, root }, focus: 'g0', touched: true });
+    await page.reload();
+  };
   // Panes in reading order, each waiting at its prompt.
   const panes = async (n) => {
     await page.waitForFunction((k) => document.querySelectorAll('[data-pane] .xterm').length === k, n);
@@ -164,7 +188,7 @@ try {
   const idle = await stop();
   console.log(`idle, 6 panes: frame p50 ${ms(pct(idle.frames, 50))} ms, p95 ${ms(pct(idle.frames, 95))} ms, max ${ms(Math.max(...idle.frames))} ms (${idle.frames.length} frames)`);
 
-  for (const [n, item] of [[1, 'One pane with tabs'], [4, 'Four (2 × 2)'], [6, 'Six (3 × 2)']]) {
+  for (const [n, item] of gridMode ? [] : [[1, 'One pane with tabs'], [4, 'Four (2 × 2)'], [6, 'Six (3 × 2)']]) {
     await layout(item);
     const ids = await panes(n);
     await clear(ids);
@@ -185,12 +209,13 @@ try {
 
   // Input against output: a key typed into one pane, timed from the key until its echo is on screen, first with the other five
   // panes quiet, then while they flood (enough output that they are still flooding when the last key is typed).
-  const echoPanes = Number(process.env.PERF_ECHO_PANES ?? 6);
-  if (echoPanes === 4) await layout('Four (2 × 2)');
+  const echoPanes = gridMode || Number(process.env.PERF_ECHO_PANES ?? 6);
+  if (gridMode) await grid(gridMode);
+  else if (echoPanes === 4) await layout('Four (2 × 2)');
   const ids = await panes(echoPanes);
   await clear(ids);
   const [mine, ...others] = ids;
-  const quiet = others.length === 5 ? 'five' : 'three';
+  const quiet = others.length === 5 ? 'five' : others.length === 3 ? 'three' : String(others.length);
   const echoes = (n) => page.evaluate(async ([id, count]) => {
     const input = document.querySelector(`#${id} .xterm-helper-textarea`);
     const rows = document.querySelector(`#${id} .xterm-rows`);
@@ -252,6 +277,28 @@ try {
   };
   report(`the other ${quiet} quiet`, await echoes(60));
   await split('quiet');
+  if (gridMode) {
+    // PERF_FANOUT=1: every other pane prints a line a second and the pane the keys went to floods at the full rate; the page's frame clock
+    // for 10 s (the audit's "one noisy terminal and 20 active", t-9977). The echo steps against a flood are the 6-pane run's.
+    if (process.env.PERF_FANOUT === '1') {
+      await clear(ids);
+      for (const id of others) await type(id, 'while true; do echo tick; sleep 1; done\n');
+      await page.waitForTimeout(1500);
+      await watch();
+      const t0 = Date.now();
+      // 100 MB from the one pane (the audit's producer offered 10 MB/s): the window is the time the pane takes to print it, so the
+      // rate it achieved is printed with the frames.
+      await type(mine, flood('FO', 100_000_000));
+      await done([mine], 'FO');
+      const { frames, long } = await stop();
+      const secs = (Date.now() - t0) / 1000;
+      const fps = frames.length / secs;
+      console.log(`one noisy pane (100 MB, ${(100 / secs).toFixed(1)} MB/s) and ${others.length} ticking, ${secs.toFixed(1)} s: ${fps.toFixed(1)} frames/s, frame p50 ${ms(pct(frames, 50))} ms, p95 ${ms(pct(frames, 95))} ms, max ${ms(Math.max(...frames))} ms; frames > 25 ms: ${frames.filter((f) => f > 25).length}/${frames.length}; long tasks ${long.length}, longest ${long.length ? Math.max(...long).toFixed(0) : 0} ms`);
+      for (const id of ids) { await page.locator(`#${id} .xterm`).click(); await page.keyboard.press('Control+C'); }
+    }
+    await stack.close();
+    process.exit(process.exitCode ?? 0);
+  }
   const big = (tag) => flood(tag, megabytes * 10_000_000);
   await page.evaluate((xs) => {
     window.__at = [];
