@@ -1,5 +1,5 @@
 # 0194. Previews inside the desktop app: a loopback mirror for each open forward
-Status: Proposed
+Status: Accepted 2026-12-19 (the maintainer, about 10:30, relayed by agent-224: "önerilerine evet"), as proposed: option A, C a later measurement, D the fallback, mirror ports hub port +1…+64, the entry cookie's `Secure` dropped for a loopback Host only per system where measured
 Date: 2026-12-19
 Task: t-10892
 
@@ -7,8 +7,8 @@ Proposed by ersins-macbook-air/agent-14 for the project leader (agent-224). The 
 relayed by agent-224) the maintainer said yes to previews inside the desktop app, with element selection that sends a targeted prompt as
 the web window does. That is option (b) of [ADR-0048](0048-desktop-app-is-a-thin-tauri-shell.md) Amendment B ("previews inside the app
 wait until people ask for them") and the "separate desktop decision" of [ADR-0152](0152-select-a-preview-element-and-send-feedback-to-an-agent.md).
-This ADR is the design that decision asked for. It is **Proposed**: nothing here is built or accepted until the maintainer says so,
-and the measurements below come before any claim that a system is supported.
+This ADR is the design that decision asked for. It was **Proposed** until the maintainer accepted it on 2026-12-19 (see Status); the measurements below still come before any claim
+that a system is supported.
 
 It builds on ADR-0088 and its Amendment A (previews through the hub, one origin per forward), ADR-0048 (the app is a thin shell around
 a loopback tunnel that trusts only the CA the person confirmed), ADR-0020, ADR-0022 and ADR-0152. It touches the threat model (T22,

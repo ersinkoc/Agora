@@ -210,5 +210,5 @@ Date: YYYY-MM-DD
 | 0191 | A paused flow run ends its running check | Accepted |
 | 0192 | A message to every agent | Accepted |
 | 0193 | A link keeps little unsent in the kernel, so a keystroke is not held behind a preview | Accepted |
-| 0194 | Previews inside the desktop app: a loopback mirror for each open forward | Proposed |
+| 0194 | Previews inside the desktop app: a loopback mirror for each open forward | Accepted |
 | 0195 | A reported dependency lets the next task start | Accepted |
