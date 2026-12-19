@@ -116,3 +116,42 @@ held one. Claude Code needs it: a plain `claude --resume <id>` goes on under an 
 next restart resumed the conversation as it was one restart earlier. The session ledger keeps the new id and the one it was forked
 from (`fork_session`, `fork_of`). A resume of an id whose program wrote no conversation under it yet continues the id it was forked
 from instead, never an empty one. See [ADR-0118 Amendment D](0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md).
+
+## Amendment C (Proposed, 2026-12-19, t-11374): a person can restart an agent they stopped
+
+**Proposed** by ersins-macbook-air/agent-14 for the project leader. The maintainer hit this: he stopped an agent, then wanted it back,
+and `agora agent resume` answered `agent.not_interrupted`. Nothing here is built; it waits for the maintainer's word.
+
+**Today.** `AgentResume` (decision 3) accepts a ledger entry only when it is *interrupted* (the node stopped under it, decision 2), and,
+for the node's own resume for mail (t-6322), one whose run ended by itself (`end = self`). Every other ended entry is refused with
+`agent.not_interrupted`, and a stop's entry (`end = request`) is deliberately never resumed by anything automatic (t-6413: "a person's no").
+The ledger keeps ended entries 14 days (`KEEP_MS`) with the folder, the native session id and the launch options, so what a restart
+needs is there; only the rule refuses it.
+
+**Proposal.**
+1. A **person's** `AgentResume` (the signed command of the window and the terminal client, or `agora agent resume` on the machine's
+   own socket, ADR-0082), with `for_mail = false`, also accepts an **ended** entry whose `end` is `request` or `self`, for as long as the
+   ledger keeps it (14 days) and the agent was not forgotten (ADR-0108). It brings the agent back under the same id, folder and project
+   with its own session (**Restart**), or with `new_session` a new one (**Start again**), exactly as for an interrupted one.
+2. Nothing else relaxes. The node's automatic resume (`resume = auto`) and the resume for mail keep today's rule: a stop stays a no to
+   anything that is not a person's command. `end = resume_failed` stays refused (its folder or kind is gone; the same error would
+   follow). A helper whose parent is not running is still refused (`agent.parent_not_running`); the folder check (ADR-0052), the node
+   policy and the confinement (ADR-0047, ADR-0059) apply as for any start, and Amendment B's permission restore applies as for a resume.
+3. An entry still running (`still_running`) or held by the supervisor as a live agent is refused as before.
+4. Wording: `agent.not_interrupted` keeps its code; its text says "was not stopped or interrupted, or is no longer offered" (en and tr).
+   The window's closed-agent row and the CLI call the action **Restart**; the list gives `resume` for such a row.
+
+**Open question (schema).** The window must know that a closed agent is restartable. If `agent.list` / the hub's snapshot already carries
+the ended ledger entry with its end reason and session state (`AgentSnapshot` fields 40-4x), the window needs no schema change. If it
+does not, one additive field (`AgentSnapshot.restartable`, or a new `AgentEnded` detail) is needed, which requires the maintainer's
+explicit OK (AGENTS.md). I will check which before building and say so.
+
+**Risks.** A stopped agent that was stopped *because* of something (a policy end, a grant's end, an approval refused) comes back at a
+person's explicit request, which is the point: the signature is the person's decision, as for any start (ADR-0020), and policy is
+re-checked. A restart of a helper's entry needs its parent running. No new secret is kept; the ledger already held these fields.
+
+**Consequences if accepted.** `resume_agent_as` gains one branch (a person's call, `end` in {request, self}); the ledger's `resumable`
+filter and the re-check under the supervisor's lock (ADR-0108) take the same branch; CLI `agora agent resume` and the window's closed row
+(**Restart**); error text and manual (en/tr); tests with `agora-fake-agent` (stop, restart under the same id; a stop stays refused for
+mail and for `auto`; forgotten, expired and `resume_failed` stay refused; the helper without its parent).
+
