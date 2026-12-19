@@ -60,9 +60,38 @@ export const STARTER_FILES: readonly { id: string; text: string; source: Starter
   { id: 'ultraviolet', text: ultraviolet, source: { project: 'Ultraviolet', licence: 'Apache-2.0' } },
 ];
 
-// The starter themes, read and checked once. A file that the reader refuses is left out (a test holds every file to no problems and
-// no warnings, so none is). They are read-only like the built-in themes: Customize makes a copy.
-export const STARTER: readonly Theme[] = STARTER_FILES.flatMap(({ id, text, source }) => {
-  const r = deserialise(text);
-  return r.ok ? [{ id: `starter-${id}`, ...r.theme, builtIn: true, starter: source }] : [];
-});
+// The starter themes, read and checked when first asked for, not when the window starts (t-10969: reading all 24 took ~45 ms of a cached
+// first load at CPU x4). One is read alone when only it is asked for (the chosen theme at start). A file that the reader refuses is left
+// out (a test holds every file to no problems and no warnings, so none is). They are read-only like the built-in themes: Customize makes a copy.
+const read = new Map<string, Theme | null>();
+function readOne(file: (typeof STARTER_FILES)[number]): Theme | null {
+  let t = read.get(file.id);
+  if (t === undefined) {
+    const r = deserialise(file.text);
+    t = r.ok ? { id: `starter-${file.id}`, ...r.theme, builtIn: true, starter: file.source } : null;
+    read.set(file.id, t);
+  }
+  return t;
+}
+
+/** The starter theme with this id (`starter-<file>`), read on first use; none for another id. */
+export function starterTheme(id: string): Theme | undefined {
+  if (!id.startsWith('starter-')) return undefined;
+  const file = STARTER_FILES.find((f) => `starter-${f.id}` === id);
+  return (file && readOne(file)) ?? undefined;
+}
+
+/** Every starter theme, in the picker's order. */
+export function starterThemes(): readonly Theme[] {
+  return STARTER_FILES.flatMap((f) => readOne(f) ?? []);
+}
+
+let names: readonly { id: string; name: string }[] | undefined;
+/** Each starter theme's id and name, without reading it as a theme (the palette's rows, built at start). It lists every file, also one
+ *  the reader would refuse; a test holds every file to no problems, so none is. */
+export function starterNames(): readonly { id: string; name: string }[] {
+  return (names ??= STARTER_FILES.map((f) => {
+    const name = (JSON.parse(f.text) as { name?: unknown }).name;
+    return { id: `starter-${f.id}`, name: typeof name === 'string' ? name : f.id };
+  }));
+}

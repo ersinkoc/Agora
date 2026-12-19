@@ -1768,7 +1768,7 @@ export function App() {
       ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('link.reconnect'), ...cmd('go.settings'), ...cmd('go.audit'),
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('cards.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
-      ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
+      ...themeStore.names().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
       ...agents.map((a) => ({ id: `agent-${a.id}`, label: t('palette-open-agent', { name: a.name }), run: () => open(a.id), group: 'agents' as const, agent: paletteAgent(a) })),
       // Close agent: opens that agent and asks for the confirm there; nothing is closed from the palette itself. Its rows sit under Actions
       // with the Stop sign, apart from the agent's own rows, so they do not read as one more way to open it (t-5394).

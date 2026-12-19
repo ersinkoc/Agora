@@ -9,12 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { deserialise, readTheme, writeTheme } from './file';
 import { issueText, themeName } from './messages';
-import { STARTER, STARTER_FILES } from './starter';
+import { starterNames, starterTheme, starterThemes, STARTER_FILES } from './starter';
 import { createThemeStore, loadState, themeStore } from './store';
 import { ThemeEditor, themeGroups } from './ThemeEditor';
 import { BUILT_IN, type Scheme, hasScheme, schemesOf } from './tokens';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const STARTER = starterThemes();
 
 // Paths from apps/web, where the tests run (jsdom has no file URL for this module).
 const FOLDER = 'src/themes/starter';
@@ -132,5 +134,18 @@ describe('the picker', () => {
     act(() => customize.click());
     expect(themeName(themeStore.active())).toBe(t('theme-copy-name', { name: 'Catppuccin Mocha' }));
     expect(listed('dark').at(-1)).toBe(`${t('theme-group-yours')}: ${t('theme-copy-name', { name: 'Catppuccin Mocha' })}`);
+  });
+});
+
+describe('reading the starter themes on first use (t-10969)', () => {
+  it('finds one by its id, as the full list holds it, and nothing for another id', () => {
+    for (const theme of STARTER) expect(starterTheme(theme.id)).toBe(theme);
+    expect(starterTheme('starter-none')).toBeUndefined();
+    expect(starterTheme('user-1')).toBeUndefined();
+    expect(starterTheme('dark')).toBeUndefined();
+  });
+
+  it("gives the palette's names as the read themes have them, in the picker's order", () => {
+    expect(starterNames()).toEqual(STARTER.map((theme) => ({ id: theme.id, name: theme.name })));
   });
 });

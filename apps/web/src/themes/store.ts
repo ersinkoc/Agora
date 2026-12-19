@@ -7,7 +7,7 @@
 // so "follow the system" can switch between, say, Sand by day and Slate by night. Another tab's change applies here at once.
 import { type ThemeData, cloneLooks, deserialise, readTheme, writeTheme } from './file';
 import { SAFE } from '../plugins/safe';
-import { STARTER } from './starter';
+import { starterNames, starterTheme, starterThemes } from './starter';
 import {
   BUILT_IN, COLOR_TOKENS, type CatalogOrigin, DEFAULT_THEME, MAX_NAME, type Scheme, type StyleTarget, type Theme, type ThemeIssue, type Tokens,
   applyTheme, chromeOf, hasScheme, looksOf, schemesOf, textOf,
@@ -123,10 +123,11 @@ export function loadState(kv: KV | undefined): ThemeState {
     }
   }
   const c = json(read(kv, CHOICE_KEY)) as Partial<Record<Scheme, unknown>> | undefined;
-  const all = [...BUILT_IN, ...STARTER, ...user];
+  const find = (id: unknown) => (typeof id === 'string' ? BUILT_IN.find((t) => t.id === id) ?? user.find((t) => t.id === id) ?? starterTheme(id) : undefined);
   const pick = (s: Scheme) => {
     const id = c && typeof c === 'object' ? c[s] : undefined;
-    return all.some((t) => t.id === id && hasScheme(t, s)) ? (id as string) : DEFAULT_THEME[s];
+    const t = find(id);
+    return t && hasScheme(t, s) ? (id as string) : DEFAULT_THEME[s];
   };
   return { mode, choice: { dark: pick('dark'), light: pick('light') }, user };
 }
@@ -149,8 +150,8 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
   const now = () => Date.now();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
-  const all = () => [...BUILT_IN, ...STARTER, ...state.user];
-  const byId = (id: string) => all().find((t) => t.id === id);
+  const all = () => [...BUILT_IN, ...starterThemes(), ...state.user];
+  const byId = (id: string) => BUILT_IN.find((t) => t.id === id) ?? state.user.find((t) => t.id === id) ?? starterTheme(id);
   const scheme = (): Scheme => (state.mode !== 'system' ? state.mode : env.prefersLight?.() ? 'light' : 'dark');
   const active = (): Theme => byId(state.choice[scheme()]) ?? (BUILT_IN.find((t) => t.id === DEFAULT_THEME[scheme()]) as Theme);
   const apply = () => { if (env.root) applyTheme(env.root, active(), scheme()); env.onApply?.(); };
@@ -227,6 +228,8 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     state: () => state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
     themes: all,
+    // Each theme's id and name: the palette's rows, without reading the starter themes (t-10969).
+    names: (): readonly Pick<Theme, 'id' | 'name' | 'nameKey'>[] => [...BUILT_IN, ...starterNames(), ...state.user],
     byId,
     scheme,
     active,
@@ -362,7 +365,7 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     syncSnapshot(): SyncSnapshot {
       const ref = (s: Scheme) => {
         const id = state.choice[s];
-        return BUILT_IN.some((b) => b.id === id) || STARTER.some((st) => st.id === id)
+        return BUILT_IN.some((b) => b.id === id) || starterTheme(id) !== undefined
           ? id
           : meta.has(id)
             ? `u:${metaOf(id).uid}`
@@ -395,15 +398,20 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
       persistUser(user);
       removed = removedOf(next.removed);
       persistRemoved();
-      const all = [...BUILT_IN, ...STARTER, ...user];
+      // Built-in, then these user themes, then the one starter named (t-10969: a sync at start, as on a new device, reads no other starter).
+      const find = (id: string) => BUILT_IN.find((t) => t.id === id) ?? user.find((t) => t.id === id) ?? starterTheme(id);
       let resolved = true;
       const local = (ref: string | undefined, s: Scheme, fallback: string) => {
         const id = ref?.startsWith('u:') ? [...nextMeta].find(([, m]) => `u:${m.uid}` === ref)?.[0] : ref;
-        if (id && all.some((t) => t.id === id && hasScheme(t, s))) return id;
+        const theme = id ? find(id) : undefined;
+        if (id && theme && hasScheme(theme, s)) return id;
         resolved = false;
         return fallback;
       };
-      const keep = (s: Scheme) => (all.some((t) => t.id === state.choice[s] && hasScheme(t, s)) ? state.choice[s] : DEFAULT_THEME[s]);
+      const keep = (s: Scheme) => {
+        const theme = find(state.choice[s]);
+        return theme && hasScheme(theme, s) ? state.choice[s] : DEFAULT_THEME[s];
+      };
       let choice = { dark: keep('dark'), light: keep('light') };
       if (next.exact) choice = { ...DEFAULT_THEME };
       if (next.choice) choice = { dark: local(next.choice.dark, 'dark', choice.dark), light: local(next.choice.light, 'light', choice.light) };

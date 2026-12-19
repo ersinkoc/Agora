@@ -58,7 +58,7 @@ export function ThemePicker({ open: asked, onOpenChange, trigger = true }: { ope
             </div>
             <div key={tab} className="-m-1 grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] content-start gap-3 p-1 [@media(min-height:30rem)]:overflow-y-auto [@media(min-height:30rem)]:overscroll-contain"
               role="group" aria-label={t(`theme-for-${tab}`)}>
-              {themeStore.themes().filter((theme) => hasScheme(theme, tab)).map((theme) => (
+              {open && themeStore.themes().filter((theme) => hasScheme(theme, tab)).map((theme) => (
                 <ThemeChoice key={theme.id} theme={theme} scheme={tab} selected={state.choice[tab] === theme.id}
                   onChoose={() => themeStore.choose(theme.id)} />
               ))}
