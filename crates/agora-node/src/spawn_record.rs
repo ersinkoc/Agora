@@ -6,9 +6,10 @@
 //! written down before any answer: t-10692, the record's own writer makes the durable write without the supervisor's lock, and the start's
 //! answer waits for it ([`flush_noted`]). A row goes once the ledger has its pid, start time and boot, or once the process is gone. At the
 //! next start, [`reconcile`] looks at what is left: a process that still runs is the interrupted agent's (adopted into the ledger, listed
-//! as still running), or one whose agent was ended, forgotten or runs as another process, which is ended. Only a kill between the
-//! spawn's return and the write (~13 ms) leaves one unrecorded; a start no one answers (a restart, a resume for mail) is written as
-//! soon, only not waited for.
+//! as still running), or one whose agent was ended, forgotten or runs as another process, which is ended. A terminal sign-in's process
+//! is noted under the sign-in's own id (`signin-agent-N`, t-10842), never its agent's, and is ended (no node shows it any more). Only a
+//! kill between the spawn's return and the write (~13 ms) leaves one unrecorded; a start no one answers (a restart, a resume for mail)
+//! is written as soon, only not waited for.
 //!
 //! One private file in the node's data folder, at most [`MAX_ROWS`] rows, written whole on each change (changes made during a write are
 //! written together next).
@@ -414,6 +415,8 @@ pub enum Reconciled {
     EndedForgotten,
     /// Ended: the ledger holds another process of the agent that still runs.
     EndedDuplicate,
+    /// t-10842: ended, a terminal sign-in's (`signin-agent-N`): no node shows it any more, and it is never an agent's process.
+    EndedSignIn,
 }
 
 /// t-6465: at a node's start, after the holder's agents were taken up: each recorded process that still runs (matched by
@@ -443,6 +446,7 @@ pub fn reconcile(
             continue;
         };
         let outcome = match ledger.get(&row.agent) {
+            _ if crate::supervisor::is_sign_in_terminal_id(&row.agent) => Reconciled::EndedSignIn,
             None => Reconciled::EndedForgotten,
             Some(e) if !e.interrupted() => Reconciled::EndedStopped,
             Some(e) => match e.process() {
@@ -963,6 +967,53 @@ mod tests {
         );
         assert_eq!(adopted.process_since_ms, 5);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-10842: a terminal sign-in's row (`signin-agent-N`) is ended as a sign-in's, never adopted for the agent it signs in, also when
+    /// the ledger holds that agent interrupted with no process of its own running (where a row under the agent's own id is adopted).
+    #[test]
+    fn a_sign_ins_row_is_ended_never_adopted_for_its_agent() {
+        let d = std::env::temp_dir().join(format!("agora-spawned-signin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ledger = crate::ledger::Ledger::open(&d, 1).unwrap();
+        started(&ledger, "agent-1");
+        drop(ledger);
+        let ledger = crate::ledger::Ledger::open(&d, 3).unwrap();
+        let rows = vec![Spawned {
+            agent: "signin-agent-1".into(),
+            process: proc(12, "fake"),
+            before_ms: 5,
+        }];
+        let ended = RefCell::new(Vec::new());
+        let (done, left) = reconcile(
+            rows,
+            &ledger,
+            &[],
+            |pid| Ok(proc(pid, "fake")),
+            |p| {
+                ended.borrow_mut().push(p.pid);
+                Ok(true)
+            },
+            |_| false,
+            9,
+        );
+        assert_eq!(
+            done,
+            [("signin-agent-1".to_string(), Reconciled::EndedSignIn)]
+        );
+        assert_eq!(*ended.borrow(), [12]);
+        assert!(left.is_empty());
+        assert_eq!(
+            ledger.get("agent-1").unwrap().process(),
+            None,
+            "not adopted"
+        );
+        assert!(ledger.get("signin-agent-1").is_none());
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(crate::supervisor::is_sign_in_terminal_id("signin-agent-1"));
+        assert!(!crate::supervisor::is_sign_in_terminal_id("agent-1"));
+        assert!(!crate::supervisor::is_sign_in_terminal_id("signin-"));
     }
 
     /// t-6472 follow-up: a held agent's process is found in the record only by its agent, the pid the holder reports and the process

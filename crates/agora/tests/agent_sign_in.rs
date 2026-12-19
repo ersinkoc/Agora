@@ -394,6 +394,44 @@ fn a_terminal_method_signs_the_agent_in_from_a_terminal_of_its_own() {
     assert_eq!(ran.last().map(String::as_str), Some("--login"));
 }
 
+/// t-10842 (the t-6472 follow-up): a terminal sign-in's process is written down at its spawn (the spawn record, t-6465) under the
+/// sign-in's own id (`signin-agent-N`), never the waiting agent's: a node that ends while it runs leaves no row that the next node could
+/// take for that agent's process (adopted into the ledger as the agent running), and the next node ends it as a sign-in's.
+#[test]
+fn a_terminal_sign_ins_process_is_recorded_under_its_own_id() {
+    let Some(env) = env("term-record") else {
+        return;
+    };
+    assert_eq!(
+        code(env.launch("acp-signin-term-fail")),
+        ErrorCode::AgentSignInRequired.as_str()
+    );
+    let required = wait("the pending sign-in", || env.required().into_iter().next());
+    let login = required
+        .methods
+        .iter()
+        .find(|m| m.id == "login")
+        .expect("the terminal method");
+    let agent = required.agent_id.clone();
+    env.sign_in(&agent, login, hash(login)).unwrap();
+    // The login runs 3 s: its row is there meanwhile.
+    let rows = wait("the sign-in's process written down", || {
+        let text =
+            std::fs::read_to_string(env.dir.join("data").join("spawned-processes.json")).ok()?;
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+        let agents: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.get("agent")?.as_str().map(str::to_string))
+            .collect();
+        (!agents.is_empty()).then_some(agents)
+    });
+    assert_eq!(rows, [format!("signin-{agent}")]);
+    assert_eq!(
+        wait("the outcome", || env.ended(&agent)),
+        SignInOutcome::Failed as i32
+    );
+}
+
 /// t-606 step B: a terminal sign-in's terminal is no agent: a prompt for its id is refused while the person may type into it; a login
 /// that exits 1 ends the pending sign-in as failed, its terminal closed.
 #[test]

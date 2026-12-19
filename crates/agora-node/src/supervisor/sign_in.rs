@@ -72,7 +72,16 @@ impl SignInRun {
 
 /// The id of the terminal sign-in of pending sign-in `agent` (`signin-agent-N`); its terminal is `t-signin-agent-N`.
 pub fn sign_in_terminal_id(agent: &AgentId) -> AgentId {
-    AgentId::new(format!("signin-{}", agent.as_str()))
+    AgentId::new(format!("{SIGN_IN_PREFIX}{}", agent.as_str()))
+}
+
+const SIGN_IN_PREFIX: &str = "signin-";
+
+/// t-10842: whether `id` is a terminal sign-in's own ([`sign_in_terminal_id`]), never an agent's: agents' ids are the node's
+/// `agent-N`.
+pub fn is_sign_in_terminal_id(id: &str) -> bool {
+    id.strip_prefix(SIGN_IN_PREFIX)
+        .is_some_and(|agent| !agent.is_empty())
 }
 
 impl Supervisor {
@@ -125,8 +134,12 @@ impl Supervisor {
             not_held: true,
             ..Extras::default()
         };
-        let mut terminal =
-            self.spawn_terminal(agent, project, kind, &argv, folder, &extras, None)?;
+        // Launched as the agent's own start would be (its account, its confinement), but its process is written down under the
+        // sign-in's own id (t-10842): it is never taken for the waiting agent's process after a crash.
+        let mut terminal = self
+            .plan_terminal(agent, project, kind, &argv, folder, &extras)?
+            .recorded_as(id.clone())
+            .spawn(None)?;
         terminal.list_in(
             &self.terminals,
             crate::terminal::TerminalKey::SignIn(id.as_str().to_string()),

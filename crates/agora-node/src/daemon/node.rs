@@ -386,8 +386,9 @@ impl Node {
                     Reconciled::EndedStopped => {
                         "ended: its agent's stop or end was already recorded"
                     }
-                    Reconciled::EndedForgotten => {
-                        "ended: the ledger holds no such agent (forgotten, or a sign-in's terminal)"
+                    Reconciled::EndedForgotten => "ended: the ledger holds no such agent",
+                    Reconciled::EndedSignIn => {
+                        "ended: a sign-in's terminal, which no node shows any more"
                     }
                     Reconciled::EndedDuplicate => "ended: its agent runs as another process",
                 };

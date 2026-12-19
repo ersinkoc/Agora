@@ -165,6 +165,9 @@ pub(super) struct Planned {
     /// t-10311: a forked resume or restart, `(the id the node chose, the id it forks)`, and the hook told of it before the spawn.
     pub(super) fork: Option<(String, String)>,
     pub(super) fork_hook: Option<ForkHook>,
+    /// t-10842: the id its process is written down under ([`Self::spawned`]) when it is not the agent's: a terminal sign-in's own
+    /// (`signin-agent-N`), so its process is never taken for the waiting agent's.
+    pub(super) recorded_as: Option<AgentId>,
 }
 
 /// t-6088 B: a terminal agent's launch judged and prepared under the supervisor's lock, to spawn without it. Dropped without being
@@ -214,6 +217,14 @@ impl SpawnPlan {
         self
     }
 
+    /// t-10842: its process is written down under `id` (a terminal sign-in's own), not the agent's it was planned for.
+    pub(super) fn recorded_as(mut self, id: AgentId) -> Self {
+        if let Some(p) = &mut self.planned {
+            p.recorded_as = Some(id);
+        }
+        self
+    }
+
     /// t-10311: the run is a forked resume or restart ([`NextSession::Forked`]): its id is written down before the spawn.
     pub(super) fn forked(mut self, next: &NextSession) -> Self {
         if let (Some(p), NextSession::Forked { session, from }) = (&mut self.planned, next) {
@@ -243,10 +254,10 @@ impl SpawnPlan {
         let before = SystemTime::now();
         let stamp = planned.stamp;
         // t-6465: the process is written down before the spawn returns (so before any answer), whoever started it.
-        let told = planned
-            .spawned
-            .clone()
-            .map(|hook| (hook, planned.id.clone()));
+        let told = planned.spawned.clone().map(|hook| {
+            let id = planned.recorded_as.clone();
+            (hook, id.unwrap_or_else(|| planned.id.clone()))
+        });
         // t-10311: a forked run's id is written down before its process exists, so a node that ends before its tick records the run
         // still left it for the node that takes the run up.
         let fork =
@@ -353,6 +364,7 @@ fn spawn_planned(
         spawned: _,
         fork: _,
         fork_hook: _,
+        recorded_as: _,
     } = p;
     if let Some(hub) = &holder {
         let terminal_agent = kind != crate::manifests::SHELL_KIND;

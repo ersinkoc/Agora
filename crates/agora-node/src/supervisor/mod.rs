@@ -47,7 +47,7 @@ use restart::{RestartWhat, RestartedTerminal};
 mod resume;
 mod sign_in;
 mod spawn_plan;
-pub use sign_in::{sign_in_terminal_id, SignInRun};
+pub use sign_in::{is_sign_in_terminal_id, sign_in_terminal_id, SignInRun};
 pub(crate) use spawn_plan::SpawnPlan;
 use spawn_plan::{AdapterPlan, AdapterPlanned};
 mod start;

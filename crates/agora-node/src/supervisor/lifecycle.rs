@@ -130,6 +130,8 @@ impl Supervisor {
         checked
     }
 
+    /// A terminal's launch planned and spawned at once (tests; a launch plans under the lock and spawns without it).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // each is one part of the launch
     pub(super) fn spawn_terminal(
         &self,
@@ -399,6 +401,7 @@ impl Supervisor {
             spawned: self.process_hook.clone(),
             fork: None,
             fork_hook: self.fork_hook.clone(),
+            recorded_as: None,
         })
     }
 
