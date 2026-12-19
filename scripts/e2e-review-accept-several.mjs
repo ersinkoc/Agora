@@ -127,7 +127,8 @@ try {
   await confirm.waitFor();
   check((await confirm.locator('[data-review-batch-row]').count()) === 3 && /Accept 3 tasks\?/.test(await confirm.innerText()),
     'Accept 3 lists the three reports and asks first');
-  check(/Tasks that wait on them can start/.test(await confirm.innerText()), 'the confirm says that waiting tasks can start');
+  // ADR-0195: tasks that build on them could start already; accepting these lets those be accepted after them.
+  check(/Tasks that build on them can be accepted after them/.test(await confirm.innerText()), 'the confirm says that tasks building on them can be accepted after them');
   await shoot('confirm', confirm);
   await checkA11y(page, { include: '[data-review-batch-dialog="confirm"]', label: 'Accept several: the confirm', themes: ['dark', 'light'] });
 

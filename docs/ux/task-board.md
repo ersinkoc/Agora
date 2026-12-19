@@ -207,8 +207,9 @@ machines and kinds, with why either is paused), each change saved and read back 
 decides there. Each Review card then has a box, and a click on the card or its box chooses it (Shift chooses the run from the last one
 in the column's order). A bar under the columns says how many are chosen, with **Choose all** (the reports waiting at that moment; later
 ones are never added), **Clear** and **Accept N…**; the column's head has **Cancel**. Accept lists the chosen reports, each readable in
-place, and says what follows (they move to Done, tasks that wait on them can start, agents get no prompt) before **Accept N tasks**. The
-window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had when it was chosen:
+place, and says what follows (they move to Done, tasks that build on them can be accepted after them, agents get no prompt) before
+**Accept N tasks**. The window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had
+when it was chosen:
 a report that changed since then is not accepted unread (it is skipped, or its board refuses it as stale). The dialog counts the run,
 and **Stop** keeps what is already accepted; closing it leaves the run going, with its count in the bar. The result says how many were
 accepted and why each other one was not, and those stay chosen. Return stays one card at a time. The terminal
