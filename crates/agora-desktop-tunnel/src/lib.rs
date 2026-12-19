@@ -24,7 +24,9 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 
 mod discovery;
+mod mirror;
 pub use discovery::{discover_ca, DiscoveryError};
+pub use mirror::{mirror, Mirror, MirrorError, MAX_MIRRORS, MIRROR_CONNECTIONS, MIRROR_LIFETIME};
 
 /// The most of a request's head the tunnel reads before it decides. A browser's request head is a few hundred bytes to a few KiB
 /// (cookies included); a longer one is refused rather than buffered.
@@ -129,6 +131,46 @@ fn addressed_to_tunnel(head: &[u8], port: u16) -> bool {
                 || (port == 80 && is_own_name(h))
         }),
         (Some(_), Some(_)) => false,
+    }
+}
+
+/// What a request a page of another loopback origin made gets (the mirror's and the tunnel's answer to `Sec-Fetch-Site`).
+const FORBIDDEN: &[u8] =
+    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+/// Whether the request head's `Sec-Fetch-Site` lets it through (ADR-0194). A page on a mirror's origin (`http://127.0.0.1:<mirror>`) is
+/// the same site as the tunnel's page (`http://127.0.0.1:<tunnel>`), so its requests to the tunnel carry `same-site`, and a request
+/// from a page of any other origin `cross-site`; the app's own requests are `same-origin` and a navigation the person makes `none`.
+/// - `none` and `same-origin`, or no such field (an older webview: the `Origin` check stands alone): allowed;
+/// - `same-site` only when `navigation` is allowed and it is a `GET` navigation into a frame or a document (what the window's frame
+///   of a mirror does), the hub's own rule for a preview's port;
+/// - anything else: refused.
+fn fetch_site(head: &[u8], navigation: bool) -> bool {
+    let Ok(text) = std::str::from_utf8(head) else {
+        return false;
+    };
+    let field = |wanted: &str| {
+        text.split("\r\n")
+            .skip(1)
+            .take_while(|l| !l.is_empty())
+            .find_map(|l| {
+                let (name, value) = l.split_once(':')?;
+                name.eq_ignore_ascii_case(wanted)
+                    .then(|| value.trim().to_ascii_lowercase())
+            })
+    };
+    match field("sec-fetch-site").as_deref() {
+        None | Some("none" | "same-origin") => true,
+        Some("same-site") => {
+            navigation
+                && text.starts_with("GET ")
+                && field("sec-fetch-mode").as_deref() == Some("navigate")
+                && matches!(
+                    field("sec-fetch-dest").as_deref(),
+                    Some("iframe" | "document")
+                )
+        }
+        Some(_) => false,
     }
 }
 
@@ -396,6 +438,12 @@ async fn open_with_limit(
                 };
                 if !addressed_to_tunnel(&first[..head_len], local.port()) {
                     let _ = inbound.write_all(MISDIRECTED).await;
+                    let _ = inbound.shutdown().await;
+                    return;
+                }
+                // ADR-0194: a page on a preview's mirror is the same site as this one: its requests to the tunnel are refused.
+                if !fetch_site(&first[..head_len], false) {
+                    let _ = inbound.write_all(FORBIDDEN).await;
                     let _ = inbound.shutdown().await;
                     return;
                 }

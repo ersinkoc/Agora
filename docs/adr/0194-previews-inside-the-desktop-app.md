@@ -193,3 +193,23 @@ measurements above run before slice 4 claims a system.
     loopback port may receive those, as any local dev server's cookies are shared across `localhost` ports. Measurement 4 gains "a page of
     another loopback port receives no `agora_preview_*` cookie" and measurement 5 the same as an escape test.
   - Slice 2's tunnel crate therefore carries the entry request and the head rewrite; slice 3's command takes the ticket.
+- **Slice 2 (the tunnel crate, t-11016).** `agora_desktop_tunnel::mirror(hub, ca, preview_port, ticket)` and `Mirror::renew(ticket)`; limits
+  `MIRROR_CONNECTIONS` 64 a mirror, `MAX_MIRRORS` 16 (counted by the shell), `MIRROR_LIFETIME` 8 h; the preview's port must be one of the 64
+  after the hub's own. The mirror answers only a request addressed to itself (`Host`, and an `Origin` when present, as the tunnel's
+  DNS-rebinding check) and refuses `Sec-Fetch-Site` other than none and same-origin except a GET navigation into a frame or a document (the
+  hub's own rule for a preview's port); the **tunnel** gained the check ADR point 5 names (`same-site` and `cross-site` refused on its first
+  request). Cost: one head's rewrite and checks 1.7 µs (a 463-byte head, release, the Mac). What the credential-holding mirror trades: any
+  program on this machine that connects to a mirror's loopback port is served the preview with the token added, where before it needed the
+  token from the webview's cookie store. That is the tunnel's own model (a local program reaches the hub's page through it, threat model
+  T22 and T27: the loopback bind is exclusive, and a machine's local users are inside the trust boundary), and a mirror lives only while the
+  window shows the preview.
+- **Slice 2 read (agent-249), notes.**
+  - N1: the tunnel's `Sec-Fetch-Site` check, like its `Host` check, covers a connection's **first** request only, and a webview pools keep-alive
+    connections by host and port, not by the page that opened them. A page on a mirror could therefore ride a connection the app's page
+    opened. This is harmless while the hub's own port carries no cookie credential (the bearer lives in the app's script): **the check relies on
+    that**, and a cookie on the hub's port would reopen it (recorded in T22). The thorough fix, a check of every request head, would turn the
+    tunnel from a pipe into a parser.
+  - N2: one request per connection is the hub's promise (`Connection: close`); a further request on a mirror's connection goes on without the
+    credential and fails closed (a test pins it).
+  - N3: a webview that sends no `Sec-Fetch-Site` (an old one) sends a no-cors `GET` with no `Origin`, which passes both checks, so a page there
+    could make a credentialed side-effect `GET` to the previewed server. Measurement 5 notes which systems send the header.
