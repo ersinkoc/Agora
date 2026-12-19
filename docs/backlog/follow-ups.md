@@ -27,6 +27,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`z` on the entry package, a 42 MB limit, or both; code cuts as a card). The stable sort in `LocalBoards::handover_rows` (22,898
   bytes) is among the unmeasured cuts; preserve the order of tied rows.
 
+- **The window's start path: two splits priced, neither taken** (t-10969, 2026-12-19; the leader: record, not now). The cached first load
+  at CPU ×4 is 243 to 248 ms against 500 ([numbers](../design/performance.md#which-load-is-the-cached-first-load-t-10969-2026-12-19)),
+  and the first reload after a release, on which V8 writes its code cache (~40 ms per MB of start-path script at ×4: index 26 ms,
+  `windowMain` 44, `teamActions` 50), is about 400 to 430 ms. Two splits would make both smaller:
+  - **P1, the protocol after the first paint.** `teamActions` (1,116 KiB) is 1,055 KiB of generated protocol (`src/gen/agora.js`,
+    already without verify or convert, `encode` pruned to what is sent). Loading it behind the shell's first paint, through one loader
+    for the 11 files that import it, would save about 50 ms of the first reload and 20 to 30 ms of every cached load (its own set-up is
+    17 to 20 ms). The connection then starts after the paint, so live data comes no sooner. About 2 to 3 days; estimated, not measured.
+  - **P2, the screens a start never draws, behind `React.lazy`.** About 300 KiB of `windowMain` (1,077 KiB): Phone 31 KiB, CardThemes
+    29, FleetConsole 19, ThemeEditor 18, NetworkView 18, SharedSettings 16, FileManager 16, FleetMap 14, PluginsDialog 13,
+    CatalogGallery 13, PackDialogs 12, the settings pages and the install and update dialogs. Estimated at about 12 ms of the first
+    reload and 5 to 10 ms of a cached load; about a day, with a visual check of each one's loading moment. Polish, one screen at a time.
+
 - **Linux root updater: a stopped run's claimed submission waits for an administrator** (t-8317 review, ADR-0151 Amendment B,
   2026-12-18). A run that systemd stops after renaming `ready` to `processing` leaves the claim, and every later `agora update` is
   refused as busy until an administrator starts `agora-root-step.service` or the machine restarts (doctor says so). Letting the
