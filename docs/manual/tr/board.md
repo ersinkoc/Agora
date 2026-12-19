@@ -3,7 +3,7 @@
 Web penceresinde **Pano** bölümünü açın, projeyi seçin ve **Görevler** sekmesine geçin.
 Terminal istemcisinde projeden bir ajan seçip `b` tuşuna basın veya Ctrl-K ile komutları açıp panoyu seçin.
 Ajan aynı projenin görevlerini `task_list` adlı Mesh aracıyla okur.
-Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart başlığının yanında kimliğini (`t-6641`) gösterir;
+Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart kimliğini (`t-6641`) **Ayrıntılar** düğmesinin yanında (o düğme yoksa başlığının yanında) gösterir;
 tıklayınca kopyalanır, süzgece kimliği (ya da yalnızca rakamlarını) yazarak görevi bulabilirsiniz. Komut paletinde (Ctrl K) numarayı yazmak
 pencerenin her yerinden görevin ayrıntılarını Panoda açar; Ekip sohbetinde, bir ajanın yanıtında ya da görev ayrıntılarında yazılı bir
 görev numarasına tıklamak da aynısını yapar. Araçların aldığı değerler için `agora manual mesh` komutuna bakın.

@@ -101,7 +101,8 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   or started by it (decision 7). Screens: `docs/ux/screens/helper-picker-{dark,light}.png` and `helper-phone-picker-{dark,light}.png` (from
   `scripts/e2e-helper.mjs` with `AGORA_SCREENSHOTS`).
 - **Task numbers** (t-10886): every card shows its task's number (`t-6641`, the id agents, reports and messages name it by) at the end of
-  its title row, and the details under their title: small, muted, in mono; a click copies it ("Copied t-6641" for a moment), never
+  its actions row, after **Details**, so it never takes width from the title (t-10943: a five-digit number cost about half the cards a
+  title line at the 15rem column width); a board without Details shows it at the end of the title row. The details show it under their title: small, muted, in mono; a click copies it ("Copied t-6641" for a moment), never
   selecting or choosing the card. A card the board has not recorded yet (`local:`) shows none. The details still open with the keyboard
   on Close, not on the number. In the command palette a query that is a
   task's number ("t-6641", "6641", "#6641") lists "Open t-6641: <title>" first, the exact number before the numbers it begins (at most

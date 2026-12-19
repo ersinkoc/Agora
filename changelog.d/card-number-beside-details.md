@@ -1,0 +1,1 @@
+- A board card shows its task number beside Details, so long titles keep their full width.

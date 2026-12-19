@@ -76,4 +76,19 @@ describe('a card', () => {
     expect(dialog?.querySelector('header [data-task-number]')?.textContent).toBe('t-6641');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Close');
   });
+
+  // t-10943: beside Details the number never takes width from the title; a card's keyboard step into its actions still lands on Details.
+  it('sits in the card actions after Details when the card has them, else in the title row', () => {
+    const board: BoardModel = { projectId: 'p', project: 'shop', shared: true, folders: [], leases: [], tasks: [task('t-6641', 'Codex accounts')] };
+    act(() => root.render(<BoardColumns board={board} />));
+    expect(host.querySelector('[data-task-select]')?.parentElement?.querySelector('[data-task-number]')).not.toBeNull();
+    const api = { read: vi.fn(() => new Promise(() => {})) } as unknown as BoardEditApi;
+    act(() => root.render(<BoardEditContext.Provider value={api}><BoardColumns board={board} /></BoardEditContext.Provider>));
+    expect(host.querySelector('[data-task-select]')?.parentElement?.querySelector('[data-task-number]')).toBeNull();
+    const actions = host.querySelector('[data-task-id="p/t-6641"] [role="group"]');
+    expect([...actions!.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Details', 't-6641']);
+    const select = host.querySelector<HTMLButtonElement>('[data-task-select]');
+    act(() => { select?.focus(); select?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })); });
+    expect(document.activeElement?.textContent).toBe('Details');
+  });
 });

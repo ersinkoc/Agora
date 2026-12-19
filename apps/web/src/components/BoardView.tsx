@@ -245,8 +245,9 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
             onSelect();
             if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
           }}>{plain(title, TITLE_MAX)}</button>}
-        {/* t-10886: the task's number, as agents and messages name it; a click copies it. */}
-        {number && <TaskNumber id={number} className="mt-px" />}
+        {/* t-10886: the task's number, as agents and messages name it; a click copies it. t-10943: beside Details when the card has it,
+            so it never takes width from the title; here only on a board without Details. */}
+        {number && !onDetails && <TaskNumber id={number} className="mt-px" />}
       </div>
       <TaskChips task={task} colours={colours} />
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} />}
@@ -287,6 +288,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
         {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
         {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
+        {number && onDetails && <TaskNumber id={number} className="ms-auto" />}
         {task.handoffs && <div className="w-full"><BoardHandoffs deliveries={task.handoffs} /></div>}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
