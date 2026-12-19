@@ -2561,6 +2561,11 @@ machine-cpu-label = CPU %{ $percent } meşgul
 machine-ram = Bellek
 machine-of = { $used } / { $total }
 machine-ram-label = Bellek %{ $percent } kullanımda
+# ADR-0197 (t-11669): bir ajanın makinesinde kullandıkları; gösterdiği her yerde aynı sözler.
+agent-use-cpu-percent = %{ $percent }
+agent-use-cpu-under-one = <%1
+agent-use-figure = { $value } CPU · { $size }
+agent-use-cpus = = { $count } CPU
 machine-disk-workspaces = çalışma alanları { $size }
 machine-disk-free = { $total } içinde { $free } boş
 machine-disk-low = Az kaldı: { $total } içinde { $free } boş

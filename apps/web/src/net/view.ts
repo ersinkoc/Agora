@@ -37,6 +37,7 @@ import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
+import { resourcesOf, type AgentResourcesV } from './agentResources';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
@@ -233,6 +234,8 @@ export interface AgentV {
   // window's), while it runs; a count only, never who sent them or what they say. Amendment B: `keys`, an opaque key for each of the
   // newest unread items (at most 64) that one post's copies share on every machine, so Team chat counts a post once.
   unread?: { count: number; sinceMs: number; keys?: readonly string[]; reason?: AgentTileModel['unreadWakeReason']; outcome?: AgentTileModel['unreadWakeOutcome'] };
+  // ADR-0197 (t-11669): what it uses on its machine, while it runs and its node measures; gone with its end.
+  resources?: AgentResourcesV;
   // ADR-0175 decision 6 (t-6332 slice C): how mail reaches it while it runs, as its machine says it (`AgentSnapshot.mesh_reach`,
   // `AgentReachChanged`): a word (`waiting`, `wake`, `unread`, `none`, ...) and why for `none` (`no_mesh_tool`, ...); words only.
   reach?: { reach: string; reason: string };
@@ -650,6 +653,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(runHex(a.firstRunId) ? { firstRunId: runHex(a.firstRunId) } : {}),
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
       ...(unread ? { unread } : {}),
+      ...(a.running && resourcesOf(a.resources) ? { resources: resourcesOf(a.resources) } : {}),
       ...(a.running && reachOf(a.meshReach, a.meshReachReason) ? { reach: reachOf(a.meshReach, a.meshReachReason) } : {}),
       // t-6402: a stopped agent the hub says mail may resume.
       ...(!a.running && stoppedReachOf(a.meshReach, a.meshReachReason) ? { reach: stoppedReachOf(a.meshReach, a.meshReachReason) } : {}),
@@ -1176,6 +1180,12 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     }
     // ADR-0147 Amendment A: kept only for a running agent of the machine that says it, as the hub keeps it; a start, an end and
     // the machine's own start clear it (the machine says the counts again after its start).
+    // ADR-0197: what a running agent uses, from the machine that runs it; a reading with no process clears it.
+    case 'agentResources': {
+      const a = v.agents.get(q(e.agentResources.agentId));
+      if (a && a.running && a.nodeId === producer) a.resources = resourcesOf(e.agentResources);
+      break;
+    }
     case 'agentUnreadChanged': {
       const b = e.agentUnreadChanged;
       const a = v.agents.get(q(b.agentId));
@@ -1370,6 +1380,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         a.alwaysAllowed = undefined;
         a.runsInside = undefined; // ADR-0094: and so does the program run inside it
         a.unread = undefined; // ADR-0147 Amendment A: an ended agent is told nothing more
+        a.resources = undefined; // ADR-0197: nothing of it runs any more
         a.reach = undefined; // ADR-0175 decision 6: nor reached
         // ADR-0090: an ended agent can be asked nothing; its settings and commands are gone (the hub drops them too).
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
@@ -1698,6 +1709,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       startedMs: a.startedMs,
       endedMs: a.running ? undefined : a.sinceMs || undefined,
       session: a.session,
+      ...(a.resources ? { resources: a.resources } : {}),
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
       interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,

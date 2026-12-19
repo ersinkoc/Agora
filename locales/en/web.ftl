@@ -2669,6 +2669,11 @@ machine-cpu-label = CPU { $percent } % busy
 machine-ram = Memory
 machine-of = { $used } of { $total }
 machine-ram-label = Memory { $percent } % used
+# ADR-0197 (t-11669): what an agent uses on its machine, the same words in every place that shows it.
+agent-use-cpu-percent = { $percent }%
+agent-use-cpu-under-one = <1%
+agent-use-figure = { $value } CPU · { $size }
+agent-use-cpus = = { $count } CPUs
 machine-disk-workspaces = workspaces { $size }
 machine-disk-free = { $free } free of { $total }
 machine-disk-low = Low: { $free } free of { $total }
