@@ -975,6 +975,11 @@ reload went from 440 and 442 ms to 388 and 406 ms and the cached load from 277 a
 7 rounds on blackview). The script as it is now, on deabf8ebe with that change (blackview, window drawn p50 of 7): CPU ×1 cold 291,
 first reload 104, cached 67 ms; CPU ×4 cold 774, first reload 431, cached 248 ms, inside the budget.
 
+t-10982 parses an English or Turkish message when it is first shown, not the whole file at start: the source is indexed once with the
+regex Fluent's own reader splits it by, and each entry is parsed alone (a test holds every message in both languages to what the whole
+file gives). At ×4 the cached load went from 258 and 265 ms to 247 and 243 ms (two alternating pairs of 7 on blackview). What is left
+of it is the index pass over English's 5,304 entries, about 13 ms at ×4; parsing the messages a start shows is about 5 ms.
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)

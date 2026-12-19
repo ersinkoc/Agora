@@ -597,6 +597,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of the file failed after it (overlapping `act()` calls). Unchanged `987bbae43` failed the same way once (10 tests); the file passed
   alone 13 of 13, five times. The test polls on real timers (`pollMs` 1, `giveUpMs` 400). Find what the timed-out test waits on
   before raising a timeout.
+  More on blackview during t-10982 (2026-12-19, load 16 to 20, other agents' runs): the test takes about 270 ms alone but 3,159 ms
+  in a full run of 68c25be6c, and 1,071 and 1,204 ms in full runs with t-10982's i18n. With t-10982 the full run failed this way in 4
+  of 4 runs with the default reporter and passed in 3 others (two with `--reporter=verbose`); 68c25be6c passed 3 of 3. The same file
+  passed alone and with all of `src/components` (2 of 2), so the cause is still unknown.
 - On blackview during t-10597 (2026-12-18, private build of d4f498400 with the hub and terminal changes, two test threads),
   `agora` `tests/hub_takeover_standby.rs:697` (`a_standby_copy_takes_over_only_when_it_should`) failed once. The standby was
   still running 10 seconds after the stop request. All four tests in the target passed serially on ce6103678 with the terminal

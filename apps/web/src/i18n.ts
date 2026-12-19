@@ -29,20 +29,58 @@ export function loadLanguage(lang: string): Promise<void> {
   return pending;
 }
 
-const bundles = new Map<string, FluentBundle>();
+// A language's messages are parsed one at a time, when first asked for (t-10969/t-10982): parsing all of English's 5,304 at start took
+// ~32 ms of a cached first load at CPU x4. At first use the source is indexed with the regex Fluent's own resource reader splits it
+// by (one pass, no parsing): an entry runs from its `id =` at the start of a line to the next one, so a slice parses to exactly the
+// entry the whole file would give. The first of two entries with one id wins, as a bundle does without overrides.
+const RE_ENTRY_START = /^(-?[a-zA-Z][\w-]*) *= */gm;
+interface Lazy { bundle: FluentBundle; source: string; index?: Map<string, [number, number]>; read: Set<string> }
+const bundles = new Map<string, Lazy>();
 
-/** A language's bundle, parsed once; only called for a language whose messages are loaded. */
-function bundle(lang: string): FluentBundle {
+/** A language's bundle, nothing parsed yet; only called for a language whose messages are loaded. */
+function bundle(lang: string): Lazy {
   let b = bundles.get(lang);
   if (!b) {
-    b = new FluentBundle(lang, { useIsolating: false });
     // `SOURCES.en`, not `webEn` again: the minifier writes a string constant out at every use, and a second use put English's
     // 302 kB in the chunk twice (check-web-size.mjs now fails on that).
-    const errors = b.addResource(new FluentResource(SOURCES[lang] ?? SOURCES.en ?? ''));
-    if (errors.length > 0) console.error('locale errors', lang, errors);
+    b = { bundle: new FluentBundle(lang, { useIsolating: false }), source: SOURCES[lang] ?? SOURCES.en ?? '', read: new Set() };
     bundles.set(lang, b);
   }
   return b;
+}
+
+function indexOf(b: Lazy): Map<string, [number, number]> {
+  if (b.index) return b.index;
+  const starts: [string, number][] = [];
+  const re = new RegExp(RE_ENTRY_START.source, 'gm');
+  for (let m = re.exec(b.source); m; m = re.exec(b.source)) starts.push([m[1] as string, m.index]);
+  const index = new Map<string, [number, number]>();
+  starts.forEach(([id, start], i) => { if (!index.has(id)) index.set(id, [start, starts[i + 1]?.[1] ?? b.source.length]); });
+  return (b.index = index);
+}
+
+/** Parses the entry `id` (a message, or a term with its `-`) into the bundle once, with every message and term it refers to. */
+function read(b: Lazy, id: string): void {
+  if (b.read.has(id)) return;
+  b.read.add(id);
+  const at = indexOf(b).get(id);
+  if (!at) return;
+  const resource = new FluentResource(b.source.slice(at[0], at[1]));
+  const errors = b.bundle.addResource(resource);
+  if (errors.length > 0) console.error('locale errors', b.bundle.locales[0], errors);
+  const refs: string[] = [];
+  refsIn(resource.body, refs);
+  for (const ref of refs) read(b, ref);
+}
+
+// The messages (`{ other-id }`) and terms (`{ -term }`) a parsed entry refers to: Fluent resolves them in the same bundle when it formats.
+function refsIn(node: unknown, out: string[]): void {
+  if (Array.isArray(node)) { for (const n of node) refsIn(n, out); return; }
+  if (!node || typeof node !== 'object') return;
+  const n = node as { type?: unknown; name?: unknown };
+  if (n.type === 'mesg' && typeof n.name === 'string') out.push(n.name);
+  if (n.type === 'term' && typeof n.name === 'string') out.push(`-${n.name}`);
+  for (const v of Object.values(node)) if (v && typeof v === 'object') refsIn(v, out);
 }
 
 // `tr-TR` -> `tr`; anything without a translation is English.
@@ -63,7 +101,7 @@ export type LanguagePreference = 'system' | 'en' | 'tr';
 const PREFERENCE_KEY = 'ui.language';
 const listeners = new Set<() => void>();
 // English until the language asked for is loaded, so a message is never shown as its id.
-let chain: FluentBundle[] = [bundle('en')];
+let chain: Lazy[] = [bundle('en')];
 let language = 'en';
 /** The language last asked for, and the promise that draws it: `languageReady` resolves once the window speaks it (or English, if
  *  its messages could not be loaded). */
@@ -141,8 +179,9 @@ if (typeof window !== 'undefined') {
 
 export function t(id: string, args?: Record<string, FluentVariable>, errors?: Error[]): string {
   for (const b of chain) {
-    const msg = b.getMessage(id);
-    if (msg?.value) return b.formatPattern(msg.value, args, errors);
+    read(b, id);
+    const msg = b.bundle.getMessage(id);
+    if (msg?.value) return b.bundle.formatPattern(msg.value, args, errors);
   }
   return id; // a missing key is visible in the UI and caught by the test
 }
