@@ -656,6 +656,9 @@ pub(crate) fn output_within(
 /// - `credential-malformed` (detail: the kind): the `credentials.<kind>` line is malformed and passes nothing.
 /// - `credential-environment` (detail: the kind; `$names`): ADR-0162 (b): names it is given that its shipped manifest takes on a
 ///   descriptor go in its environment, because a manifest in the folder replaced the kind without `credential_fd_env`.
+/// - `credential-one-pipe` (detail: the kind; `$name`, `$names`): t-6741: the policy lists more than one login the kind reads from a
+///   descriptor; a start passes one, so `$name` (the one the tool takes, `credential_fd_first`, else the first in the kind's own
+///   `credential_env` order) goes on the pipe and `$names` are set nowhere.
 fn credential_checks(
     manifests_dir: &Path,
     store: &crate::credentials::SecretStore,
@@ -730,6 +733,24 @@ fn credential_checks(
                     in_env.join(", "),
                     &own[0],
                 );
+            }
+            // t-6741: a start passes one descriptor (the one the launch picks the same way); the others are set nowhere.
+            let on_fd: Vec<&str> = given
+                .iter()
+                .filter(|n| fd_now.contains_key(*n))
+                .map(String::as_str)
+                .collect();
+            let chosen = l
+                .manifest
+                .accounts
+                .as_ref()
+                .and_then(|a| a.descriptor_login(&on_fd));
+            if let (true, Some(chosen)) = (
+                agora_platform::PASSES_DESCRIPTORS && on_fd.len() > 1,
+                chosen,
+            ) {
+                let rest: Vec<&str> = on_fd.iter().copied().filter(|n| *n != chosen).collect();
+                push("credential-one-pipe", Status::Warn, rest.join(", "), chosen);
             }
             continue;
         }
@@ -3487,6 +3508,52 @@ mod tests {
             descriptor_logins_in_use(&m),
             agora_platform::PASSES_DESCRIPTORS
         );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-6741: with both of Claude Code's logins listed and stored, doctor says which one an agent gets on the pipe (its API key, what
+    /// Claude Code takes when it has both, whatever the order listed) and that the other is set nowhere; with one listed, nothing.
+    #[test]
+    fn two_descriptor_logins_listed_say_which_one_the_agent_gets() {
+        let d = tmp("credential-one-pipe");
+        let m = d.join("m");
+        std::fs::create_dir_all(&m).unwrap();
+        let store = crate::credentials::SecretStore::in_data(&d);
+        for (n, v) in [
+            ("ANTHROPIC_API_KEY", "sk-hidden-1"),
+            ("CLAUDE_CODE_OAUTH_TOKEN", "tok-hidden-2"),
+        ] {
+            store
+                .set(n, &crate::credentials::Secret::new(v).unwrap())
+                .unwrap();
+        }
+        let checks = |line: &str| {
+            std::fs::write(d.join("policy"), line).unwrap();
+            let policy = crate::daemon::read_policy(&d.join("policy"));
+            credential_checks(&m, &store, &policy, false, |_| None)
+        };
+        // Listed OAuth first: Claude Code still gets its API key on the pipe (`credential_fd_first`, what it takes when it has both).
+        let c = checks("credentials.claude-code = CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY\n");
+        let one = c.iter().find(|c| c.id == "credential-one-pipe");
+        if agora_platform::PASSES_DESCRIPTORS {
+            let one = one.unwrap_or_else(|| panic!("{c:?}"));
+            assert_eq!(one.detail, "claude-code");
+            assert!(
+                one.args
+                    .contains(&("name", "ANTHROPIC_API_KEY".to_string())),
+                "{one:?}"
+            );
+            assert!(
+                one.args
+                    .contains(&("names", "CLAUDE_CODE_OAUTH_TOKEN".to_string())),
+                "{one:?}"
+            );
+            assert!(!format!("{c:?}").contains("hidden"), "never a value: {c:?}");
+        } else {
+            assert!(one.is_none(), "{c:?}");
+        }
+        let c = checks("credentials.claude-code = CLAUDE_CODE_OAUTH_TOKEN\n");
+        assert!(!c.iter().any(|c| c.id == "credential-one-pipe"), "{c:?}");
         let _ = std::fs::remove_dir_all(d);
     }
 

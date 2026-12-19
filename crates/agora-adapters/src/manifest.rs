@@ -43,7 +43,8 @@ use serde::Deserialize;
 /// (ADR-0190).
 /// 43: `{config_dir}` may start a `[usage.file]` or `[session.file]` glob: the run's account folder when it was started in one
 /// (`[accounts] config_dir_env`, ADR-0134), else the kind's `[sessions] config_dir` (t-6641).
-pub const ENGINE_VERSION: u32 = 43;
+/// 44: `[accounts] credential_fd_env` may name two logins (t-6741): a start still passes one, the others are set nowhere.
+pub const ENGINE_VERSION: u32 = 44;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -778,8 +779,9 @@ pub struct QuotaCommand {
 /// ADR-0084: most names `[accounts] credential_env` may list, and the longest one.
 pub const MAX_CREDENTIAL_ENV: usize = 8;
 pub const MAX_CREDENTIAL_NAME: usize = 64;
-/// ADR-0162 (b): a start passes one descriptor, so a kind names at most one login for one.
-pub const MAX_CREDENTIAL_FD_ENV: usize = 1;
+/// ADR-0162 (b): the most logins a kind reads from a descriptor. A start passes one descriptor (t-6741): when the policy lists more
+/// than one of them, one goes on the pipe and the others are set nowhere, so the tool gets exactly one login.
+pub const MAX_CREDENTIAL_FD_ENV: usize = 2;
 
 /// `[accounts]` (ADR-0084, ADR-0134).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -804,9 +806,28 @@ pub struct Accounts {
     pub default_login: Option<DefaultLoginFormat>,
     /// ADR-0162 (b): for a name of `credential_env`, the variable that tells the agent which inherited descriptor to read that login
     /// from. Where the node can pass one, the login goes into a pipe and only this variable (the descriptor's number, no secret) is
-    /// set; the name itself is not. At most one ([`MAX_CREDENTIAL_FD_ENV`]); only variables checked on a real version of the agent.
+    /// set; the name itself is not. At most [`MAX_CREDENTIAL_FD_ENV`]; only variables checked on a real version of the agent.
     #[serde(default)]
     pub credential_fd_env: BTreeMap<String, String>,
+    /// t-6741 (engine 44): of the logins in `credential_fd_env`, the one that goes on the pipe when the policy lists more than one (a
+    /// start passes one descriptor; the others are set nowhere): the one the tool itself uses when it has several, checked on a real
+    /// release. Without it, the first of `credential_fd_env`'s logins in `credential_env`'s order.
+    #[serde(default)]
+    pub credential_fd_first: Option<String>,
+}
+
+impl Accounts {
+    /// t-6741: of `listed` (the policy's logins for the kind), the one a start passes on its descriptor: the kind's
+    /// `credential_fd_first` when listed, else the first of the kind's own `credential_env` order that is listed and has a descriptor
+    /// (never the order the policy lists them in); `None` when none has one.
+    pub fn descriptor_login<'a>(&self, listed: &[&'a str]) -> Option<&'a str> {
+        let on_fd = |n: &str| self.credential_fd_env.contains_key(n);
+        let pick = |name: &str| listed.iter().copied().find(|l| *l == name && on_fd(l));
+        self.credential_fd_first
+            .as_deref()
+            .and_then(pick)
+            .or_else(|| self.credential_env.iter().find_map(|n| pick(n)))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -2038,7 +2059,9 @@ impl Manifest {
             let fd_ok = a.credential_fd_env.is_empty()
                 || (self.min_engine >= 25
                     && !by_adapter
-                    && a.credential_fd_env.len() <= MAX_CREDENTIAL_FD_ENV
+                    && (a.credential_fd_env.len() <= 1
+                        || (self.min_engine >= 44
+                            && a.credential_fd_env.len() <= MAX_CREDENTIAL_FD_ENV))
                     && a.credential_fd_env.iter().all(|(name, var)| {
                         a.credential_env.contains(name)
                             && credential_name_ok(var)
@@ -2051,6 +2074,13 @@ impl Manifest {
                     }));
             if !fd_ok {
                 return Err(invalid("accounts.credential_fd_env"));
+            }
+            // t-6741: the preferred login is one of the kind's descriptor logins, from engine 44.
+            if a.credential_fd_first
+                .as_ref()
+                .is_some_and(|f| self.min_engine < 44 || !a.credential_fd_env.contains_key(f))
+            {
+                return Err(invalid("accounts.credential_fd_first"));
             }
             // ADR-0134: one plain variable name, not reserved and not one of the kind's credential names (which are scrubbed).
             if a.config_dir_env.as_deref().is_some_and(|n| {
@@ -3516,10 +3546,41 @@ mod launch_tests {
             (25, "{ K_KEY = \"1FD\" }"),
             (25, "{ K_KEY = \"\" }"),
             (25, "{ K_KEY = \"K_FD\", K_TOKEN = \"k_fd\" }"),
-            (25, "{ K_KEY = \"K_FD\", K_TOKEN = \"K_FD2\" }"),
+            // t-6741: two logins on descriptors need engine 44, each with a variable of its own.
+            (43, "{ K_KEY = \"K_FD\", K_TOKEN = \"K_FD2\" }"),
+            (44, "{ K_KEY = \"K_FD\", K_TOKEN = \"K_FD\" }"),
         ] {
             assert!(with_fd(engine, bad).is_err(), "{engine} {bad}");
         }
+        let two =
+            with_fd(44, "{ K_KEY = \"K_FD\", K_TOKEN = \"K_FD2\" }").expect("two from engine 44");
+        let accounts = two.accounts.unwrap();
+        assert_eq!(accounts.credential_fd_env.len(), 2);
+        // Without a preference, the kind's own order decides (`credential_env`: K_TOKEN, K_KEY), never the policy's; with one, it
+        // wins when listed.
+        assert_eq!(
+            accounts.descriptor_login(&["K_TOKEN", "K_KEY"]),
+            Some("K_TOKEN")
+        );
+        assert_eq!(
+            accounts.descriptor_login(&["K_KEY", "K_TOKEN"]),
+            Some("K_TOKEN")
+        );
+        let prefer = |fds: &str, first: &str| {
+            with_fd(44, &format!("{fds}\ncredential_fd_first = \"{first}\""))
+        };
+        let preferring =
+            prefer("{ K_KEY = \"K_FD\", K_TOKEN = \"K_FD2\" }", "K_KEY").expect("a preference");
+        let accounts = preferring.accounts.unwrap();
+        assert_eq!(
+            accounts.descriptor_login(&["K_TOKEN", "K_KEY"]),
+            Some("K_KEY")
+        );
+        assert_eq!(accounts.descriptor_login(&["K_TOKEN"]), Some("K_TOKEN"));
+        assert_eq!(accounts.descriptor_login(&["OTHER"]), None);
+        // It must be one of the descriptor logins, and needs engine 44.
+        assert!(prefer("{ K_KEY = \"K_FD\" }", "K_TOKEN").is_err());
+        assert!(with_fd(43, "{ K_KEY = \"K_FD\" }\ncredential_fd_first = \"K_KEY\"").is_err());
         // t-5253: a kind an adapter starts never declares one (the adapter does not pass the descriptor on).
         let acp = |extra: &str| {
             Manifest::parse(&format!(

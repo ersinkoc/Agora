@@ -288,14 +288,28 @@ impl Supervisor {
                 // is then set nowhere (not even from what the node inherited), only the descriptor's variable.
                 let fd_vars = self.credential_fd_vars(kind);
                 let held = cfg.sandbox.is_none() && !extras.not_held;
+                let descriptor =
+                    self.login_route(id, held) == crate::holder::LoginRoute::Descriptor;
+                // t-6741: a start passes one descriptor: the login the kind's tool itself takes when it has several
+                // (`credential_fd_first`), else the first in its own `credential_env` order, never the policy's
+                // ([`agora_adapters::manifest::Accounts::descriptor_login`]).
+                let listed: Vec<&str> = plan.set.iter().map(|(n, _)| n.as_str()).collect();
+                let on_pipe = self
+                    .kinds
+                    .get(kind)
+                    .and_then(|k| k.manifest.accounts.as_ref())
+                    .and_then(|a| a.descriptor_login(&listed))
+                    .map(str::to_owned);
                 for (name, value) in plan.set {
                     cfg.env.retain(|(k, _)| k != &name);
                     match fd_vars.get(&name) {
-                        Some(var)
-                            if cfg.pass.is_none()
-                                && self.login_route(id, held)
-                                    == crate::holder::LoginRoute::Descriptor =>
-                        {
+                        // Another login the kind reads from a descriptor, listed too, is set nowhere (neither its name nor its
+                        // descriptor's variable): the tool gets the one on the pipe, never one in the environment beside it.
+                        Some(var) if descriptor && on_pipe.as_deref() != Some(name.as_str()) => {
+                            cfg.env.retain(|(k, _)| k != var);
+                            cfg.env_remove.push(name);
+                        }
+                        Some(var) if descriptor && cfg.pass.is_none() => {
                             let pass =
                                 agora_platform::pass_bytes(var, value.expose().as_bytes().to_vec())
                                     .map_err(|e| SupervisorError::Spawn(e.to_string()))?;

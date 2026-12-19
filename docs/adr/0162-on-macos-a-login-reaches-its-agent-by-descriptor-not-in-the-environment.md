@@ -126,7 +126,12 @@ Windows, so the start change is designed once for every system.
   (a made-up key, a loopback endpoint that logged only whether the key matched) sends the key it reads from
   `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`, sends none when that descriptor is closed, and prefers `ANTHROPIC_API_KEY` when both are set;
   it keeps the descriptor open without close-on-exec, which leaves its children a pipe already at its end. Its manifest declares
-  `ANTHROPIC_API_KEY` (engine 25). Its OAuth token (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`) is a follow-up: one entry per kind.
+  `ANTHROPIC_API_KEY` (engine 25). Its OAuth token followed (t-6741, engine 44): checked the same way on Claude Code 2.1.353 (Linux,
+  2026-12-19), it sends `Authorization: Bearer` with the token read from `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`, nothing when that
+  descriptor is closed, and only the API key when both are on descriptors. A start still passes one descriptor (no holder link
+  change): with both listed, the API key goes on the pipe (`credential_fd_first`; checked: with the OAuth token in its environment and
+  the API key on a descriptor, the shape before, it sent only the API key, so the login and bill stay the same on update) and the
+  OAuth token is set nowhere; `agora doctor` says which.
 - **Step 3, adapter kinds** (t-5253): **a login of a kind an adapter starts stays in the environment.** Measured on macOS with
   `@agentclientprotocol/claude-agent-acp` 0.113.0 (Claude Agent SDK 0.3.331, Node 24.13.0) and a stand-in script for the `claude` it
   starts, a made-up key and no endpoint: the adapter itself reads the key on its descriptor, but the SDK starts `claude` with three

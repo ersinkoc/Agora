@@ -407,6 +407,69 @@ fn a_confined_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
     assert_login_on_a_descriptor(&s, "sandbox = worktree\ncredentials.crd = CRD_KEY\n", "d2");
 }
 
+/// t-6741 (engine 44): a kind that reads two logins from descriptors, both listed for it. A start passes one descriptor: the kind's
+/// `credential_fd_first`, else the first in its own `credential_env` order, whatever the order the policy lists them in, goes on the
+/// pipe; the other is set nowhere (neither its name nor its descriptor's variable), so the tool gets one login and none in its
+/// environment.
+#[test]
+fn of_two_logins_on_descriptors_both_listed_one_goes_on_the_pipe_and_the_other_nowhere() {
+    let s = Setup::new("fd-two");
+    s.put("CRD_TOKEN", "token-value");
+    s.put("CRD_KEY", "key-value");
+    std::env::set_var("CRD_TOKEN", "node-env-token");
+    std::env::set_var("CRD_KEY", "node-env-key");
+    let script = "env > probe.tmp && mv probe.tmp probe.txt; \
+         cat \"/dev/fd/${CRD_TOKEN_FD:-${CRD_KEY_FD}}\" > fd.tmp 2> fd.err; mv fd.tmp fd.txt; sleep 60";
+    let launch = serde_json::to_string(&["/bin/sh", "-c", script]).unwrap();
+    let mut sup = s.supervisor(
+        "credentials.crd = CRD_KEY, CRD_TOKEN\ncredentials.crf = CRD_TOKEN, CRD_KEY\n",
+        &[],
+    );
+    sup.register(
+        Manifest::parse(&format!(
+            "kind = \"crd\"\ndisplay_name = \"crd\"\nversion = \"1\"\nmin_engine = 44\n[process]\nlaunch = {launch}\n\
+             [accounts]\ncredential_env = [\"CRD_TOKEN\", \"CRD_KEY\"]\n\
+             credential_fd_env = {{ CRD_TOKEN = \"CRD_TOKEN_FD\", CRD_KEY = \"CRD_KEY_FD\" }}\n"
+        ))
+        .unwrap(),
+    );
+    sup.start(&s.request("crd", "d5"), Instant::now()).unwrap();
+    let env = s.probe("d5");
+    for gone in ["CRD_TOKEN", "CRD_KEY", "CRD_KEY_FD"] {
+        assert!(!names(&env, gone), "{gone}: {env:?}");
+    }
+    assert!(names(&env, "CRD_TOKEN_FD"), "{env:?}");
+    assert!(env.iter().all(|l| !l.contains("-value")), "{env:?}");
+    assert_eq!(s.read("d5", "fd.txt"), "token-value");
+    // With the kind's own preference (`credential_fd_first`), that login goes on the pipe whatever the order listed.
+    sup.register(
+        Manifest::parse(&format!(
+            "kind = \"crf\"\ndisplay_name = \"crf\"\nversion = \"1\"\nmin_engine = 44\n[process]\nlaunch = {launch}\n\
+             [accounts]\ncredential_env = [\"CRD_TOKEN\", \"CRD_KEY\"]\n\
+             credential_fd_env = {{ CRD_TOKEN = \"CRD_TOKEN_FD\", CRD_KEY = \"CRD_KEY_FD\" }}\ncredential_fd_first = \"CRD_KEY\"\n"
+        ))
+        .unwrap(),
+    );
+    sup.start(&s.request("crf", "d6"), Instant::now()).unwrap();
+    let env = s.probe("d6");
+    for gone in ["CRD_TOKEN", "CRD_KEY", "CRD_TOKEN_FD"] {
+        assert!(!names(&env, gone), "{gone}: {env:?}");
+    }
+    assert!(names(&env, "CRD_KEY_FD"), "{env:?}");
+    assert!(env.iter().all(|l| !l.contains("-value")), "{env:?}");
+    assert_eq!(s.read("d6", "fd.txt"), "key-value");
+    for id in sup
+        .list()
+        .iter()
+        .map(|a| a.id.clone())
+        .collect::<Vec<AgentId>>()
+    {
+        sup.stop(&id).unwrap();
+    }
+    std::env::remove_var("CRD_TOKEN");
+    std::env::remove_var("CRD_KEY");
+}
+
 #[test]
 fn a_kind_not_listed_for_its_descriptor_login_gets_neither_the_pipe_nor_the_name() {
     let s = Setup::new("fd-unlisted");

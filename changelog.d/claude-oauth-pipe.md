@@ -1,0 +1,1 @@
+- Claude Code's sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`) now reaches it on a private pipe, as its API key already did, never in its environment. If you list both for it, it keeps getting the API key, as before (that is what Claude Code uses when it has both), and the sign-in token is no longer passed beside it; `agora doctor` says so.

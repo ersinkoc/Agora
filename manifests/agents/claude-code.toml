@@ -2,9 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.19.1"
+version = "2026.12.19.2"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
-min_engine = 43
+min_engine = 44
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -64,7 +64,14 @@ credential_env = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
 # ADR-0162 (b): the API key reaches it on an inherited pipe, not in its environment (engine 25). Checked against Claude Code 2.1.337 on
 # Linux with a made-up key and a loopback endpoint (t-5251): it sends the key read from the descriptor, sends none when the descriptor
 # is closed, and prefers ANTHROPIC_API_KEY when both are set (so the node sets that name nowhere then).
-credential_fd_env = { ANTHROPIC_API_KEY = "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR" }
+# t-6741 (engine 44): its OAuth token too. Checked against Claude Code 2.1.353 on Linux, 2026-12-19, with a made-up token, a scratch
+# HOME and CLAUDE_CONFIG_DIR and a loopback endpoint: it sends `Authorization: Bearer` with the token read from the descriptor, sends
+# nothing ("Not logged in") when the descriptor is closed, and with both on descriptors sends only the API key. A start passes one
+# descriptor: with both listed, the API key goes on the pipe and the OAuth token is set nowhere. That is what it uses with both, also in
+# the shape before engine 44 (the OAuth token in its environment and the API key on a descriptor: only `x-api-key` was sent), so a
+# machine listing both keeps the same login and bill on update.
+credential_fd_env = { ANTHROPIC_API_KEY = "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", CLAUDE_CODE_OAUTH_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR" }
+credential_fd_first = "ANTHROPIC_API_KEY"
 
 [mcp]
 # `claude --mcp-config <file>` (checked against Claude Code 2.1.319).
