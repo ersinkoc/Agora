@@ -321,6 +321,12 @@ html:has(.phone) body { overscroll-behavior: none; }
 .key-bar__key:last-child { border-start-end-radius: var(--radius-s); border-end-end-radius: var(--radius-s); }
 .key-bar__key:active { background: var(--surface-1); }
 .key-bar__key[aria-pressed='true'] { position: relative; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* t-11071: when one row of finger-wide keys does not fit (a 320 px phone, or 360 px with a long Paste word), a row that scrolled hid
+   Paste past the edge. KeyBar measures and sets data-rows; the keys then take two rows, Esc, Tab, Ctrl and Paste over the four arrows. */
+.key-bar[data-rows='2'] { flex-wrap: wrap; overflow-x: visible; }
+.key-bar[data-rows='2'] .key-bar__key { flex: 1 0 calc(25% - 1px); border-radius: 0; }
+.key-bar[data-rows='2'] .key-bar__key:has(svg) { order: 1; margin-top: -1px; }
+.key-bar[data-rows='2'] .key-bar__key--word { flex-basis: auto; }
 
 /* A phone held sideways: the height is what is short, so the bars are as slim as a finger allows. */
 @media (max-height: 500px) {

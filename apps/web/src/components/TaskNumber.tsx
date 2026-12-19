@@ -20,7 +20,7 @@ export function TaskNumber({ id, className = '' }: { id: string; className?: str
   const shown = visible(id);
   const label = t(copied ? 'task-number-copied' : 'task-number-copy', { id: shown });
   return <button type="button" dir="ltr" data-task-number={id} aria-label={label} title={label}
-    className={`inline-flex shrink-0 items-center gap-1 rounded-xs font-mono text-caption text-muted tabular-nums hover:text-strong pointer-coarse:min-h-11 ${className}`}
+    className={`inline-flex shrink-0 items-center gap-1 rounded-xs font-mono text-caption text-muted tabular-nums hover:text-strong pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center ${className}`}
     onClick={event => {
       event.stopPropagation();
       const mine = ++gen.current;

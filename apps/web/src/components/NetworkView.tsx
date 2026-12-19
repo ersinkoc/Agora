@@ -171,7 +171,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   return <div ref={view} tabIndex={-1} className="machines">
     {!selected && <>
       <div className="machines__head">
-        <p className="muted m-0 min-w-0 flex-1">{t('machines-intro')}</p>
+        {/* t-11071: the intro keeps a readable width (16rem); the buttons wrap under it rather than squeezing it to a word a line. */}
+        <p className="muted m-0 min-w-0 flex-[1_1_16rem]">{t('machines-intro')}</p>
         {offers && offers.byMachine.size > 1 && <Button onClick={(event) => setFleet({
           opener: event.currentTarget,
           entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),

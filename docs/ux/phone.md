@@ -144,7 +144,9 @@ phone. A phone is trusted like any device: a card on another trusted device, or 
 ## The terminal key bar
 
 On a touch screen (`pointer: coarse`, a phone or a tablet) every terminal has one row of keys under it: **Esc**, **Tab**, **Ctrl**,
-the four arrows and **Paste**. Paste is as wide as its word, so a longer word ("Yapıştır") is never cut (t-6579).
+the four arrows and **Paste**. Paste is as wide as its word, so a longer word ("Yapıştır") is never cut (t-6579). When one row of
+44 px keys does not fit (a 320 px phone, or 360 px with "Yapıştır"), they take two rows: Esc, Tab, Ctrl and Paste over the four arrows
+(t-11071; before, the row scrolled and hid Paste past the edge).
 
 | Key | Sends |
 | --- | --- |
@@ -187,6 +189,8 @@ approvals do.
 
 ## Checked by
 
+`scripts/e2e-phone-frame.mjs` also checks the key bar at 320 × 640 and 360 × 740 (every key on the screen and a finger wide), a
+board card's task number at 44 px on a touch screen, and that the file browser shows no key hints there (t-11071).
 `scripts/e2e-phone.mjs` at 360 × 740, 390 × 844, 844 × 390 and 768 × 1024 on an emulated touch screen, and with the High
 contrast and Large text themes at 360 and 390 px (44 px targets, the key bar fits); screenshots in both themes
 in `docs/screenshots/phone/`; the needs-you bar in `docs/screenshots/phone-needs-bar/` (390 × 844, both themes; 360 px and Turkish too). `scripts/e2e-phone-changes.mjs` opens the review screen and the file browser at 390 × 844 and the

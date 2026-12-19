@@ -352,7 +352,8 @@ export function FilesView({ files, load, changed, compact = false, held }: {
           <div className="grid flex-1 place-items-center p-6 text-center">
             <div className="grid gap-2">
               <p className="muted m-0">{t('files-pick')}</p>
-              {!compact && <p className="m-0 flex items-center justify-center gap-1.5 text-xs text-muted"><span className="ide-kbd">/</span>{t('files-key-filter')}<span className="ide-kbd ms-2">Ctrl F</span>{t('files-key-find')}</p>}
+              {/* t-11071: key hints only where there is a keyboard to press them; a touch screen has none. */}
+              {!compact && <p className="m-0 flex items-center justify-center gap-1.5 text-xs text-muted pointer-coarse:hidden"><span className="ide-kbd">/</span>{t('files-key-filter')}<span className="ide-kbd ms-2">Ctrl F</span>{t('files-key-find')}</p>}
             </div>
           </div>
         ) : (

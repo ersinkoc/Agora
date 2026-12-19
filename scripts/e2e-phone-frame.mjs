@@ -14,6 +14,9 @@
 //   5. Agents' grouping tabs and Board's column tabs each take a finger, 44 px both ways (t-5395).
 //   6. Team chat's All messages lists a flow's message to the person and an accepted task's notice among the messages, newest first,
 //      none wider than the screen (t-6613, the demo's `?demo-flow-message`), at every size and in both languages.
+//   7. The t-11020 walk's small faults (t-11071): at 320 × 640 and 360 × 740, in English and Turkish, every key of the terminal's key
+//      bar is on the screen and a finger wide (two rows when one does not fit), and the file browser shows no key hints; at 390 × 844 a card's
+//      task number is a finger wide, and with Update machines… offered the Machines intro keeps its width.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-frame.mjs
@@ -152,6 +155,54 @@ try {
         await ctx.close();
       }
     }
+  }
+  // t-11071 (the t-11020 phone walk's small faults), on an emulated touch screen.
+  for (const [w, h] of [[320, 640], [360, 740]]) {
+    for (const lang of ['en', 'tr']) {
+      const tag = `${w}×${h} ${lang}`;
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+      ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
+      await ctx.addInitScript(([l, origin]) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', l); localStorage.setItem('agora.attention.mode', 'off'); }, [lang, new URL(base).origin]);
+      const page = await ctx.newPage();
+      await page.goto(`${base}#/agent/a1`);
+      await page.waitForSelector('.key-bar', { timeout: 60000 });
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(400);
+      // Every key of the terminal's key bar is on the screen and a finger wide: when one row does not fit, it takes two rather than scroll Paste
+      // past the edge.
+      const bar = await page.$eval('.key-bar', (b) => ({ scrolls: b.scrollWidth > b.clientWidth + 1, screen: document.documentElement.clientWidth,
+        keys: [...b.querySelectorAll('button')].map((k) => { const r = k.getBoundingClientRect(); return { name: k.getAttribute('aria-label') ?? k.textContent, l: r.left, r: r.right, w: r.width, h: r.height }; }) }));
+      const off = bar.keys.filter((k) => k.l < -0.5 || k.r > bar.screen + 0.5).map((k) => k.name);
+      const small = bar.keys.filter((k) => k.w < 43.5 || k.h < 43.5).map((k) => `${k.name} ${Math.round(k.w)}×${Math.round(k.h)}`);
+      check(!bar.scrolls && off.length === 0 && small.length === 0 && bar.keys.length >= 7,
+        `${tag}: every key of the key bar is on the screen and takes a finger${off.length ? ` (off: ${off.join(', ')})` : ''}${small.length ? ` (small: ${small.join(', ')})` : ''}`);
+      if (shots && w === 320 && lang === 'en') await page.screenshot({ path: join(shots, 'phone-keybar-320-dark.png') });
+      // The file browser's key hints (/ and Ctrl F) are for a keyboard; a touch screen does not show them.
+      await page.locator('.phone__main button[aria-label="Files"], .phone__main button[aria-label="Dosyalar"]').first().click();
+      await page.waitForTimeout(800);
+      const hints = await page.evaluate(() => [...document.querySelectorAll('.ide-kbd')].filter((k) => k.getClientRects().length > 0).map((k) => k.textContent));
+      check(hints.length === 0, `${tag}: the file browser shows no key hints on a touch screen${hints.length ? ` (${hints.join(', ')})` : ''}`);
+      await ctx.close();
+    }
+  }
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    ctx.on('weberror', (event) => check(false, `390×844: uncaught page error: ${event.error()}`));
+    await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'en'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
+    // A board card's task number copies it: on a touch screen it takes a finger both ways, not only in height.
+    const board = await open(ctx, '#/board');
+    const numbers = await board.$$eval('[data-task-number]', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
+    check(numbers.length > 0 && numbers.every(([nw, nh]) => nw >= 44 && nh >= 44), `390×844: a card's task number takes a finger (${numbers.map(([nw, nh]) => `${nw}×${nh}`).join(' ')})`);
+    await board.close();
+    // With Update machines… offered, the Machines intro keeps a readable width; the buttons wrap under it (`?demo-update`).
+    const machines = await ctx.newPage();
+    await machines.goto(`${base}?demo-update#/machines`);
+    await machines.waitForSelector('.machines__head', { timeout: 60000 });
+    await machines.waitForTimeout(600);
+    const intro = await machines.$eval('.machines__head > p', (p) => ({ w: p.getBoundingClientRect().width, lines: Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)) }));
+    check(intro.w >= 250 && intro.lines <= 4, `390×844: the Machines intro keeps its width beside Update machines… (${Math.round(intro.w)} px, ${intro.lines} lines)`);
+    if (shots) await machines.screenshot({ path: join(shots, 'phone-machines-update-dark.png') });
+    await ctx.close();
   }
 } finally {
   await browser.close();
