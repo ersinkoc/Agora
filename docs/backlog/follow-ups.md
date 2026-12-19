@@ -586,7 +586,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     `a_registry_kind_that_fetches_starts_only_when_a_device_signed_its_start` and
     `the_terminal_console_follows_a_chat_agents_conversation_sends_a_request_and_stops_it` (`node.timeout`). The relayed test alone,
     8 copies: 40 of 40 with 4 busy loops, 0 of 40 with 16 (about 107 s a run). A start starved past its deadline far above the canary's
-    load; nothing changed.
+    load; nothing changed. Where a start's time goes (agent-59, 2026-12-19, t-10916: temporary timing prints along the path, client →
+    hub → uplink → control socket → `execute` → back, never committed; 8 copies pinned to two CPUs): unloaded a start takes 0.49 s,
+    with 4 busy loops 3.8 to 4.1 s (8 of 8), with 16 busy loops 5.9 to 6.3 s (8 of 8 this time, 15 s a round). The hub never takes more
+    than 25 ms of it at any load (routing in, writing to the node, the answer back), nor does the uplink. About 90% of it is
+    `ControlContext::reload_manifests`, which every `AgentStart` (and `AgentKinds`, `AgentLaunch`, `AgentResume`, `AgentRestart`,
+    `AgentPromptLaunch`, `AgentPromptReview`) runs first: it parses all 48 kinds again (registry and built-in) and rebuilds every kind's
+    detector under the supervisor lock (`register_loaded`). With 4 loops that is 3.0 s of parsing plus 0.66 s under the lock; with 16,
+    4.3 s plus 1.2 s. Git and the spawn take the rest (0.2 to 0.45 s). So the failures were not a starvation in the hub's or the node's
+    start path: they came from the debug build's per-start manifest reload, slowed by a starved CPU. In a release build the same reload
+    costs 12 ms per start on a free CPU (7.4 ms of parsing, 4.6 ms of detectors under the supervisor lock), against `agora-bench
+    pipeline`'s 75 ms start. That is about 16% of a start, and its lock time holds up the supervisor tick and every command behind it.
+    No test timeout was widened. A small product change is worth doing, with a benchmark: reload only when the manifests folder or the
+    kept rule list changed since the last load (file names, sizes, mtimes, the list's version), and build the detectors before taking the
+    lock.
 - Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
   4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
   load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under
