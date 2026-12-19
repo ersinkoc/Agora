@@ -13,10 +13,6 @@ const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
 
-fn state_of(a: &AgentSnapshot) -> AgentState {
-    AgentState::try_from(a.state).unwrap_or(AgentState::Unspecified)
-}
-
 /// The state colors follow the design tokens: working accent, needs-you warm, idle and finished quiet.
 fn paint(state: AgentState, on: bool) -> (&'static str, &'static str) {
     if !on {
@@ -294,10 +290,11 @@ pub fn render(
         );
         out.push(format!("  {on}!{off} {line}"));
     }
+    // An agent whose machine is away is not known to wait now (t-10874).
     for a in s
         .agents
         .iter()
-        .filter(|a| a.running && state_of(a) == AgentState::Blocked)
+        .filter(|a| a.running && crate::split::shown_state(s, a) == AgentState::Blocked)
     {
         waiting += 1;
         let line = t(
@@ -347,7 +344,7 @@ pub fn render(
         };
         out.push(format!("{bold}{}{reset}", visible(&name)));
         for (a, depth) in helper_order(&agents) {
-            let st = state_of(a);
+            let st = crate::split::shown_state(s, a);
             let (on, off) = paint(st, color);
             let marker = if color { "●" } else { "*" };
             let pointer = if keys && a.agent_id == selected {
@@ -355,7 +352,12 @@ pub fn render(
             } else {
                 " "
             };
-            let word = state_text(st, t);
+            // The window's "Machine away" (t-10753), never the state it last reported as if it were now.
+            let word = if a.running && crate::split::machine_offline(s, &a.node_id) {
+                t(key!("tui-state-unreachable"), &[])
+            } else {
+                state_text(st, t)
+            };
             // A helper sits under the agent that started it (ADR-0057) and says so.
             let indent = "  ".repeat(depth);
             let by = started_by(a, s, t).map_or_else(String::new, |by| format!("  {by}"));
@@ -1574,9 +1576,12 @@ mod tests {
             lines[project + 1].contains("agent-1")
                 && lines[project + 1].contains("tui-state-needs-you")
         );
+        // Its machine (vps) is offline: what it last reported (working) is not known now (t-10874).
         assert!(
             lines[project + 2].contains("agent-2")
-                && lines[project + 2].contains("tui-state-working")
+                && lines[project + 2].contains("tui-state-unreachable[]")
+                && !lines[project + 2].contains("tui-state-working"),
+            "{text}"
         );
         assert!(text.contains("vps") && text.contains("tui-offline[]"));
         assert!(text.contains("tui-hint-answer[]"), "{text}");

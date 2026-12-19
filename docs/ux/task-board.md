@@ -187,7 +187,8 @@ place, and says what follows (they move to Done, tasks that wait on them can sta
 window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had when it was chosen:
 a report that changed since then is not accepted unread (it is skipped, or its board refuses it as stale). The dialog counts the run,
 and **Stop** keeps what is already accepted; closing it leaves the run going, with its count in the bar. The result says how many were
-accepted and why each other one was not, and those stay chosen. Return stays one card at a time. A machine's own board signs each
+accepted and why each other one was not, and those stay chosen. Return stays one card at a time. Accept several is the window's
+only: the terminal client accepts one report at a time (`r`, then `a`). A machine's own board signs each
 decision right before its own send, as its card's Accept does.
 
 Members see accepted-task notices in **Team chat** for the shared projects they can access. The owner chooses each project's channel

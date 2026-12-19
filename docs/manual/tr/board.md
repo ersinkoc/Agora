@@ -25,6 +25,7 @@ Geri gönderme kendi başına ajana görev talimatı iletmez. Ajan karar bekleye
 Birden fazla raporu birlikte kabul etmek için İnceleme sütununun başında **Birkaçını seç** seçeneğini kullanın.
 Kartları tek tek veya **N tanesinin hepsini seç** ile topluca seçin. Ardından **N görevi kabul et…** seçeneğini kullanın.
 Onaylamadan önce her raporu listede görebilirsiniz. Seçtikten sonra değişen rapor kabul edilmez.
+**Birkaçını seç** yalnızca web penceresindedir. Terminal istemcisi raporları tek tek kabul eder.
 
 ## Görev verme
 

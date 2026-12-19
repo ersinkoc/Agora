@@ -54,7 +54,8 @@ tui-state-needs-you = Sizi bekliyor
 tui-state-idle = Boşta
 tui-state-finished = Bitti
 tui-state-failed = Hatayla bitti
-tui-state-unreachable = çevrimdışı
+# A running agent whose machine is not connected: what it last did is not known now (the window's agent-machine-away).
+tui-state-unreachable = Makine uzakta
 tui-agent-on = { $machine } üzerinde
 tui-agent-on-in = { $machine } üzerinde, { $folder } içinde
 tui-agent-changes = { $files } dosya değişti · +{ $plus } −{ $minus }

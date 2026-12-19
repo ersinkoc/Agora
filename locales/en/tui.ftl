@@ -51,7 +51,8 @@ tui-state-needs-you = Needs you
 tui-state-idle = Idle
 tui-state-finished = Finished
 tui-state-failed = Failed
-tui-state-unreachable = offline
+# A running agent whose machine is not connected: what it last did is not known now (the window's agent-machine-away).
+tui-state-unreachable = Machine away
 tui-agent-on = on { $machine }
 tui-agent-on-in = on { $machine } in { $folder }
 tui-agent-changes = { $files } { $files ->

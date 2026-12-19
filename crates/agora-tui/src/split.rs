@@ -319,7 +319,7 @@ fn tree(v: &View<'_>, t: Text<'_>) -> Vec<Row> {
         agents.sort_by(|a, b| by_number(&a.agent_id).cmp(&by_number(&b.agent_id)));
         // A helper is drawn under the agent that started it, one step in per level (ADR-0057).
         for (a, depth) in crate::render::helper_order(&agents) {
-            let st = state_of(a);
+            let st = shown_state(s, a);
             let (m, paint) = mark(st, a.running);
             let lead = if depth == 0 {
                 String::new()
@@ -428,6 +428,13 @@ pub(crate) fn model_and_effort(a: &AgentSnapshot) -> (String, String) {
     )
 }
 
+/// Whether `p` is a plain provider word: lower case letters, digits and `-`, 1 to 32 of them (the window's PROVIDER_WORD).
+fn provider_word(p: &str) -> bool {
+    (1..=32).contains(&p.len())
+        && p.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// The provider of a model id that names one as `provider/model` (the first part, lower case, letters, digits and `-`, at most 32); empty
 /// otherwise. The window also asks the machine for the kind's own `provider`; the terminal client does not ask, so a model id with no
 /// prefix shows no provider here.
@@ -436,15 +443,35 @@ pub(crate) fn provider_of(model: &str) -> String {
         .split_once('/')
         .map_or("", |(p, _)| p)
         .to_ascii_lowercase();
-    if (1..=32).contains(&first.len())
-        && first
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
+    if provider_word(&first) {
         first
     } else {
         String::new()
     }
+}
+
+/// ADR-0190 Amendment A, as the window's `chosenProvider` and `providerOf`: the provider the agent says it runs now (a host's `provider`
+/// option, category MODEL_CONFIG, which follows a change in its own screen), else the `provider` launch setting it was started with, each
+/// only when it is a plain provider word (a bad reported one never hides a good setting), else the model id's prefix.
+pub(crate) fn chosen_provider(a: &AgentSnapshot, model: &str) -> String {
+    let reported = a
+        .config
+        .iter()
+        .find(|o| {
+            o.id == "provider"
+                && o.category == agora_protocol::v1::SessionConfigCategory::ModelConfig as i32
+        })
+        .map(|o| o.current.as_str());
+    let setting = a
+        .launch_settings
+        .iter()
+        .find(|s| s.id == "provider")
+        .map(|s| s.value.as_str());
+    [reported, setting]
+        .into_iter()
+        .flatten()
+        .find(|p| provider_word(p))
+        .map_or_else(|| provider_of(model), str::to_string)
 }
 
 /// "opus · high": the model and the effort in the UI's words, shorter than the details line; nothing when no model is known.
@@ -473,7 +500,7 @@ fn model_chip(a: &AgentSnapshot, t: Text<'_>) -> Option<String> {
 fn model_lines(a: &AgentSnapshot, t: Text<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     let (model, _) = model_and_effort(a);
-    let provider = provider_of(&model);
+    let provider = chosen_provider(a, &model);
     if !provider.is_empty() {
         let id = format!("tui-provider-{provider}");
         let words = t(&id, &[]);
@@ -491,7 +518,7 @@ fn model_lines(a: &AgentSnapshot, t: Text<'_>) -> Vec<String> {
     let others: Vec<String> = a
         .launch_settings
         .iter()
-        .filter(|s| s.id != "model" && s.id != "effort" && !s.id.is_empty())
+        .filter(|s| !matches!(s.id.as_str(), "model" | "effort" | "provider" | ""))
         .map(|s| plain(&format!("{} {}", s.id, s.value)))
         .collect();
     if !others.is_empty() {
@@ -612,8 +639,18 @@ fn ended_word(a: &AgentSnapshot) -> &'static str {
 }
 
 /// Whether the machine `node` is known to the hub and offline (ADR-0070: the hub owns presence).
-fn machine_offline(s: &Snapshot, node: &str) -> bool {
+pub(crate) fn machine_offline(s: &Snapshot, node: &str) -> bool {
     s.nodes.iter().any(|n| n.node_id == node && !n.online)
+}
+
+/// The state a running agent is shown in: unknown while its machine is away (what it last reported is not known now, so it is never
+/// drawn working, idle or waiting; the window's "Machine away", t-10753), else what it reported.
+pub(crate) fn shown_state(s: &Snapshot, a: &AgentSnapshot) -> AgentState {
+    if a.running && machine_offline(s, &a.node_id) {
+        AgentState::Unspecified
+    } else {
+        state_of(a)
+    }
 }
 
 /// An agent's state in words, as its tree row says it: interrupted, failed or finished (not running), offline (its machine is: what it
@@ -1069,7 +1106,7 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
     let title = match (&card, agent) {
         (Some(_), _) => format!(" {}", t(key!("tui-attention"), &[])),
         (None, Some(a)) => {
-            let st = state_of(a);
+            let away = a.running && machine_offline(s, &a.node_id);
             let by = crate::render::started_by(a, s, t)
                 .map_or_else(String::new, |by| format!("  · {by}"));
             let by = if a.interrupted && !a.running {
@@ -1083,7 +1120,11 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
                 local(&a.agent_id),
                 a.kind,
                 a.node_id,
-                state_word(st, t)
+                if away {
+                    t(key!("tui-state-unreachable"), &[])
+                } else {
+                    state_word(state_of(a), t)
+                }
             )
         }
         (None, None) => format!(" {}", t(key!("tui-split-pick"), &[])),
@@ -1160,7 +1201,7 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
     let waiting = s.approvals.len()
         + s.agents
             .iter()
-            .filter(|a| a.running && state_of(a) == AgentState::Blocked)
+            .filter(|a| shown_state(s, a) == AgentState::Blocked)
             .count();
     let mut status = t(
         key!("tui-split-status"),
@@ -2111,6 +2152,139 @@ mod tests {
             "{:?}",
             d.lines
         );
+    }
+
+    /// t-10874: the classic list and the split frame say "Machine away" for a running agent whose machine is not connected, as the
+    /// app's tree does, and never list or count it as waiting for you.
+    #[test]
+    fn every_view_says_machine_away_and_never_counts_it_as_waiting() {
+        let mut s = snapshot();
+        s.approvals.clear();
+        let frame_rows = |s: &Snapshot| {
+            let v = View {
+                snapshot: s,
+                selected: "mac2/agent-1",
+                screen: None,
+                notice: "",
+                color: false,
+                cols: 100,
+                rows: 12,
+                now_ms: 0,
+                viewer: false,
+            };
+            plain_rows(&frame(&v, &text), 12)
+        };
+        let classic =
+            |s: &Snapshot| crate::render::render(s, false, false, "", "", 0, 0, &text).join("\n");
+        // Connected: it needs you, and both views say so.
+        let rows = frame_rows(&s);
+        assert!(
+            rows[0].contains("│ agent-1  claude-code  mac2  tui-state-needs-you"),
+            "{rows:#?}"
+        );
+        assert!(rows[11].contains("waiting=1"), "{rows:#?}");
+        assert!(classic(&s).contains("tui-blocked agent=agent-1"));
+        // Its machine goes away: the same agent, the same last report.
+        for n in &mut s.nodes {
+            n.online = false;
+        }
+        let rows = frame_rows(&s);
+        assert!(
+            rows[0].contains("│ agent-1  claude-code  mac2  tui-state-unreachable"),
+            "{rows:#?}"
+        );
+        assert!(rows[11].contains("waiting=0"), "{rows:#?}");
+        let tree = rows
+            .iter()
+            .map(|r| r.split('│').next().unwrap_or_default())
+            .find(|r| r.contains("agent-1  claude-code"))
+            .unwrap();
+        assert!(
+            tree.contains("◌ agent-1"),
+            "the unknown mark, not the waiting one: {rows:#?}"
+        );
+        let text_now = classic(&s);
+        assert!(!text_now.contains("tui-blocked"), "{text_now}");
+        assert!(text_now.contains("tui-nothing-waiting"), "{text_now}");
+        let line = text_now
+            .lines()
+            .find(|l| l.contains("agent-1") && l.contains("claude"))
+            .unwrap();
+        assert!(
+            line.contains("tui-state-unreachable") && !line.contains("tui-state-needs-you"),
+            "{text_now}"
+        );
+        // A finished agent of an away machine still says how it ended.
+        s.agents[1].running = false;
+        s.agents[1].state = AgentState::Done as i32;
+        let rows = frame_rows(&s);
+        assert!(
+            rows[0].contains("│ agent-1  claude-code  mac2  tui-state-finished"),
+            "{rows:#?}"
+        );
+    }
+
+    /// t-10874 (ADR-0190 Amendment A, as the window's chosenProvider): the provider the run reports, then the launch setting, then the
+    /// model's prefix; each only as a plain provider word; and it is not listed again among the other settings.
+    #[test]
+    fn the_provider_follows_the_run_then_the_launch_setting_then_the_model() {
+        use agora_protocol::v1::{LaunchSetting, SessionConfigCategory, SessionConfigOption};
+        let id = "mac2/agent-2";
+        let mut s = snapshot();
+        fn agent<'a>(s: &'a mut Snapshot, id: &str) -> &'a mut AgentSnapshot {
+            s.agents.iter_mut().find(|a| a.agent_id == id).unwrap()
+        }
+        let lines = |s: &Snapshot| app_details(s, id, 80, 30, &text).lines;
+        let provider = |s: &Snapshot| {
+            lines(s)
+                .into_iter()
+                .find(|l| l.starts_with("tui-agent-provider"))
+                .unwrap_or_default()
+        };
+        let reported = |value: &str, category: SessionConfigCategory| SessionConfigOption {
+            id: "provider".into(),
+            category: category as i32,
+            current: value.into(),
+            ..Default::default()
+        };
+        agent(&mut s, id).model = "anthropic/opus".into();
+        assert_eq!(provider(&s), "tui-agent-provider provider=anthropic");
+        // Started with a provider: that one, and not again in the settings line.
+        agent(&mut s, id).launch_settings = vec![
+            LaunchSetting {
+                id: "provider".into(),
+                value: "openrouter".into(),
+            },
+            LaunchSetting {
+                id: "approval".into(),
+                value: "auto".into(),
+            },
+        ];
+        assert_eq!(provider(&s), "tui-agent-provider provider=openrouter");
+        assert!(
+            lines(&s).contains(&"tui-agent-settings settings=approval auto".to_string()),
+            "{:#?}",
+            lines(&s)
+        );
+        // The run says it runs another one now (changed in its own screen): that one.
+        agent(&mut s, id).config = vec![reported("groq", SessionConfigCategory::ModelConfig)];
+        assert_eq!(provider(&s), "tui-agent-provider provider=groq");
+        // An empty or a bad report never hides the launch setting; another category is not the provider.
+        for bad in [
+            reported("", SessionConfigCategory::ModelConfig),
+            reported("https://evil.example", SessionConfigCategory::ModelConfig),
+            reported("Groq Cloud", SessionConfigCategory::ModelConfig),
+            reported("groq", SessionConfigCategory::Custom),
+        ] {
+            agent(&mut s, id).config = vec![bad];
+            assert_eq!(provider(&s), "tui-agent-provider provider=openrouter");
+        }
+        // A bad launch setting falls back to the model's prefix.
+        agent(&mut s, id).launch_settings = vec![LaunchSetting {
+            id: "provider".into(),
+            value: "a b".into(),
+        }];
+        assert_eq!(provider(&s), "tui-agent-provider provider=anthropic");
     }
     #[test]
     fn a_start_request_in_the_inspector_counts_as_read_only_when_all_of_it_fits() {
