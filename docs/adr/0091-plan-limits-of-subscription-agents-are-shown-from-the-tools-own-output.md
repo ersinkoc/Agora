@@ -164,6 +164,12 @@ it would at the agent's start); the tool's service learns of the polls, as of th
 `a_kinds_usage_command_reaches_the_event_log_as_numbers_only_once_for_the_kind`. Not run against a real agy here: the key paths are the
 amendment's reading on blackview.
 
+**Read-only Mac check (t-6636, 2026-12-19).** `agy 1.6.1` returned one group at the shipped
+`command.data.groups[].buckets[]` path. Its `remaining_fraction` values were JSON numbers
+(integers and decimals), and `window` and `reset_time` were strings, as the manifest expects.
+The probe retained only the shape. Seeing the windows from a real Antigravity run in the node's
+event stream, the usage command and the window is still pending.
+
 ## Amendment B (Accepted 2026-12-13): a structured kind's own program is the one its adapter runs (t-6707)
 
 Status: Accepted 2026-12-13 (the maintainer: "hepsi önerdiğin gibi, 39 ve 47 hariç", [seventh round, item 40](../backlog/decisions.md#decided-waiting-on-the-build), option (a)).
