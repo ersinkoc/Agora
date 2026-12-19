@@ -1360,6 +1360,9 @@
   /* S7 on WHITE: forced colours set a background to Canvas, so the mark (a background through its mask) was the page's own colour and
      gone, in rings and everywhere else; it takes the text's system colour there. */
   @media (forced-colors: active) { .kit-avatar__icon { forced-color-adjust: none; background-color: CanvasText; } }
+  /* t-10761: forced colours drop backgrounds, so the context bar's fill (a background) was gone and every bar read as empty; it takes
+     the highlight's system colour there. */
+  @media (forced-colors: active) { .context-fill { forced-color-adjust: none; background-color: Highlight; } }
   .kit-avatar__dot { @apply absolute rounded-full bg-needs-you; inset-block-start: -3px; inset-inline-end: -3px; width: 0.5625rem; height: 0.5625rem; box-shadow: 0 0 0 2px var(--surface-1); }
 
   .kit-card { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink; }

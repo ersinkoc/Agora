@@ -382,6 +382,9 @@ jobs:
           node scripts/e2e-quota-narrow.mjs
           E2E_ENGINE=webkit node scripts/e2e-quota-narrow.mjs
         timeout-minutes: 10
+      - name: Every agent card design fits 320 px, in English, Turkish and forced colours (t-10761)
+        run: node scripts/e2e-card-fit.mjs
+        timeout-minutes: 10
       # t-6626: it went red unseen for two days (t-5849's empty context box) while no CI step ran it.
       - name: The Agents list fits its width, each agent once and line two one fact (t-4238)
         run: node scripts/e2e-agents-list-fit.mjs

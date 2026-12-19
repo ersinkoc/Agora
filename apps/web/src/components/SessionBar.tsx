@@ -52,7 +52,7 @@ export function ContextBar({ session, compact }: { session?: SessionModel; compa
     <span role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={tip}
       title={compact ? tip : undefined} tabIndex={compact ? 0 : undefined}
       className={`relative h-1.5 ${compact ? 'w-12 flex-none' : 'w-16'} overflow-hidden rounded-full border border-line bg-surface-2`}>
-      <span className={`absolute inset-y-0 start-0 rounded-full transition-[width] duration-150 motion-reduce:transition-none ${contextFill(pct)}`}
+      <span className={`context-fill absolute inset-y-0 start-0 rounded-full transition-[width] duration-150 motion-reduce:transition-none ${contextFill(pct)}`}
         style={{ width: `${session.contextTokens > 0 ? Math.max(pct, 2) : 0}%` }} />
     </span>
   );

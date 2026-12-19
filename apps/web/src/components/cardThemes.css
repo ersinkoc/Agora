@@ -120,7 +120,10 @@
 .card-spine {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
-  max-height: 4rem;
+  /* t-10761: the rail runs the card's whole height and may make a short card taller, so a word such as "Claude Code" or "Needs you"
+     is never cut; only a name longer than 7rem is. */
+  align-self: stretch;
+  max-height: 7rem;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: var(--text-12);
@@ -140,6 +143,8 @@
 [data-frame=ticket] [data-fact=number] { background: var(--surface-2); padding-inline: var(--space-1); border-radius: var(--radius-xs); }
 .card-line:first-child > [data-fact=number]:first-child { font-size: var(--text-16); }
 .card-line[data-request], .card-line > [data-fact=state] { color: var(--signal); }
+/* t-10761: the state is a status word: the name and the other facts give way before it does. */
+.card-line > [data-fact=state] { flex-shrink: 0; }
 @media (pointer: coarse) { .ide-card[data-frame], :is(.card-editor, .card-states) :is(select, input:not([type=search])) { min-height: var(--tap); } }
 @container (max-width: 11rem) {
   .card-line [data-fact] > svg, .card-line [data-fact=context] { display: none; }

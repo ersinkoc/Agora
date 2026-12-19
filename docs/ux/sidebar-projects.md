@@ -170,7 +170,8 @@ Choose a frame, background, logo and vertical label, then up to three fields on 
 to search field names and values or show only fields available for this agent. Selecting a field already in use
 moves or swaps it. The name stays on the card. Empty facts
 collapse, and a request can add a line so that even a compact card shows what needs attention. In every design, a plan limit warning gets its own line below the card details. State and permission
-marks stay visible. Switching designs keeps drafts while the editor is open. Use a line’s arrows to move all its fields together, including the name. **Undo** and **Redo** work separately for each design and keep up to 50 steps while the editor is open. Editing the name counts as one step until focus leaves the input. **Reset edits** restores just the selected design and can itself be undone. Closing the editor clears the history.
+marks stay visible. Every design fits a 320 px phone and forced colours (t-10761): a vertical label runs the card's whole height and
+makes a short card taller rather than cut its word, the state word never gives way to the name, and a context bar keeps a visible fill. Switching designs keeps drafts while the editor is open. Use a line’s arrows to move all its fields together, including the name. **Undo** and **Redo** work separately for each design and keep up to 50 steps while the editor is open. Editing the name counts as one step until focus leaves the input. **Reset edits** restores just the selected design and can itself be undone. Closing the editor clears the history.
 Saving keeps all edits and applies the selected design. This browser stores design names, layouts and state assignments.
 Cancel discards pending edits and removals. Each save merges only edited and explicitly removed designs with the
 latest browser data. When another window has changed the same design, saving stops with a warning. A failed

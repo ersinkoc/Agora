@@ -1,0 +1,1 @@
+- Every agent card design now fits a 320 px phone screen and high-contrast (forced colours) mode: a vertical label such as "Needs you" or "Claude Code" is no longer cut, a card's state word no longer gives way to the name, and context bars show how full they are in high contrast.

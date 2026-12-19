@@ -39,6 +39,7 @@ in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both fr
 | A pane's tabs with whole names, or behind **+N**, from 1100 to 1920 px | `e2e-tab-names` (demo) | shell | yes, and WebKit |
 | Nothing crosses a tab's frame: pane tabs with every mark at 1440, 1024 and 390 px and in narrow panes, and the window's other tab rows | `e2e-tab-frame` | shell | yes, and WebKit |
 | The Agents list at 220, 288 and 480 px, 100 and 125 %: a project's name whole or at its floor, its counts and + ⋯ in its head, each agent once, line two one fact (t-4238; an empty context box counted as a second until t-6626) | `e2e-agents-list-fit` (fixture) | shell | yes |
+| Every agent card design at 320 px, English and Turkish, and in forced colours: in the phone's Agents list and the design editor's previews no fact leaves its card, no vertical label or state, permission or confinement word is cut, a context bar's fill shows (t-10761) | `e2e-card-fit` (demo) | phone | yes |
 | The left list's groups as cards with a title band (four groupings, 220 to 390 px) | `screenshots-sidebar-groups` | shell | yes, and WebKit |
 | The grid, a divider, maximize, a pane as a tab, a saved layout | `e2e-layout` | default | no |
 | Typing into a terminal under signed input (the terminal's own replies never ask) | `e2e-terminal-typing-grant` | default | yes |
