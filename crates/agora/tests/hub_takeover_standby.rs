@@ -169,6 +169,11 @@ fn max(db: &Path, sql: &str) -> i64 {
 /// only once it counts the copy attached (ADR-0086 4d-4), which a copy whose database already matches the hub's may not be yet: it
 /// is attached from the hub's receipt of its acknowledgement, after the copy committed.
 fn hub_counts_attached(db: &Path, node: &str) -> bool {
+    hub_counts_attached_after(db, node, 0)
+}
+
+/// A restarted hub may still have the previous run's UpToDate event.
+fn hub_counts_attached_after(db: &Path, node: &str, after: i64) -> bool {
     use agora_protocol::v1::{event::Body, Event, StandbyFollowing};
     use prost::Message as _;
     let Ok(conn) =
@@ -177,11 +182,11 @@ fn hub_counts_attached(db: &Path, node: &str) -> bool {
         return false;
     };
     let Ok(mut rows) =
-        conn.prepare("SELECT payload FROM events WHERE producer = 'hub' ORDER BY pos")
+        conn.prepare("SELECT payload FROM events WHERE producer = 'hub' AND pos > ?1 ORDER BY pos")
     else {
         return false;
     };
-    let Ok(payloads) = rows.query_map([], |r| r.get::<_, Vec<u8>>(0)) else {
+    let Ok(payloads) = rows.query_map([after], |r| r.get::<_, Vec<u8>>(0)) else {
         return false;
     };
     let mut last = None;
@@ -479,19 +484,30 @@ fn a_standby_copy_takes_over_only_when_it_should() {
             .filter_map(|w| w.parse().ok())
             .collect()
     };
-    // The lag can be told: the run keeping the copy is alive and learned the hub's head after it started (ruling (a)), and the copy has
-    // committed up to that head: a copy still one position behind is refused as it should be, and on a starved core it was, for a
-    // moment, after each restart the test makes (`as_it_was`).
-    let known = || {
+    // A restart can leave head and acked equal at an older position. The copy may also commit an
+    // event before publishing its acknowledgement. Check all four positions together, reading the
+    // live hub last, before asking for a takeover with zero positions of lag allowed.
+    let caught_up = || {
         let (s, h, a) = (words("session"), words("head"), words("acked"));
         s.len() == 3
             && h.len() == 2
+            && a.len() == 3
             && s[2] <= h[1]
-            && !a.is_empty()
-            && h[0] <= a[0]
+            && h[0] == a[0]
             && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
+            && standby
+                .join(agora_hub::standby_copy::HEAD_STREAM_FILE)
+                .is_file()
+            && max(&copy, "SELECT MAX(pos) FROM events") == h[0] as i64
+            && max(&hub_db, "SELECT MAX(pos) FROM events") == h[0] as i64
     };
-    let wait_known = || wait("the lag known", Duration::from_secs(30), known);
+    let wait_known = || {
+        wait(
+            "the copy acknowledging the hub's current position",
+            Duration::from_secs(30),
+            caught_up,
+        )
+    };
     let hub_writes = || {
         run(
             &hub_home,
@@ -679,16 +695,21 @@ fn a_standby_copy_takes_over_only_when_it_should() {
 
     // The old hub back, the standby again and caught up with it; then the old hub lost (killed by its own process only).
     let back = |old_hub: &mut Option<Proc>| {
+        let previous = max(&hub_db, "SELECT MAX(pos) FROM events");
+        assert!(previous >= 0);
         *old_hub = Some(hub(&hub_home, &hub_dir, port));
         let (ok, out) = m.agora(&["hub", "standby", "enable"]);
         assert!(ok, "{out}");
         wait("the standby running", Duration::from_secs(15), || {
             m.standby_running()
         });
-        wait_known();
-        wait("the copy catching up", Duration::from_secs(30), || {
-            max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
-        });
+        // Attaching writes one more event. Losing the hub between learning that head and
+        // acknowledging it leaves a real lag of one throughout the outage.
+        wait(
+            "the copy acknowledging this hub's attachment",
+            Duration::from_secs(30),
+            || hub_counts_attached_after(&hub_db, "laptop", previous) && caught_up(),
+        );
         drop(old_hub.take());
     };
     back(&mut old_hub);
