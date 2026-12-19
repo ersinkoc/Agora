@@ -1281,6 +1281,9 @@ fn only_the_checked_kinds_name_their_account_folder_variable() {
     named.sort();
     assert_eq!(
         named,
-        [("claude-code".to_string(), "CLAUDE_CONFIG_DIR".to_string())]
+        [
+            ("claude-code".to_string(), "CLAUDE_CONFIG_DIR".to_string()),
+            ("codex".to_string(), "CODEX_HOME".to_string()),
+        ]
     );
 }

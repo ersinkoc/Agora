@@ -1,0 +1,1 @@
+- Codex can have accounts of its own on a machine, as Claude Code can: each account keeps its login, sessions and shared skills in a folder of its own, its agents' usage, Chat view and Continue read from there, and your own login outside Agora is not touched.
