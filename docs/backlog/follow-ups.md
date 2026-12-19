@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A project's open tab is not part of its address** (t-11052, agent-272's read of S4, 2026-12-19). The tab lives in `openBoardPage`'s store
+  (`shell/boardProject.tsx`), while S2b writes `#/projects/<id>` for a project, so Back does not bring back the tab and a copied link
+  opens the Overview. Move the tab into the item (`<id>/<tab>`, Overview leaves it out) and give `addressOfPlace` the Projects case
+  that writes it; `#/changes` already lands on `#/projects/*` with its Changes tab.
 - **ADR-0191's sweep keys a check by its project's one flow** (t-11005, agent-249's read, 2026-12-19). `end_unwaited_checks`
   (agora-hub `hub/flows.rs`) counts a check as waited on when the project's kept flow's run waits on that run id; ADR-0169 Amendment D
   (several flows per project, t-11088) makes that per flow, so its build keys the sweep by (project, flow sha) with the rest.
