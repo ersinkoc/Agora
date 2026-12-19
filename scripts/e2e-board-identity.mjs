@@ -138,7 +138,10 @@ try {
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(new URL('#/board', page.url()).href);
-    await cards[0].click();
+    const phoneBoard = page.locator('[data-phone-board]');
+    await phoneBoard.locator('[data-phone-board-project]').selectOption(`id:${ids[0]}`);
+    await phoneBoard.getByText('Project A task', { exact: true }).waitFor();
+    assert.equal(await phoneBoard.getByText('Project B task', { exact: true }).count(), 0);
     await page.screenshot({ path: join(screenshots, 'projects-tr-phone-light.png'), fullPage: true, animations: 'disabled' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }
