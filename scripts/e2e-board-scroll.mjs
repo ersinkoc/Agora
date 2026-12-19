@@ -135,7 +135,7 @@ try {
     await page.reload();
     if (!phone) {
       await page.waitForSelector('nav.shell-bar', { timeout: 30000 });
-      const b = page.locator('nav.shell-bar').getByRole('button', { name: /^Board/ });
+      const b = page.locator('nav.shell-bar').getByRole('button', { name: /^Projects/ });
       if ((await b.getAttribute('aria-current')) !== 'page') await b.click();
     }
     await page.waitForFunction(() => {

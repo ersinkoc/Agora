@@ -129,7 +129,7 @@ try {
   // ---- The owner's window: the card's details, Hand on at checkpoint…, B, confirm.
   if (await shellShown(page)) {
     // The window shell (t-3703): the Board place lists the shared boards, each with its open tasks; the project's row draws its columns.
-    await goPlace(page, 'Board');
+    await goPlace(page, 'Projects');
     // A project row's second line says its tasks and how many are being done (t-4357): the project's row with exactly one task.
     const rows = page.locator('aside.shell-side [data-board-projects] button').filter({ hasNotText: 'All projects' }).filter({ hasText: /1 task · / });
     const shownRow = await until(async () => (await rows.count()) > 0, 20000);

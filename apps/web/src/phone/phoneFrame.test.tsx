@@ -65,7 +65,7 @@ describe("the phone's top bar on every tab", () => {
     }
     act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
       onCommand={onCommand} bottom={<a href="#/board">Board</a>} />));
-    expect(top().querySelector('h1')?.textContent).toBe('Board');
+    expect(top().querySelector('h1')?.textContent).toBe('Projects');
     expect(controls()).toEqual(['Search', 'Choose theme']);
     act(() => { (top().querySelector('button[aria-label="Search"]') as HTMLButtonElement).click(); });
     expect(onCommand).toHaveBeenCalledTimes(1);
@@ -156,7 +156,7 @@ describe("the phone's Board", () => {
   it("opens a project's tasks under the bottom bar's word, with a choice of project, not the side panel's list", () => {
     act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
       bottom={<span data-bar />} />));
-    expect(host.querySelector('h1')?.textContent).toBe('Board');
+    expect(host.querySelector('h1')?.textContent).toBe('Projects');
     expect(host.textContent).not.toContain('No projects yet');
     const board = host.querySelector('[data-phone-board]') as HTMLElement;
     expect(board.textContent).toContain('Keep the session cookie across a restart');

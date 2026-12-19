@@ -11,6 +11,7 @@ import { asksUnderHeader } from '../net/chatView';
 import { Arrangement, requestShown, useAnswerGuard, type AnswerResult } from './useAnswerGuard';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
+import { machinesOnlineWords } from '../net/counts';
 import { askKind } from './ApprovalRequest';
 import { agentDoing } from '../office/model';
 import { type AgentTileModel, machineKey, needsAttention, sortFleet, type ResumeAction } from '../model';
@@ -747,7 +748,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       </div>
 
       <footer className="ide-bar h-6 flex-wrap border-t border-statusline-line bg-statusline text-xs text-statusline-ink" data-region="status-line" aria-label={t('console-activity')}>
-        <a className="inline-flex items-center gap-1.5 hover:text-ink" href="#/machines"><span aria-hidden className={`size-1.5 rounded-full ${link === 'live' ? 'bg-finished' : 'bg-idle'}`} />{t('machines-online', { count: machines.filter((m) => m.online).length })}</a>
+        <a className="inline-flex items-center gap-1.5 hover:text-ink" href="#/machines"><span aria-hidden className={`size-1.5 rounded-full ${link === 'live' ? 'bg-finished' : 'bg-idle'}`} />{machinesOnlineWords(machines)}</a>
         <span>{t('ide-status-agents', { count: fleet.filter((a) => !a.closed).length })}</span>
         {needs > 0 && <button type="button" className="text-needs-you hover:underline" onClick={() => { setRailTab('needs'); setDetailsOpen(true); }}>{t('ide-status-needs', { count: needs })}</button>}
         {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}

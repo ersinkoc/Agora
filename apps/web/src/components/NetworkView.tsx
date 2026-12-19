@@ -16,6 +16,7 @@ import { everythingHome } from '../net/updateEverything';
 import { MachineUpdate } from './MachineUpdate';
 import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
+import { countedAgents } from '../net/counts';
 import type { MenuItem } from '../layout/Menu';
 import { contextMenu } from '../layout/ContextMenu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
@@ -150,11 +151,11 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   const isOldHere = (m: MachineModel) => isOld(m, now) && m.certEndedMs === undefined;
   const machines = all.filter((m) => !isOldHere(m));
   const old = all.filter(isOldHere);
-  const live = agents.filter((a) => !a.closed);
+  const live = countedAgents(agents);
   const keptNames = all.some((m) => m.keptTeams) ? projectNames(agents) : undefined;
-  // Running means on a machine that is online now; what runs on an offline one is told on its own card ("N agents were running").
+  // t-11050: agents are counted as everywhere else, those not closed (an offline machine's too; its own card tells "N agents were running").
   const online = new Set(machines.filter((m) => m.online).map((m) => m.id));
-  const running = live.filter((a) => online.has(machineKey(a))).length;
+  const running = live.length;
   const totalMem = machines.reduce((n, m) => n + (m.memoryBytes ?? 0), 0);
   // ADR-0113 amendment: each machine's frame colour, as its agents' pane bars show it; offered only with two machines or more.
   const chosenColours = useMachineColours();
@@ -208,7 +209,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         <span aria-hidden className="hub-strip__mark">A</span>
         <div className="grid min-w-0"><h2 className="hub-strip__name">{t('network-hub')}</h2><code dir="ltr" className="truncate text-xs text-muted">{hubName}</code></div>
         <dl className="hub-strip__stats">
-          <Stat value={<>{online.size} <small>{t('machines-stat-of', { total: machines.length })}</small></>} label={t('machines-stat-online', { total: machines.length })} />
+          <Stat value={<>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></>} label={t('machines-stat-online', { total: all.length })} />
           <Stat value={running} label={t('machines-stat-agents', { count: running })} />
           <Stat value={needs} label={t('machines-stat-needs', { count: needs })} needs={needs > 0} />
           {totalMem > 0 && <Stat value={bytesLabel(totalMem)} label={t('machines-stat-memory')} />}

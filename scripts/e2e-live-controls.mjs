@@ -160,7 +160,7 @@ try {
   const title = 'Check the live controls';
   if (shell) {
     await page.goto(`${origin}/#/`);
-    await goPlace(page, 'Board');
+    await goPlace(page, 'Projects');
     const rows = page.locator('aside.shell-side [data-board-projects] button').filter({ hasNotText: 'All projects' }).filter({ hasText: /1 task · / });
     check(!!(await until(async () => (await rows.count()) > 0)), 'Board lists the project with its one task');
     await rows.first().click();

@@ -82,7 +82,7 @@ try {
     for (let i = 0; i < 3 && (await on.getByRole('dialog').count()); i++) await on.keyboard.press('Escape');
     await sleep(1000);
     if (!(await shellShown(on))) throw new Error('e2e-review-accept-several needs the window shell (AGORA_E2E_FRAME=shell or unset)');
-    await goPlace(on, 'Board');
+    await goPlace(on, 'Projects');
     await on.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ }).first().click();
     const button = on.locator(`button[data-project-id="${pid}"]:visible`).first();
     await button.waitFor({ timeout: 30000 });

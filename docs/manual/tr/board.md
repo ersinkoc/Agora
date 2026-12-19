@@ -1,11 +1,11 @@
 # Görev panosu
 
-Web penceresinde **Pano** bölümünü açın, projeyi seçin ve **Görevler** sekmesine geçin.
+Web penceresinde **Projeler** bölümünü açın, projeyi seçin ve **Görevler** sekmesine geçin.
 Terminal istemcisinde projeden bir ajan seçip `b` tuşuna basın veya Ctrl K ile komutları açıp panoyu seçin.
 Ajan aynı projenin görevlerini `task_list` adlı Mesh aracıyla okur.
 Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart kimliğini (`t-6641`) **Ayrıntılar** düğmesinin yanında (o düğme yoksa başlığının yanında) gösterir;
 tıklayınca kopyalanır, süzgece kimliği (ya da yalnızca rakamlarını) yazarak görevi bulabilirsiniz. Komut paletinde (Ctrl K) numarayı yazmak
-pencerenin her yerinden görevin ayrıntılarını Panoda açar; Ekip sohbetinde, bir ajanın yanıtında ya da görev ayrıntılarında yazılı bir
+pencerenin her yerinden görevin ayrıntılarını Projeler'de açar; Ekip sohbetinde, bir ajanın yanıtında ya da görev ayrıntılarında yazılı bir
 görev numarasına tıklamak da aynısını yapar. Araçların aldığı değerler için `agora manual mesh` komutuna bakın.
 
 **Görevler** üzerinde **Bu panonun kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan pano kullanılamaz.
@@ -62,7 +62,7 @@ Bir üst görevin en fazla 50 doğrudan alt görevi olabilir. Ağaç kök dahil 
 
 ## Boştaki ajanların görev alması
 
-İnceleme açık bir paylaşılan panoda sahip pano ayarlarından **Boştaki ajanlar işaretli görevleri alır** seçeneğini açıp uygun makineleri ve ajan türlerini seçebilir.
+İnceleme açık bir paylaşılan panoda sahip proje ayarlarından **Boştaki ajanlar işaretli görevleri alır** seçeneğini açıp uygun makineleri ve ajan türlerini seçebilir.
 Açık kartı **Boştaki bir ajana sun** ile işaretleyin. Uygun makinelerin yerel hizmet ilkesinde `mesh.take_next = true` bulunmalıdır.
 `task_take_next` kullanma izni olan boştaki bir ajan hazır olduğunda bu aracı çağırır.
 Agora oluşturulma sırasına göre ajanın üstlenebileceği, bağımlılıkları karşılanmış ilk işaretli açık görevi sunar.
@@ -149,7 +149,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | --- | --- | --- |
 | Açma ve seçme | **Projeler** → proje → **Görevler**. Karta tıklayın veya Tab ile başlığına gelip Enter ya da Boşluk tuşuna basarak kartı seçin ve işlemlerine geçin. | Ajan listesinde `b`, ardından ↑/↓ veya `k`/`j` kullanın. |
 | Bulma ve gruplama | Süzgece yazın (görevin numarası, `t-6641` ya da `6641`, onu da bulur) veya ajan ve makine etiketlerini kullanın. Eklenme, En yeni veya A–Z ile sıralayın. Sütun, Ajan veya Makine ile gruplayın. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. `/` görevin numarasına, başlığına, etiketine, ajanına ya da makinesine göre süzer (Enter korur, Esc temizler). Her kart numarasıyla biter. |
-| Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` pano ayarlarını açar. |
+| Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` proje ayarlarını açar. |
 | Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Ayrıntılarda `t` geçerli atamayı geri almak için onay ister. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
 | İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. **Birkaçını seç** birkaçını kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
@@ -164,7 +164,7 @@ Sahip **Görev ekle** ile başlık, açıklama, öncelik, etiketler ve bağıml�
 Açıklamayı, bağımlılıkları ve yakın geçmişi okumak için kartta **Ayrıntılar** seçeneğini kullanın.
 Proje erişimi olan bir üye panoda görev göremiyorsa boş panoda **Görev bul** seçeneğiyle kimliğini bildiği görevi okuyabilir.
 Sahip açık görevi düzenleyebilir, Bekleyen sütununda yukarı veya aşağı taşıyabilir, açık veya bitmiş bir görevi arşivleyebilir.
-Varsayılan **Pano sırası** önce sırası belirlenmiş görevleri gösterir, ardından önceliğe göre sıralar. Listeyi öncelik ve etiket süzgeçleriyle daraltın.
+Varsayılan **Görev sırası** önce sırası belirlenmiş görevleri gösterir, ardından önceliğe göre sıralar. Listeyi öncelik ve etiket süzgeçleriyle daraltın.
 
 Üstlenilmiş görevin ayrıntılarında **Geri al** ve başka bir ajan alabiliyorsa **Başka bir ajana ver** seçenekleri bulunur.
 Her iki işlemde de atama değişmeden önce onay vermeniz gerekir. Panel açıkken atama değiştiyse tekrar denemeden önce güncel görevi kontrol edin.

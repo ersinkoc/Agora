@@ -174,7 +174,7 @@ try {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 800, height: 844 });
-  const bar = page.locator('nav.shell-bar').getByRole('button', { name: /^Board/ });
+  const bar = page.locator('nav.shell-bar').getByRole('button', { name: /^Projects/ });
   if ((await bar.getAttribute('aria-current')) !== 'page') await bar.click();
   const lanes = '[data-board-frame] [data-board-lanes]';
   await page.waitForFunction((l) => document.querySelector(`${l} [data-task-id]`), lanes);

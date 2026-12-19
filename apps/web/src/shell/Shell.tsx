@@ -17,6 +17,7 @@ import { TopFold, useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
 import { HealthRing, HealthSide, healthSummary, useMachineHealth } from './MachineHealth';
 import { SETTINGS_FIND_INPUT, useSettingsFindShortcut } from '../settings/FindSettings';
+import { machinesOnlineWords } from '../net/counts';
 import './shell.css';
 
 // `start`, `search`, `end`: the header's mark (before where you are), its search field (centred in the window) and what follows it at
@@ -97,7 +98,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const online = live ? props.state.machines.filter((m) => m.online).length : 0;
   const since = props.host.offlineSince;
   const machinesWords = live
-    ? (online === props.state.machines.length ? t('machines-online', { count: online }) : t('shell-machines-online-of', { online, count: props.state.machines.length }))
+    ? machinesOnlineWords(props.state.machines)
     : props.state.machines.length === 0 && props.state.link === 'connecting' ? t('shell-link-connecting')
       : since === undefined ? t('shell-status-offline-unknown')
         : t('shell-status-offline', { time: new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(since) });

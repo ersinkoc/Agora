@@ -6,7 +6,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { ListRow } from '../components/kit';
-import { PHONE_MORE, PHONE_QUERY } from '../phone/nav';
+import { PHONE_DETAILS, PHONE_MORE, PHONE_QUERY } from '../phone/nav';
 import type { SettingsHost } from '../shell/place';
 import { FindSettings, useSettingsReveal } from '../settings/FindSettings';
 import { settingsEntryPath, settingsSearchEntries, settingsSelection } from '../settings/search';
@@ -32,7 +32,12 @@ export function SettingsScreens({ path, host, go, base = '#/device' }: {
 }) {
   const screen = settingsScreen(path, host);
   const place = 'place' in screen ? screen.place : undefined;
-  useEffect(() => { if (place === 'machines') window.location.replace('#/machines'); }, [place]);
+  // A place Settings points at: Machines is a page of its own; the Board (`#/device/flows`, Settings' Flows row) is the phone's board screen,
+  // and without a phone the window (t-11050: the place used to draw nothing, a blank page).
+  useEffect(() => {
+    if (place === 'machines') window.location.replace('#/machines');
+    else if (place === 'board') window.location.replace(isPhone() ? PHONE_DETAILS.board : '#/');
+  }, [place]);
   if ('place' in screen) return null;
   if ('list' in screen) return <SettingsList host={host} go={go} base={base} />;
   return <SettingsSectionScreen key={screen.section} section={screen.section} row={screen.row} host={host} onBack={() => go(base)} />;

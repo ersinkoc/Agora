@@ -102,7 +102,7 @@ describe('the window shell', () => {
     expect(side().getAttribute('data-open')).toBe('false');
     go('Home');
     expect(side().getAttribute('data-open')).toBe('true');
-    go('Board');
+    go('Projects');
     expect(side().getAttribute('data-open')).toBe('false');
     act(() => root.unmount());
     root = createRoot(host);
@@ -123,12 +123,12 @@ describe('the window shell', () => {
     draw(two);
     expect(side().getAttribute('data-open')).toBe('false');
     // Entered again with two requests waiting, it starts open.
-    go('Board');
+    go('Projects');
     go('Home');
     expect(side().getAttribute('data-open')).toBe('true');
     // The person folds it on Home: that wins from now on, also with news.
     act(() => sidebarSwitch().click());
-    go('Board');
+    go('Projects');
     go('Home');
     expect(side().getAttribute('data-open')).toBe('false');
     expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toMatchObject({ home: false });

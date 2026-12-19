@@ -68,7 +68,7 @@ describe('My machines as cards (redesign PR 9)', () => {
     expect(t).toContain('Your Agora');
     expect(t).not.toMatch(/\bhub\b/i);
     // Each count is said name first (a description list), and shown number first.
-    expect(t).toContain('machines online 2 of 3');
+    expect(t).toContain('machines online 2 of 4');
     expect(t).toContain('agents running 5');
     expect(t).toContain('need you 2');
     expect(t).toContain('memory used by Agora 23 MB');
@@ -123,9 +123,9 @@ describe('My machines as cards (redesign PR 9)', () => {
     expect(card(page({ machines: [{ ...galleryMachines[2]!, agentsRunning: 0 }] }), 'win')).not.toContain('kit-callout');
   });
 
-  it('counts as running only what runs on a machine online now, and says "machine" for one', () => {
+  it('counts every agent not closed, on any machine (one rule everywhere, t-11050), and says "machine" for one', () => {
     const away = { id: 'g9', name: 'codex · rose', kind: 'codex', accent: 'var(--agent-rose)', machine: 'win', machineId: 'win', workspace: 'w', state: 'working' as const, preview: '' };
-    expect(text(page({ agents: [...galleryMachineAgents, away] }))).toContain('agents running 5');
+    expect(text(page({ agents: [...galleryMachineAgents, away] }))).toContain('agents running 6');
     const one = text(renderToStaticMarkup(<NetworkView now={NOW} machines={[machine('solo', 'linux')]} agents={[]} hubName="h" />));
     expect(one).toContain('machine online 1 of 1');
   });

@@ -152,14 +152,14 @@ describe('the window draws panels from the registry', () => {
     draw(ws(row(pane('p1', 'empty'), pane('p2', 'machines-map'))), BUILTIN_REGISTRY,
       { ...state, previews: { forwards: [], suggestions: [], hostname: 'localhost' } });
     const chips = [...(host.querySelector('#pane-p1') as HTMLElement).querySelectorAll('.ide-chip')].map((b) => b.textContent);
-    expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Fleet', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme']);
+    expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Overview', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme']);
     act(() => { (host.querySelector('[aria-label="Pane options: Empty pane"]') as HTMLButtonElement).click(); });
     const show = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')].find((m) => m.textContent?.startsWith('Show')) as HTMLElement;
     act(() => { show.click(); });
     const items = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]')].map((m) => m.textContent?.trim());
     const from = items.indexOf('What needs you next');
     expect(items.slice(from)).toEqual(['What needs you next', 'The agent selected in the list', 'claude · amber', 'codex · teal',
-      'Fleet', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme', 'Terminal', 'Changes', 'Files', 'File manager']);
+      'Overview', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme', 'Terminal', 'Changes', 'Files', 'File manager']);
   });
 
   it('omits Preview from the chooser and Show when the window has no preview access', () => {

@@ -95,7 +95,7 @@ describe('the shell\'s top bar (t-3974)', () => {
     window.location.hash = '#/';
     await act(async () => { root.render(<App />); });
     await wait(0);
-    for (const [name, at] of [['Settings', 'settings'], ['Machines', 'machines'], ['Office', 'office']] as const) {
+    for (const [name, at] of [['Settings', 'settings'], ['Machines', 'machines'], ['Map', 'office']] as const) {
       const icon = () => document.querySelector('nav.shell-bar')?.querySelector<HTMLButtonElement>(`button[title="${name}"]`) as HTMLButtonElement;
       act(() => { icon().click(); });
       await wait(0);

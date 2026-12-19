@@ -95,7 +95,7 @@ try {
   const projects = page.getByRole('tab', { name: /^(Projects|Projeler)$/ });
   const showProjects = async () => {
     if (!(await shellShown(page))) return projects.click();
-    await goPlace(page, 'Board');
+    await goPlace(page, 'Projects');
     const all = page.locator('aside.shell-side button').filter({ hasText: /^(All projects|Tüm projeler)/ });
     if (await all.count()) await all.first().click();
   };

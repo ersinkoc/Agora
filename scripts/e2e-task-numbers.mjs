@@ -72,7 +72,7 @@ try {
 
   // 1. Board.
   await page.goto(`${origin}/#/`);
-  await goPlace(page, 'Board');
+  await goPlace(page, 'Projects');
   await number(notes).waitFor({ timeout: 30_000 });
   check((await number(notes).innerText()).trim() === notes.id && (await number(parser).innerText()).trim() === parser.id,
     `each card shows its task's number (${notes.id}, ${parser.id})`);
@@ -98,7 +98,7 @@ try {
   await page.keyboard.press('Enter');
   check(await details.waitFor().then(() => true, () => false) && (await details.innerText()).includes(notes.title),
     'choosing it opens Board with that task\'s details');
-  check(await page.locator(`nav.shell-bar [aria-current="page"]`).first().innerText().then(s => s.startsWith('Board'), () => false), 'on the Board place');
+  check(await page.locator(`nav.shell-bar [aria-current="page"]`).first().innerText().then(s => s.startsWith('Projects'), () => false), 'on the Board place');
   if (shots) await page.screenshot({ path: join(shots, 'task-numbers-e2e-details.png') });
   await page.keyboard.press('Escape');
   await details.waitFor({ state: 'detached' });
@@ -118,7 +118,7 @@ try {
   await ref.first().click().catch(() => {});
   check(await details.waitFor().then(() => true, () => false) && (await details.innerText()).includes(notes.title),
     'the link opens the task\'s details');
-  check(await page.locator('nav.shell-bar [aria-current="page"]').first().innerText().then(s => s.startsWith('Board'), () => false), 'on the Board place');
+  check(await page.locator('nav.shell-bar [aria-current="page"]').first().innerText().then(s => s.startsWith('Projects'), () => false), 'on the Board place');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message.split('\n')[0]);

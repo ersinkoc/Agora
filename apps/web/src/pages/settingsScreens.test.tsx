@@ -44,6 +44,26 @@ describe('settingsScreen', () => {
   });
 });
 
+describe('a place Settings points at (t-11050)', () => {
+  const draw = (path: string) => { act(() => root.render(<SettingsScreens path={path} host={signedIn} go={vi.fn()} />)); };
+  afterEach(() => { window.location.hash = ''; });
+  it('takes the Flows row to the phone’s board screen, not a blank page', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      draw('flows');
+      expect(window.location.hash).toBe('#/board');
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('takes it to the window when there is no phone', () => {
+    window.location.hash = '#/device/flows';
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      draw('flows');
+      expect(window.location.hash).toBe('#/');
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe('Settings without the shell', () => {
   const draw = (path: string, h = signedIn, go = vi.fn()) => { act(() => root.render(<SettingsScreens path={path} host={h} go={go} />)); return go; };
   const rows = () => [...host.querySelectorAll<HTMLAnchorElement>('nav a.kit-row')].map((a) => [a.querySelector('.kit-row__label')?.textContent, a.getAttribute('href')]);

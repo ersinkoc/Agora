@@ -93,7 +93,7 @@ const projectId = `id:${projectUuid}`;
 async function openBoard() {
   const { page } = stack;
   for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
-  await goPlace(page, 'Board');
+  await goPlace(page, 'Projects');
   const all = page.locator('aside.shell-side button').filter({ hasText: /^All projects/ });
   if (await all.count()) await all.first().click();
   const button = page.locator(`button[data-project-id="${projectId}"]:visible`).first();

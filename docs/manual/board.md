@@ -1,10 +1,10 @@
 # The task board
 
-Open **Board**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
+Open **Projects**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
 from the project and press `b`, or open the board from Ctrl-K. An agent reads the same project's tasks through
 its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Each card shows its ID (`t-6641`) beside **Details** (or after its title on a board without it);
 click it to copy it, and type it (or only its digits) in the filter to find the task. In the command palette (Ctrl K) the number
-opens the task's details on the Board from anywhere in the window, and so does a click on a task's number written in Team chat, an
+opens the task's details in Projects from anywhere in the window, and so does a click on a task's number written in Team chat, an
 agent's reply or a task's details. Use `agora manual mesh` for tool arguments.
 
 If **This board's saved copy could not be read** appears above **Tasks**, the shared board is unavailable.
@@ -64,7 +64,7 @@ the root.
 
 ## Idle pickup
 
-On a Review-enabled shared board, the owner can enable **Idle agents take marked tasks** in the board's settings
+On a Review-enabled shared board, the owner can enable **Idle agents take marked tasks** in the project's settings
 and choose eligible machines and agent kinds. Mark an open card with **Offer to an idle agent**. Eligible nodes
 also need `mesh.take_next = true` in their policy. An idle agent that is allowed to use `task_take_next` calls it
 when ready. The hub offers the first marked, open task it can claim in creation order, with dependencies satisfied.
@@ -148,7 +148,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | --- | --- | --- |
 | Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
 | Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
-| Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens board settings. |
+| Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens project settings. |
 | Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. `t` in the details asks to take back the current assignment. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
 | Review | **Read report**, then **Accept** or **Return to Backlog**. **Choose several** accepts several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
@@ -162,7 +162,7 @@ Machine grouping appears only when the project spans at least two machines. Grou
 The owner can choose **Add task** and enter a title, description, priority, labels, and dependencies. A label goes on its
 own line. Choose **Details** on a card to read its description, dependencies, and recent task history. A member with project
 access who sees no tasks on the board can choose **Find task** on the empty board and enter a task ID to read that task. The owner can edit an open task, move it up or down in Backlog, or archive an open or finished
-task. The default **Board order** puts ranked tasks first and then orders by priority. Use the priority and label filters to
+task. The default **Task order** puts ranked tasks first and then orders by priority. Use the priority and label filters to
 narrow the list.
 
 A claimed task's details offer **Take back** and, when another agent can take it, **Give to another agent**. Confirm either

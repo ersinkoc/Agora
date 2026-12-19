@@ -433,7 +433,7 @@ tui-typing-needs-ok = Ctrl-] ardından g: { $agent } için bir saatliğine yazma
 # ADR-0095: terminal istemcisinde bir projenin panosu ve "Bir ajana ver".
 tui-app-cmd-board = Seçili ajanın projesinin panosunu aç (b)
 tui-board-no-project = Seçili ajanın bir projesi yok, bu yüzden gösterilecek pano yok.
-tui-board-title = Pano: { $project }
+tui-board-title = Proje: { $project }
 tui-board-project-machine = { $project } · { $machine }
 tui-board-empty = Henüz görev yok. Ajanların bu proje için eklediği görevler burada görünür.
 tui-board-col-backlog = Bekleyen ({ $count })
@@ -950,7 +950,7 @@ tui-changes-hidden = içerik gizli: bir sır içeriyor olabilir
 tui-changes-unread = okunmadı: tek seferde okunamayacak kadar çok değişiklik
 tui-changes-whole = Ajan listesinde r, değişikliklerin tamamını gösterir.
 # M8.9: a shared board's owner settings in the terminal client (ADR-0130, ADR-0131).
-tui-settings-title = Pano ayarları: { $project }
+tui-settings-title = Proje ayarları: { $project }
 tui-settings-dispatcher = Görevi bir ajana veren kişiye, görev kabul edilince haber ver
 tui-settings-channel = Kabul edilen görevlerin kanalı ·
 tui-settings-nowhere = yok

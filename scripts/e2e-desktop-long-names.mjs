@@ -30,7 +30,7 @@ try {
     const shot = async name => {
       if (shots) await page.screenshot({ path: join(shots, name + '-' + width + '.png'), animations: 'disabled' });
     };
-    await nav.getByRole('button', { name: /^Board/ }).press('Enter');
+    await nav.getByRole('button', { name: /^Projects/ }).press('Enter');
     const heading = page.locator('main[data-place="board"] h2').filter({ hasText: folder });
     await heading.waitFor();
     // The shipped UI font (ADR-0024 Amendment B) loads with `swap`: measure only once it is in, not the system font's widths.

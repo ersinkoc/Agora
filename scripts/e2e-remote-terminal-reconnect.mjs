@@ -82,10 +82,16 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
   assert.equal(await marker('REMOTE-DURING').count(), 0, 'the browser did not receive any live output during the outage');
 
   startHub();
-  await marker(overflow ? 'REMOTE-SCREEN' : 'REMOTE-DURING').waitFor({ timeout });
+  if (overflow) {
+    // ADR-0100 Amendment B, option (c): the pane's history fits in the node's replay, so the pane is rebuilt from it
+    // automatically and no gap line is drawn: the missed output is there, in the pane's history.
+    await marker('REMOTE-SCREEN').waitFor({ timeout });
+    assert.equal(await marker(gap).count(), 0, 'a rebuild that loses nothing draws no gap line');
+  } else {
+    await marker('REMOTE-DURING').waitFor({ timeout });
+    assert.equal(await marker(gap).count(), 0);
+  }
   assert.equal(page.url(), url, 'the original window kept the same remote agent');
-  // The new divider belongs in scrollback immediately above the live screen, never in the agent's output.
-  assert.equal(await marker(gap).count(), 0);
   if (alternate) {
     const note = page.locator('.terminal-float').getByText(gap, { exact: true });
     await note.waitFor({ timeout });
@@ -109,6 +115,7 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
   assert.deepEqual(errors, []);
 
   if (overflow) {
+    // The missed output came back with the rebuild: it is found in the pane's history, and the gap line is not there.
     const historyHasMarker = async (text) => {
       await page.locator('.xterm-helper-textarea:visible').first().focus();
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f');
@@ -118,11 +125,8 @@ AGORA_FAKE_AGENT_HOME = ${JSON.stringify(proofDir)}
       await find.press('Escape');
       return found;
     };
-    assert.equal(await historyHasMarker('REMOTE-DURING'), false, 'a reconnect keeps local history without a second replay');
-    await page.reload();
-    await marker('REMOTE-AFTER').waitFor({ timeout });
-    assert.ok(await historyHasMarker('REMOTE-DURING'), 'the node retained the marker and a fresh attach recovered it');
-    assert.equal(await historyHasMarker(gap), false, 'the local divider never reached the node');
+    assert.ok(await historyHasMarker('REMOTE-DURING'), 'the rebuild from the node\'s history has the outage marker');
+    assert.equal(await historyHasMarker(gap), false, 'the divider is not written on a rebuild');
   } else {
     assert.equal(await marker('REMOTE-DURING').count(), 1, 'outage output appears once');
   }

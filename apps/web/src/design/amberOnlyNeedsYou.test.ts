@@ -70,6 +70,7 @@ const TAB_ID: Record<string, { uses: number; why: string }> = {
   'shell/places.tsx': { uses: 7, why: "the place id and the side panel's Needs you view it draws: its entry, a request chosen in it, Home's Review and its 'more in Needs you' going there, and the view's tab (t-3703)" },
   'layout/builtinPanels.tsx': { uses: 1, why: 'the tab id: the Needs you panel (approvals) draws that tab of the side panel' },
   'App.tsx': { uses: 2, why: "the place id: a notification's click asks the shell for the Needs you place (t-3703); the phone's Needs you screen given to PhoneHome (t-4269)" },
+  'net/placeAddress.ts': { uses: 3, why: 'the place id and the old address word: the old Needs you addresses open that place (t-11050)' },
   'phone/nav.ts': { uses: 2, why: "the phone's Needs you screen: its kind in PhoneScreen and the address that opens it (t-4269)" },
   'phone/Phone.tsx': { uses: 6, why: "the phone's Needs you screen and bottom-bar tab: the tab id and its entry, the view's type, its title, and what it lists (t-4269, t-4361)" },
 };

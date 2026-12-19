@@ -1,0 +1,40 @@
+// t-11050 (ADR-0024 Amendment C, S1): the addresses of the window's places, old and new, and where each lands. Older desktop apps,
+// notifications, bookmarks and links in messages carry the old ones, so every one keeps landing. The new ones (English ids, never
+// translated) are the ones S2's router writes; until then both open today's place and the address goes back to the window (`App`), because
+// nothing yet keeps an address in step with the place a person moves to. S3 to S6 move places into others (Needs you into Home, Changes into
+// Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
+import type { PlaceId } from '../shell/place';
+
+export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
+
+const NEEDS_YOU: PlaceId = 'needs';
+const decode = (s: string | undefined): string | undefined => { if (!s) return undefined; try { return decodeURIComponent(s) || undefined; } catch { return undefined; } };
+const target = (place: PlaceId, item?: string, section?: string): PlaceTarget => ({ place, ...(item === undefined ? {} : { item }), ...(section === undefined ? {} : { section }) });
+
+/** The new address of each old one, for S2's router to write (the old ones keep landing; the address now written is the same bare `#/`). */
+export const NEW_ADDRESS: Readonly<Record<string, string>> = {
+  '#/needs': '#/home', '#/approvals': '#/home/needs', '#/board': '#/projects', '#/changes': '#/projects', '#/messages': '#/chat',
+  '#/agent': '#/agents', '#/device': '#/settings', '#/usage': '#/machines', '#/office': '#/machines',
+};
+
+/** The place an address names (old or new), with the item and section chosen in it; none for an address that is not a place's: the window,
+ *  `#/demo`, and the pages that have their own handling (an agent, Machines, Settings). */
+export function placeOfAddress(hash: string): PlaceTarget | undefined {
+  const [head = '', first, second] = hash.replace(/^#\//, '').split('/');
+  switch (head) {
+    // Old.
+    case 'needs': return target(NEEDS_YOU);
+    case 'approvals': return target(NEEDS_YOU, decode(first));
+    case 'board': return target('board');
+    case 'changes': return target('changes');
+    case 'usage': return target('usage');
+    case 'office': return target('office');
+    case 'messages': return target('chat', decode(first));
+    // New: #/home[/needs/<approval>], #/agents[/<agent>], #/projects[/<project>[/<tab>]], #/chat[/<room>].
+    case 'home': return first === 'needs' ? target(NEEDS_YOU, decode(second)) : target('home');
+    case 'agents': return target('agents', decode(first));
+    case 'projects': return target('board', decode(first), decode(second));
+    case 'chat': return target('chat', decode(first));
+    default: return undefined;
+  }
+}

@@ -12,6 +12,7 @@ Use these terms exactly in code, docs, and protocol. The UI uses plain-language 
 | **Node** | Daemon on one machine. Owns terminals, agent processes, files, and git operations on that machine. |
 | **Client** | A user interface connected to the hub: web, desktop (Tauri), TUI, or CLI. |
 | **Project** | A logical group of sessions/checkouts across machines; optional portable `project_id`, otherwise Git remote + root commit; a repository that moved keeps its project (ADR-0189). A standalone folder can stay node-local. |
+| **Projects** | The window's place for projects: the list of them and, for the chosen one, its tasks, team, flow and settings (ADR-0024 Amendment C; it replaces the place once called Board, whose columns are now a project's **Tasks**). Turkish: **Projeler**. |
 | **Checkout** | A project's working copy on a specific node. |
 | **Workspace** | A canonical working directory on one node, selected by the owner. May be shared, a subdirectory, non-Git, or an explicitly created worktree. |
 | **Worktree** | An optional isolated Git working copy/branch created by the node on explicit request. |

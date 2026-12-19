@@ -463,7 +463,7 @@ tui-typing-needs-ok = Ctrl-] then g: allow typing into { $agent } for one hour. 
 # ADR-0095: a project's board and "Give to an agent" in the terminal client.
 tui-app-cmd-board = Open the board of the selected agent's project (b)
 tui-board-no-project = The selected agent has no project, so there is no board to show.
-tui-board-title = Board: { $project }
+tui-board-title = Project: { $project }
 tui-board-project-machine = { $project } · { $machine }
 tui-board-empty = No tasks yet. Tasks that agents add for this project appear here.
 tui-board-col-backlog = Backlog ({ $count })
@@ -1021,7 +1021,7 @@ tui-changes-hidden = content hidden: it may hold a secret
 tui-changes-unread = not read: too many changes to read at once
 tui-changes-whole = r in the agent list shows the whole diff.
 # M8.9: a shared board's owner settings in the terminal client (ADR-0130, ADR-0131).
-tui-settings-title = Board settings: { $project }
+tui-settings-title = Project settings: { $project }
 tui-settings-dispatcher = Tell whoever gave a task to an agent when it is accepted
 tui-settings-channel = Post accepted tasks to:
 tui-settings-nowhere = nowhere

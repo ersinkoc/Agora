@@ -71,26 +71,26 @@ describe('the map button in the title bar', () => {
   it('opens the map on its 3D Office from the window, named in English and in Turkish', async () => {
     try { localStorage.clear(); } catch { /* none here */ }
     await act(async () => { root.render(<Console {...props} />); });
-    const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map and 3D Office"]');
-    expect(map?.getAttribute('title')).toBe('Map and 3D Office');
+    const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map"]');
+    expect(map?.getAttribute('title')).toBe('Map');
     expect(map?.querySelector('svg')).not.toBeNull();
     // Negative control: no map before the click.
-    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).not.toBe('3D Office');
+    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).not.toBe('3D');
     await act(async () => { map?.click(); });
-    const office = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((x) => x.textContent === '3D Office');
+    const office = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((x) => x.textContent === '3D');
     expect(office?.getAttribute('aria-pressed')).toBe('true');
     // Over the whole window (t-634 F2), until "Back to the window" or Esc; the map stays in its pane.
     expect(host.querySelector('.map-window')).not.toBeNull();
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
     expect(host.querySelector('.map-window')).toBeNull();
-    expect([...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].some((x) => x.textContent === '3D Office')).toBe(true);
+    expect([...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].some((x) => x.textContent === '3D')).toBe(true);
     await act(async () => { map?.click(); });
     const back = [...host.querySelectorAll<HTMLButtonElement>('button')].find((x) => x.textContent?.includes('Back to the window'));
     await act(async () => { back?.click(); });
     expect(host.querySelector('.map-window')).toBeNull();
     setLanguage('tr');
     act(() => root.render(<HeaderLinks hash="" />));
-    expect(host.querySelector('button[aria-label="Harita ve 3D Ofis"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Harita"]')).not.toBeNull();
   });
 
   it('is not offered on a phone, which has no panes for the map', () => {
@@ -98,7 +98,7 @@ describe('the map button in the title bar', () => {
     window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
     try {
       act(() => root.render(<HeaderLinks />));
-      expect(host.querySelector('button[aria-label="Map and 3D Office"]')).toBeNull();
+      expect(host.querySelector('button[aria-label="Map"]')).toBeNull();
       expect(link('Settings')).not.toBeNull();
     } finally { window.matchMedia = was; }
   });
@@ -106,7 +106,7 @@ describe('the map button in the title bar', () => {
   it('from another page goes back to the window first', () => {
     window.location.hash = '#/machines';
     act(() => root.render(<HeaderLinks />));
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Map and 3D Office"]')?.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Map"]')?.click());
     expect(window.location.hash).toBe('#/');
   });
 });

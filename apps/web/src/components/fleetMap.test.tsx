@@ -124,7 +124,7 @@ describe('the fleet map', () => {
     const tab = (label: string) => [...host.querySelectorAll('[role=radio]')].find((r) => r.textContent === label) as HTMLElement;
     act(() => { tab('Team').click(); });
     report();
-    act(() => { tab('Fleet').click(); });
+    act(() => { tab('Overview').click(); });
     report();
     expect(host.querySelector('.fleet-map svg')?.getAttribute('viewBox')).toBe('0 0 800 500');
   });

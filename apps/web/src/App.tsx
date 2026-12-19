@@ -167,6 +167,7 @@ import { attentionList } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, panelAvailable } from './layout/panels';
+import { placeOfAddress } from './net/placeAddress';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
 import { SettingsScreens } from './pages/SettingsScreens';
 import { themeStore } from './themes/store';
@@ -1660,6 +1661,15 @@ export function App() {
     window.location.replace('#/');
     if (to && 'place' in to) requestPlace(to.place);
     else requestPlace('settings', to?.row ? `${to.section}/${to.row}` : to?.section);
+  }, [hash, shellDrawn]);
+  // t-11050 (ADR-0024 Amendment C): the other places' old addresses (#/needs, #/board, #/changes, #/usage, #/office, #/messages,
+  // #/approvals/<id>) land the same way under the shell: the address goes back to the window and the place opens on its item.
+  useEffect(() => {
+    const to = shellDrawn ? placeOfAddress(hash) : undefined;
+    if (!to) return;
+    window.location.replace('#/');
+    // The section of a #/projects/<id>/<tab> address is not used yet: S2's router opens the tab.
+    requestPlace(to.place, to.item);
   }, [hash, shellDrawn]);
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
