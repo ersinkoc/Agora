@@ -91,6 +91,8 @@ path; the reduced-motion path is then the only path. Both hold the same actions 
   With the flip the face is `inert` while the back shows; the alternative hides nothing. Nothing is announced as "flipped".
 - **Phone:** the same list opens as a bottom sheet (the Amendment C pattern for details), 44 px targets, swipe down or Back closes it.
 - **Narrow lists:** two columns of buttons at the card's width (about 280 px); at 240 px one column.
+- **Build notes (design read):** an action whose label does not fit its column takes the full row (span 2) rather than wrapping to two lines.
+  One control, one glyph and one name whichever way the card moves: More / Less, with `aria-expanded`.
 
 **What it replaces.** The hover chip's ⋯ menu and the right-click menu on an agent *list row* go; they open the panel instead. Rename stays a
 one-click chip on hover (the most used) and F2. Panes' headers, Home's tiles and the Office keep the context menu (no room to open), built
