@@ -1,5 +1,6 @@
 # 0100. The terminal repaint carries the program's modes and its history
-Status: Accepted; Amendment A Accepted 2026-12-08, option (b) (an in-band repaint for a client that watches again, t-4606)
+Status: Accepted; Amendment A Accepted 2026-12-08, option (b) (an in-band repaint for a client that watches again, t-4606); Amendment B
+Proposed 2026-12-19 (a window that missed output while away takes the node's history again, t-8862)
 Date: 2026-11-22
 Accepted: 2026-11-22 (the maintainer, in the merger chat: "Kabul, şema dahil" to the question that described decision 1, the modes in the
 repaint with no schema change, and decision 2, the history before the repaint with the new optional `TerminalSubscribe.history_lines`
@@ -376,6 +377,71 @@ message is unchanged.
 
 **Performance.** (b) adds no work per byte. A repaint costs what a resync costs today. (c) would add a counter to the PTY read path
 and needs a benchmark first.
+
+## Amendment B (Proposed 2026-12-19, t-8862): a window that missed output while away takes the node's history again
+
+Status: **Proposed** 2026-12-19 by blackview/agent-249 for the project leader (agent-224) and the maintainer. Nothing is built before
+the maintainer's word. **No `schema/` or protocol change**: every option below uses `TerminalSubscribe.history_lines` as it is.
+
+**What happens today.** On a reconnect (a hub restart, a dropped link, a window that slept) the web window resubscribes with
+`history_lines = 0` (`historyToAsk` in `apps/web/src/net/live.ts`: 0 once the pane has painted), as decision 2 says, to keep its own
+longer history. Output the program wrote while the window was away scrolls through the node's emulator and never reaches the window:
+the window shows the node's current screen after its own older history, with the line "Reconnected · Output while offline may be
+missing" between them (t-9093, `reconnectLine.ts`). t-8834 measured it across a real hub restart: after 160 lines written during the
+outage, Find in terminal does not find the outage's marker in the original tab, and a reload finds it, because the node still keeps
+it (`docs/reviews/2026-12-16-remote-terminal-reconnect.md`; the strict check is `scripts/e2e-remote-terminal-reconnect.mjs
+--require-automatic-history`, red today).
+
+**The constraint that shapes the options.** A terminal emulator cannot insert lines above its scrollback or between two of its rows,
+and the node cannot say where the window's last line sits in its own history: Alacritty keeps no lasting line position (its history
+is a ring capped at the node's 2000 lines, and a clear or a resize moves rows in and out), and the node keeps no raw bytes. So the
+window either keeps its own history and misses the gap, or replaces its history with the node's, which has the gap filled but may be
+shorter.
+
+**Options.**
+- **(a) Keep today's behaviour.** The reconnect line says output may be missing; a reload or reopening the pane gets the node's
+  history. No change; the strict check stays red by design.
+- **(b) Rebuild the pane from the node on every reconnect.** After a reconnect, the window resets the pane's terminal and asks its
+  history setting again (as on a first open: the node sends `min(asked, kept)` lines, at most 512 KiB, then the repaint). Exact up to
+  what the node keeps, no duplicate rows by construction (the window holds nothing of its own afterwards). What it costs:
+  - the window's history older than the node's (the window may hold up to 20 000 lines, the node 2000) is gone after any reconnect,
+    even one where nothing was missed;
+  - the person's scroll position is lost;
+  - a hub restart makes every open pane of every window ask for its history at once: at most 512 KiB a pane on the node's uplink
+    (ten windows with six panes: up to 30 MiB once, against decision 2's "ten windows reloading at once cost at most 5 MiB").
+- **(c) Rebuild when it loses nothing, otherwise offer it (recommended).** After a reconnect, the window compares the lines its own
+  history holds (xterm.js `buffer.normal.length`) with what the node can give back (its line cap, 2000; the window holds it as a
+  constant beside its own history setting, and a node that keeps fewer only makes the replay shorter):
+  - **its history fits in the node's**: it rebuilds as in (b), automatically. Nothing the window had is lost, the gap is filled, and
+    there is no duplicate row. This is the common case: a window's default history and a pane opened less than a few thousand lines
+    ago both fit.
+  - **its history is longer than the node's**: it keeps its history and the reconnect line, and the line gets one action, "Load what
+    was missed", which does (b) for that pane on the person's click, saying that older lines go.
+  - **Panes not on screen** rebuild when they are next shown, not at the reconnect, so a hub restart costs one history per visible
+    pane, within decision 2's budget for a reload.
+  - **When the node no longer has all the missed lines** (more was written while away than it keeps): the replay starts with the
+    oldest line the node still has. The window cannot tell from the stream whether the replay was cut, so it writes the reconnect
+    line above the replay when the replay filled the node's cap (the lines received equal the 2000-line cap, or the history frames
+    reached the 512 KiB cap). That is the honest form of "output before this point may be missing".
+- **(d) Splice the missed lines after the window's own history.** It would keep both, but needs a lasting line position: either a
+  counter of lines moved into history (Alacritty does not report a line leaving its ring, so it needs a backend change) or a ring of
+  raw output bytes per terminal (memory on every terminal and a copy on the PTY read path, against ADR-0022; Amendment A option (c)
+  already declined a counter there). Not proposed.
+
+**Recommendation: (c).** It recovers the gap automatically in the case the strict check measures, never drops a line the window had
+without the person asking, costs one history per visible pane on a reconnect, and changes only the web window
+(`apps/web/src/net/live.ts` and `TerminalView.tsx`): no node, hub or schema change. The terminal client keeps today's behaviour
+(decision 2's "0 on a resubscribe"); its own case can follow the same rule later.
+
+**Done means, once chosen.** The web window's change with vitest for the three cases (fits, longer, hidden pane); the strict check
+`e2e-remote-terminal-reconnect.mjs --require-automatic-history` green in Chromium and WebKit; a new e2e case where the window's
+history is longer than the node's (the action is offered, nothing replaced until clicked); the reconnect line's wording and the new
+action in en and tr; `docs/ux/terminal-fidelity.md` and decision 2's "What windows ask" updated.
+
+**Questions for the maintainer.**
+1. Which behaviour: (a), (b), (c) or (d)? Proposed: (c).
+2. In (c), should a pane whose history is longer than the node's rebuild by itself after a long outage (for example more than a
+   minute away), rather than only offer it? Proposed: no; a person's older lines are only replaced on their click.
 
 ## Status of the build (2026-12-13, t-6792)
 
