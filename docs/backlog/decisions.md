@@ -27,6 +27,8 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
+- **Pasting images to agents** (ADR-0199, t-11671, 2026-12-20): terminals by a node-written paste file and the typed path, the chat composer by ACP image content, one upload (`agent.attach`, a schema step). Recommended: both; four questions in the ADR. Blocks the image-paste build.
+
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
