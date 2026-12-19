@@ -1171,6 +1171,62 @@ mod tests {
         assert!(r.chats.agents.lock().unwrap().is_empty());
     }
 
+    #[test]
+    fn returning_and_reopening_with_restored_bindings_preserve_history_and_isolation() {
+        let mut r = rig("restore");
+        append(&r, &(person("önce") + "\n"));
+        open(&r);
+        let (_, sub) = r.board.follow(&r.agent);
+        drop(sub);
+
+        // A new session starts while nobody follows. Another agent writes in the same folder.
+        let next = r.dir.join("next.jsonl");
+        let other = r.dir.join("other.jsonl");
+        std::fs::write(&next, person("devam") + "\n").unwrap();
+        std::fs::write(&other, person("unrelated") + "\n").unwrap();
+        // Keep the first session older even on filesystems with coarse timestamps.
+        std::fs::File::options()
+            .write(true)
+            .open(&r.file)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        let bindings = HashMap::from([
+            (r.agent.clone(), vec![next.clone(), r.file.clone()]),
+            (AgentId::new("agent-8"), vec![other]),
+        ]);
+        r.files.set(bindings.clone());
+        r.chats.tick(2);
+        assert_eq!(r.board.snapshot(&r.agent).len(), 1);
+        r.chats.open(&r.agent, source(&r), 3);
+        let (_, sub) = r.board.follow(&r.agent);
+        writeln!(
+            std::fs::OpenOptions::new().append(true).open(next).unwrap(),
+            "{}",
+            agent_text("yanıt 🌱")
+        )
+        .unwrap();
+        r.chats.tick(4);
+        drop(sub);
+        let live = r.board.snapshot(&r.agent);
+        assert_eq!(
+            live.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            ["önce", "devam", "yanıt 🌱"]
+        );
+        assert_eq!(ids(&all_pages(&r, 0)), ids(&live));
+
+        // Recreate the reader and its board with only the restored bindings, in reverse order.
+        r.files = Arc::new(ReplyFiles::default());
+        r.files.set(bindings);
+        r.board = Arc::new(ChatBoard::saving(Arc::clone(&r.store)));
+        r.chats = TerminalChats::new(Arc::clone(&r.board), Arc::clone(&r.files));
+        open(&r);
+        let newest = r.board.snapshot(&r.agent);
+        assert_eq!(ids(&newest), ids(&live[1..]));
+        assert_eq!(ids(&all_pages(&r, newest[0].entry_id)), ids(&live[..1]));
+        assert_eq!(ids(&all_pages(&r, 0)), ids(&live));
+    }
+
     /// ADR-0168 decision 6. Exercise a full read budget, including every step boundary.
     #[test]
     #[ignore = "measurement: cargo test -p agora-node --lib terminal_chat_read_budget -- --ignored --nocapture"]
