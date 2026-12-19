@@ -279,6 +279,9 @@ jobs:
       - name: About and updates' Manual row and the palette's Open the manual open this version's release page (t-10920)
         run: node scripts/e2e-manual.mjs
         timeout-minutes: 5
+      - name: Every place, tab, section, sidebar subject, menu and phone screen in scripts/reachable.json still opens (t-11613)
+        run: node scripts/e2e-reachable.mjs
+        timeout-minutes: 8
       - name: Team chat lists more than five messages beside its box, and the Projects place follows the list (t-10920)
         run: node scripts/e2e-side-tabs.mjs
         timeout-minutes: 5

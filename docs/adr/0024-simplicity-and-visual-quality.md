@@ -266,3 +266,6 @@ polish and you deleted features and screens." So:
 - No slice removes or hides anything until the maintainer has read the before-and-after table of every slice of Amendments B and C
   since 2026-12-17. On hold: S7a's phone bar (it would drop Needs you and More), S3's step that would take Usage and Map out of the
   icon bar, and the rest of S6.
+- The lasting guard: `scripts/e2e-reachable.mjs` opens everything `scripts/reachable.json` lists, at 1440 wide and as a phone, and
+  fails on anything missing or a page error. A UI slice runs it before its push and adds a row for what it adds; a row leaves the
+  list only with the maintainer's OK.

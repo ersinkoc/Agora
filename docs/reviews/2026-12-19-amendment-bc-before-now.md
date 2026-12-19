@@ -59,6 +59,15 @@ counts from any place in the window with the mouse. Read from the commits on mai
 
 ## 5. The lasting guard
 
-`scripts/e2e-reachable.mjs` (t-11613, part 3) opens, at desktop and phone width, every screen, place, tab, pane subject, sidebar
-subject, settings section, dialog and key listed in a checked-in file. It fails if one is missing or shows an error. Every UI slice runs
-it before its push and adds what it adds to the list.
+`scripts/e2e-reachable.mjs` (t-11613, part 3) opens, at 1440 wide and as a phone, everything listed in `scripts/reachable.json`. It
+fails if one is missing or shows a page error. The first list holds 56 rows:
+- every place;
+- a project's tabs and All projects' Changes;
+- the Machines tabs and the Settings sections;
+- the right sidebar's six subjects, with two of their keys;
+- the palette and the top bar's More and Tools menus;
+- the phone's screens.
+
+Pane subjects join with t-11609's step and dialogs with the slices that touch them. Every UI slice runs it before its push and adds
+what it adds to the list. A row leaves only with the maintainer's OK. A red control proved it: with Clipboard taken out of the sidebar,
+`sidebar.clipboard` fails.
