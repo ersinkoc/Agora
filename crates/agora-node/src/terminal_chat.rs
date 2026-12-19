@@ -239,9 +239,9 @@ impl TerminalChats {
         let mut tail: Vec<u8> = Vec::new();
         let mut too_long = false;
         // Where the file's complete lines end (after its last line break): a last line with no line break yet is read by the ticks.
-        // Found by the newest step.
+        // A partial line can span multiple steps. Locate its start without saving any of its
+        // bytes here. The live reader will pick it up at the usual rate.
         let mut complete_end: Option<u64> = None;
-        // The file's last line is longer than a step and not ended yet: the ticks skip it up to its line break.
         let mut skip_last = false;
         while end > floor && found < MAX_ENTRIES {
             let start = end.saturating_sub(STEP).max(floor);
@@ -255,20 +255,23 @@ impl TerminalChats {
             {
                 return self.unavailable(agent, f, "unreadable", now_ms);
             }
-            buf.extend_from_slice(&tail);
             if complete_end.is_none() {
-                complete_end = Some(match buf.iter().rposition(|&b| b == b'\n') {
-                    Some(n) => start + n as u64 + 1,
-                    // No line break in the newest step: the file is one line not ended yet (read by the ticks), or its last line is
-                    // longer than a step (skipped).
-                    None if start == 0 => 0,
-                    None => {
-                        too_long = true;
-                        skip_last = true;
-                        len
-                    }
-                });
+                let after = buf.iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
+                let boundary = start + after as u64;
+                if len - boundary > MAX_LINE as u64 {
+                    too_long = true;
+                    skip_last = true;
+                    complete_end = Some(len);
+                } else if after > 0 || start == 0 {
+                    complete_end = Some(boundary);
+                }
+                if after == 0 {
+                    end = start;
+                    continue;
+                }
+                buf.truncate(after);
             }
+            buf.extend_from_slice(&tail);
             // The bytes before the first line break belong to a line that began before `start` (unless this is the file's start).
             let first = if start == 0 {
                 0
@@ -353,6 +356,11 @@ impl TerminalChats {
             f.offset += (n + 1) as u64;
             at += n + 1;
             if std::mem::take(&mut f.skipping) {
+                continue;
+            }
+            // The last chunk may contain both the first excess byte and the newline.
+            if line.len() > MAX_LINE {
+                self.unavailable(agent, f, "too_long", now_ms);
                 continue;
             }
             let mut pieces = self.read(f, ordinal, line_start, line);
@@ -1163,11 +1171,75 @@ mod tests {
         assert!(r.chats.agents.lock().unwrap().is_empty());
     }
 
+    /// ADR-0168 decision 6. Exercise a full read budget, including every step boundary.
     #[test]
-    fn a_last_line_longer_than_a_step_is_skipped_up_to_its_line_break() {
+    #[ignore = "measurement: cargo test -p agora-node --lib terminal_chat_read_budget -- --ignored --nocapture"]
+    fn terminal_chat_read_budget() {
+        let r = rig("budget");
+        let line = agent_text("sample");
+        let record = format!(
+            "{line}{}\n",
+            " ".repeat(TICK_BYTES as usize - line.len() - 1)
+        );
+        for _ in 0..REACH / TICK_BYTES {
+            append(&r, &record);
+        }
+        let start = std::time::Instant::now();
+        open(&r);
+        let elapsed = start.elapsed();
+        assert_eq!(texts(&r).len() as u64, REACH / TICK_BYTES);
+        eprintln!("first look: {REACH} bytes in {elapsed:?}");
+    }
+
+    #[test]
+    fn line_limit_partial_result_across_steps_matches_history() {
+        let r = rig("partial-result");
+        append(&r, &(call("large") + "\n"));
+        let padding = MAX_LINE - result("large", "başson 🧪").len();
+        let payload = format!("baş{}son 🧪", "x".repeat(padding));
+        let line = result("large", &payload);
+        // The last line has no newline on first look. Its beginning is in the preceding step.
+        append(&r, &line);
+        open(&r);
+        let (_snapshot, _sub) = r.board.follow(&r.agent);
+        append(&r, &format!("\n{}\n", agent_text("after")));
+        for tick in 1..=line.len() as u64 / TICK_BYTES + 2 {
+            r.chats.tick(tick);
+        }
+        let shown = r.board.snapshot(&r.agent);
+        assert!(reasons(&r).is_empty());
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].status, ToolStatus::Completed as i32);
+        assert!(shown[0].output.starts_with("baş") && shown[0].output.ends_with("son 🧪"));
+        assert_eq!(shown[1].text, "after");
+        let (page, more) = r.chats.page(&r.agent, shown[1].entry_id, 10, 100).unwrap();
+        assert!(!more);
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].entry_id, shown[0].entry_id);
+        assert_eq!(page[0].output, shown[0].output);
+    }
+
+    #[test]
+    fn line_limit_live_applies_even_when_the_extra_byte_arrives_with_newline() {
+        let r = rig("live-limit");
+        open(&r);
+        let (_snapshot, _sub) = r.board.follow(&r.agent);
+        let mut line = agent_text("over the limit");
+        line.push_str(&" ".repeat(MAX_LINE + 1 - line.len()));
+        append(&r, &format!("{line}\n{}\n", agent_text("after")));
+        for tick in 1..=MAX_LINE as u64 / TICK_BYTES + 2 {
+            r.chats.tick(tick);
+        }
+        assert_eq!(reasons(&r), ["too_long"]);
+        assert_eq!(texts(&r).len(), 2);
+        assert_eq!(texts(&r)[1].2, "after");
+    }
+
+    #[test]
+    fn a_last_line_over_the_limit_is_skipped_up_to_its_line_break() {
         let r = rig("long");
         append(&r, &(person("one") + "\n"));
-        append(&r, &"x".repeat(STEP as usize + 1024));
+        append(&r, &"x".repeat(MAX_LINE + 1024));
         open(&r);
         assert_eq!(
             texts(&r),
