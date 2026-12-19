@@ -907,12 +907,28 @@ opened, through xterm's private width cache. Interleaved, three runs each:
 | Six panes flooding | 2 (93 to 114 ms), 117 to 133 ms | none, 33 to 50 ms |
 | Six panes' rate together | 75 to 91 MB/s | 83 to 100 MB/s |
 
-That change is not a fix: measuring 190 characters one by one took 50 to 800 ms for each terminal as it opened (1 to 4 ms each).
-A fix has to measure in one go: lay out all the characters' spans together, read every width after a single layout, and put
-them into the cache. xterm has no API for that, so it would use the cache's private fields (a test can pin them to the xterm version
-in use) or a patch to xterm. It has to run again after a font or character-size change, because those empty the cache.
+That change was not the fix: measuring 190 characters one by one took 50 to 800 ms for each terminal as it opened (1 to 4 ms each).
 
-**The echo against flooding panes is a separate cost.** The same measuring at open did not move it (p95 62 to 101 ms against 68 to
+**Built: the widths measured in one layout (`apps/web/src/terminal/widthCache.ts`).** When a terminal draws with the page (the DOM
+renderer, the default), a copy of xterm's own measuring element is made for each of 254 entries (the 95 printable ASCII
+characters plain and bold, and 64 box, block, arrow and spinner characters agents draw). All of them are laid out together, read
+after that single layout and written into xterm's cache where it would have put them. That happens again each time xterm empties
+the cache (a change of font, character size or pixel ratio). The cache is a private object of xterm 6.0.0, so `widthCache.test.ts` opens a real xterm and fails
+when an update moves or reshapes it; if it is missing, xterm measures as before. Interleaved with stock, three runs each, the same
+machine and build:
+
+| | Stock | Measured in one layout |
+| --- | --- | --- |
+| Long tasks per flood step (1, 4 and 6 panes) | 1 to 3, of 53 to 119 ms | none in all nine steps |
+| Longest frame | 67 to 150 ms | 17 to 50 ms |
+| Six panes' rate together | 79 to 87 MB/s | 95 to 97 MB/s |
+| Cost when a terminal opens | none (each character measured while drawing) | 3 to 9 ms; 15 to 25 ms for the first on a page |
+| Echo while three flood, p95 | 55 to 75 ms | 55 to 65 ms |
+
+Characters outside that set are still measured by xterm once each, as before. A batch measure (or one cache shared by a page's
+terminals) in xterm itself would cover them too (follow-ups).
+
+**The echo against flooding panes is a separate cost.** Measuring the widths at open did not move it (p95 62 to 101 ms against 68 to
 76 stock). Its trace has no task over 50 ms. The page's main thread was busy half to two thirds of the time (46 and 64 % in two traces): style recalculation of the DOM
 renderer's rows was the largest item (1.1 s of 6.5 s), then xterm's parsing (0.9 s), then receiving the WebSocket messages (0.8 s),
 then painting (about 0.6 s). `PERF_SPLIT` has both legs growing: out → back p50 2 to 6 ms, p95 25 to 60 ms (1 to 4 quiet). The echo waits

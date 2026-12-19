@@ -22,6 +22,7 @@ import { type PluginLinkHost, type TerminalPluginLink, pluginLinkProvider } from
 import { searchDecorations, toHex } from './searchColours';
 import { followMouseEncoding } from './mouse';
 import { TouchScroll, Wheel, type WheelAction } from './wheel';
+import { keepWidthsMeasured } from './widthCache';
 
 export interface TerminalRenderer {
   mount(el: HTMLElement): void;
@@ -501,18 +502,19 @@ export class XtermRenderer implements TerminalRenderer {
   // The graphics-card renderer draws box-drawing, block and Powerline characters itself, exactly to the cell, so they join; the page's
   // own text drawing cannot (a font's glyphs are never the whole cell). Where it cannot start, or the browser takes its context away
   // (browsers allow about sixteen per page), the terminal keeps the page's drawing.
+  // Whenever the page's drawing is (again) the one in use, its character widths are measured at once (widthCache.ts, t-10970).
   private useGpu(on: boolean) {
     this.gpu = on;
     if (!this.term.element) return;
-    if (!on) { this.gl?.dispose(); this.gl = undefined; return; }
+    if (!on) { this.gl?.dispose(); this.gl = undefined; keepWidthsMeasured(this.term); return; }
     if (this.gl) return;
     try {
       const gl = new WebglAddon();
-      gl.onContextLoss(() => { gl.dispose(); if (this.gl === gl) this.gl = undefined; });
+      gl.onContextLoss(() => { gl.dispose(); if (this.gl === gl) this.gl = undefined; keepWidthsMeasured(this.term); });
       this.term.loadAddon(gl);
       this.gl = gl;
       this.checkGpu();
-    } catch { this.gl = undefined; }
+    } catch { this.gl = undefined; keepWidthsMeasured(this.term); }
   }
 
   // A graphics-card canvas that is not as many device pixels wide as the page shows it (a browser or a driver that does not scale

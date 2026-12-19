@@ -32,6 +32,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   refused as busy until an administrator starts `agora-root-step.service` or the machine restarts (doctor says so). Letting the
   account withdraw a claimed submission once the applying phase has expired would need an Amendment B change and a root-side read
   of the pending record; decide before building it.
+- **xterm measures a character's width alone, per terminal** (t-10970, 2026-12-19). `apps/web/src/terminal/widthCache.ts` fills each
+  terminal's width cache in one layout for 254 common characters and variants through xterm 6.0.0's private fields (`widthCache.test.ts` pins them).
+  Any other character is still measured alone the first time each terminal draws it, which forces the page's style (5 to 10 ms while
+  other panes redraw). Upstream, a batch measure or one cache shared by a page's terminals (xterm's own FIXME in `WidthCache.ts`) would
+  cover every character and let `widthCache.ts` go; propose it to xterm.js, and drop ours when an xterm release has it.
+  Until then (agent-272's review): the terminals of one layout change mount in one React commit, so their fills run in one task (six
+  panes about 15 to 25 + 5 × 3 to 9 ms at CPU ×1, not measured at ×4). The widths depend only on the container's font family and size,
+  the two weights and the pixel ratio, so a page-wide map from that key would let every terminal after the first copy the numbers with
+  no layout. It must not keep widths measured before the page's fonts finished loading.
 - **Web bundle: two more cuts, both decided against for now** (t-7222, 2026-12-15, **decision**).
   The first cut (85b22fce6, `apps/web/pruneEncode.ts`) freed 17.8 kB of the embedded dist. Measured on 157c11783, the rest of the 40 kB
   goal needs two changes the maintainer rejected for now: (a) take the Gallery and Catalog pages (`#/gallery`, `#/catalog`;
