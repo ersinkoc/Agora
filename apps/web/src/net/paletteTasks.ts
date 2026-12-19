@@ -8,7 +8,8 @@ import { askOpenTask } from '../components/boardQuery';
 import type { TaskRefLookup } from '../components/TaskRef';
 import { requestPlace } from '../layout/requests';
 
-const NUMBER_QUERY = /^#?(?:t-?)?(\d{1,9})$/i;
+// Up to 20 digits: a machine's own board numbers its tasks by time (`t-1797656984306001`, 16 digits); a shared board counts up from 1.
+const NUMBER_QUERY = /^#?(?:t-?)?(\d{1,20})$/i;
 
 /** The digits a query names a task by, or undefined when it is not a task number. */
 export function taskNumberQuery(query: string): string | undefined {

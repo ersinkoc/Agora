@@ -10,7 +10,8 @@ export interface TaskRefTarget { title: string; open: () => void }
 export type TaskRefLookup = (number: string, project?: string) => TaskRefTarget | undefined;
 export const TaskRefContext = createContext<TaskRefLookup | undefined>(undefined);
 
-const NUMBER = /t-\d{1,9}/gi;
+// Up to 20 digits, as the palette reads them (`paletteTasks.ts`): a machine's own board numbers its tasks by time (16 digits).
+const NUMBER = /t-\d{1,20}/gi;
 // What may not touch a number for it to stand as a word of its own: part of a word, a path or an address (`src/t-12`, `#t-12`,
 // `x@t-12`), or a name it begins (`t-12.md`, `t-12_x`, `t-12-old`).
 const BEFORE = /[\p{L}\p{N}_\-/\\.:@#?=&~$]/u;

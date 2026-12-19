@@ -1,0 +1,1 @@
+- The command palette and task numbers written in text now find tasks on a machine's own board too, whose numbers are long.

@@ -21,6 +21,8 @@ describe('a task number in text', () => {
     expect(refs('Pushed t-6641, then T-10886.')).toEqual(['t-6641', 't-10886']);
     expect(refs('(t-12) and "t-13": done')).toEqual(['t-12', 't-13']);
     expect(taskRefPieces('see t-12 now').map((p) => p.text)).toEqual(['see ', 't-12', ' now']);
+    // A machine's own board numbers its tasks by time; a longer run of digits than any number is no number.
+    expect(refs('Please start with t-1797656984306001; then t-123456789012345678901.')).toEqual(['t-1797656984306001']);
   });
 
   it('is never part of a name, a path or an address', () => {

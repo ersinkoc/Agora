@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
-import { taskNumberQuery, tasksByNumber } from '../net/paletteTasks';
+import { taskNumberQuery, taskRefLookup, tasksByNumber } from '../net/paletteTasks';
 import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { BoardEditContext } from './BoardTaskDetails';
 import { BoardColumns } from './BoardView';
@@ -26,6 +26,10 @@ describe('a task number in the palette', () => {
     expect(taskNumberQuery('6641')).toBe('6641');
     expect(taskNumberQuery('#6641')).toBe('6641');
     expect(taskNumberQuery('t6641')).toBe('6641');
+    // A machine's own board numbers its tasks by time (t-10920's end-to-end check found them missing).
+    expect(taskNumberQuery('t-1797656984306001')).toBe('1797656984306001');
+    expect(taskNumberQuery('1797656984306001')).toBe('1797656984306001');
+    expect(taskNumberQuery('t-123456789012345678901')).toBeUndefined();
     expect(taskNumberQuery('theme')).toBeUndefined();
     expect(taskNumberQuery('6641 codex')).toBeUndefined();
     expect(taskNumberQuery('')).toBeUndefined();
@@ -44,6 +48,13 @@ describe('a task number in the palette', () => {
     // Two projects' boards with the same number say whose each is; a number of its own says nothing more.
     const twin = board('q', [task('q', 't-6641')]);
     expect(tasksByNumber([shown, twin], '6641').map(x => [x.number, x.project])).toEqual([['t-6641', 'p'], ['t-6641', 'q'], ['t-66410', undefined]]);
+  });
+
+  it('finds a task on a board a machine alone writes, by its long number or its first digits', () => {
+    const machine = board('m', [task('m', 't-1797656984306001', 'Start here'), task('m', 't-1797656984306002')], { writer: { id: 'n1', name: 'laptop' }, teamOnly: true });
+    expect(tasksByNumber([machine], 't-1797656984306001').map(x => x.number)).toEqual(['t-1797656984306001']);
+    expect(tasksByNumber([machine], '17976569843060').map(x => x.number)).toEqual(['t-1797656984306001', 't-1797656984306002']);
+    expect(taskRefLookup([machine])('t-1797656984306001')?.title).toBe('Start here');
   });
 });
 
