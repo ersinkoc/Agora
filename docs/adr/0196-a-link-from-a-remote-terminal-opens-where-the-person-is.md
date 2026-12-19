@@ -376,6 +376,36 @@ From the More and terminal client step (t-11453):
   check of the answer; a loopback offer's line sends the person to Preview and Shift+O leaves it alone. A client run over SSH, or with no
   graphical session, is not where the person is (D1): its line sends the person to the window, and Shift+O takes nothing.
 
+From the D2 node step (t-11594, the window's pane is the next step):
+- **The scan** is the node's own thread, every 5 s while agents run (as the port suggestions are, with the same back-off). It walks each
+  agent's tree from one reading of the process table, matches a process's short name against the browsers' names (the whole name, so
+  `Google Chrome Helper (Renderer)` is not one), and reads the arguments of a matching process once for its life. A Chromium process with
+  `--type=` and a Firefox one with `-contentproc` are helpers, never roots, and a browser whose parent is itself a browser process (a
+  distribution's `google-chrome` script and the program it starts) is not a second root: the script is. A process that two agents'
+  trees both reach is no agent's, as for ports.
+- **Arguments only.** Linux reads `/proc/<pid>/cmdline`. macOS reads `KERN_PROCARGS2`, takes `argc` strings, and wipes the buffer (the
+  kernel puts the environment in it behind the arguments). A test starts a process with a secret in its environment and checks that
+  neither reader returns it. Each argument is cut at 4 KiB and at most 256 are read. On Linux a program that rewrites its own argument
+  area (setproctitle, as Chromium's renderers do) can make `/proc/<pid>/cmdline` run on into what was the environment; only a process
+  whose short name is a browser's is read, nothing of it is kept or logged but the three facts, and a helper is dropped by its `--type=`
+  after the read, so the claim holds for the roots read, and the bytes past the arguments of a rewritten one are never used.
+- **The agent's own process** is never reported as a browser, and Close refuses it, whatever its program is called (a kind or a Shell
+  that runs `chromium` as its program): Close never stops the agent.
+- **Measured** on an M-series Mac with a headless Chrome in the tree: the first scan, which reads the arguments, took 4.3 ms, and a scan
+  after it 0.12 ms, with the tree walk included. A round on a machine with no browser reads no arguments at all.
+- **Said again.** The hub keeps no view of browsers, so the node says each browser still running again under its own `browser_id` every
+  5 minutes (at most 4 per agent; every event is written to the node's log and the hub's store, so it is rare: 288 a day for one
+  browser). A window opened after a browser started learns of it within that, and a window replaces what it holds by `browser_id`.
+  A hub view (a field on the agent's snapshot) would show it at once; it is a schema change and waits for the maintainer. A browser gone is said once, and a window that missed it forgets the browser when its machine goes offline.
+- **Close** ends the browser's own process first (a browser then closes its helpers), then the helpers still running, each only when its
+  start time is the one read before. On macOS a live headless Chrome and its helpers ended this way, and the agent's shell stayed.
+  A browser that is not the one named, or is no longer in the agent's tree, is `browser.gone`.
+- **`devtools_port`** is the port of `--remote-debugging-port=<N>` when N is a port. Puppeteer's default `=0` asks the system to
+  choose, so it is 0 here: finding the port the browser then listens on belongs to D3, with its `Origin` measurement. A browser whose
+  port shows later is sent again with the same `browser_id`.
+- **Windows** has no reader yet (`ProcessCommandLineInformation`): the node there does not offer `browser.seen.v1`, so its window shows
+  no browser line. It is a follow-up for the Windows machine.
+
 ## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?

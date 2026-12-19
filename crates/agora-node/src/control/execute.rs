@@ -1663,6 +1663,36 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 result: Some(Ok_::OpenUrlTaken(v1::OpenUrlTaken { url })),
             })
         }
+        // ADR-0196 (D2): the person's Close of a browser the node said is in their agent's tree. The hub sends it for the agent's owner
+        // or the person who started it. The node checks the browser is still that process, in that agent's tree, then ends the browser
+        // and what it started; the agent keeps running.
+        Cmd::BrowserClose(c) => {
+            let browsers = ctx
+                .browsers
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::BROWSER_SEEN_V1))?;
+            let agent = agora_core::AgentId::new(c.agent_id.clone());
+            let gone = || Error::new(ErrorCode::BrowserGone);
+            let (pid, started) = browsers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .lookup(&agent, &c.browser_id)
+                .ok_or_else(gone)?;
+            let root = ctx
+                .supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .running_roots()
+                .into_iter()
+                .find(|(a, _)| *a == agent)
+                .map(|(_, root)| root)
+                .ok_or_else(gone)?;
+            crate::browser_notice::end(root, pid, started).map_err(|e| match e {
+                crate::browser_notice::CloseError::Gone => gone(),
+                crate::browser_notice::CloseError::Failed => Error::new(ErrorCode::Internal),
+            })?;
+            Ok(ok_empty())
+        }
         Cmd::PreviewList(_) => {
             let (forwards, changed) = ctx.previews.list(crate::daemon::now_ms());
             preview_changed(ctx, changed);

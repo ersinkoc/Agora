@@ -1919,6 +1919,11 @@ where
     if offers.open_url && mesh.is_some() {
         capabilities.push(agora_protocol::handshake::OPEN_URL_V1);
     }
+    // ADR-0196 (D2): offered where the node can read a process's arguments, so it says the browsers in its agents' trees and ends one
+    // on `BrowserClose`.
+    if agora_platform::BROWSERS_SUPPORTED {
+        capabilities.push(agora_protocol::handshake::BROWSER_SEEN_V1);
+    }
     // ADR-0160 Amendment A decision 7 (t-6584 step 8): offered only while this node keeps its confined agents through a restart, so the
     // window's restart and update dialogs count them as kept on this machine only then.
     capabilities.extend(holder_confined_capability(&offers));

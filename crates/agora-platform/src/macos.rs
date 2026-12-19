@@ -71,6 +71,55 @@ pub(crate) fn name(pid: u32) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&buf[..n as usize]).into_owned())
 }
 
+/// ADR-0196 D2: the arguments of a process. `KERN_PROCARGS2` returns `argc`, the program's path, then the arguments and then the
+/// environment, which holds the agent's tokens: only `argc` strings are taken ([`crate::browsers::parse_procargs2`]), and the buffer
+/// is wiped before it is let go.
+pub(crate) fn arguments(pid: u32) -> io::Result<Vec<String>> {
+    let mut max: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>();
+    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    // SAFETY: `mib` has 2 entries, and the out-buffer is a live c_int of `len` bytes.
+    let r = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            2,
+            (&mut max as *mut libc::c_int).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if r != 0 || max <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buf = vec![0u8; (max as usize).min(1 << 20)];
+    let mut len = buf.len();
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    // SAFETY: `mib` has 3 entries, and the out-buffer is `buf`, valid for `len` bytes.
+    let r = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let out = if r == 0 {
+        crate::browsers::parse_procargs2(&buf[..len.min(buf.len())])
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+    } else {
+        Err(io::Error::last_os_error())
+    };
+    // The environment came into this buffer with the arguments: nothing of it stays in memory after this call.
+    for b in buf.iter_mut() {
+        // SAFETY: `b` is a valid, aligned byte of `buf`; a volatile write keeps the wipe from being optimised away.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    out
+}
+
 pub(crate) fn cwd(pid: u32) -> io::Result<PathBuf> {
     // SAFETY: an all-zero proc_vnodepathinfo is a valid (empty) value for the kernel to fill.
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };

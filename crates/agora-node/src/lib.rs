@@ -24,6 +24,7 @@ pub mod agent_namespaces;
 pub mod agent_resources;
 mod agent_versions;
 pub mod approvals;
+pub mod browser_notice;
 pub mod cert_renew;
 pub mod chat;
 pub mod clones;

@@ -20,6 +20,7 @@ pub use prepfolder::{
     confined_folder_state, fit_confined_folder, folder_label_refused, kept_places,
     prepare_refused_place, restore_confined_folder, FolderState, KeptPlaces, PrepareRefusal,
 };
+pub mod browsers;
 mod held;
 #[cfg(any(windows, test))]
 mod hook_acl;
@@ -67,6 +68,10 @@ mod macservice;
 use linux as procinfo;
 #[cfg(target_os = "macos")]
 use macos as procinfo;
+
+/// ADR-0196 D2: true where [`browsers::arguments`] reads a process's command line (the node then notices browsers in an agent's tree).
+/// Windows's reader is not built yet.
+pub const BROWSERS_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// True where [`local_listen`] and [`local_connect`] work (Unix domain sockets; Windows named pipes, ADR-0045). Callers and tests
 /// use this instead of any `cfg`.

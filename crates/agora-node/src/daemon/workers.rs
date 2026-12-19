@@ -753,6 +753,7 @@ impl Node {
             self.github_webhook.take(),
             self.workspace_clean.take(),
             self.preview_notice.take(),
+            self.browser_notice.take(),
             self.devices_watch.take(),
             self.preview_watch.take(),
         ]
@@ -950,6 +951,74 @@ pub(super) fn notice_ports(
                 return;
             }
             Err(e) => crate::log_line!("preview notice: listening ports not read: {e}"),
+        }
+    }
+}
+
+/// ADR-0196 (D2): every [`crate::browser_notice::EVERY`] (longer after a slow round), while agents run, says the real browsers that
+/// start and end in their process trees (`BrowserSeen`, `BrowserGone`). The supervisor's lock is held only to read the running agents.
+/// Ends on `stop`, or when this system cannot read a process's arguments (a log line).
+pub(super) fn notice_browsers(
+    sup: &Mutex<Supervisor>,
+    browsers: &Mutex<crate::browser_notice::Browsers>,
+    events: &EventSink,
+    stop: &AtomicBool,
+) {
+    use crate::browser_notice::{Scanner, EVERY};
+    let mut scanner = Scanner::default();
+    let mut wait = EVERY;
+    loop {
+        let waited = Instant::now();
+        while waited.elapsed() < wait {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let Some(roots) = lock_unless(sup, stop).map(|s| s.running_roots()) else {
+            return;
+        };
+        if roots.is_empty() {
+            scanner = Scanner::default();
+            let ended = browsers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            for (agent, id) in ended {
+                events.browser_gone(&agent, &id);
+            }
+            wait = EVERY;
+            continue;
+        }
+        let began = Instant::now();
+        let table = agora_platform::ProcessTable::read().ok();
+        let found = scanner.scan(
+            &roots,
+            |root| {
+                table
+                    .as_ref()
+                    .and_then(|t| t.tree(root).ok())
+                    .unwrap_or_default()
+            },
+            agora_platform::process_start_time,
+            agora_platform::browsers::arguments,
+        );
+        wait = crate::preview_notice::next_wait(wait, began.elapsed());
+        match found {
+            Ok(found) => {
+                let changes = browsers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .round(found, Instant::now());
+                for (agent, id) in &changes.gone {
+                    events.browser_gone(agent, id);
+                }
+                for seen in &changes.seen {
+                    events.browser_seen(seen);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                crate::log_line!("browser notice: this system cannot read a process's arguments");
+                return;
+            }
+            Err(e) => crate::log_line!("browser notice: processes not read: {e}"),
         }
     }
 }

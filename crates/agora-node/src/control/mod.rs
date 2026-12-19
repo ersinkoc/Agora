@@ -180,6 +180,8 @@ pub struct ControlContext {
     /// ADR-0196 (B): the agents' open offers and the data folder whose policy says whether they are offered. `None`: `OpenUrlTake` is a
     /// missing capability.
     pub(crate) open_urls: Option<(Arc<Mutex<crate::open_url::Offers>>, PathBuf)>,
+    /// ADR-0196 (D2): the browsers the node said are in its agents' trees. `None`: `BrowserClose` is a missing capability.
+    pub(crate) browsers: Option<Arc<Mutex<crate::browser_notice::Browsers>>>,
     /// ADR-0019 Amendment A (t-601): this node's updates from its hub. `None`: `NodeUpdate` is a missing capability.
     pub(crate) updates: Option<Arc<crate::updates::Updates>>,
     /// ADR-0156 slice 1 (t-2154): the owner's quota groups for this machine. `None` (the policy's `quota.share_to_projects` is off):
@@ -286,6 +288,7 @@ impl ControlContext {
             settled: Condvar::new(),
             sign_ins: None,
             open_urls: None,
+            browsers: None,
             updates: None,
             quota_groups: None,
             probes: Mutex::new(HashSet::new()),
@@ -437,6 +440,13 @@ impl ControlContext {
         data: PathBuf,
     ) -> Self {
         self.open_urls = Some((offers, data));
+        self
+    }
+
+    /// ADR-0196 (D2): answers `BrowserClose` from the browsers the node said.
+    #[must_use]
+    pub fn with_browsers(mut self, browsers: Arc<Mutex<crate::browser_notice::Browsers>>) -> Self {
+        self.browsers = Some(browsers);
         self
     }
 

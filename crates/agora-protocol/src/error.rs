@@ -368,6 +368,8 @@ pub enum ErrorCode {
     AgentNodeRestartNeeded,
     /// ADR-0196 (B): an agent's open (`agora open-url`) or the person's take of its offer (`OpenUrlTake`) was refused; `reason` says why.
     OpenUrlRefused,
+    /// ADR-0196 (D2): the browser a `BrowserClose` names has ended, is not the process it was said to be, or is no longer in that agent's tree.
+    BrowserGone,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -624,6 +626,7 @@ impl ErrorCode {
         ErrorCode::MeshOutsideAgent,
         ErrorCode::AgentNodeRestartNeeded,
         ErrorCode::OpenUrlRefused,
+        ErrorCode::BrowserGone,
         ErrorCode::Internal,
     ];
 
@@ -877,6 +880,7 @@ impl ErrorCode {
             ErrorCode::MeshOutsideAgent => "mesh.outside_agent",
             ErrorCode::AgentNodeRestartNeeded => "agent.node_restart_needed",
             ErrorCode::OpenUrlRefused => "open_url.refused",
+            ErrorCode::BrowserGone => "browser.gone",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -1148,6 +1152,7 @@ impl ErrorCode {
             ErrorCode::MeshOutsideAgent => &[],
             ErrorCode::AgentNodeRestartNeeded => &["kind"],
             ErrorCode::OpenUrlRefused => &["reason"],
+            ErrorCode::BrowserGone => &[],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

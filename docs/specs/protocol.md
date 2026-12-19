@@ -1958,11 +1958,14 @@ nothing published changed.
 - **`BrowserSeen`** (`Event` 144, capability `browser.seen.v1`: `agent_id`, `browser_id`, `kind`
   `BROWSER_KIND_CHROMIUM`/`FIREFOX`/`WEBKIT`, `headed`, `devtools_port`, 0 when none) and **`BrowserGone`** (`Event` 145: `agent_id`,
   `browser_id`): a browser's root process appeared in an agent's tree, and ended. The node tells it from the program's name and
-  arguments only, never its environment. These events reach the same people as an offer.
+  arguments only, never its environment. These events reach the same people as an offer. The hub keeps no view of them, so the node says
+  each browser still running again with the same `browser_id` every 5 minutes (a stored event each time: 288 a day for one browser, at
+  most 4 per agent); a receiver replaces what it holds by `browser_id`.
 - **`BrowserClose`** (`CommandRequest` 235: `agent_id`, `browser_id`; only to a node that agreed `browser.seen.v1`), answered by an
   empty `CommandOk`. The node ends that browser's process tree after checking it is still in that agent's tree with the same start
   time. It never stops the agent. The person's action: the hub never sends one on its own, and until the hub step it takes the
-  command from the unscoped owner only.
+  command from the unscoped owner only. A browser that is gone, is not the process it was said as, or is no longer in the agent's tree
+  is `browser.gone`. A node offers `browser.seen.v1` where it can read a process's arguments (Linux and macOS; Windows not yet).
 
 ### Certificate renewal (ADR-0085)
 

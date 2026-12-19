@@ -139,6 +139,19 @@ pub(crate) fn name(pid: u32) -> io::Result<String> {
     Ok(comm.trim_end_matches('\n').to_string())
 }
 
+/// ADR-0196 D2: the arguments of a process, from `/proc/<pid>/cmdline`, which holds them and never the environment (that is
+/// `/proc/<pid>/environ`, never opened here). Reads at most what [`crate::browsers::MAX_ARGS`] strings of [`crate::browsers::MAX_ARG_BYTES`]
+/// need.
+pub(crate) fn arguments(pid: u32) -> io::Result<Vec<String>> {
+    use std::io::Read as _;
+    let limit = (crate::browsers::MAX_ARGS * (crate::browsers::MAX_ARG_BYTES + 1)) as u64;
+    let mut raw = Vec::new();
+    fs::File::open(format!("/proc/{pid}/cmdline"))?
+        .take(limit)
+        .read_to_end(&mut raw)?;
+    Ok(crate::browsers::split_cmdline(&raw))
+}
+
 pub(crate) fn cwd(pid: u32) -> io::Result<PathBuf> {
     fs::read_link(format!("/proc/{pid}/cwd"))
 }

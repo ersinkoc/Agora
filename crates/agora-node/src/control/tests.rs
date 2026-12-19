@@ -425,6 +425,49 @@ mod idempotency_tests {
         missing(execute(&n.ctx, &take("a1", &offered.offer_id)).unwrap_err());
     }
 
+    /// ADR-0196 (D2): a close needs the browser table (`browser.seen.v1`, else the capability is missing), and ends nothing for a browser
+    /// the node did not say, or one whose agent no longer runs here: both are `browser.gone`.
+    #[test]
+    fn a_browser_close_ends_only_a_browser_the_node_said_in_a_running_agents_tree() {
+        let dir = forget_dir("browser-close");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let mut n = Forgetting::new("browser-close", bare_supervisor(), Vec::new(), ledger, dir);
+        let close = |agent: &str, browser: &str| {
+            Cmd::BrowserClose(v1::BrowserClose {
+                agent_id: agent.into(),
+                browser_id: browser.into(),
+            })
+        };
+        let e = execute(&n.ctx, &close("a1", "b-1")).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(
+            e.params.get("capability"),
+            Some(&agora_protocol::ParamValue::Str(
+                agora_protocol::handshake::BROWSER_SEEN_V1.into()
+            ))
+        );
+        let table = Arc::new(Mutex::new(crate::browser_notice::Browsers::default()));
+        table.lock().unwrap().round(
+            vec![crate::browser_notice::Found {
+                agent: agora_core::AgentId::new("a1"),
+                pid: std::process::id(),
+                started: 1,
+                root: agora_platform::browsers::BrowserRoot {
+                    kind: agora_platform::browsers::BrowserKind::Chromium,
+                    headed: true,
+                    devtools_port: 0,
+                },
+            }],
+            std::time::Instant::now(),
+        );
+        n.ctx.browsers = Some(Arc::clone(&table));
+        // Not said, another agent's, and said but its agent does not run here: all `browser.gone`, and this process is untouched.
+        for (agent, browser) in [("a1", "b-9"), ("a2", "b-1"), ("a1", "b-1")] {
+            let e = execute(&n.ctx, &close(agent, browser)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::BrowserGone, "{agent} {browser}");
+        }
+    }
+
     /// ADR-0163 (t-6186): a node with no board of its own takes no `BoardEdit`: each is the missing capability `board.stage.v1`, which
     /// only a node with its own board offers (the shared board's edits are the hub's).
     #[test]

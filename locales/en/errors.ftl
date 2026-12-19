@@ -303,6 +303,7 @@ open_url-refused = { $reason ->
         [expired] That address is no longer offered: an agent's offer ends after 10 minutes. Ask the agent to open it again.
        *[other] The address was not offered.
     }
+browser-gone = That browser has already closed.
 agent-option_unknown = The agent has no setting { $id } with that value.
 agent-queue_full = { $limit } messages are already waiting for this agent. Wait for it to finish or stop its current turn.
 agent-run_changed = The agent’s run changed. Choose the destination again.

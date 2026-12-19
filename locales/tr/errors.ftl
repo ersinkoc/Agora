@@ -311,6 +311,7 @@ open_url-refused = { $reason ->
         [expired] Bu adres artık önerilmiyor: bir ajanın önerisi 10 dakika sonra sona erer. Ajandan adresi yeniden açmasını isteyin.
        *[other] Adres önerilmedi.
     }
+browser-gone = Bu tarayıcı zaten kapanmış.
 agent-option_unknown = Ajanın bu değerle { $id } adlı bir ayarı yok.
 agent-queue_full = Bu ajan için zaten { $limit } mesaj bekliyor. Ajanın bitirmesini bekleyin ya da geçerli turunu durdurun.
 agent-run_changed = Ajanın çalışması değişti. Hedefi yeniden seçin.

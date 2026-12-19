@@ -96,6 +96,12 @@ pub(crate) fn name(pid: u32) -> io::Result<String> {
     name_of(&Process::open(pid)?)
 }
 
+/// ADR-0196 D2: not built yet. The command line alone is `NtQueryInformationProcess(ProcessCommandLineInformation)`, never the
+/// process environment block; until then a node on Windows does not notice browsers.
+pub(crate) fn arguments(_pid: u32) -> io::Result<Vec<String>> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
 /// The full Win32 path of the executable of the process `pid` (`agora doctor`: the hub's own program, for its firewall line).
 pub(crate) fn image_path(pid: u32) -> io::Result<std::path::PathBuf> {
     image_of(&Process::open(pid)?).map(std::path::PathBuf::from)

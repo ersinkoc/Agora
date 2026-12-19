@@ -1670,6 +1670,30 @@ impl EventSink {
         }));
     }
 
+    /// ADR-0196 (D2): a browser's root process is in an agent's tree (or its reading changed: the same id again).
+    pub fn browser_seen(&self, s: &crate::browser_notice::Seen) {
+        use agora_platform::browsers::BrowserKind;
+        self.record(Body::BrowserSeen(v1::BrowserSeen {
+            agent_id: s.agent.as_str().to_string(),
+            browser_id: s.browser_id.clone(),
+            kind: match s.root.kind {
+                BrowserKind::Chromium => v1::BrowserKind::Chromium,
+                BrowserKind::Firefox => v1::BrowserKind::Firefox,
+                BrowserKind::Webkit => v1::BrowserKind::Webkit,
+            } as i32,
+            headed: s.root.headed,
+            devtools_port: u32::from(s.root.devtools_port),
+        }));
+    }
+
+    /// ADR-0196 (D2): a browser of `browser_seen` ended.
+    pub fn browser_gone(&self, agent: &agora_core::AgentId, browser_id: &str) {
+        self.record(Body::BrowserGone(v1::BrowserGone {
+            agent_id: agent.as_str().to_string(),
+            browser_id: browser_id.to_string(),
+        }));
+    }
+
     /// ADR-0088: a preview forward opened or ended (the port and who opened it, never what went through it).
     pub fn preview_changed(&self, forward: v1::PreviewForward) {
         self.record(Body::PreviewChanged(v1::PreviewChanged {

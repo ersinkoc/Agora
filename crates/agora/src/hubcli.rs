@@ -59,9 +59,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
     // agrees from their hub steps.
     agora_protocol::handshake::JOB_V1,
-    // ADR-0196 (t-11156, the schema step): a browser in an agent's tree; its node step (D2) offers it, and the hub agrees on it and
-    // sends `BrowserClose` from then. (`open_url.v1` left with its hub step, t-11425.)
-    agora_protocol::handshake::BROWSER_SEEN_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
@@ -113,6 +110,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0196 (B, t-11425): the hub relays an agent's `OpenUrlOffered` to its owner and the person who started it, and the owner's
     // `OpenUrlTake` to a node that offers it (under its policy `links.open_in = window`); it never logs, audits or keeps the answer.
     agora_protocol::handshake::OPEN_URL_V1,
+    // ADR-0196 (D2, t-11594): the hub relays `BrowserSeen` and `BrowserGone` of an agent to its owner and the person who started it, and
+    // the owner's `BrowserClose` to a node that offers it (one that can read a process's arguments).
+    agora_protocol::handshake::BROWSER_SEEN_V1,
     // ADR-0170 (t-5861 step 3): the owner's start grants (`StartGrantSet`, `StartGrantEnd`, `StartedAgentsStop`) go to a node that keeps
     // them, from the unscoped owner only; a member's grant list never shows them; a carried start names its asker's project as the hub
     // knows it.

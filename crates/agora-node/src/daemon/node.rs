@@ -1057,6 +1057,23 @@ impl Node {
         } else {
             None
         };
+        // ADR-0196 (D2): the real browsers in the agents' trees, said as they start and end (never their pages or environment).
+        let browsers = Arc::new(Mutex::new(crate::browser_notice::Browsers::default()));
+        let browser_notice = if agora_platform::BROWSERS_SUPPORTED {
+            let (sup, browsers, events, stop) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&browsers),
+                Arc::clone(&events),
+                Arc::clone(&stop),
+            );
+            Some(
+                std::thread::Builder::new()
+                    .name("agora-browser-notice".into())
+                    .spawn(move || notice_browsers(&sup, &browsers, &events, &stop))?,
+            )
+        } else {
+            None
+        };
         let updates = Arc::new(crate::updates::Updates::new(
             &cfg.node_id,
             Arc::clone(&grants),
@@ -1199,6 +1216,7 @@ impl Node {
         .with_checkpoint_fetch(policy.checkpoint_fetch, cfg.data_dir.clone())
         .with_previews(Arc::clone(&previews))
         .with_open_urls(open_urls, cfg.data_dir.clone())
+        .with_browsers(Arc::clone(&browsers))
         .with_github_actions(
             cfg.data_dir.clone(),
             Arc::clone(&stop),
@@ -2399,6 +2417,7 @@ impl Node {
             github_webhook,
             workspace_clean: Some(workspace_clean),
             preview_notice,
+            browser_notice,
             supervisor,
             events,
             mesh,

@@ -1399,6 +1399,8 @@ pub struct Node {
     workspace_clean: Option<JoinHandle<()>>,
     /// ADR-0088 Amendment B: the node's notice of the ports agents listen on, unless the owner turned it off.
     preview_notice: Option<JoinHandle<()>>,
+    /// ADR-0196 (D2): the node's notice of the browsers in its agents' trees, where this system can read a process's arguments.
+    browser_notice: Option<JoinHandle<()>>,
     pub supervisor: Arc<Mutex<Supervisor>>,
     pub events: Arc<EventSink>,
     /// Per-agent mesh endpoints (messages, tasks, leases between the agents on this node).
