@@ -29,8 +29,9 @@ use agora_protocol::{Error, ErrorCode};
 use super::*;
 use std::collections::HashMap;
 
-/// ADR-0185 step 14 turns this on, with the capability both writers advertise. Until then no pinned flow is reachable from the wire.
-pub(crate) const SPECIALISTS_ENABLED: bool = false;
+/// ADR-0185 step 14 (t-9230) turned this on, with the capability both writers advertise; `false` makes a pinned flow unreachable from
+/// the wire again (refused as `protocol.capability_missing`), the switch kept for that.
+pub(crate) const SPECIALISTS_ENABLED: bool = true;
 
 fn invalid(field: &str) -> Error {
     Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)

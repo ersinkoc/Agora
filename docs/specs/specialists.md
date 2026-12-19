@@ -51,7 +51,8 @@ A role change notice asks the agent to read again and contains no brief.
 
 ## flow.specialists.v1
 
-The wire transport is defined but the writers do not advertise this capability yet.
+Advertised since ADR-0185 step 14 (t-9230): the hub in its `HUB_CAPABILITIES`, the unscoped owner's `Welcome` and its published
+words, and a node that writes its own boards' teams on its link.
 An unscoped owner sends `CommandRequest.specialist_flow_enable` (231). The answer uses
 `CommandOk.flow` (102). A node must negotiate both `flow.specialists.v1` and
 the usual `flow.v1` for its board or `flow.shared.v1` for a shared relay.
@@ -89,14 +90,14 @@ Both writers run one rule, `agora_mesh::specialists::check_pins`, against the co
 member's exact assignment (specialist revision and run) and the run's liveness, as the writer sees it. It answers with the first
 stale pin by name (`Flow`, `Record`, `NoPins`, `Slot`, `Assignment`, `NotLive`), never with text.
 
-The hub installs a verified pinned enable on a shared board in one step (`Hub::shared_specialist_enable`, not reachable from the
-wire while `SPECIALISTS_ENABLED` is false): the same checks as an ordinary enable, the owner's device signature taken over the
+The hub installs a verified pinned enable on a shared board in one step (`Hub::shared_specialist_enable`, reachable from the wire
+since step 14 turned `SPECIALISTS_ENABLED` on): the same checks as an ordinary enable, the owner's device signature taken over the
 specialist message only, the pins held by the team as it is before the install (`pin_assignments`), and the team, the hub's flow
 state and the stored events change together or not at all. The team keeps the complete enable record. The hub's step readers
-(`still_vouched`, the runner's decoders) still read ordinary statements only; they are adapted with the step checks, before the
-capability is advertised, so a pinned flow does not step on the hub until then.
+(`still_vouched`, the runner's decoders) still read ordinary statements only; they were adapted with the step checks (steps 06 to
+10) before step 14 advertised the capability.
 
-A node does the same for the board it writes (`control::flow::flow_specialist_enable`, behind its own `SPECIALISTS_ENABLED`, false):
+A node does the same for the board it writes (`control::flow::flow_specialist_enable`, behind its own `SPECIALISTS_ENABLED`, on since step 14):
 the specialist-domain signature (`Grants::flow_specialist_action`), the pins held by the team before the install, and each pinned run
 running on this node now (the supervisor's live run, and the ledger's first run). The team keeps the complete enable record and the
 local board store reads exactly that record back (a leading zero byte) after a restart. The node's step, claim, check and give readers

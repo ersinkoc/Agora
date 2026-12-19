@@ -4577,10 +4577,21 @@ mod release_list_tests {
                 .any(|c| c == agora_protocol::handshake::FLOW_V1)
         };
         assert!(offered(&who(Role::Owner, None)));
-        assert!(!super::client::client_welcome(&who(Role::Owner, None), 0)
-            .capabilities
-            .iter()
-            .any(|c| c == agora_protocol::handshake::FLOW_SPECIALISTS_V1));
+        // ADR-0185 step 14 (t-9230): the unscoped owner is offered pinned specialist flows too; nobody else is.
+        let specialists = |access: &Access| {
+            super::client::client_welcome(access, 0)
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::FLOW_SPECIALISTS_V1)
+        };
+        assert!(specialists(&who(Role::Owner, None)));
+        for w in [
+            who(Role::Owner, Some(["n/p".to_string()].into())),
+            who(Role::Member, None),
+            who(Role::Viewer, None),
+        ] {
+            assert!(!specialists(&w), "{:?}", w.role);
+        }
         for w in [
             who(Role::Owner, Some(["n/p".to_string()].into())),
             who(Role::Member, None),

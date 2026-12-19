@@ -84,10 +84,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   3.5 kB a language; most keys are built from a prefix). The limit can be raised when a feature needs it.
 - **Project specialists in running flows and board handover** (t-7148, ADR-0185, 2026-12-14).
   The owner can assign a specialty to a run and reuse its brief at launch. The wire fields are defined.
-  Before advertising `flow.specialists.v1`, connect the owner UI and both writers to the separately signed
-  SpecialistFlowEnable, preserve it across restarts and relay, and check pins and live runs before steps,
-  checks, claims and queued gives. Pause stale pins.
-  Add lossless board handover before permitting joins with definitions. ProjectTeam carries only base roles.
+  `flow.specialists.v1` is advertised since ADR-0185 step 14 (t-9230), after the owner UI, both writers, restarts, relay, the pin and
+  live-run checks and the stale-pin pause were built. Left: the real-machine checks of
+  `docs/reviews/2026-12-16-specialist-acceptance.md` (real agents on two machines), and lossless board handover before permitting
+  joins with definitions. ProjectTeam carries only base roles.
 - **Additional conversation sources** (t-7148, ADR-0186, 2026-12-14). Add documented adapter event sources
   and readers with fixtures for ordering, run identity, rotation and redaction. Other terminal agents currently
   show their retained scrollback in Conversation.

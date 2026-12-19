@@ -2733,6 +2733,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
     }
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::TEAM_SPECIALISTS_V1);
+        // ADR-0185 step 14 (t-9230): pinned specialist flows, the unscoped owner's.
+        capabilities.push(agora_protocol::handshake::FLOW_SPECIALISTS_V1);
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
         // ADR-0192 (t-10593): the owner's message to every agent.
         capabilities.push(agora_protocol::handshake::MESH_BROADCAST_V1);

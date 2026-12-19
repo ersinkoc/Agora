@@ -18,3 +18,13 @@ Expose the active definition in a negotiated team role read. Keep instructions s
 ## Consequences
 
 Requires explicit schema approval, new fixtures and independent review before implementation. Test two specialists sharing a base role, stale revisions, unsupported machines, reconnect, deleted definitions, duplicate names, reviewer conflicts and attempted leader escalation.
+
+## Build notes
+
+- **Step 14, activation (t-9230).** `flow.specialists.v1` is advertised by both writers in one commit: `SPECIALISTS_ENABLED` is on in the
+  hub (`hub/flows.rs`) and the node (`control/flow.rs`); the hub agrees on it (`HUB_CAPABILITIES`), offers it in the unscoped owner's
+  `Welcome` and publishes it to windows (`projection::PUBLISHED_CAPABILITIES`); a node that writes its own boards' teams offers it on its
+  link. The switches stay, so turning them off makes a pinned flow unreachable from the wire again. Before it: steps 03 to 12 (the
+  install, relay, step and claim checks, queued gives, the durable pause, the window's signing and set-up), the fake-agent acceptance of
+  step 13 with restarts and a running check ended by the hub (t-9195, t-10412, `docs/reviews/2026-12-16-specialist-acceptance.md`) and
+  ADR-0191 (the hub ends a check no run waits on). Still open there: the real-machine items of that review (real agents, two machines).

@@ -110,6 +110,8 @@ pub(crate) fn typing_kept(
 /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
 /// uses it.
 pub const PUBLISHED_CAPABILITIES: &[&str] = &[
+    // ADR-0185 step 14 (t-9230): a machine whose own boards take a pinned specialist flow (Set up a flow offers it there).
+    agora_protocol::handshake::FLOW_SPECIALISTS_V1,
     "agent.restart.v1",
     "agent.prompt_review.v1",
     "task.dispatch",

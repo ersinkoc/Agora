@@ -1847,12 +1847,16 @@ mod hub_tests {
             let bare = pinned(lead.clone(), Vec::new(), 3, "d1", false);
             assert_eq!(code(&hub, &bare, "owner"), invalid("flow"));
             untouched(&hub, events);
-            // The wire: the capability is not advertised, so a pinned enable is refused outright, before the team is looked at.
+            // The wire (ADR-0185 step 14, t-9230: the capability is advertised): a pinned enable reaches the same checks; a stale one is
+            // refused by them, not by a missing capability, and nothing is stored.
             let wire = hub
-                .shared_flow_command(&request(&good), "owner", now)
+                .shared_flow_command(&request(&stale), "owner", now)
                 .unwrap()
-                .expect_err("not advertised");
-            assert_eq!(wire.code, ErrorCode::ProtocolCapabilityMissing);
+                .expect_err("stale");
+            assert_eq!(wire.code, ErrorCode::ProtocolInvalidMessage);
+            assert!(
+                matches!(wire.params.get("field"), Some(agora_protocol::ParamValue::Str(f)) if f == "team_version")
+            );
             untouched(&hub, events);
             // Accepted: the complete enable is the kept record, and it passes the rule both writers share.
             let info = {

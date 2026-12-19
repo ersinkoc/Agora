@@ -107,6 +107,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::TEAM_SPECIALISTS_V1.to_owned());
+        // ADR-0185 step 14 (t-9230): a flow pinned to the project's specialists, the owner's.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::FLOW_SPECIALISTS_V1.to_owned());
         welcome
             .capabilities
             .push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1.to_owned());

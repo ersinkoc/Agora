@@ -1947,6 +1947,8 @@ where
     if mesh.as_ref().is_some_and(|mesh| mesh.team_writer()) {
         capabilities.push(agora_protocol::handshake::TEAM_V1);
         capabilities.push(agora_protocol::handshake::TEAM_SPECIALISTS_V1);
+        // ADR-0185 step 14 (t-9230): and takes a pinned specialist flow on those boards, as the hub does on shared ones.
+        capabilities.push(agora_protocol::handshake::FLOW_SPECIALISTS_V1);
         // ADR-0155 slice 2 (t-2128 S5a): it takes the owner's grant to a project's leader on those boards, and the leader's gives.
         capabilities.push(agora_protocol::handshake::TEAM_LEADER_GIVE_V1);
         // t-2128 S8: and it checks a leader's give on a shared project as the hub carries it (`TaskDispatch.leader_give`).

@@ -57,8 +57,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // them, the hub step agrees on them and sends `OpenUrlTake` and `BrowserClose`.
     agora_protocol::handshake::OPEN_URL_V1,
     agora_protocol::handshake::BROWSER_SEEN_V1,
-    // ADR-0185: transport only until both flow writers enforce revision and live-run checks.
-    agora_protocol::handshake::FLOW_SPECIALISTS_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
@@ -81,6 +79,9 @@ const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0185 step 14 (t-9230): the hub's shared boards take a pinned specialist flow, and it gives such a flow's work only to a node
+    // that agreed (a node writing its own boards' teams offers it too).
+    agora_protocol::handshake::FLOW_SPECIALISTS_V1,
     // t-6238 (the event resend audit's S5): before it ends a node's link over an event it holds another at, the hub says which
     // (`EventRefused`, frame kind 17) to a node that agreed (`agora_hub::server::node`); to any other it says nothing, as before.
     agora_protocol::handshake::EVENTS_REFUSED_V1,

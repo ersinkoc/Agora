@@ -37,8 +37,9 @@ pub(super) fn flow_command(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::Comman
     })
 }
 
-/// ADR-0185 step 14 turns this on, with the capability both writers advertise. Until then a pinned enable is refused outright.
-pub(super) const SPECIALISTS_ENABLED: bool = false;
+/// ADR-0185 step 14 (t-9230) turned this on, with the capability both writers advertise; `false` refuses a pinned enable outright again,
+/// the switch kept for that.
+pub(super) const SPECIALISTS_ENABLED: bool = true;
 
 fn flow_enable(
     ctx: &ControlContext,
@@ -812,9 +813,10 @@ next = "take"
         no_pins.pins.clear();
         assert!(take(&no_pins, &live).is_err());
         assert_eq!(n.store(), before);
-        // The wire: refused outright while the capability is not advertised.
+        // The wire (ADR-0185 step 14, t-9230: the capability is advertised): the enable reaches the same checks, never a missing
+        // capability; no run of the pinned agent is live in this context, so its pins do not hold and nothing is stored.
         let wire = super::super::execute::execute(&n.ctx, &Cmd::SpecialistFlowEnable(good.clone()));
-        assert_eq!(wire.unwrap_err().code, ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(wire.unwrap_err().code, ErrorCode::ProtocolInvalidMessage);
         assert_eq!(n.store(), before);
         // Accepted: the team keeps the complete enable, and it passes the rule both writers share.
         let info = take(&good, &live).unwrap();
