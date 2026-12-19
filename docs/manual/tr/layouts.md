@@ -8,7 +8,7 @@ Web penceresi ve terminal istemcisi aynı dosyayı okuyup yazabildiğinden birin
 - **Terminal istemcisinde** kaydettiğiniz her yerleşim Agora klasöründe (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `layouts/NAME.json` olarak tutulur.
   Dosya adı gizli olmamalı, 60 karakteri geçmemeli ve `/ \ : * ? " < > |` karakterlerini içermemelidir. En fazla 50 yerleşim listelenir.
   `agora tui` içinde komutları açın (Alt+K veya ajan listesinde Ctrl K) ve **“NAME” yerleşimini kullan** seçeneğini seçin.
-  Geçerli düzen aynı yerdeki `tui-layout.json` dosyasında saklanır. Bu dosyayı istemci yazar. Elle değiştirmeyin.
+  Geçerli yerleşim aynı yerdeki `tui-layout.json` dosyasında saklanır. Bu dosyayı istemci yazar. Elle değiştirmeyin.
 - **Web penceresinde** başlık çubuğunun **Yerleşim** menüsünde **İçe aktar…** seçeneğiyle dosyanın içeriğini yapıştırın veya dosyayı seçin.
   Aynı menüdeki **Dışa aktar** aynı biçimdeki `layout.json` dosyasını indirir.
 
@@ -19,7 +19,7 @@ Layout = { "version": 1, "root": Node }
 Node   = Split | Tabs | Pane
 Split  = { "type": "split", "direction": "row" | "column", "ratios": [number, ...], "children": [Node, ...] }
 Tabs   = { "type": "tabs", "active": number, "children": [Pane, ...] }
-Pane   = { "type": "pane", "id": string, "panel": string, "bind": Bind }      ("id" and "bind" are optional)
+Pane   = { "type": "pane", "id": string, "panel": string, "bind": Bind }      ("id" ve "bind" isteğe bağlıdır)
 Bind   = { "agent": "MACHINE/AGENT_ID" } | { "follow": "attention" } | { "follow": "selection" }
 ```
 
@@ -109,8 +109,8 @@ Ofis kabul edilen görevi gösterir ve kampüsteki panoya teslimini izler. Atama
 Taslak ayrı bir karar verilene kadar kuyrukta kalır. Bağlantı ayarları ve kontrol sıklığı için `agora manual github` komutuna bakın.
 
 Pano projenin paylaşılan görevlerini gösterir. Yeni doğrudan mesajlar aynı binada kâğıt uçak olarak uçar.
-Binalar arasında merkezden geçen basınçlı tüplerde kapsüllerle taşınır. Yeni görev atamaları ve teslim edilen devirler kart olarak ilerler.
-Görev teslim edilince alıcı panoya gider. Onay işareti **Sizi bekliyor** ile aynı durumdan gelir.
+Binalar arasında ise Hub üzerinden basınçlı tüplerde kapsüllerle taşınır. Yeni görev atamaları ve teslim edilen devirler kart olarak ilerler.
+Görev teslim edilince alıcı panoya gider. Onay bekleyen ajanın işareti **Sizi bekliyor** ile aynı durumdan gelir.
 Kedi ofisi ve dağıtım binasının önündeki avluyu dolaşır, duraklarda çevresine bakar ve toplantı odasının yanındaki minderinde uyur.
 Bir ajan yaklaşınca kalkar. Hareket yoksa sonraki durağında uyuklar. Bir ajan sizi bekliyorsa yanına gidip orada bekler.
 Kampüste o binaya en yakın avlu kenarında bekler. Ardından gezintisine döner. İguana toplantı masasındaki yaşam alanında dinlenir.
@@ -141,7 +141,7 @@ Daha çok masası olan binalarda meyve ağaçlarının, çiçek tarhının ve ç
 Ajanlar önden yürüyene mesafe bırakır ve avluya girmeden önce yer açılmasını bekler.
 Katın genel görünümünde adları masalarında kalır. Bahçedeki ajanı görmek için adını seçin.
 Atama, teslim edilen bir devir veya çalışma durumuna geçiş ajanı katına geri getirir. Onayınızı bekleyen ajanlar kolay bulabileceğiniz yerde kalır.
-Rehberde **Boşta** süzgeciyle molaya çıkabilecek ajanları bulabilirsiniz. Bahçeler terminal ajanları ve yapılandırılmış ajanlar için aynı durum bilgisini kullanır.
+Rehberde **Boşta** süzgeciyle molaya çıkabilecek ajanları bulabilirsiniz. Bahçeler terminal ajanları ve sohbet ajanları için aynı durum bilgisini kullanır.
 Ajan hareket halindeyken bir iz dönüş yolunu gösterir.
 **Kampüs** ve **Rehber** altındaki **İşe dönen ajanlar** bölümünde yoldaki ajanları ve dönüşü bir teslimat başlattıysa görev başlığını görebilirsiniz.
 Rotasını izlemek için ajanı buradan veya sahneden seçin. Başka yere bakmak için sürükleyin. **Kamerayı sıfırla** ile izlemeye devam edin.

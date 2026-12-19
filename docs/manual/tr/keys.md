@@ -1,7 +1,7 @@
 # Klavye kısayolları dosyası yazma
 
 Web penceresindeki ve terminal istemcisindeki her eylem, sabit bir kimliği olan bir **komuttur**.
-**Klavye kısayolları dosyasında** komutlara istediğiniz tuşları atayabilirsiniz. Yalnızca değişikliklerinizi yazın.
+Bir **klavye kısayolları dosyası** ile komutlara istediğiniz tuşları atayabilirsiniz. Yalnızca değişikliklerinizi yazın.
 Dosyada adı geçmeyen komutlar varsayılan tuşlarını korur. Her iki istemci aynı dosyayı aynı kurallarla okur ve aynı dosyaları geçerli sayar.
 
 ## Dosyanın konumu
@@ -38,7 +38,7 @@ Bir kısayol tek bir tuş birleşiminden veya aralarına bir boşluk koyduğunuz
 
 ```
 Stroke   = Modifier "+" ... Key
-Modifier = ctrl | alt | shift | meta              (also control, option, cmd, command)
+Modifier = ctrl | alt | shift | meta              (ayrıca control, option, cmd, command)
 Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
          | f1 ... f12 | enter | escape | tab | space | backspace | delete | insert
          | home | end | pageup | pagedown | up | down | left | right
@@ -49,14 +49,14 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 - `meta` Mac’te ⌘, diğer sistemlerde Windows veya Super tuşudur. Mac’te ⌘, diğer sistemlerde Ctrl kullanmak için ikisini de yazın (`ctrl+p`, `meta+p`).
 - İkinci birleşim için 1,5 saniye beklenir. Esc ile iptal edebilirsiniz.
 - Web penceresi harfleri ve rakamları klavyedeki yerlerine göre eşleştirir. Klavye düzeni ve Shift bunu değiştirmez.
-  Klavye terminaldeyken ⌘ ile basılan tuşlar ve Ctrl+Shift ile basılan harfler dışında tüm tuşlar terminaldeki programa gider.
+  Odak bir terminaldeyken ⌘ ile basılan tuşlar ve Ctrl+Shift ile basılan harfler dışında tüm tuşlar terminaldeki programa gider.
 - Terminal istemcisine tuşların ürettiği karakterler ulaşır. Shift ile basılan harf büyük gelir (`shift+n` için N).
-  Shift ile rakam veya işaret, Ctrl ile Shift ve `meta` istemciye ulaşmadığı için bu kısayollar çalışmaz.
+  Shift ile basılan rakam veya işaret, Ctrl+Shift birleşimleri ve `meta` istemciye ulaşmadığı için bu kısayollar çalışmaz.
   Ajan sekmesindeki tüm tuşlar ajana gider. Yalnızca her yerde çalışan komutların Alt içeren tek adımlı kısayolları bundan muaftır.
 
 ## Dosyadaki kısıtlamalar
 
-- İstekleri yanıtlayamazsınız. `request.*`, `approval.*`, `approve`, `allow` veya `deny` adlı bir komut dosyanın reddedilmesine yol açar.
+- İstekleri yanıtlayan bir komuta tuş atayamazsınız. `request.*`, `approval.*`, `approve`, `allow` veya `deny` adlı bir komut dosyanın reddedilmesine yol açar.
 - `window.safe-mode` kısayolunu değiştiremezsiniz. Güvenli kip tuşları Ctrl+Alt+Shift+S ve ⌘⌥⇧S olarak sabittir.
 - Kısayolun hiçbir adımında sabit tuşları kullanamazsınız. Bunlara Tab, Shift+Tab, Esc, Enter, Boşluk ve ok tuşları dahildir.
   Terminalde kopyalama, bulma ve yapıştırma tuşları (Ctrl+Shift+C, Ctrl+Insert, Ctrl+Shift+F, Ctrl+Shift+V, Shift+Insert, ⌘C, ⌘F, ⌘V),
@@ -72,7 +72,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | Web penceresi komutu | Varsayılan tuşlar |
 | --- | --- |
 | `palette.open` | Ctrl+K, ⌘K, Ctrl+Shift+K |
-| `attention.next` (size ihtiyaç duyan sonraki ajan) | N |
+| `attention.next` (sizi bekleyen sıradaki ajan) | N |
 | `window.agents` (ajan listesini gösterir veya gizler) | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Alt+1 … Alt+9 |
 | `side.place-1` … `side.place-6` | Alt+Shift+1 … Alt+Shift+6 |
@@ -122,7 +122,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 ## Örnek
 
 Bu örnekte 2 × 2 yerleşimi için Ctrl+G ardından 4, odaktaki bölmeyi büyütmek için Ctrl+G ardından Z tuşlarına basın.
-Size ihtiyaç duyan sonraki ajana geçişin kısayolu kaldırılır. Örnek iki istemcide de çalışır.
+Sizi bekleyen sıradaki ajana geçişin kısayolu kaldırılır. Örnek iki istemcide de çalışır.
 
 ```json agora-keys
 {

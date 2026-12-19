@@ -20,7 +20,7 @@ Yerleşim için komutlardan **“NAME” yerleşimini kullan** seçeneğini seç
 | Yol | İçerik |
 | --- | --- |
 | `tui-theme` | Kullanılan temayı belirten tek satır. `terminal`, `built-in ID`, `file dark NAME.json` veya `file light NAME.json` olabilir. |
-| `tui-layout.json` | Kullanılan düzen (`{ "version": 1, "layout", "focus", "zoom" }`) |
+| `tui-layout.json` | Kullanılan yerleşim (`{ "version": 1, "layout", "focus", "zoom" }`) |
 
 İstemci bu dosyaları siz seçim yaptığınızda yazar. `tui-theme` başka bir değer içeriyorsa tema kullanılmaz.
 
@@ -74,7 +74,7 @@ Yerel hizmet çalışırken veya reddedilen güncelleme yoksa sıfırlama komutu
 Uygulamada **Hub adresi** alanına adresi ve bağlantı noktasını girin. **Bu adresten al** seçeneğini kullanın veya Agora’nın çalıştığı makinedeki
 `agora hub ca` çıktısının tamamını **CA sertifikası** alanına yapıştırın. Aynı makinede `agora hub fingerprint` çalıştırın.
 SHA-256 parmak izinin tamamını uygulamadakiyle karşılaştırın. Fark varsa durun ve adresle sertifikayı kontrol edin.
-Eşleşiyorlarsa varsa **Parmak izleri eşleşiyor** kutusunu işaretleyin ve **Bağlan** düğmesini kullanın. Sertifika değiştiğinde kontrolü yineleyin.
+Eşleşiyorlarsa, görünüyorsa **Parmak izleri eşleşiyor** kutusunu işaretleyin ve **Bağlan** düğmesini kullanın. Sertifika değiştiğinde kontrolü yineleyin.
 
 ## Web penceresinin tarayıcıda sakladıkları
 
@@ -136,7 +136,7 @@ resume.restore_permissions = false
 Yerel hizmet başlangıç seçimini geri yüklemeden önce dosyayı yeniden okur. Varsayılana dönmek için satırı kaldırın veya `resume.restore_permissions = true` yazın.
 Bu ayar çalışmakta olan ajanı etkilemez.
 
-Kayıtlı seçim sormadan çalışmak olduğu halde ajan onay isteyerek başlarsa penceredeki kilit nedenini açıklar.
+Kayıtlı seçim sormadan çalışmak olduğu halde ajan onay isteyerek başlarsa penceredeki kilit nedenini açıklar. Şu iletilerden birini görürsünüz.
 
 - “Bu makinede ajanların işlem yapmadan önce onay istemesi gerekiyor” geçerli makine kurallarının onay gerektirdiğini belirtir.
 - “Bu makinede önceki izin ayarını geri yükleme seçeneği kapalı” yerel ayarın geri yüklemeyi kapattığını belirtir.

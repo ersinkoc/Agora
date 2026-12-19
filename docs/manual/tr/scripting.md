@@ -107,7 +107,7 @@ agora manual files
 ```
 
 - `agora doctor` makinenizdeki terminalleri, Git’i, veri klasörünü, yerel hizmeti, ajan türlerini, ilke dosyasını ve sertifikaları denetler.
-- `agora agent explain KIND --file SCREEN` kaydedilen terminal ekranını yeniden işler. Türün bildirim dosyasındaki hangi kuralın durumu belirlediğini
+- `agora agent explain KIND --file SCREEN` kaydedilen terminal ekranını yeniden işler. Ajan türünün tanım dosyasındaki hangi kuralın durumu belirlediğini
   ve diğer kuralların neden eşleşmediğini gösterir. Yerel hizmet gerektirmez.
 - Komut listesi için `agora --help` çalıştırın. Bir komutun kullanımını görmek için adının sonuna `--help` ekleyin (örneğin `agora join --help`).
   Yanlış yazılan komut da kullanımını gösterir ve 2 ile çıkar. Tek istisna `agora agent prompt` komutudur.

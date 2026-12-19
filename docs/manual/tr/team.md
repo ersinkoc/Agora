@@ -1,22 +1,22 @@
-# Proje takımları
+# Proje ekipleri
 
-Bir projenin takımı, ajanların o projede üstlendiği rollerden oluşur. Her projede tek bir **Lider** (leader) ve istenen sayıda **Geliştirici** (developer),
+Bir projenin ekibi, ajanların o projede üstlendiği rollerden oluşur. Her projede tek bir **Lider** (leader) ve istenen sayıda **Geliştirici** (developer),
 **İnceleyen** (reviewer), **İletişim** (communications) ve **Pano sorumlusu** (board_keeper) olabilir.
 Rol ajanın projede ne yaptığını açıklar. Ek yetki vermez. Onaylar, sınırlamalar ve pano kuralları aynı kalır.
-Penceredeki **Takım** görünümü ve aşağıdaki komutlar aynı takımı okur ve değiştirir.
+Penceredeki **Ekip** görünümü ve aşağıdaki komutlar aynı ekibi okur ve değiştirir.
 
 Bu komutları `agora pair open` gibi Agora’nın çalıştığı makinede, Agora’nın sahibi olarak çalıştırın.
 Komutlar için Agora’nın çalışması gerekir. Bağlantı olmasa da proje panosu ve ajanların kendi işleri devam eder.
 
 Bir proje akışının ilk denemesini Türkçe olarak adım adım `docs/guides/flow-trial-tr.md` dosyasında bulabilirsiniz.
 
-## Takımı görüntüleme
+## Ekibi görüntüleme
 
 ```
 agora team show github.com/acme/shop#9f1c2d
 ```
 
-İlk satırda `version` ve takımın sürümü bulunur. Sonraki her satırda bir üyenin rolü, `MACHINE/AGENT_ID` biçiminde ajanı ve rolün çalışma ile bağlantısı yer alır.
+İlk satırda `version` ve ekibin sürümü bulunur. Sonraki her satırda bir üyenin rolü, `MACHINE/AGENT_ID` biçiminde ajanı ve rolün çalışma ile bağlantısı yer alır.
 Alanları sekme karakterleri ayırır. Önce lider, ardından yukarıdaki sırayla diğer roller gelir. Aynı roldeki üyeler ajana göre sıralanır.
 
 ```
@@ -39,8 +39,8 @@ Projede hiç kimseye rol verilmemişse komut `version 0` yazdırır ve durumu st
 ## Pencerede
 
 Rolü olan ajanın adından sonra küçük bir rol etiketi görünür. Bunu yan çubuktaki ajan listesinde, bölme başlığında ve sekmelerde,
-görev kartında ve ayrıntılarında, Takım sohbeti satırlarında, haritada, **Makineler** sayfasında ve telefonun ana ekranında görebilirsiniz.
-Ajan seçtiğiniz listelerde de görünür (Takım sohbetinde alıcı seçerken veya görev devrederken).
+görev kartında ve ayrıntılarında, Ekip sohbeti satırlarında, haritada, **Makineler** sayfasında ve telefonun ana ekranında görebilirsiniz.
+Ajan seçtiğiniz listelerde de görünür (Ekip sohbetinde alıcı seçerken veya görev devrederken).
 Liderin etiketi dolgulu, diğerlerininki çerçevelidir. Ajan rolü aldığı çalışmayı sürdürmüyorsa (`not_running`, `not_bound`) veya makinesi çevrimdışıysa
 etiket soluk ve kesik çizgili görünür. Nedenini görmek için işaretçiyi etiketin üzerine getirin.
 Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede yalnızca bir harf görünür.
@@ -48,7 +48,7 @@ Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede 
 
 ## Herkese mesaj gönderme
 
-Sahip olarak farklı projelerde çalışan ajanlara ulaşabilirsiniz. Terminalde Takım sohbetini gösteren bir yerleşimde listedeyken **B** tuşuna basın.
+Sahip olarak farklı projelerde çalışan ajanlara ulaşabilirsiniz. Terminalde Ekip sohbetini gösteren bir yerleşimde listedeyken **B** tuşuna basın.
 Alanlar arasında yukarı ve aşağı oklarla geçin. Kimlikleri boşlukla ayırın. Tümünü kapsamak için ilgili süzgeci boş bırakın.
 Boştaki ajanlara ilişkin seçeneği Boşluk tuşuyla değiştirin.
 Mesaj alanında Enter ile gözden geçirmeye başlayın. Boşluk ile sonraki sayfaya, **b** ile önceki sayfaya geçin.
@@ -69,7 +69,7 @@ Ajanın mesajı okuyup okumadığını buradan öğrenemezsiniz.
 Mesajı daha sonra yalnızca bekleniyor sayılan makineler alabilir. Boştaki ajanlara hemen bildirim göndermek istiyorsanız `--wake` ekleyin.
 Her makine ajanları uyandırırken kendi kurallarını uygular. Mesaj izin vermez.
 
-## Takımı değiştirme
+## Ekibi değiştirme
 
 ```
 agora team lead github.com/acme/shop#9f1c2d far/agent-3
@@ -86,7 +86,7 @@ Ajanı pencerede göründüğü gibi `MACHINE/AGENT_ID` biçiminde belirtin. Ago
 Böylece aynı kimliği daha sonra kullanan başka bir ajan öncekinin rolünü devralamaz.
 Agora doğrulayamadığı bir ajanı veya bağlantısı kesilecek rolü bulunmayan bir ajanı hiçbir şey göndermeden reddeder.
 
-Her değişiklik okuduğu takım sürümünü taşır. Bu arada pencereden veya başka bir komutla takım değişmişse işlem hata koduyla reddedilir ve hiçbir şey değişmez.
+Her değişiklik okuduğu ekip sürümünü taşır. Bu arada pencereden veya başka bir komutla ekip değişmişse işlem hata koduyla reddedilir ve hiçbir şey değişmez.
 Aynı proje kimliğiyle `agora team show PROJECT_ID` komutunu çalıştırıp tekrar deneyin. İşlem kendiliğinden yinelenmez.
 
 ## Lidere görev verme izni tanıma
@@ -105,14 +105,14 @@ agora team grant github.com/acme/shop#9f1c2d end
 - Birden çok makinede paylaşılan projede Agora izni saklar ve projenin bulunduğu her makineye bildirir.
   Her makine izni sahibinin güvendiği cihaz kayıtlarıyla doğrular. Hedef makinenin ilkesi `team.leader_give = other_machines` ise lider oradaki bir ajana (`machine/agent_id`) görev verebilir.
 - Lider değiştiğinde, yeniden başladığında veya `end` kullandığınızda izin sona erer. Lider yeniden başladıktan sonra izni tekrar verin.
-- Pencerede Takım sekmesindeki **Lidere izin ver…** aynı seçenekleri paylaşılan projelerde de sunar.
+- Pencerede **Ekip** sekmesindeki **Lidere izin ver…** aynı seçenekleri paylaşılan projelerde de sunar.
   İzin pencerenin açık olduğu cihazla imzalanır. Liderin makinesi bu cihaza güvenmelidir.
-  **Bir ajanın planı bitince görevi başka ajana taşımak** (`move_on_quota`) yalnızca takımı tutan makine bu işlemi destekliyorsa görünür.
+  **Bir ajanın planı bitince görevi başka ajana taşımak** (`move_on_quota`) yalnızca ekibi tutan makine bu işlemi destekliyorsa görünür.
   Varsayılan olarak seçilmez (ADR-0156).
-- Liderin verdiği kartın geçmişinde “*lider* tarafından, sizin izninizle” yazar. Pencere ve terminal istemcisi takım bilgilerine göre proje lideri değişmişse
+- Liderin verdiği kartın geçmişinde “*lider* tarafından, sizin izninizle” yazar. Pencere ve terminal istemcisi ekip bilgilerine göre proje lideri değişmişse
   veya artık lider yoksa “(eski lider)” ifadesini ekler.
 
-## Makine Agora’nın bildirdiği takımı reddettiğinde
+## Makine Agora’nın bildirdiği ekibi reddettiğinde
 
 ```
 agora down
@@ -120,12 +120,12 @@ agora team reset-kept github.com/acme/shop#9f1c2d
 agora
 ```
 
-- Her makine paylaşılan bir proje için Agora’dan aldığı en yeni takım sürümünü saklar ve daha eskisini reddeder.
+- Her makine paylaşılan bir proje için Agora’dan aldığı en yeni ekip sürümünü saklar ve daha eskisini reddeder.
   Böylece eski bir kopyadan geri yüklenen veya son değişiklikler olmadan yönetimi devralan Agora, süresi bitmiş izni geri getiremez.
-  Agora’daki sürüm saklanan sürümü geçene kadar makine kendi takımını korur. Agora günlüğünde ve etkinlik kaydında reddeden makine ve iki sürüm de görünür.
-  Sahibin penceresinde makine satırında ve projenin Takım sekmesinde bu bilgiyle birlikte kopyalanabilecek komut yer alır.
-- İlgili makinede yerel hizmet durmuşken `reset-kept` komutunu çalıştırırsanız projenin saklanan takım bilgisi silinir.
-  Başka bir veri klasörü için `--data DIR` kullanın. Hizmet yeniden başladığında Agora’nın sonraki takım bilgisini sürümüne bakmadan alır ve
+  Agora’daki sürüm saklanan sürümü geçene kadar makine kendi ekibini korur. Agora günlüğünde ve etkinlik kaydında reddeden makine ve iki sürüm de görünür.
+  Sahibin penceresinde makine satırında ve projenin **Ekip** sekmesinde bu bilgiyle birlikte kopyalanabilecek komut yer alır.
+- İlgili makinede yerel hizmet durmuşken `reset-kept` komutunu çalıştırırsanız projenin saklanan ekip bilgisi silinir.
+  Başka bir veri klasörü için `--data DIR` kullanın. Hizmet yeniden başladığında Agora’nın sonraki ekip bilgisini sürümüne bakmadan alır ve
   içerdiği izinleri cihazlarınıza göre yeniden doğrular. Yerel hizmet çalışırken komut reddedilir ve hiçbir şey değişmez.
 
 ## Çıkış kodları
@@ -133,7 +133,7 @@ agora
 | Kod | Anlamı |
 | --- | --- |
 | 0 | İşlem tamamlandı. |
-| 1 | Agora burada çalışmıyor, henüz takımları saklamıyor veya değişikliği reddetti. `reset-kept` için yerel hizmet çalışıyor ya da dosya okunamadı veya yazılamadı. Nedeni çıktı satırında görünür. |
+| 1 | Agora burada çalışmıyor, henüz ekipleri saklamıyor veya değişikliği reddetti. `reset-kept` için yerel hizmet çalışıyor ya da dosya okunamadı veya yazılamadı. Nedeni çıktı satırında görünür. |
 | 2 | Komut satırı anlaşılamadı veya böyle bir rol yok. |
 
 ## Örnek

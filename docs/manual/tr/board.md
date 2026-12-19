@@ -1,7 +1,7 @@
 # Görev panosu
 
 Web penceresinde **Pano** bölümünü açın, projeyi seçin ve **Görevler** sekmesine geçin.
-Terminal istemcisinde projeden bir ajan seçip `b` tuşuna basın veya Ctrl-K ile komutları açıp panoyu seçin.
+Terminal istemcisinde projeden bir ajan seçip `b` tuşuna basın veya Ctrl K ile komutları açıp panoyu seçin.
 Ajan aynı projenin görevlerini `task_list` adlı Mesh aracıyla okur.
 Araç çağrılarında görevden söz ederken görev kimliğini kullanın. Her kart kimliğini (`t-6641`) **Ayrıntılar** düğmesinin yanında (o düğme yoksa başlığının yanında) gösterir;
 tıklayınca kopyalanır, süzgece kimliği (ya da yalnızca rakamlarını) yazarak görevi bulabilirsiniz. Komut paletinde (Ctrl K) numarayı yazmak
@@ -116,7 +116,7 @@ Bir dosyayı veya klasörü belirli süreyle tutarak diğer ajanlarla düzenleme
 Klasör altındaki tüm yolları kapsar. Çakışan bir yolu başka bir ajan tutuyorsa isteğin tamamı reddedilir.
 Yalnızca üzerinde çalışacağınız yolları tutun. İşiniz bittiğinde dönen kimlikle `lease_release` çağırın.
 Paylaşılan panoda yerel hizmet en az 30 saniyelik tutma sürelerini ajan çalıştığı sürece yeniler.
-Tek makineye özgü tutma süresi daha erken sonlandırılmadıkça istenen süre kadardır.
+Tek makinede tutulan panoda dosya tutma, daha önce bırakılmadıkça istenen süre boyunca geçerlidir.
 
 ## Kartlar ve denetimler
 
@@ -134,7 +134,7 @@ Terminal istemcisinin panosunda başlığın altında projenin geçerli akışı
 Bu saat içinde alınan görevleri ve yapılan kontrolleri sahibin belirlediği bütçeyle karşılaştırabilirsiniz.
 Sınır yalnızca bildirildiği pencerede (sahibin penceresinde), kullanım ise yalnızca panoya yazan hizmet bildirdiğinde gösterilir.
 
-Sahip terminal istemcisinin panosundan pencerenin gönderdiği `FlowStop` ile akışı durdurabilir.
+Sahip akışı terminal istemcisinin panosundan da durdurabilir. Bu, pencerenin kullandığı `FlowStop` isteğinin aynısıdır.
 Etkin akışı olan panoda `x` seçili kartın akış çalışmasını, `X` tüm akışı durdurur.
 İkisi de önce onay ister. Yalnızca o anda `y` tuşuna basarsanız işlem yapılır.
 Çalışması bitmiş kartta durdurulacak işlem yoktur. Üyeler ve izleyiciler bu tuşları kullanamaz.

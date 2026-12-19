@@ -119,7 +119,7 @@ Yalnızca giriş betiği çalışır. Tüm kodu bu betikte birleştirin. Saniyed
 `agora plugin new ID` eklenti kimliğini taşıyan bir klasör oluşturur. Klasörde bildirim dosyası, `panel.js`, `panel.css`, README ve
 `agora` ile her yeteneğin yanıt türlerini tanımlayan `agora-plugin.d.ts` bulunur.
 `panel.js` içindeki `// @ts-check` düzenleyicinin her çağrıyı denetlemesini sağlar.
-`agora plugin pack FOLDER` klasörü paketler. Bildirimdeki özetleri güncellemek için `--write-hashes`, her kayıtta yeniden paketlemek için `--watch` ekleyin.
+`agora plugin pack FOLDER` klasörü paketler. Bildirimdeki özetleri güncellemek için `--write-hashes`, dosyalar her kaydedildiğinde yeniden paketlemek için `--watch` ekleyin.
 `agora plugin check PATH` pencerenin kontrollerini klasöre veya pakete uygular. Reddedildiğinde kod (`hash`, `unlisted`, `manifest`, `not-a-file` vb.) ve dosya veya alan gösterilir.
 `README.md` ve `agora-plugin.d.ts` pakete girmez. Paket kaynak klasörün içine yazılmaz.
 Örneğin önce `agora plugin new agents-list`, ardından `agora plugin pack agents-list --out agents-list.json --write-hashes --watch` çalıştırın.
