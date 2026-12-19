@@ -41,7 +41,14 @@ try {
   check(fromRow === expected, `and opens it in a new tab (${fromRow})`);
 
   await page.goto(`${origin}/#/`);
-  await page.keyboard.press('Control+k');
+  // The tab the row opened took the focus; WebKit gives it back late, and a key pressed before then is lost. Press again until the
+  // palette is there (the window leaves it open once it is).
+  await page.bringToFront();
+  const palette = page.getByRole('combobox');
+  for (let i = 0; i < 6 && !(await palette.count()); i++) {
+    await page.keyboard.press('Control+k');
+    await palette.waitFor({ timeout: 1500 }).catch(() => {});
+  }
   await page.keyboard.type('Open the manual');
   const item = page.getByRole('option', { name: 'Open the manual' });
   await item.waitFor();
