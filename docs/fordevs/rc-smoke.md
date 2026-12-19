@@ -17,10 +17,11 @@ The runner needs Bash, Git, Node.js, Chromium and `playwright-core` in
 skip the build or use a different target directory. There is no web build step.
 
 On Windows, run the script itself with Node.js, naming both executables, with Git for
-Windows installed (the Usage check's status line runs through its Bash) and Chrome or
-Edge as `CHROME`:
+Windows installed and its `usr\bin` first on `PATH` (the fake agents run the Usage check's
+status line through its `sh`; the script stops at once without it) and Chrome or Edge as `CHROME`:
 
 ```powershell
+$env:PATH = 'C:\Program Files\Git\usr\bin;' + $env:PATH
 $env:PW_DIR = 'C:\path\to\folder\containing\node_modules'
 $env:CHROME = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 node scripts\rc-smoke.mjs C:\path\to\unpacked\agora.exe target\debug\agora-fake-agent.exe

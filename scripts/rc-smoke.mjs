@@ -12,6 +12,13 @@ import { meshRelay } from './mesh-relay.mjs';
 import { scratchHomeEnv } from './scratch-home.mjs';
 
 assert(!process.env.AGORA_REMOTE_ORIGIN, 'Only local smoke tests are supported');
+// The fake agents run their status line through `sh`, as Claude Code runs it through Bash. Without `sh` on PATH the Usage check
+// only finds no plan reading, which looks like a product fault (t-10890).
+try {
+  execFileSync('sh', ['-c', 'exit 0'], { stdio: 'ignore' });
+} catch {
+  assert.fail('`sh` is not on PATH' + (process.platform === 'win32' ? ": put Git for Windows' usr\\bin first" : ''));
+}
 const shots = mkdtempSync(join(tmpdir(), 'rc-shots-'));
 console.log('Screenshots', shots);
 const scratch = mkdtempSync(join(tmpdir(), 'rc-'));
