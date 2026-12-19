@@ -109,7 +109,8 @@ not waste. Whatever is chosen, a native `z` build with `status` on macOS and Win
 **Decision (2026-12-19).** The maintainer accepted the recommendations of the leader's list ("önerilerine evet", about 10:30, relayed
 by agent-224, Mesh message `m-1797643264472509`): **option B**. The entry package keeps `opt-level = "s"` and the Linux limit for the
 single binary with the web client embedded is **42,000,000 bytes** before packaging; macOS (40 MB) and Windows (48 MB) are unchanged.
-The published 0.3.87 x86_64 executable (41,380,600 bytes) is 619,400 bytes under it. Nothing changes in the build, so the native `z`
+The published 0.3.87 x86_64 executable (41,380,600 bytes) is 619,400 bytes under it; main had grown to about 41,544,000 by
+474c794e4 the same day (about 456,000 under; t-10993, measured with the published profile's stripping). Nothing changes in the build, so the native `z`
 build owed only for options A and C is not needed. Code cuts (option D) stay a card: t-10993 measures what they would save.
 
 ## Consequences

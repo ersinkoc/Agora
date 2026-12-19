@@ -21,10 +21,27 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   offline mode (`OfflineConfinement`) is not in its snapshot, so the label cannot say which machine it is; carrying it needs a schema
   field (asked of the leader with t-10724's NodeSnapshot fields).
 - **Code cuts for the Linux binary (ADR-0022 Amendment C, option D)** (t-10866, t-10993, 2026-12-19). The maintainer took option B:
-  the Linux limit is 42,000,000 bytes and the published 0.3.87 executable (41,380,600) is 619,400 under it, about two releases of the
-  recent growth. Code cuts stay a card (t-10993 measures them): `Manifest`'s derived TOML reader (`visit_map`, 228,884 bytes; 550,151 in
-  the family), the protocol's `prost` code, the largest closure of `Node::start_inner` (the `agora-supervise` loop, 131,161 bytes) and
-  the stable sort in `LocalBoards::handover_rows` (22,898 bytes; preserve the order of tied rows).
+  the Linux limit is 42,000,000 bytes. The published 0.3.87 executable (41,380,600) is 619,400 under it; main at 474c794e4 is about
+  41,544,000 (about 456,000 under, some 1.5 releases of the recent growth). t-10993 measured the cuts on that tree (`release-lto`
+  unstripped, then `strip`; each figure is the stripped file's change, and the figures do not add up):
+  - `Manifest`'s derived TOML reader: with no reader at all the binary is 721,280 smaller; of the removed code 547,399 bytes are the
+    reader (`visit_map` alone 226,132), 49,240 toml code only it uses, and 62,725 `validate` and other manifest code a replacement still
+    needs. So at most about 650,000, less what a hand-written reader over toml's `Table` costs (not measured). Each type is read once:
+    nothing is duplicated.
+  - `prost`: 3,043,184 bytes, of which 1,601,828 are copies under one name at different addresses, but most are not byte-identical.
+    Sharing generics across crates (`-Zshare-generics`, nightly only, measured not proposed) saves 651,776 for the whole program; no
+    stable code lever for `prost` alone was measured (non-generic per-message wrappers would be a large refactor).
+  - The largest closure of `Node::start_inner` (`{closure#76}`, the `agora-supervise` loop, 131,129 bytes) is needed code inlined once:
+    moving it out moves the bytes. Estimated, not built.
+  - The stable sort in `LocalBoards::handover_rows` (22,898 bytes; preserve the order of tied rows) is not measured.
+
+- **The linker's identical-code folding for the Linux binary** (t-10993, 2026-12-19; a build setting, so a decision of its own, not
+  option D). `-C link-arg=-Wl,--icf=all` with rust-lld (stable) makes the 474c794e4 `release-lto` binary 738,560 smaller (`.text`
+  567,632, unwind tables 170,840): it folds 550 KB of identical code, 203 KB of it `prost`. `--icf=safe` folds nothing (byte-identical:
+  rustc gives the linker no address-significance tables). Two risks are unmeasured: performance, and code (ours, a dependency's or
+  linked C) that relies on two functions having different addresses. Linux only (LLD). An unverified lead beside it: rustc is believed to
+  share generics by default at `opt-level` `s`/`z` (not checked here), so a package-level `s` on the protocol-heavy crates may be a stable form of the shared
+  generics above; it needs a build before anyone claims it.
 
 - **The window's start path: two splits priced, neither taken** (t-10969, 2026-12-19; the leader: record, not now). The cached first load
   at CPU ×4 is 243 to 248 ms against 500 ([numbers](../design/performance.md#which-load-is-the-cached-first-load-t-10969-2026-12-19)),
