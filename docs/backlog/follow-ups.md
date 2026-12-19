@@ -534,10 +534,26 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
   (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is
   the ideal-send-backlog notification; measure it on WHITE before building anything.
-- **macOS: `TCP_NOTSENT_LOWAT` is set but had no effect in the shaped test** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md),
-  second build note): it reads back as 16 KiB, yet the command p95 stayed at 276–279 ms / 1.13 s with one / six preview connections.
-  Find why (the kernel's meaning of the option, which may only delay when the socket reports itself writable; `SO_SNDBUF`; the
-  shaper on macOS) before building anything else there.
+- **macOS: `TCP_NOTSENT_LOWAT` has no effect, and no replacement beat doing nothing (measured 2026-12-19 on a real path, t-10912)**
+  ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)): the option only gates when the socket reports itself writable,
+  and a tokio write fills the send buffer (about 280 KiB) anyway. Measured from the Mac to blackview over Tailscale (5.6 ms round
+  trip, direct on the LAN) with a stdlib sender and receiver: a preview stream under a 256 KiB credit window, a keystroke every 50 ms
+  between its chunks, echoed at once; the far reader unlimited or limited to 10 Mbit/s. Keystroke round trip p50 / p95, preview MB/s:
+
+  | Sender (Mac) | Reader unlimited | Reader 10 Mbit/s |
+  | --- | --- | --- |
+  | as built (`TCP_NOTSENT_LOWAT` 16 KiB, same as none) | 6.9 / 10.5 ms, 32 MB/s | 144 / 164 ms, 1.27 MB/s |
+  | `SO_SNDBUF` 16 KiB | 5.7 / 8.2 ms, **2.8 MB/s** | 26 / 40 ms, 1.26 MB/s |
+  | `SO_SNDBUF` 64 KiB | 6.3 / 8.7 ms, 9.7 MB/s | 93 / 106 ms, 1.27 MB/s |
+  | `SO_NWRITE` pacing at 16 KiB | 4.9 / 7.6 ms, **2.9 MB/s** | 31 / 43 ms, 1.25 MB/s |
+  | `SO_NWRITE` pacing at 64 KiB | 5.8 / 8.9 ms, 9.8 MB/s | 121 / 153 ms, 1.27 MB/s |
+
+  A fixed 16 KiB (either way) fixes the slow link and costs nine tenths of the throughput of a link that is fast with a few ms of
+  round trip (a window of 16 KiB per 5.6 ms is 2.9 MB/s): there is no fixed value that is right for both. A pacing limit of 16 KiB
+  plus the delivered rate times the round trip seen before the preview started tracked the fast link better (6.5-8.9 MB/s) but was
+  unstable on the slow one (p50 22-119 ms between runs). Nothing here is a clear winner over the built state, so nothing was built:
+  a keystroke on a Mac sender waits behind a preview only while the far link is slow. The scripts are two small stdlib files kept in
+  the author's scratch folder; rerun them before reopening this.
 - **Windows' sockets and ADR-0193's cap:** the hub caps only a machine's link. Capping every socket dropped no window in fanout rows 2
   and 4 (2026-12-19, see ADR-0193's build note) but cost the hub about 13 MiB more at 4,095 cards, and t-5252 saw full-speed windows
   dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.
