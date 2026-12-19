@@ -1,8 +1,8 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.18.3"
-# Engine 42: `[host]` (ADR-0190).
-min_engine = 42
+version = "2026.12.19.1"
+# Engine 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
+min_engine = 45
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -24,6 +24,9 @@ id = "skip-permissions"
 label = "option-skip-permissions"
 args = ["--yolo"]
 skips_permissions = true
+# t-11427: `wstack --help` (1.8.16) lists `--yolo | --no-yolo`. A resume that does not restore the option says `--no-yolo`, so the
+# tool never carries auto-approve across a resume the person did not confirm again.
+off_args = ["--no-yolo"]
 
 # ADR-0066 (t-10413): the provider, model and reasoning effort a run starts with, as WrongStack 1.8.16 lists them itself in
 # `wstack --version --json` (`hostProtocol.launch.settings`: `--provider`, `--model`, `--effort` with these levels, "unknown levels are

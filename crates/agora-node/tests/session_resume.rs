@@ -1131,6 +1131,53 @@ fn a_resumed_agent_gets_its_explicit_dont_ask_option_back() {
         .any(|a| a == "--yolo"));
 }
 
+/// t-11427: a kind whose tool keeps auto-approve in its own session gets the option's `off_args` on a resume that does not restore
+/// the option, and nothing extra on one that does.
+#[test]
+fn a_resume_that_does_not_restore_dont_ask_turns_it_off() {
+    if !supported() {
+        return;
+    }
+    for (name, policy, off) in [
+        ("off-kept", "", false),
+        ("off-forbid", "skip_permissions = forbid\n", true),
+    ] {
+        let mut e = Env::new(name);
+        let path = e.root.join("manifests/probe.toml");
+        let manifest = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("min_engine = 2", "min_engine = 45")
+            .replace(
+                "skips_permissions = true\n",
+                "skips_permissions = true\noff_args = [\"--no-yolo\"]\n",
+            );
+        std::fs::write(
+            path,
+            format!(
+                "{manifest}\n[sessions]\nlaunch_args = true\nglob = \"{{home}}/.fake-sessions/*.jsonl\"\nid = \"sessionId\"\ncwd = \"cwd\"\ntime = \"timestamp\"\n"
+            ),
+        )
+        .unwrap();
+        let probe = e.launch_with("probe", &["skip"]);
+        e.wait("the recorded permission-skipping session", |e| {
+            e.node().ledger.get(&probe).is_some_and(|x| {
+                !x.session_id.is_empty() && x.launch_options == ["skip"] && x.skips_permissions
+            })
+        });
+        e.start();
+        std::fs::write(e.root.join("data/policy"), policy).unwrap();
+        e.resume(&probe, false).unwrap();
+        e.wait("the resume", |e| !e.reports("resume-").is_empty());
+        let argv = args(&e.reports("resume-")[0]);
+        assert_eq!(
+            argv.iter().any(|a| a == "--no-yolo"),
+            off,
+            "{name}: {argv:?}"
+        );
+        assert_eq!(argv.iter().any(|a| a == "--yolo"), !off, "{name}: {argv:?}");
+    }
+}
+
 #[test]
 fn a_cold_resume_obeys_the_machines_permission_policy() {
     if !supported() {

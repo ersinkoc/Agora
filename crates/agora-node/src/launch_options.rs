@@ -194,6 +194,19 @@ pub fn choose(
     Ok(choice)
 }
 
+/// t-11427 (ADR-0060 Amendment B): the arguments that turn off each permission-skipping option of `manifest` that `restored` does
+/// not hold (its `off_args`). A tool that keeps auto-approve in its own session would otherwise carry it across a resume nobody
+/// re-confirmed; a resume that did restore the option (a fresh, policy-allowed confirmation) adds nothing.
+pub(crate) fn permissions_off_args(manifest: &Manifest, restored: &LaunchChoice) -> Vec<String> {
+    manifest
+        .launch
+        .option
+        .iter()
+        .filter(|o| o.skips_permissions && !restored.ids.contains(&o.id))
+        .flat_map(|o| o.off_args.iter().cloned())
+        .collect()
+}
+
 /// ADR-0179: only the two non-permission settings are eligible. Resolve values afresh, never replay saved argv.
 /// A setting removed by a manifest update must not discard the other one.
 pub(crate) fn resume_settings(manifest: &Manifest, saved: &[(String, String)]) -> LaunchChoice {
@@ -286,6 +299,29 @@ mod tests {
             "[[launch.option]]\nid = \"resume-last\"\nlabel = \"option-resume-last\"\nargs = [\"--continue\"]\n",
         ))
         .unwrap()
+    }
+
+    /// t-11427: `off_args` of a permission-skipping option the resume did not restore; nothing for one it restored.
+    #[test]
+    fn a_resume_says_off_for_a_skip_option_it_did_not_restore() {
+        let m = Manifest::parse(concat!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 45\n[process]\nlaunch = [\"k\"]\n",
+            "[[launch.option]]\nid = \"skip-permissions\"\nlabel = \"option-skip-permissions\"\nargs = [\"--yolo\"]\n",
+            "skips_permissions = true\noff_args = [\"--no-yolo\"]\n",
+            "[[launch.option]]\nid = \"resume-last\"\nlabel = \"option-resume-last\"\nargs = [\"--continue\"]\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            permissions_off_args(&m, &LaunchChoice::default()),
+            ["--no-yolo"]
+        );
+        let kept = LaunchChoice {
+            ids: ids(&["skip-permissions"]),
+            ..LaunchChoice::default()
+        };
+        assert!(permissions_off_args(&m, &kept).is_empty());
+        // A manifest without `off_args` adds nothing.
+        assert!(permissions_off_args(&manifest(), &LaunchChoice::default()).is_empty());
     }
 
     fn ids(v: &[&str]) -> Vec<String> {

@@ -44,7 +44,8 @@ use serde::Deserialize;
 /// 43: `{config_dir}` may start a `[usage.file]` or `[session.file]` glob: the run's account folder when it was started in one
 /// (`[accounts] config_dir_env`, ADR-0134), else the kind's `[sessions] config_dir` (t-6641).
 /// 44: `[accounts] credential_fd_env` may name two logins (t-6741): a start still passes one, the others are set nowhere.
-pub const ENGINE_VERSION: u32 = 44;
+/// 45: `[[launch.option]] off_args`, what a resume adds for a permission-skipping option it does not restore (ADR-0060 Amendment B, t-11427).
+pub const ENGINE_VERSION: u32 = 45;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -271,6 +272,11 @@ pub struct LaunchOption {
     /// signed, audited and badged; the node's `skip_permissions` policy decides whether it may be used at all.
     #[serde(default)]
     pub skips_permissions: bool,
+    /// Engine 45: for a `skips_permissions` option, the arguments that turn it off (`--no-yolo`). A resume of a conversation that
+    /// keeps its launch options adds them when it does not restore the option, so a tool that keeps auto-approve in its own session
+    /// does not carry it across a resume nobody re-confirmed.
+    #[serde(default)]
+    pub off_args: Vec<String>,
 }
 
 /// ADR-0066: one `[[launch.setting]]`, a value chosen when an agent starts (`model`, `effort`, `mode`, ...). Each `{value}` in `args`
@@ -2509,6 +2515,20 @@ impl Manifest {
             if !o.skips_permissions && o.args.iter().any(|a| skips_permissions_flag(a)) {
                 return Err(at("skips_permissions"));
             }
+            // `off_args` only turn a permission-skipping option off: they need the engine, the option's own flag, and never a flag that skips.
+            if !o.off_args.is_empty()
+                && (self.min_engine < 45
+                    || !o.skips_permissions
+                    || o.off_args.len() > MAX_OPTION_ARGS
+                    || o.off_args.iter().any(|a| {
+                        a.trim().is_empty()
+                            || a.len() > 256
+                            || a.contains('\0')
+                            || skips_permissions_flag(a)
+                    }))
+            {
+                return Err(at("off_args"));
+            }
         }
         // ADR-0066: settings. Same id rules as options (the two share no id: a start names both by id); `args` must use `{value}`;
         // listed values and the default are values a start could give; a setting can never add a flag that skips permissions.
@@ -3439,6 +3459,33 @@ mod launch_tests {
             );
         }
         assert!(!skips_permissions_flag("--yolonger") && !skips_permissions_flag("--continue"));
+    }
+
+    /// t-11427 (engine 45): `off_args` are read for a permission-skipping option and refused anywhere else.
+    #[test]
+    fn off_args_belong_to_a_skip_option_on_engine_45() {
+        let ok = SKIP.replace(
+            "skips_permissions = true",
+            "skips_permissions = true\noff_args = [\"--no-yes\"]",
+        );
+        let engine = |n: u32| with(&ok).replace("min_engine = 2", &format!("min_engine = {n}"));
+        let m = Manifest::parse(&engine(45)).unwrap();
+        assert_eq!(
+            m.launch_option("skip-permissions").unwrap().off_args,
+            ["--no-yes"]
+        );
+        assert!(Manifest::parse(&engine(44)).is_err());
+        for bad in [
+            ok.replace("skips_permissions = true", "skips_permissions = false"),
+            ok.replace("[\"--no-yes\"]", "[\" \"]"),
+            ok.replace("[\"--no-yes\"]", "[\"--yolo\"]"),
+            ok.replace("[\"--no-yes\"]", "[\"--dangerously-x\"]"),
+        ] {
+            assert!(
+                Manifest::parse(&with(&bad).replace("min_engine = 2", "min_engine = 45")).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

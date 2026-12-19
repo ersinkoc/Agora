@@ -1800,6 +1800,9 @@ impl Supervisor {
                 crate::launch_options::resume_settings(&kind.manifest, &saved.launch_settings);
             choice.args.extend(settings.args);
             choice.settings = settings.settings;
+            // t-11427: what the person did not confirm again is off, even where the tool keeps it in its own session.
+            let off = crate::launch_options::permissions_off_args(&kind.manifest, &choice);
+            choice.args.extend(off);
         }
         if let Some(entry) = self.agents.get_mut(id) {
             entry.extras.options.clone_from(&choice.args);
