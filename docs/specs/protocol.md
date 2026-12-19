@@ -4464,7 +4464,10 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   it only to a node that agreed `flow.check_end.v1`. An ended check is never a pass: "not signed, it only narrows" holds only because
   no result is sent for it, so whichever side writes the board (the hub, or a node for its own board) counts that check as lost or not
   passed, never as success (agent-249's read). Named in the schema step (t-11005); a node with a mesh offers it while its policy is
-  `give_and_check` (the node step), the hub agrees on it and sends it from its hub step.
+  `give_and_check` (the node step). The hub agrees on it (the hub step): on its flow runner's tick it ends, once, each check it sent and
+  had no answer to that no run waits on any more, on a machine that agreed; a machine whose link is down keeps its checks until the
+  hub's wait for them ends, so a check lost with its link is ended once the machine is back. In memory only: after a hub restart a
+  check out runs to its end there, as before.
 - **`FlowChanged`** (`Event` 132): the writer's audit of a flow `ENABLED`, `STOPPED`, `BUDGET_SPENT`, `EXPIRED` or `REPLACED`, with the
   person and device who did it (empty for the writer's own change) and, when enabled, the statement in force. It goes where its board
   goes (a machine's own board to the windows holding that project on it, the hub's shared board to the windows that opted in). As for

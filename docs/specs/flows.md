@@ -251,14 +251,17 @@ run gave its task to, only one that agreed on `flow.shared.v1` (none: the check 
 for the agent it recorded giving the task to, under the flow it keeps (S3d-4a). Its result, taken once and only for that check, moves
 the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused, at the check's step, so the owner enabling the flow again sends it again; no answer
 by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
-by itself, and the owner enabling the flow again resumes it. A shared card shows its run as a machine's card does: the hub states it
+by itself, and the owner enabling the flow again resumes it. A check no run waits on any more (a pause, a Stop, another flow in its
+place, a lost answer) is ended on its machine when that machine agreed `flow.check_end.v1` (ADR-0191); on an older one it runs to its
+end, its answer dropped. A shared card shows its run as a machine's card does: the hub states it
 with each change of the card it stores (`TaskChanged.flow_run`), and again, the card otherwise as it stands, when only the run moved
 (a give answered, a check sent, a pause), a restatement that moves no claim revision, so the holder's checkpoint stays.
 The owner's Stop of one task's run (`FlowStop.task_id`, t-6653) ends it here as on a machine's board: the run ends, the history entry
 is `<step> · stopped · went back <n>` on the task (and the review task the flow made for it), and the next `take` passes over both.
 The machines are not told, because a node of today reads a relayed `FlowStop` as the whole flow's (Amendment A decision 1): a give
 already on its way is refused at its claim (its run is gone), one already claimed stays with its agent, and a check out for the task
-runs to its end on its machine, its answer dropped.
+is ended on its machine when it agreed `flow.check_end.v1` (ADR-0191, which names only that check), else runs to its end there, its
+answer dropped.
 
 ## How a node runs a check
 

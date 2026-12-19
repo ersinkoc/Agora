@@ -88,6 +88,17 @@ pub(crate) struct CheckSend {
     pub(crate) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
 }
 
+/// ADR-0191 (t-11005): a check the hub sent and has had no answer to: where it runs, so the hub can end it there once no run waits on
+/// it (the run paused, was stopped or replaced, or the check was counted lost).
+struct CheckAway {
+    project: String,
+    node: String,
+    flow_sha256: Vec<u8>,
+    /// When the hub stops waiting for its answer (its limit and the margin): until then, a check on a machine whose link is down is kept,
+    /// to be ended once it is back.
+    until_ms: u64,
+}
+
 /// A check decided and written as sent, to route once it is stored.
 struct CheckOut {
     node: String,
@@ -192,6 +203,9 @@ pub(crate) struct FlowGives {
     sends: Mutex<Vec<FlowSend>>,
     /// S3d-4b: the checks routed since the drive last handed them on.
     checks: Mutex<Vec<CheckSend>>,
+    /// ADR-0191 (t-11005): the checks sent and not answered, by run id; in memory only (after a restart, a check runs to its own end
+    /// or limit there, as before ADR-0191).
+    away: Mutex<HashMap<[u8; 16], CheckAway>>,
     /// The last reason a project's give waited, said once in the log.
     said: Mutex<HashMap<String, &'static str>>,
     /// t-6571: the task whose give waits on plan limits each project's leader was told of, and when it may be told again (`u64::MAX`
@@ -1142,6 +1156,7 @@ impl Hub {
             out.request.step_id.clone(),
             out.request.agent_id.clone(),
         );
+        let flow_sha256 = out.request.flow_sha256.clone();
         let request = CommandRequest {
             command: Some(C::FlowCheckRun(out.request)),
             ..Default::default()
@@ -1152,6 +1167,21 @@ impl Hub {
                     "flow: {project} {name}: task {task} step {step}: check sent to {}/{agent}",
                     out.node
                 );
+                self.flow_gives
+                    .away
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(
+                        out.run_id,
+                        CheckAway {
+                            project: project.to_string(),
+                            node: out.node.clone(),
+                            flow_sha256,
+                            until_ms: now_ms.saturating_add(
+                                u64::try_from(out.wait.as_millis()).unwrap_or(u64::MAX),
+                            ),
+                        },
+                    );
                 self.flow_gives
                     .checks
                     .lock()
@@ -1177,6 +1207,109 @@ impl Hub {
                 );
             }
         }
+    }
+
+    /// ADR-0191 (t-11005): the machine answered check `run_id` (whatever the answer): nothing runs there to end.
+    pub(crate) fn check_came_back(&self, run_id: &[u8; 16]) {
+        self.flow_gives
+            .away
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(run_id);
+    }
+
+    /// ADR-0191 (t-11005): ends, on its machine, each check sent and not answered that no run waits on any more: its run paused (a pin
+    /// cleared or edited, a refusal), was stopped or replaced, moved on, or counted the check lost. `FlowCheckEnd` goes only to a machine
+    /// that agreed `flow.check_end.v1`; on any other the check runs to its end and its answer is dropped, as before. A machine whose link
+    /// is down keeps its checks until the hub would have stopped waiting for them, so a check counted lost with its link is ended once
+    /// the machine is back. Each is ended once. Called on the flow runner's tick, at `now_ms`; returns how many ends were sent.
+    pub(crate) fn end_unwaited_checks(&self, now_ms: u64) -> usize {
+        // Almost always empty: the hub's lock is not taken for nothing, every second (agent-249's read).
+        if self
+            .flow_gives
+            .away
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            return 0;
+        }
+        let unwaited: Vec<[u8; 16]> = {
+            // Read under the hub's lock, as an answer is taken (`flow_check_answered`), so a step half written is never seen.
+            let _g = self.lock();
+            if self.superseded().is_some() {
+                return 0;
+            }
+            let away = self
+                .flow_gives
+                .away
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            away.iter()
+                .filter(|(run_id, a)| {
+                    !self.boards.flow(&a.project).is_some_and(|(kept, flow)| {
+                        flow.run.sha256 == kept.sha256
+                            && agora_mesh::flow_drive::waits_on_check(&flow.run)
+                            && flow.run.run.as_ref().is_some_and(|r| {
+                                matches!(
+                                    r.phase,
+                                    agora_core::flow_run::Phase::CheckSent { run_id: out, .. } if out == **run_id
+                                )
+                            })
+                    })
+                })
+                .map(|(run_id, _)| *run_id)
+                .collect()
+        };
+        let mut sent = 0;
+        for run_id in unwaited {
+            let capable = {
+                let mut away = self
+                    .flow_gives
+                    .away
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let Some(a) = away.get(&run_id) else {
+                    continue;
+                };
+                let capable = self
+                    .router
+                    .has_capability(&a.node, agora_protocol::handshake::FLOW_CHECK_END_V1);
+                if !capable && !self.router.is_connected(&a.node) && now_ms < a.until_ms {
+                    continue;
+                }
+                away.remove(&run_id).filter(|_| capable)
+            };
+            let Some(gone) = capable else {
+                continue;
+            };
+            let request = CommandRequest {
+                command: Some(C::FlowCheckEnd(v1::FlowCheckEnd {
+                    project_id: gone.project.clone(),
+                    flow_sha256: gone.flow_sha256,
+                    run_id: run_id.to_vec(),
+                })),
+                ..Default::default()
+            };
+            // Its answer is not waited for: an end only narrows, and no run waits on that check.
+            match self.router.send(&gone.node, request) {
+                Ok(_) => {
+                    crate::log_line!(
+                        "flow: {}: a check no run waits on was ended on {}",
+                        gone.project,
+                        gone.node
+                    );
+                    sent += 1;
+                }
+                Err(e) => crate::log_line!(
+                    "flow: {}: a check no run waits on could not be ended on {} ({:?})",
+                    gone.project,
+                    gone.node,
+                    e.code
+                ),
+            }
+        }
+        sent
     }
 
     /// S3d-4b: the checks routed since the last call, for their answers to be awaited outside the hub's lock.

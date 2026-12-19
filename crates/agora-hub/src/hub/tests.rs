@@ -3907,8 +3907,8 @@ mod hub_tests {
 
         // S3d-4b: once the developer reported the task, the check is stored as sent and goes to its machine; its answer, taken once,
         // moves the run on with the check's history. A refusal pauses the run (refused), a lost answer and a hub restart pause it as lost.
-        let reported = |tag: &str| {
-            let (hub, link, mut rx, dir) = open(tag, shared.clone());
+        let reported_with = |tag: &str, caps: Vec<String>| {
+            let (hub, link, mut rx, dir) = open(tag, caps);
             assert_eq!(hub.drive_shared_flows(now), 1);
             let d = gives(&mut rx).remove(0);
             let before = hub.boards.flow("p").unwrap().1.run;
@@ -3938,6 +3938,7 @@ mod hub_tests {
             assert_eq!(checks.len(), 1, "sent once");
             (hub, link, rx, dir, checks.remove(0))
         };
+        let reported = |tag: &str| reported_with(tag, shared.clone());
         let sent_phase = |hub: &Hub| {
             matches!(
                 hub.boards.flow("p").unwrap().1.run.run.map(|r| r.phase),
@@ -4159,6 +4160,174 @@ mod hub_tests {
             sent_phase(&hub),
             "the ended check's late answer is not taken"
         );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // ADR-0191 (t-11005): a check no run waits on any more is ended on its machine, once, and only on one that agreed
+        // `flow.check_end.v1`: after the owner's Stop, a pause and a lost answer; never while the run waits on it, nor once answered.
+        let ends = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|item| match item {
+                    crate::router::ToNode::Command { request, .. } => match request.command {
+                        Some(Cmd::FlowCheckEnd(e)) => Some(e),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut end_caps = shared.clone();
+        end_caps.push(agora_protocol::handshake::FLOW_CHECK_END_V1.to_string());
+        let (hub, _link, mut rx, dir, c) = reported_with("end-stopped", end_caps.clone());
+        assert_eq!(
+            hub.end_unwaited_checks(now + 2_500),
+            0,
+            "the run waits on it"
+        );
+        hub.shared_flow_command(&stop, "owner", now + 3_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            hub.end_unwaited_checks(now + 3_000),
+            1,
+            "stopped: ended there"
+        );
+        let sent = ends(&mut rx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (
+                sent[0].project_id.as_str(),
+                &sent[0].flow_sha256,
+                &sent[0].run_id
+            ),
+            ("p", &sha, &c.run_id)
+        );
+        assert_eq!(hub.end_unwaited_checks(now + 3_500), 0, "ended once");
+        assert!(ends(&mut rx).is_empty());
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // A pause with the check out (as `pause_pinned` leaves the run: paused, the check still marked sent) ends it; the owner's resume
+        // sends the check again with a new id, which the run waits on, so that one is not ended.
+        let (hub, _link, mut rx, dir, c) = reported_with("end-paused", end_caps.clone());
+        let mut flow = hub.boards.flow("p").unwrap().1;
+        flow.run.run.as_mut().unwrap().paused = Some(agora_core::flow_run::Pause::Refused);
+        hub.boards.set_flow("p", Some(flow));
+        assert!(sent_phase(&hub), "still marked sent");
+        assert_eq!(
+            hub.end_unwaited_checks(now + 3_000),
+            1,
+            "paused: ended there"
+        );
+        assert_eq!(ends(&mut rx)[0].run_id, c.run_id);
+        hub.shared_flow_command(&enable(3), "owner", now + 3_500)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hub.drive_shared_flows(now + 4_000), 1);
+        let again: Vec<v::FlowCheckRun> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|item| match item {
+                crate::router::ToNode::Command { request, .. } => match request.command {
+                    Some(Cmd::FlowCheckRun(c)) => Some(c),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(again.len(), 1, "resumed: the check sent again");
+        assert_ne!(again[0].run_id, c.run_id, "with a new id");
+        assert_eq!(
+            hub.end_unwaited_checks(now + 4_500),
+            0,
+            "the new one is waited on"
+        );
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (hub, _link, mut rx, dir, c) = reported_with("end-lost", end_caps.clone());
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(None, &run_id),
+            now + 4_000,
+        );
+        assert_eq!(paused(&hub), Some(agora_core::flow_run::Pause::CheckLost));
+        assert_eq!(
+            hub.end_unwaited_checks(now + 4_000),
+            1,
+            "counted lost: ended there"
+        );
+        assert_eq!(ends(&mut rx).len(), 1);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // Lost with its link: kept while the machine is away and within the hub's wait, ended once it is back; past the wait, forgotten.
+        let (hub, link, _rx, dir, c) = reported_with("end-away", end_caps.clone());
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        drop(link);
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(None, &run_id),
+            now + 4_000,
+        );
+        assert_eq!(hub.end_unwaited_checks(now + 4_000), 0, "away: kept");
+        let (_back, mut rx) = hub
+            .router()
+            .register_with_capabilities("n2", end_caps.clone());
+        assert_eq!(hub.end_unwaited_checks(now + 5_000), 1, "back: ended there");
+        assert_eq!(ends(&mut rx)[0].run_id, c.run_id);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+        let (hub, link, _rx, dir, c) = reported_with("end-away-past", end_caps.clone());
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        drop(link);
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(None, &run_id),
+            now + 4_000,
+        );
+        assert_eq!(hub.end_unwaited_checks(now + 4_000), 0, "away: kept");
+        assert_eq!(
+            hub.end_unwaited_checks(now + 10_000_000),
+            0,
+            "past the wait: forgotten"
+        );
+        let (_back, mut rx) = hub
+            .router()
+            .register_with_capabilities("n2", end_caps.clone());
+        assert_eq!(hub.end_unwaited_checks(now + 10_000_500), 0);
+        assert!(ends(&mut rx).is_empty());
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (hub, _link, mut rx, dir, c) = reported_with("end-answered", end_caps.clone());
+        let run_id: [u8; 16] = c.run_id.clone().try_into().unwrap();
+        hub.check_came_back(&run_id);
+        hub.flow_check_answered(
+            "p",
+            run_id,
+            crate::hub::checked_of(Some(&result(&run_id, true)), &run_id),
+            now + 4_000,
+        );
+        assert!(!sent_phase(&hub));
+        assert_eq!(
+            hub.end_unwaited_checks(now + 4_000),
+            0,
+            "answered: nothing runs there"
+        );
+        assert!(ends(&mut rx).is_empty());
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // A machine that did not agree the word is never sent one: its check runs to its end, its answer dropped, as before.
+        let (hub, _link, mut rx, dir, _c) = reported("end-older");
+        hub.shared_flow_command(&stop, "owner", now + 3_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hub.end_unwaited_checks(now + 3_000), 0);
+        assert!(ends(&mut rx).is_empty());
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);
 

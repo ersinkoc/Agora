@@ -63,16 +63,12 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet: ADR-0191's `flow.check_end.v1` (t-11005, until its hub step). Earlier ones left: ADR-0067 Amendment A3's `remote.access.v1` with its hub step (t-6760 step 3); ADR-0163 Amendment B's `board.finish.signed.v1` is agreed on since its hub step (t-6605); ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
+/// yet. None now. Earlier ones left: ADR-0191's `flow.check_end.v1` with its hub step (t-11005); ADR-0067 Amendment A3's `remote.access.v1` with its hub step (t-6760 step 3); ADR-0163 Amendment B's `board.finish.signed.v1` is agreed on since its hub step (t-6605); ADR-0173's `workspace.held_notice.v1` is agreed on since t-5974 step 2b; ADR-0171's `files.folder_create.v1` and
 /// `git.clone.v1` since t-5890 step 2b; ADR-0166's `agent.self_update.v1` since t-5518 step 3a; ADR-0156 slice 1's
 /// `usage.quota_routes.v1` since t-2809; ADR-0155 slice 2's `team.leader_give.target.v1` since t-2128 S7c; ADR-0156 slice 3's
 /// `team.move_on_quota.target.v1` since t-3205 S11b.
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[
-    // ADR-0191 (t-11005): a node offers it from its node step while its policy runs checks; the hub step agrees on it and sends
-    // `FlowCheckEnd`.
-    agora_protocol::handshake::FLOW_CHECK_END_V1,
-];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -92,6 +88,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0169 Amendment A decision 3 (t-6269 S3d-4c): the hub runs a shared project's flow and relays its statement, gives and checks
     // only to a node that agreed on `flow.shared.v1` (offered under its policy `flow = give | give_and_check`).
     agora_protocol::handshake::FLOW_SHARED_V1,
+    // ADR-0191 (t-11005): the hub ends a check no run waits on, on a node that offers it (under its policy `give_and_check`).
+    agora_protocol::handshake::FLOW_CHECK_END_V1,
     // ADR-0173 (t-5974 step 2b): the hub keeps the latest `WorkspaceHeldChanged` per folder and tells a shared project's leader; a
     // node offers it only under its policy `workspace.held_notice`, and records the event only on a link that agreed.
     agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1,

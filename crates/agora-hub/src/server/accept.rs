@@ -639,7 +639,12 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
     loop {
         tick.tick().await;
         let driven = Arc::clone(&hub);
-        let _ = tokio::task::spawn_blocking(move || driven.drive_shared_flows(now_ms())).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            driven.drive_shared_flows(now_ms());
+            // ADR-0191 (t-11005): a check no run waits on any more is ended on its machine.
+            driven.end_unwaited_checks(now_ms());
+        })
+        .await;
         // S3d-3b: each give it routed is answered by its machine, or not in time; the run reads the answer under the lock.
         for send in hub.take_flow_sends() {
             let hub = Arc::clone(&hub);
@@ -669,6 +674,10 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
                     .await
                     .ok()
                     .and_then(Result::ok);
+                // ADR-0191: answered, so nothing runs there to end; one counted lost is ended there on the next tick.
+                if resp.is_some() {
+                    hub.check_came_back(&send.run_id);
+                }
                 let answer = crate::hub::checked_of(resp.as_ref(), &send.run_id);
                 // The machine's reason for a refusal, which the run's history line does not carry (t-6991).
                 if let Some(why) = crate::hub::refusal_text(resp.as_ref()) {
