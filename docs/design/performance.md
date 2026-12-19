@@ -1942,6 +1942,19 @@ A start's own latency is unchanged: it still waits for its write, only no longer
 at the put-back, under the lock, so it can now go out up to one write (~13 ms) before its row is on disk. A node killed in that window
 leaves the process unrecorded, which is the same instant as before: the spawn has returned and the write is not done.
 
+**A start's manifest reload (t-10929, 2026-12-19).** Before each `agent.start` (and `agent.kinds`, a launch, resume, restart and the
+prompt launches) the node read its manifests again: all 48 kinds parsed, and every kind's detectors built under the supervisor's
+lock. In a debug build under CPU load that was about 90% of a start's time (t-10916, `docs/backlog/follow-ups.md`). Now a reload
+compares the folder's `.toml` files (name, size, modified time) and the kept detection-rule list with what the last clean load read,
+and loads nothing when both are the same; a load with a problem (a file that does not parse or cannot be read, a rule entry not used)
+is not remembered, so it is tried again on the next start. When it does load, the detectors are built before the lock is taken.
+Release build on gmktec (CPUs 4-15, 200 reloads each, base `8a3ece786` against the change):
+
+| | base | t-10929 |
+| --- | ---: | ---: |
+| A reload with nothing changed, p50 / p95 | 22.0 / 26.0 ms | 0.047 / 0.069 ms |
+| Supervisor lock held to register a load's kinds, p50 / p95 | 5.3 / 6.4 ms | 0.38 / 0.59 ms |
+
 ### The web client after UI rounds 3–5, against 0.3.60 (t-4447, 2026-12-08)
 
 Rounds 3–5 changed Home, the pane head card, the status bar, Team chat and the shell's chrome. Measured on blackview (Linux 7.0,

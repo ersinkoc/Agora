@@ -20,34 +20,27 @@ impl Supervisor {
 
     /// [`Self::register`] or [`Self::register_from_registry`], by where the description came from.
     pub fn register_loaded(&mut self, loaded: crate::manifests::Loaded) {
-        if loaded.source == crate::manifests::Source::Registry {
-            self.register_from_registry(loaded.manifest);
-        } else if loaded.source == crate::manifests::Source::BuiltIn
-            && loaded.manifest.kind == crate::manifests::SHELL_KIND
-        {
-            self.registry_kinds.remove(&loaded.manifest.kind);
-            self.register_kind(loaded.manifest, true);
+        self.register_prepared(PreparedKind::new(loaded));
+    }
+
+    /// [`Self::register_loaded`] of a kind whose detectors were built before the lock was taken (t-10929).
+    pub fn register_prepared(&mut self, prepared: PreparedKind) {
+        let PreparedKind {
+            entry,
+            from_registry,
+        } = prepared;
+        if from_registry {
+            self.registry_kinds.insert(entry.manifest.kind.clone());
         } else {
-            self.register(loaded.manifest);
+            self.registry_kinds.remove(&entry.manifest.kind);
         }
+        self.kinds.insert(entry.manifest.kind.clone(), entry);
     }
 
     fn register_kind(&mut self, manifest: Manifest, built_in_shell: bool) {
-        let detector = Detector::new(&manifest);
-        let ready = Detector::ready(&manifest);
-        let typed = Detector::typed(&manifest);
-        let timing = manifest.detection.map(|d| d.timing()).unwrap_or_default();
         self.kinds.insert(
             manifest.kind.clone(),
-            KindEntry {
-                names: manifest.program_names(),
-                manifest,
-                built_in_shell,
-                detector,
-                ready,
-                typed,
-                timing,
-            },
+            KindEntry::new(manifest, built_in_shell),
         );
     }
 

@@ -597,9 +597,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     start path: they came from the debug build's per-start manifest reload, slowed by a starved CPU. In a release build the same reload
     costs 12 ms per start on a free CPU (7.4 ms of parsing, 4.6 ms of detectors under the supervisor lock), against `agora-bench
     pipeline`'s 75 ms start. That is about 16% of a start, and its lock time holds up the supervisor tick and every command behind it.
-    No test timeout was widened. A small product change is worth doing, with a benchmark: reload only when the manifests folder or the
-    kept rule list changed since the last load (file names, sizes, mtimes, the list's version), and build the detectors before taking the
-    lock.
+    No test timeout was widened. The product change is done (t-10929): a start reloads only when the manifests folder or the kept rule
+    list changed, and builds the detectors before taking the lock (`docs/design/performance.md`, "A start's manifest reload").
 - Three `agora-node` tests failed in one parallel run of the whole lib on WHITE (agent-134, 2026-12-15, tip `8196baa21`: 1808 passed,
   4 failed, the fourth being the checkpoint-fetch test fixed with it), then passed alone (5 of 5 each), under every CPU-only
   load tried (one core, up to 64 busy threads, 5 of 5 each) and in the same lib with `--test-threads=1` (1812 of 1812). Not reproduced under

@@ -100,6 +100,13 @@ pub struct ProjectEntry {
     pub root: PathBuf,
 }
 
+/// t-10929: what a manifest reload read, so the next one can tell whether anything changed.
+#[derive(PartialEq)]
+struct ManifestsSeen {
+    files: Vec<(PathBuf, u64, Option<std::time::SystemTime>)>,
+    rules: Option<crate::manifests::rule_updates::Kept>,
+}
+
 /// Everything a connection handler needs.
 pub struct ControlContext {
     pub supervisor: Arc<Mutex<Supervisor>>,
@@ -141,6 +148,9 @@ pub struct ControlContext {
     /// ADR-0117 Amendment A: `<AGORA_HOME>` when the owner's `manifests.updates` is on, so each reload checks the kept detection-rule
     /// list again (one that ran out since leaves the built-in rules); `None`: off.
     rule_updates: Option<PathBuf>,
+    /// t-10929: what the last reload that loaded everything cleanly read, so the next one with nothing changed reads nothing again.
+    /// Held while a reload loads, so two starts at once load once.
+    manifests_seen: Mutex<Option<ManifestsSeen>>,
     /// ADR-0057: agents that start agents; decisions on their requests come through `ApprovalResolve`.
     spawn: Option<Arc<crate::spawn::Spawner>>,
     /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
@@ -251,6 +261,7 @@ impl ControlContext {
             names: AtomicU64::new(0),
             manifests_dir: None,
             rule_updates: None,
+            manifests_seen: Mutex::new(None),
             spawn: None,
             git_wake: None,
             ledger: None,
@@ -543,19 +554,44 @@ impl ControlContext {
 
     /// Registers manifests added or changed since the node started (a kind whose file was deleted stays until restart). A file
     /// that does not parse is skipped; `agora doctor` names it.
-    fn reload_manifests(&self) {
+    ///
+    /// t-10929: only when something changed since the last reload: a folder file's name, size or modified time, or the kept
+    /// detection-rule list (checked again each time, so one that ran out since still leaves the built-in rules). Every kind used to
+    /// be parsed again and its detectors built under the supervisor's lock before each start: 12 ms of a release start, 4.6 ms of it
+    /// holding the lock, and about 90% of a debug start's time under load. A load with a problem (a file that cannot be read or does
+    /// not parse, a rule entry not used) is not remembered, so the next reload tries again, as every reload did before. The detectors
+    /// are built before the supervisor's lock is taken. Whether it loaded.
+    fn reload_manifests(&self) -> bool {
         let Some(dir) = &self.manifests_dir else {
-            return;
+            return false;
         };
-        let rules = self
-            .rule_updates
-            .as_ref()
-            .map(|home| crate::manifests::rule_updates::kept(true, home, crate::grants::now_ms()));
-        let (found, _) = crate::daemon::load_manifests(dir, rules.as_ref().and_then(|k| k.list()));
-        let mut sup = self.sup();
-        for l in found {
-            sup.register_loaded(l);
+        let seen = ManifestsSeen {
+            files: crate::manifests::folder_stamp(dir),
+            rules: self.rule_updates.as_ref().map(|home| {
+                crate::manifests::rule_updates::kept(true, home, crate::grants::now_ms())
+            }),
+        };
+        let mut last = self
+            .manifests_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if last.as_ref() == Some(&seen) {
+            return false;
         }
+        let (found, problems) =
+            crate::daemon::load_manifests(dir, seen.rules.as_ref().and_then(|k| k.list()));
+        let prepared: Vec<_> = found
+            .into_iter()
+            .map(crate::supervisor::PreparedKind::new)
+            .collect();
+        {
+            let mut sup = self.sup();
+            for p in prepared {
+                sup.register_prepared(p);
+            }
+        }
+        *last = problems.is_empty().then_some(seen);
+        true
     }
 
     fn sup(&self) -> MutexGuard<'_, Supervisor> {

@@ -1211,6 +1211,45 @@ struct KindEntry {
     timing: agora_adapters::Timing,
 }
 
+impl KindEntry {
+    /// Builds the kind's detectors: the costly part of registering one (its rules compiled), so it can run off the lock.
+    fn new(manifest: Manifest, built_in_shell: bool) -> Self {
+        let detector = Detector::new(&manifest);
+        let ready = Detector::ready(&manifest);
+        let typed = Detector::typed(&manifest);
+        let timing = manifest.detection.map(|d| d.timing()).unwrap_or_default();
+        Self {
+            names: manifest.program_names(),
+            manifest,
+            built_in_shell,
+            detector,
+            ready,
+            typed,
+            timing,
+        }
+    }
+}
+
+/// t-10929: a loaded kind with its detectors already built, so [`Supervisor::register_prepared`] holds the supervisor's lock only
+/// to put it in (building the 48 kinds' detectors took 4.6 ms of a release start under the lock).
+pub struct PreparedKind {
+    entry: KindEntry,
+    from_registry: bool,
+}
+
+impl PreparedKind {
+    /// What [`Supervisor::register_loaded`] registers, by where the description came from.
+    pub fn new(loaded: crate::manifests::Loaded) -> Self {
+        let from_registry = loaded.source == crate::manifests::Source::Registry;
+        let built_in_shell = loaded.source == crate::manifests::Source::BuiltIn
+            && loaded.manifest.kind == crate::manifests::SHELL_KIND;
+        Self {
+            entry: KindEntry::new(loaded.manifest, built_in_shell),
+            from_registry,
+        }
+    }
+}
+
 /// What a terminal agent's live screen shows right now (ADR-0057), read when asked rather than from the paced detection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenCheck {

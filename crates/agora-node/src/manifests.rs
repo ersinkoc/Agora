@@ -334,6 +334,28 @@ pub fn load_with(
     load_from(REGISTRY, BUILT_IN, dir, rules)
 }
 
+/// t-10929: each `.toml` file of `dir` that [`load_with`] reads, with its size and modified time, sorted by path (empty when the folder
+/// cannot be read). The registry and built-in kinds are compiled in, so with the same stamp and the same kept rule list a load reads
+/// what it read before. A file rewritten with the same size within one tick of its clock is not told apart.
+pub fn folder_stamp(dir: &Path) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut stamp: Vec<_> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .map(|p| {
+            let meta = std::fs::metadata(&p).ok();
+            let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
+            let modified = meta.and_then(|m| m.modified().ok());
+            (p, len, modified)
+        })
+        .collect();
+    stamp.sort();
+    stamp
+}
+
 /// The name a [`Problem::Update`] is listed under: the kept list's file, so it reads apart from a folder file's problem.
 pub const UPDATE_PROBLEM_FILE: &str = "detection-rules.json";
 

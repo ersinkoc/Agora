@@ -239,6 +239,68 @@ mod idempotency_tests {
         }
     }
 
+    /// t-10929: a start reads the manifests folder again only when a file in it changed (its name, size or modified time); a file that
+    /// does not load is tried again on every reload, as before.
+    #[test]
+    fn a_reload_reads_the_manifests_again_only_when_the_folder_changed() {
+        let dir = forget_dir("reload");
+        let manifests = dir.join("manifests");
+        std::fs::create_dir_all(&manifests).unwrap();
+        let toml = |kind: &str, name: &str| {
+            format!("kind = \"{kind}\"\ndisplay_name = \"{name}\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n")
+        };
+        let alpha = manifests.join("alpha.toml");
+        std::fs::write(&alpha, toml("alpha", "Alpha")).unwrap();
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(bare_supervisor())),
+            Vec::new(),
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_manifests_dir(manifests.clone());
+        let name = |ctx: &ControlContext, kind: &str| {
+            ctx.sup()
+                .kinds()
+                .into_iter()
+                .find(|k| k.kind == kind)
+                .map(|k| k.display_name)
+        };
+        assert!(ctx.reload_manifests(), "the first reload reads the folder");
+        assert_eq!(name(&ctx, "alpha").as_deref(), Some("Alpha"));
+        assert!(
+            !ctx.reload_manifests(),
+            "nothing changed: nothing is read again"
+        );
+        // A changed file is read again.
+        std::fs::write(&alpha, toml("alpha", "Alpha two")).unwrap();
+        assert!(ctx.reload_manifests());
+        assert_eq!(name(&ctx, "alpha").as_deref(), Some("Alpha two"));
+        assert!(!ctx.reload_manifests());
+        // So is one only touched (same size, a new modified time).
+        std::fs::File::options()
+            .write(true)
+            .open(&alpha)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(ctx.reload_manifests());
+        assert!(!ctx.reload_manifests());
+        // A new file is read.
+        std::fs::write(manifests.join("beta.toml"), toml("beta", "Beta")).unwrap();
+        assert!(ctx.reload_manifests());
+        assert_eq!(name(&ctx, "beta").as_deref(), Some("Beta"));
+        assert!(!ctx.reload_manifests());
+        // A file that does not parse is tried again each time, so a fix that keeps its size and time is still seen.
+        std::fs::write(manifests.join("broken.toml"), "kind = [").unwrap();
+        assert!(ctx.reload_manifests());
+        assert!(ctx.reload_manifests());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn bare_supervisor() -> Supervisor {
         Supervisor::new(crate::supervisor::SupervisorConfig {
             node: agora_core::NodeId::new("n"),
