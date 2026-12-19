@@ -5435,6 +5435,10 @@ flow-facts-tasks-full = Görev limitine ulaşıldı ({ $limit })
 flow-facts-checks-full = Bu saatin denetim limitine ulaşıldı ({ $limit })
 flow-facts-until = bitiş { $time }
 flow-line-name = Akış { $name }
+flow-line-many = { $count ->
+    [one] Bir akış
+   *[other] { $count } akış
+}
 flow-line-budget-spent = { $tasks } görevini aldı. Verilmiş işler ajanlarında kalır.
 flow-line-expired = Süresi { $time } saatinde doldu.
 flow-line-stopped = { $time } saatinde durduruldu.
@@ -5501,6 +5505,10 @@ flow-set-up-by-owner = { $device } üzerinde { $time } saatinde sahibi tarafınd
 flow-steps-title = Adımlar
 flow-steps-unread = Bu pencere bu akışın adımlarını okuyamıyor.
 flow-tasks-title = Akıştaki görevler
+flow-list-title = { $count ->
+    [one] Yürürlükte bir akış
+   *[other] Yürürlükte { $count } akış
+}
 flow-tasks-none = Şu anda akışta görev yok.
 flow-row = Akış
 flow-setup-open = Akış kur…

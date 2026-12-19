@@ -585,7 +585,8 @@ flow back to it until the owner's next statement; both need a hostile hub as wel
 (`Subscribe.many_flows`) and keeps a board's flows as the hub's view does, the one enabled last with the others in force beside it in the
 order enabled. Another flow enabled or paused while the last is in force puts that one beside; the last one's end brings the newest beside
 in its place, and a change of a flow beside, judged against its own version, moves that one only. A card's run line and Flow section
-find the run's flow by hash among them. The Flow page's list (c2) and Set up's Add or Replace (c3) follow.
+find the run's flow by hash among them. The Flow page (c2): with several flows in force, a list over the page with each one's state, use
+and Stop; choosing one shows its page; the board's line names each flow and opens the page. Set up's Add or Replace (c3) follows.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

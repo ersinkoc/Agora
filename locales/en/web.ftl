@@ -5772,6 +5772,10 @@ flow-facts-checks-full = { $limit ->
 }
 flow-facts-until = until { $time }
 flow-line-name = Flow { $name }
+flow-line-many = { $count ->
+    [one] One flow
+   *[other] { $count } flows
+}
 flow-line-budget-spent = { $tasks ->
     [one] It took its one task.
    *[other] It took its { $tasks } tasks.
@@ -5844,6 +5848,10 @@ flow-set-up-by-owner = Set up by the owner on { $device } at { $time }
 flow-steps-title = The steps
 flow-steps-unread = This window cannot read this flow’s steps.
 flow-tasks-title = Tasks in the flow
+flow-list-title = { $count ->
+    [one] One flow in force
+   *[other] { $count } flows in force
+}
 flow-tasks-none = No task is in the flow right now.
 flow-row = Flow
 flow-setup-open = Set up a flow…

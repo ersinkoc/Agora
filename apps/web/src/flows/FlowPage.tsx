@@ -1,7 +1,7 @@
 // t-6005 (ADR-0169 decision 7, docs/ux/flows.md "The Flow page"): the Board place's Flow page for one project. The flow in force with its
 // limits and Stop, its steps with how many tasks are at each, the tasks in it, who does each part and which machines take part; or, with
 // none, what a flow does and who sets one up.
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
 import { EmptyState } from '../components/kit';
@@ -12,7 +12,7 @@ import { visible } from '../net/hidden';
 import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { slotWord, type FlowBinding } from './flow';
-import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, tasksTaken } from './FlowBoard';
+import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, tasksTaken } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
 import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
@@ -44,14 +44,39 @@ function bindingLine(binding: FlowBinding | undefined, slot: string): string {
   return 'role' in binding ? t('flow-part-role', { role: t(`team-role-${binding.role}`) }) : t('flow-part-agent', { agent: visible(binding.agent.name) });
 }
 
+/** ADR-0169 Amendment D (t-11088 c2): the flows in force on a board, each with its state, what of its limits is used and its own Stop;
+ *  choosing one shows its steps, tasks and parts under the list. */
+function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { board: BoardModel; flows: readonly ProjectFlow[]; chosen: string;
+  onChoose: (sha: string) => void; phone?: boolean; fallbackFocus: () => HTMLElement | null }) {
+  const { source } = useProjectFlow(flowKey(board));
+  if (!source) return null;
+  const now = source.now ?? hubNow();
+  return <Panel title={t('flow-list-title', { count: flows.length })}>
+    <ul className="m-0 grid list-none p-0" data-flow-list="">{flows.map((f) => {
+      const facts = f.known ? [t('flow-facts-earlier')] : flowFactParts(f, now, tasksTaken(board.tasks, f));
+      return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
+        <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
+          <span className="flex min-w-0 items-center gap-2"><b className="truncate">{f.name}</b><FlowStatePill state={f.state} /></span>
+          <span className="truncate text-caption text-muted" title={facts.join(' · ')}>{facts.join(' · ')}</span>
+        </button>
+        {!phone && <StopFlowButton source={source} flow={f} fallbackFocus={fallbackFocus} />}
+      </li>;
+    })}</ul>
+  </Panel>;
+}
+
 /** The Flow page. On a phone (`phone`) setting a flow up or changing it is left to a wider window (docs/ux/flows.md "Phone"), and Stop
  *  takes the whole width. */
 export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean }) {
   const content = useRef<HTMLDivElement>(null);
   const fallbackFocus = () => content.current;
   const key = flowKey(board);
-  const { source, flow } = useProjectFlow(key);
+  const { source, flow: last, flows } = useProjectFlow(key);
+  const [chosen, setChosen] = useState<string>();
   if (!source || key === undefined) return null;
+  // ADR-0169 Amendment D: with several flows in force, the list over the page, and the page of the one chosen (the one enabled last first).
+  const inForce = flows.filter(flowInForce);
+  const flow = inForce.length > 1 ? inForce.find((f) => f.sha === chosen) ?? last ?? inForce[inForce.length - 1] : last;
   const owner = source.owner(key);
   const machines = source.machines(key);
   const machineList = machines.length > 0 && <Panel title={t('flow-machines-title')}>
@@ -75,7 +100,8 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
   const full = flowAtLimit(flow, tasksTaken(board.tasks, flow));
   return (
     <div ref={content} tabIndex={-1} className="flow-page grid gap-3" data-flow-page={flow.state}>
-      <section className="kit-card grid gap-3" aria-label={flow.name}>
+      {inForce.length > 1 && <FlowList board={board} flows={inForce} chosen={flow.sha} onChoose={setChosen} phone={phone} fallbackFocus={fallbackFocus} />}
+      <section className="kit-card grid gap-3" aria-label={flow.name} data-flow-chosen={flow.sha}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
           <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>

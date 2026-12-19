@@ -234,3 +234,53 @@ describe('a flow at its limits (t-6579)', () => {
     }
   });
 });
+
+describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
+  const three = (stop = vi.fn(async () => {})) => {
+    const base = fixedFlowSource('p', AT);
+    const bugs = base.flow('p')!;
+    const features = { ...bugs, name: 'features', sha: 'cd'.repeat(32), state: 'budget_spent' as const };
+    const review = { ...bugs, name: 'review-only', sha: 'ef'.repeat(32) };
+    return { source: { ...base, stop, flow: () => review, flows: () => [bugs, features, review] }, bugs, features, review, stop };
+  };
+
+  it('the board\'s line names each flow in force with its state, and Open; each is stopped on the Flow page', () => {
+    const { source } = three();
+    mount(source, <BoardFlowLine flowKey="p" tasks={board.tasks} onOpen={() => {}} />);
+    const line = host.querySelector('[data-flow-line]')!;
+    expect(line.getAttribute('data-flow-line')).toBe('many');
+    expect(line.textContent).toContain('3 flows');
+    expect([...line.querySelectorAll('[data-flow-line-flow]')].map((e) => e.textContent)).toEqual(['lead-dev-reviewRunning', 'featuresPaused', 'review-onlyRunning']);
+    expect(line.classList.contains('flow-line--paused')).toBe(true);
+    expect(line.querySelector('[data-flow-open]')).not.toBeNull();
+    expect(line.querySelector('[data-flow-stop]')).toBeNull();
+  });
+
+  it('the Flow page lists them, shows the one enabled last, shows another when chosen, and stops each by its own hash', async () => {
+    const { source, bugs, review, stop } = three();
+    mount(source, <FlowPage board={board} />);
+    const rows = [...host.querySelectorAll('[data-flow-list-row]')];
+    expect(host.querySelector('[data-flow-list]')?.closest('section')?.getAttribute('aria-label')).toBe('3 flows in force');
+    expect(rows.map((r) => r.querySelector('b')?.textContent)).toEqual(['lead-dev-review', 'features', 'review-only']);
+    expect(host.querySelector('[data-flow-chosen]')?.getAttribute('data-flow-chosen')).toBe(review.sha);
+    expect(rows[2]!.querySelector('[aria-pressed="true"]')).not.toBeNull();
+    act(() => rows[0]!.querySelector<HTMLButtonElement>('button[aria-pressed]')!.click());
+    expect(host.querySelector('[data-flow-chosen]')?.getAttribute('data-flow-chosen')).toBe(bugs.sha);
+    // The chosen flow's page: its tasks (the board's cards run the demo flow, the first one's hash).
+    expect(host.textContent).toContain('Keep the cookie');
+    // A paused flow has nothing to stop: Stop is on the running ones.
+    expect(rows[1]!.querySelector('[data-flow-stop="flow"]')).toBeNull();
+    act(() => rows[2]!.querySelector<HTMLButtonElement>('[data-flow-stop="flow"]')!.click());
+    expect(document.body.textContent).toContain('Stop the flow review-only?');
+    const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Stop flow')!;
+    await act(async () => confirm.click());
+    expect(stop).toHaveBeenCalledWith('p', review.sha, undefined);
+  });
+
+  it('with one flow in force there is no list, as before', () => {
+    const base = fixedFlowSource('p', AT);
+    mount({ ...base, flows: () => [base.flow('p')!] }, <FlowPage board={board} />);
+    expect(host.querySelector('[data-flow-list]')).toBeNull();
+    expect(host.querySelector('[data-flow-chosen]')).not.toBeNull();
+  });
+});

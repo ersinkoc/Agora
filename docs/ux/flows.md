@@ -29,7 +29,9 @@ and until when, with **Open**
 (the Flow page) and **Stop** (the owner). A running flow at a limit says so ("all 10 tasks taken", "all 20 checks of this hour used")
 in the needs-you colour, as a plan near its limit does, and its meter on the Flow page says **Limit reached** (t-6579). Paused (its
 limits are spent) is in the needs-you tint with **Set up again…**; Ended and
-Stopped can be closed with ×, and come back with the next change. With no flow there is no line.
+Stopped can be closed with ×, and come back with the next change. With no flow there is no line. With several flows in force (ADR-0169
+Amendment D) the line says how many ("3 flows") and names each with its state, in the needs-you tint when one is paused, with **Open**;
+each is stopped on the Flow page.
 
 ## A card's run line (frame 1)
 
@@ -60,6 +62,9 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
   machine's **Flow permission** section with its current status and local commands. For the machine this desktop app runs on,
   **Change** opens a separate local confirmation. The policy file path is also shown.
 - **Paused, ended, stopped:** the line of the board over the same page, with **Set up again…**.
+- **Several in force** (ADR-0169 Amendment D): a list over the page, "3 flows in force", each row the flow's name, its state, what of
+  its limits is used and its own **Stop flow**. Choosing a row shows that flow's page under the list; the one enabled last is shown
+  first. With one flow in force there is no list.
 
 ## Set up a flow (frames 4, 4b)
 

@@ -119,10 +119,27 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
   </>;
 }
 
-/** The board's flow line: the flow in force, or the one that just ended, over the columns. */
+/** A flow in force: running, or paused at its limits. */
+export const flowInForce = (f: ProjectFlow): boolean => f.state === 'enabled' || f.state === 'budget_spent';
+
+/** The board's flow line: the flow in force, or the one that just ended, over the columns. With several in force (ADR-0169 Amendment D)
+ *  it names them, each with its state, and Open: each is stopped on the Flow page. */
 export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly { flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
-  const { source, flow } = useProjectFlow(flowKey);
+  const { source, flow, flows } = useProjectFlow(flowKey);
   const flowControl = useRef<HTMLButtonElement>(null);
+  const many = flows.filter(flowInForce);
+  if (source && many.length > 1) {
+    const paused = many.some((f) => f.state === 'budget_spent');
+    return <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many">
+      <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
+      <span className="flow-line__main flow-line__main--many">
+        <b className="flow-line__name">{t('flow-line-many', { count: many.length })}</b>
+        {many.map((f) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 items-center gap-1" data-flow-line-flow={f.sha}>
+          <span className="truncate">{f.name}</span><FlowStatePill state={f.state} /></span>)}
+      </span>
+      <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
+    </div>;
+  }
   if (!source || !flow || flow.state === 'replaced') return null;
   const now = source.now ?? hubNow();
   const running = flow.state === 'enabled';

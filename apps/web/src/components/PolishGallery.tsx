@@ -14,6 +14,7 @@ import { LinkChip } from './LinkChip';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { FlowContext } from '../flows/flowSource';
 import { FlowPage } from '../flows/FlowPage';
+import { BoardFlowLine } from '../flows/FlowBoard';
 import { demoFlowRuns, fixedFlowSource } from '../flows/flowDemo';
 import { BoardEditContext } from './BoardTaskDetails';
 import { AgentMenuContext } from './agentMenu';
@@ -119,6 +120,14 @@ const flowBoard: BoardModel = { ...board, projectId: 'polish-flow', tasks: board
   return run ? { ...task, flowRun: run } : task;
 }) };
 const galleryFlows = fixedFlowSource('polish-flow', AT);
+// ADR-0169 Amendment D (t-11088 c2): the same board with three flows in force, one paused at its limits, and its Flow page's list.
+const manyFlows = (() => {
+  const first = galleryFlows.flow('polish-flow')!;
+  const bugs = { ...first, name: 'bugs', sha: 'cd'.repeat(32), state: 'budget_spent' as const, used: { tasks: 3, checksThisHour: 2 }, limits: { ...first.limits, tasks: 3 } };
+  const docs = { ...first, name: 'docs-review', sha: 'ef'.repeat(32), used: { tasks: 1, checksThisHour: 0 } };
+  const flows = [first, bugs, docs];
+  return { ...galleryFlows, flow: () => docs, flows: () => flows };
+})();
 const boardEditing: BoardEditApi = {
   read: async (_projectId, taskId) => ({
     detail: 'Keep token validation independent of the system clock. Cover expired and valid tokens in the same suite.',
@@ -353,6 +362,12 @@ export function PolishGallery() {
           <AgentMenuContext.Provider value={openAgent}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={flowBoard} onOpenFlow={() => {}} /></BoardEditContext.Provider></AgentMenuContext.Provider>
         </div>
         <div data-polish-flow-page className="@container max-w-4xl"><FlowPage board={flowBoard} /></div>
+      </FlowContext.Provider>
+      <FlowContext.Provider value={manyFlows}>
+        <div data-polish-flow-many className="grid max-w-4xl gap-3">
+          <BoardFlowLine flowKey="polish-flow" tasks={flowBoard.tasks} onOpen={() => {}} />
+          <div className="@container"><FlowPage board={flowBoard} /></div>
+        </div>
       </FlowContext.Provider>
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
         <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>

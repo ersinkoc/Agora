@@ -29,6 +29,9 @@
 .flow-line__fact { flex: none; white-space: nowrap; }
 .flow-line__fact:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .flow-line__dot { white-space: pre; }
+/* ADR-0169 Amendment D (t-11088 c2): the line that names several flows wraps them under its count where they do not fit. */
+.flow-line__main--many { flex-wrap: wrap; row-gap: 0.25rem; column-gap: 0.75rem; }
+.flow-line__main--many > .flow-line__fact { max-width: 100%; }
 /* t-6579: a running flow at a limit: the facts, its bar and its words take the warning tone, as a plan near its limit does. */
 .flow-line__facts--full { color: var(--state-needs-you); }
 @container (max-width: 40rem) {
@@ -74,6 +77,12 @@
 .flow-task { display: grid; gap: 0.25rem; padding: 0.4375rem 0; border-top: 1px solid var(--border); min-width: 0; }
 .flow-task:first-child, .flow-row:first-child { border-top: 0; }
 .flow-row { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.375rem 0; border-top: 1px solid var(--border); }
+/* ADR-0169 Amendment D (t-11088 c2): the flows in force, each chosen to show its page under the list, with its own Stop. */
+.flow-row.flow-list__row { grid-template-columns: minmax(0, 1fr) auto; }
+.flow-list__choose { gap: 0.125rem; margin: -0.25rem 0; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-s); background: none; color: var(--text); cursor: pointer; }
+.flow-list__choose:hover { background: var(--surface-2); }
+.flow-list__choose[aria-pressed="true"] { border-color: var(--accent); background: var(--tint-accent); }
+.flow-list__choose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Set up a flow. */
 .flow-setup__cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
