@@ -261,4 +261,4 @@ measurements above run before slice 4 claims a system.
   tunnel answered it `403`, so the window was an empty document until a reload (seen on macOS WKWebView and WebKitGTK; Chrome and Playwright's
   WebKit never saw it because the e2e starts on the tunnel). The tunnel's own entry now also takes a cross-site `GET` navigation into a
   document (the page that started it cannot read the answer); a mirror, frames, subresources, other methods and every same-site request
-  from a preview page are still refused. Unit test `the_connect_screens_navigation_loads_and_no_other_page_request_does`.
+  from a preview page are still refused (a cross-site navigation reaches only the sign-in page: a session lives in the app's own storage for that origin). Unit test `the_connect_screens_navigation_loads_and_no_other_page_request_does`.
