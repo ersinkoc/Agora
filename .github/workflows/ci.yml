@@ -246,10 +246,13 @@ jobs:
         env:
           PW_DIR: ${{ runner.temp }}/agora-playwright
         run: |
-          npm install --prefix "$PW_DIR" --no-save --no-package-lock playwright-core@1.64.0
+          # axe-core (MPL-2.0, test tooling only, never in the app): the e2e scripts' accessibility checks (browser-harness checkA11y).
+          npm install --prefix "$PW_DIR" --no-save --no-package-lock playwright-core@1.64.0 axe-core@4.14.1
           "$PW_DIR/node_modules/.bin/playwright-core" install --with-deps --no-shell chromium
           chrome=$(node -p 'require(process.env.PW_DIR + "/node_modules/playwright-core").chromium.executablePath()')
           echo "PW_DIR=$PW_DIR" >> "$GITHUB_ENV"
+          # Here a missing axe-core fails the checks rather than skipping them.
+          echo "AGORA_E2E_AXE=1" >> "$GITHUB_ENV"
           echo "CHROME=$chrome" >> "$GITHUB_ENV"
       - name: Browser sign-in, terminal and signed approval
         run: node scripts/e2e-browser.mjs

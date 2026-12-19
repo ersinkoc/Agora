@@ -606,7 +606,7 @@ board-card-actions = Görev işlemleri
 board-show-more = Daha fazla göster ({ $count } / { $total })
 # ADR-0095 adım 2: Bekleyen bir görevi bir ajana vermek.
 give-action = Bir ajana ver
-give-action-label = “{ $title }” görevini bir ajana ver
+give-action-label = Bir ajana ver: “{ $title }”
 give-title = Bir ajana ver
 give-pick-label = Bu görevi alabilecek ajanlar
 give-pick-hint = { $project } projesinde çalışan ajanlar. Başka bir ajanın başlattığı ajan, onun altında listelenir.

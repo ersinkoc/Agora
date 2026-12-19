@@ -61,6 +61,8 @@ it('accepts the chosen reports in turn, keeps a stale one chosen and says why', 
   await settle();
   expect(sent).toEqual(['t-1@1', 't-2@1', 't-3@1']);
   expect(q('[data-review-batch-dialog="result"]')?.textContent).toContain(t('board-batch-result-title', { done: 2, total: 3 }));
+  // t-10983: Close, the result's own button, has the focus that Accept had (Accept and Stop are gone).
+  expect(document.activeElement).toBe(q('[data-review-batch="close"]'));
   expect(q('[data-review-batch-row="t-2"]')?.textContent).toContain(t('board-batch-why-stale'));
   // A changed report is news, not a failure: its reason is muted, never the risk red a failed decision gets (t-10753).
   const reason = [...(q('[data-review-batch-row="t-2"]')?.querySelectorAll('span') ?? [])].find((s) => s.textContent === t('board-batch-why-stale'));

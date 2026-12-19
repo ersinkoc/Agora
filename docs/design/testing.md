@@ -30,6 +30,14 @@ unset is the app's default, the shell. ci.yml's web job runs the scripts marked 
 that list from ci.yml, frames included; the others are run by hand when their area changes. "WebKit" in the CI column: ci.yml runs it again
 in WebKit (`E2E_ENGINE=webkit`, the desktop app's engine on macOS) under both frames where it takes one (t-4513): 2.9 minutes of the job for these steps, 5.2 for all of its WebKit steps (run 48171450921).
 
+Accessibility (t-10983): scripts that show a view call `checkA11y` (browser-harness.mjs), which runs axe-core over that view in the dark
+and the light theme and fails on any WCAG 2.2 A or AA violation; what axe cannot decide (a colour behind an overlay, say) is printed as
+`note axe` for a person to look at. It reads axe-core from PW_DIR beside playwright-core, says SKIP where it is missing, and fails there
+under `AGORA_E2E_AXE=1`, which ci.yml's web job sets. axe does not judge focus or announcements, so the scripts check those themselves:
+where the focus goes when the control that had it goes (Accept several, the restart dialog, the preview line), that Tab stays inside a
+dialog over another, and the More dot's 3:1 contrast. Checked so far: Accept several, the Everyone room, the restart dialog, the
+machine-away views, the card design editor, task numbers (Board, details, Team chat) and the preview line with More and its card.
+
 | Action | Script | Frame | CI |
 | --- | --- | --- | --- |
 | A pane's head card: Restart (asks, stops, opens Start with the kind chosen) and Stop (asks, closes) | `e2e-live-controls` | shell and old | yes, and WebKit |

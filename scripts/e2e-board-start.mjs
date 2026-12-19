@@ -75,7 +75,7 @@ try {
   };
 
   // No agent can take the task, and the window can start one: the card still offers the action, and the picker's main action starts one.
-  await col('backlog').getByRole('button', { name: 'Give “Write the release notes” to an agent' }).focus();
+  await col('backlog').getByRole('button', { name: 'Give to an agent: “Write the release notes”' }).focus();
   await page.keyboard.press('Enter');
   const give = page.locator('[data-give-dialog]');
   await give.waitFor();
@@ -129,7 +129,7 @@ try {
 
   // A second task: the new agent is listed now, and starting another one is the quieter entry under the list.
   await client.tool('task_create', { title: 'Port the parser to the new API', detail: '', depends_on: [] });
-  await col('backlog').getByRole('button', { name: 'Give “Port the parser to the new API” to an agent' }).click();
+  await col('backlog').getByRole('button', { name: 'Give to an agent: “Port the parser to the new API”' }).click();
   await give.locator('[data-agent-id]').first().waitFor();
   await give.getByRole('button', { name: 'Start a new agent for this task', exact: true }).waitFor();
   await shoot('picker');
@@ -146,7 +146,7 @@ try {
   await give.waitFor({ state: 'detached' });
   assert.ok(await boardOpen(), 'the board stays open under the picker');
   // An Escape right after the picker opened (no wait) never closes the board under it: it closes the picker, or does nothing yet.
-  const giveParser = col('backlog').getByRole('button', { name: 'Give “Port the parser to the new API” to an agent' });
+  const giveParser = col('backlog').getByRole('button', { name: 'Give to an agent: “Port the parser to the new API”' });
   for (let i = 0; i < 5; i++) {
     await giveParser.click();
     await give.waitFor();

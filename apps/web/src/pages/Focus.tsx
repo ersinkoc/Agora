@@ -124,7 +124,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&
           <HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && !machineAway} />}
-        <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
+        <div role="group" className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
           <TerminalSurface key={agent.id} source={live} reading={asChat}>
           {agent.terminal === false ? <PromptBox stale={stale} machineAway={machineAway} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} />
             : asChat && !chatSource && live ? <TerminalHistory key={agent.id} source={live} away={machineAway ? agent.machine : undefined} /> : asChat ? <PromptBox stale={stale} machineAway={machineAway} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (

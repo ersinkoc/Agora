@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { startStack } from './browser-harness.mjs';
+import { checkA11y, startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
@@ -60,6 +60,7 @@ try {
   await sent.waitFor();
   assert.equal(await sent.count(), 1);
   console.log('ok  Everyone reaches two projects once, retained after reload');
+  await checkA11y(page, { include: '[data-everyone]', label: 'the Everyone room with a sent message', themes: ['dark', 'light'] });
   // t-10734: a second message within the minute is refused, and the room says the limit and when to try again (the hub's
   // retry_after_s, about a minute here).
   await room.locator('textarea').fill('A second one too soon');
@@ -68,6 +69,7 @@ try {
   await status.filter({ hasText: 'once a minute' }).waitFor();
   assert.match(await status.innerText(), /^You can message everyone once a minute and 6 times an hour\. Try again in (\d+ seconds|one minute)\.$/);
   assert.equal(await room.locator('textarea').inputValue(), 'A second one too soon');
+  await checkA11y(page, { include: '[data-everyone]', label: 'the Everyone room refusing a second message', themes: ['dark', 'light'] });
   const shots = process.env.E2E_SHOTS ?? work;
   for (const colorScheme of ['dark', 'light']) {
     await page.emulateMedia({ colorScheme });

@@ -639,7 +639,7 @@ board-card-actions = Task actions
 board-show-more = Show more ({ $count } of { $total })
 # ADR-0095 step 2: giving a Backlog task to an agent.
 give-action = Give to an agent
-give-action-label = Give “{ $title }” to an agent
+give-action-label = Give to an agent: “{ $title }”
 give-title = Give to an agent
 give-pick-label = Agents that can take this task
 give-pick-hint = Running agents of { $project }. An agent another agent started is listed under it.

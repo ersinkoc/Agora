@@ -1,5 +1,7 @@
 // Shared by the real-browser scripts: a throw-away hub and node on this machine, and a signed-in Chromium page.
 // Needs `cargo build -p agora -p agora-fake-agent`, a built `apps/web/dist`, playwright-core (PW_DIR) and a Chromium (CHROME).
+// `checkA11y` runs axe-core from PW_DIR too (`npm install --prefix "$PW_DIR" playwright-core@1.64.0 axe-core@4.14.1`, in one command:
+// installing one alone removes the other); without it the checks say SKIP, unless AGORA_E2E_AXE=1 (ci.yml) makes that a failure.
 // AGORA_TEST_BINARY, else AGORA_PERF_BIN, names another `agora` (a release build; the fake agent is taken from beside it). A script that
 // passes no binary of its own reads them too (t-4305: e2e-team ran a stale target/debug/agora while AGORA_TEST_BINARY named a newer one).
 // PERF_HEADED=1 opens Chromium as a window on the screen (GPU drawing at the display's own frame rate, not headless software frames),
@@ -384,4 +386,46 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     await close();
     throw e;
   }
+}
+
+// Accessibility (t-10983): axe-core checks one part of the page against WCAG 2.2 A and AA, in the theme it shows or in each of `themes`.
+// axe-core is installed beside playwright-core in PW_DIR (pinned in ci.yml), never in apps/web: it is not part of the window. Where it is
+// missing, the check says SKIP, unless AGORA_E2E_AXE=1 (CI) asks for it. Injected through the debugging protocol, which the hub's content
+// security policy does not cover. `include` and `exclude` are CSS selectors; a terminal's canvas and rows are never checked (xterm's).
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+let axeSource;
+export async function checkA11y(page, { include, exclude = [], label = include, themes } = {}) {
+  if (axeSource === undefined) {
+    try { axeSource = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('axe-core').source; } catch { axeSource = null; }
+  }
+  if (!axeSource) {
+    if (process.env.AGORA_E2E_AXE === '1') throw new Error('axe-core is not installed in PW_DIR (AGORA_E2E_AXE=1)');
+    console.log(`SKIP axe: ${label} (axe-core is not in PW_DIR)`);
+    return;
+  }
+  const one = async (theme) => {
+    if (theme) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+    if (!(await page.evaluate(() => typeof window.axe === 'object'))) await page.evaluate(axeSource);
+    const result = await page.evaluate(async ({ include, exclude, tags }) => {
+      const r = await window.axe.run({ include: [include], exclude: [...exclude, '.xterm-screen', '.xterm-helpers'].map((s) => [s]) },
+        { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations', 'incomplete'] });
+      const brief = (list) => list.map((v) => ({ id: v.id, impact: v.impact, help: v.help,
+        nodes: v.nodes.slice(0, 6).map((n) => `${n.target.join(' ')} :: ${(n.failureSummary ?? n.any?.[0]?.message ?? '').replace(/\s+/g, ' ').slice(0, 220)}`) }));
+      return { violations: brief(r.violations), incomplete: brief(r.incomplete) };
+    }, { include, exclude, tags: AXE_TAGS });
+    const where = `${label}${theme ? ` (${theme})` : ''}`;
+    if (result.incomplete.length) console.log(`note axe: ${where}: ${result.incomplete.length} to check by hand:\n${result.incomplete.map((v) => `- ${v.id}: ${v.help}\n    ${v.nodes.join('\n    ')}`).join('\n')}`);
+    if (result.violations.length) {
+      throw new Error(`axe: ${where}: ${result.violations.length} violation(s):\n${result.violations.map((v) => `- ${v.id} (${v.impact}): ${v.help}\n    ${v.nodes.join('\n    ')}`).join('\n')}`);
+    }
+    console.log(`ok   axe: ${where}: no WCAG 2.2 A/AA violations`);
+  };
+  // The scheme the page had before, given back after the themes are walked.
+  const before = themes ? await page.evaluate(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) : undefined;
+  for (const theme of themes ?? [undefined]) await one(theme);
+  if (before) await page.emulateMedia({ colorScheme: before });
 }

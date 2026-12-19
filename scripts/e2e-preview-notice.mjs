@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { startStack } from './browser-harness.mjs';
+import { checkA11y, startStack } from './browser-harness.mjs';
 
 if (process.platform === 'win32') {
   console.log('SKIP: the node does not notice listening ports on Windows yet (ADR-0088 Amendment B).');
@@ -63,11 +63,28 @@ try {
   const more = page.getByRole('button', { name: 'More, a new preview suggestion', exact: true });
   await more.waitFor();
   console.log('ok   More carries a dot for an unseen suggestion');
+  // The dot is the only sign of news on More besides its name: it must stand out from the bar (non-text contrast, 3:1).
+  for (const scheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForFunction((t) => document.documentElement.dataset.theme === t, scheme);
+    const c = await page.evaluate(() => {
+      const rgb = (s) => (s.match(/[\d.]+/g) ?? []).map(Number);
+      const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const dot = document.querySelector('[data-preview-unseen]');
+      let el = dot.parentElement; let bg = getComputedStyle(el).backgroundColor;
+      while (el && (bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent')) { el = el.parentElement; bg = el ? getComputedStyle(el).backgroundColor : 'rgb(255,255,255)'; }
+      const a = lum(rgb(getComputedStyle(dot).backgroundColor)), b = lum(rgb(bg));
+      return { dot: getComputedStyle(dot).backgroundColor, under: bg, ratio: ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(2), size: dot.getBoundingClientRect().width };
+    });
+    assert.ok(Number(c.ratio) >= 3, `the dot stands out from what it sits on (WCAG 1.4.11, 3:1) in the ${scheme} theme: ${JSON.stringify(c)}`);
+  }
+  await page.emulateMedia({ colorScheme: 'dark' });
   await shoot('dot');
   await more.click();
   const item = page.getByRole('menu').getByRole('menuitem').filter({ hasText: 'Preview' });
   assert.match(await item.innerText(), /New suggestion/);
   await shoot('more');
+  await checkA11y(page, { include: '[role=menu]', label: 'More with a new preview suggestion', themes: ['dark', 'light'] });
   await page.keyboard.press('Escape');
   console.log('ok   its Preview item says "New suggestion"');
 
@@ -78,7 +95,11 @@ try {
   assert.match(await line.innerText(), new RegExp(`Started a server on port ${port}\\b`));
   assert.equal(await page.locator('iframe').count(), 0, 'the line opens nothing by itself');
   await shoot('line');
+  await checkA11y(page, { include: '[data-preview-notice]', label: "the agent's preview line", themes: ['dark', 'light'] });
   await line.getByRole('button', { name: 'Preview', exact: true }).click();
+  // The line goes once the pane showed the suggestion; a keyboard's focus goes on to the Preview pane, not out of the page.
+  await line.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !!document.activeElement?.closest('[id^="pane-"]')?.querySelector('.preview-pane'), null, { timeout: 5000 });
   console.log(`ok   the agent's pane says it started a server on port ${port}; its Preview brings the Preview pane`);
   const pane = page;
   // The cards of "Suggested apps" (the open previews are listed in rows of the same look above them).
@@ -94,6 +115,7 @@ try {
   assert.equal(await pane.locator('iframe').count(), 0, 'nothing opens by itself');
   console.log(`ok   the card says the agent started a server on port ${port}: "${(await card.innerText()).replace(/\s+/g, ' ')}"`);
   await shoot('card');
+  await checkA11y(page, { include: '[aria-label="Suggested apps"]', label: 'a suggested app card', themes: ['dark', 'light'] });
   // On a phone the Preview is a screen of its own.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/#/preview`);

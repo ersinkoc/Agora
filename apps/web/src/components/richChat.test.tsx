@@ -381,7 +381,8 @@ describe('a prompt that did not go through (ADR-0110)', () => {
       act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'go'); box.dispatchEvent(new Event('input', { bubbles: true })); });
       await act(async () => { (host.querySelector('form') as HTMLFormElement).requestSubmit(); });
       expect(send).toHaveBeenCalled();
-      return host.querySelector('[role=status]')?.textContent;
+      // The status that says something: the prompt box keeps an empty one for its machine-away line (t-10983).
+      return [...host.querySelectorAll('[role=status]')].map((e) => e.textContent).find(Boolean);
     };
     expect(await said('adapter.no_answer')).toBe(t('prompt-no-answer'));
     expect(t('prompt-no-answer')).toContain('Wait');

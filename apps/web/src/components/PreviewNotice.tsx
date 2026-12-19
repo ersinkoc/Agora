@@ -3,6 +3,7 @@
 // The line is news: it says the suggestions the Preview pane has not shown in this window yet (t-10930's `seenMs`, per machine and by the
 // suggestions' own times, never this window's clock), and goes once the pane showed them, the port is open as a preview, or the person
 // dismissed it.
+import { useRef } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { PreviewSuggestion } from '../net/preview';
@@ -20,6 +21,31 @@ export function previewNoticeOf(state: PreviewState | undefined, agentId: string
     .sort((a, b) => b.atMs - a.atMs);
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** t-10983: the control after `box` in the page's order, where a keyboard's focus goes when `box` leaves under it. */
+function nextFocusable(box: HTMLElement): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>(FOCUSABLE)].find((e) => !box.contains(e) && !e.closest('[hidden], [inert], [aria-hidden="true"]')
+    && (box.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+}
+
+/** t-10983: after Preview, a keyboard's focus that the line (or the page it was on) took with it goes to the Preview pane once it is
+ *  drawn: its pane in the window, else its first control (the phone). Focus put anywhere else is left alone. */
+export function focusPreviewWhenShown(frames = 30): void {
+  if (typeof requestAnimationFrame === 'undefined') return;
+  const look = (left: number) => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    const pane = document.querySelector<HTMLElement>('.preview-pane');
+    if (lost && pane) {
+      (pane.closest<HTMLElement>('[id^="pane-"]') ?? pane.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+      return;
+    }
+    // The line goes a few frames after the pane showed its suggestion; until then the focus is still on its Preview.
+    if (left > 0) requestAnimationFrame(() => look(left - 1));
+  };
+  requestAnimationFrame(() => look(frames));
+}
+
 export function PreviewNotice({ agentId, state, actions, machineName, onPreview, className = '' }: {
   agentId: string;
   state: PreviewState | undefined;
@@ -28,6 +54,7 @@ export function PreviewNotice({ agentId, state, actions, machineName, onPreview,
   onPreview: (() => void) | undefined;
   className?: string;
 }) {
+  const box = useRef<HTMLDivElement>(null);
   const said = previewNoticeOf(state, agentId);
   const first = said[0];
   if (!first || !onPreview) return null;
@@ -38,13 +65,18 @@ export function PreviewNotice({ agentId, state, actions, machineName, onPreview,
   const more = said.length > 1 ? t('preview-notice-more', { count: said.length - 1 }) : '';
   const dismiss = actions?.dismiss;
   return (
-    <div role="note" data-preview-notice={first.port} className={`flex min-w-0 items-center gap-2 border-b border-line bg-surface-1 px-3 py-1 text-caption text-muted ${className}`}>
+    <div ref={box} role="note" data-preview-notice={first.port} className={`flex min-w-0 items-center gap-2 border-b border-line bg-surface-1 px-3 py-1 text-caption text-muted ${className}`}>
       <Icon name="monitor" className="size-3.5 flex-none text-accent" />
       <span className="min-w-0 flex-1 wrap-anywhere">
         <span className="text-ink">{words}</span>{more && <> {more}</>}
       </span>
-      <Button size="sm" variant="ghost" className="flex-none" onClick={onPreview}>{t('preview-notice-open')}</Button>
-      {dismiss && <button type="button" className="ide-iconbtn flex-none" onClick={() => { for (const s of said) dismiss(s); }}
+      <Button size="sm" variant="ghost" className="flex-none" onClick={() => { onPreview(); focusPreviewWhenShown(); }}>{t('preview-notice-open')}</Button>
+      {dismiss && <button type="button" className="ide-iconbtn flex-none" onClick={() => {
+          // The line goes with its last suggestion: a keyboard's focus moves on to what follows it rather than out of the page.
+          const line = box.current;
+          if (line?.contains(document.activeElement)) nextFocusable(line)?.focus();
+          for (const s of said) dismiss(s);
+        }}
         aria-label={said.length > 1 ? t('preview-notice-dismiss-all', { count: said.length })
           : t('preview-suggestion-dismiss-port', { port, machine: visible(machineName(first.node)) })}>
         <Icon name="close" className="size-3.5" />

@@ -69,6 +69,47 @@ describe('the line', () => {
     expect(a.open).not.toHaveBeenCalled();
   });
 
+  it('after Preview, gives a focus the line took with it to the Preview pane once it is drawn (t-10983)', async () => {
+    const a = actions();
+    const pane = document.createElement('div');
+    pane.id = 'pane-p9';
+    pane.tabIndex = -1;
+    document.body.append(pane);
+    try {
+      draw(state([said(5173, 10)]), a, () => {
+        const inner = document.createElement('div');
+        inner.className = 'preview-pane';
+        pane.append(inner);
+      });
+      const preview = button('Preview');
+      preview?.focus();
+      act(() => preview?.click());
+      // The pane showed the suggestion: the line goes, and with it the focus.
+      draw(state([said(5173, 10)], { seenMs: new Map([['laptop', 10]]) }), a, () => undefined);
+      expect(document.activeElement).toBe(document.body);
+      await act(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+      expect(document.activeElement).toBe(pane);
+    } finally {
+      pane.remove();
+    }
+  });
+
+  it('hands the focus on to the control after it when its dismiss takes it away (t-10983)', () => {
+    const a = actions();
+    const after = document.createElement('textarea');
+    document.body.append(after);
+    try {
+      draw(state([said(5173, 10)]), a, () => undefined);
+      const dismiss = button('Dismiss the suggestion for port 5173 on Laptop');
+      dismiss?.focus();
+      act(() => dismiss?.click());
+      expect(a.dismiss).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(after);
+    } finally {
+      after.remove();
+    }
+  });
+
   it('says an agent\'s own word as its app, names the port and machine it dismisses, and is nothing without Preview', () => {
     const a = actions();
     draw(state([said(5173, 10, { note: 'vite dev server' })]), a, () => undefined);

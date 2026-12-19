@@ -56,7 +56,7 @@ describe('Give to an agent on the board', () => {
     expect(actions).toHaveLength(2);
     for (const b of actions) expect(b.closest('[data-column]')?.getAttribute('data-column')).toBe('backlog');
     // Each card's action names its task for a screen reader, and opens the dialog for exactly that task.
-    expect(actions[0]!.getAttribute('aria-label')).toBe('Give “Task 1” to an agent');
+    expect(actions[0]!.getAttribute('aria-label')).toBe('Give to an agent: “Task 1”');
     click(actions[1]);
     expect(giveAsk.get()).toEqual({ key: 'p/4', projectId: 'p', taskId: '4', project: 'shop', title: 'Task 4' });
   });

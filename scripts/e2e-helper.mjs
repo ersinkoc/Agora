@@ -148,7 +148,7 @@ try {
   await board.getByRole('searchbox', { name: 'Filter tasks' }).fill('');
   await board.locator('[data-task-id]').nth(1).waitFor();
 
-  await col('backlog').getByRole('button', { name: 'Give “Write the release notes” to an agent' }).click();
+  await col('backlog').getByRole('button', { name: 'Give to an agent: “Write the release notes”' }).click();
   const give = page.locator('[data-give-dialog]');
   await give.waitFor();
   const helperEntry = give.locator('[data-give-helper]');
@@ -177,7 +177,7 @@ try {
 
   if (screenshots) {
     // Phone width: the picker with Helper first, and Settings → Helper, with no sideways scroll.
-    await col('backlog').getByRole('button', { name: 'Give “Port the parser” to an agent' }).click();
+    await col('backlog').getByRole('button', { name: 'Give to an agent: “Port the parser”' }).click();
     await give.locator('[data-give-helper]').waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     await shoot('phone-picker');

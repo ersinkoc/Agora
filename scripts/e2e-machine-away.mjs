@@ -13,7 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { root, startStack } from './browser-harness.mjs';
+import { checkA11y, root, startStack } from './browser-harness.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -83,14 +83,17 @@ try {
   check(WAITING.test(line), `its prompt box says it waits for the machine and keeps what is typed ("${line}")`);
   check(!chatHead.includes(INVITATION), 'its chat no longer invites writing above the waiting line');
   if (shots) await page.screenshot({ path: join(shots, 'machine-away-e2e-away.png') });
+  await checkA11y(page, { include: 'main', label: "a chat agent whose machine is away", themes: ['dark', 'light'] });
   await page.goto(urlOf(shell));
   await page.getByText(/^Machine away/).first().waitFor();
   check(/Machine away, last seen .+ ago/.test(await page.locator('body').innerText()), 'the shell\'s head says "Machine away, last seen … ago"');
   const terminalSays = (await terminalAway.innerText().catch(() => '')).trim();
   check(SHOWN_WHEN.test(terminalSays), `the shell's Terminal says when it is shown ("${terminalSays}")`);
+  await checkA11y(page, { include: 'main', label: "a shell whose machine is away (Terminal)", themes: ['dark', 'light'] });
   await view('chat');
   const conversationSays = (await page.getByText(SHOWN_WHEN).first().innerText().catch(() => '')).trim();
   check(conversationSays !== '', `and its Conversation too ("${conversationSays}")`);
+  await checkA11y(page, { include: 'main', label: "a shell whose machine is away (Conversation)", themes: ['dark', 'light'] });
 
   // 3. The machine runs again: every view comes back by itself, without a reload.
   process.kill(node, 'SIGCONT');

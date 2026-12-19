@@ -611,7 +611,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </ul>
         )}
         {!send && !agent.closed && <p className="m-0 p-1 text-sm text-muted" data-watching>{t('prompt-watching')}</p>}
-        {send && machineAway && !agent.closed && <p role="status" className="m-0 px-1 text-xs text-muted" data-machine-away>{t('prompt-machine-away', { name: isolated(agent.machine) })}</p>}
+        {/* t-10983: the status is there before the machine goes away, so a screen reader says the line when it comes (one put in with its
+            words is often not said). */}
+        {send && !agent.closed && (machineAway
+          ? <p role="status" className="m-0 px-1 text-xs text-muted" data-machine-away>{t('prompt-machine-away', { name: isolated(agent.machine) })}</p>
+          : <p role="status" className="sr-only" />)}
         {fromPlugin && send && (
           <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs ${pluginRisky ? 'text-danger' : 'text-muted'}`} data-plugin-draft="" data-risky={pluginRisky ? '' : undefined}>
             <PluginMark dev={fromPlugin.dev} />

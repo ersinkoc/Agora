@@ -65,8 +65,8 @@ try {
   const col = name => board.locator(`[data-column="${name}"]`);
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
   // The action is on Backlog cards only, and each names its task for a screen reader.
-  assert.equal(await col('backlog').getByRole('button', { name: /to an agent$/ }).count(), 3);
-  assert.equal(await col('doing').getByRole('button', { name: /to an agent$/ }).count(), 0);
+  assert.equal(await col('backlog').getByRole('button', { name: /^Give to an agent: / }).count(), 3);
+  assert.equal(await col('doing').getByRole('button', { name: /^Give to an agent: / }).count(), 0);
 
   const screenshots = process.env.AGORA_SCREENSHOTS;
   const shoot = async (name) => {
@@ -84,7 +84,7 @@ try {
   };
 
   // Keyboard path: focus the card's action, Enter opens the picker.
-  await col('backlog').getByRole('button', { name: 'Give “Write the release notes” to an agent' }).focus();
+  await col('backlog').getByRole('button', { name: 'Give to an agent: “Write the release notes”' }).focus();
   await page.keyboard.press('Enter');
   const give = page.locator('[data-give-dialog]');
   await give.waitFor();
@@ -120,7 +120,7 @@ try {
   await col('doing').getByText('Write the release notes', { exact: true }).waitFor({ timeout: 20000 });
 
   // A task that waits for another one is refused with its sentence (the blocking task is not done yet).
-  await col('backlog').getByRole('button', { name: 'Give “Ship it after the notes” to an agent' }).click();
+  await col('backlog').getByRole('button', { name: 'Give to an agent: “Ship it after the notes”' }).click();
   await give.locator('[data-agent-id] button').first().click();
   await give.getByRole('button', { name: 'Give the task', exact: true }).click();
   await give.locator('[role=alert]').waitFor();

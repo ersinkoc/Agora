@@ -17,7 +17,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { settleHubRecord } from './browser-harness.mjs';
+import { checkA11y, settleHubRecord } from './browser-harness.mjs';
 import { launch } from './e2e-engine.mjs';
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 
@@ -160,9 +160,16 @@ try {
     }, 60000, 1000);
     await item.click();
     const dialog = page.getByRole('alertdialog');
+    await dialog.waitFor();
+    await checkA11y(page, { include: '[data-restart-machine]', label: 'the restart dialog asking', themes: ['dark', 'light'] });
+    check(await dialog.locator('[data-keep]').evaluate((e) => e === document.activeElement), 'the dialog opens with its focus on Cancel');
     const asked = Date.now();
     await dialog.getByRole('button', { name: 'Restart', exact: true }).click();
+    await page.locator('[data-restart-stage], [data-restart-machine] [role=alert]').first().waitFor({ timeout: 60000 });
+    check(await dialog.evaluate((d) => d.contains(document.activeElement) && d !== document.activeElement), 'once sent, the focus stays on a control of the dialog');
     await dialog.getByText(done).waitFor({ timeout: 120000 });
+    await checkA11y(page, { include: '[data-restart-machine]', label: `the restart dialog: ${done}`, themes: ['dark', 'light'] });
+    check(await dialog.evaluate((d) => d.contains(document.activeElement) && d !== document.activeElement), 'and when it is done');
     const text = (await dialog.innerText()).replace(/\s+/g, ' ');
     const took = Date.now() - asked;
     await dialog.getByRole('button', { name: /^(Close|Cancel)$/ }).click();

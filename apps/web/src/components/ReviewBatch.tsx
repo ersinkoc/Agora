@@ -126,6 +126,15 @@ export function useReviewBatch(board: BoardModel, shown: readonly string[]): {
       {t('board-batch-accept', { count: chosen.size })}</Button>}
   </div>;
 
+  // t-10983: each step's own button replaces the one pressed (Accept → Stop → Close), so a keyboard's focus would rest on the dialog
+  // itself; it moves to the step's button instead, unless the person has put it somewhere in the dialog already.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = content.current;
+    const step = phase === 'run' ? 'stop' : phase === 'result' ? 'close' : undefined;
+    if (!box || !step || (document.activeElement !== box && box.contains(document.activeElement))) return;
+    box.querySelector<HTMLElement>(`[data-review-batch="${step}"]`)?.focus();
+  }, [phase, hidden]);
   const why = (outcome: AcceptOutcome | undefined) => t(`board-batch-why-${outcome ?? 'unsent'}`);
   const failed = list.filter(choice => outcomes.get(choice.id) !== 'accepted');
   const rowTitle = (choice: ReviewChoice) => <span className="min-w-0 font-semibold wrap-anywhere" dir="auto" title={visible(choice.title)}>{plain(visible(choice.title).trim() || t('board-task-untitled'), TITLE_MAX)}</span>;
@@ -137,7 +146,7 @@ export function useReviewBatch(board: BoardModel, shown: readonly string[]): {
   }}>
     <Dialog.Portal>
       <Dialog.Overlay className="kit-overlay" />
-      <Dialog.Content className="kit-dialog review-batch" data-review-batch-dialog={phase} aria-busy={phase === 'run' || undefined}
+      <Dialog.Content ref={content} className="kit-dialog review-batch" data-review-batch-dialog={phase} aria-busy={phase === 'run' || undefined}
         onCloseAutoFocus={event => { event.preventDefault(); opener.current?.focus(); }}>
         <span aria-hidden className={`kit-chip ${phase === 'result' && failed.length ? 'kit-tone-plain' : 'kit-tone-finished'}`}><Icon name={phase === 'result' && failed.length ? 'warn' : 'check'} /></span>
         <Dialog.Title className="kit-dialog__title">{phase === 'confirm' ? t('board-batch-confirm-title', { count: list.length })

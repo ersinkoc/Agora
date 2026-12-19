@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
 import { chooseFrame } from './e2e-frame.mjs';
+import { checkA11y } from './browser-harness.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
@@ -155,6 +156,7 @@ try {
   await a.reload();
   await open(a);
   assert.equal(await a.locator('[data-preset^=user-]').count(), 2);
+  await checkA11y(a, { include: '.card-editor', label: 'the card design editor', themes: ['dark', 'light'] });
   await a.getByRole('button', { name: 'Save a copy' }).click();
   await a.locator('.card-editor').waitFor({ state: 'hidden' });
   assert.equal((await saved(a)).length, 3);
@@ -239,6 +241,11 @@ try {
   console.log('ok  export, backup, import cancellation, save and reload');
   await open(a);
   await a.locator('[data-card-states]').click();
+  await checkA11y(a, { include: '.card-states', label: 'the card design editor: layouts by state', themes: ['dark', 'light'] });
+  for (let i = 0; i < 40; i++) {
+    await a.keyboard.press('Tab');
+    assert.ok(await a.evaluate(() => !!document.activeElement?.closest('.card-states')), 'Tab stays inside the layouts by state');
+  }
   await a.locator('[data-card-suggest]').click();
   await a.locator('[data-card-confirm]').click();
   await apply(a);

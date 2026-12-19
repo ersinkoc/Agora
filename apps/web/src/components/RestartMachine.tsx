@@ -70,6 +70,15 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
     return () => clearInterval(id);
   }, [sent, stage]);
   const stale = !sent && !restartable(machine, hubCanPlainRestart);
+  // t-10983: Restart is disabled while the request is out and gone once it is sent, so a keyboard's focus on it falls out of the dialog;
+  // when nothing is being sent, it comes back to Close (Cancel).
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = content.current;
+    // The focus scope moves a lost focus to the dialog itself; that counts as lost too.
+    if (busy || !box || (document.activeElement !== box && box.contains(document.activeElement))) return;
+    box.querySelector<HTMLElement>('[data-keep]')?.focus();
+  }, [busy, sent]);
   const send = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -99,7 +108,7 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
     <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
-        <Dialog.Content role="alertdialog" aria-describedby="machine-restart-explain"
+        <Dialog.Content ref={content} role="alertdialog" aria-describedby="machine-restart-explain"
           onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocus, fallbackFocus)}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
@@ -117,7 +126,12 @@ export function RestartMachine({ machine, agents = [], hubCanPlainRestart = fals
               </div>
             </div>
             <p className="m-0" data-restart-agents>{restartAgentsLines(machine, agents).map(([key, count]) => t(key, { count })).join(' ')}</p>
-            {sent && <p role={stage === 'late' ? 'alert' : 'status'} className="m-0" data-restart-stage={stage}>{stageText}</p>}
+            {/* t-10983: the status is in the dialog from the start and only its words change, so a screen reader says each stage (one put in
+                with its words is often not said). Not back after 2 minutes is an alert of its own. */}
+            <p role="status" className={sent && stage !== 'late' ? 'm-0' : 'sr-only'} data-restart-stage={sent && stage !== 'late' ? stage : undefined}>
+              {sent && stage !== 'late' ? stageText : ''}
+            </p>
+            {stage === 'late' && <p role="alert" className="m-0" data-restart-stage="late">{stageText}</p>}
             {failure && <p role="alert" className="m-0 text-danger">
               {failure.code === 'node.restart_too_soon' && failure.retry
                 ? t('machine-restart-err-too-soon-in', { seconds: failure.retry })

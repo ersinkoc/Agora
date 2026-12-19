@@ -165,3 +165,18 @@ it('ignores rapid double-click on Restart before re-render (F516923)', () => {
   });
   expect(onRestart).toHaveBeenCalledTimes(1);
 });
+
+it('says each stage in a status that is there before it is sent, and gives the focus back to Close once Restart is gone (t-10983)', async () => {
+  let done: () => void = () => {};
+  act(() => root.render(<RestartMachine machine={machine} onRestart={() => new Promise<void>((resolve) => { done = resolve; })} onClose={() => {}} />));
+  const status = () => document.querySelector('[data-restart-machine] [role=status]');
+  const before = status();
+  expect(before).not.toBeNull();
+  expect(before?.textContent).toBe('');
+  button('Restart')?.focus();
+  await act(async () => { button('Restart')?.click(); });
+  await act(async () => { done(); });
+  expect(status()).toBe(before);
+  expect(status()?.textContent).toBe(t('machine-restart-waiting'));
+  expect(document.activeElement).toBe(button('Close'));
+});
