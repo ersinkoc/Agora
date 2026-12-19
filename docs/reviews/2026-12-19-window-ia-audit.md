@@ -18,20 +18,20 @@ chrome is agent-14's part, read from its source (below).
 
 The icon bar has **11 entries**: Home, Needs you, Agents, Board, Team chat, Changes, Usage, Machines, Office, and at its foot Health
 and Settings. Each place has a second area (a list) and a main area. Around them: the top bar (where you are, Search or run a
-command, **Tools**, the theme button, **⋯**, the right sidebar's switch), the **right sidebar** with 6 tabs, and the status bar.
+command, **Tools**, the theme button, **⋯**, the right sidebar's switch), the **right sidebar** with 6 tabs (5 when no plan has reported), and the status bar.
 
 | Place | Second area | Main area | Inside it |
 | --- | --- | --- | --- |
 | Home | Projects (each with its agents and machines), Machines | The request on top, then agents by state (Working, Finished or failed, Stopped or idle) | — |
 | Needs you | The requests, one row each | The chosen request | — |
-| Agents | Start an agent, filter, group by Machine / Project / Agent / State, Add a project | Panes in tabs and tiles | 14 pane kinds (below) |
+| Agents | Start an agent, filter, group by Machine / Project / Agent / State, Add a project | Panes in tabs and tiles | 15 pane kinds (below) |
 | Board | Projects with "N tasks · M doing", All projects, Quiet projects, **Show** (filters) | Project title, a strip of views, the columns | Tasks, Team, Flow, Workspaces; GitHub and Board settings in the strip's More |
 | Team chat | All / To me / From me / Needs a reply / Activity, Channels ("Everyone in …"), Direct | The mailbox, a message, the Everyone room | — |
 | Changes | All projects, each project | Changed folders and their files | — |
 | Usage | All plans, Plans (per machine), Projects (tokens) | Plans' meters and resets | — |
 | Machines | All machines, each machine | A card per machine (health, open projects, agents), **Manage** | Manage leaves the shell (below) |
 | Office | — (Health's list when Health is pressed) | Map or 3D Office | Time, labels, camera, tour |
-| Health (icon bar foot) | Machines by health: Needs a look, Fine, Offline; Open Machines | The Office | It is not a place: it opens Office with its list |
+| Health (icon bar foot, when there are machines) | Machines by health: Needs a look, Fine, Offline; Open Machines | Unchanged: the place under it stays | It is not a place: it lays a health list over the current place's second area until the place changes |
 | Settings | This window (Appearance, Notifications, Terminal, Keyboard), Agents (Agents, Helpers, Shared with agents, Plugins), Security (Sign-in, Devices), About and updates, Advanced | The section | 12 sections |
 
 **The right sidebar** (beside every place): Needs you, Changes, Projects, Team chat, Clipboard, Usage.
@@ -45,16 +45,21 @@ File manager (tools of an agent); Agent, Conversation; Empty pane.
 
 ### Pages outside the shell
 
-These replace the whole window: no icon bar, their own top line and a Back. (`#/device/…` is Settings: inside the shell it opens the
-Settings place; only the phone and the old frame draw it as a page.)
+These replace the whole window: no icon bar, their own top line and a Back. (`#/device/…` and `#/settings/…` are Settings: inside the shell they open the
+Settings place; only the phone and the old frame draw them as a page, and the Settings place still links out to `#/device/<section>`
+for a section its host cannot draw.)
+
+Four dialogs fill the window like pages, with their own header and Close but no address or Back: Files, a diff, History and
+Clipboard.
 
 | Route | Page | Back goes to |
 | --- | --- | --- |
-| `#/machines` | Machines (Your Agora, every machine card) | Home |
-| `#/machines/<id>` | One machine, "Manage": Flow permission, Machine settings, Maintenance, Permissions, Resources and agents | "All machines" (`#/machines`) |
+| `#/machines` | Machines (Your Agora, every machine card) | Home (the phone: More) |
+| `#/machines/<id>` | One machine, "Manage": Flow permission, Machine settings, Maintenance, Permissions, Agent updates, Resources and agents | "All machines" (`#/machines`) |
 | `#/agent/<id>` | One agent, full window (Focus); notifications and links in messages open it | Home (read in `App.tsx`; the survey's id was not a demo agent) |
 | `#/catalog`, `#/catalog/plugins` | Themes and plugins gallery, opened from Settings → Appearance, the plugins dialog and the palette | Home |
 | `#/audit` | Hub audit log | Home |
+| `#/gallery`, `#/gallery/settings…`, `#/gallery/github` | The component gallery and its demo pages (also when signed out) | — |
 
 ### A second frame, hidden
 
@@ -65,10 +70,12 @@ and in tests that ask for it.
 ### The phone
 
 Bottom bar: Home, Needs you, Agents, Board, **More**. More lists Team chat, Changes, Clipboard, Usage, Machines, Office, Settings,
-Start an agent, Preview, each a screen of its own with a Back; an agent opens full screen.
+Start an agent, Preview and, with a hub, Lock now, each a screen of its own with a Back; an agent opens full screen. Its own addresses:
+`#/needs`, `#/agents`, `#/board`, `#/more`, `#/messages`, `#/changes`, `#/clipboard`, `#/usage`, `#/office`, `#/preview`, `#/theme`,
+`#/approvals/<id>`.
 
 ![Home: the request on top, agents by state, projects and machines on the left, the right sidebar folded to its icons](2026-12-19-window-ia-audit/home-1440-dark.png)
-![The phone's More: nine rows, each a screen](2026-12-19-window-ia-audit/phone-more-390-dark.png)
+![The phone's More: nine rows (ten with Lock now), each a screen](2026-12-19-window-ia-audit/phone-more-390-dark.png)
 
 ### The desktop app
 
@@ -99,12 +106,18 @@ adds three screens of its own and the system's chrome:
 | Team chat | Its place; the right sidebar tab; Tools → Team chat as a pane; the status bar ("2 unread"); the phone's More | 5 |
 | Changes | Its place; the right sidebar tab; "Open Changes beside" (an agent's tool); an agent pane's Changes view; the phone's More | 5 |
 | Usage | Its place; the right sidebar tab; Tools → Usage as a pane; the status bar's limit warning; the Agents list's meters; the phone's More | 6 |
-| The map | Office place (Map / 3D Office); Tools → Map as a pane; Health opens it; the phone's Office | 4 |
+| The map | Office place (Map / 3D Office); Tools → Map as a pane; the phone's Office | 3 |
 | About and updates | Settings → About and updates; the desktop app's About panel; the release toast | 3 |
 | Safe Mode, zoom, close a pane | The page's keys and palette; the desktop app's menus (macOS), system menu (Windows), title bar button (Linux) | 2–3 |
-| Settings of one thing | A project's: Board settings, in the Board strip's More. A machine's: on its page outside the shell ("Machine settings", "Maintenance", "Permissions", "Flow permission"), whose "Agent settings" opens global Settings → Agents. Look: Settings → Appearance, the theme button in the top bar, the theme editor pane, the `#/catalog` gallery. Plugins: Settings → Plugins and `#/catalog/plugins` | — |
+| Start an agent | Agents' header; the agent list's + and each machine's +; a pane's +; the palette (agent, project); the phone's Agents header and More | 6 |
+| Lock | The top bar; the palette (command and extra); the phone's More | 3 |
+| Clipboard | The right sidebar; the phone's More; the palette; its dialog | 4 |
+| Settings | The icon bar's foot; the palette; the phone's More; the old `#/device` and `#/settings` pages | 4 |
+| Tools (open a pane beside) | The top bar's Tools; each pane's and tab's +; a pane's menu (swap) | 3 |
+| Settings of one thing | A project's: Board settings, in the Board strip's More. A machine's: on its page outside the shell ("Machine settings", "Maintenance", "Permissions", "Flow permission"), whose "Agent settings" opens global Settings → Agents. A machine's default sign-ins: in Usage (window, phone and side tab). Look: Settings → Appearance, the theme button in the top bar, the theme editor pane, the phone's `#/theme`, More's "Choose theme", the `#/catalog` gallery. Plugins: Settings → Plugins and `#/catalog/plugins` | — |
 
-On Home at 1440 one request is shown four times at once: the icon bar's count, the top card, the right sidebar and the status bar.
+On Home at 1440 one request is shown three times at once: the icon bar's count, the top card and the status bar (the right sidebar
+leaves out what the main area shows, since t-4267). The Needs you place's list also holds agents that wait without a request.
 
 ![The right sidebar's Projects tab beside Home's own Projects list](2026-12-19-window-ia-audit/sidebar-projects-1440-dark.png)
 ![Tools: four of an agent's tools, then five places again as panes](2026-12-19-window-ia-audit/tools-menu-1440-dark.png)
@@ -115,8 +128,8 @@ On Home at 1440 one request is shown four times at once: the icon bar's count, t
    (with its own theme, map, settings and layout buttons), a waiting request becomes a dialog over the page, and Back leads to
    another page of all machines (`#/machines`), whose Back leads Home, not to the Machines place. Its "Agent settings" leaves again,
    to global Settings.
-2. **Health is a button that changes place.** It opens Office with a health list in Office's second area and "Open Machines" at the
-   foot: machine health lives in Machines, Office and Health.
+2. **Health is a button that is half a place.** It lays a health list over the current place's second area, with "Open Machines" at
+   its foot, and it closes when the place changes: machine health lives in Machines, a machine's page and this list.
 3. **Board's views are hard to see.** The strip under the title is 13 px muted text in a segmented control, read as a filter; GitHub
    and Board settings sit in its More. Team, Flow and Workspaces had been at the bottom of the second area before (t-10507) and moved
    here; the second area still ends with the board's filters (Show), so navigation and filters share one column.
@@ -126,7 +139,7 @@ On Home at 1440 one request is shown four times at once: the icon bar's count, t
    bar; the shell's own way is the Agents place.
 6. **Two ways to open the same view as a pane or a place.** Needs you, Projects, Team chat, Usage and Map exist as places (or tabs)
    and as panes (Tools); the person must know which is which.
-7. **The phone's More is a second menu of places**, nine rows deep, with Settings and Start among them.
+7. **The phone's More is a second menu of places**, nine or ten rows deep, with Settings and Start among them.
 8. **The desktop app's Connect screen and Flow permission window** have no way back and speak in words of their own (above).
 9. **Counts disagree between screens.** In the same demo the status bar and More say "2 of 3 machines online" and Home counts
    7 agents, while the phone's Machines page says "2 of 2 machines online, 5 agents running"; Home lists Laptop with 4 agents and
@@ -163,7 +176,7 @@ flowchart LR
     Usage
     Machines
     Office
-    Health -.->|opens| Office
+    Health -.->|"lays its list over"| Machines
     Settings
   end
   RS["Right sidebar: Needs you · Changes · Projects · Team chat · Clipboard · Usage"] -.duplicates.-> Needs & Changes & Board & Chat & Usage
