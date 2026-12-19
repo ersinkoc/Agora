@@ -340,6 +340,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   cost: key to the node's output 0.1 / 0.2 ms, output back at the page 0.7 / 7.6 ms (quiet 1.6 / 2.1), and the page's drawing the echo
   25.4 / 39.8 ms (quiet 31.8 / 34.3, the headless frame pacing). Input does not queue behind the other panes' output in the node or the
   hub; no change.
+  On gmktec (t-10990, 2026-12-19, ADR-0139 Amendment A's measurement, six panes, five flooding, load 8 to 18, each key matched to its
+  echo on a timed hub build): out → back p50 47–70 / p95 119–127 ms, of it 8–12 / 46 until the echo is queued on the hub, 0.5–7.5 /
+  29–34 queued there for room, and 32–41 / 56–82 after the hub sent it. Echoes past the credit are therefore not built (the ADR).
 
 - **Board handoffs and members** (narrowed; kept as it is by K21, 2026-12-03): a member now gets the hub board's `HandoffCreated` and `MessagePosted`
   (stamped `producer_id: "hub"`, hub-wide agent keys) when the sender is theirs, and for a handoff when both ends are, as the node's

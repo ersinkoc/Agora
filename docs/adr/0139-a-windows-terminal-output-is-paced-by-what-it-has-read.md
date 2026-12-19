@@ -102,6 +102,29 @@ it and the room at that moment, under `perf-panes.mjs 32` with `PERF_SPLIT` (the
 most of the 25 to 60 ms, the change below is worth building; if the bytes in flight are, it is not, and option 2 below (a smaller budget
 while a window types) is the lever instead. The measurement and its numbers are added here before the maintainer decides.
 
+**Measured (t-10990, 2026-12-19, gmktec).** A temporary release build of 675d8f181, never pushed, wrote one line per relayed frame:
+when the router queued it, when the relay pass sent it, and how much of that wait the window had no room. `perf-panes.mjs 32` with
+`PERF_SPLIT`, headless Chrome, six panes with five flooding (load 8 to 18). Each of 55 of 60 keys per run was matched to its own echo
+frame (1 byte) by wall clock, and out → back was cut into three parts. Two runs:
+
+| Part of out → back | p50 | p95 |
+| --- | --- | --- |
+| out → back (the page) | 47 to 70 ms | 119 to 127 ms |
+| out → the echo queued for the window on the hub (page, hub, node, the agent's echo, back to the router) | 8 to 12 ms | 46 ms |
+| queued → sent by the hub (of it, the window had no room) | 0.5 to 7.5 ms (0 to 7.4) | 29 to 34 ms (29 to 34) |
+| sent by the hub → back in the page (the bytes ahead of it, the page taking its messages in turn) | 32 to 41 ms | 56 to 82 ms |
+
+The wait for room is **16 to 17 % of out → back** on average, never most of it. The largest part comes after the hub has sent the echo.
+The command's answer to the same key shows this too: it is never paced and is a few bytes, yet it takes p50 30 to 39 ms and p95 80 to 120 ms
+to come back on the same socket. Two earlier runs of the same build, without per-key matching, agree: the typed pane's frames during
+the flood wait p50 0.2 ms and p95 22 to 37 ms on the hub, 85 to 92 % of it for room. Option 2 was measured before (t-562 in
+`docs/design/performance.md`, "Where the rest waits"): a 128 KiB or 64 KiB budget took about 7 ms off the echo's p95.
+
+**So, by question 2's answer, option 1 is not built:** it could take off at most the wait for room, about a sixth. Option 2 reaches part
+of the larger share for about 7 ms, and costs a window's throughput over a slow link (open question 1). What remains needs no
+decision now; it is tracked in `docs/backlog/follow-ups.md` ("Input behind other panes' output"). The bench cases below stay written
+for a later build.
+
 **1. The change.** For a short time after a window sends input to a terminal, small output frames of that terminal to that window may go
 out even when the window has no room left, up to a small overdraft:
 

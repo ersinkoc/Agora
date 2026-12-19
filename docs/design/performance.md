@@ -951,6 +951,12 @@ drawing agree (quiet p50 15.8 and 14.4 ms, p95 33.0 and 33.2; three flooding p95
 six panes, but with SwiftShader (software), so its figures say nothing about a real card. Those need `PERF_HEADED=1 PERF_GPU=1` on a
 machine with a screen, interleaved with `PERF_HEADED=1` alone.
 
+**How much of out → back is the wait for room (t-10990, 2026-12-19, gmktec).** ADR-0139 Amendment A's measurement, a temporary hub
+build that times each relayed frame (six panes, five flooding, each key matched to its echo frame, two runs). Out → back p50 47 to 70 ms,
+p95 119 to 127. Of it: 8 to 12 / 46 ms until the echo is queued on the hub, 0.5 to 7.5 / 29 to 34 ms queued there (almost all of it
+without room), 32 to 41 / 56 to 82 ms after the hub sent it. The wait for room is 16 to 17 % of out → back on average, so the
+amendment's change (echoes past the credit) is not built; the numbers are in the ADR.
+
 ### Which load is the cached first load (t-10969, 2026-12-19)
 
 ADR-0022's "≤ 500 ms cached" does not say which load it means. Until t-10969, `perf-first-load.mjs` timed the reload right after a cold
