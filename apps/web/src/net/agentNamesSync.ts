@@ -10,7 +10,7 @@
 // time is believed only up to the hub's now plus five minutes. A value of a newer format is neither read nor written over. A value with
 // another person's tag (two people signing in to one browser in turn) replaces what this browser holds, and nothing of this browser's
 // goes into it. An older hub, which refuses the key or the command, leaves the names in this browser, as before.
-import { type Entry, type Names, agentNamesSnapshot, applyAgentNames, cleanAgentName, subscribeAgentNames, trimAgentNames } from './agentNames';
+import { MAX_AGENT_KEY, type Entry, type Names, agentNamesSnapshot, applyAgentNames, cleanAgentName, subscribeAgentNames, trimAgentNames } from './agentNames';
 import { SAFE } from '../plugins/safe';
 import { type KeyedCodec, type ListStore, type Raw, type SyncEnv, createKeyedSync, isObject, isOlderForKey, mergeByTime } from './settingsSync';
 
@@ -36,7 +36,7 @@ export function readNames(text: string): ReadNames {
   const names = new Map<string, Entry>();
   if (isObject(value.names)) {
     for (const [id, e] of Object.entries(value.names)) {
-      if (!isObject(e) || id.length > 256 || typeof e.name !== 'string') continue;
+      if (!isObject(e) || id.length > MAX_AGENT_KEY || typeof e.name !== 'string') continue;
       const name = cleanAgentName(e.name);
       if (!name && e.name !== '') continue;
       const at = Number(e.at);

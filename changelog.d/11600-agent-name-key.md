@@ -1,0 +1,1 @@
+- A name you gave an agent whose machine or agent id is long is no longer dropped when it is read back, and a long name on a request card no longer ends in half of a written-out hidden character.

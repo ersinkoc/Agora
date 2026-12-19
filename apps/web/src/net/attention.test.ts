@@ -119,6 +119,15 @@ describe('the who line', () => {
     expect(shorten('ab‮cd', 10)).not.toContain('‮');
     expect(shorten('  a   b ', 10)).toBe('a b');
   });
+  it('never cuts the written-out form of a hidden character in half', () => {
+    // U+202E is written out as `\u{202e}` (8 characters): with 5 left it is dropped whole, not kept as `\u{20`.
+    expect(shorten('abc‮def', 5)).toBe('abc…');
+    expect(shorten('abc‮def', 11)).toBe('abc\\u{202e}…');
+    expect(shorten('abc‮d', 20)).toBe('abc\\u{202e}d');
+    // A joiner between two letters (a neighbour-dependent look in a font) is written out on its own, whole or not at all.
+    expect(shorten('a\u200db', 3)).toBe('a…');
+    expect(shorten('a\u200db', 10)).toBe('a\\u{200d}b');
+  });
 });
 
 // t-5810: reminding again about requests that stay unanswered.

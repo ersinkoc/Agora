@@ -15,6 +15,8 @@ const KEY = 'agora.agentNames.v1';
 export const MAX_AGENT_NAME = 40;
 /** The most names kept; setting one more forgets the oldest. */
 export const MAX_AGENT_NAMES = 500;
+/** The longest key kept: a node id (64) + "/" + an agent id (256). */
+export const MAX_AGENT_KEY = 64 + 1 + 256;
 
 /** A name, or with `name` empty a mark that it was cleared at `at`. */
 export interface Entry { name: string; at: number }
@@ -35,7 +37,7 @@ export function parseAgentNames(raw: unknown): Map<string, Entry> {
   const names = (data as { names?: unknown }).names;
   if (!names || typeof names !== 'object') return out;
   for (const [id, e] of Object.entries(names as Record<string, unknown>)) {
-    if (!e || typeof e !== 'object' || id.length > 256) continue;
+    if (!e || typeof e !== 'object' || id.length > MAX_AGENT_KEY) continue;
     const raw = (e as Entry).name;
     if (typeof raw !== 'string') continue;
     const name = cleanAgentName(raw);

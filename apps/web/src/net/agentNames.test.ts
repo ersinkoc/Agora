@@ -1,6 +1,6 @@
 // A person's own agent names: a set refreshes its timestamp even when the word is unchanged.
 import { describe, expect, it } from 'vitest';
-import { agentNamesSnapshot, resetAgentNames, setAgentName } from './agentNames';
+import { MAX_AGENT_KEY, agentNamesSnapshot, parseAgentNames, resetAgentNames, setAgentName } from './agentNames';
 import { mergeNames } from './agentNamesSync';
 
 function memory() {
@@ -45,5 +45,14 @@ describe('setting an agent name again', () => {
     const merged = mergeNames(local, { names: new Map([['n/a', { name: 'Remote', at: 175 }]]) });
     expect(merged.get('n/a')).toEqual({ name: '', at: 200 });
     resetAgentNames();
+  });
+});
+
+describe('the longest key', () => {
+  it('reads back a name kept under a 64 + 1 + 256 character key and drops a longer one', () => {
+    const key = 'n'.repeat(64) + '/' + 'a'.repeat(256);
+    expect(key.length).toBe(MAX_AGENT_KEY);
+    const raw = JSON.stringify({ v: 1, names: { [key]: { name: 'Kept', at: 5 }, [key + 'b']: { name: 'Dropped', at: 5 } } });
+    expect([...parseAgentNames(raw)]).toEqual([[key, { name: 'Kept', at: 5 }]]);
   });
 });

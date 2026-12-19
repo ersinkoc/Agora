@@ -73,7 +73,18 @@ export function whoOf(it: AttentionItem): { name: string; machine: string } {
 }
 // A cut for a name placed in the card's "who" line, so a very long one never pushes the buttons out of view.
 export const WHO_MAX = 60;
-export const shorten = (s: string, max: number): string => { const v = visible(s.replace(/\s+/g, ' ').trim()); const chars = Array.from(v); return chars.length > max ? `${chars.slice(0, max).join('')}…` : v; };
+export const shorten = (s: string, max: number): string => {
+  // Each character is made visible on its own and a cut falls between characters, so a hidden one's `\u{…}` is drawn whole or not at all.
+  const parts = Array.from(s.replace(/\s+/g, ' ').trim(), visible);
+  const kept: string[] = [];
+  let used = 0;
+  for (const part of parts) {
+    used += Array.from(part).length;
+    if (used > max) return `${kept.join('')}…`;
+    kept.push(part);
+  }
+  return kept.join('');
+};
 
 // A key for everything the card displays: the request and every word shown of it, and who asks (the agent, the machine, the kind of
 // request to join). A change of any of it restarts the dwell.

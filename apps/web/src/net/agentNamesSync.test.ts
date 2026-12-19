@@ -1,4 +1,5 @@
 // ADR-0140: the names a person gave agents kept the same on their devices through the hub's opaque `agent_names` value.
+import { MAX_AGENT_KEY } from './agentNames';
 import { describe, expect, it } from 'vitest';
 import { CommandError } from './live';
 import type { Entry, Names } from './agentNames';
@@ -58,10 +59,17 @@ describe('the value', () => {
     const prefix = '😀'.repeat(39);
     const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: {
       [id]: { name: prefix + 'A', at: -1 },
-      [id + 'b']: { name: 'Too long an id', at: 1 },
+      ['n/' + 'a'.repeat(MAX_AGENT_KEY) ]: { name: 'Too long an id', at: 1 },
       'n/b': { name: prefix + 'AB', at: 'Infinity' },
     } }));
     expect(r.ok && plain(r.remote.names)).toEqual({ [id]: [prefix + 'A', 0], 'n/b': [prefix + '…', 0] });
+  });
+
+  it('keeps a name whose key is a 64-character node, a slash and a 256-character agent, and drops one a character longer', () => {
+    const key = 'n'.repeat(64) + '/' + 'a'.repeat(256);
+    expect(key.length).toBe(MAX_AGENT_KEY);
+    const r = readNames(JSON.stringify({ [FORMAT_KEY]: 1, names: { [key]: { name: 'Kept', at: 5 }, [key + 'b']: { name: 'Dropped', at: 5 } } }));
+    expect(r.ok && plain(r.remote.names)).toEqual({ [key]: ['Kept', 5] });
   });
 
   it('ignores names in a malformed format without treating it as a future version', () => {
