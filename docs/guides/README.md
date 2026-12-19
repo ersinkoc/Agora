@@ -17,6 +17,8 @@ Windows, what you should see, and what to do when a step fails.
 12. [Save a conversation as a Markdown file](conversation-download.md): History, what is in the file and how long it can be.
 13. [Tell your machines and projects apart by colour](frame-colours.md): choose a frame colour and keep it on your devices.
 14. [Keep confined agents running through a restart or update](keep-confined-agents-running.md): on by default; how to go back.
+15. [WrongStack and Agora](wrongstack.md): how WrongStack reports, takes mail and is woken without a model, its mesh tools, resume
+    and auto-approve, and what is still open.
 
 The guides follow the current release. The full reference for each subject is in [Get started](../getting-started.md),
 [the board manual](../manual/board.md) and `agora manual` (it prints the topics an agent needs).
