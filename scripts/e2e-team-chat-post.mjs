@@ -59,6 +59,9 @@ try {
     else await page.locator('[data-tip^="Team chat"]').locator('visible=true').first().click();
   };
   await teamChat();
+  // t-11057: All messages writes to the room of the message being read, so with none read yet it has no target ("Choose"); the project's
+  // room, listed under Rooms while its agents run, writes to everyone in the project. The old frame's side panel writes there first.
+  if (await shellShown(page)) await page.locator('[data-chat-list] [data-chat-room]').locator('visible=true').first().click();
   const composer = page.locator('form.team-composer');
   check(await composer.waitFor({ timeout: 15000 }).then(() => true, () => false), 'the owner\'s window shows the composer');
   const to = await composer.locator('[data-team-to]').textContent();
