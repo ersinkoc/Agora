@@ -264,22 +264,34 @@ impl Mesh {
         })
     }
 
-    /// ADR-0163 (B1): the task depends on a task that is not done, archived or not, which is exactly what `task_claim` refuses as
-    /// `task.blocked` (`deps_done`).
+    /// ADR-0163 (B1): the task depends on a task that is neither done nor (ADR-0195) waiting in Review, archived or not, which is exactly
+    /// what `task_claim` refuses as `task.blocked` (`deps_done`).
     pub(super) fn waits(&self, row: &TaskRec) -> bool {
         row.depends_on.iter().any(|id| {
-            !self
-                .tasks
-                .get(id)
-                .is_some_and(|dep| matches!(dep.task.state(), TaskState::Done(_)))
+            !self.tasks.get(id).is_some_and(|dep| {
+                matches!(dep.task.state(), TaskState::Done(_) | TaskState::Review(_))
+            })
         })
     }
 
-    /// The fields as a window sees them: what is stored, and the two readings the keeper makes (`waits_on_archived`, `waits`).
+    /// ADR-0195: the task does not wait (`waits`), but a task it depends on waits in Review: it can be started, and a person's Accept
+    /// or Mark done of it is refused until that one is done.
+    pub(super) fn waits_on_review(&self, row: &TaskRec) -> bool {
+        !self.waits(row)
+            && row.depends_on.iter().any(|id| {
+                self.tasks
+                    .get(id)
+                    .is_some_and(|dep| matches!(dep.task.state(), TaskState::Review(_)))
+            })
+    }
+
+    /// The fields as a window sees them: what is stored, and the readings the keeper makes (`waits_on_archived`, `waits`,
+    /// `waits_on_review`).
     pub(super) fn shown_fields(&self, row: &TaskRec) -> TaskFields {
         let mut fields = row.fields.clone().unwrap_or_default();
         fields.waits_on_archived = self.waits_on_archived(row);
         fields.waits = self.waits(row);
+        fields.waits_on_review = self.waits_on_review(row);
         fields
     }
 
@@ -670,6 +682,12 @@ impl Mesh {
                 let row = self.board_row(project, &id)?;
                 if row.is_archived() || !matches!(row.task.state(), TaskState::Open) {
                     return Err(stale());
+                }
+                // ADR-0195: a task is done only once each task it depends on is (one that waits in Review let it start, not finish).
+                if !review {
+                    if let Err(e) = self.deps_finished(&finish.task_id, row) {
+                        return Err(e.to_error(&self.limits));
+                    }
                 }
                 // ADR-0126: a parent is done only once each subtask it keeps on the board is.
                 if !review
@@ -2343,6 +2361,38 @@ mod tests {
         mesh.edit_board("p", "owner", reopen(&prep, TaskStage::Todo), 4)
             .unwrap();
         assert_eq!(mesh.tasks[&prep].task.state(), &TaskState::Open);
+    }
+
+    /// ADR-0195: Mark done of a task waits for each task it depends on to be done: one whose report waits in Review lets it start, not
+    /// finish (`task.blocked`, naming it); once that one is accepted it goes. Send to review is not held back.
+    #[test]
+    fn mark_done_waits_for_a_dependency_in_review_to_be_accepted() {
+        use agora_protocol::v1::TaskFinishTarget::{Done, Review};
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let first = mesh
+            .edit_board("p", "owner", new_task("first", &[]), 0)
+            .unwrap();
+        let second = mesh
+            .edit_board("p", "owner", new_task("second", &[first.as_str()]), 0)
+            .unwrap();
+        mesh.edit_board("p", "owner", finish(&first, Review, "check it"), 1)
+            .unwrap();
+        mesh.take_events();
+        let e = mesh
+            .edit_board("p", "owner", finish(&second, Done, ""), 2)
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::TaskBlocked);
+        assert!(mesh.take_events().is_empty());
+        assert!(matches!(mesh.tasks[&second].task.state(), TaskState::Open));
+        mesh.review_decide("p", first.as_str(), 1, "owner", true, 3)
+            .unwrap();
+        mesh.edit_board("p", "owner", finish(&second, Done, ""), 4)
+            .unwrap();
+        assert!(matches!(
+            mesh.tasks[&second].task.state(),
+            TaskState::Done(_)
+        ));
     }
 
     /// ADR-0163 Amendment A: Send to review records a review by the person, with their note as its report, decided as any review.

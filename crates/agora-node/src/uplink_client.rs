@@ -1903,6 +1903,8 @@ where
         capabilities.push(agora_protocol::handshake::BOARD_FINISH_SIGNED_V1);
         // ADR-0163 (t-6381): and reads a card there for a window (`TaskRead`), so a machine's card opens its details.
         capabilities.push(agora_protocol::handshake::TASK_READ_LOCAL_V1);
+        // ADR-0195: and counts a dependency in Review there as met for starting a card, not for finishing it (`waits_on_review`).
+        capabilities.push(agora_protocol::handshake::BOARD_REVIEW_DEPS_V1);
     }
     capabilities.extend(team_statement_capability(mesh.is_some()));
     // ADR-0155 (t-2125 slice 2b-3b): this node writes its node-local boards' teams and tells its hub of them.

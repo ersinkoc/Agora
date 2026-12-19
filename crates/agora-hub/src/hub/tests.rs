@@ -10035,7 +10035,7 @@ mod hub_tests {
     }
 
     #[test]
-    fn review_persists_reports_blocks_dependencies_and_refuses_a_stale_decision() {
+    fn review_persists_reports_lets_dependents_start_and_refuses_a_stale_decision() {
         use agora_protocol::v1::{
             TaskReviewDecide, TaskReviewDecision, TaskReviewRead, TaskReviewState,
         };
@@ -10096,15 +10096,12 @@ mod hub_tests {
         let legacy = snapshot.tasks.iter().find(|t| t.task_id == task).unwrap();
         assert!(!legacy.done);
         assert_eq!(legacy.claimed_by_agent_id, "giver/a");
-        let blocked = call_task_board(
+        // ADR-0195: the report waits in Review, so the task that depends on it can be started (accepting it waits for the report).
+        board_result(call_task_board(
             &hub,
             "receiver",
             "task_claim",
             json!({"task_id": dependent}),
-        );
-        assert!(matches!(
-            blocked.verdict,
-            crate::board::Verdict::Done { is_error: true, .. }
         ));
         drop(hub);
 
@@ -10231,12 +10228,10 @@ mod hub_tests {
                 .unwrap();
             (3, "third report")
         };
-        board_result(call_task_board(
-            &hub,
-            "receiver",
-            "task_claim",
-            json!({"task_id": dependent}),
-        ));
+        // The dependent kept its claim through the report's decision, whichever it was (a returned report holds back only an open one).
+        assert!(!hub.view().0.tasks[&format!("p/{dependent}")]
+            .owner
+            .is_empty());
         let state = hub.view().0.task_reviews[&key].state();
         drop(connection);
         drop(hub);

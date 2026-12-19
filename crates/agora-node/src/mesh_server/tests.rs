@@ -2979,7 +2979,12 @@ mod server_tests {
             .unwrap();
         assert_eq!(report.summary, "checked");
         assert_eq!(report.refs, ["proof"]);
-        assert!(client.tool("task_claim", json!({"task_id": child}))["error"]["code"].is_string());
+        // ADR-0195: the root's report waits in Review, so the child that depends on it can be started.
+        assert_eq!(
+            client.tool("task_claim", json!({"task_id": child}))["ok"],
+            true
+        );
+        let _ = public(&server, false);
 
         let file = dir.join("local-task-boards.json");
         let backup = dir.join("board.saved");
@@ -3037,13 +3042,22 @@ mod server_tests {
                 61,
             )
             .unwrap();
-        assert!(matches!(
-            public(&server, false).as_slice(),
-            [Body::LocalTaskBoardChanged(change)]
+        // The returned root, and (ADR-0195) the fields of the child that depends on it, sent again: it waits again.
+        let returned = public(&server, false);
+        assert!(returned
+            .iter()
+            .all(|b| matches!(b, Body::LocalTaskBoardChanged(_))));
+        assert_eq!(
+            returned
+                .iter()
+                .filter(|b| matches!(b, Body::LocalTaskBoardChanged(change)
                 if matches!(&change.task, Some(Task::Upsert(row)) if row.task_id == root
                     && row.claimed_by_agent_id.is_empty() && row.review.as_ref().is_some_and(|r|
-                        r.state() == agora_protocol::v1::TaskReviewState::Returned))
-        ));
+                        r.state() == agora_protocol::v1::TaskReviewState::Returned))))
+                .count(),
+            1,
+            "{returned:?}"
+        );
         assert_eq!(
             client.tool("task_claim", json!({"task_id": root}))["ok"],
             true
@@ -3065,8 +3079,12 @@ mod server_tests {
                 62,
             )
             .unwrap();
+        // The child kept its claim through the root's return, and reports once the root is accepted.
         assert_eq!(
-            client.tool("task_claim", json!({"task_id": child}))["ok"],
+            client.tool(
+                "task_complete",
+                json!({"task_id": child, "summary": "child done"})
+            )["ok"],
             true
         );
         drop(client);

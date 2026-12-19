@@ -2706,6 +2706,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::BOARD_HISTORY_V1,
         // ADR-0163: To do, Blocked and Reopen.
         agora_protocol::handshake::BOARD_STAGE_V1,
+        // ADR-0195: a dependency in Review lets a task start, not finish.
+        agora_protocol::handshake::BOARD_REVIEW_DEPS_V1,
         // ADR-0163 Amendment A: Mark done and Send to review.
         agora_protocol::handshake::BOARD_FINISH_V1,
         // ADR-0163 Amendment B (step 4): the hub passes a finish's signature on to a machine's own board.

@@ -3142,8 +3142,10 @@ impl Mesh {
                 owner_redacted: false,
                 flow_run: None,
             }));
-            // ADR-0163 (B1): a task that is done now no longer holds back the tasks that depend on it (`waits`).
-            if matches!(t.task.state(), TaskState::Done(_)) {
+            // ADR-0163 (B1): a task that is done now no longer holds back the tasks that depend on it (`waits`); ADR-0195: nor does one
+            // whose report waits in Review (`waits_on_review`), and one that is open again (a returned report) holds them back again.
+            // A claim (open to claimed) changes nothing for them.
+            if !matches!(t.task.state(), TaskState::Claimed(_)) {
                 let project = t.project.clone();
                 self.emit_dependents_fields(&project, id);
             }
@@ -3734,20 +3736,39 @@ impl Mesh {
             .collect())
     }
 
+    /// Whether `t` may be started (claimed, given, taken next, transferred): ADR-0195, each task it depends on is done or its report
+    /// waits in Review (a person's Accept of `t` still waits for them to be done: [`Self::deps_finished`]). `task.blocked` names the first
+    /// that is neither.
     fn deps_done(&self, task: &str, t: &TaskRec) -> Result<(), MeshError> {
-        for d in &t.depends_on {
-            let done = self
-                .tasks
-                .get(d)
-                .is_some_and(|x| matches!(x.task.state(), TaskState::Done(_)));
-            if !done {
-                return Err(MeshError::TaskBlocked {
+        self.first_dep_not(t, |state| {
+            matches!(state, TaskState::Done(_) | TaskState::Review(_))
+        })
+        .map_or(Ok(()), |d| {
+            Err(MeshError::TaskBlocked {
+                task: task.to_string(),
+                depends_on: d,
+            })
+        })
+    }
+
+    /// ADR-0195: whether `t` may be finished (a person's Accept or Mark done): each task it depends on is done. `task.blocked` names the
+    /// first that is not.
+    fn deps_finished(&self, task: &str, t: &TaskRec) -> Result<(), MeshError> {
+        self.first_dep_not(t, |state| matches!(state, TaskState::Done(_)))
+            .map_or(Ok(()), |d| {
+                Err(MeshError::TaskBlocked {
                     task: task.to_string(),
-                    depends_on: d.as_str().to_string(),
-                });
-            }
-        }
-        Ok(())
+                    depends_on: d,
+                })
+            })
+    }
+
+    /// The first task `t` depends on whose state is not `met` (a task the board no longer has is never met).
+    fn first_dep_not(&self, t: &TaskRec, met: impl Fn(&TaskState) -> bool) -> Option<String> {
+        t.depends_on
+            .iter()
+            .find(|d| !self.tasks.get(*d).is_some_and(|x| met(x.task.state())))
+            .map(|d| d.as_str().to_string())
     }
 
     fn visible_task(&self, by: &AgentId, id: &str) -> Result<TaskId, MeshError> {
@@ -4110,6 +4131,15 @@ impl Mesh {
         now_ms: u64,
     ) -> Result<(), MeshError> {
         let tid = TaskId::new(id);
+        // ADR-0195: a task started on a dependency that waited in Review is accepted only once that dependency is done.
+        if accept {
+            let rec = self
+                .tasks
+                .get(&tid)
+                .filter(|rec| rec.project == project)
+                .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
+            self.deps_finished(id, rec)?;
+        }
         let rec = self
             .tasks
             .get_mut(&tid)
@@ -4552,7 +4582,8 @@ mod tests {
         let status = |task: &TaskId| tasks.iter().find(|row| row.id == *task).unwrap().status;
         assert_eq!(status(&parent), TaskStatus::Review);
         assert_eq!(status(&other), TaskStatus::Done);
-        assert!(mesh.task_claim(&id("b"), child.as_str()).is_err());
+        // ADR-0195: the parent's report waits in Review, so the task that depends on it can be started.
+        mesh.task_claim(&id("b"), child.as_str()).unwrap();
         assert_eq!(
             mesh.review_report("p", parent.as_str(), 1).unwrap().refs,
             ["ref"]
@@ -4565,10 +4596,83 @@ mod tests {
             mesh.review_decide("other", parent.as_str(), 1, "owner", true, 11),
             Err(MeshError::TaskUnknown(_))
         ));
-        assert!(mesh.task_claim(&id("b"), child.as_str()).is_err());
+        // ...but not accepted before the parent is.
+        mesh.task_complete(&id("b"), child.as_str(), "Child done")
+            .unwrap();
+        assert!(matches!(
+            mesh.review_decide("p", child.as_str(), 1, "owner", true, 11),
+            Err(MeshError::TaskBlocked { task, depends_on }) if task == child.as_str() && depends_on == parent.as_str()
+        ));
         mesh.review_decide("p", parent.as_str(), 1, "owner", true, 11)
             .unwrap();
-        mesh.task_claim(&id("b"), child.as_str()).unwrap();
+        mesh.review_decide("p", child.as_str(), 1, "owner", true, 12)
+            .unwrap();
+    }
+
+    /// ADR-0195: a dependency whose report waits in Review lets the task that depends on it start (claim, Give), and the task's fields
+    /// say so (`waits_on_review`, not `waits`). Returned, the dependency holds an open dependent back again, while one already claimed
+    /// keeps its claim; a dependency still open or claimed holds it back as before. Returning the report is not refused.
+    #[test]
+    fn a_dependency_in_review_lets_its_dependent_start_and_a_returned_one_holds_it_back_again() {
+        let mut mesh = mesh();
+        mesh.enable_review("p");
+        let first = mesh.task_create(&id("a"), "First", "", &[]).unwrap();
+        let second = mesh
+            .task_create(&id("a"), "Second", "", &[first.as_str().into()])
+            .unwrap();
+        let third = mesh
+            .task_create(&id("a"), "Third", "", &[first.as_str().into()])
+            .unwrap();
+        let fields = |m: &Mesh, t: &TaskId| m.shown_fields(&m.tasks[t]);
+        // Open, then claimed: held back.
+        assert!(fields(&mesh, &second).waits && !fields(&mesh, &second).waits_on_review);
+        mesh.task_claim(&id("a"), first.as_str()).unwrap();
+        assert!(matches!(
+            mesh.task_claim(&id("b"), second.as_str()),
+            Err(MeshError::TaskBlocked { depends_on, .. }) if depends_on == first.as_str()
+        ));
+        // Reported: the dependents' fields go out again, startable.
+        mesh.take_events();
+        mesh.task_complete(&id("a"), first.as_str(), "Reported")
+            .unwrap();
+        let resent: Vec<String> = mesh
+            .take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Body::TaskFieldsChanged(c)
+                    if c.fields
+                        .as_ref()
+                        .is_some_and(|f| f.waits_on_review && !f.waits) =>
+                {
+                    Some(c.task_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            resent.contains(&second.as_str().to_string())
+                && resent.contains(&third.as_str().to_string()),
+            "{resent:?}"
+        );
+        mesh.task_claim(&id("b"), second.as_str()).unwrap();
+        assert_eq!(
+            mesh.dispatch("p", &id("a"), third.as_str()).map(|_| ()),
+            Ok(())
+        );
+        assert!(mesh.task_release(&id("a"), third.as_str()));
+        // Returned: the open dependent waits again; the claimed one keeps its claim.
+        mesh.take_events();
+        mesh.review_decide("p", first.as_str(), 1, "owner", false, 20)
+            .unwrap();
+        assert!(mesh.take_events().into_iter().any(|e| matches!(
+            e,
+            Body::TaskFieldsChanged(c) if c.task_id == third.as_str() && c.fields.as_ref().is_some_and(|f| f.waits && !f.waits_on_review)
+        )));
+        assert!(matches!(
+            mesh.task_claim(&id("a"), third.as_str()),
+            Err(MeshError::TaskBlocked { depends_on, .. }) if depends_on == first.as_str()
+        ));
+        assert!(matches!(mesh.tasks[&second].task.state(), TaskState::Claimed(a) if *a == id("b")));
     }
 
     fn agent(id: &str, project: &str, node: &str) -> AgentInfo {

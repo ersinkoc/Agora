@@ -173,6 +173,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_STAGE_V1,
     // ADR-0163 Amendment A (t-6360): and Mark done / Send to review there.
     agora_protocol::handshake::BOARD_FINISH_V1,
+    // ADR-0195 (t-10995): the window shows "Waits for review of t-N" and keeps Accept off on a machine's own board only where that
+    // machine counts a dependency in Review as met for starting, not finishing.
+    agora_protocol::handshake::BOARD_REVIEW_DEPS_V1,
     // ADR-0163 (t-6381, #1279): the window opens a card on a machine's own board (its details, read-only) only where that machine reads
     // its board for a window.
     agora_protocol::handshake::TASK_READ_LOCAL_V1,

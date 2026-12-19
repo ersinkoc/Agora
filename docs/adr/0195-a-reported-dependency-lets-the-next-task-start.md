@@ -136,3 +136,19 @@ Not recommended now. It can come later on top of A if a board needs a dependency
    switch would be one more setting for a rule whose only cost is that a returned report can make a started task wait again.
 3. If A: is the change to `waits`' comment acceptable as described, or should `waits` keep its old wording and a startable card
    stay in Blocked for older windows?
+
+## Build notes
+
+- **Step 1, the schema** (015bc1a38): `TaskFields.waits_on_review` 11, `board.review_deps.v1`, fixtures in
+  `schema/fixtures/board-review-deps/`.
+- **Step 2, the broker and the word** (t-10995): `deps_done` (claim, Give, `task_take_next`, a transfer, an undelivered handoff's
+  return) counts a dependency in Done or Review as met; `deps_finished` (Done only) is checked by a person's Accept (`review_decide`)
+  and Mark done, which refuse with `task.blocked`; an agent's `task_complete` is not refused. `task_changed` sends the dependents'
+  fields again on every state but Claimed (a report, an accept, a return, a release). The hub states the word in every window's
+  `Welcome`, a machine with a board of its own offers it on its link (published to windows). A Review turned off while a dependency
+  waits there cannot leave a dependent to reach Done unaccepted: the shared board refuses to turn Review off while a report waits
+  (`task.review_pending`, ADR-0125 Amendment C), and a machine's own board's Review is never turned off (agent-249's N1).
+- **The window's Choose several** does not know a card's dependencies (a snapshot carries none), so instead of sorting it tries a card
+  refused as `task.blocked` again after the others, pass after pass while one accepts something (agent-272's design); choosing a task
+  and what it builds on accepts both.
+
