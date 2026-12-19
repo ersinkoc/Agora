@@ -523,4 +523,71 @@ mod tests {
         // It is gone now.
         assert_eq!(end(me, pid, started), Err(CloseError::Gone));
     }
+
+    /// ADR-0196 D2 on Windows (t-11594), through the system's own readers: a browser-named program under an agent's shell is found as a
+    /// root, its arguments read from its command line, and Close ends it and leaves the agent's shell running.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_browser_under_an_agent_is_found_and_closed() {
+        use std::os::windows::process::CommandExt;
+        // A copy of cmd.exe named chrome.exe plays the browser: it runs ping, and its own command line carries a browser's flags.
+        let dir = std::env::temp_dir().join(format!("agora-t11594-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chrome = dir.join("chrome.exe");
+        let system = std::env::var_os("SystemRoot").unwrap();
+        std::fs::copy(
+            std::path::Path::new(&system)
+                .join("System32")
+                .join("cmd.exe"),
+            &chrome,
+        )
+        .unwrap();
+        // The agent's shell starts it (the carets keep `>` and `&` for the browser's own line), then waits on a ping of its own, so it
+        // still runs after the browser ends.
+        let mut shell = std::process::Command::new("cmd")
+            .raw_arg(format!(
+                "/c \"\"{}\" /c ping -n 60 127.0.0.1 ^>nul ^& rem --headless --remote-debugging-port=9222 & ping -n 60 127.0.0.1 >nul\"",
+                chrome.display()
+            ))
+            .spawn()
+            .unwrap();
+        let root = shell.id();
+        let agent = a(1);
+        let table_tree = |r: u32| {
+            agora_platform::ProcessTable::read()
+                .and_then(|t| t.tree(r))
+                .unwrap_or_default()
+        };
+        let mut s = Scanner::default();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let found = loop {
+            let got = s
+                .scan(
+                    &[(agent.clone(), root)],
+                    table_tree,
+                    agora_platform::process_start_time,
+                    agora_platform::browsers::arguments,
+                )
+                .expect("Windows reads a process's arguments");
+            if !got.is_empty() || Instant::now() > deadline {
+                break got;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(found.len(), 1, "{found:?}");
+        let f = &found[0];
+        assert_eq!(f.root.kind, BrowserKind::Chromium);
+        assert!(!f.root.headed, "--headless was read: {f:?}");
+        assert_eq!(f.root.devtools_port, 9222);
+        assert_eq!(end(root, f.pid, f.started), Ok(()));
+        // The agent's shell is still there; the browser is not.
+        let browser_gone = agora_platform::process_start_time(f.pid) != Some(f.started);
+        let shell_ran = shell.try_wait().unwrap().is_none();
+        let _ = shell.kill();
+        let _ = shell.wait();
+        let _ = std::fs::remove_file(&chrome);
+        let _ = std::fs::remove_dir(&dir);
+        assert!(browser_gone, "Close ended the browser");
+        assert!(shell_ran, "Close never ends the agent's shell");
+    }
 }

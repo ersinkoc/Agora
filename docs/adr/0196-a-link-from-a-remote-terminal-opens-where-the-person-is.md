@@ -403,8 +403,9 @@ From the D2 node step (t-11594, the window's pane is the next step):
 - **`devtools_port`** is the port of `--remote-debugging-port=<N>` when N is a port. Puppeteer's default `=0` asks the system to
   choose, so it is 0 here: finding the port the browser then listens on belongs to D3, with its `Origin` measurement. A browser whose
   port shows later is sent again with the same `browser_id`.
-- **Windows** has no reader yet (`ProcessCommandLineInformation`): the node there does not offer `browser.seen.v1`, so its window shows
-  no browser line. It is a follow-up for the Windows machine.
+- **Windows** reads the command line alone (`NtQueryInformationProcess` with `ProcessCommandLineInformation`, through a handle
+  that may only query), split as a C program reads it (`CommandLineToArgvW`); the process environment block is never read (t-11594).
+  A program named `chrome`, `msedge` or `firefox` is matched by its file name without `.exe`, case ignored.
 
 ## Open questions for the maintainer (answered)
 

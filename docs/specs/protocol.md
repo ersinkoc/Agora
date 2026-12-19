@@ -1965,7 +1965,7 @@ nothing published changed.
   empty `CommandOk`. The node ends that browser's process tree after checking it is still in that agent's tree with the same start
   time. It never stops the agent. The person's action: the hub never sends one on its own, and until the hub step it takes the
   command from the unscoped owner only. A browser that is gone, is not the process it was said as, or is no longer in the agent's tree
-  is `browser.gone`. A node offers `browser.seen.v1` where it can read a process's arguments (Linux and macOS; Windows not yet).
+  is `browser.gone`. A node offers `browser.seen.v1` where it can read a process's arguments (Linux, macOS and Windows).
 
 ### Certificate renewal (ADR-0085)
 

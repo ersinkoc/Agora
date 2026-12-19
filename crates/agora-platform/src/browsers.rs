@@ -328,6 +328,56 @@ mod tests {
         assert!(got.len() <= 2, "{got:?}");
     }
 
+    /// The Windows reader (t-11594), on a real process: its arguments come back as a C program reads them, the secret in its environment
+    /// does not, and a long line is bounded.
+    #[cfg(windows)]
+    #[test]
+    fn a_live_windows_process_gives_its_arguments_and_not_its_environment() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .env("AGORA_TEST_SECRET", "hunter2-not-for-the-node")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("ping starts");
+        let got = arguments(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let got = got.expect("the arguments of a live process of ours");
+        assert_eq!(&got[got.len() - 3..], ["-n", "30", "127.0.0.1"], "{got:?}");
+        assert!(got.iter().all(|a| !a.contains("hunter2")), "{got:?}");
+        assert_eq!(got.len(), 4, "{got:?}");
+        // A quoted argument with a space is one argument, as a browser's own parser reads it.
+        let mut child = std::process::Command::new("cmd")
+            .raw_arg("/c ping -n 30 127.0.0.1 >nul & rem")
+            .arg("--user-data-dir=C:\\a b")
+            .arg("--remote-debugging-port=9222")
+            .arg("y".repeat(MAX_ARG_BYTES + 50))
+            .args(std::iter::repeat_n("x", MAX_ARGS + 40))
+            .spawn()
+            .expect("cmd starts");
+        let got = arguments(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let got = got.expect("the arguments of a live process of ours");
+        assert!(
+            got.contains(&"--user-data-dir=C:\\a b".to_string()),
+            "{got:?}"
+        );
+        assert!(got.contains(&"--remote-debugging-port=9222".to_string()));
+        assert_eq!(got.len(), MAX_ARGS, "at most MAX_ARGS");
+        assert!(got.iter().all(|a| a.len() <= MAX_ARG_BYTES));
+        assert!(
+            got.contains(&"y".repeat(MAX_ARG_BYTES)),
+            "a long argument is cut at MAX_ARG_BYTES"
+        );
+        // A process that is gone.
+        assert_eq!(
+            arguments(u32::MAX - 3).map_err(|e| e.kind()).err(),
+            Some(std::io::ErrorKind::NotFound)
+        );
+    }
+
     #[test]
     fn a_command_line_is_split_and_bounded() {
         assert_eq!(

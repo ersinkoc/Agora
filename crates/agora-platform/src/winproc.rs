@@ -96,10 +96,22 @@ pub(crate) fn name(pid: u32) -> io::Result<String> {
     name_of(&Process::open(pid)?)
 }
 
-/// ADR-0196 D2: not built yet. The command line alone is `NtQueryInformationProcess(ProcessCommandLineInformation)`, never the
-/// process environment block; until then a node on Windows does not notice browsers.
-pub(crate) fn arguments(_pid: u32) -> io::Result<Vec<String>> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+/// ADR-0196 D2 (t-11594): see [`crate::browsers::arguments`]. The command line alone, as the kernel keeps it
+/// (`NtQueryInformationProcess(ProcessCommandLineInformation)`, read through a handle that may only query), split as a C program reads
+/// it (`CommandLineToArgvW`): the process environment block is never read. `NotFound` for a process that is gone or ended; any other
+/// failure (a process of another user, a line that is not UTF-16) is an error the caller tries again later.
+pub(crate) fn arguments(pid: u32) -> io::Result<Vec<String>> {
+    let process = Process::open(pid).map_err(not_found_for_no_pid)?;
+    if started_of(&process).is_none() {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    let arguments = command_line_arguments(&process)
+        .ok_or_else(|| io::Error::other("the command line could not be read"))?;
+    Ok(arguments
+        .iter()
+        .take(crate::browsers::MAX_ARGS)
+        .map(|a| crate::browsers::cut(a))
+        .collect())
 }
 
 /// The full Win32 path of the executable of the process `pid` (`agora doctor`: the hub's own program, for its firewall line).
