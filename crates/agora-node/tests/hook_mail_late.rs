@@ -406,6 +406,11 @@ fn a_standing_run_is_idle_and_its_reach_waiting_until_the_stand_ends() {
         assert!(Instant::now() < end, "never parked: {}", audit());
         std::thread::sleep(Duration::from_millis(20));
     }
+    // The park is audited just before the reach turns `waiting` (`stand_wait`): read the reach once it has, within a bound.
+    let end = Instant::now() + Duration::from_secs(5);
+    while reach() != agora_mesh::broker::REACH_WAITING && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let (during, idle) = (reach(), state());
     send(&n, "sender-1", agent.as_str(), "one");
     let (a, _) = answer(&out);
