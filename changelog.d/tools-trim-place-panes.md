@@ -1,1 +1,0 @@
-- The pane menus and the command palette no longer offer Needs you, Projects, Team chat, Usage, Map or Overview as panes: each has its own place in the window. The theme editor is not offered as a pane either; it still opens from its command. A saved layout that still holds one of them shows where it went, with a button to open it.

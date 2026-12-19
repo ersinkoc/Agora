@@ -1,1 +1,0 @@
-- Undoing the removal of a project no agent runs in now brings it back under its own name in the left list, not under its id.

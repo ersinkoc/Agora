@@ -1,1 +1,0 @@
-- A WrongStack agent resumed without a fresh confirmation of auto-approve now starts with it off (`--no-yolo`); a manifest option can name the arguments that turn it off (`off_args`).

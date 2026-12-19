@@ -1,1 +1,0 @@
-- The terminal client (`agora tui`) now says in its footer when an agent starts a web server ("claude · teal started a server on port 5173 (laptop). Open it from Preview in the window."). (ADR-0088)

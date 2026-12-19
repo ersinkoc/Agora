@@ -1,1 +1,0 @@
-- On Windows, a card now also offers to preview a local web server an agent or a terminal starts (`npm run dev`, for example), as on Linux and macOS; nothing opens until you press Open (ADR-0088 Amendment B).

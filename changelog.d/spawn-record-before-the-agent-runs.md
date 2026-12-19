@@ -1,1 +1,0 @@
-- On Linux, a node killed while it starts a terminal agent no longer leaves that agent running unrecorded: the agent's program runs only once its process is written down. Terminal starts are also answered about 12 ms sooner, as that record is no longer synced to disk (it only has to outlive the node, not the machine).

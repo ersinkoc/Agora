@@ -6,6 +6,124 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.88
+
+### Before you update
+- Your Agora's store is still at version 29, as in 0.3.87, 0.3.86, 0.3.85, 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement stays off by default; turning it on waits for a change that lets a confined Claude Code use its shell tool.
+
+### The window: one pattern for every place
+- The window's place for projects and their tasks is now called Projects (Projeler in Turkish; it was Board and Pano, and Pano also
+  meant the clipboard). The live office is called Map, with 3D as a switch on it; "Fleet" is now "Overview". Old links and
+  bookmarks (`#/board`, `#/needs`, `#/changes`, `#/usage`, `#/office`, `#/messages`) still open the right place. On a phone,
+  a project's flow settings no longer open a blank page, and the status bar, Home and the Machines page now count machines
+  and agents the same way.
+- A project now opens as one place with tabs under its name: Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub and Project settings
+  (Genel bakış, Görevler, Akış, Ekip, Çalışma alanları, Değişiklikler, GitHub and Proje ayarları in Turkish). The Overview shows what needs you
+  and what waits for Review first, then the project's agents, its tasks, its changes and the tokens it used. The list beside it starts with
+  All projects, marks the projects that wait for you, and has chips All and Mine; the board's sort, grouping and filters are now chips
+  above the columns, and "Add task" is in the project's head.
+- Settings groups controls by what they affect. Find accounts, machine updates and project flows from search, and browse themes, plugins and activity without leaving Settings.
+- Team chat follows the list pattern: All messages first, then Rooms and Direct, each on one line. To me, From me and Needs a reply are now chips above the messages, and they filter whatever is open. Show activity is a single switch. A post to the project channel is called "Everyone in <project>", never "#project". In a room, Reply says whom it goes to, with a way back to the room. Mark all read shows only while something is unread, and every empty view says what would be in it.
+- Team chat shows each of an agent's messages once and in order when several arrive within the same millisecond. Before, a quick run of
+  messages from one agent to one place could be drawn twice or out of order, and reading one of them marked the others read too.
+- The right sidebar now holds only Needs you and Clipboard (Alt+Shift+1 and 2). Changes, Projects, Team chat and Usage have their own places in the icon bar, so Alt+Shift+3 to 6 no longer open sidebar tabs. The old frame keeps its six tabs for now.
+- The pane menus and the command palette no longer offer Needs you, Projects, Team chat, Usage, Map or Overview as panes: each has its own place in the window. The theme editor is not offered as a pane either; it still opens from its command. A saved layout that still holds one of them shows where it went, with a button to open it.
+- Back, Forward, a reload and a copied link now come back to the place you were in, and to the project, agent or room chosen there.
+- The widget gallery shows the parts every place's list and detail will share: filter chips, an overview row, groups with their
+  counts, a bar for the rows you chose, a detail header with one main action, section tabs that scroll instead of hiding a tab, and an
+  "Applies to" line above settings.
+- Undoing the removal of a project no agent runs in now brings it back under its own name in the left list, not under its id.
+- A quiet project chosen in the Projects list now opens in the main area instead of another project.
+- Screen readers now say each stage of a machine's restart and when an agent's machine goes away, and the keyboard's focus no longer
+  drops out of the page when Accept several, the restart dialog or the preview line replaces the button it was on. The Mode and
+  Model menus and a card's "Give to an agent" are now named by the words they show, so voice control finds them.
+- Every agent card design now fits a 320 px phone screen and high-contrast (forced colours) mode: a vertical label such as "Needs you" or "Claude Code" is no longer cut, a card's state word no longer gives way to the name, and context bars show how full they are in high contrast.
+- The sign-in page fits narrow phone screens in longer languages: its buttons wrap instead of pushing the card past the screen's edge.
+- On a narrow phone, the keys under a terminal take two rows when one row does not fit, so Paste is no longer cut off at the edge of
+  the screen. A task's number on a board card is a full finger wide on a touch screen. The Machines intro stays readable beside
+  Update machines…, and the file browser no longer shows keyboard hints on a touch screen.
+
+### Tasks and the board
+- On a board with Review, a task can be claimed or given as soon as each task it depends on is done or its report waits in Review, so work that only needs the earlier task's changes no longer waits for your next review round. Its card says "Waits for a review". You still accept in order: a task's Accept says which task to accept first, and Choose several accepts a task and what it builds on together. If a report is returned, the tasks that depend on it wait again; an agent already working on one keeps it.
+- Every task card shows its task's number (such as t-6641, as agents and messages name it), and so do its details; click the number to copy it. The project's filter finds a task by its number, with or without the "t-".
+- A board card shows its task number beside Details, so long titles keep their full width.
+- Typing a task's number (such as t-6641, or just 6641) in the command palette opens that task's details in Projects.
+- A task's number written in Team chat, an agent's reply or a task's details is a link that opens that task in Projects.
+- A task number in Team chat's mailbox now opens that task's details, as it does in the other readers.
+- The command palette and task numbers written in text now find tasks on a machine's own board too, whose numbers are long.
+- In a task's details, each task it depends on shows its title and number; click it to read that task's details.
+- The terminal client's board can accept several reports at once, as the window does: Space chooses a card in Review, `*` chooses all of them, and `A` lists them and accepts them after you press `y`. Each report is accepted as it was when you chose it; one that changed since then is left for you to read.
+- The terminal client's board shows each task's number at the end of its card and first in its details. Press `/` to filter the cards by number, title, label, parent's title, agent or machine: "6641", "T-6641" and "6641 parser" all find t-6641.
+
+### Previews, web servers and links
+- On macOS, Windows and Linux, the desktop app now shows a preview inside its own window, with the same size buttons and element selection as the web window, instead of sending you to your browser. An older app, or one that cannot open the preview, keeps opening the browser.
+- A program an agent runs can offer a web address to you with `agora open-url ADDRESS` (a sign-in, for example), instead of opening it
+  on the agent's machine where nobody sees it. The agent's pane says "<agent> wants to open <address>" with Open, which opens it on your
+  computer, or Preview for the agent machine's own server. A machine's policy line `links.open_in = here` turns it off.
+- Programs in an agent or a Shell can offer web links in your window. Set `links.open_in` to `here` in the machine's policy to keep
+  its local browser, or to `auto` to use the window only when the machine has no graphical session.
+- On Linux, when an agent or a terminal starts a local web server (`npm run dev`, for example), a card offers to preview it.
+  Nothing opens until you press Open. Turn this off with `preview.notice_ports = off` in the machine's policy.
+- On a Mac, a card now also offers to preview a local web server an agent or a terminal starts (`npm run dev`, for example), as on Linux; nothing opens until you press Open.
+- On Windows, a card now also offers to preview a local web server an agent or a terminal starts (`npm run dev`, for example), as on Linux and macOS; nothing opens until you press Open.
+- When a machine notices an agent's web server, the Preview pane says "claude-1 started a server on port 5173", and More ⋯ shows a dot until you have seen it.
+  You can dismiss the card; a newer suggestion for that port shows again. If the agent also describes the app, its words stay on the same card.
+- When a machine notices that an agent started a web server, the agent's pane says so in one line, with Preview to open the Preview pane.
+- The dot on More ⋯ for a new preview suggestion follows each machine's own clock, so a machine whose clock runs ahead no longer hides another machine's later suggestion.
+- The terminal client (`agora tui`) now says in its footer when an agent starts a web server ("claude · teal started a server on port 5173 (laptop). Open it from Preview in the window.").
+- Over a slow connection between a machine and the hub, typing into an agent stays quick while a preview of its web page is loading.
+  Before, a keystroke could wait behind up to a quarter of a megabyte of page data for every open preview connection (on a 10 Mbit/s
+  link, a quarter of a second with one and a second and a half with six); now it waits behind at most 16 KiB. On Linux.
+
+### Agents and the team
+- The team's leader stands out wherever agents are shown: a crown on its avatar on Home's cards, a Leader chip with an accent crown
+  whose word stays even on a narrow screen, and the first place in Home's groups and the Agents list. Each role has its own mark
+  (a shield for a reviewer, a megaphone for communications), and Home's cards and the phone's agent screen now show the role too.
+- A WrongStack agent wears WrongStack's own five-block mark instead of the letter W, and an Antigravity agent started over ACP shows its
+  mark too.
+- The terminal client (`agora tui`) writes each agent's team role after its name, in the agent list and its pane's title. The leader reads "★ Leader", the others their role's word. The team's running leader, with its helpers, comes first in its group.
+- The Team tab and an agent's role chip say **Restarted** for a role whose agent runs again under a new run, instead of **Not running**; the member's **⋯** still offers **Give the role to its current run**.
+- `agora agent resume` now also brings back an agent you stopped yourself, under the same name and in the same folder, for as long as the machine keeps it (14 days). Before, it said the agent was not interrupted. The window shows Resume in the pane of a stopped agent that can continue its conversation.
+- A WrongStack agent resumed without a fresh confirmation of auto-approve now starts with it off (`--no-yolo`); a manifest option can name the arguments that turn it off (`off_args`).
+- Claude Code can have accounts of its own on a machine: `agora node account add`, sign it in with `agora node account login`, and `agora node account use` makes its new agents start with it. Each account keeps its login and sessions in a folder of its own, its agents' usage, Chat view and Continue read from there, and your own login outside Agora is not touched.
+- Codex can have accounts of its own on a machine, as Claude Code can: each account keeps its login, sessions and shared skills in a folder of its own, its agents' usage, Chat view and Continue read from there, and your own login outside Agora is not touched.
+- The terminal client's start in a folder asks which account the agent starts with, as the window's start does, when the machine has accounts for that agent: this machine's choice first, then each account with whether it is signed in, then the tool's own sign-in.
+- Claude Code's sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`) now reaches it on a private pipe, as its API key already did, never in its environment. If you list both for it, it keeps getting the API key, as before (that is what Claude Code uses when it has both), and the sign-in token is no longer passed beside it; `agora doctor` says so.
+- On Linux, a node killed while it starts a terminal agent no longer leaves that agent running unrecorded: the agent's program runs only once its process is written down. Terminal starts are also answered about 12 ms sooner, as that record is no longer synced to disk (it only has to outlive the node, not the machine).
+
+### Flows
+- Set up a flow offers six ready flows to start from, as cards with a small drawing of their steps: develop, test, review; develop and
+  review; one developer whose tests decide; tests with a coverage bar; develop and review with a two-hour reminder to the leader; and one
+  that gives blocked tasks to a developer again.
+- A flow's part can name a project specialty: Set up a flow offers the project's specialists, the owner signs the flow pinned to the specialist's running agent, and the flow gives that part's work only to it, pausing when the assignment or its run changes until the owner sets it up again.
+- A shared flow's check now stops on its machine when the flow no longer waits for it (paused, stopped, replaced, or its answer lost), instead of running to its end. Machines on an older version still run it to its end.
+
+### Desktop app
+- The desktop app's connect screen now wears the window's own look — the same design tokens, dark and light, and the same shipped font — and speaks the window's words from the app's translations. A saved Agora can be undone with Cancel, and when its usual local address is busy the screen says so (you'll be asked to sign in again) instead of jumping there unexplained.
+- The desktop app's Help holds the manual and the release notes beside Open in Safe Mode on macOS; Windows carries the same three commands in the system menu and Linux in the title bar's menu.
+
+### Faster and steadier
+- The window starts a little sooner on a slow computer: it no longer reads and checks all 24 starter themes on every start, only the
+  one you chose, and the rest when you open the theme chooser.
+- The window starts a little sooner again on a slow computer: it reads each piece of its text when it first shows it, not all of
+  them on every start.
+- Opening or rearranging terminals while others print a lot no longer makes the window stall for a tenth of a second: each
+  terminal now measures its common characters together as it opens, instead of one at a time while drawing.
+- A terminal pane that reconnects after the window's connection dropped gets back what the program wrote meanwhile: it is rebuilt from the machine's history when that holds at least the pane's own lines, and otherwise the pane keeps its lines and offers **Load what was missed**; a pane that missed nothing just reconnects.
+
+### Terminal client
+- In the terminal client, the chat and terminal tabs of an agent whose machine is away wait for it, as the window does. They no longer say "Could not open" every few seconds or "This agent's terminal is opening". The chat's hint says the line waits for the machine, and Enter keeps what you typed. A tab says "Shown when <machine> is back" until its lines or screen arrive. Lines and a screen already shown stay, and both are read again by themselves once the machine is back.
+- The terminal client says "Machine away" for an agent whose machine is not connected (it said "offline", and some of its views still showed the last state, such as "Needs you"), and never counts such an agent as waiting for you. A WrongStack agent's details name the provider it runs now, or the one it was started with, as the window does, instead of guessing from the model's name.
+
+### Machines and confinement
+- Windows confinement (still off by default): a confined agent's program folder or npm package is opened once and kept open to
+  confined agents, so a large npm tool no longer costs seconds at every confined start and stop. `agora doctor` lists each kept folder,
+  and `agora confinement forget-programs` closes them all again.
+- On a Mac, `agora doctor` now names an agent keeper that is too old to start confined agents although its link version looks current, and says how to replace it.
+- On a Mac, the restart and update dialogs no longer list a confined **terminal** agent as stopping once the machine's agent keeper has kept one: they count as kept, and only confined chat agents are listed as stopping.
+
 ## 0.3.87
 
 - Your Agora's store is still at version 29, as in 0.3.86, 0.3.85, 0.3.84, 0.3.83, 0.3.82, 0.3.81, 0.3.80, 0.3.79 and 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).

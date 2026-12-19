@@ -1,1 +1,0 @@
-- Typing a task's number (such as t-6641, or just 6641) in the command palette opens that task's details on the Board.

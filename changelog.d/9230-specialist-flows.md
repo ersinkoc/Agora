@@ -1,1 +1,0 @@
-- A flow's part can name a project specialty: Set up a flow offers the project's specialists, the owner signs the flow pinned to the specialist's running agent, and the flow gives that part's work only to it, pausing when the assignment or its run changes until the owner sets it up again (ADR-0185, t-9230).

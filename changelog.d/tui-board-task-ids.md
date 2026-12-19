@@ -1,1 +1,0 @@
-- The terminal client's board shows each task's number (t-6641) at the end of its card and first in its details. Press `/` to filter the cards by number, title, label, parent's title, agent or machine: "6641", "T-6641" and "6641 parser" all find t-6641.

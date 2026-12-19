@@ -1,1 +1,0 @@
-- A shared flow's check now stops on its machine when the flow no longer waits for it (paused, stopped, replaced, or its answer lost), instead of running to its end. Machines on an older version still run it to its end.

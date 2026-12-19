@@ -1,1 +1,0 @@
-- A task number in Team chat's mailbox now opens that task's details, as it does in the other readers.

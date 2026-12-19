@@ -1,1 +1,0 @@
-- The terminal client's start in a folder asks which account the agent starts with, as the window's start does, when the machine has accounts for that agent: this machine's choice first, then each account with whether it is signed in, then the tool's own sign-in.
