@@ -171,10 +171,27 @@ pub enum TeamChange {
     GrantSet { grant: LeaderGrant },
     /// ADR-0155 slice 2: the owner ends the grant in force (Remove).
     GrantEnd,
-    /// ADR-0169 decision 5 (t-6003): the owner enables a flow. It must name the version this statement makes; it replaces a flow in
-    /// force (a new version of the same flow too).
+    /// ADR-0169 decision 5 (t-6003): the owner enables a flow. It must name the version this statement makes; it replaces every flow
+    /// in force (a new version of the same flow too): a statement signed under `agora-flow-enable-v1`.
     FlowSet { flow: KeptFlow },
+    /// ADR-0169 Amendment D (t-11088): the owner adds a flow beside the flows in force (`agora-flow-enable-v2`, no replaced hash). The
+    /// writer names in `ended` the flows in force it no longer runs (stopped, spent or expired: it keeps that with its board); they leave
+    /// the team in this version, before the cap of [`MAX_FLOWS`] is counted. Refused if a flow of that hash is in force.
+    FlowAdd {
+        flow: KeptFlow,
+        ended: Vec<[u8; 32]>,
+    },
+    /// ADR-0169 Amendment D: the owner replaces the flow in force of hash `replaces` (`agora-flow-enable-v2` with that hash); `ended` as
+    /// for [`TeamChange::FlowAdd`]. Refused if no flow of that hash is in force, or if `flow`'s hash is another flow in force.
+    FlowReplace {
+        flow: KeptFlow,
+        replaces: [u8; 32],
+        ended: Vec<[u8; 32]>,
+    },
 }
+
+/// ADR-0169 Amendment D (t-11088): the most flows a project keeps in force (as `agora_protocol::flow::MAX_FLOWS_IN_FORCE`).
+pub const MAX_FLOWS: usize = 8;
 
 /// Why a statement was refused. The team did not change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +220,41 @@ pub enum TeamError {
     NoGrant,
     /// A flow statement that does not name the version it makes.
     FlowMismatch,
+    /// ADR-0169 Amendment D: an added flow would make more than [`MAX_FLOWS`] in force (`flow.too_many`).
+    FlowTooMany,
+    /// ADR-0169 Amendment D: the flow a replacement names is not in force, or the flow added or put in its place is already in force
+    /// as another one (`flow.stale_version`: the owner's view of the flows is not the writer's).
+    FlowNotInForce,
+}
+
+/// ADR-0169 Amendment D: the flows in force after `flow` is added (or put in the place of `replaces`) at version `next`, the `ended`
+/// ones dropped first. Checked before anything changes.
+fn flows_after(
+    flows: &[KeptFlow],
+    flow: &KeptFlow,
+    replaces: Option<&[u8; 32]>,
+    ended: &[[u8; 32]],
+    next: u64,
+) -> Result<Vec<KeptFlow>, TeamError> {
+    if flow.version != next {
+        return Err(TeamError::FlowMismatch);
+    }
+    if replaces.is_some_and(|r| !flows.iter().any(|f| &f.sha256 == r)) {
+        return Err(TeamError::FlowNotInForce);
+    }
+    let mut out: Vec<KeptFlow> = flows
+        .iter()
+        .filter(|f| Some(&f.sha256) != replaces && !ended.contains(&f.sha256))
+        .cloned()
+        .collect();
+    if out.iter().any(|f| f.sha256 == flow.sha256) {
+        return Err(TeamError::FlowNotInForce);
+    }
+    if out.len() >= MAX_FLOWS {
+        return Err(TeamError::FlowTooMany);
+    }
+    out.push(flow.clone());
+    Ok(out)
 }
 
 /// What an applied statement did: the new version and the agents whose role or binding changed, in a fixed order (an old leader that
@@ -224,8 +276,9 @@ pub struct TeamState {
     members: BTreeMap<AgentIdentity, TeamMember>,
     /// ADR-0155 slice 2: the leader's grant in force, if any.
     grant: Option<LeaderGrant>,
-    /// ADR-0169: the flow the owner enabled, if any (stopped, spent or expired or not: the writer keeps that with its board).
-    flow: Option<KeptFlow>,
+    /// ADR-0169: the flows the owner enabled (stopped, spent or expired or not: the writer keeps that with its board), at most
+    /// [`MAX_FLOWS`], in the order of the versions that set them (Amendment D; before it, at most one).
+    flows: Vec<KeptFlow>,
 }
 
 impl TeamState {
@@ -244,7 +297,7 @@ impl TeamState {
             members: BTreeMap::new(),
             specialists: specialists::Catalogue::default(),
             grant: None,
-            flow: None,
+            flows: Vec::new(),
         };
         for (identity, member) in members {
             if team.members.insert(identity, member).is_some() {
@@ -288,19 +341,43 @@ impl TeamState {
     }
 
     /// ADR-0169: [`TeamState::restore_with_grant`] with the flow the writer stored: made at a version from 1 to `version`.
-    pub fn with_flow(mut self, flow: Option<KeptFlow>) -> Result<Self, TeamError> {
-        if let Some(f) = &flow {
-            if f.version == 0 || f.version > self.version {
-                return Err(TeamError::Inconsistent);
-            }
+    pub fn with_flow(self, flow: Option<KeptFlow>) -> Result<Self, TeamError> {
+        self.with_flows(flow.into_iter().collect())
+    }
+
+    /// ADR-0169 Amendment D: [`TeamState::restore_with_grant`] with the flows the writer stored: at most [`MAX_FLOWS`], each made at a
+    /// version from 1 to `version`, no two of one version or one hash. Kept in the order of their versions.
+    pub fn with_flows(mut self, mut flows: Vec<KeptFlow>) -> Result<Self, TeamError> {
+        flows.sort_by_key(|f| f.version);
+        let mut hashes: Vec<&[u8; 32]> = flows.iter().map(|f| &f.sha256).collect();
+        hashes.sort();
+        hashes.dedup();
+        if flows.len() > MAX_FLOWS
+            || hashes.len() != flows.len()
+            || flows.windows(2).any(|w| w[0].version == w[1].version)
+            || flows
+                .iter()
+                .any(|f| f.version == 0 || f.version > self.version)
+        {
+            return Err(TeamError::Inconsistent);
         }
-        self.flow = flow;
+        self.flows = flows;
         Ok(self)
     }
 
-    /// ADR-0169: the flow the owner enabled, if any.
+    /// ADR-0169: the flow the owner enabled last, if any (the one flow in force before Amendment D).
     pub fn flow(&self) -> Option<&KeptFlow> {
-        self.flow.as_ref()
+        self.flows.last()
+    }
+
+    /// ADR-0169 Amendment D: every flow the owner keeps enabled, in the order of the versions that set them.
+    pub fn flows(&self) -> &[KeptFlow] {
+        &self.flows
+    }
+
+    /// ADR-0169 Amendment D: the kept flow of hash `sha256`, if it is one of the flows in force.
+    pub fn flow_of(&self, sha256: &[u8; 32]) -> Option<&KeptFlow> {
+        self.flows.iter().find(|f| &f.sha256 == sha256)
     }
 
     /// The leader's grant in force, if any (expired or not: expiry is judged at the call, [`TeamState::grant_for`]).
@@ -436,7 +513,19 @@ impl TeamState {
                 if flow.version != next {
                     return Err(TeamError::FlowMismatch);
                 }
-                self.flow = Some(flow.clone());
+                self.flows = vec![flow.clone()];
+                Vec::new()
+            }
+            TeamChange::FlowAdd { flow, ended } => {
+                self.flows = flows_after(&self.flows, flow, None, ended, next)?;
+                Vec::new()
+            }
+            TeamChange::FlowReplace {
+                flow,
+                replaces,
+                ended,
+            } => {
+                self.flows = flows_after(&self.flows, flow, Some(replaces), ended, next)?;
                 Vec::new()
             }
         };
@@ -1247,5 +1336,174 @@ mod tests {
         assert_eq!(restored(2, flow(2, 1)).unwrap().flow(), Some(&flow(2, 1)));
         assert_eq!(restored(2, flow(3, 1)), Err(TeamError::Inconsistent));
         assert_eq!(restored(2, flow(0, 1)), Err(TeamError::Inconsistent));
+    }
+
+    fn hashes(team: &TeamState) -> Vec<u8> {
+        team.flows().iter().map(|f| f.sha256[0]).collect()
+    }
+
+    /// ADR-0169 Amendment D (t-11088): up to 8 flows in force. An addition keeps the others, a replacement keeps all but the one it
+    /// names, a v1 statement (`FlowSet`) still replaces them all; the ended flows the writer names leave first, so a stopped flow frees
+    /// its place; every refusal leaves the team as it was.
+    #[test]
+    fn a_project_keeps_up_to_eight_flows_each_added_or_replaced_on_its_own() {
+        let mut team = TeamState::new();
+        let add = |f: KeptFlow| TeamChange::FlowAdd {
+            flow: f,
+            ended: Vec::new(),
+        };
+        next(&mut team, add(flow(1, 1)));
+        next(&mut team, add(flow(2, 2)));
+        assert_eq!(hashes(&team), [1, 2]);
+        assert_eq!(
+            team.flow().map(|f| f.sha256[0]),
+            Some(2),
+            "the last enabled"
+        );
+        assert_eq!(team.flow_of(&[1; 32]).map(|f| f.version), Some(1));
+        // Replace flow 1 with flow 3: flow 2 stays.
+        next(
+            &mut team,
+            TeamChange::FlowReplace {
+                flow: flow(3, 3),
+                replaces: [1; 32],
+                ended: Vec::new(),
+            },
+        );
+        assert_eq!(hashes(&team), [2, 3]);
+        for byte in 4..=9 {
+            let v = team.version() + 1;
+            next(&mut team, add(flow(v, byte)));
+        }
+        assert_eq!(team.flows().len(), MAX_FLOWS);
+        let before = team.clone();
+        let v = team.version() + 1;
+        assert_eq!(
+            team.apply(v - 1, &add(flow(v, 10))),
+            Err(TeamError::FlowTooMany)
+        );
+        // Replacing one at the cap is fine; so is adding once the writer names a stopped one as ended.
+        assert_eq!(team, before, "a refused flow changed the team");
+        next(
+            &mut team,
+            TeamChange::FlowReplace {
+                flow: flow(v, 10),
+                replaces: [2; 32],
+                ended: Vec::new(),
+            },
+        );
+        let v = team.version() + 1;
+        next(
+            &mut team,
+            TeamChange::FlowAdd {
+                flow: flow(v, 11),
+                ended: vec![[3; 32]],
+            },
+        );
+        assert_eq!(hashes(&team), [4, 5, 6, 7, 8, 9, 10, 11]);
+        // A v1 statement replaces them all.
+        let v = team.version() + 1;
+        next(&mut team, TeamChange::FlowSet { flow: flow(v, 12) });
+        assert_eq!(hashes(&team), [12]);
+    }
+
+    /// ADR-0169 Amendment D: a replacement of a flow not in force, an addition of a flow already in force, a replacement that puts in
+    /// another flow in force, or a statement for another version is refused and changes nothing.
+    #[test]
+    fn a_flow_change_that_does_not_match_the_flows_in_force_is_refused() {
+        let mut team = TeamState::new();
+        next(
+            &mut team,
+            TeamChange::FlowAdd {
+                flow: flow(1, 1),
+                ended: Vec::new(),
+            },
+        );
+        next(
+            &mut team,
+            TeamChange::FlowAdd {
+                flow: flow(2, 2),
+                ended: Vec::new(),
+            },
+        );
+        let before = team.clone();
+        let refused = [
+            (
+                TeamChange::FlowReplace {
+                    flow: flow(3, 3),
+                    replaces: [9; 32],
+                    ended: Vec::new(),
+                },
+                TeamError::FlowNotInForce,
+            ),
+            (
+                TeamChange::FlowAdd {
+                    flow: flow(3, 2),
+                    ended: Vec::new(),
+                },
+                TeamError::FlowNotInForce,
+            ),
+            (
+                TeamChange::FlowReplace {
+                    flow: flow(3, 2),
+                    replaces: [1; 32],
+                    ended: Vec::new(),
+                },
+                TeamError::FlowNotInForce,
+            ),
+            (
+                TeamChange::FlowAdd {
+                    flow: flow(4, 3),
+                    ended: Vec::new(),
+                },
+                TeamError::FlowMismatch,
+            ),
+            (
+                TeamChange::FlowReplace {
+                    flow: flow(2, 3),
+                    replaces: [1; 32],
+                    ended: Vec::new(),
+                },
+                TeamError::FlowMismatch,
+            ),
+        ];
+        for (change, err) in refused {
+            assert_eq!(team.apply(2, &change), Err(err), "{change:?}");
+            assert_eq!(team, before, "{change:?} changed the team");
+        }
+        // The same flow again in its own place starts it afresh (a re-enable), as `FlowSet` did for the one flow.
+        next(
+            &mut team,
+            TeamChange::FlowReplace {
+                flow: flow(3, 2),
+                replaces: [2; 32],
+                ended: Vec::new(),
+            },
+        );
+        assert_eq!(hashes(&team), [1, 2]);
+        assert_eq!(team.flow_of(&[2; 32]).map(|f| f.version), Some(3));
+    }
+
+    /// ADR-0169 Amendment D: stored flows are read back only as a writer keeps them: at most 8, at versions the team reached, no two of
+    /// one version or hash; the one-flow restore is the same rule.
+    #[test]
+    fn stored_flows_are_read_back_only_as_a_writer_keeps_them() {
+        let restored = |version, kept: Vec<KeptFlow>| {
+            TeamState::restore(version, Vec::new()).and_then(|t| t.with_flows(kept))
+        };
+        let team = restored(5, vec![flow(4, 2), flow(2, 1)]).unwrap();
+        assert_eq!(hashes(&team), [1, 2], "kept in version order");
+        assert_eq!(
+            restored(5, vec![flow(2, 1), flow(2, 2)]),
+            Err(TeamError::Inconsistent)
+        );
+        assert_eq!(
+            restored(5, vec![flow(2, 1), flow(3, 1)]),
+            Err(TeamError::Inconsistent)
+        );
+        assert_eq!(restored(5, vec![flow(6, 1)]), Err(TeamError::Inconsistent));
+        let nine: Vec<KeptFlow> = (1..=9).map(|v| flow(v, v as u8)).collect();
+        assert_eq!(restored(9, nine.clone()), Err(TeamError::Inconsistent));
+        assert_eq!(restored(9, nine[..8].to_vec()).unwrap().flows().len(), 8);
     }
 }

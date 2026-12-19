@@ -54,6 +54,11 @@ fn refusal(unbind: bool, refusal: TeamRefusal) -> Error {
         TeamError::NoGrant => invalid("change"),
         // ADR-0169 (t-6003): a flow statement that does not name the version it makes.
         TeamError::FlowMismatch => invalid("flow"),
+        // ADR-0169 Amendment D (t-11088): a 9th flow beside 8 in force; a replacement of a flow not in force, or a flow already in force.
+        TeamError::FlowTooMany => {
+            Error::new(ErrorCode::FlowTooMany).with("limit", agora_core::team::MAX_FLOWS as i64)
+        }
+        TeamError::FlowNotInForce => Error::new(ErrorCode::FlowStaleVersion),
     }
 }
 

@@ -827,6 +827,34 @@ impl EdgeReader<'_> {
     }
 }
 
+/// ADR-0169 Amendment D (t-11088): the first `take` step of `new` that could take a card a `take` step of one of `others` (each with
+/// the name it runs under) could take: the same column, and the same label or either without one. `None`: the two never compete for a
+/// card, so the board's order never decides silently which flow gets it. Every take step of each side is compared, not only the
+/// first. The writer and each node refuse such a flow with `flow.overlap` (`flow`, the other's name; `step`, `new`'s step id); a flow
+/// it replaces is left out of `others`.
+pub fn overlap<'a>(
+    new: &Flow,
+    others: impl IntoIterator<Item = (&'a str, &'a Flow)>,
+) -> Option<(String, String)> {
+    fn takes(f: &Flow) -> impl Iterator<Item = (&str, TakeColumn, Option<&str>)> {
+        f.steps.iter().filter_map(|s| match &s.kind {
+            Kind::Take { column, label, .. } => Some((s.id.as_str(), *column, label.as_deref())),
+            _ => None,
+        })
+    }
+    let others: Vec<(&str, &Flow)> = others.into_iter().collect();
+    for (step, column, label) in takes(new) {
+        for (name, other) in &others {
+            let clash = takes(other)
+                .any(|(_, c, l)| c == column && (l.is_none() || label.is_none() || l == label));
+            if clash {
+                return Some(((*name).to_string(), step.to_string()));
+            }
+        }
+    }
+    None
+}
+
 /// The loop limit a back edge has: its own `max`, or [`DEFAULT_LOOP_MAX`].
 pub fn loop_max(edge: &Edge) -> u8 {
     edge.max.unwrap_or(DEFAULT_LOOP_MAX)
@@ -1544,5 +1572,67 @@ returned = "take"
             err(&bad),
             (Code::Branch, "c".into(), "next.exhausted".into())
         );
+    }
+
+    /// A flow of one `take` step per (column, label) given, then a message back to the first take, for [`overlap`].
+    fn takes_flow(name: &str, takes: &[(&str, Option<&str>)]) -> Flow {
+        let mut text = format!("format = 1\nname = \"{name}\"\nslots = []\n");
+        for (i, (column, label)) in takes.iter().enumerate() {
+            let next = if i + 1 < takes.len() {
+                format!("take-{}", i + 1)
+            } else {
+                "tell".into()
+            };
+            text += &format!("\n[[steps]]\nid = \"take-{i}\"\nkind = \"take\"\ncolumn = \"{column}\"\nnext = \"{next}\"\n");
+            if let Some(l) = label {
+                text += &format!("label = \"{l}\"\n");
+            }
+        }
+        text += "\n[[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"leader\"\ntext = \"t\"\nnext = \"take-0\"\n";
+        parse(text.as_bytes()).unwrap()
+    }
+
+    /// ADR-0169 Amendment D (t-11088): two flows overlap when a take step of each reads the same column with the same label or either
+    /// without one, whichever of their take steps it is; different labels, or different columns, never do.
+    #[test]
+    fn flows_overlap_only_where_their_take_steps_could_take_the_same_card() {
+        let bug = takes_flow("bugs", &[("todo", Some("bug"))]);
+        let any = takes_flow("any", &[("todo", None)]);
+        let feature = takes_flow("features", &[("todo", Some("feature"))]);
+        let blocked_bug = takes_flow("unblock", &[("blocked", Some("bug"))]);
+        let late = takes_flow("late", &[("blocked", Some("x")), ("todo", Some("bug"))]);
+        let clash = |new: &Flow, other: &Flow| overlap(new, [(other.name.as_str(), other)]);
+
+        assert_eq!(
+            clash(&bug, &bug),
+            Some(("bugs".into(), "take-0".into())),
+            "equal labels"
+        );
+        assert!(clash(&bug, &any).is_some(), "the other takes any label");
+        assert!(clash(&any, &bug).is_some(), "the new one takes any label");
+        assert!(clash(&any, &any).is_some(), "both take any label");
+        assert_eq!(
+            clash(&bug, &feature),
+            None,
+            "different labels in one column"
+        );
+        assert_eq!(
+            clash(&bug, &blocked_bug),
+            None,
+            "one label in different columns"
+        );
+        // A later take step counts: checking only the first would miss these.
+        assert_eq!(clash(&late, &bug), Some(("bugs".into(), "take-1".into())));
+        assert_eq!(clash(&bug, &late), Some(("late".into(), "take-0".into())));
+        // Several flows in force: the first that clashes is named; none clash, none named.
+        assert_eq!(
+            overlap(&any, [("features", &feature), ("bugs", &bug)]),
+            Some(("features".into(), "take-0".into()))
+        );
+        assert_eq!(
+            overlap(&bug, [("features", &feature), ("unblock", &blocked_bug)]),
+            None
+        );
+        assert_eq!(overlap(&bug, []), None);
     }
 }
