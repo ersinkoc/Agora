@@ -6023,7 +6023,7 @@ impl BrowserLauncher {
         let browser = {
             // An untrusted URL must never go through a command interpreter.
             let path = bin.join("agora-browser.exe");
-            install_launcher(program, program, &path)?;
+            windows::place_browser_launcher(program, &path)?;
             files.push(path.clone());
             path
         };

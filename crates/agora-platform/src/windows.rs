@@ -5112,3 +5112,199 @@ mod beneath_tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 }
+
+/// The name a replaced browser launcher is set aside under: `<launcher>.aside-<pid>-<seq>`.
+const ASIDE: &str = ".aside-";
+
+static ASIDE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// ADR-0196 (t-11514): puts the node's own program at `path` as the browser launcher, at each node start. A launcher holding the same
+/// bytes as `program` is kept as it is (compared byte for byte, never by size and time alone), so one a program runs now is left
+/// alone. A different one is replaced; where Windows refuses that because it runs (an image in use may be renamed, not replaced), it
+/// is set aside under another name first. A set-aside copy that no program runs any more is removed at a later start.
+pub(crate) fn place_browser_launcher(program: &Path, path: &Path) -> io::Result<()> {
+    sweep_aside(path);
+    if same_bytes(program, path)? {
+        return Ok(());
+    }
+    match crate::install_launcher(program, program, path) {
+        // Only Windows' refusal to replace an image in use (access denied, or a sharing violation) sets the old one aside; any other
+        // failure leaves the start without a launcher, as before. Between the rename and the new copy the name is missing for a
+        // moment: a program that opens an address at that instant of a node start finds no launcher.
+        Err(e)
+            if path.is_file()
+                && [
+                    ERROR_ACCESS_DENIED,
+                    windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION,
+                ]
+                .iter()
+                .any(|&code| e.raw_os_error() == Some(code as i32)) =>
+        {
+            let mut aside = path.as_os_str().to_owned();
+            aside.push(format!(
+                "{ASIDE}{}-{}",
+                std::process::id(),
+                ASIDE_SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::rename(path, &aside)?;
+            crate::install_launcher(program, program, path)
+        }
+        other => other,
+    }
+}
+
+/// Removes the copies [`place_browser_launcher`] set aside beside `path`; one still running stays (its removal fails) for a later start.
+fn sweep_aside(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let prefix = format!("{name}{ASIDE}");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(&prefix))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `b` is a file holding exactly the bytes of `a`; `false` where `b` is missing.
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::io::Read;
+    let mut right = match std::fs::File::open(b) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let mut left = std::fs::File::open(a)?;
+    let (l, r) = (left.metadata()?, right.metadata()?);
+    if !r.is_file() || l.len() != r.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let n = left.read(&mut x)?;
+        if n == 0 {
+            // The same length: the other is at its end too, unless it grew meanwhile.
+            return Ok(right.read(&mut y[..1])? == 0);
+        }
+        if right.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod browser_launcher_tests {
+    use super::{place_browser_launcher, same_bytes};
+    use std::os::windows::fs::MetadataExt;
+    use std::path::Path;
+
+    fn created(p: &Path) -> u64 {
+        std::fs::metadata(p).unwrap().creation_time()
+    }
+
+    fn set_aside(root: &Path) -> usize {
+        std::fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("agora-browser.exe.aside-")
+            })
+            .count()
+    }
+
+    #[test]
+    fn an_unchanged_launcher_is_kept_and_a_running_one_is_set_aside_for_a_newer_node() {
+        let root = std::env::temp_dir().join(format!("agora-browser-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let system = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
+        // Two programs of different bytes stand for two versions of the node; the first one waits when it runs.
+        let old = root.join("old.exe");
+        std::fs::copy(system.join("ping.exe"), &old).unwrap();
+        let new = root.join("new.exe");
+        std::fs::copy(system.join("whoami.exe"), &new).unwrap();
+        let launcher = root.join("agora-browser.exe");
+
+        place_browser_launcher(&old, &launcher).unwrap();
+        assert!(same_bytes(&old, &launcher).unwrap());
+        let first = created(&launcher);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        place_browser_launcher(&old, &launcher).unwrap();
+        assert_eq!(
+            created(&launcher),
+            first,
+            "an unchanged launcher is not written again"
+        );
+
+        // The launcher runs (a program opening an address), and the node is updated meanwhile.
+        let mut running = std::process::Command::new(&launcher)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Without setting it aside, Windows refuses to replace the running image.
+        assert!(
+            crate::install_launcher(&new, &new, &launcher).is_err(),
+            "a running launcher cannot be replaced in place"
+        );
+        place_browser_launcher(&new, &launcher).unwrap();
+        assert!(
+            same_bytes(&new, &launcher).unwrap(),
+            "the newer node's launcher is in place"
+        );
+        assert_eq!(set_aside(&root), 1, "the running launcher was set aside");
+        assert!(running.try_wait().unwrap().is_none(), "and keeps running");
+
+        // A later start while it still runs keeps it aside; once it has ended, the next start removes it.
+        place_browser_launcher(&new, &launcher).unwrap();
+        assert_eq!(set_aside(&root), 1);
+        running.kill().unwrap();
+        running.wait().unwrap();
+        place_browser_launcher(&new, &launcher).unwrap();
+        assert_eq!(
+            set_aside(&root),
+            0,
+            "a set-aside copy no program runs is removed"
+        );
+        assert!(same_bytes(&new, &launcher).unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn same_bytes_compares_every_byte() {
+        let root = std::env::temp_dir().join(format!("agora-same-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::write(&a, vec![7u8; 200_000]).unwrap();
+        assert!(!same_bytes(&a, &b).unwrap(), "missing");
+        let mut other = vec![7u8; 200_000];
+        other[150_000] = 8;
+        std::fs::write(&b, &other).unwrap();
+        // The same size and the same time, one byte different.
+        let t = std::fs::metadata(&a).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&b)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+        assert!(!same_bytes(&a, &b).unwrap());
+        std::fs::write(&b, vec![7u8; 200_000]).unwrap();
+        assert!(same_bytes(&a, &b).unwrap());
+        std::fs::write(&b, vec![7u8; 200_001]).unwrap();
+        assert!(!same_bytes(&a, &b).unwrap());
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
