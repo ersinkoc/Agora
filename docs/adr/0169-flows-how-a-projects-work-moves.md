@@ -465,3 +465,72 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
   templates, `lead-dev-review` among them unchanged, in `manifests/flows/`. Set up a flow offers them as cards. They are ordinary flows of
   format 1: no step kind, schema or check is added, the owner still signs the exact bytes, and the node's tests read the same files
   (`docs/specs/flows.md`, "The templates Set up a flow offers").
+
+## Amendment D. Several flows per project (t-11088)
+
+Status: Proposed
+Date: 2026-12-19
+Task: t-11088
+
+Proposed by gmktec-ubuntu/agent-59 for the project leader (agent-224). The maintainer said yes to the idea on 2026-12-19 (relayed by
+agent-224, from t-11010's report), to be built after ADR-0024 Amendment C's navigation steps. This record is for his decision on its
+details and on the schema below; nothing is built before that.
+
+**Why.** Today a project keeps one flow in force: enabling another replaces it (decision 5, `FlowChanged` `REPLACED`), and every node
+refuses a give or a check of any flow but "the one in force at the team version it kept". A team often wants two at once: bugs through
+one developer whose tests decide, features through develop and review, given-back tasks through a third (the templates of t-11010).
+
+**1. What changes.** A project may keep up to **8** flows in force at once, each enabled, stopped and budgeted on its own:
+
+- **Adding or replacing is the owner's signed choice.** A statement names the flow it replaces, or none to be added beside the others. The
+  choice is signed: a hub that turned a replacement into an addition would keep running a flow the owner meant to end (widening), so it
+  cannot be an unsigned field of `FlowEnable`. A statement signed under today's domain (`agora-flow-enable-v1`) keeps today's meaning: it
+  replaces every flow in force for the project.
+- **Each flow its own budget and use.** `FlowBudget` stays per statement; the writer's `FlowUse` is already keyed by `flow_sha256`. A
+  check counts against its own flow's `checks_per_hour`, on the writer and on the machine that runs it.
+- **One task, one run** (decision 2 stays): a card already in one flow's run is never taken by another.
+- **Stop** names the flow by hash, as `FlowStop.flow_sha256` already does; it stops that flow only.
+- **A node keeps the set** of flows in force per project, each with its statement. A `FlowGive` or `FlowCheckRun` names its flow by
+  hash (it already does), and the node checks that the hash is one of the set at the team version it kept; otherwise
+  `flow.stale_version`, as today.
+
+**2. The overlap rule: two flows never compete for the same cards.** At enable the writer (and each node, from the statements it keeps)
+refuses a new flow if any of its `take` steps could take a card that a `take` step of another flow in force could take: the same column,
+and the same `label` or either without a label. A flow replacing another is compared with the rest only. Refused with a new error code
+**`flow.overlap`** (parameters `flow`, the name in force it overlaps, and `step`, the new flow's `take` step). With no overlap allowed, the
+board's order never decides silently which flow gets a card; the person gives the flows distinct labels (for example `bug` and `flow`).
+
+**3. Schema (additive; the maintainer's OK).** Field numbers are proposals; the leader confirms them from the reservations.
+
+- `FlowStatement.replaces_flow_sha256 = 14` (`bytes`): empty means added beside the flows in force; 32 bytes name the flow in force it
+  replaces. Read only under the new signature domain below.
+- A signature domain **`agora-flow-enable-v2`**: the v1 signed bytes followed by `F(hex replaces_flow_sha256 or "")`. A device signs v2 only
+  for a writer that agreed `flow.many.v1`; a v1 statement keeps meaning "replaces all". Golden vectors in
+  `schema/fixtures/signing/flow-enable-v2.json`, written by a separate implementation as v1's.
+- A capability **`flow.many.v1`**: a writer (hub, a node's broker) that keeps several flows; a node that keeps the set and checks gives and
+  checks against it. The window offers "add beside" only where the board's writer and every machine with the project's agents agreed it;
+  elsewhere Set up replaces, as today.
+- `Subscribe.many_flows = 6` (`bool`): the window reads several `FlowInForce` per board in `Snapshot.flows` (already `repeated`, one per
+  board today). An older window, without it, is sent the flow enabled last on each board only, so it never shows a list it cannot draw.
+- `FlowState` gains nothing: a replaced flow is `REPLACED`, a stopped one `STOPPED`, as today.
+- Error code `flow.overlap` (`docs/specs/error-codes.md`, `locales/*/errors.ftl`).
+
+**4. The runner.** The writer drives each flow in force in turn, once a second as today, each with its own `next_take`, budget and runs;
+a step's commit is unchanged. Gives keep their rate limits per project (one a second per giver, 30 a minute), shared by the flows.
+
+**5. The window.** The Flow page lists the flows in force with each one's name, use and Stop; Set up a flow asks "Add beside" or
+"Replace <name>" (the owner signs that choice) and shows an overlap before signing, from the same rule. A card's run line already names
+its flow. Words: Flow, Add, Replace, Stop (UI vocabulary).
+
+**6. Security.** No new power: each flow is a statement the owner signs, checked by every node as today. The new signed field only lets
+the owner keep an earlier signed flow running; a hub cannot add a flow (it has no signature) nor keep one the owner replaced (the
+replacement is signed). The cap of 8 bounds what a node keeps and checks. The overlap rule is checked by the writer and by each node.
+
+**7. Build order (after the maintainer's OK and ADR-0024 Amendment C's S8).** (a) The schema step with fixtures and the v2 vectors;
+(b) the writers and the nodes (the set, the overlap rule, per-flow budgets; tests with fake agents); (c) the window (the list, Add/Replace,
+the overlap shown before signing; e2e of two flows on one board, each taking its own label).
+
+**Questions for the maintainer.**
+1. Up to 8 flows per project?
+2. Refuse overlapping flows (recommended), or let the board's order decide?
+3. The schema above (one signed field and its v2 domain, `flow.many.v1`, `Subscribe.many_flows`, `flow.overlap`)?

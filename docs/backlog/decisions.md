@@ -24,6 +24,14 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
+### 2026-12-19 · Several flows per project (ADR-0169 Amendment D, t-11088)
+
+[ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088) (Proposed): a
+project keeps up to 8 flows in force, each signed, budgeted and stopped on its own; adding or replacing is part of the owner's signature
+(a new field and the domain `agora-flow-enable-v2`); a flow whose `take` could take another's cards is refused (`flow.overlap`). Schema:
+`FlowStatement.replaces_flow_sha256`, `flow.many.v1`, `Subscribe.many_flows`, `flow.overlap`. Blocks the build after ADR-0024 Amendment C's
+S8. Recommended (agent-59): 8 flows; refuse overlaps; the schema as written.
+
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
