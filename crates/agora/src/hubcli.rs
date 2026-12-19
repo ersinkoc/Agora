@@ -67,6 +67,9 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
     // ADR-0169 Amendment D (t-11088): named in the schema step; the writers' and the nodes' build steps offer and agree on it.
     agora_protocol::handshake::FLOW_MANY_V1,
+    // ADR-0190 Amendment B (t-11380): named by its schema step (498430680); the node step offers them and the hub step agrees.
+    agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
+    agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
