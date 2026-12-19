@@ -27,8 +27,6 @@ this page's history at 3284eebb2).
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
-- **Pasting images to agents** (ADR-0199, t-11671, 2026-12-20): terminals by a node-written paste file and the typed path, the chat composer by ACP image content, one upload (`agent.attach`, a schema step). Recommended: both; four questions in the ADR. Blocks the image-paste build.
-
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
@@ -39,6 +37,12 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-20 · Pasting images to agents (ADR-0199, t-11671)
+
+The maintainer answered "1 evet, 2 evet, 3 yeterli, 4 alt+v ile girişi var normalde paste olarak" (relayed by agent-224).
+[ADR-0199](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) is Accepted: terminals by a node-written paste file and the typed
+path, the chat composer by ACP image content, on one upload (`agent.attach`); the schema is approved. Build: schema step, then node, then window.
 
 ### 2026-12-19 · A wake's answer reaches the sender and the window (ADR-0190 Amendment B, t-11064)
 

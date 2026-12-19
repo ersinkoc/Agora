@@ -1,7 +1,8 @@
 # 0199. Pasting images to agents: chat prompts and terminal panes
-Status: Proposed
+Status: Accepted
 Date: 2026-12-20
 Task: t-11671
+Accepted: 2026-12-20, the maintainer answered the four questions below (relayed by agent-224): "1 evet, 2 evet, 3 yeterli, 4 alt+v ile girişi var normalde paste olarak".
 
 Proposed by ersins-macbook-air/agent-24 for the project leader (agent-224), after the maintainer asked on 2026-12-20: pasting an image into an
 agent (Ctrl/Cmd+V, Alt+V) does not work in Agora for Claude Code, Codex or WrongStack, on this machine or another, and "we need a way to
@@ -124,10 +125,16 @@ only one that needs no file on disk. It does nothing for a terminal pane.
 4. Window: the pane paste and drop, then the composer's thumbnails, then the picker (phone). Each pushed alone, with e2e on the fake agent,
    Docker visual in both themes, `reachable.json` rows and axe.
 
-## Questions for the maintainer
+## The maintainer's answers (2026-12-20)
 
-1. **A for terminals and C for chat, on one upload (recommended), or chat only first?** Chat only is smaller and answers the ACP ask, but leaves
-   the pane's paste key broken, which is what you reported.
-2. **The bounds**: 8 MiB an image, 6 a message, 32 MiB an agent, PNG/JPEG/GIF/WebP only. Larger or fewer?
-3. **Images pass the hub in clear**, like typing does. Is that enough, or should they be sealed to the node first?
-4. **For a kind we cannot measure** (WrongStack has no documented image input): leave it `none` until its authors say, or ask them?
+1. **A for terminals and C for chat, on one upload: yes.**
+2. **The bounds: yes** (8 MiB an image, 6 a message, 32 MiB an agent; PNG, JPEG, GIF, WebP).
+3. **Images pass the hub in clear, like typing: enough.**
+4. **WrongStack takes an image by its own clipboard paste key, Alt+V** ("alt+v ile girişi var normalde paste olarak"). Decision 5's manifest records that
+   native way (`clipboard`, key `alt+v`) for the kind, but Agora fills no clipboard (B is out), so for WrongStack Agora uses A too: the
+   path is typed into the prompt, and WrongStack is asked to attach an image whose path is typed or pasted there (the project leader adds it
+   to the WrongStack expectations). A later attach through the host protocol (ADR-0190) stays an option. Until WrongStack does, its manifest value
+   is `path` only once a person has seen a typed path attached; until then it is `none`.
+
+**The schema is approved by these answers:** the `agent.attach` command with its chunks (capability `agent.attach.v1`), `AgentPrompt.attachment_ids = 3`,
+and the `[paste]` manifest field. The exact numbers are checked free on `main` right before the schema step and recorded here.
