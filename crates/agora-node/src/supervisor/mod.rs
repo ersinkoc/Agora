@@ -162,10 +162,13 @@ pub type SharedHook =
 
 /// ADR-0122 step 5: how a launching agent's kind takes skills, and whether its tool's version loads them that way (ADR-0122 Amendment
 /// B decision 5: a Codex version whose probe failed gets none, said `skills_not_loaded`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillsAsk {
     pub layout: agora_adapters::manifest::SkillsLayout,
     pub loads: bool,
+    /// ADR-0134 (t-6641): for a kind that takes skills in the tool's own folder (Codex's plugin cache), the account folder the run
+    /// was launched in (its tool's home); `None` for a run in its ordinary configuration, whose home is the node's.
+    pub home: Option<PathBuf>,
 }
 
 /// ADR-0122 Amendment B decision 5: whether the program a kind starts (`[process] launch[0]`) loads a plugin through `flag` (its

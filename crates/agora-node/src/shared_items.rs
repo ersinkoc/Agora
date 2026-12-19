@@ -306,6 +306,10 @@ pub struct SharedItems {
     /// ADR-0122 Amendment B: Codex's plugin cache folder for Agora's plugins (`<Codex home>/plugins/cache/agora-shared`), `None`
     /// when no Codex home is known, and then no Codex agent gets a skill.
     codex_cache: Mutex<Option<PathBuf>>,
+    /// ADR-0134 (t-6641): the Codex home of each agent's current launch, as its launch said it ([`Self::set_launch_codex_home`]):
+    /// `Some(home)` an account's folder, `None` the node's own. An agent not here (one taken up after the node started) has its
+    /// plugin where this node last wrote it ([`CODEX_PLUGINS_FILE`]).
+    codex_homes: Mutex<BTreeMap<String, Option<PathBuf>>>,
     /// Held while [`CODEX_PLUGINS_FILE`] is read and written again.
     codex_lock: Mutex<()>,
     /// What the probe found per Codex version, in the order they were probed ([`CODEX_PROBES_FILE`], read at the first launch).
@@ -409,9 +413,9 @@ pub fn codex_plugin(agent: &str) -> String {
 
 /// ADR-0122 Amendment B decision 1: the Codex home an agent's process sees, from the node's own `CODEX_HOME` (`codex_home_var`) when it
 /// is an absolute path, `<home>/.codex` when it is unset or empty; `None` for a relative one (each agent would read it from its own
-/// folder) or when no home is known. The agent inherits the node's environment, and the Codex manifest sets no `CODEX_HOME` and names
-/// no account folder variable (ADR-0134) that would point it elsewhere: whoever adds either makes [`SharedItems::skills_dir_for`] use
-/// that agent's home.
+/// folder) or when no home is known. The agent inherits the node's environment, and the Codex manifest sets no `CODEX_HOME`; a run in
+/// an account folder (ADR-0134, `[accounts] config_dir_env`) has that folder as its home instead, which its launch says
+/// ([`SharedItems::set_launch_codex_home`], t-6641).
 pub fn codex_home(
     codex_home_var: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
@@ -927,6 +931,7 @@ impl SharedItems {
             launcher: agora_platform::own_program().unwrap_or_else(|_| PathBuf::from("agora")),
             sandboxes: Mutex::new(crate::sandbox::Sandboxes::default()),
             codex_cache: Mutex::new(None),
+            codex_homes: Mutex::new(BTreeMap::new()),
             codex_lock: Mutex::new(()),
             codex_probes: Mutex::new(None),
         };
@@ -1491,8 +1496,19 @@ impl SharedItems {
             home.map(|h| h.join("plugins").join("cache").join(CODEX_MARKETPLACE));
     }
 
+    /// ADR-0134 (t-6641): the Codex home `agent`'s launch runs with: `Some(home)` the account folder it was launched in, `None` the
+    /// node's own ([`Self::set_codex_home`]). Said at every launch, before its skills are given.
+    pub fn set_launch_codex_home(&self, agent: &str, home: Option<PathBuf>) {
+        self.codex_homes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(agent.to_string(), home);
+    }
+
     /// The folder `agent`'s shared skills go to for a kind that takes them laid out as `layout`: [`Self::skills_dir`], or for Codex's
-    /// plugin cache the agent's own plugin there (`None` when no Codex home is known, or the agent's id makes no plugin name).
+    /// plugin cache the agent's own plugin there (`None` when no Codex home is known, or the agent's id makes no plugin name). The
+    /// cache is in the Codex home of the agent's launch (ADR-0134, t-6641: an account's own folder when it runs in one); for an agent
+    /// whose launch this node did not see (taken up after the node started), where this node last wrote its plugin.
     pub fn skills_dir_for(
         &self,
         agent: &str,
@@ -1501,12 +1517,39 @@ impl SharedItems {
         if layout != agora_adapters::manifest::SkillsLayout::CodexPluginCache {
             return Some(self.skills_dir(agent));
         }
-        let cache = self
-            .codex_cache
+        let launched = self
+            .codex_homes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()?;
-        Some(cache.join(codex_plugin(agent))).filter(|d| codex_plugin_dir_ok(d))
+            .get(agent)
+            .cloned();
+        let plugin = codex_plugin(agent);
+        let cache = match launched {
+            Some(Some(home)) => home.join("plugins").join("cache").join(CODEX_MARKETPLACE),
+            Some(None) => self
+                .codex_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()?,
+            None => {
+                let written = {
+                    let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    self.codex_written()
+                };
+                match written
+                    .into_iter()
+                    .find(|p| p.file_name() == Some(std::ffi::OsStr::new(&plugin)))
+                {
+                    Some(dir) => return Some(dir).filter(|d| codex_plugin_dir_ok(d)),
+                    None => self
+                        .codex_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()?,
+                }
+            }
+        };
+        Some(cache.join(plugin)).filter(|d| codex_plugin_dir_ok(d))
     }
 
     /// The Codex plugin folders this node wrote and has not removed ([`CODEX_PLUGINS_FILE`]).
@@ -1545,6 +1588,10 @@ impl SharedItems {
     /// `agent`'s shared skills are taken away: its folder in the node's data, and every Codex plugin folder this node wrote for it.
     fn remove_skills(&self, agent: &str) {
         let _ = std::fs::remove_dir_all(self.skills_dir(agent));
+        self.codex_homes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(agent);
         let name = codex_plugin(agent);
         let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut written = self.codex_written();
@@ -3488,6 +3535,59 @@ mod tests {
         s.forget_given("agent-1");
         assert!(s.started_with("agent-1").is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0134 (t-6641): a Codex run in an account folder takes its skills in that folder's plugin cache, an ordinary run in the
+    /// node's. After a node restart (no launch said yet) a taken-up run's plugin is found where this node wrote it, and it goes when the
+    /// run ends.
+    #[test]
+    fn a_codex_run_in_an_account_takes_its_skills_in_that_account_s_plugin_cache() {
+        let d = temp("codex-account");
+        let s = open(&d.join("data"), SharePolicy::default());
+        let codex = agora_adapters::manifest::SkillsLayout::CodexPluginCache;
+        let skill = ShareItem {
+            name: "review".into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            system_prompt: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: b"---\nname: review\ndescription: when reviewing\n---\nrules".to_vec(),
+                }],
+            }),
+        };
+        s.take(word("review", Some(skill), 1, ShareScope::default()));
+        let cache_of = |home: &Path| home.join("plugins").join("cache").join("agora-shared");
+        let node_home = d.join("codex");
+        s.set_codex_home(Some(node_home.clone()));
+        let account = d.join("accounts").join("a1").join("home");
+        let in_account = cache_of(&account).join("shared-with-agents-agent-1");
+        s.set_launch_codex_home("agent-1", Some(account.clone()));
+        s.set_launch_codex_home("agent-2", None);
+        assert_eq!(s.skills_dir_for("agent-1", codex), Some(in_account.clone()));
+        assert_eq!(
+            s.skills_dir_for("agent-2", codex),
+            Some(cache_of(&node_home).join("shared-with-agents-agent-2"))
+        );
+        assert_eq!(s.skills_for("agent-1", "p", "codex", codex, true).len(), 1);
+        assert!(skills_kept_on_disk(&in_account, codex));
+        assert!(!cache_of(&node_home)
+            .join("shared-with-agents-agent-1")
+            .exists());
+        assert_eq!(s.codex_written(), vec![in_account.clone()]);
+        // The node restarts: the run's launch is not said again, and its plugin is found where it was written.
+        let again = open(&d.join("data"), SharePolicy::default());
+        again.set_codex_home(Some(node_home.clone()));
+        assert_eq!(
+            again.skills_dir_for("agent-1", codex),
+            Some(in_account.clone())
+        );
+        // It ends: its plugin in the account's folder goes, and the list with it.
+        again.remove_skills("agent-1");
+        assert!(!in_account.exists());
+        assert!(again.codex_written().is_empty());
     }
 
     /// ADR-0122 Amendment B decisions 1, 3 and 6: a Codex agent's skills go into its own plugin in the Codex home's cache, named by the

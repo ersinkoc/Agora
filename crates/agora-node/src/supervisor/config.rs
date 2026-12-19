@@ -1982,7 +1982,7 @@ impl Supervisor {
 
     /// ADR-0122 step 5: what a fresh launch of `kind` asks for its skills: how its kind takes them, and whether its tool's version loads
     /// them so. Only Codex's plugin cache is probed (its version, once); every other layout was checked when its manifest was written.
-    pub(super) fn skills_ask(&self, kind: &str) -> Option<SkillsAsk> {
+    pub(super) fn skills_ask(&self, id: &AgentId, kind: &str) -> Option<SkillsAsk> {
         let manifest = &self.kinds.get(kind)?.manifest;
         let sk = manifest.skills.as_ref()?;
         let loads = match sk.layout {
@@ -1997,9 +1997,14 @@ impl Supervisor {
             }
             _ => true,
         };
+        // ADR-0134 (t-6641): the launch noted its account before it asks (`launch_account`); a folder not ready now was refused there.
+        let home = (sk.layout == agora_adapters::manifest::SkillsLayout::CodexPluginCache)
+            .then(|| self.run_account_dir(id).ok().flatten().map(PathBuf::from))
+            .flatten();
         Some(SkillsAsk {
             layout: sk.layout,
             loads,
+            home,
         })
     }
 
@@ -2075,8 +2080,13 @@ impl Supervisor {
         sk.env.as_ref()?;
         let dir = match launch {
             SharedLaunch::Fresh => {
-                let given =
-                    self.shared_hook.as_ref()?(id, project, kind, false, self.skills_ask(kind))?;
+                let given = self.shared_hook.as_ref()?(
+                    id,
+                    project,
+                    kind,
+                    false,
+                    self.skills_ask(id, kind),
+                )?;
                 if given.skills.is_empty() {
                     return None;
                 }

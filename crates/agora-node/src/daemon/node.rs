@@ -895,8 +895,12 @@ impl Node {
                     } else {
                         Vec::new()
                     };
-                    let layout = skills.map(|s| s.layout);
-                    let given_skills = match skills {
+                    let layout = skills.as_ref().map(|s| s.layout);
+                    // ADR-0134 (t-6641): a Codex run in an account folder takes its skills in that folder's plugin cache.
+                    if let Some(s) = &skills {
+                        for_hook.set_launch_codex_home(agent, s.home.clone());
+                    }
+                    let given_skills = match &skills {
                         Some(s) => for_hook.skills_for(agent, project, kind, s.layout, s.loads),
                         // ADR-0155 point 11 (t-2983): a kind in the mesh that takes no skills names those of its scope as not given.
                         None => {

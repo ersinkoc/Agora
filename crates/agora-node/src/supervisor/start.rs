@@ -1260,7 +1260,7 @@ impl Supervisor {
                     if let Some(given) = self
                         .shared_hook
                         .as_ref()
-                        .and_then(|h| h(id, project, kind, false, self.skills_ask(kind)))
+                        .and_then(|h| h(id, project, kind, false, self.skills_ask(id, kind)))
                     {
                         if !given.skills.is_empty() {
                             argv.extend(
@@ -1350,7 +1350,7 @@ impl Supervisor {
             if let Some(given) = self
                 .shared_hook
                 .as_ref()
-                .and_then(|h| h(id, project, kind, takes_servers, self.skills_ask(kind)))
+                .and_then(|h| h(id, project, kind, takes_servers, self.skills_ask(id, kind)))
             {
                 if !given.servers.is_empty() {
                     let file = given.servers_file;
