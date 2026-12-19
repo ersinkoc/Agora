@@ -3,9 +3,9 @@
 Status: the node keeps forwards and relays their connections, on its control socket and through its hub link. The messages, codes, frame kinds and signing
 domain exist (`schema/agora/v1/preview.proto`, `docs/specs/protocol.md` "Preview"). A node answers `PreviewOpen`, `PreviewClose` and
 `PreviewList`, checks every rule below, records `PreviewChanged`, and relays `PreviewConnect` on a dynamic stream of its control socket
-(`crates/agora-node/src/preview.rs`, `preview_relay.rs`) and carries them through its hub link (`uplink_client.rs`). No hub or window
-sends these messages yet. The node offers capability `preview.v1`; the hub step (3) adds it to the hub's list and decides who may
-connect (the node accepts a routed `PreviewConnect` for an open forward from its hub, as it accepts a terminal subscription).
+(`crates/agora-node/src/preview.rs`, `preview_relay.rs`) and carries them through its hub link (`uplink_client.rs`). The node and hub
+offer `preview.v1`. The hub routes the window's open, close and list commands, checks who may enter a preview and issues
+`PreviewConnect` itself when a connection arrives on the preview's origin.
 
 ## What it is
 A **forward** is a named, owner-approved path from the window to one port on the **loopback** of one node (`127.0.0.1` or `::1`), for a limited time. The window
@@ -62,9 +62,10 @@ it would hand the window that trust; that is why those ports are refused even fo
   grant never stands in for the signature.
 - Through the hub, an open needs a device signature over `preview-action-v1` (protocol.md: length-prefixed fields, a single-use nonce kept until its expiry, at most 5 minutes ahead), verified by the node, never by the hub. A suggestion never opens anything.
 - `PreviewClose` with `all` and a `forward_id`, or with neither, is `protocol.invalid_message {field: forward_id}`.
-- Stream budgets: `max_chunk_bytes` 16384, `window_bytes` 262144 of credit per direction, optional rate and total ceilings (none by
-  default); over any of them the stream ends with `PreviewEnd.reason`. Preview bytes are the lowest priority and never delay terminal
-  bytes (ADR-0022).
+- Stream budgets: `max_chunk_bytes` 16384 and `window_bytes` 262144 of credit per direction. The rate counts both directions on
+  one connection each second. The total counts both directions on all connections over the forward's lifetime. Both default to
+  zero (unlimited). With a rate set, a reply chunk that fits a fresh second can wait for it. A chunk from the window that would
+  exceed the rate, a reply chunk larger than the rate, or either direction exceeding the total ends the connection with `BUDGET`.
 - Forward ids are `fwd-` and 128 random bits in hex: nobody finds one by counting; it is known only where the forward is listed or
   announced. Until the hub step (3) decides who may connect, a routed `PreviewConnect` is authorised by the hub alone (the node checks
   that the forward is open and its port still allowed), and the connection can send anything to the program, a `POST` included.
@@ -75,7 +76,8 @@ it would hand the window that trust; that is why those ports are refused even fo
   ends with `POLICY`. Closing, expiry and the node's stop end the live connections with `CLOSED`, `EXPIRED` and `NODE_STOPPED`.
 - Priority on the hub link: preview frames wait in one 16-frame queue sent only while no answer and no terminal frame waits. Under a
   steady terminal flood that queue fills and every bridge waits to send; a waiting bridge notices the hub's close only when the queue
-  moves (or the link ends), so its threads and its place under the caps stay held until then.
+  moves (or the link ends), so its threads and its place under the caps stay held until then. Priority cannot reorder bytes
+  already queued for transmission.
 
 ## The hub's part (ADR-0088 Amendment A, `crates/agora-hub/src/preview_gate.rs`, `preview_net.rs`)
 - **Origins.** A pool of the hub's ports (`agora hub run --preview-ports FIRST-LAST`, default the 16 after its own), one per carried
