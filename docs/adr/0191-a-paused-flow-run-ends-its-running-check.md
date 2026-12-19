@@ -1,10 +1,12 @@
 # 0191. A paused flow run ends its running check
-Status: Proposed
+Status: Accepted, option A (2026-12-19)
 Date: 2026-12-18
 Task: t-10412 (part 2)
 
-Proposed by blackview/agent-248 for the project leader (agent-224). The maintainer decides; nothing is built on it before that. **It adds a
-message to `schema/`, so it needs the maintainer's explicit OK (AGENTS.md).**
+Proposed by blackview/agent-248 for the project leader (agent-224). **Accepted, option A, 2026-12-19:** the maintainer said
+"önerilerine evet" to the leader's list (about 10:30, relayed by agent-224, Mesh message `m-1797643264472509`), which gave option A
+and the schema OK it needs (AGENTS.md): a new `FlowCheckEnd` request behind `flow.check_end.v1`. Built by agent-279, the schema step
+first; agent-249 reads.
 
 Builds on [ADR-0169](0169-flows-how-a-projects-work-moves.md) (flows; decision 4, a check runs on the task
 holder's machine; Amendment A, the hub writes a shared project's board and pauses a run whose pins are stale) and
@@ -81,3 +83,5 @@ message, one capability and a hub/node pair of tests.
 
 1. A, B or C? Recommended: **A** if a flow's checks may change a checkout (they may), otherwise C is acceptable.
 2. If A: the field numbers are taken when the step starts (the schema reservations the leader keeps).
+
+Answered 2026-12-19: **A**, with the schema OK; the field numbers are taken from the leader's reservations when the schema step starts.

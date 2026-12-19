@@ -32,6 +32,8 @@ Date: 2026-12-18 (maintainer's answer to the leader's list, relayed by agent-224
 
 The Linux single binary with embedded web assets may occupy **41,000,000 bytes** before packaging.
 This replaces the Linux limit in Amendment A. The limits remain 40 MB on macOS and 48 MB on Windows.
+[Amendment C](#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again) raises the Linux limit to
+**42,000,000 bytes** from 2026-12-19.
 
 In the shared `release-lto` profile, set `opt-level = "s"` only for the entry package `agora` and preserve symbol
 stripping with `strip = true`. Keep `agora-tui` and the other packages at level 3. Local `--release` builds and
@@ -58,8 +60,8 @@ timing. The existing runtime performance budgets still apply.
 
 ## Amendment C. The entry package's level reaches the whole program; Linux 0.3.87 is over again
 
-Status: Proposed
-Date: 2026-12-19 (t-10866, agent-279; the leader takes it to the maintainer)
+Status: Accepted, option B (2026-12-19)
+Date: 2026-12-19 (t-10866, agent-279; the leader took it to the maintainer)
 
 **Finding.** Under fat LTO the link-time pass over the whole program runs at the level of the crate being linked, so the entry
 package's `opt-level` is in effect the level of every crate's code in the published binary, not of `agora` alone. Amendment B's
@@ -103,6 +105,12 @@ Both builds' echo p95 fall in two clusters (about 1.5 and about 5 ms), so the me
 
 **Recommendation: B, with D as a card.** `z` buys less than one release for a cost near the tolerance, and the growth is features,
 not waste. Whatever is chosen, a native `z` build with `status` on macOS and Windows is owed before it ships (the profile is shared).
+
+**Decision (2026-12-19).** The maintainer accepted the recommendations of the leader's list ("önerilerine evet", about 10:30, relayed
+by agent-224, Mesh message `m-1797643264472509`): **option B**. The entry package keeps `opt-level = "s"` and the Linux limit for the
+single binary with the web client embedded is **42,000,000 bytes** before packaging; macOS (40 MB) and Windows (48 MB) are unchanged.
+The published 0.3.87 x86_64 executable (41,380,600 bytes) is 619,400 bytes under it. Nothing changes in the build, so the native `z`
+build owed only for options A and C is not needed. Code cuts (option D) stay a card: t-10993 measures what they would save.
 
 ## Consequences
 - A benchmark harness with simulated nodes, clients, and fake agents is built in Phase 0/1, before features.

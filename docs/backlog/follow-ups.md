@@ -20,12 +20,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "Confined to its folder, no network" (`agent-confined-offline`) claims more than Linux does (agent-249's review S1): the machine's
   offline mode (`OfflineConfinement`) is not in its snapshot, so the label cannot say which machine it is; carrying it needs a schema
   field (asked of the leader with t-10724's NodeSnapshot fields).
-- **Linux x86_64 release exceeds the binary size budget** (t-10509, t-10866, 2026-12-19).
-  The [published 0.3.87 executable](../design/performance.md#binary-size-with-web-assets) is 41,380,600 bytes,
-  380,600 above the ADR-0022 Amendment B limit (0.3.86: 113,976). The options, measured, wait for the maintainer in
-  [ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
-  (`z` on the entry package, a 42 MB limit, or both; code cuts as a card). The stable sort in `LocalBoards::handover_rows` (22,898
-  bytes) is among the unmeasured cuts; preserve the order of tied rows.
+- **Code cuts for the Linux binary (ADR-0022 Amendment C, option D)** (t-10866, t-10993, 2026-12-19). The maintainer took option B:
+  the Linux limit is 42,000,000 bytes and the published 0.3.87 executable (41,380,600) is 619,400 under it, about two releases of the
+  recent growth. Code cuts stay a card (t-10993 measures them): `Manifest`'s derived TOML reader (`visit_map`, 228,884 bytes; 550,151 in
+  the family), the protocol's `prost` code, the largest closure of `Node::start_inner` (the `agora-supervise` loop, 131,161 bytes) and
+  the stable sort in `LocalBoards::handover_rows` (22,898 bytes; preserve the order of tied rows).
 
 - **The window's start path: two splits priced, neither taken** (t-10969, 2026-12-19; the leader: record, not now). The cached first load
   at CPU ×4 is 243 to 248 ms against 500 ([numbers](../design/performance.md#which-load-is-the-cached-first-load-t-10969-2026-12-19)),

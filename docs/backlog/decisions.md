@@ -10,7 +10,10 @@ from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "A
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
 Amendment F (0db734784) and the typing chip's move (t-4403). On 2026-12-08 the maintainer accepted ADR-0100 Amendment A option (b)
 and the macOS shutdown decision. On 2026-12-19 the maintainer approved the web window's first-load budget at 776,000 bytes gzip and the session's at 987,000 ("web bütçesine onayımı aldın say, evet onaylıyorum"), built in the same commit and recorded in [performance.md](../design/performance.md#the-web-bundles-size-t-6516-2026-12-12). The [macOS measurements and shutdown ordering fix](../design/macos-shutdown-notice.md)
-(t-4623 and t-4639) confirmed that the tested checkpoint works without a GUI hook.
+(t-4623 and t-4639) confirmed that the tested checkpoint works without a GUI hook. On 2026-12-19 the maintainer also took option B of
+[ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
+("önerilerine evet"): the entry package stays at `s` and the Linux binary limit is 42,000,000 bytes, recorded in the ADR and
+[performance.md](../design/performance.md) in the same commit; code cuts stay a card (t-10993).
 Closed 2026-12-09 ("18: kapat"): the macOS keychain prompt
 after a desktop update (option (d); the window kept its device key across 0.3.61 → 0.3.62, t-4589, 912a40f4e; the full item is in
 this page's history at 3284eebb2).
@@ -20,22 +23,6 @@ this page's history at 3284eebb2).
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
-
-### 2026-12-19 · The Linux release is over its size limit again (ADR-0022 Amendment C, t-10866)
-
-The published 0.3.87 x86_64 executable is 41,380,600 bytes, 380,600 over the 41 MB limit; releases grow about 270–370 KB each, spread
-over many modules. Under fat LTO the entry package's `opt-level` reaches all code, so Amendment B's "other packages at level 3" does
-not hold (the shipped `s` costs the board draw 1.6 %, inside the tolerance). Options: A `z` on the entry package (130 KB under;
-draw +1.2 %, node CPU per MB +3 % with four panes), **B** keep `s` and raise the Linux limit to 42,000,000 (recommended; about two
-releases of room), C both, D code cuts as a card. See
-[ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again).
-
-### 2026-12-18 · A paused flow run ends its running check (ADR-0191, t-10412 part 2)
-
-A pin cleared or edited with no restart pauses a shared flow's run on the hub and tells the node nothing, so the check runs to its end
-(its answer is dropped). Options: **A** a new `FlowCheckEnd` request from the writer, behind a capability `flow.check_end.v1` (schema;
-recommended), B reuse `FlowStop` with `task_id` (no: it means the owner's Stop), C do nothing (the loss is bounded). Needs the maintainer's
-schema OK for A. See [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md).
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
@@ -71,6 +58,13 @@ is Accepted with option A: on a board with Review, a dependency whose report wai
 depends on it (claim, Give, `task_take_next`, a transfer), never for finishing it (Accept and Mark done wait for each dependency to be
 Done). On every board with Review, no switch. The schema additions are approved: `TaskFields.waits_on_review` 11 and the capability
 `board.review_deps.v1`; `waits` keeps meaning "`task_claim` refuses it". Built by agent-42 (t-10995), schema step first; reader agent-249.
+
+### 2026-12-19 · A paused flow run ends its running check (ADR-0191, t-10412 part 2)
+
+The maintainer answered "önerilerine evet" (relayed by agent-224, 19 December, about 10:30). [ADR-0191](../adr/0191-a-paused-flow-run-ends-its-running-check.md)
+is Accepted with option A: when the hub pauses a shared flow's run (a pin cleared or edited with no restart), the writer sends the task
+holder's node a new `FlowCheckEnd` request, behind the capability `flow.check_end.v1`, and the node ends the check it runs for that
+task. The schema addition is approved. Built by agent-279, schema step first; reader agent-249.
 
 ### 2026-12-18 · A keystroke is not held behind a preview on a slow link (ADR-0193, t-10803)
 

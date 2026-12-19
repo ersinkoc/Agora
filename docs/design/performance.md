@@ -32,7 +32,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Node | 50 concurrent agent terminals; idle CPU ≤ 1%; ≤ 50 MB base + ≤ 10 MB per terminal (default scrollback) |
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
-| Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 41 MB on Linux, ≤ 40 MB on macOS (ADR-0022 Amendments A and B) |
+| Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 42 MB on Linux, ≤ 40 MB on macOS (ADR-0022 Amendments A, B and C) |
 | Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 776 kB gzip, both together (a window opened with a session) ≤ 987 kB gzip, the Office's chunk ≤ 221 kB gzip, the whole app ≤ 1.76 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
@@ -840,7 +840,7 @@ the load average between 3 and 7 (11 at the very end), with no cargo or browser 
 
 | Metric | Result | Budget |
 | --- | --- | --- |
-| Binary with the web build | 41,380,600 bytes | ≤ 41,000,000 on Linux: **over** (known; see "Binary size with web assets" below and ADR-0022 Amendment C) |
+| Binary with the web build | 41,380,600 bytes | ≤ 41,000,000 on Linux then: **over**; inside the 42,000,000 of ADR-0022 Amendment C, accepted 2026-12-19 |
 | Node cold start (`agora-bench footprint`, 50 terminals, 3 runs; warm 10 terminals) | 120 to 129 ms (warm 133 ms) | ≤ 200 ms |
 | Node base memory | 15.8 to 16.9 MB (warm 15.8) | ≤ 50 MB |
 | Memory per idle / busy terminal | 0.18 to 0.19 / 3.92 to 3.93 MB | ≤ 10 MB |
@@ -986,11 +986,12 @@ of it is the index pass over English's 5,304 entries, about 13 ms at ×4; parsin
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
-sets a Linux limit of 41,000,000 bytes before packaging. The published `release-lto` build optimizes only the
+set a Linux limit of 41,000,000 bytes before packaging; [Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
+raised it to 42,000,000 on 2026-12-19 (option B: the entry package stays at `s`). The tables below compare with the limit of their day. The published `release-lto` build optimizes only the
 `agora` entry package for size (`opt-level = "s"`). The TUI and all other packages stay at level 3.
 Under fat LTO that is not what happens: the link-time pass over the whole program runs at the entry package's level, so every
 crate's code is in effect at `s` ([ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again),
-Proposed, t-10866). The board draw measured through such a link is 1.6 % slower than with no override, inside the 3 % tolerance.
+t-10866, accepted with option B). The board draw measured through such a link is 1.6 % slower than with no override, inside the 3 % tolerance.
 With package overrides, Cargo 1.99.1, pinned in `rust-toolchain.toml`, needs explicit `strip = true` to
 preserve symbol stripping. Local `--release` builds and ordinary benchmarks keep their previous settings.
 
