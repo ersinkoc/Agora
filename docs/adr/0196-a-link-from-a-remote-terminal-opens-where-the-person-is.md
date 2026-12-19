@@ -315,6 +315,14 @@ agent-14 reads the preview and desktop parts. These constraints from agent-249's
    process environment.
 6. **`redirect_uri`** is percent-decoded and parsed before its host and port are read; one that does not parse is no callback.
 
+Two more from agent-224 for the build:
+- **Field numbers** (reserved from `origin/main`, one schema step for (B) and (D) together): `Event` 143 `open_url_offered`, 144
+  `browser_seen`, 145 `browser_gone`; `CommandRequest` 234 `open_url_take`, 235 `browser_close`; `CommandOk` 112 `open_url_taken`. The
+  capabilities are `open_url.v1` and `browser.seen.v1` (a node that reports browsers and takes `BrowserClose`).
+- **`links.open_in` in this build** lives in the node's configuration, set on that machine with `agora node config`. The window shows it
+  read-only. It is not changed from the window here, because a node policy needs a device-signed command (ADR-0020), and that signed
+  window setting is a later small amendment.
+
 ## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?
