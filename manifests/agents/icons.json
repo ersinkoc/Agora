@@ -1,10 +1,13 @@
 {
   "format": 1,
-  "about": "The window's mark for each agent kind that is not a registry kind (those carry their own): a kind id here names an icon in registry/icons/ (the ACP registry's own, vendored and reviewed with it, ADR-0092). The bundled kinds first, then the usual ids of hand-made manifests for the same tools. A kind with no line here shows its first letter.",
+  "about": "The window's mark for each agent kind that is not a registry kind (those carry their own): a kind id here names an icon in icons/ (a tool's own mark that is not in the ACP registry, one colour, its source in `sources`) or else in registry/icons/ (the ACP registry's own, vendored and reviewed with it, ADR-0092). The bundled kinds first, then the usual ids of hand-made manifests for the same tools. A kind with no line here shows its first letter.",
   "kinds": {
     "claude-code": "claude-acp",
     "codex": "codex-acp",
     "opencode-acp": "opencode",
+    "wrongstack": "wrongstack",
+    "wrongstack-acp": "wrongstack",
+    "antigravity-acp": "gemini",
     "claude": "claude-acp",
     "claude-acp": "claude-acp",
     "codex-acp": "codex-acp",
@@ -13,5 +16,8 @@
     "gemini-cli": "gemini",
     "antigravity": "gemini",
     "goose": "goose"
+  },
+  "sources": {
+    "wrongstack": "WrongStack's five-block mark, website/public/wrongstack-mark.svg of https://github.com/WrongStack/WrongStack at 272a5a6c7feb9cb4b9e763147c2071a9124a247d (MIT, Copyright (c) 2026 ECOSTACK TECHNOLOGY OU), its two colours drawn as one"
   }
 }
