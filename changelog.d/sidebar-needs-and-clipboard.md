@@ -1,0 +1,1 @@
+- The right sidebar now holds only Needs you and Clipboard (Alt+Shift+1 and 2). Changes, Projects, Team chat and Usage have their own places in the icon bar, so Alt+Shift+3 to 6 no longer open sidebar tabs. The old frame keeps its six tabs for now.

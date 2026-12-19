@@ -75,7 +75,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `attention.next` (sizi bekleyen sıradaki ajan) | N |
 | `window.agents` (ajan listesini gösterir veya gizler) | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Alt+1 … Alt+9 |
-| `side.place-1` … `side.place-6` | Alt+Shift+1 … Alt+Shift+6 |
+| `side.place-1` … `side.place-6` (sağ kenar çubuğunda 1 Sizi bekleyenler, 2 Kopyalar; 3 ile 6 eski çerçevenin) | Alt+Shift+1 … Alt+Shift+6 |
 | `window.safe-mode` (sabit) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |
 | `window.zoom-in`, `window.zoom-out`, `window.zoom-reset` (yalnızca masaüstü uygulamasında tüm sayfanın boyutu) | Ctrl+=, ⌘=; Ctrl+-, ⌘-; Ctrl+0, ⌘0 |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | yok |

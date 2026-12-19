@@ -85,7 +85,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   const gives = useGiveNoticeCount();
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
   // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
-  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }).filter((x) => x.id !== without);
+  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 }, tabs).filter((x) => x.id !== without);
   const active = resolveTab(tab, items);
   const label = t(items.find((x) => x.id === active)?.labelKey ?? 'attention-title');
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.
@@ -103,14 +103,18 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   useSelectionSlide(rail, ".rail__btn[aria-selected='true']", open ? active : undefined, 'rail__ghost');
   // The side panel's commands (docs/ux/keybindings.md): Alt+Shift+1 to 6 by default open the subject at that place of the rail; the
   // same key again closes the panel.
+  // A key keeps its subject (its `slot`) when a tab is left out (S5, agent-272: shifting keys confused people).
   useCommands(Object.fromEntries(Array.from({ length: 6 }, (_, i) => {
-    const item = items[i];
+    const item = items.find((x) => x.slot === i + 1);
     return [`side.place-${i + 1}`, { run: () => { if (item) press(item.id); }, available: !!item, label: item ? t('keys-cmd-side-named', { name: t(item.labelKey) }) : undefined }];
   })));
   const keymap = useKeymap();
   // The arrow keys walk the rail (a vertical tab list: Up and Down, Home and End; the tab form's row: the inline arrows); Escape closes
   // the drawer and returns to its icon.
   const across = tabs && open;
+  // One subject only (the shell's sidebar on the Needs you place, S5): the header already names it, so the open panel has no tab row and
+  // is named by its header; the closed rail keeps its icon, and its key still works.
+  const tabRow = across && items.length > 1;
   const railKey = (e: ReactKeyboardEvent<HTMLElement>) => {
     const list = [...(rail.current?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])];
     const at = list.indexOf(document.activeElement as HTMLElement);
@@ -122,13 +126,13 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
     if (to !== undefined) { e.preventDefault(); list[to]?.focus(); }
   };
   // One subject's tab, on the rail or in the tab form's row: its name and count, its key, the subject open or not.
-  const tabButton = (x: (typeof items)[number], i: number) => {
+  const tabButton = (x: (typeof items)[number]) => {
     const text = t(x.labelKey);
     const selected = open && active === x.id;
     const count = x.badge ? ` (${x.badge})` : '';
-    const key = shownKey(keymap, `side.place-${i + 1}`);
+    const key = shownKey(keymap, `side.place-${x.slot}`);
     return <button key={x.id} id={`rail-${x.id}`} type="button" role="tab" aria-selected={selected} aria-controls={selected ? 'inspector-panel' : undefined} aria-label={railLabel(text, x.badge)}
-      aria-keyshortcuts={ariaKey(keymap, `side.place-${i + 1}`)} tabIndex={selected || (!open && active === x.id) ? 0 : -1} data-tip={key ? `${text}${count} · ${key}` : `${text}${count}`}
+      aria-keyshortcuts={ariaKey(keymap, `side.place-${x.slot}`)} tabIndex={selected || (!open && active === x.id) ? 0 : -1} data-tip={key ? `${text}${count} · ${key}` : `${text}${count}`}
       className="rail__btn" onClick={() => press(x.id)}>
       <Icon name={x.icon} className="size-[1.125rem]" />
       {!!x.badge && <span aria-hidden className={`rail__badge${x.alert ? ' rail__badge--alert' : ''}`}>{badgeText(x.badge)}</span>}
@@ -136,13 +140,13 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
   };
 
   return <aside className={`inspector${tabs ? ' inspector--tabs' : ''}`} aria-label={t('console-activity')} data-open={open}>
-    {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role="tabpanel" aria-labelledby={`rail-${active}`}
+    {open && <section ref={panel} tabIndex={-1} className="inspector__panel" id="inspector-panel" role={across && !tabRow ? 'region' : 'tabpanel'} aria-labelledby={across && !tabRow ? 'inspector-title' : `rail-${active}`}
       onKeyDown={(e) => { if (e.key === 'Escape' && e.currentTarget.contains(e.target as Node)) { e.stopPropagation(); close(); } }}>
       <div className={`flex ${tabs ? 'h-10' : 'h-9'} flex-none items-center justify-between gap-2 border-b border-line ps-3 pe-1`}>
-        <h2 className="panel-title">{label}</h2>
+        <h2 id="inspector-title" className="panel-title">{label}</h2>
         <button type="button" className="ide-iconbtn" onClick={close} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="close" /></button>
       </div>
-      {across && <nav ref={rail} className="inspector__tabs" role="tablist" aria-orientation="horizontal" aria-label={t('ide-details')} onKeyDown={railKey}>
+      {tabRow && <nav ref={rail} className="inspector__tabs" role="tablist" aria-orientation="horizontal" aria-label={t('ide-details')} onKeyDown={railKey}>
         {items.map(tabButton)}
       </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">

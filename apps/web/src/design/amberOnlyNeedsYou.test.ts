@@ -62,7 +62,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
 // Not amber: the rail's Needs you tab, whose id is the word `'needs'` too. Each file's count is exact, so a tone added beside a tab id fails
 // here as any other would.
 const TAB_ID: Record<string, { uses: number; why: string }> = {
-  'components/rail.ts': { uses: 4, why: "the tab id: in the RailTab type, the tab's entry, the fallback tab and the tab order" },
+  'components/rail.ts': { uses: 5, why: "the tab id: in the RailTab type, the tab's entry in the shell's sidebar and in the old frame's rail, the fallback tab and the tab order" },
   'components/Inspector.tsx': { uses: 4, why: 'the tab id: opening the Needs you tab and showing its list; no move to it while it is left out (t-5470)' },
   'components/Console.tsx': { uses: 8, why: 'the tab id: the first tab, and the tab left out on the Needs you place (t-5470, with its place id); and Review and the status bar count opening it; the shell going to the Needs you place, and the side card\'s Review going to its request there (t-4475); the Office\'s "in the sidebar" line opening it (t-4478)' },
   'shell/nav.ts': { uses: 1, why: 'the place id: Needs you among the places this browser may remember (t-3703)' },

@@ -23,6 +23,15 @@ describe('the right panel rail', () => {
     expect(railItems({ ...counts, hasUsage: true }).map((x) => x.id)).toEqual(['needs', 'changes', 'board', 'messages', 'clipboard', 'usage']);
     expect(bindingLabel(parseBinding(commandById('side.place-6')?.keys[0]) ?? [], false)).toBe('Alt+Shift+6');
   });
+  it('keeps only Needs you and Clipboard in the window shell, each on its own key whatever else is offered (ADR-0024 Amendment C S5)', () => {
+    // The old frame's rail keeps the six, by place; the shell's sidebar does not repeat the subjects that are places now.
+    expect(railItems({ ...counts, hasUsage: true }).map((x) => x.slot)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(railItems({ ...counts, hasUsage: true }, true).map((x) => [x.id, x.slot])).toEqual([['needs', 1], ['clipboard', 2]]);
+    expect(railItems(counts, true)[0]).toMatchObject({ badge: 2, alert: true });
+    // A subject saved from the old six that the shell no longer offers opens Needs you.
+    for (const gone of ['changes', 'board', 'messages', 'usage'] as const) expect(resolveTab(gone, railItems(counts, true))).toBe('needs');
+    expect(resolveTab('clipboard', railItems(counts, true))).toBe('clipboard');
+  });
   it('carries the counts as badges and marks only Needs you as an alert', () => {
     const items = railItems(counts);
     expect(items.map((x) => x.badge)).toEqual([2, 3, undefined, 0, undefined]);

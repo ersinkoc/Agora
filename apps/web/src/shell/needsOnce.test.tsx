@@ -56,13 +56,24 @@ describe('the Needs you place says what needs you once (t-5470)', () => {
 
   it('leaves the Needs you tab out of the right sidebar there, opening on the next subject without saving it', () => {
     const onTab = vi.fn();
-    const draw = (without?: 'needs') => act(() => root.render(<Inspector tabs open attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]}
+    const draw = (without?: 'needs', open = true) => act(() => root.render(<Inspector tabs open={open} attention={[]} approvals={[]} changed={[]} boards={[]} messages={[]} projects={[]}
       onOpen={() => {}} onResolve={() => {}} onOpenChange={() => {}} tab="needs" onTab={onTab} {...(without ? { without } : {})} />));
     draw();
     expect(host.querySelector('#rail-needs')).not.toBeNull();
+    // Two subjects: a row of tabs, the panel named by its tab.
+    expect(host.querySelectorAll('#inspector-panel [role="tab"]')).toHaveLength(2);
+    expect(host.querySelector('#inspector-panel')?.getAttribute('aria-labelledby')).toBe('rail-needs');
     draw('needs');
     expect(host.querySelector('#rail-needs')).toBeNull();
-    expect(host.querySelector('#rail-changes')?.getAttribute('aria-selected')).toBe('true');
+    // ADR-0024 Amendment C S5: the shell's sidebar has Needs you and Clipboard only, so it opens on Clipboard; with one subject left the
+    // header names it, so there is no tab row and the panel is a region named by its header.
+    expect(host.querySelector('#inspector-panel [role="tablist"]')).toBeNull();
+    const panel = host.querySelector('#inspector-panel');
+    expect(panel?.getAttribute('role')).toBe('region');
+    expect(host.querySelector(`#${panel?.getAttribute('aria-labelledby') ?? 'none'}`)?.textContent).toBe('Clipboard');
+    // Closed, the rail keeps Clipboard's icon, on its own key.
+    draw('needs', false);
+    expect(host.querySelector('#rail-clipboard')?.getAttribute('aria-keyshortcuts')).toBe('Alt+Shift+2');
     expect(onTab).not.toHaveBeenCalled();
   });
 });

@@ -62,7 +62,8 @@ default, the shell. A window narrower than 700 px keeps the phone's layout eithe
   sections it can use.
 - **Right sidebar** (t-3974 part 1, the maintainer's request; [shell-chrome.md](shell-chrome.md#right-sidebar)): the old frame's right
   panel in a column of its own beside the main area, never over it. Open, it has the subject's title and a close button, a row of
-  icon tabs (Needs you, Changes, Projects, Team chat, Usage, with their counts and Alt+Shift+1…5), then the subject, at the width
+  icon tabs (Needs you with its count, Alt+Shift+1, and Clipboard, Alt+Shift+2: the other subjects are places since ADR-0024
+  Amendment C S5), then the subject, at the width
   dragged on its inner edge (320 px at first; a double-click resets it). Closed, a 44 px rail of the same icons stays; one opens it
   on that subject, and the top bar's switch beside Lock opens and closes it.
   - **Remembered:** the subject and the width in this browser. Open or closed is remembered per place (t-4267): Board and the Office
