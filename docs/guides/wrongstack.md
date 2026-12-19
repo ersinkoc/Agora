@@ -158,11 +158,12 @@ word `standby` in its probe answer (ADR-0190 Amendment B, W0). The machine reads
 permissions, tools, the model or policy. WrongStack takes it only from the mesh server it adopted, and writes each one and its outcome
 to its session journal as a `host_notice` event.
 
-**Who sent it is told (being built).** ADR-0190 Amendment B also brings the wake's outcome back to the sender and the window:
-- the window's unread mark says "started" or "accepted, waiting";
-- the sender gets a short notice (`delivery_outcome`) with the outcome in fixed words.
+**Checking a wake.** While messages are unread, point to the agent's unread count or focus it in the pane header. Its explanation
+says whether the last accepted wake started a turn or is still waiting. The same information appears in the card field
+"Why messages are waiting". The reason messages are waiting can change after the acknowledgement. Reading the messages clears
+the result. Older connections can show only the reason.
 
-The protocol part is on main (498430680, 224f36ee1); the machine, hub and window steps follow (t-11380).
+The sender's short notice (`delivery_outcome`) is being built (ADR-0190 Amendment B).
 
 ## 3. Model to model: the mesh tools
 
@@ -217,7 +218,7 @@ The model inside WrongStack reaches other agents through the `agora-mesh` MCP se
   (`docs/ux/main-window.md`).
 - **What it runs.** Its provider, model and effort follow what the run reports (version 2), then its start settings.
 - **Its role.** Team roles (leader, developer, reviewer) show on its row as on any agent's.
-- **Wake outcome.** Once the window step of ADR-0190 Amendment B lands, the unread mark says whether the wake started a turn.
+- **Wake outcome.** The unread count's explanation says whether the wake started a turn.
 - **Links.** A program in an agent's terminal or a Shell that opens a web link offers it in your window: "<agent> wants to open
   <host/path>" (ADR-0196, `BROWSER` and the `xdg-open` stand-ins). Set `links.open_in = here` in the machine's policy to keep the
   machine's own browser. The stand-ins reach the machine through a pair of their own, `AGORA_OPEN_URL_SOCKET` and
@@ -257,7 +258,6 @@ These are the project's rules for people and agents that work beside a WrongStac
 - **`wstack doctor`.** Under host mode it checks the report socket, the mesh server (with `workspace_status`, never `inbox`) and whether
   `mesh.onNotify` will start a turn. Its new checks are part of the unreleased fixes above.
 - **Session hosts outlive their agents.** `wrongstack-desktop-native --session-host` processes stay after their agent was stopped.
-- **The wake outcome.** ADR-0190 Amendment B's machine, hub and window steps are being built (t-11380).
 - **A session switch in the middle of a run.** A `resume` or `clear` inside WrongStack is not followed yet. The run keeps the first
   session id it reported, because WrongStack's session files do not prove that a new id belongs to this run (ADR-0190 build note,
   slices 2 and 3).

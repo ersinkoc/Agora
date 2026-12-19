@@ -70,6 +70,19 @@ describe('the unread chip', () => {
   });
 });
 
+it('shows a wake alongside its reason and keeps the tile compact in either language', () => {
+  const agent = { ...idle, unreadWakeOutcome: 2 as const, unreadWakeReason: 4 };
+  act(() => root.render(<UnreadChip agent={agent} />));
+  expect(host.textContent).toBe('3 unread · Busy');
+  expect(host.querySelector('[data-unread]')?.getAttribute('aria-label')).toContain('someone is typing. A wake-up was accepted. Its turn has not started yet');
+  setLanguage('tr');
+  act(() => root.render(<UnreadChip agent={agent} nested />));
+  expect(host.textContent).toBe('3 okunmamış');
+  expect(host.querySelector('[data-unread]')?.getAttribute('title')).toContain('Tur henüz başlamadı');
+  act(() => root.render(<UnreadChip agent={{ ...idle, unreadWakeOutcome: 1 }} />));
+  expect(host.querySelector('[data-unread]')?.getAttribute('data-tip')).toContain('bir tur başlattı');
+});
+
 it('explains why messages wait without losing the open action or widening a nested tile', () => {
   const agent = { ...idle, unreadWakeReason: 1 };
   act(() => root.render(<UnreadChip agent={agent} onOpen={() => {}} />));

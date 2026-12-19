@@ -28,13 +28,22 @@ export function teamUnread(fleet: readonly Pick<AgentTileModel, 'unreadMessages'
   return keys.size + rest;
 }
 
+type Wake = Pick<AgentTileModel, 'unreadWakeReason' | 'unreadWakeOutcome'>;
+
+/** The latest acknowledged wake and the current estimate of why mail waits are independent. */
+export function wakeDetails({ unreadWakeReason: reason, unreadWakeOutcome: outcome }: Wake): string {
+  const why = reason && reason >= 1 && reason <= 5 ? t('agent-unread-why', { reason }) : '';
+  return [why, outcome ? t('agent-unread-outcome', { outcome }) : ''].filter(Boolean).join('. ');
+}
+
 /** "N unread", its full meaning as its name and tooltip. */
-export function UnreadChip({ agent, nested, onOpen }: { agent: Pick<AgentTileModel, 'unreadMessages' | 'closed' | 'unreadWakeReason'>; nested?: boolean; onOpen?: () => void }) {
+export function UnreadChip({ agent, nested, onOpen }: { agent: Pick<AgentTileModel, 'unreadMessages' | 'closed'> & Wake; nested?: boolean; onOpen?: () => void }) {
   if (!showsUnread(agent)) return null;
   const count = agent.unreadMessages ?? 0;
   const reason = agent.unreadWakeReason;
   const explanation = t('agent-unread-explain', { count });
-  const full = reason ? `${explanation}. ${t('agent-unread-why', { reason })}` : explanation;
+  const details = wakeDetails(agent);
+  const full = details ? `${explanation}. ${details}` : explanation;
   // Tiles have a fixed width. Their accessible name and title carry the full explanation.
   const label = reason && !nested ? t('agent-unread-wait', { count, reason }) : t('agent-unread', { count });
   if (onOpen && !nested) {

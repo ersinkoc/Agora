@@ -52,7 +52,8 @@
     {"id": "key.sidebar-4", "steps": [{"place": "Agents"}, {"key": "Alt+Shift+4"}], "expect": "#rail-messages[aria-selected=\"true\"]"},
     {"id": "palette", "steps": [{"place": "Agents"}, {"key": "Control+K"}], "expect": ".palette input"},
     {"id": "top.more", "steps": [{"place": "Agents"}], "menuHas": [".shell-top__more button[aria-label^=\"More\"]", ["Layout"]]},
-    {"id": "top.tools", "steps": [{"place": "Agents"}], "menuHas": ["button.ide-chip:has-text(\"Tools\")", ["Terminal", "Changes", "Files", "File manager"]]}
+    {"id": "top.tools", "steps": [{"place": "Agents"}], "menuHas": ["button.ide-chip:has-text(\"Tools\")", ["Terminal", "Changes", "Files", "File manager"]]},
+    {"id": "agent.pending-card", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='pending']"}], "expect": ".card-slot[title='Why messages are waiting']"}
   ],
   "phone": [
     {"id": "phone.home", "steps": [{"hash": "#/"}], "expect": "a[data-phone-tab=\"home\"][aria-current=\"page\"]"},

@@ -116,6 +116,9 @@ describe('agent card designs', () => {
     const facts = { agent: { ...agent, state: 'working' as const, activity, unreadMessages: 1, unreadWakeReason: 2 }, now: 61000 };
     expect(cardValue('activity-age', facts)).toBe('1 min');
     expect(cardValue('wake-reason', facts)).toBe(t('agent-unread-why', { reason: 2 }));
+    const acknowledged = { ...facts, agent: { ...facts.agent, unreadWakeOutcome: 1 as const } };
+    expect(cardValue('wake-reason', acknowledged)).toBe("Only the leader can wake this agent. A wake-up started a turn");
+    expect(cardValue('wake-reason', { ...acknowledged, stale: true })).toBeUndefined();
     for (const field of ['activity-age', 'wake-reason'] as const) {
       expect(cardValue(field, { ...facts, stale: true })).toBeUndefined();
       expect(cardValue(field, { ...facts, agent: { ...facts.agent, closed: true } })).toBeUndefined();

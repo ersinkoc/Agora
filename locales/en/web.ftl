@@ -5221,6 +5221,10 @@ agent-unread-why = { $reason ->
     [4] The agent is busy or someone is typing
    *[5] Message wake-ups are off
 }
+agent-unread-outcome = { $outcome ->
+    [1] A wake-up started a turn
+   *[2] A wake-up was accepted. Its turn has not started yet
+}
 agent-unread-open = Show them in Team chat
 # ADR-0175 decision 6: a running agent its machine cannot bring messages to, a neutral chip beside the unread one; the explanation is
 # its tooltip, by the machine's reason (a reason this window does not know reads as `other`).

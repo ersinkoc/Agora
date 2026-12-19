@@ -232,7 +232,7 @@ export interface AgentV {
   // ADR-0147 Amendment A: how many Team chat items wait unread for it and since when (the node's clock, never later than this
   // window's), while it runs; a count only, never who sent them or what they say. Amendment B: `keys`, an opaque key for each of the
   // newest unread items (at most 64) that one post's copies share on every machine, so Team chat counts a post once.
-  unread?: { count: number; sinceMs: number; keys?: readonly string[]; reason?: AgentTileModel['unreadWakeReason'] };
+  unread?: { count: number; sinceMs: number; keys?: readonly string[]; reason?: AgentTileModel['unreadWakeReason']; outcome?: AgentTileModel['unreadWakeOutcome'] };
   // ADR-0175 decision 6 (t-6332 slice C): how mail reaches it while it runs, as its machine says it (`AgentSnapshot.mesh_reach`,
   // `AgentReachChanged`): a word (`waiting`, `wake`, `unread`, `none`, ...) and why for `none` (`no_mesh_tool`, ...); words only.
   reach?: { reach: string; reason: string };
@@ -255,13 +255,13 @@ export function stoppedReachOf(reach: string | null | undefined, reason: string 
 /** ADR-0147 Amendment A: an unread count as the node said it, its time never later than this window's clock (a node's clock that
  *  runs ahead shows a time in the future as now); none at 0. Amendment B: with its keys, each once, at most as many as the count and
  *  64; a node without `mesh.unread_keys.v1` sends none. */
-export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number, keys?: readonly Num[] | null, wake?: number | null): AgentV['unread'] {
+export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number, keys?: readonly Num[] | null, wake?: number | null, outcome?: number | null): AgentV['unread'] {
   const c = Math.max(0, Math.floor(count ?? 0));
   if (c <= 0) return undefined;
   const k = unreadKeysOf(keys, Math.min(c, MAX_UNREAD_KEYS));
   // The five known UnreadWakeReason values are the numeric selectors in agent-unread-wait and agent-unread-why.
   const reason = wake && wake >= 1 && wake <= 5 && Number.isInteger(wake) ? wake : undefined;
-  return { count: c, sinceMs: Math.min(num(sinceMs), now), ...(reason ? { reason } : {}), ...(k.length ? { keys: k } : {}) };
+  return { count: c, sinceMs: Math.min(num(sinceMs), now), ...(reason ? { reason } : {}), ...(outcome === 1 || outcome === 2 ? { outcome } : {}), ...(k.length ? { keys: k } : {}) };
 }
 
 /** ADR-0147 Amendment B: the newest unread items a node gives a key, at most. */
@@ -624,7 +624,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     });
   }
   for (const a of s.agents ?? []) {
-    const unread = a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys, a.unreadWakeReason);
+    const unread = a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now(), a.unreadKeys, a.unreadWakeReason, a.unreadWakeOutcome);
     const line = a.running && a.agentId ? activityOf(a.activity, Date.now()) : undefined;
     if (line && a.agentId) (v.activity ??= new Map()).set(a.agentId, line);
     v.agents.set(a.agentId ?? '', {
@@ -1179,7 +1179,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     case 'agentUnreadChanged': {
       const b = e.agentUnreadChanged;
       const a = v.agents.get(q(b.agentId));
-      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now(), b.keys, b.wakeReason);
+      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now(), b.keys, b.wakeReason, b.wakeOutcome);
       break;
     }
     // ADR-0175 decision 6 (t-6332 slice C): as the hub keeps it, for a running agent of the machine that says it; anything but words
@@ -1713,7 +1713,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.sharedItems?.some((i) => !i.notGiven) ? { sharedItems: a.sharedItems.filter((i) => !i.notGiven).map((i) => i.name) } : {}),
       ...(a.sharedItems?.some((i) => i.notGiven) ? { notGivenItems: a.sharedItems.flatMap((i) => (i.notGiven ? [{ name: i.name, code: i.notGiven }] : [])) } : {}),
       ...(a.running && a.runsInside ? { runsInside: { kind: a.runsInside, name: kindName?.(a.nodeId, a.runsInside) || kindWords(a.runsInside) } } : {}),
-      ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs, unreadWakeReason: a.unread.reason, ...(a.unread.keys ? { unreadKeys: a.unread.keys } : {}) } : {}),
+      ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs, unreadWakeReason: a.unread.reason, unreadWakeOutcome: a.unread.outcome, ...(a.unread.keys ? { unreadKeys: a.unread.keys } : {}) } : {}),
       ...(a.reach && (a.running || a.reach.reach === 'resume') ? { meshReach: a.reach } : {}),
     } as AgentTileModel;
   });

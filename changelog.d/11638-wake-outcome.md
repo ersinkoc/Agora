@@ -1,0 +1,1 @@
+- An agent’s unread count now shows whether its last wake started a turn or was accepted and is still waiting (ADR-0190).

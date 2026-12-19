@@ -100,6 +100,24 @@ it('keeps only a known wake reason for current unread mail from the reporting no
   expect(unreadOf(0, 0, 0, [], 1)).toBeUndefined();
 });
 
+it('takes a known wake outcome from a snapshot or the reporting node and clears it with the count', () => {
+  const v = fromSnapshot({ agents: [
+    { agentId: 'n/a', nodeId: 'n', kind: 'k', running: true, unreadMessages: 2, unreadWakeOutcome: 1 },
+  ] });
+  const outcome = () => tiles(v)[0]?.unreadWakeOutcome;
+  expect(outcome()).toBe(1);
+  const mail = (pos: number, producerId: string) => applyEvent(v, pos, {
+    producerId, body: 'agentUnreadChanged', agentUnreadChanged: { agentId: 'a', count: 2, wakeOutcome: 2 },
+  });
+  mail(1, 'other');
+  expect(outcome()).toBe(1);
+  mail(2, 'n');
+  expect(outcome()).toBe(2);
+  expect(unreadOf(1, 0, 0, [], 4, 999)?.outcome).toBeUndefined();
+  unread(v, 3, 0, 0);
+  expect(outcome()).toBeUndefined();
+});
+
 it('drops only the reason on a link change and ignores an older link closing', () => {
   const v = emptyView();
   const link = (pos: number, up: boolean, generation: number) => applyEvent(v, pos, { producerId: 'hub', body: 'nodeLink', nodeLink: { nodeId: 'n', up, generation } });

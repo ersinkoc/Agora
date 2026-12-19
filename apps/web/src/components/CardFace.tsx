@@ -10,6 +10,7 @@ import type { Field, Layout } from './cardLayouts';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, StatusMark } from './kit';
 import { roleIcons, roleWords } from './kit/RoleBadge';
+import { wakeDetails } from './UnreadChip';
 import { reachWords } from './NoMailChip';
 import { NoAskBadge } from './NoAskBadge';
 import { ContextBar, hasContextBar } from './SessionBar';
@@ -125,9 +126,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     case 'activity-age': return !a.closed ? since(activity?.sinceMs) : undefined;
     case 'host': return a.hostKind ? kindWords(a.hostKind) : undefined;
     case 'wake-reason': {
-      const reason = a.unreadWakeReason;
-      return !a.closed && !stale && (a.unreadMessages ?? 0) > 0 && reason && reason >= 1 && reason <= 5
-        ? t('agent-unread-why', { reason }) : undefined;
+      return !a.closed && !stale && (a.unreadMessages ?? 0) > 0 ? wakeDetails(a) || undefined : undefined;
     }
     case 'models': case 'modes': {
       const category = field === 'models' ? 'model' : 'mode';

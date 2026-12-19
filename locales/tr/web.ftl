@@ -4983,6 +4983,10 @@ agent-unread-why = { $reason ->
     [4] Ajan meşgul veya biri yazıyor
    *[5] Mesajla uyandırma kapalı
 }
+agent-unread-outcome = { $outcome ->
+    [1] Uyandırma bir tur başlattı
+   *[2] Uyandırma kabul edildi. Tur henüz başlamadı
+}
 agent-unread-open = Ekip sohbetinde göster
 # ADR-0175 karar 6: makinesinin mesaj ulaştıramadığı çalışan ajan; açıklama, makinenin nedenine göre ipucudur.
 agent-wakes-on-mail = Postayla yeniden başlar
