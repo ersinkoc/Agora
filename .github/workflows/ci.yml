@@ -268,6 +268,9 @@ jobs:
       - name: About and updates' Manual row and the palette's Open the manual open this version's release page (t-10920)
         run: node scripts/e2e-manual.mjs
         timeout-minutes: 5
+      - name: The right sidebar's Team chat lists more than five messages under its box, and its Projects follow the list (t-10920)
+        run: node scripts/e2e-side-tabs.mjs
+        timeout-minutes: 5
       - name: A late or returning window gets the program's terminal modes (ADR-0100)
         run: node scripts/e2e-terminal-repaint.mjs
         timeout-minutes: 5
