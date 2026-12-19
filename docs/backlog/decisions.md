@@ -14,6 +14,8 @@ and the macOS shutdown decision. On 2026-12-19 the maintainer accepted ADR-0194 
 [ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
 ("önerilerine evet"): the entry package stays at `s` and the Linux binary limit is 42,000,000 bytes, recorded in the ADR and
 [performance.md](../design/performance.md) in the same commit; code cuts stay a card (t-10993).
+ADR-0139 Amendment A (accepted 2026-12-19, "ADR-0139 evet") was measured first as he chose: the wait for room is 16 to 17 % of a key's
+out → back, so its change is not built ([ADR-0139](../adr/0139-a-windows-terminal-output-is-paced-by-what-it-has-read.md), c73066b49).
 Closed 2026-12-09 ("18: kapat"): the macOS keychain prompt
 after a desktop update (option (d); the window kept its device key across 0.3.61 → 0.3.62, t-4589, 912a40f4e; the full item is in
 this page's history at 3284eebb2).
@@ -76,15 +78,6 @@ is Accepted with concept A: Home, Agents, Projects, Team chat, Machines, Setting
 Needs you and Clipboard; the place panes leave Tools; the phone's bar is Home, Agents, Projects, Team chat, Machines; the map goes
 under Machines. Sheets first, then the build one place per phase, Machines and Projects first, each with the Docker visual, its e2e
 and the first-load budget, old addresses redirecting.
-
-### 2026-12-19 · A key's echo may pass the window's credit right after the key (ADR-0139 Amendment A, t-10990)
-
-The maintainer answered "ADR-0139 evet" (relayed by agent-224, 19 December, about 10:55).
-[ADR-0139 Amendment A](../adr/0139-a-windows-terminal-output-is-paced-by-what-it-has-read.md#amendment-a-a-keys-echo-may-pass-the-credit-right-after-the-key-t-10990)
-is Accepted as written: within 250 ms of a window's input to a terminal, that terminal's output frames of at most 4 KiB may go to the
-window past its credit, down to 32 KiB below it, at the head of the terminal's own queue only. First a measurement of how much of the
-echo's wire time is the wait for room (a private export, nothing pushed); the hub change only if that wait is most of it, with its
-benchmark in the commit message and agent-249's read before the push. Hub only: no message and no schema change.
 
 ### 2026-12-18 · A macOS node says it keeps its confined terminal agents (ADR-0160 Amendment B, t-10675)
 
