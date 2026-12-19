@@ -52,6 +52,17 @@ pub fn decide(url: &Url, tunnel: Option<u16>, app: Option<&Url>) -> Nav {
     Nav::Drop
 }
 
+/// ADR-0194: whether `url` is a page of the loopback mirror of a preview the window has open: `http://127.0.0.1:<port>` for one of
+/// `ports` (the mirrors' ports). The window's frame of a preview goes there. It is a place only for the window's navigation rule, which
+/// asks about frames too: the preview's own frame is sandboxed without top navigation, so it never becomes the window's page.
+pub fn mirror_page(url: &Url, ports: &[u16]) -> bool {
+    url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port().is_some_and(|p| ports.contains(&p))
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 /// The app's own origin before the window has reported it: the forms Tauri serves the shell's screen from (`tauri://localhost`, and
 /// `http://tauri.localhost` or `https://tauri.localhost` where the webview cannot take a custom scheme), with no port.
 pub fn app_protocol(url: &Url) -> bool {
@@ -100,6 +111,27 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_mirror_is_a_place_only_while_it_is_open_and_only_on_its_own_origin() {
+        let open = [50001, 50002];
+        for ok in ["http://127.0.0.1:50001/", "http://127.0.0.1:50002/a/b?c#d"] {
+            assert!(mirror_page(&url(ok), &open), "{ok}");
+        }
+        for no in [
+            "http://127.0.0.1:50003/",
+            "http://127.0.0.1/",
+            "http://localhost:50001/",
+            "http://127.0.0.2:50001/",
+            "https://127.0.0.1:50001/",
+            "http://user@127.0.0.1:50001/",
+            "http://127.0.0.1.evil.example:50001/",
+            "tauri://localhost/",
+        ] {
+            assert!(!mirror_page(&url(no), &open), "{no}");
+        }
+        assert!(!mirror_page(&url("http://127.0.0.1:50001/"), &[]));
     }
 
     #[test]

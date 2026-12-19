@@ -15,6 +15,8 @@ const COMMANDS: &[&str] = &[
     "app_release",
     "window_frame",
     "open_flow_settings",
+    "preview_mirror_open",
+    "preview_mirror_close",
     "flow_settings_form",
     "save_flow_settings",
 ];

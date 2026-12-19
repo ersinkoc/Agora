@@ -25,7 +25,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use agora_desktop_tunnel::{
-    check, discover_ca, fingerprint, open, DiscoveryError, Tunnel, TunnelError,
+    check, discover_ca, fingerprint, mirror, open, DiscoveryError, Mirror, MirrorError, Tunnel,
+    TunnelError, MAX_MIRRORS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::menu::{
@@ -64,6 +65,27 @@ impl Saved {
 #[derive(Default)]
 struct Tunnels(Mutex<Option<Tunnel>>);
 
+/// ADR-0194: the loopback mirrors of the previews the window has open, at most [`MAX_MIRRORS`]. They belong to the current tunnel's hub:
+/// a new connection or forgetting the hub closes them all, and so does dropping one.
+#[derive(Default)]
+struct Mirrors(Mutex<Vec<Mirror>>);
+
+impl Mirrors {
+    fn clear(&self) {
+        if let Ok(mut m) = self.0.lock() {
+            m.clear();
+        }
+    }
+
+    /// The ports the window may show as frames (`nav::mirror_page`).
+    fn ports(&self) -> Vec<u16> {
+        self.0
+            .lock()
+            .map(|m| m.iter().map(|m| m.local.port()).collect())
+            .unwrap_or_default()
+    }
+}
+
 /// The language the notification is written in: the shell's own screen reports the system's at start (`use_locale`); before
 /// that, the environment's.
 struct Locale(Mutex<String>);
@@ -80,14 +102,17 @@ struct PageZoom(Mutex<zoom::Level>);
 #[derive(Default)]
 struct FrameGrants(Mutex<Vec<u16>>);
 
-/// The hub page's shell commands: notification, browser, zoom, app release and opening a separate local flow confirmation.
+/// The hub page's shell commands: notification, browser, zoom, app release, opening a separate local flow confirmation, and a preview's
+/// loopback mirror (ADR-0194).
 /// Each command checks the page is the current tunnel's.
-const HUB_PAGE_COMMANDS: [&str; 5] = [
+const HUB_PAGE_COMMANDS: [&str; 7] = [
     "allow-notify-agents",
     "allow-open-hub-in-browser",
     "allow-page-zoom",
     "allow-app-release",
     "allow-open-flow-settings",
+    "allow-preview-mirror-open",
+    "allow-preview-mirror-close",
 ];
 
 /// The grant of those commands to the page of the tunnel on `port`, made when the tunnel opens (t-4727; it was a capability file for
@@ -669,6 +694,11 @@ fn place<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> nav::Nav {
     let mut origin = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let (nav, next) = nav::place(url, tunnel, origin.as_ref());
     *origin = next;
+    // ADR-0194: the loopback mirror of a preview the window has open is a place for its frame (the window's own frame is sandboxed
+    // without top navigation, so it is never the window's page).
+    if nav != nav::Nav::Allow && nav::mirror_page(url, &app.state::<Mirrors>().ports()) {
+        return nav::Nav::Allow;
+    }
     nav
 }
 
@@ -961,6 +991,84 @@ fn open_hub_in_browser<R: Runtime>(
     std::thread::spawn(move || {
         let _ = agora_platform::open_url(address.as_str());
     });
+    Ok(())
+}
+
+/// ADR-0194: the stable code for a mirror's failure, the words are the page's.
+fn mirror_code(e: &MirrorError) -> &'static str {
+    match e {
+        MirrorError::Port => "port",
+        MirrorError::Ticket => "ticket",
+        MirrorError::Entry => "entry",
+        MirrorError::Listen | MirrorError::Ca => FAILED,
+    }
+}
+
+/// ADR-0194: the hub's page asks for a loopback mirror of the preview on the hub's pool `port`, entered with the one-use `ticket` the hub
+/// gave it (`POST /api/preview/enter`, `mirrored: true`). The shell makes the entry request itself, over the pinned TLS, to the remembered
+/// hub, so the preview's credential is never in the webview. The answer is the mirror's loopback port, which the page frames as
+/// `http://127.0.0.1:<port>/`; a mirror already open for that `port` is closed first (the window enters again with a new ticket).
+/// Taken only from the main window's page while it is the current tunnel's. Stable codes: `refused`, `limit`, `port`, `ticket`, `entry`.
+#[tauri::command]
+async fn preview_mirror_open<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    mirrors: State<'_, Mirrors>,
+    port: u16,
+    ticket: String,
+) -> Result<u16, String> {
+    let refused = || "refused".to_string();
+    let url = webview.url().map_err(|_| refused())?;
+    if webview.label() != "main" || !on_hub_page(&app, &url) {
+        return Err(refused());
+    }
+    let dir = app.path().app_config_dir().map_err(|_| refused())?;
+    let saved: Saved = std::fs::read_to_string(dir.join("hub.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or_else(refused)?;
+    {
+        let mut open = mirrors.0.lock().map_err(|_| refused())?;
+        open.retain(|m| m.preview_port() != port);
+        if open.len() >= MAX_MIRRORS {
+            return Err("limit".to_string());
+        }
+    }
+    let mut made = mirror(&saved.hub, &saved.ca_pem, port, &ticket)
+        .await
+        .map_err(|e| mirror_code(&e).to_string())?;
+    // ADR-0088: a node on this machine never forwards a preview to a mirror either.
+    if let Some(dir) = agora_desktop_tunnel::record_dir() {
+        made.record_in(&dir);
+    }
+    let local = made.local.port();
+    let mut open = mirrors.0.lock().map_err(|_| refused())?;
+    if open.len() >= MAX_MIRRORS {
+        return Err("limit".to_string());
+    }
+    open.push(made);
+    Ok(local)
+}
+
+/// ADR-0194: the page is done with the mirror on loopback `port` (the answer of `preview_mirror_open`); it ends at once. Nothing for a
+/// port that is no mirror's. Same caller rule as the open.
+#[tauri::command]
+fn preview_mirror_close<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    mirrors: State<'_, Mirrors>,
+    port: u16,
+) -> Result<(), String> {
+    let refused = || "refused".to_string();
+    let url = webview.url().map_err(|_| refused())?;
+    if webview.label() != "main" || !on_hub_page(&app, &url) {
+        return Err(refused());
+    }
+    mirrors
+        .0
+        .lock()
+        .map_err(|_| refused())?
+        .retain(|m| m.local.port() != port);
     Ok(())
 }
 
@@ -1309,6 +1417,8 @@ async fn connect_to(
     )
     .map_err(|_| FAILED.to_string())?;
     *tunnels.0.lock().map_err(|_| FAILED.to_string())? = Some(tunnel);
+    // A mirror carries a preview of the hub it was opened for.
+    app.state::<Mirrors>().clear();
     let page = Url::parse(&format!("http://{local}/")).map_err(|_| FAILED.to_string())?;
     Ok(if safe.0.load(Ordering::Relaxed) {
         safe_url(page)
@@ -1320,10 +1430,15 @@ async fn connect_to(
 
 /// Forgets the hub: closes the tunnel and removes the saved choice.
 #[tauri::command]
-fn forget(app: tauri::AppHandle, tunnels: State<'_, Tunnels>) -> Result<(), String> {
+fn forget(
+    app: tauri::AppHandle,
+    tunnels: State<'_, Tunnels>,
+    mirrors: State<'_, Mirrors>,
+) -> Result<(), String> {
     if let Ok(mut t) = tunnels.0.lock() {
         *t = None;
     }
+    mirrors.clear();
     let _ = std::fs::remove_file(config_file(&app)?);
     Ok(())
 }
@@ -1333,6 +1448,7 @@ fn main() {
     let name = context.package_info().name.clone();
     tauri::Builder::default()
         .manage(Tunnels::default())
+        .manage(Mirrors::default())
         .manage(flow_policy::FlowSettings::default())
         .manage(Notices::default())
         .manage(AppOrigin::default())
@@ -1541,6 +1657,8 @@ fn main() {
             page_zoom,
             app_release,
             window_frame,
+            preview_mirror_open,
+            preview_mirror_close,
             flow_policy::open_flow_settings,
             flow_policy::flow_settings_form,
             flow_policy::save_flow_settings
@@ -1970,7 +2088,9 @@ mod tests {
                 "allow-open-hub-in-browser",
                 "allow-page-zoom",
                 "allow-app-release",
-                "allow-open-flow-settings"
+                "allow-open-flow-settings",
+                "allow-preview-mirror-open",
+                "allow-preview-mirror-close"
             ]
         );
         let pattern =
@@ -2014,7 +2134,9 @@ mod tests {
                 || p == "allow-open-hub-in-browser"
                 || p == "allow-page-zoom"
                 || p == "allow-app-release"
-                || p == "allow-open-flow-settings"));
+                || p == "allow-open-flow-settings"
+                || p == "allow-preview-mirror-open"
+                || p == "allow-preview-mirror-close"));
         let flow: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/flow-policy.json")).unwrap();
         assert_eq!(flow["windows"], serde_json::json!(["flow-policy"]));
@@ -2044,6 +2166,7 @@ mod tests {
         use tauri::webview::InvokeRequest;
         let app = tauri::test::mock_builder()
             .manage(super::Tunnels::default())
+            .manage(super::Mirrors::default())
             .manage(super::Notices::default())
             .manage(super::flow_policy::FlowSettings::default())
             .manage(super::Locale(std::sync::Mutex::new("en".to_string())))
@@ -2055,6 +2178,8 @@ mod tests {
                 super::open_hub_in_browser,
                 super::page_zoom,
                 super::app_release,
+                super::preview_mirror_open,
+                super::preview_mirror_close,
                 super::flow_policy::open_flow_settings,
                 super::flow_policy::flow_settings_form,
                 super::flow_policy::save_flow_settings
@@ -2158,6 +2283,61 @@ mod tests {
             .err(),
             Some(serde_json::json!("refused"))
         );
+        // ADR-0194: the mirror commands are the page's, reached from the tunnel's page only, and answered by the commands themselves.
+        let mirror_args = serde_json::json!({ "port": 7451, "ticket": "a".repeat(64) });
+        assert_eq!(
+            call(
+                &main,
+                "preview_mirror_open",
+                "http://127.0.0.1:4100/",
+                mirror_args.clone()
+            )
+            .err(),
+            Some(serde_json::json!("refused"))
+        );
+        assert_eq!(
+            call(
+                &main,
+                "preview_mirror_close",
+                "http://127.0.0.1:4100/",
+                serde_json::json!({ "port": 50000 })
+            )
+            .err(),
+            Some(serde_json::json!("refused"))
+        );
+        for source in [
+            "http://127.0.0.1:4100/plugin-frame.html",
+            "http://127.0.0.1:4101/",
+            main.url().unwrap().as_str(),
+        ] {
+            assert!(
+                refused(call(
+                    &main,
+                    "preview_mirror_open",
+                    source,
+                    mirror_args.clone()
+                )),
+                "{source}"
+            );
+            assert!(
+                refused(call(
+                    &other,
+                    "preview_mirror_open",
+                    source,
+                    mirror_args.clone()
+                )),
+                "{source}"
+            );
+            assert!(
+                refused(call(
+                    &main,
+                    "preview_mirror_close",
+                    source,
+                    serde_json::json!({ "port": 50000 })
+                )),
+                "{source}"
+            );
+        }
         let open = serde_json::json!({ "machine": "desk", "open": true });
         assert_eq!(
             call(
@@ -2618,11 +2798,14 @@ mod tests {
         use tauri::Manager;
         let app = tauri::test::mock_builder()
             .manage(super::Tunnels::default())
+            .manage(super::Mirrors::default())
             .manage(super::AppOrigin::default())
             .build(tauri::generate_context!(test = true))
             .unwrap();
         let h = app.handle();
         let place = |s: &str| super::place(h, &url(s));
+        // ADR-0194: a preview's mirror is a place only while it is open (to a browser it would have gone before: now it is the frame's).
+        assert_eq!(place("http://127.0.0.1:50001/"), Nav::Open);
         // Before the first load (WebView2 reports `about:blank` when the window is made): no tunnel, no page; nothing else is the origin.
         assert_eq!(place("http://127.0.0.1:4100/"), Nav::Open);
         assert_eq!(place("javascript:alert(1)"), Nav::Drop);

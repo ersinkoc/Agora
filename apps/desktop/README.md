@@ -4,7 +4,7 @@ A thin Tauri shell around the hub's page (ADR-0048). It asks for a hub address a
 certificate's fingerprint for the user to compare with `agora hub fingerprint`, makes one TLS handshake with the hub trusting only
 that certificate (a hub that does not answer or is not signed by it is reported on the connect screen and not remembered), and then
 opens the hub's own page. The connection goes
-through a loopback tunnel (`crates/agora-desktop-tunnel`) that trusts only that CA. The page receives only the shell commands listed in ADR-0048 and ADR-0178.
+through a loopback tunnel (`crates/agora-desktop-tunnel`) that trusts only that CA. The page receives only the shell commands listed in ADR-0048, ADR-0178 and ADR-0194 (a preview's loopback mirror: `preview_mirror_open`, `preview_mirror_close`).
 
 The saved loopback port keeps the page's sign-in and device key at the same origin. If that port is busy, the app uses another port
 for this run only (which needs its own sign-in). The next start tries the saved port again, so the original sign-in returns once

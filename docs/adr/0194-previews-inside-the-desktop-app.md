@@ -213,3 +213,17 @@ measurements above run before slice 4 claims a system.
     credential and fails closed (a test pins it).
   - N3: a webview that sends no `Sec-Fetch-Site` (an old one) sends a no-cors `GET` with no `Origin`, which passes both checks, so a page there
     could make a credentialed side-effect `GET` to the previewed server. Measurement 5 notes which systems send the header.
+- **Slice 3 (the shell, t-11016).** Two hub-page commands in `HUB_PAGE_COMMANDS` (granted to the tunnel's page only, as the others):
+  `preview_mirror_open(port, ticket) -> u16` (the mirror's loopback port; stable codes `refused`, `limit`, `port`, `ticket`, `entry`) and
+  `preview_mirror_close(port)`. Both come only from the main window's page while it is the current tunnel's; the hub and CA are the remembered
+  ones (`hub.json`), never the page's. An open for a pool port that already has a mirror closes that one first; 16 mirrors at most;
+  a new connection or `forget` closes them all; each is recorded in `<home>/desktop/tunnels/` as the tunnel is. `nav.rs`: `mirror_page`
+  makes `http://127.0.0.1:<an open mirror's port>` a place for the window's navigation rule (it asks about frames too on macOS and
+  Linux); the window's own frame is sandboxed without top navigation, so a mirror never becomes the window's page. Tests: the grant test
+  (the commands refused from a frame page, another port and the shell's own screen, and `refused` from the tunnel's page with no tunnel), the
+  capability test, and `nav::mirror_page`'s cases. Not tested here: a full open through a real hub (the page-side slice 4's app e2e does that).
+  Slice 3 read (agent-249): GO. Allowing any open mirror's port in the navigation rule is accepted: a mirror that became the top page would get no
+  shell command (the grant is tied to the tunnel's port). Slice 4 carries the rest: the preview iframe's `sandbox` stays without
+  `allow-top-navigation`, `allow-top-navigation-by-user-activation` and `allow-popups-to-escape-sandbox`, and the app e2e asserts that a preview
+  page's `window.top.location = …` and a `target=_top` link leave the window on the tunnel; the page closes its mirrors when it unloads (a reload
+  does not close them: they last until reopened, cleared or 8 h).
