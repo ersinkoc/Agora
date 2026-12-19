@@ -566,8 +566,11 @@ stopped one, so a machine on an older version gives for none of them (safe, it o
 older version runs only the newest flow (agent-249's reads). A machine's own board keeps a run per flow (b4a): each flow in force has
 its own run in the board's store (one for each, refused otherwise), the runner steps each in turn and a card one flow's run holds is
 passed over by the others'; a Stop names its flow by hash, and one with no hash stops every flow in force (one paused at its budget
-included, never with a task), as on the hub. The node's own enables of several flows (b4b), the shared projects' relay and the node's
-offer of `flow.many.v1` (b4c), and the window (c) follow.
+included, never with a task), as on the hub. The node's own board takes the owner's statement as the domain of its signature says
+(b4b): v1 replaces every flow in force, v2 adds one beside them or replaces the one it names, the stopped and expired ones leaving in the
+same version, with `flow.overlap`, `flow.too_many` and `flow.stale_version` as on the hub; a node vouches for a kept statement in either
+domain, and a limited device is forbidden in both. It needs no agreement: the node is the only machine its own board runs on. The shared
+projects' relay and the node's offer of `flow.many.v1` (b4c), and the window (c) follow.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

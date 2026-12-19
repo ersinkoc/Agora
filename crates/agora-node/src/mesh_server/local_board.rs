@@ -3611,6 +3611,7 @@ mod tests {
                     expires_at_ms: u64::MAX,
                     statement: prost::Message::encode_to_vec(&statement),
                 },
+                agora_protocol::flow::Enables::ReplacesAll,
             )
             .unwrap();
         assert!(board.flow("p").is_some());

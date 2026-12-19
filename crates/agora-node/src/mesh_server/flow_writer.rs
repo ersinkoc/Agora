@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use agora_core::team::{KeptFlow, TeamError};
+use agora_protocol::flow::Enables;
 use agora_protocol::v1::{self, FlowState};
 use agora_protocol::{Error, ErrorCode};
 
@@ -13,9 +14,12 @@ use super::MeshServer;
 
 fn board_error(project: &str, e: TeamWrite<TeamError>) -> Error {
     match e {
-        TeamWrite::Refused(TeamError::StaleVersion { .. }) => {
+        // ADR-0169 Amendment D: a flow replaced that is not in force (or added while in force) is a stale view of the flows.
+        TeamWrite::Refused(TeamError::StaleVersion { .. } | TeamError::FlowNotInForce) => {
             Error::new(ErrorCode::FlowStaleVersion)
         }
+        TeamWrite::Refused(TeamError::FlowTooMany) => Error::new(ErrorCode::FlowTooMany)
+            .with("limit", agora_core::team::MAX_FLOWS.to_string().as_str()),
         TeamWrite::Refused(_) => {
             Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow")
         }
@@ -46,13 +50,16 @@ impl MeshServer {
         self.local_team(project)
     }
 
-    /// ADR-0169 decision 5: the owner's checked flow, taken at the next team version (`expected` + 1) on this node's board. Returns
-    /// the hashes of the flows that left the team with it, whose work the caller takes back.
+    /// ADR-0169 decision 5: the owner's checked flow, taken at the next team version (`expected` + 1) on this node's board, as
+    /// `meaning` says (ADR-0169 Amendment D: replacing every flow in force, added beside them, or replacing one). Returns the hashes of the
+    /// flows that left the team with it, whose work the caller takes back. A flow added or replacing one is refused with `flow.overlap`
+    /// when one of its `take` steps could take a card another flow staying in force takes.
     pub(crate) fn enable_flow(
         &self,
         project: &str,
         expected: u64,
         flow: KeptFlow,
+        meaning: Enables,
     ) -> Result<Vec<[u8; 32]>, Error> {
         if self.is_shared(project) {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"));
@@ -61,8 +68,38 @@ impl MeshServer {
         let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"));
         };
+        if meaning != Enables::ReplacesAll {
+            let parsed = |kept: &KeptFlow| {
+                let (statement, _) = agora_protocol::flow::record_parts(&kept.statement)?;
+                let parsed = agora_core::flow::parse(&statement.flow).ok()?;
+                Some((statement.name, parsed))
+            };
+            let (_, new) = parsed(&flow).ok_or_else(|| {
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow")
+            })?;
+            let ended = board.ended_flows(project, meaning);
+            // The flow it replaces, the ended ones and the same flow in force (which the team refuses as stale) are no others.
+            let others: Vec<(String, agora_core::flow::Flow)> = board
+                .flows_of(project)
+                .iter()
+                .filter(|(kept, _)| {
+                    Enables::Replaces(kept.sha256) != meaning
+                        && !ended.contains(&kept.sha256)
+                        && kept.sha256 != flow.sha256
+                })
+                .filter_map(|(kept, _)| parsed(kept))
+                .collect();
+            if let Some((other, step)) = agora_core::flow::overlap(
+                &new,
+                others.iter().map(|(name, flow)| (name.as_str(), flow)),
+            ) {
+                return Err(Error::new(ErrorCode::FlowOverlap)
+                    .with("flow", other.as_str())
+                    .with("step", step.as_str()));
+            }
+        }
         board
-            .enable_flow(&self.mesh, project, expected, flow)
+            .enable_flow(&self.mesh, project, expected, flow, meaning)
             .map_err(|e| board_error(project, e))
     }
 

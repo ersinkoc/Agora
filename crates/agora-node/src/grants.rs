@@ -1674,13 +1674,30 @@ impl Grants {
     /// 24 h, not yet expired, signed within 15 minutes of this machine's clock, a 32-character lowercase hex nonce, a 64-byte signature),
     /// that `flow_sha256` is the SHA-256 of `flow` (the bytes are signed through their hash), and the signature of one of the owner's own
     /// devices this node trusts, not limited to projects, over `agora-flow-enable-v1`. No device's trust is renewed. No nonce is kept: a
-    /// statement names the exact next team version, so it applies once.
+    /// statement names the exact next team version, so it applies once. ADR-0169 Amendment D (t-11088 b4b): or over
+    /// `agora-flow-enable-v2`; the domain the signature holds in gives what the statement does ([`agora_protocol::flow::enables`]), which
+    /// is returned. A limited device's signature is `auth.forbidden` in either domain, any other `approval.signature_invalid`.
     pub fn flow_statement_action(
         &self,
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
-    ) -> Result<(), Error> {
-        self.flow_statement_signed(s, now, || Ok(agora_protocol::flow::message_of(s)))
+    ) -> Result<agora_protocol::flow::Enables, Error> {
+        self.flow_statement_shaped(s, now)?;
+        let mut forbidden = false;
+        let meaning = agora_protocol::flow::enables(s, |message| {
+            match self.owner_signed(&s.signer_device_id, message, &s.signature, now) {
+                Ok(()) => true,
+                Err(code) => {
+                    forbidden |= code == ErrorCode::AuthForbidden;
+                    false
+                }
+            }
+        });
+        match meaning {
+            Some(meaning) => Ok(meaning),
+            None if forbidden => Err(Error::new(ErrorCode::AuthForbidden).with("action", "flow")),
+            None => Err(flow_signature_invalid()),
+        }
     }
 
     /// ADR-0185: [`Self::flow_statement_action`] for a pinned enable: the same shape, hash and device checks, with the signature taken
@@ -1692,15 +1709,20 @@ impl Grants {
     ) -> Result<(), Error> {
         let s = enable.statement.as_ref().ok_or_else(flow_invalid)?;
         self.flow_statement_signed(s, now, || {
+            // ADR-0169 Amendment D: a pinned enable is signed in its own domain and replaces every flow in force; a replaced hash beside
+            // it would be unsigned.
+            if !s.replaces_flow_sha256.is_empty() {
+                return Err(agora_protocol::flow::FlowShape::Invalid);
+            }
             agora_protocol::flow::specialist_message(enable, now)
         })
     }
 
-    fn flow_statement_signed(
+    /// The shape of a statement taken now and the hash of its flow, before any signature.
+    fn flow_statement_shaped(
         &self,
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
-        signed: impl FnOnce() -> Result<Vec<u8>, agora_protocol::flow::FlowShape>,
     ) -> Result<(), Error> {
         use agora_protocol::flow::{shape, FlowShape};
         match shape(s, now) {
@@ -1712,6 +1734,17 @@ impl Grants {
         if !flow_hash_ok(s) {
             return Err(flow_invalid());
         }
+        Ok(())
+    }
+
+    fn flow_statement_signed(
+        &self,
+        s: &agora_protocol::v1::FlowStatement,
+        now: u64,
+        signed: impl FnOnce() -> Result<Vec<u8>, agora_protocol::flow::FlowShape>,
+    ) -> Result<(), Error> {
+        use agora_protocol::flow::FlowShape;
+        self.flow_statement_shaped(s, now)?;
         // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
         let message = signed().map_err(|e| match e {
             FlowShape::Invalid => flow_invalid(),
@@ -1732,13 +1765,16 @@ impl Grants {
     /// flow reaches an agent here: not expired by this machine's clock, `flow_sha256` still the hash of `flow`, and the owner's own
     /// trusted device, not limited, still vouching for its signed bytes. A check, not a use: no device's trust is renewed, and the signing
     /// time is not held to a window (the statement was taken when it was fresh). That it is the flow in force at the team version this node
-    /// keeps is the caller's check.
+    /// keeps is the caller's check. ADR-0169 Amendment D (t-11088 b4b): signed in either domain, as [`agora_protocol::flow::enables`] reads
+    /// it.
     pub fn flow_statement_vouched(
         &self,
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
     ) -> Result<(), Error> {
-        self.flow_vouched(s, now, &agora_protocol::flow::message_of(s))
+        self.flow_vouched(s, now, |verifies| {
+            agora_protocol::flow::enables(s, verifies).is_some()
+        })
     }
 
     /// ADR-0185: [`Self::flow_statement_vouched`] for a pinned enable: the same checks, with the signature over the specialist message
@@ -1751,14 +1787,18 @@ impl Grants {
         let s = enable.statement.as_ref().ok_or_else(flow_invalid)?;
         let message = agora_protocol::flow::specialist_message(enable, s.issued_at_ms)
             .map_err(|_| flow_signature_invalid())?;
-        self.flow_vouched(s, now, &message)
+        // A replaced hash beside a pinned enable is not the owner's (Amendment D).
+        self.flow_vouched(s, now, |verifies| {
+            s.replaces_flow_sha256.is_empty() && verifies(&message)
+        })
     }
 
+    /// `holds` is given whether the owner's signature holds over some bytes, and says whether it holds over the statement's own.
     fn flow_vouched(
         &self,
         s: &agora_protocol::v1::FlowStatement,
         now: u64,
-        message: &[u8],
+        holds: impl FnOnce(&mut dyn FnMut(&[u8]) -> bool) -> bool,
     ) -> Result<(), Error> {
         if s.expires_at_ms <= now {
             return Err(Error::new(ErrorCode::FlowNotEnabled));
@@ -1772,8 +1812,15 @@ impl Grants {
         {
             return Err(flow_signature_invalid());
         }
-        self.owner_signed(device, message, &s.signature, now)
-            .map_err(|_| flow_signature_invalid())
+        let mut verifies = |message: &[u8]| {
+            self.owner_signed(device, message, &s.signature, now)
+                .is_ok()
+        };
+        if holds(&mut verifies) {
+            Ok(())
+        } else {
+            Err(flow_signature_invalid())
+        }
     }
 
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
@@ -2265,6 +2312,158 @@ mod tests {
         )
     }
 
+    /// ADR-0169 Amendment D (t-11088 b4b): what an owner's statement does is the domain its signature holds in: under
+    /// `agora-flow-enable-v1` it replaces every flow in force, under `-v2` it adds one beside them (no replaced hash) or replaces the one
+    /// named. A hash put beside a signature that does not cover it is a bad signature, a pinned enable with one is refused as invalid. A
+    /// limited device is forbidden in either domain, never told its signature is bad. A kept statement is vouched for in either domain.
+    #[test]
+    fn a_flow_statement_does_what_the_domain_its_signature_holds_in_says() {
+        use agora_protocol::flow::{message_of, message_v2_of, specialist_message, Enables};
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let key = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, key.as_ref(), &rng).unwrap();
+        let dir = std::env::temp_dir().join(format!("agora-flow-domains-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        crate::device_trust::confirm(&file, "dev-1", key.public_key().as_ref(), true).unwrap();
+        let checker = grants(&[]).with_owner_file(file.clone());
+        let limited = grants(&[])
+            .with_owner_file(file.clone())
+            .with_limits(Arc::new(crate::limits::DeviceLimits::new(
+                [("dev-1".into(), ["p".into()].into())].into(),
+            )));
+        let flow = b"format = 1\n".to_vec();
+        let base = agora_protocol::v1::FlowStatement {
+            project_id: "p".into(),
+            name: "f".into(),
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            team_version: 3,
+            issued_at_ms: NOW,
+            expires_at_ms: NOW + HOUR,
+            nonce: "00112233445566778899aabbccddeeff".into(),
+            signer_device_id: "dev-1".into(),
+            ..Default::default()
+        };
+        let signed =
+            |mut s: agora_protocol::v1::FlowStatement,
+             message: &dyn Fn(&agora_protocol::v1::FlowStatement) -> Vec<u8>| {
+                s.signature = key.sign(&rng, &message(&s)).unwrap().as_ref().to_vec();
+                s
+            };
+        let replacing = agora_protocol::v1::FlowStatement {
+            replaces_flow_sha256: vec![5; 32],
+            ..base.clone()
+        };
+        let v1 = signed(base.clone(), &message_of);
+        let adds = signed(base.clone(), &message_v2_of);
+        let replaces = signed(replacing.clone(), &message_v2_of);
+        let with_hash = |s: &agora_protocol::v1::FlowStatement| agora_protocol::v1::FlowStatement {
+            replaces_flow_sha256: vec![5; 32],
+            ..s.clone()
+        };
+        let signature = Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "flow");
+        let forbidden = Error::new(ErrorCode::AuthForbidden).with("action", "flow");
+        let invalid = Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow");
+        assert_eq!(
+            checker.flow_statement_action(&v1, NOW),
+            Ok(Enables::ReplacesAll)
+        );
+        assert_eq!(
+            checker.flow_statement_action(&adds, NOW),
+            Ok(Enables::AddsBeside)
+        );
+        assert_eq!(
+            checker.flow_statement_action(&replaces, NOW),
+            Ok(Enables::Replaces([5; 32]))
+        );
+        for kept in [&v1, &adds, &replaces] {
+            assert_eq!(checker.flow_statement_vouched(kept, NOW), Ok(()));
+        }
+        // A hash added after a v1 or a v2 add was signed, or taken away from a replacement: signed by nobody.
+        let stripped = agora_protocol::v1::FlowStatement {
+            replaces_flow_sha256: Vec::new(),
+            ..replaces.clone()
+        };
+        for forged in [with_hash(&v1), with_hash(&adds), stripped] {
+            assert_eq!(
+                checker.flow_statement_action(&forged, NOW),
+                Err(signature.clone())
+            );
+            assert_eq!(
+                checker.flow_statement_vouched(&forged, NOW),
+                Err(signature.clone())
+            );
+        }
+        // A hash neither empty nor of 32 bytes fails the shape.
+        let short = agora_protocol::v1::FlowStatement {
+            replaces_flow_sha256: vec![5; 5],
+            ..v1.clone()
+        };
+        assert_eq!(
+            checker.flow_statement_action(&short, NOW),
+            Err(invalid.clone())
+        );
+        // A limited device: forbidden in each domain.
+        for s in [&v1, &adds, &replaces] {
+            assert_eq!(
+                limited.flow_statement_action(s, NOW),
+                Err(forbidden.clone())
+            );
+        }
+        // A pinned enable is signed in its own domain and replaces every flow in force: a hash beside it is refused.
+        let pinned = |s: agora_protocol::v1::FlowStatement| {
+            let mut s = agora_protocol::v1::FlowStatement {
+                bindings: vec![agora_protocol::v1::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(agora_protocol::v1::flow_role_binding::To::Agent(
+                        agora_protocol::v1::TeamAgentIdentity {
+                            node_id: "node-a".into(),
+                            agent_id: "a".into(),
+                            first_run_id: vec![1; 16],
+                        },
+                    )),
+                }],
+                // The shape asks for a signature's length before the message is made.
+                signature: vec![0; 64],
+                ..s
+            };
+            let mut e = agora_protocol::v1::SpecialistFlowEnable {
+                statement: Some(s.clone()),
+                pins: vec![agora_protocol::v1::SpecialistFlowBinding {
+                    slot: "developer".into(),
+                    role: Some(agora_protocol::v1::SpecialistRevision { id: 1, revision: 2 }),
+                    run_id: vec![1; 16],
+                }],
+                expected_team_version: 2,
+            };
+            let message = specialist_message(&e, NOW).unwrap();
+            s.signature = key.sign(&rng, &message).unwrap().as_ref().to_vec();
+            e.statement = Some(s);
+            e
+        };
+        let ordinary_pinned = pinned(base.clone());
+        let hashed_pinned = pinned(replacing);
+        let pinned_result = (
+            checker.flow_specialist_action(&ordinary_pinned, NOW),
+            checker.flow_specialist_action(&hashed_pinned, NOW),
+            checker.flow_specialist_vouched(&ordinary_pinned, NOW),
+            checker.flow_specialist_vouched(&hashed_pinned, NOW),
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            pinned_result,
+            (Ok(()), Err(invalid), Ok(()), Err(signature))
+        );
+    }
+
     /// ADR-0169 (t-6003 S3b): a flow statement is refused before any signature for its shape, its expiry, or a `flow_sha256` that is not
     /// the hash of its flow; without an owner device this node trusts, it is refused as a signature. The owner-signed path is the control
     /// layer's `FlowEnable` test.
@@ -2288,9 +2487,10 @@ mod tests {
             ..Default::default()
         };
         let code = |r: Result<(), Error>| r.unwrap_err().code;
+        let code_of = |r: Result<agora_protocol::flow::Enables, Error>| r.unwrap_err().code;
         // No owner file here: a well-formed statement fails only at the signature.
         assert_eq!(
-            code(g.flow_statement_action(&ok, NOW)),
+            code_of(g.flow_statement_action(&ok, NOW)),
             ErrorCode::ApprovalSignatureInvalid
         );
         assert_eq!(
@@ -2302,7 +2502,7 @@ mod tests {
             ..ok.clone()
         };
         assert_eq!(
-            code(g.flow_statement_action(&other_hash, NOW)),
+            code_of(g.flow_statement_action(&other_hash, NOW)),
             ErrorCode::ProtocolInvalidMessage
         );
         assert_eq!(
@@ -2310,7 +2510,7 @@ mod tests {
             ErrorCode::ApprovalSignatureInvalid
         );
         assert_eq!(
-            code(g.flow_statement_action(&ok, NOW + HOUR)),
+            code_of(g.flow_statement_action(&ok, NOW + HOUR)),
             ErrorCode::FlowNotEnabled
         );
         assert_eq!(
@@ -2319,7 +2519,7 @@ mod tests {
         );
         // A fresh statement must be signed near this machine's clock; a kept one is not held to that window.
         assert_eq!(
-            code(g.flow_statement_action(&ok, NOW + HOUR / 2)),
+            code_of(g.flow_statement_action(&ok, NOW + HOUR / 2)),
             ErrorCode::ApprovalSignatureInvalid
         );
         let no_project = agora_protocol::v1::FlowStatement {
@@ -2327,7 +2527,7 @@ mod tests {
             ..ok.clone()
         };
         assert_eq!(
-            code(g.flow_statement_action(&no_project, NOW)),
+            code_of(g.flow_statement_action(&no_project, NOW)),
             ErrorCode::ProtocolInvalidMessage
         );
     }

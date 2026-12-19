@@ -127,10 +127,15 @@ fn install_flow(
         .local_review_grants
         .as_ref()
         .ok_or_else(|| capability_missing(agora_protocol::handshake::FLOW_V1))?;
-    match pinned {
+    // ADR-0169 Amendment D (t-11088 b4b): what the statement does to the flows in force is the domain its signature holds in; a pinned
+    // enable replaces them all.
+    let meaning = match pinned {
         None => grants.flow_statement_action(s, now)?,
-        Some((enable, _)) => grants.flow_specialist_action(enable, now)?,
-    }
+        Some((enable, _)) => {
+            grants.flow_specialist_action(enable, now)?;
+            agora_protocol::flow::Enables::ReplacesAll
+        }
+    };
     let mut kept = flow_of(s).ok_or_else(|| invalid("flow"))?;
     if let Some((enable, live)) = pinned {
         // The team as it is before the install holds each pin's exact specialist revision for that run, and this node runs that run now.
@@ -144,7 +149,7 @@ fn install_flow(
             return Err(invalid("flow"));
         }
     }
-    let left = mesh.enable_flow(project, expected_team_version, kept.clone())?;
+    let left = mesh.enable_flow(project, expected_team_version, kept.clone(), meaning)?;
     // ADR-0169 decision 7: a flow in its place gives no more; what it gave and is not typed yet is taken back (ADR-0169 Amendment D:
     // each flow that left the team).
     for old in &left {
@@ -530,6 +535,38 @@ next = "take"
         expected: u64,
         edit: impl FnOnce(&mut v1::FlowStatement),
     ) -> Cmd {
+        signed_in(key, device, flow, bindings, expected, None, edit)
+    }
+
+    /// [`signed`] under `agora-flow-enable-v2` (ADR-0169 Amendment D): added beside the flows in force with `replaces` empty, or
+    /// replacing the flow of that hash.
+    fn signed_v2(
+        key: &ring::signature::EcdsaKeyPair,
+        flow: Vec<u8>,
+        expected: u64,
+        replaces: &[u8],
+        edit: impl FnOnce(&mut v1::FlowStatement),
+    ) -> Cmd {
+        signed_in(
+            key,
+            "dev-1",
+            flow,
+            Vec::new(),
+            expected,
+            Some(replaces),
+            edit,
+        )
+    }
+
+    fn signed_in(
+        key: &ring::signature::EcdsaKeyPair,
+        device: &str,
+        flow: Vec<u8>,
+        bindings: Vec<v1::FlowRoleBinding>,
+        expected: u64,
+        v2: Option<&[u8]>,
+        edit: impl FnOnce(&mut v1::FlowStatement),
+    ) -> Cmd {
         let now = crate::grants::now_ms();
         let mut s = v1::FlowStatement {
             project_id: P.into(),
@@ -547,12 +584,15 @@ next = "take"
             ..Default::default()
         };
         edit(&mut s);
+        let message = match v2 {
+            Some(replaces) => {
+                s.replaces_flow_sha256 = replaces.to_vec();
+                agora_protocol::flow::message_v2_of(&s)
+            }
+            None => agora_protocol::flow::message_of(&s),
+        };
         let rng = ring::rand::SystemRandom::new();
-        s.signature = key
-            .sign(&rng, &agora_protocol::flow::message_of(&s))
-            .unwrap()
-            .as_ref()
-            .to_vec();
+        s.signature = key.sign(&rng, &message).unwrap().as_ref().to_vec();
         Cmd::FlowEnable(v1::FlowEnable {
             statement: Some(s),
             expected_team_version: expected,
@@ -1766,6 +1806,120 @@ next = "take"
         assert_eq!(stored(&n)["flows"].as_array().unwrap().len(), 1);
         assert_eq!(task_of_flow(&n, &first.flow_sha256), work.as_str());
         assert!(n.mesh.flow_info_by(P, &triage_sha).is_none());
+    }
+
+    /// [`TRIAGE`] named `name`, taking only the cards labelled `label` when one is given.
+    fn triage(name: &str, label: Option<&str>) -> Vec<u8> {
+        let take = match label {
+            Some(label) => format!("kind = \"take\"\nlabel = \"{label}\""),
+            None => "kind = \"take\"".to_string(),
+        };
+        TRIAGE
+            .replace("name = \"triage\"", &format!("name = \"{name}\""))
+            .replace("kind = \"take\"", &take)
+            .into_bytes()
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b4b, the node's twin of the hub's b3b): on a machine's own board the owner's statement does what
+    /// the domain of its signature says. Under v1 it replaces every flow in force; under v2 it adds one beside them, or replaces the one
+    /// it names (one no longer in force: `flow.stale_version`). A flow whose take could take another's card is refused with `flow.overlap`;
+    /// one stopped never blocks its successor (it leaves the team in the same version); eight are the most (`flow.too_many`). Each flow
+    /// that leaves is told `REPLACED` before the new one is told `ENABLED`, and its run leaves the store.
+    #[test]
+    fn a_machines_board_adds_a_flow_beside_the_others_or_replaces_one_as_its_signature_says() {
+        let n = led("flow-add");
+        let enable = |name: &str, label: Option<&str>, expected: u64, v2: Option<&[u8]>| {
+            let flow = triage(name, label);
+            let named = |s: &mut v1::FlowStatement| s.name = name.into();
+            info(
+                &n,
+                match v2 {
+                    None => signed(&n.owner, "dev-1", flow, Vec::new(), expected, named),
+                    Some(replaces) => signed_v2(&n.owner, flow, expected, replaces, named),
+                },
+            )
+        };
+        let states = |changes: Vec<v1::FlowChanged>| {
+            changes
+                .into_iter()
+                .map(|c| (c.name, FlowState::try_from(c.state).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let told = || states(n.mesh.board_flows_for_test(false));
+        let in_force = || states(n.mesh.board_flows_for_test(true));
+        let runs = || {
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            stored["flows"].as_array().unwrap().len()
+        };
+        let e = |name: &str| (name.to_string(), FlowState::Enabled);
+        let r = |name: &str| (name.to_string(), FlowState::Replaced);
+        let bugs = enable("bugs", Some("bug"), 1, None).unwrap();
+        assert_eq!(told(), [e("bugs")]);
+        let features = enable("features", Some("feature"), 2, Some(&[])).unwrap();
+        assert_eq!(told(), [e("features")], "added: nothing left");
+        assert_eq!(in_force(), [e("bugs"), e("features")]);
+        assert_eq!(runs(), 2);
+        // A replacement takes the place of the flow it names only.
+        enable("bugs-two", Some("bug"), 3, Some(&bugs.flow_sha256)).unwrap();
+        assert_eq!(told(), [r("bugs"), e("bugs-two")]);
+        assert_eq!(in_force(), [e("features"), e("bugs-two")]);
+        assert_eq!(
+            enable("other", Some("other"), 4, Some(&bugs.flow_sha256)).unwrap_err(),
+            Error::new(ErrorCode::FlowStaleVersion),
+            "it replaced one no longer in force"
+        );
+        // A take that could take another flow's card: the same label, or none at all.
+        let overlap = Error::new(ErrorCode::FlowOverlap)
+            .with("flow", "features")
+            .with("step", "take");
+        assert_eq!(
+            enable("more-features", Some("feature"), 4, Some(&[])).unwrap_err(),
+            overlap
+        );
+        assert_eq!(
+            enable("anything", None, 4, Some(&[])).unwrap_err().code,
+            ErrorCode::FlowOverlap
+        );
+        // A stopped flow never blocks its successor: it leaves the team with the add.
+        info(&n, stop(&features.flow_sha256)).unwrap();
+        assert_eq!(told(), [("features".to_string(), FlowState::Stopped)]);
+        enable("features-two", Some("feature"), 4, Some(&[])).unwrap();
+        assert_eq!(told(), [r("features"), e("features-two")]);
+        assert_eq!(in_force(), [e("bugs-two"), e("features-two")]);
+        assert_eq!(runs(), 2, "the stopped one's run left with it");
+        // Eight at most.
+        for i in 0..6u64 {
+            let (name, label) = (format!("f{i}"), format!("l{i}"));
+            enable(&name, Some(&label), 5 + i, Some(&[])).unwrap();
+        }
+        assert_eq!(runs(), 8);
+        assert_eq!(
+            enable("f9", Some("l9"), 11, Some(&[])).unwrap_err(),
+            Error::new(ErrorCode::FlowTooMany).with("limit", "8")
+        );
+        told();
+        // A v1 statement replaces them all, each told.
+        let all = enable("all", Some("x"), 11, None).unwrap().flow_sha256;
+        let replaced = told();
+        assert_eq!(replaced.len(), 9);
+        assert!(replaced[..8].iter().all(|(_, s)| *s == FlowState::Replaced));
+        assert_eq!(replaced[8], e("all"));
+        assert_eq!(in_force(), [e("all")]);
+        assert_eq!(runs(), 1);
+        // A flow paused at its budget stays in force (it resumes by itself): one beside it whose take could take its cards is refused,
+        // and it stays.
+        assert!(n
+            .mesh
+            .set_flow_state_for_test(P, &all, FlowState::BudgetSpent));
+        told();
+        assert_eq!(
+            enable("more-x", Some("x"), 12, Some(&[])).unwrap_err(),
+            Error::new(ErrorCode::FlowOverlap)
+                .with("flow", "all")
+                .with("step", "take")
+        );
+        assert_eq!(in_force(), [("all".to_string(), FlowState::BudgetSpent)]);
+        assert_eq!(runs(), 1);
     }
 
     /// t-6003 Q9: a flow that moves a card to Doing is refused on a machine's own board; there a card is Doing only by a give.

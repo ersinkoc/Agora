@@ -1116,6 +1116,22 @@ impl MeshServer {
         }
     }
 
+    /// Moves an enabled flow of the machine's own board to `state`, as its runner would (a spent budget); `false` if none moved.
+    pub(crate) fn set_flow_state_for_test(
+        &self,
+        project: &str,
+        sha256: &[u8],
+        state: FlowState,
+    ) -> bool {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards.as_mut().is_some_and(|board| {
+            matches!(
+                board.set_flow_state(&self.mesh, project, sha256, state),
+                Ok(true)
+            )
+        })
+    }
+
     /// The flows the board would tell the hub now (`full`: as when it is told everything again).
     pub(crate) fn board_flows_for_test(&self, full: bool) -> Vec<v1::FlowChanged> {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());

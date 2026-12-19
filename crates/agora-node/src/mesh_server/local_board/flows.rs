@@ -6,6 +6,7 @@
 use super::*;
 use agora_core::flow_run::FlowUse;
 use agora_core::team::{KeptFlow, TeamChange, TeamError};
+use agora_protocol::flow::Enables;
 use agora_protocol::v1::{self, FlowState, LocalTaskBoardRow};
 
 use super::history::StepsTaken;
@@ -316,16 +317,40 @@ impl LocalBoards {
             .collect()
     }
 
+    /// ADR-0169 Amendment D (t-11088 b4b): the flows in force for `project` that a statement adding or replacing one (`meaning`) ends:
+    /// those whose run was stopped or expired, other than the one it replaces. One paused at its budget is not ended: it resumes by
+    /// itself the next hour. None for a statement that replaces them all.
+    pub(in crate::mesh_server) fn ended_flows(
+        &self,
+        project: &str,
+        meaning: Enables,
+    ) -> Vec<[u8; 32]> {
+        if meaning == Enables::ReplacesAll {
+            return Vec::new();
+        }
+        self.flows_of(project)
+            .into_iter()
+            .filter(|(kept, rt)| {
+                Enables::Replaces(kept.sha256) != meaning
+                    && matches!(rt.state, FlowState::Stopped | FlowState::Expired)
+            })
+            .map(|(kept, _)| kept.sha256)
+            .collect()
+    }
+
     /// ADR-0169 decision 5: the owner's flow, taken at the next team version and written with a fresh budget in one commit. The same
     /// flow enabled again keeps the task in hand and where the next take starts (its paused runs go on); another one starts afresh.
-    /// Every other flow in force leaves the team with it (`FlowSet`) and is told `REPLACED`, before the new one is told `ENABLED`.
-    /// Returns the hashes of the flows that left, whose work the caller takes back.
+    /// ADR-0169 Amendment D (t-11088 b4b): as `meaning` says, every other flow in force leaves the team with it (`FlowSet`), or it is
+    /// added beside them (`FlowAdd`) or replaces one (`FlowReplace`), the ended ones ([`Self::ended_flows`]) leaving in the same version.
+    /// Each flow that left is told `REPLACED`, before the new one is told `ENABLED`. Returns the hashes of the flows that left, whose
+    /// work the caller takes back.
     pub(in crate::mesh_server) fn enable_flow(
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
         expected: u64,
         flow: KeptFlow,
+        meaning: Enables,
     ) -> Result<Vec<[u8; 32]>, TeamWrite<TeamError>> {
         let in_force = self.flows_of(project);
         // The same flow enabled again: its paused runs go on (t-6003 Q4).
@@ -335,16 +360,36 @@ impl LocalBoards {
             kept.sha256 == flow.sha256 && agora_protocol::flow::record_pins(&kept.statement) == pins
         });
         let runtime = FlowRuntime::enabled_again(flow.sha256, same.map(|(_, rt)| rt));
+        let ended = self.ended_flows(project, meaning);
+        let leaves = |sha: &[u8; 32]| match meaning {
+            Enables::ReplacesAll => true,
+            Enables::AddsBeside => ended.contains(sha),
+            Enables::Replaces(replaced) => *sha == replaced || ended.contains(sha),
+        };
         let left: Vec<KeptFlow> = in_force
             .iter()
             .map(|(kept, _)| kept.clone())
-            .filter(|kept| kept.sha256 != flow.sha256)
+            .filter(|kept| kept.sha256 != flow.sha256 && leaves(&kept.sha256))
             .collect();
-        let previous = self.flows.insert(
-            project.to_string(),
-            BTreeMap::from([(flow.sha256, runtime)]),
-        );
-        let change = TeamChange::FlowSet { flow: flow.clone() };
+        let mut runs: ProjectFlows = in_force
+            .iter()
+            .filter(|(kept, _)| !leaves(&kept.sha256))
+            .map(|(kept, rt)| (kept.sha256, rt.clone()))
+            .collect();
+        runs.insert(flow.sha256, runtime);
+        let previous = self.flows.insert(project.to_string(), runs);
+        let change = match meaning {
+            Enables::ReplacesAll => TeamChange::FlowSet { flow: flow.clone() },
+            Enables::AddsBeside => TeamChange::FlowAdd {
+                flow: flow.clone(),
+                ended,
+            },
+            Enables::Replaces(replaces) => TeamChange::FlowReplace {
+                flow: flow.clone(),
+                replaces,
+                ended,
+            },
+        };
         match self.change_team(mesh, project, |team| team.apply(expected, &change)) {
             Ok(_) => {
                 for old in &left {
