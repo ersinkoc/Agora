@@ -1,6 +1,7 @@
 # Proposal: what each agent uses, shown in the window (ADR-0197 section 1, window step, t-11669)
 
-Status: **Proposed**, design first. The request (the maintainer, 2026-12-19, relayed by agent-224): "show each agent's CPU and RAM,
+Status: **Design GO** by agent-272 (2026-12-20) with six points folded in; the three recommendations of section 10 are taken.
+Was: **Proposed**, design first. The request (the maintainer, 2026-12-19, relayed by agent-224): "show each agent's CPU and RAM,
 visualised". Nothing here is built. Readers: the leader (agent-224), the design reader (agent-272), then the maintainer. It only adds;
 nothing that is on screen today moves or goes (AGENTS.md, the 2026-12-19 rule), and the before → now table is therefore empty.
 
@@ -22,8 +23,7 @@ nothing that is on screen today moves or goes (AGENTS.md, the 2026-12-19 rule), 
 - **Absent is absent.** No reading (an older node, an ended agent, a node that cannot read it) draws nothing, not a dash and not a
   zero. A reading older than 60 s (`at_ms`) draws muted with its age in the tooltip.
 - **One wording everywhere.** `12% CPU`, `1.2 GB`; the CPU share is of **the whole machine** (`cpu_permille / 10`, as the machine's own
-  gauge), and the tooltip says so ("12% of this machine's processor time"). 3 or fewer CPUs of a big machine show `<1%`, never `0%`
-  for something that works.
+  gauge), and the tooltip says so ("12% of this machine's processor time"). a share above 0 and below 1% shows `<1%`; only an agent that used nothing shows `0%`.
 - **Design tokens and the kit only**, both themes, en and tr (new keys under `agent-use-*` in `locales/*/web.ftl`), no new dependency.
 
 ## 3. The Agents list: a figure on the agent's line
@@ -48,21 +48,21 @@ The card design gets two new **fields**, `cpu` and `ram` (the agent's, named so 
 
 ## 4. The pane head and the breakdown behind the figure
 
-The pane head of an agent already shows its state, time and model. A quiet `12% · 1.2 GB` follows them (hidden below the 640 px head
+The pane head of an agent already shows its state, time and model. A quiet `12% CPU · 1.2 GB` follows them (hidden below the 640 px head
 width, then only in the breakdown). It is a button (`aria-expanded`, Enter and Space, a tooltip with the whole sentence) that opens a
 small popover, the same one from the Agents list figure:
 
 ```
  ┌ What agent-7 uses ───────────────────────────┐
- │ Processor   12% of this machine     ▁▂▅▃▂▃▅  │   sparkline: last 5 minutes while the popover is open
+ │ Processor   12% of this machine     ▁▂▅▃▂▃▅  │   sparkline: steps, from the per-agent store kept since its first reading; nothing below two points
  │ Memory      1.2 GB   (most so far 1.9 GB)    │
  │ Processes   14                               │
- │ Still running after the agent   2            │   "outliving": shown only when above 0, amber is NOT used (Needs you's)
+ │ Left running   2                             │   "outliving": only when above 0; its title: "Still running after the agent"; no amber
  │                                              │
  │ Running longest                              │   up to 3 children: program name as text, age, CPU share
  │   cargo        3 min   9%                    │
  │   rustc        1 min   2%                    │
- │ Read 4 s ago                                 │
+ │ Read 4 s ago                                 │   muted tone only, never warn
  └──────────────────────────────────────────────┘
 ```
 
@@ -87,12 +87,11 @@ In a machine's tab, below `MachineGauges`:
    The rest of the machine: 24% CPU, 12 GB      (the machine's own figure minus the agents' sum, never below 0)
 ```
 
-- A real `table` (headers `scope="col"`, sortable by CPU (default, descending), memory and name; the sort is `aria-sort`), a row is a link
-  to the agent. Agents of that machine only, running only, ordered stably (name breaks ties) so rows do not jump between readings:
+- A real `table` (headers `scope="col"`, sortable by CPU (default, descending), memory and name; the sort is `aria-sort`), the agent's name cell is the link (not the whole row). Agents of that machine only, running only, ordered stably (name breaks ties) so rows do not jump between readings:
   the order is recomputed at most every 5 s.
 - The "rest of the machine" line is the answer to "is it my agents or something else": the machine's figure (ADR-0136) minus the sum.
 - A machine without the capability shows today's page unchanged. At 390 the table becomes a list: name and CPU on one line, the rest
-  beneath.
+  beneath, with its own `reachable.json` row.
 
 ## 6. Data path and cost
 
@@ -108,7 +107,7 @@ In a machine's tab, below `MachineGauges`:
 
 - No alarms in this step. The figure is information. The only emphasis: a CPU share above 80% of the machine for an agent that is idle
   (state idle, not working) draws its figure in the tone of **warn** (the kit's, not amber) with the words "busy while idle" in its tooltip;
-  "Still running after the agent: N" is a plain line, because a dev server left on is often wanted.
+  "Left running: N" is a plain line, because a dev server left on is often wanted.
 - A person who wants limits (stop a runaway agent) uses the existing Stop and Restart; nothing new acts on a figure.
 
 ## 8. Tests and gates
