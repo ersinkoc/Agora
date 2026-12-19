@@ -18,7 +18,8 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: scheme, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
-  await page.goto(`${base}?demo-restart#/machines/laptop`);
+  // Under the shell (S3, t-11051) Maintenance is on the machine's Updates tab.
+  await page.goto(`${base}?demo-restart#/machines/laptop/updates`);
   const card = page.locator('#machine-laptop');
   await card.waitFor({ timeout: 15000 });
   // The demo opens its "Needs you" card at once; Esc is Later.
@@ -26,7 +27,7 @@ for (const scheme of ['dark', 'light']) {
   await page.waitForTimeout(600);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  const maintenance = card.getByRole('region', { name: 'Maintenance' });
+  const maintenance = page.getByRole('region', { name: 'Maintenance' });
   const item = maintenance.getByRole('button', { name: 'Restart Agora on this machine' });
   await item.waitFor({ timeout: 5000 });
   await maintenance.screenshot({ path: join(out, `machine-restart-maintenance-${scheme}.png`) });
@@ -42,14 +43,14 @@ for (const scheme of ['dark', 'light']) {
   // The same machine, whose holder keeps its confined agents: every agent keeps running, none stops.
   const kept = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: scheme, deviceScaleFactor: 2 });
   const p2 = await kept.newPage();
-  await p2.goto(`${base}?demo-restart&demo-holder-confined#/machines/laptop`);
+  await p2.goto(`${base}?demo-restart&demo-holder-confined#/machines/laptop/updates`);
   const card2 = p2.locator('#machine-laptop');
   await card2.waitFor({ timeout: 15000 });
   await p2.locator('.attention-card').waitFor({ timeout: 5000 }).catch(() => {});
   await p2.waitForTimeout(600);
   await p2.keyboard.press('Escape');
   await p2.waitForTimeout(300);
-  await card2.getByRole('region', { name: 'Maintenance' }).getByRole('button', { name: 'Restart Agora on this machine' }).click();
+  await p2.getByRole('region', { name: 'Maintenance' }).getByRole('button', { name: 'Restart Agora on this machine' }).click();
   const dialog2 = p2.getByRole('alertdialog');
   await dialog2.waitFor({ timeout: 15000 });
   await p2.waitForTimeout(300);

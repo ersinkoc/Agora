@@ -14,7 +14,8 @@ const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbo
 for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: scheme });
   const page = await ctx.newPage();
-  await page.goto(`${base}?demo-update#/machines`);
+  // Under the shell (S3, t-11051) a machine's updates are its Updates tab; the lines about every machine are on All machines.
+  await page.goto(`${base}?demo-update#/machines/laptop/updates`);
   // The demo opens the "Needs you" card at once; Esc is Later.
   await page.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(600);
@@ -23,7 +24,6 @@ for (const scheme of ['dark', 'light']) {
   // The cards say which machine updates itself, and why the other one set to does not (t-645 step 4).
   await page.locator('[data-self-update]').first().waitFor({ timeout: 5000 });
   await page.screenshot({ path: join(out, `machines-self-update-${scheme}.png`) });
-  await page.locator('#machine-laptop').getByRole('link', { name: 'Manage Laptop' }).click();
   await page.getByRole('region', { name: 'Maintenance' }).getByRole('button', { name: 'Update to 0.3.50' }).click();
   const dialog = page.getByRole('alertdialog');
   await dialog.waitFor({ timeout: 15000 });
@@ -36,7 +36,7 @@ for (const scheme of ['dark', 'light']) {
   await dialog.getByRole('button', { name: 'Close' }).click();
   await dialog.waitFor({ state: 'detached', timeout: 5000 });
   // The whole fleet (t-645 step 3): the list first, then the first machine asked and the rest waiting their turn.
-  await page.getByRole('button', { name: 'All machines' }).click();
+  await page.goto(`${base}?demo-update#/machines`);
   await page.getByRole('button', { name: 'Update machines…' }).click();
   const fleet = page.getByRole('alertdialog');
   await fleet.waitFor({ timeout: 15000 });
@@ -48,15 +48,20 @@ for (const scheme of ['dark', 'light']) {
   await page.screenshot({ path: join(out, `fleet-update-running-${scheme}.png`) });
   // t-601: a Mac that has not come back from restarting into an update (`?demo-lan`): its card says macOS may be keeping it off the
   // local network.
-  await page.goto(`${base}?demo-update&demo-lan#/machines`);
-  await page.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
-  await page.waitForTimeout(600);
-  await page.keyboard.press('Escape');
-  const lanCard = page.locator('#machine-studio');
+  // The desktop's Machines place lists only the demo's own machines, so the Mac that has not come back is shot on the phone's Machines
+  // page, which draws the same card from the same machine props.
+  await ctx.close();
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: scheme, deviceScaleFactor: 2 });
+  const phone = await phoneCtx.newPage();
+  await phone.goto(`${base}?demo-update&demo-lan#/machines/studio`);
+  await phone.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
+  await phone.waitForTimeout(600);
+  await phone.keyboard.press('Escape');
+  const lanCard = phone.locator('#machine-studio');
   await lanCard.getByText(/macOS may be keeping .*Studio Mac.* off the local network/).waitFor({ timeout: 15000 });
   await lanCard.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(300);
+  await phone.waitForTimeout(300);
   await lanCard.screenshot({ path: join(out, `machine-local-network-${scheme}.png`) });
-  await ctx.close();
+  await phoneCtx.close();
 }
 await browser.close();

@@ -19,7 +19,7 @@ for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: scheme, deviceScaleFactor: 2 });
   await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the default then */ } });
   const page = await ctx.newPage();
-  await page.goto(`${base}?demo-cert-ending#/machines`);
+  await page.goto(`${base}?demo-cert-ending#/machines/winpc`);
   const card = page.locator('.callout, [class*="kit-callout"]', { hasText: 'certificate ends on' }).first();
   await card.waitFor({ timeout: 15000 });
   const text = (await card.textContent()) ?? '';

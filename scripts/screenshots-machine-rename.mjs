@@ -15,7 +15,7 @@ let bad = 0;
 for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: scheme, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
-  await page.goto(`${base}?demo-renamed#/machines`);
+  await page.goto(`${base}?demo-renamed#/machines/laptop`);
   const card = page.locator('#machine-laptop');
   await card.waitFor({ timeout: 15000 });
   // The demo opens its "Needs you" card at once; Esc is Later.
@@ -23,15 +23,17 @@ for (const scheme of ['dark', 'light']) {
   await page.waitForTimeout(600);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  const head = (await card.locator('.machine-card__head').innerText()).replace(/\s+/g, ' ');
-  // The name alone on the title line; the host name on the facts line (its id is the same name, so said once).
-  const ok = /^Build server Linux · Laptop · heard/.test(head);
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${scheme} card: "${head.slice(0, 80)}"`);
+  // Under the shell (S3, t-11051) a machine's Overview shows the name as the card's label and its facts line (host name beside it).
+  const name = await card.getAttribute('aria-label');
+  const facts = (await card.locator('p').first().innerText()).replace(/\s+/g, ' ');
+  const ok = name === 'Build server' && /^Linux · Laptop · heard/.test(facts);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${scheme} card: "${name}" / "${facts.slice(0, 80)}"`);
   if (!ok) bad++;
   await page.waitForTimeout(300);
   await card.screenshot({ path: join(out, `machine-renamed-card-${scheme}.png`) });
-  await card.getByRole('link', { name: 'Manage Build server' }).click();
-  await card.getByRole('region', { name: 'Machine settings' }).getByRole('button', { name: 'Rename…' }).click();
+  // Rename is on the machine's Settings tab, which has its own address.
+  await page.goto(`${base}?demo-renamed#/machines/laptop/settings`);
+  await page.getByRole('region', { name: 'Machine settings' }).getByRole('button', { name: 'Rename…' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.waitFor({ timeout: 15000 });
   await page.waitForTimeout(300);

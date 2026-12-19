@@ -20,14 +20,15 @@ for (const [size, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     await page.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(900);
     await page.keyboard.press('Escape');
-    await page.goto(`${base}?demo-agent-namespaces#/machines`);
+    // Under the shell (S3, t-11051) the line is on the machine's Updates tab.
+    await page.goto(`${base}?demo-agent-namespaces#/machines/laptop/updates`);
     const card = page.locator('#machine-laptop');
     await card.locator('[data-agent-namespaces]').waitFor({ timeout: 15000 });
     await page.waitForTimeout(1500);
     // Floating layers of the demo (its "Needs you" card, a peek) would cover the page: hidden for the pictures.
     await page.evaluate(() => {
       for (const el of document.querySelectorAll('body *')) {
-        if (getComputedStyle(el).position === 'fixed' && !el.closest('.machines')) el.style.display = 'none';
+        if (getComputedStyle(el).position === 'fixed' && !el.closest('.shell-main')) el.style.display = 'none';
       }
     });
     await page.waitForTimeout(300);

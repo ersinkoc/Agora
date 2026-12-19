@@ -15,14 +15,15 @@ const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbo
 for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
   const page = await ctx.newPage();
-  await page.goto(`${base}#/machines`);
+  // Under the shell (S3, t-11051) a machine's lines are on its tabs: take-over on Permissions, how it follows on Updates.
+  await page.goto(`${base}#/machines/build/permissions`);
   await page.getByRole('button', { name: 'Later', exact: true }).click({ timeout: 2000 }).catch(() => {});
   const card = page.locator('#machine-build');
   await card.locator('[data-take-over]').waitFor({ timeout: 15000 });
   await page.waitForTimeout(400);
   await card.screenshot({ path: join(out, `take-over-card-${scheme}.png`) });
   // The Permissions section of a machine that may not yet take over, and its confirm.
-  await page.locator('#machine-laptop a[href="#/machines/laptop"]').click();
+  await page.goto(`${base}#/machines/laptop/permissions`);
   const permissions = page.getByRole('region', { name: 'Permissions' });
   const allow = permissions.getByRole('button', { name: 'Let this machine take over…' });
   await allow.waitFor({ timeout: 5000 });
@@ -32,7 +33,7 @@ for (const scheme of ['dark', 'light']) {
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(out, `take-over-confirm-${scheme}.png`) });
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'All machines' }).click();
+  await page.goto(`${base}#/machines/build/updates`);
   // t-947 4d-4: how the standby machine follows, on its card (up to date in the default demo).
   await card.locator('[data-standby-following]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(300);
@@ -42,10 +43,9 @@ for (const scheme of ['dark', 'light']) {
   await page.getByRole('button', { name: 'Later', exact: true }).click({ timeout: 2000 }).catch(() => {});
   await page.locator('[data-standby-warning]').waitFor({ timeout: 15000 });
   await page.waitForTimeout(400);
-  const strip = await page.locator('.hub-strip').boundingBox();
-  const behind = await page.locator('#machine-build').boundingBox();
-  const top = Math.max(0, strip.y - 16);
-  await page.screenshot({ path: join(out, `standby-warning-${scheme}.png`), clip: { x: 0, y: top, width: 1440, height: Math.min(900 - top, behind.y + behind.height - top + 16) } });
+  const warn = await page.locator('[data-standby-warning]').boundingBox();
+  const top = Math.max(0, warn.y - 16);
+  await page.screenshot({ path: join(out, `standby-warning-${scheme}.png`), clip: { x: 0, y: top, width: 1440, height: Math.min(900 - top, warn.height + 32) } });
   await ctx.close();
 }
 await browser.close();

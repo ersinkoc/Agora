@@ -19,8 +19,8 @@ for (const scheme of ['dark', 'light']) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
   await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the demo then asks loudly */ } });
   const page = await ctx.newPage();
-  // Machines › Laptop: its agents' updates under its row.
-  await page.goto(`${demo}#/machines/laptop`);
+  // Machines › Laptop › Updates (S3, t-11051): its agents' updates.
+  await page.goto(`${demo}#/machines/laptop/updates`);
   const list = listOf(page);
   await list.locator('.install-row').first().waitFor({ timeout: 15000 });
   await list.scrollIntoViewIfNeeded();

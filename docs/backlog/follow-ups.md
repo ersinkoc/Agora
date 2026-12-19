@@ -42,11 +42,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`shell/boardProject.tsx`), while S2b writes `#/projects/<id>` for a project, so Back does not bring back the tab and a copied link
   opens the Overview. Move the tab into the item (`<id>/<tab>`, Overview leaves it out) and give `addressOfPlace` the Projects case
   that writes it; `#/changes` already lands on `#/projects/*` with its Changes tab.
-- **The screenshot scripts still open the Machines page's `#/machines`** (t-11051, S3, 2026-12-19). Under the shell (the default)
-  `#/machines` is now the Machines place: All machines lists no cards, and a machine shows one tab at a time. `screenshots-agent-namespaces`,
-  `-agent-self-update`, `-cert-ending`, `-machine-rename`, `-machine-restart`, `-machine-update`, `-root-step`, `-standby`,
-  `-update-everything` and `-visual-pass` should open the machine's tab that draws what they shoot (`#/machines/<id>/updates`, `/settings`,
-  …) or choose the old frame (`chooseFrame(ctx, 'old')`) where the page itself is the subject. The e2e scripts moved with S3.
+- **`screenshots-visual-pass`'s pairing step is unchecked under the Machines place** (t-11051, S3; the other screenshot scripts were moved to the machine's tabs, 2026-12-19). Its static `machines` row runs on the place. The live `pairing` step (`--part live`, a built `agora`) still goes to `#/machines`, presses Add a machine › Allow a new machine to join and waits for the new machine's name in the list; those controls are on All machines, so it should hold, but no run has proved it. The desktop place also lists only the demo's own machines, so `?demo-lan`'s Mac is drawn only on the phone's Machines page (`screenshots-machine-update` takes that picture there).
 - **A stand before the first report after a forked take-up is refused** (t-10311, agent-249, 2026-12-18). A run taken up under the id
   its launch wrote down (ADR-0118 Amendment D's t-10311 note) moves the held id at its first report; a Stop-hook stand that names
   that id before any report is still refused (`session`). One refused stand, since state reports come with every turn. If a capture

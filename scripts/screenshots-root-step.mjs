@@ -20,20 +20,23 @@ for (const [size, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     await page.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(900);
     await page.keyboard.press('Escape');
-    await page.goto(`${base}?demo-root-step#/machines`);
+    // Under the shell (S3, t-11051) the card is on the machine's Updates tab and the lines about every machine are on All machines.
+    await page.goto(`${base}?demo-root-step#/machines/laptop/updates`);
     const card = page.locator('#machine-laptop');
     await card.locator('[data-root-step]').waitFor({ timeout: 15000 });
     await page.waitForTimeout(1500);
     // Floating layers of the demo (its "Needs you" card, a peek) would cover the page: hidden for the pictures.
     await page.evaluate(() => {
       for (const el of document.querySelectorAll('body *')) {
-        if (getComputedStyle(el).position === 'fixed' && !el.closest('.machines')) el.style.display = 'none';
+        if (getComputedStyle(el).position === 'fixed' && !el.closest('.shell-main')) el.style.display = 'none';
       }
     });
     await page.waitForTimeout(300);
     await card.screenshot({ path: join(out, `root-step-card-${size}-${scheme}.png`) });
     if (size === 'desktop') {
+      await page.goto(`${base}?demo-root-step#/machines`);
       const lines = page.locator('[data-root-step-lines]');
+      await lines.waitFor({ timeout: 15000 });
       await lines.scrollIntoViewIfNeeded();
       const box = await lines.boundingBox();
       await page.screenshot({ path: join(out, `root-step-line-${scheme}.png`), clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 16), width: Math.min(900, box.width + 32), height: box.height + 32 } });
