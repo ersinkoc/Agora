@@ -96,6 +96,8 @@ impl ListenerScan {
                 new.iter()
                     .filter_map(|&key| {
                         let pid = (key >> 16) as u32;
+                        // `process_start_time` promises only equality across systems, but on Windows it is the process's creation
+                        // FILETIME (`winproc::start_time`), the clock and unit of the row's `liCreateTimestamp`, so the order holds.
                         let started = pids
                             .contains(&pid)
                             .then(|| crate::process_start_time(pid))
@@ -595,6 +597,10 @@ mod tests {
             let row = rows.iter().find(|(_, a, _)| *a == addr);
             let (pid, _, made) = row.unwrap_or_else(|| panic!("{addr} not in {rows:?}"));
             assert_eq!(*pid, me);
+            // A row without its creation time voids the pid-reuse check (agent-249): said here so a run on Windows shows it.
+            if *made == 0 {
+                eprintln!("{addr}: the system gave no creation time");
+            }
             assert!(*made == 0 || *made >= started, "{made} before {started}");
         }
     }
@@ -660,7 +666,10 @@ mod tests {
             v.sort();
             v[v.len() / 2]
         };
-        let rows = crate::windows::tcp_listeners().unwrap().len();
+        let table = crate::windows::tcp_listeners().unwrap();
+        let rows = table.len();
+        // agent-249's question: a row without its creation time (0) leaves only "the pid is in an agent's tree" against a reused pid.
+        let untimed = table.iter().filter(|(_, _, made)| *made == 0).count();
         let mut scan = ListenerScan::new();
         scan.round(|| me.clone()).unwrap();
         let quiet: Vec<_> = (0..200)
@@ -683,7 +692,7 @@ mod tests {
             })
             .collect();
         eprintln!(
-            "listening sockets {rows}: nothing new p50 {:?} max {:?}; one new listener p50 {:?} max {:?}",
+            "listening sockets {rows} ({untimed} without a creation time): nothing new p50 {:?} max {:?}; one new listener p50 {:?} max {:?}",
             median(quiet.clone()),
             quiet.iter().max().unwrap(),
             median(fresh.clone()),
