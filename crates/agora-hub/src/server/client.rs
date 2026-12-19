@@ -716,6 +716,7 @@ fn fitted_window_snapshot(
                 // ADR-0147 Amendment B (64): the count's keys, scoped like it.
                 unread_keys: a.unread_keys.clone(),
                 unread_wake_reason: a.unread_wake_reason,
+                unread_wake_outcome: a.unread_wake_outcome,
                 // ADR-0175 decision 6 (65, 66): how mail reaches it, scoped like the agent itself.
                 mesh_reach: a.mesh_reach.clone(),
                 mesh_reach_reason: a.mesh_reach_reason.clone(),

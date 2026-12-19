@@ -466,6 +466,8 @@ struct PerRun {
     // The last tick's terminal quiet check, including the initial wait without any input.
     waiting_for_quiet: bool,
     // ADR-0180. A short-lived observation bound to this run and its exact direct unread batch.
+    // ADR-0190 B: only the latest host wake of this run and direct unread batch.
+    host_outcome: Option<(u64, agora_protocol::v1::UnreadWakeOutcome)>,
     wake_observation: Option<(Instant, usize, u64, agora_protocol::v1::UnreadWakeReason)>,
     /// t-6321: the newest direct item a `skipped reason=no_leader` was recorded for (0: none).
     no_leader_noted: u64,
@@ -1082,6 +1084,7 @@ impl Notices {
                         route: Route::Host,
                     });
                 }
+                r.host_outcome = None;
                 r.unread_since = None;
                 r.newer_since = None;
                 r.told = None;
@@ -1300,6 +1303,22 @@ impl Notices {
             .unwrap_or_default()
     }
 
+    pub(crate) fn unread_outcome(
+        &self,
+        id: &AgentId,
+        run: Option<[u8; 16]>,
+        newest: u64,
+    ) -> agora_protocol::v1::UnreadWakeOutcome {
+        self.s()
+            .runs
+            .get(id)
+            .filter(|r| r.run == run)
+            .and_then(|r| r.host_outcome)
+            .filter(|(n, _)| *n == newest)
+            .map(|(_, outcome)| outcome)
+            .unwrap_or_default()
+    }
+
     // Per-run enrollment has its own consent. The early exception always needs the leader.
     fn needs_leader(&self, attempt: &Attempt) -> bool {
         attempt.before_first_turn
@@ -1351,6 +1370,20 @@ impl Notices {
                 .filter(|r| r.run == attempt.run)
             {
                 r.in_flight = false;
+                if let Outcome::Host(host) = outcome {
+                    use agora_protocol::v1::UnreadWakeOutcome;
+                    r.host_outcome = match host {
+                        HostOutcome::Accepted { turn_started, .. } if !clearing => Some((
+                            attempt.newest,
+                            if turn_started {
+                                UnreadWakeOutcome::Started
+                            } else {
+                                UnreadWakeOutcome::AcceptedWaiting
+                            },
+                        )),
+                        _ => None,
+                    };
+                }
                 if matches!(outcome, Outcome::Skipped(_)) && r.leader_claim == Some(attempt.newest)
                 {
                     r.leader_claim = None;
@@ -2363,6 +2396,10 @@ mod tests {
             busy,
         );
         assert_eq!(n.tried(&agent.id), Some(("host", "busy")));
+        assert_eq!(
+            n.unread_outcome(&agent.id, agent.run, 4),
+            Default::default()
+        );
         // Past the retry, not past the gap: nothing; past the gap: tried again.
         let at = busy + RETRY + SEC;
         assert!(n.tick(std::slice::from_ref(&agent), at, 0).is_empty());
@@ -2378,9 +2415,21 @@ mod tests {
             at,
         );
         assert_eq!(n.tried(&agent.id), Some(("host", "not_read")));
+        assert_eq!(
+            n.unread_outcome(&agent.id, agent.run, 4),
+            agora_protocol::v1::UnreadWakeOutcome::Started
+        );
+        assert_eq!(
+            n.unread_outcome(&agent.id, agent.run, 5),
+            Default::default()
+        );
         // The run read its mail: one `unread: 0`, then nothing.
         agent.unread = None;
         let cleared = n.tick(std::slice::from_ref(&agent), at + SEC, 401_000);
+        assert_eq!(
+            n.unread_outcome(&agent.id, agent.run, 4),
+            Default::default()
+        );
         assert_eq!(cleared.len(), 1);
         assert_eq!((cleared[0].count, cleared[0].route), (0, Route::Host));
         n.finished(&cleared[0], Outcome::Host(HostOutcome::Cleared), at + SEC);
@@ -2428,6 +2477,10 @@ mod tests {
             t0 + 31 * SEC,
         );
         let audit = std::fs::read_to_string(dir.join(AUDIT_FILE)).unwrap();
+        assert_eq!(
+            n.unread_outcome(&agent.id, agent.run, 4),
+            agora_protocol::v1::UnreadWakeOutcome::AcceptedWaiting
+        );
         let line = audit.lines().last().unwrap();
         assert_eq!(
             line.split_once(' ').unwrap().1,

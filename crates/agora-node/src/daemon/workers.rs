@@ -1433,6 +1433,11 @@ pub(super) fn unread_now(
             let id = &view.id;
             let now = unread.map_or_else(crate::unread_feed::UnreadNow::default, |u| {
                 let mut now = crate::unread_feed::UnreadNow::new(u.count, u.oldest_at_ms);
+                if u.direct > 0 {
+                    now.wake_outcome =
+                        mesh.notices()
+                            .unread_outcome(id, view.run_id, u.direct_newest);
+                }
                 if u.direct > 0 && !waiting {
                     use agora_mesh::broker::{REACH_UNREAD, REACH_WAKE};
                     let notices = mesh.notices();
@@ -1466,7 +1471,7 @@ pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -
         oldest_at_ms: now.oldest_at_ms,
         keys: now.keys,
         wake_reason: now.wake_reason as i32,
-        wake_outcome: 0,
+        wake_outcome: now.wake_outcome as i32,
     })
 }
 

@@ -62,7 +62,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
     // ADR-0190 Amendment B (t-11380): named by its schema step (498430680); the node step offers them and the hub step agrees.
-    agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
     agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
 ];
 
@@ -237,6 +236,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     // `MeshPost.post_id`. A node offers it from its node step on (`agora_node::uplink_client::CAPABILITIES`).
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
     agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
+    agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
     // ADR-0175 decision 6 (t-6332 slice C, the hub step): a running agent's last `AgentReachChanged`, in words only, kept in
     // `AgentSnapshot.mesh_reach` and `mesh_reach_reason` and cleared with its process (`agora_hub::projection`); scoped as the agent.
     // No node offers it before its node step, so `an_agents_reach_is_kept_while_it_runs_in_words_only` is its own test.
@@ -5591,6 +5591,7 @@ mod tests {
         for c in [
             agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
             agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
+            agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
         ] {
             assert!(HUB_CAPABILITIES.contains(&c));
             assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));

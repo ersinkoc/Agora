@@ -556,6 +556,7 @@ mod board_tests {
                     unread_since_ms: 0,
                     unread_keys: Vec::new(),
                     unread_wake_reason: 0,
+                    unread_wake_outcome: 0,
                     mesh_reach: String::new(),
                     mesh_reach_reason: String::new(),
                     resources: None,

@@ -24,6 +24,7 @@ pub struct UnreadNow {
     pub count: u32,
     pub oldest_at_ms: u64,
     pub keys: Vec<u64>,
+    pub wake_outcome: agora_protocol::v1::UnreadWakeOutcome,
     pub wake_reason: agora_protocol::v1::UnreadWakeReason,
 }
 
@@ -36,6 +37,7 @@ impl UnreadNow {
             oldest_at_ms: if count == 0 { 0 } else { oldest_at_ms },
             keys: Vec::new(),
             wake_reason: Default::default(),
+            wake_outcome: Default::default(),
         }
     }
 
@@ -161,6 +163,24 @@ mod tests {
         assert_eq!(
             f.look(t0 + 10 * S, &[(a("a-1"), R, u(4, 250))]),
             vec![(a("a-1"), u(4, 250))]
+        );
+    }
+
+    #[test]
+    fn outcome_alone_is_rate_limited_and_a_read_clears_it_immediately() {
+        let t = Instant::now();
+        let mut feed = UnreadFeed::new();
+        let mut now = u(1, 100);
+        feed.look(t, &[(a("a"), R, now.clone())]);
+        now.wake_outcome = agora_protocol::v1::UnreadWakeOutcome::Started;
+        assert!(feed.look(t + S, &[(a("a"), R, now.clone())]).is_empty());
+        assert_eq!(
+            feed.look(t + 5 * S, &[(a("a"), R, now.clone())]),
+            vec![(a("a"), now)]
+        );
+        assert_eq!(
+            feed.look(t + 6 * S, &[(a("a"), R, u(0, 0))]),
+            vec![(a("a"), UnreadNow::default())]
         );
     }
 

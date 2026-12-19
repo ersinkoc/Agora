@@ -91,6 +91,7 @@ pub struct NodeSession<S> {
     /// ADR-0147 Amendment B (t-3966): this link agreed on `mesh.unread_keys.v1`, so an unread count is kept with its keys.
     unread_keys: bool,
     unread_wake: bool,
+    unread_outcome: bool,
 }
 
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
@@ -108,6 +109,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             node_typing: false,
             unread_keys: false,
             unread_wake: false,
+            unread_outcome: false,
         }
     }
 
@@ -138,6 +140,12 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         self.unread_wake = [
             agora_protocol::handshake::MESH_UNREAD_V1,
             agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
+        ]
+        .iter()
+        .all(|cap| welcome.capabilities.iter().any(|c| c == *cap));
+        self.unread_outcome = [
+            agora_protocol::handshake::MESH_UNREAD_V1,
+            agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
         ]
         .iter()
         .all(|cap| welcome.capabilities.iter().any(|c| c == *cap));
@@ -257,7 +265,9 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             // ADR-0147 Amendment B (t-3966): an unread count with only the keys the hub keeps (none on a link that did not agree).
             bound_quota_time(&ev, now_ms())
                 .or_else(|| bound_typing_reason(&ev))
-                .or_else(|| bound_unread(&ev, self.unread_keys, self.unread_wake))
+                .or_else(|| {
+                    bound_unread(&ev, self.unread_keys, self.unread_wake, self.unread_outcome)
+                })
         };
         let raw = payload;
         let payload = rewritten.as_deref().unwrap_or(raw);
@@ -378,10 +388,12 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
         if let Some(Body::AgentUnreadChanged(h)) = held.body.as_mut() {
             h.keys.clear();
             h.wake_reason = 0;
+            h.wake_outcome = 0;
             let mut sent = ev.clone();
             if let Some(Body::AgentUnreadChanged(s)) = sent.body.as_mut() {
                 s.keys.clear();
                 s.wake_reason = 0;
+                s.wake_outcome = 0;
             }
             return sent == held;
         }
@@ -485,7 +497,7 @@ pub(crate) fn bound_typing_reason(ev: &Event) -> Option<Vec<u8>> {
 /// `mesh.unread_keys.v1`, else at most [`agora_protocol::MAX_UNREAD_KEYS`] and never more than its count
 /// ([`agora_protocol::unread_keys_kept`]); `None` when it is a different event or kept as it is. A node cannot make a stored row
 /// large, and a hub never keeps keys a link did not agree to send.
-fn bound_unread(ev: &Event, agreed: bool, wake: bool) -> Option<Vec<u8>> {
+fn bound_unread(ev: &Event, agreed: bool, wake: bool, outcome: bool) -> Option<Vec<u8>> {
     use agora_protocol::v1::event::Body;
     let Some(Body::AgentUnreadChanged(u)) = &ev.body else {
         return None;
@@ -500,13 +512,19 @@ fn bound_unread(ev: &Event, agreed: bool, wake: bool) -> Option<Vec<u8>> {
     } else {
         0
     };
-    if kept == u.keys && reason == u.wake_reason {
+    let outcome = if outcome && u.count > 0 {
+        u.wake_outcome() as i32
+    } else {
+        0
+    };
+    if kept == u.keys && reason == u.wake_reason && outcome == u.wake_outcome {
         return None;
     }
     let mut bounded = ev.clone();
     if let Some(Body::AgentUnreadChanged(b)) = bounded.body.as_mut() {
         b.keys = kept;
         b.wake_reason = reason;
+        b.wake_outcome = outcome;
     }
     Some(bounded.encode_to_vec())
 }
@@ -1185,6 +1203,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn unread_outcome_is_independently_negotiated_and_bounded() {
+        use agora_protocol::v1::{AgentUnreadChanged, UnreadWakeOutcome};
+        let started = UnreadWakeOutcome::Started as i32;
+        for (agreed, count, value, expected) in [
+            (false, 1, started, 0),
+            (true, 0, started, 0),
+            (true, 1, 999, 0),
+            (true, 1, started, started),
+        ] {
+            let ev = Event {
+                body: Some(Body::AgentUnreadChanged(AgentUnreadChanged {
+                    count,
+                    wake_outcome: value,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            let raw = bound_unread(&ev, false, false, agreed);
+            if let Some(bytes) = &raw {
+                assert!(same_resend(bytes, &ev.encode_to_vec()));
+            }
+            let held = raw.map_or(ev, |bytes| Event::decode(bytes.as_slice()).unwrap());
+            let Some(Body::AgentUnreadChanged(u)) = held.body else {
+                panic!("missing count")
+            };
+            assert_eq!(u.wake_outcome, expected);
+        }
+    }
+
+    #[test]
     fn unread_wake_requires_negotiation_a_count_and_a_known_reason() {
         use agora_protocol::v1::{AgentUnreadChanged, UnreadWakeReason};
         let busy = UnreadWakeReason::Busy as i32;
@@ -1202,7 +1250,7 @@ pub(crate) mod tests {
                 })),
                 ..Default::default()
             };
-            let raw = bound_unread(&ev, false, agreed);
+            let raw = bound_unread(&ev, false, agreed, false);
             if let Some(bytes) = &raw {
                 assert!(same_resend(bytes, &ev.encode_to_vec()));
             }

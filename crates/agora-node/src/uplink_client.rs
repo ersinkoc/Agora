@@ -76,6 +76,7 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0147 Amendment B (t-3966): the keys of an agent's newest unread items with its count, so a window counts each post once.
     agora_protocol::handshake::MESH_UNREAD_KEYS_V1,
     agora_protocol::handshake::MESH_UNREAD_WAKE_V1,
+    agora_protocol::handshake::MESH_UNREAD_WAKE_OUTCOME_V1,
     // ADR-0175 decision 6 (t-6332 B3): sends its notice about its agent to a sender on another machine (`MeshPost.node_notice`) and
     // takes another machine's, each only over a hub that agreed on it.
     agora_protocol::handshake::MESH_NOTICE_V1,

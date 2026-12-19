@@ -1009,6 +1009,7 @@ mod snapshot_budget_tests {
                 agent_id: "a1".into(),
                 count: 3,
                 oldest_at_ms: 1_700,
+                wake_outcome: v1::UnreadWakeOutcome::Started as i32,
                 ..Default::default()
             }),
         );
@@ -1016,20 +1017,26 @@ mod snapshot_budget_tests {
             snap.agents
                 .iter()
                 .find(|a| a.agent_id.ends_with("a1"))
-                .map(|a| (a.unread_messages, a.unread_since_ms))
+                .map(|a| {
+                    (
+                        a.unread_messages,
+                        a.unread_since_ms,
+                        a.unread_wake_outcome(),
+                    )
+                })
         };
         assert_eq!(
             unread_of(&snapshot_of(&view, SNAPSHOT_POS)),
-            Some((3, 1_700))
+            Some((3, 1_700, v1::UnreadWakeOutcome::Started))
         );
         assert_eq!(
             unread_of(&snapshot_for_client(&view, SNAPSHOT_POS, false)),
-            Some((3, 1_700))
+            Some((3, 1_700, v1::UnreadWakeOutcome::Started))
         );
         let member = Scope::from_view(["n1/p".into()].into(), &view);
         assert_eq!(
             unread_of(&snapshot_of(&member.filter_view(&view), SNAPSHOT_POS)),
-            Some((3, 1_700))
+            Some((3, 1_700, v1::UnreadWakeOutcome::Started))
         );
         let other = Scope::from_view(["n1/q".into()].into(), &view);
         assert_eq!(
