@@ -1352,6 +1352,10 @@ impl Node {
                     let mut reported_memory = 0u64;
                     let mut memory_checked = Instant::now();
                     let mut machine = crate::machine::MachineGate::default();
+                    // ADR-0197 (t-11275): what each running agent uses, read every `READ_EVERY_MS` while the hub agreed on it.
+                    let mut resources = crate::agent_resources::Sampler::default();
+                    let mut resources_read: Option<Instant> = None;
+                    let mut scope_memos = std::collections::HashMap::new();
                     let mut usage = crate::usage_files::UsageWatcher::default();
                     let mut reply_known = std::collections::HashMap::new();
                     // ADR-0091: the plan windows a tool reports in the same files, sent when they change.
@@ -2114,6 +2118,32 @@ impl Node {
                                 reported_memory,
                                 &machine.latest,
                             );
+                        }
+                        // Not before the machine's first reading: a share needs its number of CPUs.
+                        if ev.resources_link()
+                            && machine.latest.cpu_count > 0
+                            && resources_read.is_none_or(|at| {
+                                at.elapsed()
+                                    >= Duration::from_millis(crate::agent_resources::READ_EVERY_MS)
+                            })
+                        {
+                            resources_read = Some(Instant::now());
+                            let roots = sup
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .running_roots();
+                            let cpus = machine.latest.cpu_count;
+                            let now_ms = crate::grants::now_ms();
+                            for (agent, reading) in agent_readings(&roots, &mut scope_memos) {
+                                if let Some(said) =
+                                    resources.read(agent.as_str(), cpus, reading, now_ms)
+                                {
+                                    ev.agent_resources(said);
+                                }
+                            }
+                            let running: Vec<&str> =
+                                roots.iter().map(|(a, _)| a.as_str()).collect();
+                            resources.keep_only(&running);
                         }
                         ev.flush_usage();
                         ev.flush_host_values();

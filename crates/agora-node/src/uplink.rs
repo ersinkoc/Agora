@@ -153,6 +153,9 @@ impl Uplink {
         // ADR-0175 decision 6 (t-6332 node step): how mail reaches its agents only for a hub that agreed on it too.
         self.sink
             .set_reach_link(both(agora_protocol::handshake::MESH_REACH_V1));
+        // ADR-0197 (t-11275): what its agents use only for a hub that agreed on it too.
+        self.sink
+            .set_resources_link(both(agora_protocol::handshake::AGENT_RESOURCES_V1));
         // ADR-0171 (t-5890 step 2b): the clones' progress lines only for a hub that agreed on clones too.
         self.sink
             .set_clone_link(both(agora_protocol::handshake::GIT_CLONE_V1));

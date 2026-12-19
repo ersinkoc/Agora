@@ -88,6 +88,9 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0169 Amendment B (t-6526 step 3): tells the hub that a flow on this machine's own board took a `message` step to the person
     // (`FlowPersonMessage`: the step, never its text or a recipient), only to a hub that agreed on it.
     agora_protocol::handshake::FLOW_PERSON_MESSAGE_V1,
+    // ADR-0197 (t-11275): says what each running agent uses (`AgentResources`: CPU, memory, processes), when it moves, only to a hub
+    // that agreed on it.
+    agora_protocol::handshake::AGENT_RESOURCES_V1,
     // ADR-0060
     "agent.resume",
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the

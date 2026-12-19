@@ -3,7 +3,202 @@ use super::*;
 #[cfg(test)]
 #[allow(clippy::expect_used)] // expect is allowed in tests
 mod memory_tests {
-    use super::{agents_memory, memory_moved};
+    use super::{
+        agent_readings, agents_memory, memory_moved, outliving_step, own_scope_of, AgentId,
+        ScopeMemo,
+    };
+    use std::collections::{BTreeSet, HashMap};
+
+    fn set(pids: &[u32]) -> BTreeSet<u32> {
+        pids.iter().copied().collect()
+    }
+
+    /// ADR-0197 (agent-249's read of r1): a process counts as having outlived the agent's tree only once it was outside it at two
+    /// readings in a row, so one the agent started between the table's reading and the scope's never counts; a process seen outside
+    /// twice does, until it ends.
+    #[test]
+    fn a_process_outlives_the_tree_only_when_seen_outside_it_twice() {
+        // The agent (1) and its tool (2); 3 was started after the table was read.
+        let (n, memo) = outliving_step(&set(&[1, 2, 3]), None, || Some(set(&[1, 2])));
+        assert_eq!(n, 0, "outside once: not yet");
+        // The next table has it in the tree: it never counts.
+        let (n, memo) = outliving_step(&set(&[1, 2, 3]), Some(&memo), || Some(set(&[1, 2, 3])));
+        assert_eq!(n, 0);
+        assert_eq!(
+            memo,
+            ScopeMemo {
+                pids: set(&[1, 2, 3]),
+                ..ScopeMemo::default()
+            }
+        );
+        // 4 was left behind by a step that ended: outside at two readings, it counts.
+        let (n, memo) = outliving_step(&set(&[1, 2, 3, 4]), Some(&memo), || Some(set(&[1, 2, 3])));
+        assert_eq!(n, 0);
+        let (n, memo) = outliving_step(&set(&[1, 2, 3, 4]), Some(&memo), || Some(set(&[1, 2, 3])));
+        assert_eq!(n, 1);
+        // Once 4 ends, nothing outlives.
+        let (n, _) = outliving_step(&set(&[1, 2, 3]), Some(&memo), || Some(set(&[1, 2, 3])));
+        assert_eq!(n, 0);
+        // agent-249's double fork: 2 started 3 and ended; 3 is init's now, outside the tree with no new process in the scope.
+        let (_, memo) = outliving_step(&set(&[1, 2, 3]), None, || Some(set(&[1, 2, 3])));
+        let mut asked = false;
+        let (n, memo) = outliving_step(&set(&[1, 3]), Some(&memo), || {
+            asked = true;
+            Some(set(&[1]))
+        });
+        assert!(asked, "an exit reads the table again");
+        assert_eq!(n, 0, "outside once: not yet");
+        let mut asked = false;
+        let (n, _) = outliving_step(&set(&[1, 3]), Some(&memo), || {
+            asked = true;
+            Some(set(&[1]))
+        });
+        assert!(asked, "one seen outside once is read again");
+        assert_eq!(n, 1, "outside twice: it outlived its parent's run");
+    }
+
+    /// ADR-0197 section 6 (agent-249's reads of r1 and r2): a scope whose processes are the very same as at the last reading reuses the
+    /// last answer and reads no process table; one with a new process, or one fewer (an exit can move a child out of the tree), reads
+    /// it; an unreadable table keeps the last answer and asks again.
+    #[test]
+    fn the_process_table_is_read_only_when_a_scope_changed() {
+        let (_, memo) = outliving_step(&set(&[1, 2, 9]), None, || Some(set(&[1, 2])));
+        let (_, memo) = outliving_step(&set(&[1, 2, 9]), Some(&memo), || Some(set(&[1, 2])));
+        assert_eq!(memo.confirmed, set(&[9]));
+        let (n, steady) =
+            outliving_step(&set(&[1, 2, 9]), Some(&memo), || panic!("steady: no table"));
+        assert_eq!((n, &steady), (1, &memo));
+        let mut fewer = false;
+        let (n, _) = outliving_step(&set(&[1, 9]), Some(&memo), || {
+            fewer = true;
+            Some(set(&[1]))
+        });
+        assert!(fewer, "fewer: the table is read");
+        assert_eq!(n, 1);
+        let mut asked = false;
+        let (n, unread) = outliving_step(&set(&[1, 2, 9, 10]), Some(&memo), || {
+            asked = true;
+            None
+        });
+        assert!(asked, "a new process: the table is read");
+        assert_eq!(n, 1, "unreadable: the last answer stands");
+        let mut again = false;
+        outliving_step(&set(&[1, 2, 9, 10]), Some(&unread), || {
+            again = true;
+            Some(set(&[1, 2, 10]))
+        });
+        assert!(again, "and the next reading asks again");
+    }
+
+    /// ADR-0197 section 6 (agent-249's read of r1): what one round of readings costs for 10 and 50 agents, each a shell with a child,
+    /// without scopes and (where systemd's user manager runs) each in a scope named as the node names its agents'. Run by hand:
+    /// `cargo test --release -p agora-node --lib -- --ignored --nocapture agent_readings_cost`.
+    #[test]
+    #[ignore = "a measurement: run by hand in a release build"]
+    fn agent_readings_cost() {
+        let scopes = std::env::consts::OS == "linux"
+            && std::process::Command::new("systemctl")
+                .args(["--user", "is-system-running"])
+                .output()
+                .is_ok_and(|o| !o.stdout.is_empty());
+        for scoped in [false, true] {
+            if scoped && !scopes {
+                continue;
+            }
+            for n in [10u32, 50] {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos());
+                let mut kids: Vec<std::process::Child> = (0..n)
+                    .map(|i| {
+                        let mut argv: Vec<String> = Vec::new();
+                        if scoped {
+                            argv.extend(
+                                ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+                                    .map(String::from),
+                            );
+                            argv.push(format!(
+                                "--unit=agora-agent-{i}-{nanos}-{}-{i}.scope",
+                                std::process::id()
+                            ));
+                            argv.push("--".into());
+                        }
+                        argv.extend(["sh", "-c", "sleep 600 & wait"].map(String::from));
+                        std::process::Command::new(&argv[0])
+                            .args(&argv[1..])
+                            .spawn()
+                            .expect("spawn")
+                    })
+                    .collect();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let roots: Vec<(AgentId, u32)> = kids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, k)| (AgentId::new(format!("agent-{i}")), k.id()))
+                    .collect();
+                let mut memos = HashMap::new();
+                let first = std::time::Instant::now();
+                let read = agent_readings(&roots, &mut memos);
+                let first = first.elapsed();
+                let rounds = 20u32;
+                let steady = std::time::Instant::now();
+                for _ in 0..rounds {
+                    agent_readings(&roots, &mut memos);
+                }
+                let steady = steady.elapsed() / rounds;
+                for k in &mut kids {
+                    let _ = k.kill();
+                    let _ = k.wait();
+                }
+                let in_scope = memos.len();
+                println!(
+                    "agent_readings n={n} scoped={scoped} (read {} agents, {in_scope} by scope): first round {:.2} ms, \
+                     steady round {:.2} ms",
+                    read.len(),
+                    first.as_secs_f64() * 1000.0,
+                    steady.as_secs_f64() * 1000.0
+                );
+            }
+        }
+    }
+
+    /// ADR-0197: a scope is an agent's own only when this node named it for that agent; the scope of an agent the node itself runs in
+    /// (or another node's agent of the same name) is not.
+    #[test]
+    fn only_the_scope_this_node_named_for_the_agent_is_its_own() {
+        assert!(own_scope_of(
+            "agora-agent-7-1797000000000000000-4242-3.scope",
+            "agent-7",
+            4242
+        ));
+        assert!(
+            !own_scope_of(
+                "agora-agent-7-1797000000000000000-4242-3.scope",
+                "agent-7",
+                4243
+            ),
+            "another node's"
+        );
+        assert!(
+            !own_scope_of(
+                "agora-agent-71-1797000000000000000-4242-3.scope",
+                "agent-7",
+                4242
+            ),
+            "agent-71's"
+        );
+        assert!(!own_scope_of(
+            "agora-agent-7-x-4242-3.scope",
+            "agent-7",
+            4242
+        ));
+        assert!(!own_scope_of(
+            "agora-agent-7-1797-4242.scope",
+            "agent-7",
+            4242
+        ));
+        assert!(!own_scope_of("agora-agent-7-1797-4242-3", "agent-7", 4242));
+    }
 
     #[test]
     fn memory_is_reported_again_only_when_it_moved_a_lot() {
@@ -68,6 +263,47 @@ mod memory_tests {
             agents_memory(&[u32::MAX - 1]),
             0,
             "a process that does not exist"
+        );
+    }
+
+    /// ADR-0197 (t-11275): one reading of an agent counts its whole tree (its processes, their memory and CPU time) outside a scope of
+    /// its own; an agent whose process is gone is left out.
+    #[test]
+    fn an_agents_reading_counts_its_tree_and_leaves_out_a_gone_one() {
+        let mut shell = if std::env::consts::OS == "windows" {
+            std::process::Command::new("cmd")
+                .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+                .spawn()
+        } else {
+            std::process::Command::new("sh")
+                .args(["-c", "sleep 30 & wait"])
+                .spawn()
+        }
+        .expect("spawn");
+        let pid = shell.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while agora_platform::process_tree(pid).map_or(0, |t| t.len()) < 2
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let agent = AgentId::new("agent-1");
+        let gone = AgentId::new("agent-2");
+        let readings = agent_readings(
+            &[(agent.clone(), pid), (gone, u32::MAX - 1)],
+            &mut HashMap::new(),
+        );
+        let _ = shell.kill();
+        let _ = shell.wait();
+        assert_eq!(readings.len(), 1, "{readings:?}");
+        let (id, r) = &readings[0];
+        assert_eq!(id, &agent);
+        assert!(r.processes >= 2, "the shell and its child: {r:?}");
+        assert!(r.memory_bytes > 0, "{r:?}");
+        // Even when the test runs in an agent's scope (an agent's own run): that scope is not agent-1's of this node.
+        assert_eq!(
+            r.outliving, 0,
+            "no scope of its own: nothing outlives a tree it cannot see"
         );
     }
 }

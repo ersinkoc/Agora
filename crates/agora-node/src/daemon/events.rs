@@ -124,6 +124,7 @@ impl EventSink {
             unread_link: std::sync::atomic::AtomicBool::new(false),
             unread_keys_link: std::sync::atomic::AtomicBool::new(false),
             reach_link: std::sync::atomic::AtomicBool::new(false),
+            resources_link: std::sync::atomic::AtomicBool::new(false),
             started: Mutex::new(std::collections::BTreeSet::new()),
             process_run_id: Self::new_process_run_id(),
             set_aside,
@@ -466,6 +467,22 @@ impl EventSink {
     /// ADR-0147 Amendment A: whether the node records `AgentUnreadChanged` now: only for a hub that agreed on `mesh.unread.v1`.
     pub fn unread_link(&self) -> bool {
         self.unread_link.load(Ordering::Acquire)
+    }
+
+    /// ADR-0197 (t-11275): the hub link's welcome said whether both sides agreed on `agent.resources.v1` (see `resources_link`).
+    pub fn set_resources_link(&self, agreed: bool) {
+        self.resources_link.store(agreed, Ordering::Release);
+    }
+
+    /// ADR-0197: whether the node reads and records what its agents use now: only for a hub that agreed on `agent.resources.v1` (the
+    /// link strips the body for any other, `agora_protocol::gated_events::for_link`).
+    pub fn resources_link(&self) -> bool {
+        self.resources_link.load(Ordering::Acquire)
+    }
+
+    /// ADR-0197: what one running agent uses, said when it moved ([`crate::agent_resources::Sampler`]).
+    pub fn agent_resources(&self, r: v1::AgentResources) {
+        self.record(Body::AgentResources(r));
     }
 
     /// ADR-0175 decision 6: the hub link's welcome said whether both sides agreed on `mesh.reach.v1` (see `reach_link`).

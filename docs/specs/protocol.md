@@ -3123,7 +3123,7 @@ again writes nothing. `agora hub machines rename ID "Name"` sends the command to
 
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 
-Schema step built (t-11275); no node or hub offers the words yet. The messages are in `schema/agora/v1/jobs.proto`.
+Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s while the hub agreed, and says what moved; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), the hub agrees from its own step; nobody offers `job.v1` yet. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).
 - `AgentResources` (Event 146: `agent_id`, `cpu_permille` of all the machine's CPU, `memory_bytes`, `memory_peak_bytes`, `processes`,
   `outliving`, at most 3 `children` with the program's `name`, `age_s` and `cpu_permille`, and `at_ms`), a node's own for its running
   agents, under `agent.resources.v1`, sent when a figure moves (at most once every 10 s per agent). The latest is `AgentSnapshot.resources`

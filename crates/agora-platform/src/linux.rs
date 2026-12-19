@@ -3379,6 +3379,52 @@ pub(crate) fn empty_agent_scopes(
     out
 }
 
+/// [`crate::agent_scope_usage`] on Linux: the cgroup of the agent scope `pid` runs in (`agora-agent-*.scope`, from `/proc/<pid>/cgroup`'s
+/// unified line), read from `/sys/fs/cgroup`. `None` when `pid` is in no such scope (no user manager, an older start, a process that left
+/// it), or a file cannot be read.
+pub(crate) fn agent_scope_usage(pid: u32) -> Option<crate::ScopeUsage> {
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = scope_of(&cgroup)?;
+    let mut usage =
+        scope_usage_at(&std::path::Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/')))?;
+    usage.unit = path.rsplit('/').next().unwrap_or_default().to_owned();
+    Some(usage)
+}
+
+/// The unified (`0::`) cgroup path of a `/proc/<pid>/cgroup` text when its last part is an agent scope.
+fn scope_of(cgroup: &str) -> Option<&str> {
+    let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?.trim();
+    let name = path.rsplit('/').next()?;
+    (name.starts_with("agora-agent-") && name.ends_with(".scope")).then_some(path)
+}
+
+/// The figures of the cgroup at `dir`: its CPU time (`cpu.stat`'s `usage_usec`), memory now and at most (`memory.current`,
+/// `memory.peak`, the latter 0 where the kernel has none), and the processes in it (`cgroup.procs`).
+fn scope_usage_at(dir: &std::path::Path) -> Option<crate::ScopeUsage> {
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+    let cpu_usec = read("cpu.stat")?
+        .lines()
+        .find_map(|l| l.strip_prefix("usage_usec "))?
+        .trim()
+        .parse()
+        .ok()?;
+    let memory_bytes = read("memory.current")?.trim().parse().ok()?;
+    let memory_peak_bytes = read("memory.peak")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let pids = read("cgroup.procs")?
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .collect();
+    Some(crate::ScopeUsage {
+        unit: String::new(),
+        cpu_usec,
+        memory_bytes,
+        memory_peak_bytes,
+        pids,
+    })
+}
+
 /// A scope younger than this is never collected: its program may not be in it yet.
 const SCOPE_SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
 /// The most scopes one collection stops (the rest wait for the next).
@@ -3560,6 +3606,48 @@ mod scope_tests {
     }
 
     /// Only an empty agent scope old enough is collected: one something runs in, one just made, and another program's scope are left.
+    /// ADR-0197: an agent scope's figures come from its cgroup files; a process in no agent scope has none.
+    #[test]
+    fn an_agent_scopes_figures_are_read_from_its_cgroup() {
+        let cgroup =
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/agora-agent-7-1797.scope\n";
+        assert_eq!(
+            scope_of(cgroup),
+            Some(
+                "/user.slice/user-1000.slice/user@1000.service/app.slice/agora-agent-7-1797.scope"
+            )
+        );
+        assert_eq!(
+            scope_of("0::/user.slice/user-1000.slice/session-2.scope\n"),
+            None
+        );
+        assert_eq!(scope_of("1:name=systemd:/x\n"), None);
+        let dir = std::env::temp_dir().join(format!("agora-scope-usage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("cpu.stat"),
+            "usage_usec 1500000\nuser_usec 1000000\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("memory.current"), "2147483648\n").unwrap();
+        std::fs::write(dir.join("cgroup.procs"), "41\n42\n").unwrap();
+        let u = scope_usage_at(&dir).unwrap();
+        assert_eq!(
+            (u.cpu_usec, u.memory_bytes, u.memory_peak_bytes),
+            (1_500_000, 2_147_483_648, 0)
+        );
+        assert_eq!(u.pids, [41, 42]);
+        std::fs::write(dir.join("memory.peak"), "3221225472\n").unwrap();
+        assert_eq!(
+            scope_usage_at(&dir).unwrap().memory_peak_bytes,
+            3_221_225_472
+        );
+        std::fs::remove_file(dir.join("cpu.stat")).unwrap();
+        assert!(scope_usage_at(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_empty_settled_agent_scopes_are_collected() {
         let app = std::env::temp_dir().join(format!("agora-scopes-{}", std::process::id()));

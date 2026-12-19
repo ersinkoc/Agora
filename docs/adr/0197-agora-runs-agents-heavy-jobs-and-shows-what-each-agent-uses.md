@@ -279,6 +279,23 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
 - **A name, not a meaning**: section 1's `AgentUsage` and `agent.usage.v1` are built as `AgentResources` (Event `agent_resources`,
   `AgentSnapshot.resources`) and `agent.resources.v1`, because `agora.v1.AgentUsage` already names ADR-0033's tokens and cost per agent
   (`UsageReportResult`); the new name matches the machine's own `NodeResources`.
+- **Step 2, the measurement on the node** (t-11275): `agora_platform::agent_scope_usage` reads an agent's own scope on Linux (`cpu.stat`,
+  `memory.current`, `memory.peak`, `cgroup.procs`), only a scope the node named for that agent (`agora-<agent>-<nanos>-<node pid>-<n>`, so a
+  node that itself runs in an agent's scope never reads it as its agents'). Which of the scope's processes left the agent's tree needs the
+  process table: a process counts only once it was outside the tree at two readings in a row (one the agent started between the table's
+  reading and the scope's never counts), and the table is read only when a scope's processes are not the very same as at the last reading (a
+  start, or an exit, which can leave a child outside the tree as init's), or one was seen outside once; a steady scope costs its cgroup
+  files alone (`daemon::workers::outliving_step`). Any other agent is read from one `ProcessTable` reading walked from its process, each
+  member's CPU time and memory summed (`daemon::workers::agent_readings`). `agora_node::agent_resources::Sampler` turns readings into what
+  is said: the CPU share of all CPUs since the previous reading, the highest memory seen, and a figure said again only when it moved past
+  section 1's steps, at most once every 10 s per agent. Every running agent is read every 10 s while the hub agreed on `agent.resources.v1`
+  (the node offers it; the hub agrees from its own step), from the machine's first reading on (a share needs its number of CPUs): the idle
+  agents' 60 s rate of section 1 is left out, since a round costs little (the commit's measured line). **It departs from section 1 on
+  Windows and macOS for now**: both read the agent's tree from one process table reading each round (on Windows a toolhelp snapshot, about
+  47 ms a round by section 6, instead of the agent's job object; on macOS a walk every round instead of one only when a process appeared or
+  ended), under the 1 % budget but not section 1's way; the job object and the cached walk are cards of their own (t-11529, t-11530).
+  **`children` stays empty for now**: a child's age needs a start time in seconds, which only Linux's reading gives; it comes with the
+  window's step, per system.
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
   2026-12-19). Section 1 says Windows reads the job object "which Agora already makes for each agent it runs itself". For a held agent
   (ADR-0079, the default since 0.3.45) the holder makes that job, so the node has no handle to it. Keeping a copy in the node would

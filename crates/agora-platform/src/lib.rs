@@ -1096,6 +1096,33 @@ pub struct MachineStats {
     pub memory_available_bytes: u64,
 }
 
+/// ADR-0197: what an agent's own scope holds on Linux (its cgroup): CPU time in microseconds, memory now and at most (0 where the system
+/// keeps no peak), and every process in it, including those that left the agent's process tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopeUsage {
+    /// The scope's unit name (`agora-agent-7-….scope`), for the caller to tell its agent's own scope from one it only runs inside.
+    pub unit: String,
+    pub cpu_usec: u64,
+    pub memory_bytes: u64,
+    pub memory_peak_bytes: u64,
+    pub pids: Vec<u32>,
+}
+
+/// ADR-0197: [`ScopeUsage`] of the agent scope process `pid` runs in, read in a few small files whatever its number of processes.
+/// `None` where `pid` is in no agent scope (Linux without a user manager, an older start) and on every other system, whose callers
+/// sum the agent's process tree instead.
+pub fn agent_scope_usage(pid: u32) -> Option<ScopeUsage> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::agent_scope_usage(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// ADR-0136: the machine's CPU counters and memory. `Unsupported` where this platform has no reader.
 pub fn machine_stats() -> io::Result<MachineStats> {
     #[cfg(target_os = "linux")]

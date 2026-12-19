@@ -27,7 +27,10 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 /// `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step (t-3922 step 3), ADR-0161's
 /// `agent.activity.v1` with its hub step.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[];
+const NOT_YET_ON_THE_HUB: &[&str] = &[
+    // ADR-0197 (t-11275): a node says what its agents use from the measurement's node step; the hub agrees from its hub step.
+    agora_protocol::handshake::AGENT_RESOURCES_V1,
+];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate).
@@ -55,7 +58,6 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
     // agrees from their hub steps.
-    agora_protocol::handshake::AGENT_RESOURCES_V1,
     agora_protocol::handshake::JOB_V1,
     // ADR-0196 (t-11156, the schema step): a browser in an agent's tree; its node step (D2) offers it, and the hub agrees on it and
     // sends `BrowserClose` from then. (`open_url.v1` left with its hub step, t-11425.)

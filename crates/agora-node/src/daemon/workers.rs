@@ -26,6 +26,151 @@ pub(super) fn agents_memory(roots: &[u32]) -> u64 {
     total
 }
 
+/// ADR-0197 (t-11275): one reading of what each running agent uses, from `roots` (each agent's own process). An agent in a scope of its
+/// own (Linux with a user manager) is read from its cgroup, which also holds the processes that left its tree; any other from one
+/// reading of the process table walked from its process, each member's CPU time and memory summed. An agent whose process cannot be
+/// read is left out. A scope counts as the agent's own only when this node named it for that agent (`own_scope_of`): a node that
+/// itself runs in an agent's scope (a test, an agent's own node) never reads that scope as each of its agents'.
+///
+/// Which of a scope's processes outlived the agent's tree needs the process table; `memos` keeps each scope's last answer, so the table
+/// is read only when a scope's processes are not the very same as at the last reading (one started, or one ended, whose children may
+/// have left the tree with it), or one was seen outside the tree only once ([`outliving_step`]). The memos of agents not in `roots` are
+/// dropped.
+pub(super) fn agent_readings(
+    roots: &[(AgentId, u32)],
+    memos: &mut std::collections::HashMap<AgentId, ScopeMemo>,
+) -> Vec<(AgentId, crate::agent_resources::Reading)> {
+    use crate::agent_resources::Reading;
+    memos.retain(|agent, _| roots.iter().any(|(a, _)| a == agent));
+    let mut table: Option<Option<agora_platform::ProcessTable>> = None;
+    let mut out = Vec::with_capacity(roots.len());
+    for (agent, root) in roots {
+        if let Some(scope) = agora_platform::agent_scope_usage(*root)
+            .filter(|s| own_scope_of(&s.unit, agent.as_str(), std::process::id()))
+        {
+            let pids: std::collections::BTreeSet<u32> = scope.pids.iter().copied().collect();
+            let (outliving, memo) = outliving_step(&pids, memos.get(agent), || {
+                let tree: std::collections::BTreeSet<u32> = table
+                    .get_or_insert_with(|| agora_platform::ProcessTable::read().ok())
+                    .as_ref()?
+                    .tree(*root)
+                    .ok()?
+                    .into_iter()
+                    .map(|p| p.pid)
+                    .collect();
+                (!tree.is_empty()).then_some(tree)
+            });
+            memos.insert(agent.clone(), memo);
+            out.push((
+                agent.clone(),
+                Reading {
+                    cpu_ms: scope.cpu_usec / 1000,
+                    memory_bytes: scope.memory_bytes,
+                    memory_peak_bytes: scope.memory_peak_bytes,
+                    processes: u32::try_from(pids.len()).unwrap_or(u32::MAX),
+                    outliving,
+                },
+            ));
+            continue;
+        }
+        let Some(Ok(tree)) = table
+            .get_or_insert_with(|| agora_platform::ProcessTable::read().ok())
+            .as_ref()
+            .map(|t| t.tree(*root))
+        else {
+            continue;
+        };
+        let mut r = Reading {
+            processes: u32::try_from(tree.len()).unwrap_or(u32::MAX),
+            ..Reading::default()
+        };
+        for p in tree {
+            if let Ok(s) = agora_platform::process_stats(p.pid) {
+                r.memory_bytes = r.memory_bytes.saturating_add(s.rss_bytes);
+                // Seconds of CPU as the system counts them, to whole milliseconds.
+                r.cpu_ms = r.cpu_ms.saturating_add((s.cpu_seconds * 1000.0) as u64);
+            }
+        }
+        out.push((agent.clone(), r));
+    }
+    out
+}
+
+/// What a scope's last reading found: the processes it held, those outside the agent's tree at two readings in a row (`confirmed`, what
+/// is said), and those outside it at the last reading only (`pending`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct ScopeMemo {
+    pub(super) pids: std::collections::BTreeSet<u32>,
+    pub(super) confirmed: std::collections::BTreeSet<u32>,
+    pub(super) pending: std::collections::BTreeSet<u32>,
+}
+
+/// How many of a scope's processes `pids` outlived the agent's tree, and the memo for the next reading. A process counts only once it
+/// was outside the tree at two readings in a row: one the agent started between the table's reading and the scope's is in the scope and
+/// not yet in the tree, once. `tree` (the agent's tree now, `None` when it cannot be read) is asked unless the scope holds the very
+/// processes `last` did, none of them seen outside once: an exit can leave a process outside the tree without any new one (its parent
+/// gone, it is init's now), so a scope that only lost processes is read again too.
+pub(super) fn outliving_step(
+    pids: &std::collections::BTreeSet<u32>,
+    last: Option<&ScopeMemo>,
+    tree: impl FnOnce() -> Option<std::collections::BTreeSet<u32>>,
+) -> (u32, ScopeMemo) {
+    // An exit can move a process out of the tree (its parent gone, it is now init's): only the very same processes as last time, none
+    // seen outside once, keep the last answer.
+    let steady = last.filter(|m| &m.pids == pids && m.pending.is_empty());
+    let mut known = true;
+    let (confirmed, pending) = match steady {
+        Some(m) => (
+            m.confirmed.intersection(pids).copied().collect(),
+            Default::default(),
+        ),
+        None => match tree() {
+            // Unread: the last answer stands for the processes still there, and the next reading asks again.
+            None => {
+                known = false;
+                let confirmed = last.map(|m| m.confirmed.intersection(pids).copied().collect());
+                (confirmed.unwrap_or_default(), Default::default())
+            }
+            Some(tree) => {
+                let seen: std::collections::BTreeSet<u32> = last
+                    .map(|m| m.confirmed.union(&m.pending).copied().collect())
+                    .unwrap_or_default();
+                let (confirmed, pending) = pids.difference(&tree).partition(|p| seen.contains(p));
+                (confirmed, pending)
+            }
+        },
+    };
+    let memo = ScopeMemo {
+        pids: if known {
+            pids.clone()
+        } else {
+            Default::default()
+        },
+        confirmed,
+        pending,
+    };
+    (
+        u32::try_from(memo.confirmed.len()).unwrap_or(u32::MAX),
+        memo,
+    )
+}
+
+/// Whether `unit` is the scope this node (`node_pid`) started `agent` in: `agora-<agent>-<nanos>-<node pid>-<n>.scope`
+/// (`supervisor::lifecycle::own_scope_name`).
+pub(super) fn own_scope_of(unit: &str, agent: &str, node_pid: u32) -> bool {
+    let Some(rest) = unit
+        .strip_suffix(".scope")
+        .and_then(|u| u.strip_prefix("agora-"))
+        .and_then(|u| u.strip_prefix(agent))
+        .and_then(|u| u.strip_prefix('-'))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    parts.len() == 3 && parts.iter().all(|p| digits(p)) && parts[1] == node_pid.to_string()
+}
+
 /// Whether memory moved enough since the last report to send another: by more than a quarter, or by more than 256 MiB.
 pub(super) fn memory_moved(reported: u64, now: u64) -> bool {
     let moved = reported.abs_diff(now);
