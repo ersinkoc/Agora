@@ -560,10 +560,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
   (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
   the agent is started again; an agent started on the node itself or by another agent has no starter but the owner).
-- **A machine's link on Windows keeps the kernel's whole send buffer** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)):
+- **A machine's link on Windows keeps the kernel's whole send buffer, 64 KiB there** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)):
   Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
   (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is
   the ideal-send-backlog notification; measure it on WHITE before building anything.
+  Measured on WHITE (t-11029, 2026-12-19, release build of `preview_priority`'s shaped test at 10 Mbit/s and 20 ms each way, with
+  `timeBeginPeriod(1)` so that the shaper keeps its rate; two runs each): the hub's socket starts with a 64 KiB send buffer and its
+  ideal send backlog stays at 64 KiB on that link, so a command p95 is 199–202 ms with one preview connection and 254–559 ms with six.
+  A fixed `SO_SNDBUF` of 16 or 32 KiB gives 182–187 ms for both (one 16 KiB run had a 514 ms outlier), and loopback throughput did
+  not change measurably (146–248 MB/s either way). So Windows already holds about what Linux holds after the cap (122 ms), and a fixed
+  buffer would save some 15 ms. Nothing is built: unlike `TCP_NOTSENT_LOWAT`, `SO_SNDBUF` also bounds the bytes in flight and turns off
+  Windows' own send-buffer growth (its ideal backlog reached 256 KiB on loopback), which caps a long fast link at the buffer per round
+  trip. Without the 1 ms timer the test's shaper ran at 0.53 MB/s, not 1.25, on Windows: use it for any further Windows run.
 - **macOS: `TCP_NOTSENT_LOWAT` has no effect, and no replacement beat doing nothing (measured 2026-12-19 on a real path, t-10912)**
   ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)): the option only gates when the socket reports itself writable,
   and a tokio write fills the send buffer (about 280 KiB) anyway. Measured from the Mac to blackview over Tailscale (5.6 ms round
