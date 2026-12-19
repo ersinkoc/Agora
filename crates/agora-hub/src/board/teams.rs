@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 /// The most members one stored team holds (the writer's own cap).
 const MAX_MEMBERS: usize = 256;
 
-fn hex(bytes: &[u8; 16]) -> String {
+fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -97,6 +97,9 @@ pub(crate) struct HubFlow {
     pub(crate) by: String,
 }
 
+/// ADR-0169 Amendment D (t-11088 b3a): what each flow of a project has done, by the flow's hash.
+pub(crate) type HubFlows = std::collections::BTreeMap<[u8; 32], HubFlow>;
+
 /// What a step of a shared project's flow did on its board ([`super::Boards::flow_step`]), to be stored.
 /// ADR-0169 Amendment A (t-6269 S3d-3b): what one step of a shared flow came to.
 pub(crate) enum Stepped {
@@ -126,9 +129,20 @@ pub(crate) struct FlowStepped {
 /// nothing the hub cannot account for runs.
 pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Value> {
     let kept = team.flow()?;
-    let flow = flow.filter(|f| f.run.sha256 == kept.sha256);
+    let mut stored = run_json(kept.sha256, flow);
+    stored["statement"] = json!(kept
+        .statement
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>());
+    Some(stored)
+}
+
+/// What a flow of hash `sha256` has done, as the stored board keeps it: its state word, its run and who enabled it (a flow with
+/// nothing known of it, or another flow's run, is stored stopped with nothing done).
+fn run_json(sha256: [u8; 32], flow: Option<&HubFlow>) -> Value {
+    let flow = flow.filter(|f| f.run.sha256 == sha256);
     let mut stored = json!({
-        "statement": kept.statement.iter().map(|b| format!("{b:02x}")).collect::<String>(),
         "state": state_word(flow.map_or(FlowState::Stopped, |f| f.run.state)),
     });
     if let Some(f) = flow {
@@ -137,7 +151,27 @@ pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Valu
         }
         stored["by"] = json!(f.by);
     }
-    Some(stored)
+    stored
+}
+
+/// ADR-0169 Amendment D (t-11088 b3a): what the other flows in force (beside the one enabled last, [`flow_json`]) have done, as
+/// `team.flow_runs`: one entry per flow, named by its hash, in the order enabled. `None` with one flow or none. An older hub ignores it.
+pub(crate) fn flow_runs_json(team: &TeamState, runs: &HubFlows) -> Option<Value> {
+    let flows = team.flows();
+    let others = flows.get(..flows.len().checked_sub(1)?)?;
+    if others.is_empty() {
+        return None;
+    }
+    Some(Value::Array(
+        others
+            .iter()
+            .map(|kept| {
+                let mut stored = run_json(kept.sha256, runs.get(&kept.sha256));
+                stored["sha256"] = json!(hex(&kept.sha256));
+                stored
+            })
+            .collect(),
+    ))
 }
 
 /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what a stored board keeps of `team`'s flow (`team` as [`team_of`] read it): `None`
@@ -145,6 +179,38 @@ pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Valu
 pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubFlow> {
     let sha256 = team.flow()?.sha256;
     let flow = stored.get("team")?.get("flow")?;
+    Some(run_of(flow, sha256))
+}
+
+/// ADR-0169 Amendment D (t-11088 b3a): what each flow in force of `team` has done, by hash, as a stored board keeps it: the one enabled
+/// last from `team.flow` ([`flow_of`]), each other from its own entry in `team.flow_runs`. A flow with no entry is left out (it is then
+/// stopped, with nothing done, as every kept flow with nothing known of it); an entry for a flow not in force is ignored.
+pub(crate) fn flows_of(stored: &Value, team: &TeamState) -> HubFlows {
+    let mut runs = HubFlows::new();
+    if let Some(last) = flow_of(stored, team) {
+        runs.insert(last.run.sha256, last);
+    }
+    let entries = stored
+        .get("team")
+        .and_then(|t| t.get("flow_runs"))
+        .and_then(Value::as_array);
+    let flows = team.flows();
+    for kept in flows.iter().take(flows.len().saturating_sub(1)) {
+        let named = hex(&kept.sha256);
+        if let Some(entry) = entries
+            .into_iter()
+            .flatten()
+            .find(|e| e.get("sha256").and_then(Value::as_str) == Some(named.as_str()))
+        {
+            runs.insert(kept.sha256, run_of(entry, kept.sha256));
+        }
+    }
+    runs
+}
+
+/// What one stored flow entry says the flow of hash `sha256` has done. A state word the hub does not know is a stop; a run it cannot
+/// read stops the flow afresh (logged).
+fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
     let state = match flow.get("state").and_then(Value::as_str) {
         Some("enabled") => FlowState::Enabled,
         Some("budget_spent") => FlowState::BudgetSpent,
@@ -171,7 +237,7 @@ pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubFlow> {
                 fresh(FlowState::Stopped)
             }),
     };
-    Some(HubFlow { run, by })
+    HubFlow { run, by }
 }
 
 /// The owner's signed grant as the protocol carries it, read from the statement the team keeps (`None` if it does not decode).
@@ -534,12 +600,16 @@ impl super::Boards {
         Some((team.grant()?.version, user))
     }
 
-    /// ADR-0169 Amendment A (t-6269 S3d-2b): what `project`'s flow has done and who enabled it (`None`: nothing known).
+    /// ADR-0169 Amendment A (t-6269 S3d-2b): what one of `project`'s flows has done and who enabled it, kept under its own hash
+    /// (ADR-0169 Amendment D: the project's other flows keep theirs); `None` forgets every flow of the project.
     pub(crate) fn set_flow(&self, project: &str, flow: Option<HubFlow>) {
         let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
         match flow {
             Some(flow) => {
-                flows.insert(project.to_owned(), flow);
+                flows
+                    .entry(project.to_owned())
+                    .or_default()
+                    .insert(flow.run.sha256, flow);
             }
             None => {
                 flows.remove(project);
@@ -547,31 +617,89 @@ impl super::Boards {
         }
     }
 
-    /// What `project`'s flow has done, for `team`'s flow only (`None`: the team keeps no flow, or nothing is known of it). Takes only
-    /// the `flows` lock, so a caller may hold `by_project`.
-    pub(crate) fn flow_locked(&self, project: &str, team: &TeamState) -> Option<HubFlow> {
-        let sha256 = team.flow()?.sha256;
+    /// ADR-0169 Amendment D (t-11088 b3a): what each of `project`'s flows has done, all at once, as a stored board's load reads them.
+    pub(crate) fn set_flows(&self, project: &str, runs: HubFlows) {
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        if runs.is_empty() {
+            flows.remove(project);
+        } else {
+            flows.insert(project.to_owned(), runs);
+        }
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3a): forgets what `project`'s flows that are not in `keep` have done (a flow the owner replaced),
+    /// so the runner never steps a flow that is no longer in force.
+    pub(crate) fn retain_flows(&self, project: &str, keep: &[[u8; 32]]) {
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(runs) = flows.get_mut(project) {
+            runs.retain(|sha, _| keep.contains(sha));
+            if runs.is_empty() {
+                flows.remove(project);
+            }
+        }
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3a): what each of `project`'s flows has done, by hash (any flow, in force or not: the caller
+    /// keeps those of its team). Takes only the `flows` lock, so a caller may hold `by_project`.
+    pub(crate) fn flows_locked(&self, project: &str) -> HubFlows {
         self.flows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .filter(|f| f.run.sha256 == sha256)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// What the flow of hash `sha256` on `project` has done (`None`: nothing known of it). Takes only the `flows` lock.
+    fn flow_of_locked(&self, project: &str, sha256: &[u8; 32]) -> Option<HubFlow> {
+        self.flows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)?
+            .get(sha256)
             .cloned()
     }
 
-    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow `project`'s team keeps and what it has done (a kept flow with nothing known of it
-    /// is stopped, and enabled by no one).
+    /// What `project`'s flow has done, for `team`'s flow enabled last only (`None`: the team keeps no flow, or nothing is known of it).
+    /// Takes only the `flows` lock, so a caller may hold `by_project`.
+    pub(crate) fn flow_locked(&self, project: &str, team: &TeamState) -> Option<HubFlow> {
+        self.flow_of_locked(project, &team.flow()?.sha256)
+    }
+
+    /// `kept` with what it has done on `project` (a kept flow with nothing known of it is stopped, and enabled by no one).
+    fn with_run(&self, project: &str, kept: &KeptFlow) -> (KeptFlow, HubFlow) {
+        let flow = self
+            .flow_of_locked(project, &kept.sha256)
+            .unwrap_or_else(|| HubFlow {
+                run: FlowRuntime {
+                    state: FlowState::Stopped,
+                    ..FlowRuntime::enabled(kept.sha256)
+                },
+                by: String::new(),
+            });
+        (kept.clone(), flow)
+    }
+
+    /// ADR-0169 Amendment A (t-6269 S3d-1a): the flow `project`'s team enabled last and what it has done (a kept flow with nothing known
+    /// of it is stopped, and enabled by no one).
     pub(crate) fn flow(&self, project: &str) -> Option<(KeptFlow, HubFlow)> {
         let team = self.team(project);
-        let kept = team.flow()?.clone();
-        let flow = self.flow_locked(project, &team).unwrap_or_else(|| HubFlow {
-            run: FlowRuntime {
-                state: FlowState::Stopped,
-                ..FlowRuntime::enabled(kept.sha256)
-            },
-            by: String::new(),
-        });
-        Some((kept, flow))
+        Some(self.with_run(project, team.flow()?))
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3a): the flow of hash `sha256` that `project`'s team keeps in force, and what it has done.
+    pub(crate) fn flow_by(&self, project: &str, sha256: &[u8; 32]) -> Option<(KeptFlow, HubFlow)> {
+        let team = self.team(project);
+        Some(self.with_run(project, team.flow_of(sha256)?))
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3a): every flow `project`'s team keeps in force, in the order enabled, each with what it has done.
+    pub(crate) fn flows(&self, project: &str) -> Vec<(KeptFlow, HubFlow)> {
+        let team = self.team(project);
+        team.flows()
+            .iter()
+            .map(|kept| self.with_run(project, kept))
+            .collect()
     }
 
     /// ADR-0176: each shared flow in force (enabled, or paused with its budget spent, whose checks still leave the hour) and its use
@@ -584,6 +712,7 @@ impl super::Boards {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
+            .flat_map(|(p, runs)| runs.values().map(move |f| (p, f)))
             .filter(|(_, f)| matches!(f.run.state, FlowState::Enabled | FlowState::BudgetSpent))
             .map(|(p, f)| {
                 let used = agora_mesh::flow_drive::wire_use(&f.run.used, now_ms);
@@ -600,34 +729,58 @@ impl super::Boards {
         project: &str,
     ) -> std::collections::BTreeMap<String, agora_protocol::v1::TaskFlowRun> {
         let mut runs = std::collections::BTreeMap::new();
-        let Some((kept, flow)) = self.flow(project) else {
-            return runs;
-        };
-        let rt = &flow.run;
-        let (Some(task), true) = (rt.task.as_ref(), rt.sha256 == kept.sha256) else {
-            return runs;
-        };
-        // A pinned flow's record (ADR-0185, a zero byte first) holds the statement inside its enable: read it as every other reader does.
-        let Some((statement, _)) = agora_protocol::flow::record_parts(kept.statement.as_slice())
-        else {
-            return runs;
-        };
-        let view = rt.card(&statement);
-        if let Some(review) = &rt.review_task {
-            runs.insert(review.clone(), view.clone());
+        // ADR-0169 Amendment D: each flow in force holds its own cards (a card is in one run only).
+        for (kept, flow) in self.flows(project) {
+            let rt = &flow.run;
+            let (Some(task), true) = (rt.task.as_ref(), rt.sha256 == kept.sha256) else {
+                continue;
+            };
+            // A pinned flow's record (ADR-0185, a zero byte first) holds the statement inside its enable: read it as every other reader
+            // does.
+            let Some((statement, _)) =
+                agora_protocol::flow::record_parts(kept.statement.as_slice())
+            else {
+                continue;
+            };
+            let view = rt.card(&statement);
+            if let Some(review) = &rt.review_task {
+                runs.insert(review.clone(), view.clone());
+            }
+            runs.insert(task.clone(), view);
         }
-        runs.insert(task.clone(), view);
         runs
     }
 
-    /// t-6269 S3d-2b: the projects whose flow is enabled, for the runner to look at.
-    pub(crate) fn enabled_flows(&self) -> Vec<String> {
-        self.flows
+    /// ADR-0169 Amendment D (t-11088 b3a): the cards the runs of `project`'s flows other than `sha256` hold (the task in hand and the
+    /// review task made for it), which that flow's `take` passes over: one task, one run.
+    pub(crate) fn held_by_other_flows(&self, project: &str, sha256: &[u8; 32]) -> Vec<String> {
+        self.flows(project)
+            .into_iter()
+            .filter(|(kept, _)| &kept.sha256 != sha256)
+            .flat_map(|(_, flow)| flow.run.task.into_iter().chain(flow.run.review_task))
+            .collect()
+    }
+
+    /// t-6269 S3d-2b: the flows that are enabled, each by its project and hash (ADR-0169 Amendment D: several a project, in the order
+    /// enabled), for the runner to look at. Only a flow its team keeps in force.
+    pub(crate) fn enabled_flows(&self) -> Vec<(String, [u8; 32])> {
+        let projects: Vec<String> = self
+            .flows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|(_, f)| f.run.state == FlowState::Enabled)
+            .filter(|(_, runs)| runs.values().any(|f| f.run.state == FlowState::Enabled))
             .map(|(p, _)| p.clone())
+            .collect();
+        projects
+            .into_iter()
+            .flat_map(|project| {
+                self.flows(&project)
+                    .into_iter()
+                    .filter(|(_, f)| f.run.state == FlowState::Enabled)
+                    .map(move |(kept, _)| (project.clone(), kept.sha256))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 

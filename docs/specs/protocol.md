@@ -4542,7 +4542,8 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
 - **`FlowEnable`** (`CommandRequest` 214: `statement`, `expected_team_version`) enables the flow at the next team version; it replaces a
   flow in force for the project (`FlowChanged` `REPLACED` for the old one). **`FlowStop`** (215: `project_id`, `flow_sha256`, `task_id`)
   stops the flow, or with a task id that task's run only: no new step starts; work already given stays with its agent; a running check is
-  ended and its result dropped. Not signed: it only narrows. Both are answered with `CommandOk.flow` (102, `FlowInfo`: the flow's name,
+  ended and its result dropped. Not signed: it only narrows. With several flows in force, `flow_sha256` names the one stopped; one
+  with no hash (an older window's) stops every flow in force, one paused at its budget included, and may not name a task. Both are answered with `CommandOk.flow` (102, `FlowInfo`: the flow's name,
   hash, team version, `FlowState` and end).
 - **`FlowCheckRun`** (216, the writer to the task holder's machine: `project_id`, `flow_sha256`, `step_id`, `task_id`, `agent_id`,
   `run_id` 16 bytes fresh per request, and the `statement` in force). The node runs the check only under its own policy

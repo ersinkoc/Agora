@@ -541,6 +541,14 @@ yet), `flow.overlap` and `flow.too_many` (`limit`: the 9th flow, agent-249's rea
 `schema/fixtures/flow-many/`. A v1 signature is read only without a replaced hash: no v1 signer sets it, so one beside a v1
 signature was added after signing and is refused (agent-249's read); "a v1 statement replaces all" holds for every real one. Nothing reads them yet: (b) and (c) follow. ADR-0185's
 pinned enable stays a v1 statement in its own domain, so it replaces every flow in force.
+(b) so far: the domain's set of flows and its storage (b1, b2: the node writes `flows` beside more than one flow at version 8; the hub
+keeps the other flows' runs in `flow_runs` beside `team.flow`, so an older hub still reads the last flow); the hub keeps a run per flow
+(b3a): its runner steps each flow in force in turn, a give or a check is waited on per flow, a pinned flow's pins are checked against the
+flow in force of its own hash, a Stop names its flow by hash and one with no hash (an older window's) stops every flow, a flow paused at
+its budget included. A card one flow's run holds is out of the other flows' reach, a stopped or paused flow's card too (its run keeps
+the card so a re-enable goes on with it), until that flow is enabled again or replaced: one card is never in two runs, and the window
+can show the card as held by that flow (agent-249's read). Enabling a second flow beside the first (b3b), the nodes (b4) and the window
+(c) follow.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

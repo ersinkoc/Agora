@@ -499,6 +499,7 @@ impl MeshServer {
             }),
             reach: Reach::Machine(&node),
             now_ms,
+            held_elsewhere: &[],
         };
         let mut new_run_id = || {
             let mut id = [0u8; 16];

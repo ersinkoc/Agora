@@ -23,9 +23,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `-agent-self-update`, `-cert-ending`, `-machine-rename`, `-machine-restart`, `-machine-update`, `-root-step`, `-standby`,
   `-update-everything` and `-visual-pass` should open the machine's tab that draws what they shoot (`#/machines/<id>/updates`, `/settings`,
   …) or choose the old frame (`chooseFrame(ctx, 'old')`) where the page itself is the subject. The e2e scripts moved with S3.
-- **ADR-0191's sweep keys a check by its project's one flow** (t-11005, agent-249's read, 2026-12-19). `end_unwaited_checks`
-  (agora-hub `hub/flows.rs`) counts a check as waited on when the project's kept flow's run waits on that run id; ADR-0169 Amendment D
-  (several flows per project, t-11088) makes that per flow, so its build keys the sweep by (project, flow sha) with the rest.
 - **A stand before the first report after a forked take-up is refused** (t-10311, agent-249, 2026-12-18). A run taken up under the id
   its launch wrote down (ADR-0118 Amendment D's t-10311 note) moves the held id at its first report; a Stop-hook stand that names
   that id before any report is still refused (`session`). One refused stand, since state reports come with every turn. If a capture

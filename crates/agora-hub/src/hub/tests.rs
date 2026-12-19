@@ -3346,6 +3346,502 @@ mod hub_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0169 Amendment D (t-11088 b3a): the hub runs each flow in force on a shared board in turn, each with its own run: a card one
+    /// flow's run holds is never taken by another (here a card with both labels goes to the flow enabled first, the other takes its own
+    /// card); a Stop names its flow by hash and stops that one only, the other goes on; one with no hash (an older window's) stops every
+    /// flow; and each flow's run comes back with the board after a restart.
+    #[test]
+    fn the_hub_runs_each_flow_in_force_on_its_own_and_never_one_card_in_two_runs() {
+        use agora_core::team::TeamChange;
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let dir = std::env::temp_dir().join(format!("hub-flows-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let key = crate::devices::tests::Key::new();
+        // A flow taking cards of one label and holding each until it is reported.
+        let flow_of = |label: &str| {
+            format!(
+                "format = 1\nname = \"{label}s\"\nslots = []\n\n\
+                 [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"{label}\"\nnext = \"hold\"\n\n\
+                 [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            )
+            .into_bytes()
+        };
+        let statement = |label: &str, version: u64| {
+            let flow = flow_of(label);
+            assert!(agora_core::flow::parse(&flow).is_ok());
+            let mut s = v::FlowStatement {
+                project_id: "p".into(),
+                name: format!("{label}s"),
+                flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                    .as_ref()
+                    .to_vec(),
+                flow,
+                team_version: version,
+                issued_at_ms: real,
+                expires_at_ms: real + 30 * 60 * 1000,
+                nonce: "0123456789abcdef0123456789abcdef".into(),
+                signer_device_id: "d1".into(),
+                ..Default::default()
+            };
+            s.signature = key.sign(&agora_protocol::flow::message_of(&s));
+            s
+        };
+        let sha_of = |label: &str| -> [u8; 32] {
+            ring::digest::digest(&ring::digest::SHA256, &flow_of(label))
+                .as_ref()
+                .try_into()
+                .unwrap()
+        };
+        let call = |tool: &str, args: &str| v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            ..Default::default()
+        };
+        // Two machines see the project, so its board is shared and the hub keeps it.
+        let open = |seq: u64| {
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            let link = hub.router().register_with_capabilities("n2", Vec::new());
+            for node in ["n1", "n2"] {
+                let mut session = open_session(&hub, &support, node);
+                hub.ingest(&mut session, &online(node, seq)).unwrap();
+                let seen = Event {
+                    producer_id: node.into(),
+                    seq: seq + 1,
+                    at_ms: seq + 1,
+                    body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                        checkout_id: format!("c-{node}"),
+                        node_id: node.into(),
+                        project_id: "p".into(),
+                        path: "/project".into(),
+                    })),
+                };
+                hub.ingest(&mut session, &seen.encode_to_vec()).unwrap();
+                if node == "n2" {
+                    let mut started =
+                        Event::decode(agent("n2", seq + 2, "lead").as_slice()).unwrap();
+                    if let Some(Body::AgentStarted(a)) = &mut started.body {
+                        a.first_run_id = vec![1; 16];
+                        a.run_id = vec![2; 16];
+                    }
+                    hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+                }
+            }
+            let _ = hub.board_call("n2", &call("task_list", "{}"), now);
+            assert!(hub.boards.has("p"), "the shared board");
+            (hub, link)
+        };
+        let run = |hub: &Hub, label: &str| {
+            let (_, f) = hub.boards.flow_by("p", &sha_of(label)).unwrap();
+            (f.run.state, f.run.task)
+        };
+        let stop = |sha: Vec<u8>| v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha,
+                task_id: String::new(),
+            })),
+            ..Default::default()
+        };
+        {
+            let (hub, _link) = open(1);
+            crate::devices::Devices::new(hub.store())
+                .register("owner", &key.register("d1", "phone", real), real)
+                .unwrap();
+            for (title, labels) in [
+                ("Both", r#"["bug","feature"]"#),
+                ("Bug", r#"["bug"]"#),
+                ("Feature", r#"["feature"]"#),
+            ] {
+                let _ = hub.board_call(
+                    "n2",
+                    &call(
+                        "task_create",
+                        &format!(r#"{{"title":"{title}","labels":{labels}}}"#),
+                    ),
+                    now,
+                );
+            }
+            // The bug flow as today's enable makes it; the feature flow beside it, as an enable that adds one will (b3b).
+            let bugs = statement("bug", 1);
+            hub.shared_flow_command(
+                &v::CommandRequest {
+                    command: Some(Cmd::FlowEnable(v::FlowEnable {
+                        expected_team_version: 0,
+                        statement: Some(bugs),
+                    })),
+                    ..Default::default()
+                },
+                "owner",
+                now,
+            )
+            .unwrap()
+            .unwrap();
+            let features = crate::board::teams::flow_from_statement(
+                &prost::Message::encode_to_vec(&statement("feature", 2)),
+            )
+            .unwrap();
+            hub.boards
+                .change_team("p", |t| {
+                    t.apply(
+                        1,
+                        &TeamChange::FlowAdd {
+                            flow: features,
+                            ended: Vec::new(),
+                        },
+                    )
+                })
+                .unwrap();
+            hub.boards.set_flow(
+                "p",
+                Some(crate::board::teams::HubFlow {
+                    run: agora_mesh::flow_drive::FlowRuntime::enabled(sha_of("feature")),
+                    by: "owner".into(),
+                }),
+            );
+            assert_eq!(
+                hub.boards.enabled_flows(),
+                [
+                    ("p".to_string(), sha_of("bug")),
+                    ("p".to_string(), sha_of("feature"))
+                ],
+                "both, in the order enabled"
+            );
+            // Each takes once and waits for the report: the card with both labels goes to the flow enabled first only.
+            // Each takes its card and goes to its wait: two steps a flow.
+            assert_eq!(hub.drive_shared_flows(now), 4);
+            assert_eq!(
+                run(&hub, "bug"),
+                (v::FlowState::Enabled, Some("t-1".into()))
+            );
+            assert_eq!(
+                run(&hub, "feature"),
+                (v::FlowState::Enabled, Some("t-3".into()))
+            );
+            assert_eq!(hub.drive_shared_flows(now + 1000), 0, "both wait");
+            let runs = hub.boards.flow_runs_now("p");
+            assert_eq!(
+                runs.keys().map(String::as_str).collect::<Vec<_>>(),
+                ["t-1", "t-3"]
+            );
+            // Stop names one flow: the other is still enabled.
+            hub.shared_flow_command(&stop(sha_of("feature").to_vec()), "owner", now + 1000)
+                .unwrap()
+                .unwrap();
+            assert_eq!(run(&hub, "feature").0, v::FlowState::Stopped);
+            assert_eq!(run(&hub, "bug").0, v::FlowState::Enabled);
+            assert_eq!(
+                hub.boards.enabled_flows(),
+                [("p".to_string(), sha_of("bug"))]
+            );
+            // A hash that is no flow in force stops nothing; a hash of a wrong length is refused.
+            assert!(hub
+                .shared_flow_command(&stop(vec![7; 32]), "owner", now + 1000)
+                .unwrap()
+                .is_err());
+            assert!(hub
+                .shared_flow_command(&stop(vec![7; 3]), "owner", now + 1000)
+                .unwrap()
+                .is_err());
+        }
+        // Each flow's run comes back with the board.
+        {
+            let (hub, _link) = open(10);
+            assert_eq!(hub.boards.team("p").flows().len(), 2);
+            assert_eq!(
+                run(&hub, "bug"),
+                (v::FlowState::Enabled, Some("t-1".into()))
+            );
+            assert_eq!(
+                run(&hub, "feature"),
+                (v::FlowState::Stopped, Some("t-3".into()))
+            );
+            // A Stop with no hash (an older window's) stops every flow in force, one paused at its budget too (it would come back by
+            // itself the next hour); then there is nothing to stop.
+            let (_, mut spent) = hub.boards.flow_by("p", &sha_of("feature")).unwrap();
+            spent.run.state = v::FlowState::BudgetSpent;
+            hub.boards.set_flow("p", Some(spent));
+            hub.shared_flow_command(&stop(Vec::new()), "owner", now + 2000)
+                .unwrap()
+                .unwrap();
+            assert_eq!(run(&hub, "bug").0, v::FlowState::Stopped);
+            assert_eq!(run(&hub, "feature").0, v::FlowState::Stopped);
+            assert!(hub.boards.enabled_flows().is_empty());
+            assert!(hub
+                .shared_flow_command(&stop(Vec::new()), "owner", now + 2000)
+                .unwrap()
+                .is_err());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0169 Amendment D (t-11088 b3a, agent-249's read) with ADR-0185: a pinned flow and an ordinary flow beside it each read their
+    /// own record. Pins that went stale pause the pinned run only; the ordinary flow's run is not paused and keeps its card.
+    #[test]
+    fn stale_pins_pause_only_the_pinned_flow_and_never_an_ordinary_flow_beside_it() {
+        use agora_core::team::specialists::{Assignment, Change, Revision};
+        use agora_core::team::{AgentIdentity, TeamChange};
+        use agora_protocol::v1 as v;
+        use v::command_request::Command as Cmd;
+        let support = support();
+        let real = crate::server::now_ms();
+        let now = real + crate::board::JOIN_WAIT_MS + 100;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let key = crate::devices::tests::Key::new();
+        let pinned_flow = b"format = 1\nname = \"ux\"\nslots = [\"developer\"]\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"ux\"\nnext = \"give\"\n\n\
+            [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            .to_vec();
+        let plain_flow = b"format = 1\nname = \"bugs\"\nslots = []\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nlabel = \"bug\"\nnext = \"hold\"\n\n\
+            [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+            .to_vec();
+        let sha = |flow: &[u8]| -> [u8; 32] {
+            ring::digest::digest(&ring::digest::SHA256, flow)
+                .as_ref()
+                .try_into()
+                .unwrap()
+        };
+        let identity = |agent: &str, first: u8| AgentIdentity {
+            node: agora_core::NodeId::new("n2"),
+            agent: agora_core::AgentId::new(agent),
+            first_run: agora_core::RunId::new([first; 16]),
+        };
+        let call = |tool: &str, args: &str| v::BoardCall {
+            from_agent: "lead".into(),
+            project_id: "p".into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join(format!("hub-pin-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub = Hub::open(SqliteStore::open(&dir.join("hub.db")).unwrap()).unwrap();
+        let (_link, _rx) = hub.router().register_with_capabilities(
+            "n2",
+            vec![
+                "task.dispatch".to_string(),
+                agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+                agora_protocol::handshake::FLOW_SPECIALISTS_V1.to_string(),
+            ],
+        );
+        // Two machines see the project, so its board is shared and the hub keeps it.
+        let mut session = None;
+        for node in ["n1", "n2"] {
+            let mut s = open_session(&hub, &support, node);
+            hub.ingest(&mut s, &online(node, 1)).unwrap();
+            let seen = Event {
+                producer_id: node.into(),
+                seq: 2,
+                at_ms: 2,
+                body: Some(Body::CheckoutDiscovered(v::CheckoutDiscovered {
+                    checkout_id: format!("c-{node}"),
+                    node_id: node.into(),
+                    project_id: "p".into(),
+                    path: "/project".into(),
+                })),
+            };
+            hub.ingest(&mut s, &seen.encode_to_vec()).unwrap();
+            session = Some(s);
+        }
+        let mut session = session.unwrap();
+        for (seq, who, first, run) in [(3, "lead", 1, 2), (4, "dev", 3, 4)] {
+            let mut started = Event::decode(agent("n2", seq, who).as_slice()).unwrap();
+            if let Some(Body::AgentStarted(a)) = &mut started.body {
+                a.first_run_id = vec![first; 16];
+                a.run_id = vec![run; 16];
+            }
+            hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
+        }
+        let _ = hub.board_call("n2", &call("task_list", "{}"), now);
+        crate::devices::Devices::new(hub.store())
+            .register("owner", &key.register("d1", "phone", real), real)
+            .unwrap();
+        for (agent, first, run, version, role) in [
+            ("lead", 1u8, 2u8, 0u64, v::TeamRole::Leader),
+            ("dev", 3, 4, 1, v::TeamRole::Developer),
+        ] {
+            let set = v::CommandRequest {
+                command: Some(Cmd::TeamRoleSet(v::TeamRoleSet {
+                    project_id: "p".into(),
+                    expected_team_version: version,
+                    agent: Some(v::TeamAgentIdentity {
+                        node_id: "n2".into(),
+                        agent_id: agent.into(),
+                        first_run_id: vec![first; 16],
+                    }),
+                    expected_run_id: vec![run; 16],
+                    change: Some(v::team_role_set::Change::Role(role as i32)),
+                })),
+                ..Default::default()
+            };
+            hub.shared_team_command(&set, "owner", now)
+                .unwrap()
+                .unwrap();
+        }
+        hub.boards
+            .change_team("p", |t| {
+                t.apply_specialist(
+                    2,
+                    agora_mesh::specialists::change(v::specialist_request::Action::Create(
+                        v::SpecialistDefinition {
+                            name: "UX".into(),
+                            icon: "palette".into(),
+                            instructions: "Check focus".into(),
+                            base: v::TeamRole::Developer as i32,
+                            role: None,
+                        },
+                    ))
+                    .unwrap(),
+                )
+            })
+            .unwrap();
+        let ux = Revision { id: 3, revision: 3 };
+        let pin_run = agora_core::RunId::new([4; 16]);
+        hub.boards
+            .change_team("p", |t| {
+                t.apply_specialist(
+                    3,
+                    Change::Assign(
+                        identity("dev", 3),
+                        Assignment {
+                            role: ux,
+                            run: pin_run,
+                        },
+                    ),
+                )
+            })
+            .unwrap();
+        for (title, label) in [("Focus ring", "ux"), ("Crash", "bug")] {
+            let _ = hub.board_call(
+                "n2",
+                &call(
+                    "task_create",
+                    &format!(r#"{{"title":"{title}","labels":["{label}"]}}"#),
+                ),
+                now,
+            );
+        }
+        let statement = |flow: &[u8], name: &str, version: u64| v::FlowStatement {
+            project_id: "p".into(),
+            name: name.into(),
+            flow_sha256: sha(flow).to_vec(),
+            flow: flow.to_vec(),
+            team_version: version,
+            issued_at_ms: real,
+            expires_at_ms: real + 30 * 60 * 1000,
+            nonce: "0123456789abcdef0123456789abcdef".into(),
+            signer_device_id: "d1".into(),
+            signature: vec![0; 64],
+            ..Default::default()
+        };
+        // The pinned flow, as the owner enables it.
+        let mut s = statement(&pinned_flow, "ux", 5);
+        s.bindings = vec![v::FlowRoleBinding {
+            slot: "developer".into(),
+            to: Some(v::flow_role_binding::To::Agent(v::TeamAgentIdentity {
+                node_id: "n2".into(),
+                agent_id: "dev".into(),
+                first_run_id: vec![3; 16],
+            })),
+        }];
+        let mut enable = v::SpecialistFlowEnable {
+            statement: Some(s.clone()),
+            pins: vec![v::SpecialistFlowBinding {
+                slot: "developer".into(),
+                role: Some(v::SpecialistRevision {
+                    id: ux.id,
+                    revision: ux.revision,
+                }),
+                run_id: vec![4; 16],
+            }],
+            expected_team_version: 4,
+        };
+        s.signature = key.sign(&agora_protocol::flow::specialist_message(&enable, now).unwrap());
+        enable.statement = Some(s);
+        {
+            let mut g = hub.lock();
+            hub.shared_specialist_enable(&mut g, "p", &enable, "owner", now)
+                .unwrap();
+        }
+        // The ordinary flow beside it, as an enable that adds one will (b3b).
+        let mut plain = statement(&plain_flow, "bugs", 6);
+        plain.signature = key.sign(&agora_protocol::flow::message_of(&plain));
+        let plain_kept =
+            crate::board::teams::flow_from_statement(&prost::Message::encode_to_vec(&plain))
+                .unwrap();
+        hub.boards
+            .change_team("p", |t| {
+                t.apply(
+                    5,
+                    &TeamChange::FlowAdd {
+                        flow: plain_kept,
+                        ended: Vec::new(),
+                    },
+                )
+            })
+            .unwrap();
+        hub.boards.set_flow(
+            "p",
+            Some(crate::board::teams::HubFlow {
+                run: agora_mesh::flow_drive::FlowRuntime::enabled(sha(&plain_flow)),
+                by: "owner".into(),
+            }),
+        );
+        let paused = |hub: &Hub, flow: &[u8]| {
+            let (_, f) = hub.boards.flow_by("p", &sha(flow)).unwrap();
+            (f.run.task, f.run.run.and_then(|r| r.paused))
+        };
+        // Each takes its own card; the pinned one is given to the pinned agent and waits for its claim.
+        let _ = hub.drive_shared_flows(now);
+        assert_eq!(paused(&hub, &pinned_flow), (Some("t-1".into()), None));
+        assert_eq!(paused(&hub, &plain_flow), (Some("t-2".into()), None));
+        // The pin is cleared: the pinned run pauses for the owner, the ordinary one does not.
+        hub.boards
+            .change_team("p", |t| {
+                t.apply_specialist(
+                    6,
+                    Change::Clear(
+                        identity("dev", 3),
+                        Assignment {
+                            role: ux,
+                            run: pin_run,
+                        },
+                    ),
+                )
+            })
+            .unwrap();
+        let _ = hub.drive_shared_flows(now + 1000);
+        assert_eq!(
+            paused(&hub, &pinned_flow),
+            (
+                Some("t-1".into()),
+                Some(agora_core::flow_run::Pause::Refused)
+            )
+        );
+        assert_eq!(paused(&hub, &plain_flow), (Some("t-2".into()), None));
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0169 Amendment A decision 2 (t-6269 S3d-3b): the hub gives a shared flow's task to the first agent bound to the slot on a
     /// machine that agreed on `flow.shared.v1` (none such: the give waits), with a reference bound to the run; until it is answered it
     /// gives nothing more. The machine's claim with that reference stores the run with the give in it and the give's history; a claim
@@ -4619,10 +5115,12 @@ mod hub_tests {
                 .collect::<Vec<_>>(),
             [("t-1", false)]
         );
-        // A run of another flow than the kept statement's shows none.
+        // A run of another flow than the kept statement's shows none (ADR-0169 Amendment D: a run is kept under its own flow's hash, so
+        // the project's only run here is one of a flow not in force).
         let mut other = kept;
         other.run.sha256 = [9; 32];
-        hub.boards.set_flow("p", Some(other));
+        hub.boards
+            .set_flows("p", std::collections::BTreeMap::from([([9; 32], other)]));
         assert!(hub.boards.flow_runs_now("p").is_empty());
         drop(hub);
         let _ = std::fs::remove_dir_all(dir);

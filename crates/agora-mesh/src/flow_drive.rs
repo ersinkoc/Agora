@@ -316,6 +316,9 @@ pub struct StepIn<'a> {
     pub reopen_reported: bool,
     pub reach: Reach<'a>,
     pub now_ms: u64,
+    /// ADR-0169 Amendment D (t-11088): the cards the runs of the project's other flows hold, which this flow's `take` passes over (one
+    /// task, one run). Empty where the writer keeps one flow a project.
+    pub held_elsewhere: &'a [String],
 }
 
 /// A step the run took on its task, for the task's history (ADR-0169 Amendment A decision 5, `FLOW_STEP`): the step it left by a
@@ -610,11 +613,13 @@ fn decide_step(
                 log.push(format!("flow: {project} {name}: paused ({p:?})"));
             }
             Idle::Take { column, label } => {
+                let skip: Vec<String> =
+                    rt.stopped.iter().chain(s.held_elsewhere).cloned().collect();
                 let found = mesh.flow_next_task_but(
                     project,
                     column == TakeColumn::Blocked,
                     label.as_deref(),
-                    &rt.stopped,
+                    &skip,
                 )?;
                 log.push(format!(
                     "flow: {project} {name}: took task {}",
@@ -906,7 +911,8 @@ pub fn wire_use(used: &FlowUse, now_ms: u64) -> v1::FlowUse {
 /// last one. Kept in memory: after a restart the first pass tells each count once again.
 #[derive(Debug, Default)]
 pub struct UseTold {
-    told: std::collections::BTreeMap<String, Told>,
+    /// By project and flow (ADR-0169 Amendment D: several flows a project, each told on its own).
+    told: std::collections::BTreeMap<(String, [u8; 32]), Told>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -926,7 +932,8 @@ impl UseTold {
         used: v1::FlowUse,
         now_ms: u64,
     ) -> Option<v1::FlowUseChanged> {
-        if let Some(last) = self.told.get(project) {
+        let key = (project.to_string(), sha256);
+        if let Some(last) = self.told.get(&key) {
             if last.sha256 == sha256 && last.used == used {
                 return None;
             }
@@ -935,7 +942,7 @@ impl UseTold {
             }
         }
         self.told.insert(
-            project.to_string(),
+            key,
             Told {
                 sha256,
                 used,
@@ -955,7 +962,7 @@ impl UseTold {
         now_ms: u64,
     ) -> v1::FlowUseChanged {
         self.told.insert(
-            project.to_string(),
+            (project.to_string(), sha256),
             Told {
                 sha256,
                 used,
@@ -965,14 +972,14 @@ impl UseTold {
         use_changed(project, sha256, used)
     }
 
-    /// Forgets `project`'s flow, out of force: the next one is told from its first count.
+    /// Forgets `project`'s flows, out of force: the next one is told from its first count.
     pub fn forget(&mut self, project: &str) {
-        self.told.remove(project);
+        self.told.retain(|(p, _), _| p != project);
     }
 
     /// Keeps only the projects whose flow is in force.
     pub fn retain(&mut self, mut in_force: impl FnMut(&str) -> bool) {
-        self.told.retain(|project, _| in_force(project));
+        self.told.retain(|(project, _), _| in_force(project));
     }
 }
 

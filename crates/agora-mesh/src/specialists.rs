@@ -150,7 +150,16 @@ pub fn check_pins(
     enable: &v1::SpecialistFlowEnable,
     run_live: impl Fn(&AgentIdentity, RunId) -> bool,
 ) -> Result<(), PinStale> {
-    let (Some(s), Some(kept)) = (&enable.statement, team.flow()) else {
+    // ADR-0169 Amendment D (t-11088 b3a): the flow in force of the enable's own hash, wherever it stands among the project's flows
+    // (with one flow, the flow in force as before).
+    let Some(s) = &enable.statement else {
+        return Err(PinStale::Flow);
+    };
+    let Some(kept) = team
+        .flows()
+        .iter()
+        .find(|kept| s.flow_sha256 == kept.sha256)
+    else {
         return Err(PinStale::Flow);
     };
     if enable.expected_team_version.checked_add(1) != Some(s.team_version)

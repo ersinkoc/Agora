@@ -1091,6 +1091,7 @@ mod tests {
             reopen_reported: false,
             reach: Reach::Anywhere,
             now_ms: 1000,
+            held_elsewhere: &[],
         };
         let mut rid = || Some([7u8; 16]);
         let mut decided = |mesh: &Mesh| {
