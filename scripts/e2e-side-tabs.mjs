@@ -83,7 +83,10 @@ try {
   const texts = await shown.allInnerTexts();
   check(texts.length === COUNT, `the Team chat place lists all ${COUNT} messages, not the last 5 (${texts.length})`);
   check(texts.join() === [...bodies].reverse().join(), `each once, newest first (${texts[0]} … ${texts.at(-1)})`);
-  check(await main.locator('textarea').count() > 0, 'with its composer');
+  // The composer comes once the window may post (the link live and the hub offering team_chat.post.v1), which can be a moment after the
+  // messages it was sent: waited for, not counted at once (CI 50512543813).
+  const composer = await main.locator('.chat-mailbox__compose textarea').first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  check(composer, 'with its composer');
   if (shots) await page.screenshot({ path: join(shots, 'side-tabs-e2e-chat.png') });
 
   // 2. Projects: the place's list. A project no agent runs in is quiet: its group starts folded, so it is opened first.
