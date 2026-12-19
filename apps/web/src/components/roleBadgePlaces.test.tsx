@@ -8,7 +8,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { runHex, teamKey, type TeamV } from '../net/team';
+import { leaderFirst, runHex, teamKey, type TeamV } from '../net/team';
+import { AgentTile } from './AgentTile';
+import { AgentAvatar, RoleBadge } from './kit';
 import { setTeamChatPostAccess } from '../net/teamChatPost';
 import { Explorer } from './Explorer';
 import { FleetMap } from './FleetMap';
@@ -22,7 +24,7 @@ import type { PanelState } from '../layout/panels';
 import { LAYOUT_VERSION } from '../layout/tree';
 import { Workspace } from '../layout/Workspace';
 import type { MachineModel } from '../net/view';
-import { PhoneHome } from '../phone/Phone';
+import { PhoneAgent, PhoneHome } from '../phone/Phone';
 import { machinesPlace } from '../shell/MachinesPlace';
 import type { PlaceProps } from '../shell/place';
 
@@ -114,5 +116,56 @@ describe('t-5806 a role badge wherever an agent is named', () => {
     draw(<Main {...({ state, actions: { openAgent: () => {} }, nav: {} } as unknown as PlaceProps)} />);
     const badge = (a: AgentTileModel) => [...host.querySelectorAll('.shell-machine__agent')].find((row) => row.textContent?.includes(a.name))?.querySelector('[data-team-role-badge]');
     expect(fleet.map((a) => said(badge(a)))).toEqual(EXPECTED);
+  });
+
+  it('t-11062: a Home card shows its role as the first tag of its foot, and the leader\'s avatar wears the crown', () => {
+    draw(<>{fleet.map((a) => <AgentTile key={a.id} agent={a} context={{ group: 'project', now: 1, short: true }} />)}</>);
+    const tiles = [...host.querySelectorAll('.tile')];
+    expect(tiles.map((t) => said(t.querySelector('.tile__foot > [data-team-role-badge]:first-child')))).toEqual(EXPECTED);
+    expect(tiles.map((t) => !!t.querySelector('.tile__head [data-leader-crown]'))).toEqual([true, false, false]);
+  });
+
+  it('t-11062: the crown only on the middle and large avatars, and a standing-alone avatar says Leader at every size', () => {
+    draw(<>{(['s', 'm', 'l'] as const).map((size) => <AgentAvatar key={size} role={{ role: 'leader' }} accent="var(--agent-teal)" kind="claude" size={size} label="claude · amber" />)}
+      <AgentAvatar role={{ role: 'reviewer' }} accent="var(--agent-teal)" kind="claude" label="codex · teal" /></>);
+    const avatars = [...host.querySelectorAll('.kit-avatar')];
+    expect(avatars.map((a) => !!a.querySelector('[data-leader-crown]'))).toEqual([false, true, true, false]);
+    expect(avatars.map((a) => a.getAttribute('aria-label'))).toEqual(['claude · amber, Leader', 'claude · amber, Leader', 'claude · amber, Leader', 'codex · teal']);
+    expect(avatars[1]?.querySelector('[data-leader-crown]')?.getAttribute('class')).toBe('kit-avatar__lead');
+  });
+
+  it('t-11062: the leader\'s chip keeps its word at every width but the narrowest rows; the others\' collapse to their icon on a narrow screen', () => {
+    draw(<><RoleBadge role="leader" /><RoleBadge role="reviewer" /><RoleBadge role="communications" /></>);
+    const words = [...host.querySelectorAll('[data-team-role-badge]')].map((b) => b.querySelector('span')?.className);
+    expect(words).toEqual(['', 'max-md:sr-only', 'max-md:sr-only']);
+    const leader = host.querySelector('[data-team-role-badge="leader"]');
+    expect(leader?.className).toContain('role-badge--leader');
+    expect(leader?.textContent).toBe('Leader');
+  });
+
+  it('t-11062: the leader first in the sidebar\'s groups and in leaderFirst; one that is away keeps its place', () => {
+    const shuffled = [fleet[2]!, fleet[1]!, fleet[0]!];
+    draw(<Explorer by="machine" onBy={() => {}} spread={new Map()} fleet={shuffled} machines={[]} open={[]} projects={[]} project="" onProject={() => {}} onToggle={() => {}} onCollapse={() => {}} onDismiss={() => {}} />);
+    expect([...host.querySelectorAll('[data-agent-row]')].map((r) => r.getAttribute('data-agent-row'))).toEqual(['m1/a1', 'm1/a3', 'm1/a2']);
+    const roles = new Map([['x', { role: 'developer' as const }], ['y', { role: 'leader' as const }]]);
+    expect(leaderFirst([{ id: 'x' }, { id: 'z' }, { id: 'y' }], roles).map((a) => a.id)).toEqual(['y', 'x', 'z']);
+    expect(leaderFirst([{ id: 'x' }, { id: 'y' }], new Map([['y', { role: 'leader' as const, away: 'offline' as const }]])).map((a) => a.id)).toEqual(['x', 'y']);
+    expect(leaderFirst([{ id: 'x' }], new Map()).map((a) => a.id)).toEqual(['x']);
+  });
+
+  it('t-11062: the phone\'s agent screen, under the name beside the state', () => {
+    const head = (a: AgentTileModel) => {
+      draw(<PhoneAgent agent={a} agents={fleet} approvals={[]} machines={[]} boards={[]} onBack={() => {}} onOpen={() => {}} />);
+      return said(host.querySelector('.phone-title + span [data-team-role-badge]'));
+    };
+    expect(fleet.map(head)).toEqual(EXPECTED);
+  });
+
+  it('t-11062: a helper another agent started wears the corner mark before "started by" on its tile', () => {
+    const helper = { ...fleet[2]!, id: 'm1/h1', parentId: 'm1/a1', parentName: 'claude · amber' };
+    draw(<AgentTile agent={helper} />);
+    const mark = host.querySelector('[data-helper-mark]');
+    expect(mark?.textContent).toBe('started by claude · amber');
+    expect(mark?.firstElementChild?.tagName).toBe('svg');
   });
 });

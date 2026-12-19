@@ -304,3 +304,12 @@ export function teamRows<A extends TeamAgentLike>(team: TeamV | undefined, agent
   });
   return rows.sort((a, b) => ROLE_ORDER[a.member.role] - ROLE_ORDER[b.member.role]);
 }
+
+/**
+ * t-11062: the team's leader first, the others in the order given; a list with no leader comes back as it is. Home's state groups and the
+ * Agents list's groups put the leader on top this way (a leader that is away keeps its place: its run is not the one at work).
+ */
+export function leaderFirst<T extends { id: string }>(list: readonly T[], roles: ReadonlyMap<string, AgentRoleV>): T[] {
+  const i = list.findIndex((a) => { const r = roles.get(a.id); return r?.role === 'leader' && !r.away; });
+  return i <= 0 ? [...list] : [list[i]!, ...list.slice(0, i), ...list.slice(i + 1)];
+}

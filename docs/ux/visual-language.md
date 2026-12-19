@@ -141,6 +141,16 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   follow the theme; `manifests/agents/icons.json` names the icon of each kind that is not a registry kind (Claude Code, Codex, opencode,
   Antigravity, WrongStack): a registry icon, or one of `manifests/agents/icons/`, a tool's own one-colour mark that is not in the
   registry (WrongStack's five blocks, from its own repository; the table's `sources` says where each came from).
+- **Team roles** (ADR-0155, t-11062): each role has one mark, a line icon of the window's set: the leader a crown, a developer a file
+  of code, a reviewer a shield with a check, communications a megaphone, the board keeper a board; a specialist (ADR-0185) its own
+  icon; a helper another agent started a corner arrow before "started by". The role is a quiet outlined chip (`RoleBadge`) after the
+  agent's name wherever it is named (the Agents list, the pane's head, a Home card's first tag, Team chat, the map, the phone's rows
+  and its agent screen); on a narrow screen a chip shows its icon and keeps its word for a screen reader. **The leader is never in
+  doubt:** its chip's crown is in the accent colour and its word stays at every width but the narrowest rows; its avatar wears an
+  accent crown on the corner opposite the needs-you dot at the middle and large sizes (Home cards, the map; the small row avatar
+  would be too busy, its chip carries it there), and an avatar standing alone says "Leader" in its name; it comes first in Home's
+  groups and the Agents list's groups. The chip is not filled: a filled chip reads as a button and would outshout the screen's one
+  primary action.
 
 ### Signature visuals
 - **Live tiles:** fleet tiles show a miniature live preview of the agent's terminal or latest chat line,

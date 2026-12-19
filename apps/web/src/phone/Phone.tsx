@@ -355,7 +355,7 @@ function AgentRow({ agent: a, doing, onOpen }: { agent: AgentTileModel; doing?: 
   return (
     <li>
       <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''}`} onClick={() => onOpen(a.id)}>
-        <AgentAvatar accent={a.accent || 'var(--agent-slate)'} kind={kindOf({ kind: a.kind, name: a.name })} needsYou={a.state === 'needs-you' && !a.closed} />
+        <AgentAvatar role={roles.get(a.id)} accent={a.accent || 'var(--agent-slate)'} kind={kindOf({ kind: a.kind, name: a.name })} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
           <span className="flex min-w-0 items-center gap-1.5">
@@ -598,6 +598,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
 }) {
   const [now] = useState(() => Date.now());
   const helpers = agent ? agents.filter((c) => c.parentId === agent.id && !c.closed).length : 0;
+  // t-11062: the agent's team role under its name, beside its state (the leader's in its word; the others' as their icon on a phone).
+  const role = useAgentRoles().get(agent?.id ?? '');
   const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
   const [shown, setShown] = useState<'changes' | 'files' | undefined>();
   // Use the authorized terminal source when there is no structured conversation.
@@ -648,7 +650,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
           {/* t-5434: a live chat agent's state is its session row's, above the log (main-window.md); a terminal agent and a closed chat
               agent keep it here. */}
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{((agent.terminal !== false && !(asChat && chatSource)) || agent.closed) && <StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{((agent.terminal !== false && !(asChat && chatSource)) || agent.closed) && <StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />}{role && <RoleBadge {...role} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}

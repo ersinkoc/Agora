@@ -11,8 +11,8 @@ describe('kind marks', () => {
     expect(kindIcon('claude-code')).toBeTruthy();
   });
 
-  it('gives WrongStack its own five-block mark, from its own repository, and Antigravity over ACP the Gemini mark', () => {
-    const five = 'M0 0h60v60H0zM140 0h60v60h-60zM210 0h60v60h-60zM280 0h60v60h-60zM70 30h60v60H70z';
+  it('gives WrongStack its own five-block mark (its team\'s square mask), from its own repository, and Antigravity over ACP the Gemini mark', () => {
+    const five = 'M0 23.529h11.294v11.294H0zM13.176 29.176h11.294v11.294h-11.294zM26.353 23.529h11.294v11.294h-11.294zM39.529 23.529h11.294v11.294h-11.294zM52.706 23.529h11.294v11.294h-11.294z';
     for (const k of ['wrongstack', 'wrongstack-acp']) {
       const url = kindIcon(k) ?? '';
       expect(url, k).toBe(tableIcon('wrongstack'));
@@ -20,7 +20,7 @@ describe('kind marks', () => {
       expect(url.startsWith('data:') ? decodeURIComponent(url) : url).toMatch(url.startsWith('data:') ? five : /wrongstack[^/]*\.svg$/);
     }
     expect(kindIcon('antigravity-acp')).toBe(registryIcon('gemini'));
-    expect((table as { sources?: Record<string, string> }).sources?.wrongstack).toMatch(/github\.com\/WrongStack\/WrongStack at [0-9a-f]{40} \(MIT, Copyright/);
+    expect((table as { sources?: Record<string, string> }).sources?.wrongstack).toMatch(/github\.com\/WrongStack\/WrongStack\) working tree, sent by its team 2026-12-19 \(MIT, Copyright/);
   });
 
   it('draws every icon of its own in one colour, plain SVG only, and names where each one came from', () => {

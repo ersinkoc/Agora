@@ -8,13 +8,13 @@ describe('t-5806 RoleBadge', () => {
     expect(renderToStaticMarkup(<RoleBadge />)).toBe('');
   });
 
-  it('fills the leader and outlines the other roles, each with its word and an icon', () => {
+  it('outlines every role, the leader\'s with its accent crown, each with its word and an icon; only the leader keeps its word on a narrow screen (t-11062)', () => {
     for (const role of TEAM_ROLES) {
       const html = renderToStaticMarkup(<RoleBadge role={role} />);
       expect(html).toContain(`data-team-role-badge="${role}"`);
       expect(html).toContain(role === 'leader' ? 'role-badge--leader' : 'role-badge--quiet');
       expect(html).toContain('<svg');
-      expect(html).toContain('max-md:sr-only');
+      expect(html.includes('max-md:sr-only')).toBe(role !== 'leader');
     }
     expect(renderToStaticMarkup(<RoleBadge role="leader" />)).toContain('>Leader<');
   });

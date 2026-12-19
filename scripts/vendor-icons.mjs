@@ -24,6 +24,9 @@ const MAP = {
   grip: 'grip-vertical',
   // The start window: an agent kept at the top of its list, and what a choice means.
   pin: 'pin', info: 'info', refresh: 'refresh-cw',
+  // t-11062: the role marks (visual-language.md "Agent identity"): the leader's crown, a reviewer's shield, communications' megaphone,
+  // and a helper started by another agent.
+  crown: 'crown', reviewMark: 'shield-check', megaphone: 'megaphone', helper: 'corner-down-right',
 };
 
 // Our name → the Tabler outline icon drawn for it (`rounded`); the first of the names that exists in the package.
@@ -41,6 +44,7 @@ const TABLER = {
   flow: ['schema'], take: ['arrow-bar-down'], person: ['user'], wentBack: ['arrow-back-up'], stopCircle: ['player-stop'],
   split: ['arrows-split'], grip: ['grip-vertical'],
   pin: ['pin'], info: ['info-circle'], refresh: ['refresh'],
+  crown: ['crown'], reviewMark: ['shield-check'], megaphone: ['speakerphone'], helper: ['corner-down-right'],
 };
 
 const ELEMENTS = ['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse'];

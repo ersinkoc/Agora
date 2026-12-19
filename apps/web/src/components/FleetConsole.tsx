@@ -4,6 +4,8 @@ import { CloseConfirm } from './CloseAgent';
 import { shownKey, useKeymap } from '../keys/view';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { leaderFirst } from '../net/team';
+import { useAgentRoles } from './useAgentRole';
 import { type AttentionItem, type FleetFilter, FLEET_FILTERS, matchesModelPick, modelPicks, projectSpread, sharedAcross, homeGroups, type ProjectSpread, type FleetCounts, collapseAttention, decidableInline, emptyKind, fleetView, groupFleet, type AttentionRow } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { PublicNames, viaWayIn } from '../net/wayIn';
@@ -421,7 +423,8 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   // and the request card say those counts), no Group by control (the Agents list's own; Home groups by project, which reads best), and
   // (t-4419) nothing between the head and the request or over the grid: no error line and no model select.
   framed?: boolean;
-}) {
+}) {  const roles = useAgentRoles();
+
   const view = useMemo(() => fleetView(fleet, approvals, machines, pairing?.cards), [fleet, approvals, machines, pairing?.cards]);
   const [filter, setFilter] = useState<FleetFilter | undefined>();
   const chosen = useGroupBy();
@@ -484,7 +487,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
           <section key={g.key} className="fleet-home-group" aria-labelledby={`${groupId}-${g.key}`}>
             <h3 id={`${groupId}-${g.key}`} className="fleet-home-group__title">{t(`home-group-${g.key}`)}<span className="fleet-home-group__count">{g.agents.length}</span></h3>
             <div className="fleet-grid fleet-grid--home">
-              {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+              {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: 'project', ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), short: true }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
             </div>
           </section>
         ))}
@@ -505,7 +508,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
             {g.agents.length === 0 ? (g.online ? <p className="muted m-0">{t('fleet-no-agents-here')}</p> : null) : (
               <div className="fleet-grid">
                 {/* t-3729: a tile's right-click menu may ask to close its agent; the confirm is drawn here (one per ask, CloseAgent.tsx). */}
-                {g.agents.map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(foldProjectId(a.projectId))) ? spread.get(foldProjectId(a.projectId)) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
+                {leaderFirst(g.agents, roles).map((a) => <Fragment key={a.id}><AgentTile agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), carded: carded.has(a.id), now, stale: link !== 'live', number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(foldProjectId(a.projectId))) ? spread.get(foldProjectId(a.projectId)) : undefined }} /><CloseConfirm agent={a} where="row" /></Fragment>)}
               </div>
             )}
           </section>

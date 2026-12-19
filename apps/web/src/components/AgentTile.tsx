@@ -6,7 +6,8 @@ import { lastLine, span, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { ProjectChip } from './ProjectMark';
 import { ago } from '../net/time';
 import { Icon, type IconName } from './Icon';
-import { AgentAvatar, StateRing, StatusPill, Tag } from './kit';
+import { AgentAvatar, RoleBadge, StateRing, StatusPill, Tag } from './kit';
+import { useAgentRole } from './useAgentRole';
 import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
 import { ConfinedChip } from './Confined';
@@ -61,14 +62,21 @@ export const kindOf = (a: { kind?: string; name: string }): string => a.kind || 
 // Who it is and how it is: the avatar (its colour lives here, never on an edge of the tile) in its state's ring (ADR-0024 Amendment B, K4),
 // the name, and the state as a pill. Failed is the red pill with a cross in a ring (ADR-0102).
 function Head({ agent, failed, number }: { agent: AgentTileModel; failed: boolean; number?: AgentNumberLabel }) {
+  const role = useAgentRole(agent.id);
   return (
     <span className="tile__head">
-      <StateRing state={shownState(agent).state} failed={failed}><AgentAvatar accent={agent.accent} kind={kindOf(agent)} /></StateRing>
+      <StateRing state={shownState(agent).state} failed={failed}><AgentAvatar role={role} accent={agent.accent} kind={kindOf(agent)} /></StateRing>
       <span className="tile__name">{visible(agent.name)}{/* A space, so the number moves to the next line whole instead of breaking the name. */}{number && ' '}<AgentNumber label={number} /></span>
       <FinishedMark agentId={agent.id} />
       <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} ringed />
     </span>
   );
+}
+
+// t-11062: a Home card's team role, the first tag of its foot (as on the Board's cards); in the head it pushed the state to a second line.
+function TileRole({ id }: { id: string }) {
+  const role = useAgentRole(id);
+  return role ? <RoleBadge {...role} className="role-badge--tag" /> : null;
 }
 
 function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id: string) => void; context?: TileContext }) {
@@ -97,7 +105,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <span className="muted">
           {t('agent-on-machine', { machine: visible(agent.machine) })} · {t('agent-workspace', { name: visible(agent.workspace) })}
         </span>
-        {agent.parentName ? <span className="muted">{t('helper-started-by', { name: visible(agent.parentName) })}</span> : null}
+        {agent.parentName ? <span className="muted" data-helper-mark=""><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: visible(agent.parentName) })}</span> : null}
         {agent.preview ? <span className="tile__preview" aria-hidden="true">{visible(agent.preview)}</span> : null}
       </button>
     );
@@ -114,6 +122,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <Head agent={agent} failed={failed} number={context.number} />
         {line ? <span className="tile__line" dir="auto">{visible(line)}</span> : null}
         <span className="tile__foot">
+          <TileRole id={agent.id} />
           <NoAskBadge agent={agent} nested />
           <LimitChip agent={agent} />
           <Tag><span className="tile__where">{visible(agent.machine)}</span></Tag>

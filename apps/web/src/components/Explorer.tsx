@@ -16,6 +16,7 @@ import { CloseAgentMenu, CloseConfirm } from './CloseAgent';
 import { FinishedMark } from './FinishedMark';
 import { AgentAvatar, Button, FilterField, RoleBadge, StatusMark } from './kit';
 import { useAgentRoles } from './useAgentRole';
+import { leaderFirst } from '../net/team';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
@@ -308,7 +309,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
           <RoleBadge {...roles.get(a.id)} fit="row" className="ms-1.5 self-center" />
           {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
             {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
-            <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>
+            <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block"><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: visible(a.parentName) })}</span>
           </span>}
         </span>
         {/* Line two (t-5849): model · effort (or kind when unknown) and compact context bar; Needs-you keeps its request words so it is never hidden. */}
@@ -397,7 +398,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       {!folded.has(key) && <div className="ide-group__body">
         {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
         {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
-        <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+        <ExplorerRows {...rowWindow} items={leaderFirst(live, roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
         {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
           <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
           <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
@@ -473,7 +474,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
           {!folded.has(key) && <div className="ide-group__body">
-            <ExplorerRows {...rowWindow} items={g.agents.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+            <ExplorerRows {...rowWindow} items={leaderFirst(g.agents.filter((a) => !a.closed), roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
             {g.agents.some((a) => a.closed) && <div role="group" aria-label={t('interrupted-section')}>
               <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
               <ExplorerRows {...rowWindow} items={g.agents.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
@@ -504,7 +505,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
           {!closed && (folders.size > 0 || stopped.length > 0) && <div className="ide-group__body">
           {[...folders.entries()].map(([folder, list]) => <div key={folder}>
             <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(foldProjectId(list[0].projectId)) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
-            <ExplorerRows {...rowWindow} items={helperTree(list)} idOf={row => row.agent.id}
+            <ExplorerRows {...rowWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
               renderRow={({ agent: a, depth }) => agentRow(a, depth)} />
           </div>)}
           {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>

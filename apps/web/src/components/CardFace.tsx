@@ -177,7 +177,7 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
   };
   return <>
     {side && <span className="card-spine" title={visible(side)}>{visible(side)}</span>}
-    {logo !== 'none' && <AgentAvatar kind={agentKind(a)} accent={a.accent} needsYou={needs} size={logo === 'large' ? 'l' : 's'} />}
+    {logo !== 'none' && <AgentAvatar role={role} kind={agentKind(a)} accent={a.accent} needsYou={needs} size={logo === 'large' ? 'l' : 's'} />}
     <span className="card-copy" data-spacing={layout.spacing}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&

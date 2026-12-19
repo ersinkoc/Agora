@@ -14,7 +14,7 @@ export function roleWords(role: TeamRoleName | undefined, away?: RoleAway): stri
 }
 
 export const roleIcons: Record<TeamRoleName, IconName> = {
-  leader: 'agents', developer: 'code', reviewer: 'check', communications: 'chat', board_keeper: 'board',
+  leader: 'crown', developer: 'code', reviewer: 'reviewMark', communications: 'megaphone', board_keeper: 'board',
 };
 
 export function RoleBadge({ role, away, compact, fit, className }: { role?: TeamRoleName; away?: RoleAway; compact?: boolean; fit?: 'row'; className?: string }) {
@@ -26,7 +26,8 @@ export function RoleBadge({ role, away, compact, fit, className }: { role?: Team
     <span className={`role-badge gap-1 ${tone}${away ? ' role-badge--away' : ''}${compact ? ' role-badge--compact' : fit === 'row' ? ' role-badge--row' : ''}${className ? ` ${className}` : ''}`} data-team-role-badge={role}
       data-team-role-away={away} title={state || word}>
       <Icon name={roleIcons[role]} className="size-3" />
-      <span className={compact ? 'sr-only' : fit === 'row' ? '@max-[15rem]:sr-only' : 'max-md:sr-only'}>{word}</span>
+      {/* t-11062: the leader's word stays at every width but the compact and the narrowest rows, where its accent crown is left. */}
+      <span className={compact ? 'sr-only' : fit === 'row' ? '@max-[15rem]:sr-only' : role === 'leader' ? '' : 'max-md:sr-only'}>{word}</span>
       {state && <span className="sr-only">{`, ${state}`}</span>}
     </span>
   );

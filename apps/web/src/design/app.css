@@ -1346,7 +1346,12 @@
   /* t-5806: an agent's team role beside its name. The leader is filled with the accent, the other roles are quiet outlines, a role whose
      agent is not running there now is dashed and muted; on a narrow screen (or compact) one letter in a square chip. */
   .role-badge { @apply inline-flex flex-none items-center justify-center whitespace-nowrap rounded-xs border border-line text-muted; height: 1.125rem; padding-inline: 0.375rem; font-size: var(--text-caption); font-weight: 550; line-height: 1; }
-  .role-badge--leader { @apply border-accent bg-accent text-on-accent; }
+  /* t-11062 (agent-272's read): the leader's chip is as quiet as the others, a button it is not; its crown in the accent colour sets it
+     apart, and its word stays at every width but the narrowest (RoleBadge). */
+  .role-badge--leader { @apply text-ink; }
+  .role-badge--leader > svg { color: var(--accent); }
+  /* On a Home card the role is the first tag of its foot, as tall as the tags beside it. */
+  .role-badge--tag { height: 1.5rem; padding-inline: 0.5rem; }
   .role-badge--away { @apply border-dashed border-line bg-transparent text-muted; }
   .role-badge--compact { min-width: 1.125rem; padding-inline: 0.1875rem; }
   @media (max-width: 47.99rem) { .role-badge:not(.role-badge--row) { min-width: 1.125rem; padding-inline: 0.1875rem; } }
@@ -1365,6 +1370,10 @@
   /* t-10761: forced colours drop backgrounds, so the context bar's fill (a background) was gone and every bar read as empty; it takes
      the highlight's system colour there. */
   @media (forced-colors: active) { .context-fill { forced-color-adjust: none; background-color: Highlight; } }
+  /* t-11062: the team leader's crown, on the corner opposite the needs-you dot, at the middle and large sizes only (AgentAvatar). */
+  .kit-avatar__lead { @apply absolute grid place-items-center rounded-full bg-accent text-on-accent; inset-block-start: -0.375rem; inset-inline-start: -0.375rem; width: 1.0625rem; height: 1.0625rem; padding: 0.1875rem; box-shadow: 0 0 0 2px var(--surface-1); }
+  .kit-avatar__lead--away { @apply bg-surface-1 text-muted; outline: 1px dashed var(--line); outline-offset: -1px; }
+  @media (forced-colors: active) { .kit-avatar__lead { forced-color-adjust: none; background-color: Highlight; color: HighlightText; } }
   .kit-avatar__dot { @apply absolute rounded-full bg-needs-you; inset-block-start: -3px; inset-inline-end: -3px; width: 0.5625rem; height: 0.5625rem; box-shadow: 0 0 0 2px var(--surface-1); }
 
   .kit-card { @apply grid gap-2 rounded-m border border-card-line bg-card p-4 text-start text-card-ink; }
