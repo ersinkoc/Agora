@@ -240,5 +240,10 @@ approval. No schema change: `PreviewSuggested` already carries an agent's id and
    (`crates/agora-node/src/preview_notice.rs`, the thread `agora-preview-notice`, `daemon/workers.rs` `notice_ports`). The open's
    checks are one function, `Previews::refusal`. The policy key is `preview.notice_ports`. Tests:
    `crates/agora-node/tests/preview_notice.rs` covers an agent's server and a confined agent's, a denied port, the key off, and
-   another program's port. Windows and macOS answer `Unsupported` until their halves are built on those machines (point 5).
+   another program's port. macOS done (2026-12-19, `8a3ece786`: the agents' processes' descriptors every round, `macos::listening`).
+   Windows built (2026-12-19, t-10926): `windows::tcp_listeners` reads `GetExtendedTcpTable(TCP_TABLE_OWNER_MODULE_LISTENER)` for IPv4
+   and IPv6, and a new (pid, port) pair is taken only when its pid is in the agents' trees read in that round and the process under
+   it started no later than the socket was made (the row's creation time against the process's, both FILETIMEs). Checked on Linux
+   with clippy for `x86_64-pc-windows-gnu` only; its tests run in CI's Windows job, and the round is measured on a Windows machine
+   (`measure_a_windows_round`) before this item says done.
 

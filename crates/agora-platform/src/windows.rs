@@ -2043,6 +2043,123 @@ pub(crate) fn interface_addresses() -> io::Result<Vec<crate::InterfaceAddr>> {
     Ok(out)
 }
 
+/// See [`crate::ListenerScan`]: every TCP socket in the listening state, IPv4 and IPv6, as (owning pid, local address, when the socket
+/// was made in 100 ns units since 1601, 0 when the system does not say). `GetExtendedTcpTable` with `TCP_TABLE_OWNER_MODULE_LISTENER`
+/// lists every listener of the machine with its owner, one call per family, so no process is opened. The wildcard address is reported
+/// as it is (`0.0.0.0`, `::`).
+pub(crate) fn tcp_listeners() -> io::Result<Vec<(u32, std::net::SocketAddr, u64)>> {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        MIB_TCP6ROW_OWNER_MODULE, MIB_TCP6TABLE_OWNER_MODULE, MIB_TCPROW_OWNER_MODULE,
+        MIB_TCPTABLE_OWNER_MODULE, MIB_TCP_STATE_LISTEN,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+
+    let listen = MIB_TCP_STATE_LISTEN as u32;
+    // `dwLocalPort` holds the port in network order in its low 16 bits; `liCreateTimestamp` is a FILETIME, never negative.
+    let port = |p: u32| u16::from_be(p as u16);
+    let made = |t: i64| u64::try_from(t).unwrap_or(0);
+    let mut out = Vec::new();
+    let v4 = tcp_table(u32::from(AF_INET))?;
+    for r in table_rows::<MIB_TCPROW_OWNER_MODULE>(
+        &v4,
+        std::mem::offset_of!(MIB_TCPTABLE_OWNER_MODULE, table),
+    ) {
+        if r.dwState == listen {
+            let ip = Ipv4Addr::from(r.dwLocalAddr.to_ne_bytes());
+            out.push((
+                r.dwOwningPid,
+                SocketAddr::from((ip, port(r.dwLocalPort))),
+                made(r.liCreateTimestamp),
+            ));
+        }
+    }
+    let v6 = tcp_table(u32::from(AF_INET6))?;
+    for r in table_rows::<MIB_TCP6ROW_OWNER_MODULE>(
+        &v6,
+        std::mem::offset_of!(MIB_TCP6TABLE_OWNER_MODULE, table),
+    ) {
+        if r.dwState == listen {
+            let ip = Ipv6Addr::from(r.ucLocalAddr);
+            out.push((
+                r.dwOwningPid,
+                SocketAddr::V6(SocketAddrV6::new(
+                    ip,
+                    port(r.dwLocalPort),
+                    0,
+                    r.dwLocalScopeId,
+                )),
+                made(r.liCreateTimestamp),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// One family's `GetExtendedTcpTable(TCP_TABLE_OWNER_MODULE_LISTENER)`, in a buffer of 8-byte words (the rows hold 64-bit fields).
+/// A family the system does not offer (`ERROR_NOT_SUPPORTED`) is an empty table.
+fn tcp_table(family: u32) -> io::Result<Vec<u64>> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_INSUFFICIENT_BUFFER, ERROR_NOT_SUPPORTED, NO_ERROR,
+    };
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, TCP_TABLE_OWNER_MODULE_LISTENER,
+    };
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u64> = Vec::new();
+    for _ in 0..5 {
+        buf.clear();
+        buf.resize((size as usize).div_ceil(8), 0);
+        let mut given = u32::try_from(buf.len() * 8).unwrap_or(u32::MAX);
+        // SAFETY: `buf` is writable for `given` bytes and 8-byte aligned; the call writes at most `given` bytes, or sets `given` to
+        // the size it needs and writes nothing.
+        let rc = unsafe {
+            GetExtendedTcpTable(
+                buf.as_mut_ptr().cast(),
+                &mut given,
+                0,
+                family,
+                TCP_TABLE_OWNER_MODULE_LISTENER,
+                0,
+            )
+        };
+        match rc {
+            NO_ERROR => return Ok(buf),
+            ERROR_NOT_SUPPORTED => return Ok(Vec::new()),
+            // The table grew between the calls: `given` is the size it needs now; a little more for the next change.
+            ERROR_INSUFFICIENT_BUFFER => size = given.saturating_add(4096),
+            rc => return Err(io::Error::from_raw_os_error(rc as i32)),
+        }
+    }
+    Err(io::Error::from_raw_os_error(
+        ERROR_INSUFFICIENT_BUFFER as i32,
+    ))
+}
+
+/// The rows of a `MIB_TCP*TABLE_OWNER_MODULE` the system wrote into `buf`: the `u32` count first, the rows from `rows_at` bytes on,
+/// never past the buffer whatever the count says.
+fn table_rows<T: Copy>(buf: &[u64], rows_at: usize) -> Vec<T> {
+    let bytes = buf.len() * 8;
+    if bytes < rows_at {
+        return Vec::new();
+    }
+    // SAFETY: `buf` holds at least 4 bytes (`rows_at` is past the count), 8-byte aligned.
+    let count = unsafe { buf.as_ptr().cast::<u32>().read() } as usize;
+    let fit = (bytes - rows_at) / std::mem::size_of::<T>();
+    let base = buf.as_ptr().cast::<u8>();
+    (0..count.min(fit))
+        .map(|i| {
+            // SAFETY: row `i` lies inside `buf` (`i < fit`); the rows are plain integers, so any bytes are a valid value, read
+            // unaligned in case the system's layout differs from the declared alignment.
+            unsafe {
+                base.add(rows_at + i * std::mem::size_of::<T>())
+                    .cast::<T>()
+                    .read_unaligned()
+            }
+        })
+        .collect()
+}
+
 /// See [`crate::open_read_no_follow`]: a reparse point (link, junction) at `path` is opened as itself.
 pub(crate) fn open_read_no_follow(path: &Path) -> io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;

@@ -11,7 +11,12 @@
 //!   then `proc_pidfdinfo(PROC_PIDFDSOCKETINFO)` for each socket) and keeps the TCP sockets in the listening state: about 0.05 ms for
 //!   eight processes of 150 open files each (release build, an M-series Mac), so [`ListenerScan::looked`] stays false and the node's
 //!   back-off follows the round's cost. Nothing is remembered between rounds.
-//! - Elsewhere: unsupported for now (`Unsupported`): Windows (`GetExtendedTcpTable`) follows on its own machine.
+//! - Windows: `GetExtendedTcpTable(TCP_TABLE_OWNER_MODULE_LISTENER)` lists every listening TCP socket with its owning pid and the
+//!   time it was made, one call per family, so no process is opened. A (pid, port) pair takes the place of Linux's inode: only a pair
+//!   the last round did not have asks for the processes, and it is theirs when its pid is one of them and the process under that pid
+//!   started no later than the socket was made, so a pid the system gave to another program since never names that program's
+//!   listener.
+//! - Elsewhere: unsupported (`Unsupported`).
 
 use std::collections::HashMap;
 use std::io;
@@ -26,9 +31,9 @@ pub struct Listener {
 /// What one round learns, kept for the next ([`ListenerScan::round`]).
 #[derive(Debug, Default)]
 pub struct ListenerScan {
-    /// A listening socket seen in an earlier round (Linux: its inode), with its port and its owner among the processes asked about
-    /// then (`None`: none of them held it, or it could not be told).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// A listening socket seen in an earlier round (Linux: its inode; Windows: its owner and port, [`pair_key`]), with its port and
+    /// its owner among the processes asked about then (`None`: none of them held it, or it could not be told).
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     known: HashMap<u64, (u16, Option<u32>)>,
     /// Whether the last round read the processes' descriptors (it found a listening socket it had not seen).
     looked: bool,
@@ -73,7 +78,35 @@ impl ListenerScan {
             out.dedup();
             Ok(out)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(windows)]
+        {
+            let mut made: HashMap<u64, u64> = HashMap::new();
+            let mut table = Vec::new();
+            for (pid, addr, at) in crate::windows::tcp_listeners()? {
+                if !reachable_ip(addr.ip()) {
+                    continue;
+                }
+                let key = pair_key(pid, addr.port());
+                // A pair's latest socket (an IPv4 and an IPv6 one): its owner started before every one of them.
+                let latest = made.entry(key).or_insert(0);
+                *latest = (*latest).max(at);
+                table.push((key, addr.port()));
+            }
+            Ok(self.settle(table, pids, |pids, new| {
+                new.iter()
+                    .filter_map(|&key| {
+                        let pid = (key >> 16) as u32;
+                        let started = pids
+                            .contains(&pid)
+                            .then(|| crate::process_start_time(pid))
+                            .flatten();
+                        born_before(started, made.get(&key).copied().unwrap_or(0))
+                            .then_some((key, pid))
+                    })
+                    .collect()
+            }))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = pids;
             Err(crate::unsupported())
@@ -82,7 +115,7 @@ impl ListenerScan {
 
     /// One round over a socket table (`(inode, port)` of every reachable listening socket): what is no longer listening is
     /// forgotten; what is new is given an owner by `owners(pids, new inodes)`; the answer is every known socket with an owner.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))] // macOS walks every round
     fn settle(
         &mut self,
         table: Vec<(u64, u16)>,
@@ -113,6 +146,20 @@ impl ListenerScan {
         out.dedup();
         out
     }
+}
+
+/// Windows: a listening socket's key in [`ListenerScan`]'s memory, its owner and port (the system's table names no inode).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pair_key(pid: u32, port: u16) -> u64 {
+    (u64::from(pid) << 16) | u64::from(port)
+}
+
+/// Windows: whether the process now under a listener's pid can be the one that made the socket: it runs (`started`, its start time)
+/// and started no later than the socket was made (`made`, same clock and unit, 0 when the system did not say, which is not held
+/// against it). A later start means the pid was given to another program after the socket's owner ended.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn born_before(started: Option<u64>, made: u64) -> bool {
+    started.is_some_and(|s| made == 0 || s <= made)
 }
 
 /// Every reachable listening socket as `/proc/net/tcp{,6}` lists it (the fallback when the socket diagnostics cannot be asked).
@@ -371,9 +418,8 @@ fn reachable(hex: &str) -> bool {
 }
 
 /// Whether an IPv6 address (network order) is one a forward reaches: `::1`, `::`, or `127.0.0.1` or `0.0.0.0` mapped.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Windows and macOS follow (ADR-0088 Amendment B)
 /// An address a preview forward reaches: `127.0.0.1`, `0.0.0.0`, and what [`reachable_v6`] accepts.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn reachable_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => v4.octets() == [127, 0, 0, 1] || v4.is_unspecified(),
@@ -515,6 +561,44 @@ mod tests {
         assert_eq!(asked.get(), 3);
     }
 
+    /// Windows' memory key keeps an owner and a port apart, and a listener's owner must have started no later than its socket.
+    #[test]
+    fn a_windows_pair_names_its_owner_only_if_it_started_before_the_socket() {
+        assert_eq!(pair_key(7, 3000) >> 16, 7);
+        assert_eq!(pair_key(7, 3000) & 0xffff, 3000);
+        assert_ne!(pair_key(7, 3000), pair_key(3000, 7));
+        assert_eq!(pair_key(u32::MAX, u16::MAX) >> 16, u64::from(u32::MAX));
+        assert!(born_before(Some(100), 200), "started before the socket");
+        assert!(born_before(Some(200), 200), "in the same tick");
+        assert!(
+            !born_before(Some(300), 200),
+            "a pid reused after the socket's owner ended"
+        );
+        assert!(!born_before(None, 200), "no process under the pid now");
+        assert!(
+            born_before(Some(300), 0),
+            "the system did not say when the socket was made"
+        );
+    }
+
+    /// On this machine: the system's table names a listener this test makes, for this process, made after this process started.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_table_names_a_listener_with_its_owner_and_when_it_was_made() {
+        let v4 = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let v6 = std::net::TcpListener::bind(("::1", 0)).ok();
+        let me = std::process::id();
+        let started = crate::process_start_time(me).unwrap();
+        let rows = crate::windows::tcp_listeners().unwrap();
+        for l in std::iter::once(&v4).chain(v6.as_ref()) {
+            let addr = l.local_addr().unwrap();
+            let row = rows.iter().find(|(_, a, _)| *a == addr);
+            let (pid, _, made) = row.unwrap_or_else(|| panic!("{addr} not in {rows:?}"));
+            assert_eq!(*pid, me);
+            assert!(*made == 0 || *made >= started, "{made} before {started}");
+        }
+    }
+
     /// On this machine the kernel's socket diagnostics and `/proc/net/tcp{,6}` name the same listeners: a loopback one (and an IPv6
     /// one where the machine has IPv6) with the same inode, and neither a listener on another address.
     #[cfg(target_os = "linux")]
@@ -542,7 +626,7 @@ mod tests {
     }
 
     /// On this machine: a listener this test makes is found for this process, and not for another.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_listener_is_found_for_the_process_that_holds_it() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -563,6 +647,48 @@ mod tests {
             .unwrap()
             .iter()
             .any(|l| l.port == port));
+    }
+
+    /// Measurement for ADR-0088 Amendment B on Windows (run by hand: `--ignored --nocapture`): the two table reads, a round with
+    /// nothing new (the tables only), and a round with one new listener of this process (the tables, then its start time).
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_a_windows_round() {
+        let me = vec![std::process::id()];
+        let median = |mut v: Vec<std::time::Duration>| {
+            v.sort();
+            v[v.len() / 2]
+        };
+        let rows = crate::windows::tcp_listeners().unwrap().len();
+        let mut scan = ListenerScan::new();
+        scan.round(|| me.clone()).unwrap();
+        let quiet: Vec<_> = (0..200)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                scan.round(|| me.clone()).unwrap();
+                t.elapsed()
+            })
+            .collect();
+        let fresh: Vec<_> = (0..50)
+            .map(|_| {
+                let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+                let port = l.local_addr().unwrap().port();
+                let t = std::time::Instant::now();
+                let found = scan.round(|| me.clone()).unwrap();
+                let took = t.elapsed();
+                assert!(found.contains(&Listener { pid: me[0], port }));
+                drop(l);
+                took
+            })
+            .collect();
+        eprintln!(
+            "listening sockets {rows}: nothing new p50 {:?} max {:?}; one new listener p50 {:?} max {:?}",
+            median(quiet.clone()),
+            quiet.iter().max().unwrap(),
+            median(fresh.clone()),
+            fresh.iter().max().unwrap()
+        );
     }
 
     /// Measurement for ADR-0088 Amendment B (run by hand: `--ignored --nocapture`): a round with nothing new (the socket tables
