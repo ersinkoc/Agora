@@ -961,7 +961,7 @@ amendment's change (echoes past the credit) is not built; the numbers are in the
 
 The Linux audit (t-9942, headless, software frames) missed two lines: key → echo frame p95 34 to 35 ms with 4 and 12 quiet panes, and
 59.2 fps with one noisy pane and 19 active. Rerun on hardware: Apple M4 MacBook Air, Google Chrome in a window on the built-in display
-(60 Hz, ANGLE Metal), release build of `a9a7379a1`'s tree (the hub, node and web bundle from one export), `perf-panes.mjs` with
+(60 Hz, ANGLE Metal), release hub and node and the web bundle built from one private export of the shared folder (head `c64d335d4`, plus other agents' uncommitted web edits, so the figures are for that tree, not a tag), `perf-panes.mjs` with
 `PERF_HEADED=1` and the new `PERF_PANES=<n>` (a grid of n shells written as the window's own layout) and `PERF_FANOUT=1`, three runs
 each, the page's drawing (DOM) and the graphics-card renderer (`PERF_GPU=1`, WebGL on the M4, read from xterm's buffer). Other agents'
 work shared the machine (load average about 4).
@@ -973,8 +973,8 @@ work shared the machine (load average about 4).
 | 4 | card (GPU) | 35.8, 35.9, 35.4 | 19.1, 34.3, 33.3 |
 | 12 | card (GPU) | 35.4, 35.8, 35.5 | 30.8, 27.5, 28.9 |
 
-**The echo is two display frames at p95 on a real screen too, so it is not software frame pacing.** The key reaches the page's draw
-within 2 ms (the Linux audit's send → reply 1.5 ms); what the figure counts is the wait for the frame that follows the change. p50 sits
+**The echo is two display frames at p95 on a real screen too, so it is not software frame pacing.** The Linux audit put send → reply at 1.5 ms
+(not measured again here); what the figure counts is the wait for the frame that follows the change. p50 sits
 at one frame (about 18 ms) or two (about 31 to 34 ms) from run to run, and p95 is always two frames (33.4 + a few ms): the step is
 quantised by a 60 Hz clock, so a p95 ≤ 16 ms is not reachable by measuring "key → the frame after the text changed" on this display. It
 is a measurement matter, not a window cost. The budget's meaning should be "the echo is drawn in the first frame after it arrives":
