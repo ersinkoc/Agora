@@ -64,6 +64,37 @@ describe('Settings search', () => {
       .some((entry) => ['sign-in', 'devices', 'agents', 'shared'].includes(entry.section))).toBe(false);
   });
 
+  it.each(['en', 'tr'])('opens every %s search result at the same destination from the palette', (language) => {
+    setLanguage(language);
+    const entries = settingsSearchEntries({ reach });
+    const go = vi.fn<(path: string) => void>();
+    const palette = settingsPaletteEntries({ reach }, go);
+    expect(palette).toHaveLength(entries.length);
+    expect(new Set(palette.map((item) => item.id)).size).toBe(entries.length);
+    for (const entry of entries) {
+      const item = palette.find((candidate) => candidate.id === `settings-${entry.row ?? entry.anchor}`);
+      expect(item?.searchText).toBe(entry.words);
+      go.mockClear();
+      item?.run();
+      expect(go).toHaveBeenCalledOnce();
+      const path = go.mock.calls[0]?.[0];
+      expect(settingsSelection(path)).toEqual(entry.place
+        ? { place: entry.place }
+        : { section: entry.section, row: entry.row });
+    }
+  });
+
+  it('keeps the project Flow link when agent kinds are unavailable and hides it without a hub', () => {
+    const scope = { reach: { ...reach, agents: false } };
+    const go = vi.fn();
+    const flows = settingsPaletteEntries(scope, go).find((item) => item.id === 'settings-flows');
+    flows?.run();
+    expect(go).toHaveBeenCalledWith('flows');
+    const offline = { reach: { ...reach, hub: false } };
+    expect(settingsSearchEntries(offline).some((entry) => entry.anchor === 'flows')).toBe(false);
+    expect(settingsPaletteEntries(offline, go).some((item) => item.id === 'settings-flows')).toBe(false);
+  });
+
   it('accepts known rows under existing anchors and falls back for malformed or mismatched paths', () => {
     expect(settingsSelection('lock/idle-lock')).toEqual({ section: 'sign-in', row: 'idle-lock' });
     expect(settingsSelection('terminal/language')).toEqual({ section: 'terminal' });
