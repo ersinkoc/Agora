@@ -4159,6 +4159,64 @@ mod viewer_console_tests {
         assert!(rows(&h).iter().all(|(action, _)| action != "pair.status"));
     }
 
+    /// ADR-0196 (t-11453): Shift+O opens the address the footer last said; with none said it says so and asks nothing, and a take the
+    /// machine does not answer opens nothing and names the address, never its query.
+    #[test]
+    fn shift_o_opens_only_an_offer_the_footer_said() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        let (_tx, rx) = mpsc::channel::<u8>();
+        let mut press = |c: &mut Console| {
+            command(
+                &say,
+                &mut session,
+                &rx,
+                false,
+                c,
+                Area::new(0, 0, 100, 30),
+                OPEN_OFFERED,
+            )
+        };
+        assert!(!press(&mut c));
+        assert_eq!(c.notice, say.text(key!("tui-open-url-none"), &[]));
+        let e = agora_protocol::v1::OpenUrlOffered {
+            agent_id: "agent-1".into(),
+            offer_id: "o-1".into(),
+            scheme: "https".into(),
+            host: "auth.example.com".into(),
+            port: 443,
+            path: "/authorize".into(),
+            ..Default::default()
+        };
+        c.offered = agora_tui::offered::Offered::from_event("n1", &e);
+        // Over SSH (or with no graphical session) nothing is taken: the window opens it.
+        c.opens_here = false;
+        assert!(!press(&mut c));
+        assert_eq!(
+            c.notice,
+            say.text(
+                key!("tui-open-url-elsewhere"),
+                &[("address", Arg::Str("auth.example.com/authorize".into()))]
+            )
+        );
+        c.opens_here = true;
+        assert!(!press(&mut c));
+        // No machine n1 is linked to this hub: the take is refused, so nothing was opened.
+        assert!(
+            c.notice
+                .starts_with("Could not open auth.example.com/authorize (")
+                || c.notice
+                    == say.text(
+                        key!("tui-open-url-gone"),
+                        &[("address", Arg::Str("auth.example.com/authorize".into()))]
+                    ),
+            "{}",
+            c.notice
+        );
+    }
+
     /// "Clean up old machines" (ADR-0073) is the owner's: the hub refuses `node.forget` to anyone else and writes the refusal
     /// down (ADR-0106). A member's or viewer's console sends nothing, even with `y` typed in its box, and says why.
     #[test]

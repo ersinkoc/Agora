@@ -430,6 +430,16 @@ tui-app-start-read = You read the whole request. Press y to allow it or n to den
 # ADR-0088: a machine saw a server listening. The terminal cannot show the page; the window's Preview opens it.
 tui-preview-suggested = { $agent } says its app is on port { $port } ({ $machine }). Open it from Preview in the window.
 tui-preview-suggested-started = { $agent } started a server on port { $port } ({ $machine }). Open it from Preview in the window.
+tui-app-cmd-open-offered = Open the address an agent asked to open
+tui-open-url-offered = { $agent } wants to open { $address }. Shift+O opens it here.
+tui-open-url-offered-loopback = { $agent } wants to open { $address } on its machine. Open it from Preview in the window.
+tui-open-url-offered-elsewhere = { $agent } wants to open { $address }. Open it from the window: this terminal runs on another computer.
+tui-open-url-elsewhere = Open { $address } from the window: this terminal runs on another computer.
+tui-open-url-opened = Opened { $address }
+tui-open-url-not-opened = Could not open { $address } on this computer.
+tui-open-url-gone = { $address } is no longer offered. Ask the agent to open it again.
+tui-open-url-failed = Could not open { $address } ({ $code }).
+tui-open-url-none = No agent is asking to open an address.
 tui-preview-suggested-machine = Port { $port } was reported on { $machine }. Open it from Preview in the window.
 
 # ADR-0065: the owner's card for a machine that asks to join (the same words as the web's pair-*).

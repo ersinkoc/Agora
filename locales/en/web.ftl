@@ -1819,6 +1819,11 @@ open-url-notice-sign-in = If the program can sign in with a code instead, use th
 open-url-notice-open = Open
 open-url-notice-failed = The address could not be opened. Ask the agent to open it again.
 open-url-notice-dismiss = Dismiss the offer to open { $address }
+open-url-more-row = { $agent } wants to open { $address }
+open-url-more-rest = { $count ->
+    [one] 1 more agent wants to open an address
+   *[other] { $count } more agents want to open an address
+}
 open-url-notice-dismiss-all = Dismiss { $count } offers to open an address
 preview-others = Opened elsewhere
 preview-other-device = opened on another device
@@ -5311,6 +5316,8 @@ shell-board-every-role = Every role
 shell-crumb = Where you are
 shell-top-more = More
 shell-top-more-new-preview = More, a new preview suggestion
+shell-top-more-new-open = More, an agent wants to open an address
+shell-top-more-new-both = More, 2 new
 shell-window = Window
 shell-window-minimize = Minimize
 shell-window-maximize = Maximize

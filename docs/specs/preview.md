@@ -147,6 +147,13 @@ after its snapshot is one footer line, in the window's words, ending "Open it fr
 note and opens nothing. A machine and port said within the minute are not said again (the node's repeat that brings a note), and no line
 is put over a long notice open above the footer.
 
+An agent's open (ADR-0196, `crates/agora-tui/src/offered.rs`; t-11453) is a footer line too: "<agent> wants to open <host/path>.
+Shift+O opens it here." Shift+O (`open-url.open`) asks the machine for the full address (`OpenUrlTake`) and opens it on the computer the
+client runs on, only on the offer's own scheme, host and port; the address is never written down. In an SSH session (`SSH_CONNECTION`
+or `SSH_TTY` set) or with no graphical session, that computer is not the person's: the line says to open it from the window, and
+Shift+O takes nothing, so the full address never reaches that terminal. A loopback offer is its machine's own port: its line says to open
+it from Preview in the window, and Shift+O does not open it.
+
 ## Remote preview measurement (2026-12-19, t-6735)
 
 Blackview ran headless Chromium and a scratch 0.3.87 hub. A scratch 0.3.87 node on gmktec-ubuntu reached it through an SSH

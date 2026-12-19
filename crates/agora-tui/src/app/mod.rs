@@ -191,6 +191,8 @@ pub const ALLOW_ALWAYS: char = 'A';
 pub const START_HELPER: char = 'H';
 /// ADR-0150: the selected agent's last reply (Shift+R), shown whole; copied only on `c` there.
 pub const LAST_REPLY: char = 'R';
+/// ADR-0196 (t-11453): open the address the footer last said an agent asked to open (Shift+O), on this computer.
+pub const OPEN_OFFERED: char = 'O';
 
 /// One agent in the tree, in the order the caller wants them shown. Words are already localised.
 #[derive(Clone, Debug, PartialEq, Eq)]

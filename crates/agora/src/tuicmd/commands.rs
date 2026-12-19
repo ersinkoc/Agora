@@ -186,6 +186,21 @@ pub(super) fn command(
             });
             false
         }
+        // ADR-0196 (t-11453): the address the footer last said an agent asked to open. The machine gives its full address only now, and
+        // it opens on this computer only on the offer's own scheme, host and port; the address is never written down here.
+        OPEN_OFFERED => {
+            c.notice = match c.offered.clone() {
+                None => say.text(key!("tui-open-url-none"), &[]),
+                // Over SSH or with no graphical session, "here" is not the person's computer: nothing is taken, so the full address
+                // never reaches this terminal (ADR-0196 D1).
+                Some(o) if !c.opens_here => say.text(
+                    key!("tui-open-url-elsewhere"),
+                    &[("address", Arg::Str(o.address()))],
+                ),
+                Some(o) => open_offered(say, session, &o),
+            };
+            false
+        }
         // What the selected agent changed (the web's review screen): its diff, whole-screen, until q or Esc. Like the console it
         // redraws when the window is resized and says when a new request arrives meanwhile.
         'r' if !selected.is_empty() => {
@@ -2463,4 +2478,42 @@ pub(super) fn local_board_writer<'a>(
                 board.node_id == *writer && agora_core::same_project(&board.project_id, project)
             })
         })
+}
+
+/// ADR-0196 (t-11453): takes an offer's full address from its machine and opens it here; the footer's line for what happened.
+fn open_offered(say: &Say, session: &mut Session, o: &agora_tui::offered::Offered) -> String {
+    let address = ("address", Arg::Str(o.address()));
+    let take = agora_protocol::v1::command_request::Command::OpenUrlTake(
+        agora_protocol::v1::OpenUrlTake {
+            agent_id: o.agent_id.clone(),
+            offer_id: o.offer_id.clone(),
+        },
+    );
+    let url = match session.command_ok(&o.node, take, Duration::from_secs(10)) {
+        Ok(ok) => match ok.result {
+            Some(agora_protocol::v1::command_ok::Result::OpenUrlTaken(t)) => t.url,
+            _ => String::new(),
+        },
+        Err(code) if code == "open_url.refused" => {
+            return say.text(key!("tui-open-url-gone"), &[address]);
+        }
+        Err(code) => {
+            return say.text(
+                key!("tui-open-url-failed"),
+                &[address, ("code", Arg::Str(code))],
+            );
+        }
+    };
+    match agora_tui::offered::taken(o, &url) {
+        Some(url)
+            if agora_platform::is_openable_url(&url) && agora_platform::open_url(&url).is_ok() =>
+        {
+            say.text(key!("tui-open-url-opened"), &[address])
+        }
+        Some(_) => say.text(key!("tui-open-url-not-opened"), &[address]),
+        None => say.text(
+            key!("tui-open-url-failed"),
+            &[address, ("code", Arg::Str("open_url.refused".into()))],
+        ),
+    }
 }

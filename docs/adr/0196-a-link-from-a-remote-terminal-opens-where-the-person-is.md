@@ -368,6 +368,14 @@ From the launcher step (step 3b, t-11342):
 - Only `bin/openers` goes first on the agent's path. Files and commands with options keep their local opener. A plain Shell has a
   separate per-run token that only the open check accepts. A process taken up from a holder needs a fresh launch for a new token.
 
+From the More and terminal client step (t-11453):
+- **More ⋯** lights its dot for an offer of an agent not on screen that More has not listed yet: "new", not "waiting", so opening More
+  puts it out while the rows stay. Its rows name the agent and the host and bring the agent; they open nothing. The phone's More waits
+  for its new bar (follow-ups.md).
+- **The terminal client** says the newest offer in its footer. Shift+O takes it and opens it on the client's computer, with the window's
+  check of the answer; a loopback offer's line sends the person to Preview and Shift+O leaves it alone. A client run over SSH, or with no
+  graphical session, is not where the person is (D1): its line sends the person to the window, and Shift+O takes nothing.
+
 ## Open questions for the maintainer (answered)
 
 1. **(A)** A loopback link in any machine's terminal goes through Preview, including when the window runs on that same computer?

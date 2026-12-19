@@ -118,6 +118,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `agent.start`, `agent.start-in-folder`, `agent.stop`, `agent.resume`, `agent.start-again`, `agent.review`, `agent.files` | s, f, x, u, Shift+U, r, o |
 | `board.open`, `agent.helpers`, `agent.remove`, `device.ask`, `devices.approve`, `typing.grant`, `machines.pair`, `theme.choose` | b, e, d, a, v, g, p, t |
 | `agent.last-reply` | Shift+R |
+| `open-url.open` | Shift+O |
 
 ## Örnek
 

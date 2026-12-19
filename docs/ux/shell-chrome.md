@@ -54,7 +54,12 @@ Left to right, on a three-column grid so the search is centred on the window (as
    shows its key when the person gave `panel.preview` one. While a preview suggestion has arrived that the Preview pane has not shown
    (ADR-0088 Amendment B), More carries a small accent dot, its name says so, and its Preview row says **New suggestion**; the phone's
    More list says it on its Preview row (t-10930). The agent's own pane says it in one line under its head, with **Preview**
-   (t-10944, preview.md).
+   (t-10944, preview.md). An agent that the window does not show and that asked to open an address (ADR-0196, not its machine's own
+   loopback, which is a Preview card) lights the same dot until More is opened, and More lists it under Preview: the agent's name with
+   its host as the muted hint (cut short first), the whole sentence "<agent> wants to open <host>" as the row's tooltip and name. It
+   lists the newest three agents, and a row after them counts the rest ("1 more agent wants to open an address") and opens Agents. An
+   agent's row brings the agent, whose line has **Open**; More opens no address. With both kinds new, the name says "More, 2 new". The
+   phone's More does not list offers yet (follow-ups.md).
 6. A separator, the **right sidebar** switch (current while it is open), **Lock**.
 
 The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap

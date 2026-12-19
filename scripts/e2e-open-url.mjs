@@ -102,6 +102,36 @@ try {
   await page.waitForFunction(() => /wants to open/.test(document.querySelector('[data-open-url-offer]')?.textContent ?? ''));
   await checkA11y(page, { include: '[data-open-url-offer]', label: "the agent's open line", themes: ['dark', 'light'] });
 
+  // More ⋯ (t-11453): away from the agent (in Settings), the top bar's More has a dot for the address the agent asked to open, and lists the agent;
+  // opening More is seeing it, so the dot goes out while the row stays. The row brings the agent, whose line has Open; it opens nothing.
+  const moreNew = page.locator('button[aria-haspopup=menu]:has([data-open-new])');
+  const moreMenu = async () => { await page.getByRole('button', { name: /^More/ }).and(page.locator('[aria-haspopup=menu]')).first().click(); };
+  const signInRow = page.getByRole('menuitem', { name: /wants to open auth\.example\.com$/ });
+  await page.goto(`${stack.origin}/#/settings`);
+  await moreNew.waitFor();
+  // The loopback offer's server is still a new suggestion of Preview: both are new, said as one name.
+  assert.equal(await moreNew.getAttribute('aria-label'), 'More, 2 new');
+  await shoot('more-dot');
+  await moreNew.click();
+  await signInRow.waitFor();
+  // The row is the agent's name and its host; the whole sentence is its title and name.
+  assert.match((await signInRow.innerText()).replace(/\s+/g, ' '), /^shell · \S+ auth\.example\.com$/);
+  assert.equal(await signInRow.getAttribute('title'), await signInRow.getAttribute('aria-label'), 'the row has its sentence whole in its title');
+  assert.equal(await page.getByRole('menuitem', { name: /127\.0\.0\.1/ }).count(), 0, "a loopback offer is Preview's, not a row");
+  await shoot('more-menu');
+  await language('tr');
+  await page.getByRole('menuitem', { name: /auth\.example\.com adresini açmak istiyor$/ }).waitFor();
+  await shoot('more-menu-tr');
+  await language('en');
+  await signInRow.waitFor();
+  await page.keyboard.press('Escape');
+  await signInRow.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('[data-open-new]').count(), 0, 'listed once, the offer is no longer new');
+  await moreMenu();
+  await signInRow.click();
+  await line.waitFor();
+  console.log('ok   More says a new offer of an agent not on screen, lists it, and its row brings the agent');
+
   // Open: the machine gives the full address, and it opens in a new tab that cannot reach this window.
   const [tab] = await Promise.all([page.context().waitForEvent('page'), line.getByRole('button', { name: 'Open', exact: true }).click()]);
   await tab.waitForLoadState('domcontentloaded');
@@ -139,6 +169,28 @@ try {
   await line.getByRole('button', { name: `Dismiss the offer to open 127.0.0.1:${port}`, exact: true }).click();
   await line.waitFor({ state: 'detached' });
   console.log('ok   Dismiss hides the line');
+
+  // Four agents asking at once (t-11453): More lists the newest three and counts the rest on the last row.
+  for (let i = 0; i < 4; i++) {
+    await start('Shell');
+    await line.filter({ hasText: 'auth.example.com/authorize' }).waitFor({ timeout: 45_000 });
+  }
+  await page.goto(`${stack.origin}/#/settings`);
+  await moreNew.waitFor();
+  await moreNew.click();
+  const rows = page.getByRole('menuitem', { name: /wants to open auth\.example\.com/ });
+  await page.waitForFunction(() => document.querySelectorAll('[role=menuitem][title]').length === 3);
+  assert.equal(await rows.count(), 3, 'at most three agents');
+  await page.getByRole('menuitem', { name: '1 more agent wants to open an address', exact: true }).waitFor();
+  await shoot('more-four');
+  await language('tr');
+  await page.waitForFunction(() => /1 ajan daha bir adres açmak istiyor/.test(document.querySelector('[role=menu]')?.textContent ?? ''));
+  await shoot('more-four-tr');
+  await language('en');
+  // The count's row opens the Agents place.
+  await page.getByRole('menuitem', { name: '1 more agent wants to open an address', exact: true }).click();
+  await page.waitForFunction(() => /^#\/agents/.test(window.location.hash));
+  console.log('ok   with four agents asking, More lists three and a row counting the fourth, which opens Agents');
 
   // The hub never kept the address's query: not in its log, not in its files.
   assert.deepEqual(holding(stack.hubDir, SECRET).concat(holding(logDir, SECRET)), [], 'the hub keeps no address');

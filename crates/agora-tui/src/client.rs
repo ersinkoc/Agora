@@ -366,6 +366,9 @@ pub struct Seen {
     /// ADR-0088 (t-11018): the preview suggestions the machines sent after the snapshot, until the console says them
     /// ([`Session::take_suggestions`]); at most [`crate::suggested::MAX_WAITING`], the oldest dropped.
     suggestions: std::collections::VecDeque<crate::suggested::Suggested>,
+    /// ADR-0196 (t-11453): the addresses agents asked to open, offered after the snapshot, until the console says them
+    /// ([`Session::take_offers`]); at most [`crate::offered::MAX_WAITING`], the oldest dropped.
+    offers: std::collections::VecDeque<crate::offered::Offered>,
 }
 
 /// At most this many plan-limit readings are kept (a hub cannot make the client's memory grow).
@@ -765,6 +768,16 @@ impl Seen {
                     port: e.port,
                     noted: !e.note.trim().is_empty(),
                 });
+            }
+            // ADR-0196 (t-11453): an address an agent asked to open; one from before the snapshot is old news, and one not in an
+            // offer's shape is dropped.
+            Some((producer, Some(agora_protocol::v1::event::Body::OpenUrlOffered(e)))) if newer => {
+                if let Some(o) = crate::offered::Offered::from_event(producer, e) {
+                    if self.offers.len() >= crate::offered::MAX_WAITING {
+                        self.offers.pop_front();
+                    }
+                    self.offers.push_back(o);
+                }
             }
             _ => {}
         }
@@ -1189,6 +1202,11 @@ impl Session {
     /// ADR-0088 (t-11018): the preview suggestions the machines sent since the last call, oldest first.
     pub fn take_suggestions(&mut self) -> Vec<crate::suggested::Suggested> {
         self.seen.suggestions.drain(..).collect()
+    }
+
+    /// ADR-0196 (t-11453): the addresses agents asked to open since the last call, oldest first.
+    pub fn take_offers(&mut self) -> Vec<crate::offered::Offered> {
+        self.seen.offers.drain(..).collect()
     }
 
     /// ADR-0130 Amendment B: this person's own notices (tasks they gave that were accepted), and (ADR-0169 Amendment B) the flows'
@@ -4440,6 +4458,46 @@ mod same_process_tests {
         assert_eq!(
             seen.suggestions.front().map(|s| s.port),
             Some(41 - MAX_WAITING as u32)
+        );
+    }
+
+    /// ADR-0196 (t-11453): the open offers sent after the snapshot wait for the console; one from before it is old news, one not in an
+    /// offer's shape is dropped, and at most `MAX_WAITING` wait, the oldest dropped.
+    #[test]
+    fn open_offers_after_the_snapshot_wait_for_the_console() {
+        use crate::offered::MAX_WAITING;
+        let mut seen = Seen {
+            snapshot_pos: Some(7),
+            ..Seen::default()
+        };
+        let offer = |id: &str, scheme: &str| {
+            Body::OpenUrlOffered(agora_protocol::v1::OpenUrlOffered {
+                agent_id: "agent-3".into(),
+                offer_id: id.into(),
+                scheme: scheme.into(),
+                host: "auth.example.com".into(),
+                port: 443,
+                path: "/authorize".into(),
+                ..Default::default()
+            })
+        };
+        seen.note(&at(7, offer("o-0", "https")));
+        seen.note(&at(8, offer("o-1", "https")));
+        seen.note(&at(8, offer("o-2", "ftp")));
+        let kept: Vec<_> = std::mem::take(&mut seen.offers).into_iter().collect();
+        assert_eq!(
+            kept.iter()
+                .map(|o| (o.node.as_str(), o.offer_id.as_str()))
+                .collect::<Vec<_>>(),
+            [("mac", "o-1")]
+        );
+        for i in 1..=40 {
+            seen.note(&at(10, offer(&format!("o-{i}"), "https")));
+        }
+        assert_eq!(seen.offers.len(), MAX_WAITING);
+        assert_eq!(
+            seen.offers.front().map(|o| o.offer_id.clone()),
+            Some(format!("o-{}", 41 - MAX_WAITING))
         );
     }
 

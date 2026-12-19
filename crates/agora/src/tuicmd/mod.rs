@@ -14,7 +14,7 @@ use agora_protocol::v1::{
 };
 use agora_tui::app::{
     Action, App, Area, Ctx, Event as AppEvent, Row, Screen as AppScreen, ALLOW_ALWAYS, LAST_REPLY,
-    START_HELPER,
+    OPEN_OFFERED, START_HELPER,
 };
 use agora_tui::client::{
     password_required, sign_in_with, Answer, ChatEvent, ClientError, Hub, Session, SignInError,

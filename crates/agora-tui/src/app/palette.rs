@@ -61,6 +61,7 @@ impl App {
             ('p', key!("tui-app-cmd-pair")),
             ('t', key!("tui-app-cmd-theme")),
             (LAST_REPLY, key!("tui-app-cmd-last-reply")),
+            (OPEN_OFFERED, key!("tui-app-cmd-open-offered")),
         ] {
             all.push((Command::Letter(c), t(label, &[])));
         }

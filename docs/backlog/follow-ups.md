@@ -8,6 +8,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A name in a menu row is not isolated** (t-11453, agent-272's read, 2026-12-19). The kit `Menu` (`layout/Menu.tsx`) shows each
+  label through `visible()`, which prints U+2068/U+2069 as escapes, so an agent's or a machine's name written right to left can reorder
+  the words around it (More ⋯'s "<agent> wants to open <host>", the agent rows of other menus). Set the name in a `<bdi>` in the row,
+  kit-wide, as its own step.
+- **A tool asked for from outside the window stays unseen outside Agents** (t-11453, 2026-12-19). The palette's `tool.*` (and the
+  tool requests of other parts) open a pane through `requestTool`, but Console's `runTools` does not go to the Agents place, so from
+  Settings or Machines the pane opens where it is not drawn. Panel requests now go there (t-11453); tools should do the same.
+- **The phone's More does not say an open offer waits** (t-11453, agent-272's read, 2026-12-19). The window's More ⋯ lists an agent
+  not on screen that asked to open an address (ADR-0196, `components/Console.tsx`); the phone's `PhoneMore` (`phone/Phone.tsx`) has
+  only the Preview row's hint. Add the same rows and the dot's "new" once S7a's phone bar lands.
 - **Home's Overview repeats Needs you** (t-11053, agent-272's design read of S5c, 2026-12-19). The Overview's first group lists the
   agents that need the person, which Home's list already shows as its first rows. For the maintainer: should the Overview drop that
   group now that Home is the queue?

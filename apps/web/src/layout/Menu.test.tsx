@@ -216,3 +216,24 @@ describe('replacing a layout file in the import dialog', () => {
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'replace', layout: first });
   });
 });
+
+describe('a menu said seen and a row cut short (ADR-0196, t-11453)', () => {
+  it('says once that it opened, and a row with a title has its whole sentence as its tooltip and name', () => {
+    const onOpen = vi.fn();
+    const hostName = `${'a'.repeat(60)}.example.com`;
+    const whole = `Builder wants to open ${hostName}`;
+    act(() => root.render(<Menu label="More" onOpen={onOpen} items={[{ label: 'Builder', hint: hostName, hintFirst: true, title: whole, run: () => {} }, { label: 'Layout', run: () => {} }]}><span>⋯</span></Menu>));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup=menu]')!;
+    act(() => trigger.click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')];
+    expect(rows[0]?.title).toBe(whole);
+    expect(rows[0]?.getAttribute('aria-label')).toBe(whole);
+    // The host is cut short before the name.
+    expect(rows[0]?.querySelector('.text-muted')?.classList.contains('truncate')).toBe(true);
+    expect(rows[1]?.hasAttribute('title') || rows[1]?.hasAttribute('aria-label')).toBe(false);
+    // Closing says nothing.
+    act(() => trigger.click());
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+});

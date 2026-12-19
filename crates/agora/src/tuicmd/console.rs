@@ -36,6 +36,12 @@ pub(super) struct Console {
     /// ADR-0088 (t-11018): the machines' preview suggestions said lately in the footer, so a repeat within the minute is not said
     /// again. Memory only.
     pub(super) suggested: agora_tui::suggested::Said,
+    /// ADR-0196 (t-11453): the address the footer last said an agent asked to open, for Shift+O. Memory only; the machine keeps the
+    /// full address and refuses a take once the offer ended.
+    pub(super) offered: Option<agora_tui::offered::Offered>,
+    /// ADR-0196 (t-11453): whether Shift+O opens an offer on this computer ([`opens_here`]): not over SSH, and with a graphical
+    /// session. Read once at the start.
+    pub(super) opens_here: bool,
     /// #1086, #1099: what the hub said of this person's role on this connection (`PairStatus`, or a folder refused for the role), for
     /// the folder picker. Asked again after a lost link, since the hub ends a connection when the role changes.
     pub(super) role: agora_tui::picker::Role,
@@ -374,6 +380,8 @@ impl Console {
             note: Note::default(),
             pair: agora_tui::pair::Book::default(),
             suggested: agora_tui::suggested::Said::default(),
+            offered: None,
+            opens_here: opens_here(),
             role: agora_tui::picker::Role::Unknown,
             colors,
             typing_refused: None,
@@ -545,4 +553,13 @@ pub(super) fn mouse_motion(on: bool) {
 pub(super) fn window_area() -> Area {
     let (cols, rows) = agora_platform::terminal_size().unwrap_or((100, 30));
     Area::new(0, 0, cols, rows)
+}
+
+/// ADR-0196 D1 (t-11453): whether this terminal client runs where the person is, so Shift+O may take an offer and open it here: not in an
+/// SSH session, and with a graphical session for a browser.
+pub(super) fn opens_here() -> bool {
+    let ssh = ["SSH_CONNECTION", "SSH_TTY"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+    agora_tui::offered::opens_here(ssh, agora_platform::graphical_session())
 }

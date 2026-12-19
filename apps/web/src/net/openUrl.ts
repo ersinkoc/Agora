@@ -76,3 +76,18 @@ export function takenLink(o: OpenUrlOffer, url: string): string | undefined {
   if (u.protocol !== `${o.scheme}:` || host !== o.host || port !== o.port) return undefined;
   return href;
 }
+
+/** ADR-0196 (C): the offers that wait on agents this window does not show (`visible`: the agents drawn now), the newest of each agent first. A loopback offer is left out:
+ *  its Preview card already lights More. Read by More ⋯, whose dot and rows lead to the agent, where the pane's line has Open. */
+export function waitingElsewhere(offers: readonly OpenUrlOffer[], visible: ReadonlySet<string>): OpenUrlOffer[] {
+  const newest = new Map<string, OpenUrlOffer>();
+  for (const o of offers) {
+    if (o.loopback || visible.has(o.agentId)) continue;
+    const seen = newest.get(o.agentId);
+    if (!seen || o.atMs > seen.atMs) newest.set(o.agentId, o);
+  }
+  return [...newest.values()].sort((a, b) => b.atMs - a.atMs);
+}
+
+/** How many agent rows More lists; the rest are counted on the last. */
+export const MORE_ROWS = 3;

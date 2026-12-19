@@ -68,7 +68,7 @@ fn def(id: &str, context: Context, act: Act, keys: &[&'static str]) -> CommandDe
 }
 
 /// The caller's letters as commands: id, letter, default key. Answering a request (y, n, A) is not among them: no command answers.
-const LETTERS: [(&str, char, &str); 16] = [
+const LETTERS: [(&str, char, &str); 17] = [
     ("agent.start", 's', "s"),
     ("agent.start-in-folder", 'f', "f"),
     ("agent.stop", 'x', "x"),
@@ -86,6 +86,8 @@ const LETTERS: [(&str, char, &str); 16] = [
     ("theme.choose", 't', "t"),
     // ADR-0150: the selected agent's last reply, read whole before anything is copied.
     ("agent.last-reply", 'R', "shift+r"),
+    // ADR-0196: the address the footer last said an agent asked to open, opened on this computer.
+    ("open-url.open", 'O', "shift+o"),
 ];
 
 /// Every command of the terminal client, in the order the keybindings page lists them.

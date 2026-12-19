@@ -400,6 +400,16 @@ tui-app-start-read = İsteğin tamamını okudunuz. İzin vermek için y, reddet
 # ADR-0088: bir makine dinleyen bir sunucu gördü. Terminal sayfayı gösteremez; pencerenin Önizleme bölümü açar.
 tui-preview-suggested = { $agent }, uygulamasının { $port } portunda olduğunu söylüyor ({ $machine }). Pencerede Önizleme'den açın.
 tui-preview-suggested-started = { $agent }, { $port } portunda bir sunucu başlattı ({ $machine }). Pencerede Önizleme'den açın.
+tui-app-cmd-open-offered = Bir ajanın açmak istediği adresi aç
+tui-open-url-offered = { $agent }, { $address } adresini açmak istiyor. Shift+O burada açar.
+tui-open-url-offered-loopback = { $agent }, kendi makinesinde { $address } adresini açmak istiyor. Pencerede Önizleme'den açın.
+tui-open-url-offered-elsewhere = { $agent }, { $address } adresini açmak istiyor. Pencereden açın: bu terminal başka bir bilgisayarda çalışıyor.
+tui-open-url-elsewhere = { $address } adresini pencereden açın: bu terminal başka bir bilgisayarda çalışıyor.
+tui-open-url-opened = { $address } açıldı
+tui-open-url-not-opened = { $address } bu bilgisayarda açılamadı.
+tui-open-url-gone = { $address } artık sunulmuyor. Ajandan yeniden açmasını isteyin.
+tui-open-url-failed = { $address } açılamadı ({ $code }).
+tui-open-url-none = Adres açmak isteyen bir ajan yok.
 tui-preview-suggested-machine = { $machine } üzerinde { $port } portu bildirildi. Pencerede Önizleme'den açın.
 
 # ADR-0065: the owner's card for a machine that asks to join (the same words as the web's pair-*).

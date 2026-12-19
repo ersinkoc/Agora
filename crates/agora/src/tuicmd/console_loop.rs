@@ -202,6 +202,19 @@ pub(super) fn console(
                 }
             }
         }
+        // ADR-0196 (t-11453): an agent asked its machine to open an address. The footer names it and Shift+O opens it here; a loopback
+        // one is the machine's own port, and the line sends the person to Preview in the window. Not over a long notice open above it.
+        for x in session.take_offers() {
+            if c.note.open {
+                continue;
+            }
+            if let Some(s) = c.snapshot.as_ref() {
+                c.notice = agora_tui::offered::line(s, &x, c.opens_here, &text);
+                c.notice_at = Instant::now();
+                c.offered = (!x.loopback).then_some(x);
+                redraw = true;
+            }
+        }
         let rows = c
             .snapshot
             .as_ref()

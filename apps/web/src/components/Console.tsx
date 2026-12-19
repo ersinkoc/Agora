@@ -16,6 +16,7 @@ import { type AgentTileModel, machineKey, needsAttention, sortFleet, type Resume
 import type { UsageSummary } from '../net/usage';
 import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost, ProjectLocation } from '../net/view';
 import { projectBoard } from '../net/view';
+import { visible } from '../net/hidden';
 import type { TerminalSource } from '../terminal/source';
 import { TypingGrantsStatus } from '../terminal/TypingGrantChip';
 import { DiffDialog } from './DiffDialog';
@@ -54,6 +55,7 @@ import { useCommands } from '../keys/registry';
 import { shownKey, useKeymap } from '../keys/view';
 import { loadWorkspace, saveWorkspace } from '../layout/store';
 import { useOnScreen } from '../net/onScreen';
+import { MORE_ROWS, waitingElsewhere } from '../net/openUrl';
 import { soundPrefs } from '../net/sounds';
 import { canPlaySounds } from './chime';
 import { useSoundPrefs } from './SoundSettings';
@@ -106,11 +108,13 @@ const wide = () => wideFrom(1024);
 export interface ConsoleProject { id: string; name: string }
 
 /** The top bar's More (⋯): its rows follow how far the bar is folded (topFit.ts), which the shell gives its end group. */
-function TopMore({ items, dot }: { items: (fold: FoldLevel) => MenuItem[]; dot?: boolean }) {
+function TopMore({ items, preview, open, onOpen }: { items: (fold: FoldLevel) => MenuItem[]; preview?: boolean; open?: boolean; onOpen?: () => void }) {
   const fold = useContext(TopFold);
-  // `dot`: a preview suggestion the Preview pane has not shown yet (ADR-0088 Amendment B, t-10930); said in the button's name too.
-  return <Menu label={dot ? t('shell-top-more-new-preview') : t('shell-top-more')} items={() => items(fold)} className="ide-iconbtn">
-    <Icon name="more" />{dot && <span className="ide-iconbtn__dot" data-preview-unseen="" aria-hidden />}
+  // The dot: a preview suggestion the Preview pane has not shown yet (ADR-0088 Amendment B, t-10930), or an address an agent not on
+  // screen asked to open that More has not listed yet (ADR-0196 (C), t-11453); said in the button's name too, both counted as one name.
+  const label = preview && open ? t('shell-top-more-new-both') : preview ? t('shell-top-more-new-preview') : open ? t('shell-top-more-new-open') : t('shell-top-more');
+  return <Menu label={label} items={() => items(fold)} className="ide-iconbtn" onOpen={onOpen}>
+    <Icon name="more" />{(preview || open) && <span className="ide-iconbtn__dot" {...(preview ? { 'data-preview-unseen': '' } : {})} {...(open ? { 'data-open-new': '' } : {})} aria-hidden />}
   </Menu>;
 }
 
@@ -204,12 +208,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     return next === cur.ws && touched === cur.touched ? cur : { ws: next, touched };
   }); }, []);
   useEffect(() => { saveWorkspace(stored, undefined, 200); }, [stored]);
-  // A panel asked for from outside the window (the command palette, This device), also one asked for just before it opened.
-  useEffect(() => {
-    const take = () => { const r = takePanelRequest(); if (r) dispatch({ type: 'show', panel: r.panel, ...(r.zoom ? { zoom: true } : {}) }); };
-    take();
-    return subscribePanelRequests(take);
-  }, [dispatch]);
   const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string }>(() => ({ place: loadPlace(), item: loadItem() }));
   // ADR-0024 Amendment C (S2): every move to a place or an item writes its address, so Back, a reload and a link come back to it; the
   // place first shown (remembered from the last visit) replaces the bare window address instead of adding a step to Back.
@@ -217,6 +215,18 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     setShellAt({ place, item }); savePlace(place, item);
     writeAddress(addressOfPlace(place, item), replace);
   }, []);
+  // A panel asked for from outside the window (the command palette, This device, the full-size view's Preview), also one asked for just
+  // before it opened. It opens in the panes, and the panes are the Agents place: go there too (from Settings it stayed unseen, t-11453).
+  useEffect(() => {
+    const take = () => {
+      const r = takePanelRequest();
+      if (!r) return;
+      goPlace('agents');
+      dispatch({ type: 'show', panel: r.panel, ...(r.zoom ? { zoom: true } : {}) });
+    };
+    take();
+    return subscribePanelRequests(take);
+  }, [dispatch, goPlace]);
   useEffect(() => {
     if (['', '#/'].includes(window.location.hash)) writeAddress(addressOfPlace(shellAt.place, shellAt.item), true);
     // Only when the shell comes up: later moves write their own address. A place's address the window opens on (a link, or a phone
@@ -614,12 +624,36 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     ...item, ...(item.run ? { run: () => { goPlace('agents'); item.run?.(); } } : {}), ...(item.items ? { items: inAgents(item.items) } : {}),
   }));
   const showPreview = () => { goPlace('agents'); showPanel('preview'); };
+  // ADR-0196 (C): an address an agent the window does not show asked to open. More lists the agent, newest first, and its row brings the
+  // agent, where the pane's line has Open; the menu never opens an address itself.
+  // On screen here is an agent whose view is in a visible pane of the Agents place: the panes are drawn only there. (The sounds' `onScreen`
+  // keeps the panes' agents in every place, so it is not read here.)
+  const drawnHere = new Set(shellAt.place === 'agents' ? viewPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x) : []);
+  const elsewhere = waitingElsewhere(previews?.state.offers ?? [], drawnHere);
+  // The dot means new: an offer More has listed (the menu was opened while it waited) no longer lights it; the row stays while it lives.
+  const offerKey = (o: { agentId: string; offerId: string }) => `${o.agentId}\n${o.offerId}`;
+  const [offersListed, setOffersListed] = useState<ReadonlySet<string>>(() => new Set());
+  const newOffer = elsewhere.some((o) => !offersListed.has(offerKey(o)));
+  const listOffers = () => { if (newOffer) setOffersListed(new Set(elsewhere.map(offerKey))); };
+  // A row is the agent's name, and its host as the muted hint, cut short first (a sentence would lose its verb to the cut in Turkish). The
+  // host is plain ASCII (the machine refuses any other, agora-node open_url.rs). The whole sentence is the row's title and name.
+  const offerRows: MenuItem[] = elsewhere.slice(0, MORE_ROWS).map((o) => {
+    const name = visible(agents.find((a) => a.id === o.agentId)?.name ?? o.agentId);
+    return {
+      label: name, hint: o.host, hintFirst: true, title: t('open-url-more-row', { agent: name, address: o.host }), icon: 'globe' as const,
+      run: () => onOpen(o.agentId),
+    };
+  });
+  // The agents past the rows: one row that counts them and opens the Agents place.
+  const offersPast = elsewhere.length - offerRows.length;
+  if (offersPast > 0) offerRows.push({ label: t('open-url-more-rest', { count: offersPast }), icon: 'agents', run: () => goPlace('agents') });
   const moreItems = (fold: FoldLevel): MenuItem[] => {
     // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout; Tools and the theme join it once the bar folds them.
     // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them. Retry is not here (t-5390):
     // while the link is down it is offered once, in the offline banner of Home or of the Agents list.
     return [
       ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', run: showPreview, ...(previews.state.unseen ? { hint: t('preview-suggestion-new') } : {}) }] : []),
+      ...offerRows,
       { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
       ...(fold > 0 ? [
         { label: t('layout-tools'), icon: 'terminal' as const, items: inAgents(toolItems(false)) },
@@ -669,7 +703,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
             <ThemePicker />
           </span>
           <span className="shell-top__more">
-            <TopMore items={moreItems} dot={!!previews?.state.unseen} />
+            <TopMore items={moreItems} preview={!!previews?.state.unseen} open={newOffer} onOpen={listOffers} />
           </span>
           {shellLayout.dialogs}
           {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}

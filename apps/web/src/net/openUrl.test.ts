@@ -76,3 +76,18 @@ describe('the window\'s view', () => {
     expect(v.openUrlOffers?.map((o) => [o.agentId, o.offerId, o.expiresAtMs, o.atMs])).toEqual([['mac/a1', 'o-1', 700_000, 6]]);
   });
 });
+
+describe('the offers More ⋯ says', () => {
+  it('are the newest of each agent the window does not show, never a loopback one', async () => {
+    const { waitingElsewhere } = await import('./openUrl');
+    let list: OpenUrlOffer[] = [];
+    list = applyOffer(list, 'laptop', wire({ offerId: 'o-1' }), 10);
+    list = applyOffer(list, 'laptop', wire({ offerId: 'o-2', host: 'b.example.com' }), 30);
+    list = applyOffer(list, 'laptop', wire({ agentId: 'a2', offerId: 'o-1' }), 20);
+    list = applyOffer(list, 'laptop', wire({ agentId: 'a3', offerId: 'o-1', scheme: 'http', host: '127.0.0.1', port: 5173, loopback: true }), 40);
+    expect(waitingElsewhere(list, new Set()).map((o) => [o.agentId, o.offerId])).toEqual([['laptop/a1', 'o-2'], ['laptop/a2', 'o-1']]);
+    // An agent on screen has its own line: More says nothing of it.
+    expect(waitingElsewhere(list, new Set(['laptop/a1'])).map((o) => o.agentId)).toEqual(['laptop/a2']);
+    expect(waitingElsewhere([], new Set())).toEqual([]);
+  });
+});
