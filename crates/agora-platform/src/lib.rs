@@ -4783,6 +4783,36 @@ pub struct Detached {
     pub in_job: bool,
 }
 
+/// ADR-0197 section 1 on Windows (t-11529): one reading of an agent's job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentJobReading {
+    /// User and kernel time of every process that was ever in the job, ended ones included, in microseconds.
+    pub cpu_usec: u64,
+    /// The processes in the job now.
+    pub pids: Vec<u32>,
+    /// Their working sets, summed.
+    pub memory_bytes: u64,
+}
+
+/// The agent whose process is `pid`, read from the job Agora made for it (on Windows, by the holder or by this process), or `None`:
+/// no such job on this system, an older holder, a process that ended or that is not in it. Then the caller reads the agent from its
+/// process tree. Keeps no handle: a job lives until its last handle closes, so the reading must never keep an agent's processes running.
+pub fn agent_job_reading(pid: u32) -> Option<AgentJobReading> {
+    #[cfg(windows)]
+    {
+        conpty::read_job(pid).map(|r| AgentJobReading {
+            cpu_usec: r.cpu_usec,
+            pids: r.pids,
+            memory_bytes: r.memory_bytes,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// When process `pid` started, in a unit of the system's own (only compared for equality), or `None` when no such process runs (an
 /// ended one that was not reaped yet counts as ended). A pid with the same start time is the same process, not a recycled pid: what
 /// lock files compare. Where the start time cannot be read, a live process reports 0.

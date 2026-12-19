@@ -553,7 +553,9 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
     };
     #[cfg(test)]
     std::thread::sleep(JOB_DELAY.with(std::cell::Cell::get));
-    let job = make_job(config, process.0);
+    // ADR-0197 build note (t-11529): the job is named after this process's pid and creation time, so it is made, named and the process
+    // put in it while the process is still suspended (resumed below): no other process can have had that pid and that creation time.
+    let job = make_job(config, process.0, pid);
     if job.is_none() {
         // Operational log, not UI text: the agent runs without its limits, and a kill ends only its own process.
         eprintln!("agora-platform: a terminal's process {pid} runs outside a job (its limits are not applied)");
@@ -612,6 +614,9 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
 thread_local! {
     /// A test's pause between the process's creation and its job, so a test can show what the process does in that moment.
     static JOB_DELAY: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+    /// t-11529: a test's squatter, which makes the job's name first (an unconfined process of the same user, in the moment between the
+    /// process's creation and its job) and keeps its own job under that name here.
+    static SQUAT: std::cell::RefCell<Option<Option<Handle>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// What one terminal's waiter and the readers of its output share (t-6640).
@@ -1337,13 +1342,32 @@ fn start_process(
 }
 
 /// A job that ends every process in it when it is closed, with the memory and CPU limits of the request where they are set.
-fn make_job(config: &PtyConfig, process: HANDLE) -> Option<Handle> {
-    // SAFETY: plain call.
-    let job = unsafe { CreateJobObjectW(null(), null()) };
-    if job.is_null() {
-        return None;
-    }
-    let job = Handle(job);
+///
+/// ADR-0197 build note (t-11529): named after the process it is made for ([`job_name`]), so the node can read a held agent's job
+/// without keeping a handle to it. Where the name exists already or cannot be made, the job is unnamed, as before: the node then reads
+/// that agent another way.
+fn make_job(config: &PtyConfig, process: HANDLE, pid: u32) -> Option<Handle> {
+    #[cfg(test)]
+    SQUAT.with(|s| {
+        let mut s = s.borrow_mut();
+        if let (Some(slot), Some(created)) = (s.as_mut(), created_of(process)) {
+            let name = job_name(pid, created);
+            // SAFETY: a NUL-terminated name; the squatter's job stays open in the slot.
+            *slot = Some(Handle(unsafe { CreateJobObjectW(null(), name.as_ptr()) }));
+        }
+    });
+    let named = created_of(process).and_then(|created| create_named_job(&job_name(pid, created)));
+    let job = match named {
+        Some(job) => job,
+        None => {
+            // SAFETY: plain call.
+            let job = unsafe { CreateJobObjectW(null(), null()) };
+            if job.is_null() {
+                return None;
+            }
+            Handle(job)
+        }
+    };
     // SAFETY: an all-zero limit structure means "no limits".
     let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -1369,6 +1393,221 @@ fn make_job(config: &PtyConfig, process: HANDLE) -> Option<Handle> {
     // SAFETY: live handles.
     let assigned = unsafe { AssignProcessToJobObject(job.0, process) };
     (set != 0 && assigned != 0).then_some(job)
+}
+
+/// `JOB_OBJECT_QUERY` (winnt.h): what the node's open of a job asks, and all a job's name grants.
+const JOB_OBJECT_QUERY: u32 = 0x0004;
+
+/// ADR-0197 build note (t-11529): the name of the job made for process `pid` created at `created` (100 ns units since 1601), in this
+/// session's namespace. A pid and a creation time never name two processes, so the name is the process's own, and needs no secret.
+fn job_name(pid: u32, created: u64) -> Vec<u16> {
+    wide(&format!("Local\\agora-job-{pid}-{created}"))
+}
+
+/// The creation time of the process behind `process` (100 ns units since 1601), read from that handle.
+fn created_of(process: HANDLE) -> Option<u64> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    // SAFETY: all-zero FILETIMEs are valid out-buffers.
+    let (mut created, mut exited, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) =
+        unsafe { std::mem::zeroed() };
+    // SAFETY: a live process handle and valid out pointers.
+    if unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// A new job under `name`, whose DACL lets this user query it and nothing more (the handle made here keeps full access, and no child
+/// inherits it). `None` when the name exists already or cannot be made: a name made first by someone else is never used, so nobody can
+/// put an agent in a job of theirs.
+fn create_named_job(name: &[u16]) -> Option<Handle> {
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    let user = crate::winconfine::current_user_sid_text().ok()?;
+    // Protected (no inherited entries): the user alone, query only (0x4, JOB_OBJECT_QUERY).
+    let sddl = wide(&format!("D:P(A;;0x{JOB_OBJECT_QUERY:x};;;{user})"));
+    let mut sd = null_mut();
+    // SAFETY: a NUL-terminated string and an out pointer.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            null_mut(),
+        )
+    } == 0
+    {
+        return None;
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd,
+        bInheritHandle: 0,
+    };
+    // SAFETY: valid attributes and a NUL-terminated name. GetLastError is read before any other call can change it.
+    let (job, existed) = unsafe {
+        let job = CreateJobObjectW(&attributes, name.as_ptr());
+        (job, GetLastError() == ERROR_ALREADY_EXISTS)
+    };
+    // SAFETY: allocated by the conversion above; the call above copied what it needed.
+    unsafe { LocalFree(sd) };
+    if job.is_null() {
+        // Refused, as for a name someone else made and allows this user nothing on.
+        return None;
+    }
+    let job = Handle(job);
+    // Someone made this name first: their job, never the agent's (the handle is closed here).
+    (!existed).then_some(job)
+}
+
+/// ADR-0197 section 1 on Windows (t-11529): one reading of an agent's job, through its name ([`job_name`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JobReading {
+    /// User and kernel time of every process that was ever in the job, ended ones included, in microseconds.
+    pub cpu_usec: u64,
+    /// The processes in the job now.
+    pub pids: Vec<u32>,
+    /// Their working sets, summed (a job has no counter for the memory in use now).
+    pub memory_bytes: u64,
+}
+
+/// The job made for the agent whose process is `pid` ([`make_job`], by the holder or by this process), read once. `None` when the
+/// process is gone, the job is unnamed (an older holder, or a name someone else made first), it cannot be opened, or the process is not
+/// in it: the caller then reads the agent another way.
+///
+/// No handle is kept (ADR-0079 decision 8): a job lives until its last handle closes, so a handle kept here would keep a held agent's
+/// processes running after its holder ended. Both handles opened here are closed before this returns.
+pub(crate) fn read_job(pid: u32) -> Option<JobReading> {
+    use windows_sys::Win32::System::JobObjects::{
+        IsProcessInJob, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        OpenJobObjectW, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    };
+    // The process first, held for the whole reading: its creation time comes from this handle and the job is checked against it, so a
+    // pid given to another process meanwhile can never make another job read as this agent's.
+    // SAFETY: a plain open, not inherited; closed by `Handle`.
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if process.is_null() {
+        return None;
+    }
+    let process = Handle(process);
+    let name = job_name(pid, created_of(process.0)?);
+    // Query only, not inherited.
+    // SAFETY: a NUL-terminated name; closed by `Handle`.
+    let job = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, name.as_ptr()) };
+    if job.is_null() {
+        return None;
+    }
+    let job = Handle(job);
+    let mut inside = 0;
+    // SAFETY: two live handles and an out pointer.
+    if unsafe { IsProcessInJob(process.0, job.0, &mut inside) } == 0 || inside == 0 {
+        return None;
+    }
+    // SAFETY: an all-zero structure is a valid out-buffer.
+    let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the structure the class names, with its size.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            job.0,
+            JobObjectBasicAccountingInformation,
+            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+            null_mut(),
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let total = accounting
+        .TotalUserTime
+        .saturating_add(accounting.TotalKernelTime)
+        .max(0) as u64;
+    // The list: two counts, then the ids (as `usize`). Grown while the job holds more than it has room for.
+    let mut room = 64usize;
+    let pids = loop {
+        let header = 2 * std::mem::size_of::<u32>();
+        let words = header.div_ceil(std::mem::size_of::<usize>()) + room;
+        let mut buf = vec![0usize; words];
+        let bytes = u32::try_from(words * std::mem::size_of::<usize>()).ok()?;
+        // SAFETY: a buffer of `bytes` bytes, aligned for the structure (its first member is a u32, its list `usize`s).
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.0,
+                JobObjectBasicProcessIdList,
+                buf.as_mut_ptr().cast(),
+                bytes,
+                null_mut(),
+            )
+        };
+        // SAFETY: the buffer starts with the two counts, written by the call (or zero).
+        let (assigned, listed) = unsafe {
+            let counts = buf.as_ptr().cast::<u32>();
+            (*counts as usize, *counts.add(1) as usize)
+        };
+        // SAFETY: plain call, right after the query.
+        if ok == 0 && unsafe { GetLastError() } != windows_sys::Win32::Foundation::ERROR_MORE_DATA {
+            return None;
+        }
+        if ok != 0 && listed >= assigned {
+            let first = header.div_ceil(std::mem::size_of::<usize>());
+            break buf[first..first + listed.min(room)]
+                .iter()
+                .filter_map(|&p| u32::try_from(p).ok())
+                .collect::<Vec<u32>>();
+        }
+        // More than there was room for (the call fails with ERROR_MORE_DATA, or lists only part): room for all, and a margin.
+        if room >= 1 << 16 {
+            return None;
+        }
+        room = assigned.max(room).saturating_mul(2).min(1 << 16);
+    };
+    let memory_bytes = pids.iter().filter_map(|&p| member_memory(p, job.0)).sum();
+    // `job` and `process` are closed here, at the end of this reading.
+    Some(JobReading {
+        cpu_usec: total / 10,
+        pids,
+        memory_bytes,
+    })
+}
+
+/// The working set of the job's member `pid`, counted only while that process is still in `job` (checked on the handle the size is read
+/// through), so a pid given to another process since the list was read never adds that process's memory.
+fn member_memory(pid: u32, job: HANDLE) -> Option<u64> {
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: a plain open, not inherited; closed by `Handle`.
+    let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if p.is_null() {
+        return None;
+    }
+    let p = Handle(p);
+    let mut inside = 0;
+    // SAFETY: two live handles and an out pointer.
+    if unsafe { IsProcessInJob(p.0, job, &mut inside) } == 0 || inside == 0 {
+        return None;
+    }
+    // SAFETY: an all-zero structure is a valid out-buffer.
+    let mut mem: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+    mem.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: a live handle and the structure with its size set.
+    (unsafe { GetProcessMemoryInfo(p.0, &mut mem, mem.cb) } != 0)
+        .then_some(mem.WorkingSetSize as u64)
 }
 
 fn status(code: i32) -> ExitStatus {
@@ -3272,5 +3511,253 @@ mod held_pty_tests {
         }
         assert!(seen.contains("after-Windows_NT"), "{seen:?}");
         term.kill_and_reap();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod job_reading_tests {
+    //! ADR-0197 build note (t-11529): an agent's job read through its name, the name never taken from someone else, never opened by a
+    //! confined agent, and no handle kept by a reading.
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A name no process has: this test's own pid and a creation time no process has (now, plus a tag).
+    fn unused_name(tag: u64) -> Vec<u16> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or_default();
+        job_name(std::process::id(), now.wrapping_add(tag))
+    }
+
+    fn ended_within(pid: u32, within: Duration) -> bool {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+        // SAFETY: a plain open; closed by `Handle`.
+        let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if h.is_null() {
+            return true;
+        }
+        let h = Handle(h);
+        // SAFETY: a live handle.
+        unsafe { WaitForSingleObject(h.0, within.as_millis() as u32) == WAIT_OBJECT_0 }
+    }
+
+    #[test]
+    fn a_terminals_job_is_read_by_its_name_and_a_reading_keeps_no_handle() {
+        let config = PtyConfig::new(vec![
+            "cmd.exe".into(),
+            "/c".into(),
+            "ping -n 60 127.0.0.1 >nul".into(),
+        ]);
+        let (inner, out) = start_terminal(&config, false).expect("start");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let reading = loop {
+            let r = read_job(inner.pid).expect("the terminal's job, read by its name");
+            if r.pids.len() >= 2 || Instant::now() > deadline {
+                break r;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert!(reading.pids.contains(&inner.pid), "{reading:?}");
+        let ping = *reading
+            .pids
+            .iter()
+            .find(|&&p| p != inner.pid)
+            .expect("ping, in the job");
+        assert!(reading.memory_bytes > 0, "{reading:?}");
+        // Many more readings: each opens the job and must close it again.
+        let began = Instant::now();
+        for _ in 0..50 {
+            assert!(read_job(inner.pid).is_some());
+        }
+        eprintln!("JOBREAD {:?} per reading", began.elapsed() / 50);
+        let name = job_name(
+            inner.pid,
+            crate::winproc::start_time(inner.pid).expect("cmd runs"),
+        );
+        // The terminal's end ends its job's processes (it ends the job itself, so this alone would not see a handle a reading kept).
+        drop(inner);
+        drop(out);
+        assert!(
+            ended_within(ping, Duration::from_secs(10)),
+            "a job handle outlived its reading: ping {ping} still runs"
+        );
+        // The proof that no reading kept a handle: the name is free again, and a job made under it now is a new one. Any handle kept to
+        // the old job keeps it, and its name, alive (red control: a reading that keeps a duplicate fails here).
+        // SAFETY: a NUL-terminated name; closed by `Handle`.
+        let again = Handle(unsafe { CreateJobObjectW(null(), name.as_ptr()) });
+        // SAFETY: plain call, right after the create.
+        let existed =
+            unsafe { GetLastError() } == windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        assert!(!again.0.is_null());
+        assert!(!existed, "a reading kept the job's name alive");
+    }
+
+    #[test]
+    fn a_member_that_ended_keeps_its_cpu_in_the_reading() {
+        // An inner cmd burns CPU (about 0.3 s listing System32) and ends; ping stays.
+        let config = PtyConfig::new(vec![
+            "cmd.exe".into(),
+            "/c".into(),
+            "cmd /c dir /s /b %SystemRoot%\\System32 >nul & ping -n 60 127.0.0.1 >nul".into(),
+        ]);
+        let (inner, out) = start_terminal(&config, false).expect("start");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let ended = loop {
+            let r = read_job(inner.pid).expect("the terminal's job");
+            // The inner cmd ended once ping runs (it starts after it): cmd and ping are left.
+            let ping = r
+                .pids
+                .iter()
+                .any(|&p| crate::winproc::name(p).is_ok_and(|n| n.eq_ignore_ascii_case("ping")));
+            if ping && r.pids.len() == 2 {
+                break r;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the inner cmd never ended: {r:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let members: f64 = ended
+            .pids
+            .iter()
+            .filter_map(|&p| crate::winproc::stats(p).ok())
+            .map(|s| s.cpu_seconds)
+            .sum();
+        let members_usec = (members * 1_000_000.0) as u64;
+        assert!(
+            ended.cpu_usec > members_usec + 50_000,
+            "the ended member's CPU is not in the job's: job {} µs, members now {members_usec} µs",
+            ended.cpu_usec
+        );
+        drop(inner);
+        drop(out);
+    }
+
+    #[test]
+    fn a_start_whose_name_was_made_first_gets_an_unnamed_job_and_reads_as_nothing() {
+        SQUAT.with(|s| *s.borrow_mut() = Some(None));
+        let config = PtyConfig::new(vec![
+            "cmd.exe".into(),
+            "/c".into(),
+            "ping -n 60 127.0.0.1 >nul".into(),
+        ]);
+        let started = start_terminal(&config, false);
+        let squatter = SQUAT.with(|s| s.borrow_mut().take()).flatten();
+        let (inner, out) = started.expect("start");
+        let squatter = squatter.expect("the squatter made the name first");
+        assert!(!squatter.0.is_null());
+        // The agent is in a job all the same (the unnamed one), not in the squatter's.
+        let mut in_squat = 1;
+        // SAFETY: two live handles and an out pointer.
+        assert!(
+            unsafe {
+                windows_sys::Win32::System::JobObjects::IsProcessInJob(
+                    inner.process.0,
+                    squatter.0,
+                    &mut in_squat,
+                )
+            } != 0
+        );
+        assert_eq!(in_squat, 0, "the agent went in the squatter's job");
+        assert!(inner.job.is_some(), "the agent runs in a job of its own");
+        // The name opens the squatter's job, which the agent is not in: nothing is read, so the caller falls back.
+        assert_eq!(read_job(inner.pid), None);
+        assert_eq!(crate::agent_job_reading(inner.pid), None);
+        drop(inner);
+        drop(out);
+        drop(squatter);
+    }
+
+    #[test]
+    fn a_process_without_a_named_job_reads_as_nothing() {
+        // This test process is in no job of ours.
+        assert_eq!(read_job(std::process::id()), None);
+        // Nor does a gone process.
+        assert_eq!(read_job(u32::MAX - 3), None);
+    }
+
+    #[test]
+    fn a_name_someone_else_made_first_is_never_used() {
+        // Made first, open to this user: the name exists, so it is not the agent's.
+        let name = unused_name(1);
+        // SAFETY: a NUL-terminated name; closed by `Handle`.
+        let squat = Handle(unsafe { CreateJobObjectW(null(), name.as_ptr()) });
+        assert!(!squat.0.is_null());
+        assert!(create_named_job(&name).is_none());
+        // Made first with a DACL that allows this user nothing: refused, so not used either.
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+        let mut sd = null_mut();
+        // SAFETY: a NUL-terminated string and an out pointer.
+        assert!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide("D:P").as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    null_mut(),
+                )
+            } != 0
+        );
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        let closed = unused_name(2);
+        // SAFETY: valid attributes and a NUL-terminated name; closed by `Handle`.
+        let squat2 = Handle(unsafe { CreateJobObjectW(&attributes, closed.as_ptr()) });
+        // SAFETY: allocated by the conversion above.
+        unsafe { LocalFree(sd) };
+        assert!(!squat2.0.is_null());
+        assert!(create_named_job(&closed).is_none());
+        // A free name is made.
+        assert!(create_named_job(&unused_name(3)).is_some());
+    }
+
+    #[test]
+    fn a_confined_agent_can_neither_open_a_jobs_name_nor_make_one() {
+        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+        use windows_sys::Win32::System::JobObjects::OpenJobObjectW;
+        let name = unused_name(4);
+        let job = create_named_job(&name).expect("made");
+        // This user may query it.
+        // SAFETY: a NUL-terminated name; closed by `Handle`.
+        let mine = Handle(unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, name.as_ptr()) });
+        assert!(!mine.0.is_null());
+        let other = unused_name(5);
+        let (opened, open_error, made) = crate::winconfine::as_confined(move || {
+            // SAFETY: a NUL-terminated name; closed at once.
+            let h = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, name.as_ptr()) };
+            // SAFETY: plain call.
+            let error = unsafe { GetLastError() };
+            let opened = !h.is_null();
+            if opened {
+                // SAFETY: opened above, closed once.
+                unsafe { CloseHandle(h) };
+            }
+            // SAFETY: a NUL-terminated name; closed at once.
+            let m = unsafe { CreateJobObjectW(null(), other.as_ptr()) };
+            let made = !m.is_null();
+            if made {
+                // SAFETY: made above, closed once.
+                unsafe { CloseHandle(m) };
+            }
+            (opened, error, made)
+        })
+        .expect("the confined thread");
+        assert!(!opened, "a confined agent opened a job's name");
+        assert_eq!(open_error, ERROR_ACCESS_DENIED);
+        assert!(
+            !made,
+            "a confined agent made a name in the session's namespace"
+        );
+        drop(job);
     }
 }

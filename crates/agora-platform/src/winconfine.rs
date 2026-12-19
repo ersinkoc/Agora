@@ -3893,6 +3893,52 @@ fn restricted_token(agent: &Sid, readers: Option<&Sid>) -> io::Result<Token> {
 }
 
 #[cfg(test)]
+/// Runs `f` on a thread that wears the token every confined agent gets (a fresh agent SID), so what `f` opens meets the agent's own
+/// access check (t-11529: a job's name).
+pub(crate) fn as_confined<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<T> {
+    use windows_sys::Win32::Security::{
+        DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TokenImpersonation,
+        TOKEN_IMPERSONATE,
+    };
+    use windows_sys::Win32::System::Threading::SetThreadToken;
+    let agent = Sid::from_string(&random_sid_string()?)?;
+    let token = restricted_token(&agent, None)?;
+    let mut imp: HANDLE = null_mut();
+    // SAFETY: a token made by CreateRestrictedToken (full access) and an out pointer.
+    if unsafe {
+        DuplicateTokenEx(
+            token.0,
+            TOKEN_IMPERSONATE | TOKEN_QUERY,
+            null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut imp,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let imp = Token(imp);
+    let raw = imp.0 as usize;
+    let out = std::thread::spawn(move || {
+        // SAFETY: an impersonation token that outlives this thread (joined below), set on this thread only.
+        if unsafe { SetThreadToken(null(), raw as HANDLE) } == 0 {
+            return Err(last_error());
+        }
+        let out = f();
+        // SAFETY: undoes this thread's impersonation.
+        unsafe { RevertToSelf() };
+        Ok(out)
+    })
+    .join()
+    .map_err(|_| io::Error::other("confined thread"))?;
+    drop(imp);
+    out
+}
+
+#[cfg(test)]
 /// T100, t-817: whether a confined agent's token may open the process `pid` for ending (`PROCESS_TERMINATE`). The token every confined
 /// agent gets is worn by one thread, which asks the kernel for that process: the same access check the agent's own `OpenProcess` meets.
 /// Since t-817 (b) the answer is no for every process the user started the normal way (their DACL grants the logon SID, which the
