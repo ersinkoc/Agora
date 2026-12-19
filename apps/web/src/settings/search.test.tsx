@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette } from '../components/CommandPalette';
 import { setLanguage, t } from '../i18n';
-import { FindSettings, revealSetting } from './FindSettings';
+import { FindSettings, revealSetting, useSettingsReveal } from './FindSettings';
 import { findSettings, settingsPaletteEntries, settingsSearchEntries, settingsSelection } from './search';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -149,6 +149,20 @@ describe('Settings search', () => {
     expect(result.textContent).toContain('Settings: Lines of history kept');
     act(() => result.click());
     expect(go).toHaveBeenCalledWith('terminal/terminal-history');
+  });
+
+  it('reveals a linked row when the deferred section replaces its loading shape', async () => {
+    function Section({ ready }: { ready: boolean }) {
+      const region = useRef<HTMLDivElement>(null);
+      useSettingsReveal(region, 'language');
+      return <div ref={region} tabIndex={-1}>
+        {ready ? <div className="kit-setting"><span data-setting-row="language" /><button /></div> : <div data-loading="pane" />}
+      </div>;
+    }
+    act(() => root.render(<Section ready={false} />));
+    await act(async () => root.render(<Section ready />));
+    expect(host.querySelector('[data-setting-revealed]')).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('button'));
   });
 
   it('marks and focuses a rendered row, then removes the mark', () => {

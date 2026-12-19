@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import { isMachinesHash, isSettingsHash, settingsSectionOf } from '../net/paletteExtras';
 import type { MachineModel } from '../net/view';
-import { DevicePage } from '../screens';
+import { DevicePage } from '../pages/DevicePage';
 import { SettingsSheet } from '../pages/SettingsScreens';
 import type { SettingsHost } from '../shell/place';
 import type { SettingsSection } from '../shell/places/settings/sections';

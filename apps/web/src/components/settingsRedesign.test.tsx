@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { attentionPrefs } from '../net/attention';
 import { when } from '../net/time';
-import { DevicePage, type MyDevice } from '../screens';
+import { DevicePage, type MyDevice } from '../pages/DevicePage';
 import { browserName, deviceLabel } from '../net/devices';
 import { themeStore } from '../themes/store';
 import type { MachineModel } from '../net/view';

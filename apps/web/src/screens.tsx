@@ -63,7 +63,7 @@ import { t } from './i18n';
 import { type AgentTileModel, type UiState, needsAttention } from './model';
 import { GALLERY_NOW, PanelGallery } from './components/PanelGallery';
 import { PageFrame } from './pages/PageFrame';
-import { DevicePage } from './pages/DevicePage';
+import { DevicePage } from './settings/DeferredSettings';
 import { SignInCard } from './pages/SignIn';
 import { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecover';
 import { BoardColumns } from './components/BoardView';
@@ -77,8 +77,8 @@ import type { BoardModel, BoardTaskModel } from './net/view';
 import { adviceOf, quotaViewOf, type QuotaViewAccess } from './net/quotaView';
 
 // The pages live in `pages/`; their old import path stays.
-export { AuditPage } from './pages/AuditPage';
-export { DevicePage, type MyDevice } from './pages/DevicePage';
+export { AuditPage, DevicePage } from './settings/DeferredSettings';
+export type { MyDevice } from './pages/DevicePage';
 export { Focus } from './pages/Focus';
 export { SignInCard, SignInPage } from './pages/SignIn';
 

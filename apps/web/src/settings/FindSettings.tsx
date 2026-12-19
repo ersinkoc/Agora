@@ -101,8 +101,27 @@ export function useSettingsReveal(root: RefObject<HTMLElement | null>, row: stri
   useEffect(() => {
     const region = root.current;
     if (!region || !row) return;
-    if (!revealSetting(region, row)) region.focus({ preventScroll: true });
-    const target = settingsRow(region, row);
-    return () => { if (target) clearMark(target); };
+    let target: HTMLElement | null | undefined;
+    let pending: MutationObserver | undefined;
+    const reveal = () => {
+      if (revealSetting(region, row)) {
+        target = settingsRow(region, row);
+      } else if (region.querySelector('[data-loading="pane"]')) {
+        // A direct link can arrive before the Settings chunk. Watch only until its fallback leaves.
+        if (!pending) {
+          pending = new MutationObserver(reveal);
+          pending.observe(region, { childList: true, subtree: true });
+        }
+        return;
+      } else {
+        region.focus({ preventScroll: true });
+      }
+      pending?.disconnect();
+    };
+    reveal();
+    return () => {
+      pending?.disconnect();
+      if (target) clearMark(target);
+    };
   }, [root, row]);
 }
