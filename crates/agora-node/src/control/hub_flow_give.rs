@@ -754,6 +754,98 @@ mod tests {
         );
     }
 
+    /// ADR-0191 (t-11005): the hub's `FlowCheckEnd` for a shared project ends exactly the check it asked for, with no answer (so never a
+    /// pass), and is answered with an empty `CommandOk`; one for a project whose team the hub does not write is refused, and one for
+    /// another run leaves the check running.
+    #[test]
+    fn the_hubs_end_of_a_shared_check_ends_exactly_that_check_with_no_answer() {
+        let n = node("check-end");
+        let argv = if cfg!(windows) {
+            r#"["cmd", "/C", "ping -n 30 127.0.0.1 >NUL"]"#
+        } else {
+            r#"["sh", "-c", "sleep 30"]"#
+        };
+        let bytes = format!(
+            "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"tests\"\n\n\
+             [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = {argv}\ntimeout_s = 60\nnext = \"passed\"\n\n\
+             [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
+        )
+        .into_bytes();
+        if let Err(e) = agora_core::flow::parse(&bytes) {
+            panic!("{e:?}");
+        }
+        let s = with_flow(&n.owner, flow(&n.owner, P, "b", NOW + HOUR, false), bytes);
+        let checkout = n.dir.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let grants = Arc::clone(&n.grants);
+        let checks = Arc::new(crate::flow_checks::FlowChecks::new(
+            crate::flow_checks::Sources {
+                policy: Box::new(|| "give_and_check"),
+                in_force: n.mesh.flows_in_force(),
+                vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
+                holder: Box::new(move |_, _, _| {
+                    Ok(crate::flow_checks::Holder {
+                        checkout: checkout.clone(),
+                        sandbox: None,
+                        git_file: None,
+                    })
+                }),
+                holds: Box::new(|_, _, _| true),
+                spend: Box::new(|_, _| Ok(())),
+                redact: Box::new(|t| t.to_string()),
+                path: std::env::var_os("PATH"),
+                home: std::env::var_os("HOME"),
+            },
+            crate::grants::now_ms,
+        ));
+        n.mesh.set_flow_checks(Arc::clone(&checks));
+        keep(&n, "b", &s);
+        let req = v1::CommandRequest {
+            command: Some(Cmd::FlowCheckRun(v1::FlowCheckRun {
+                project_id: P.into(),
+                flow_sha256: s.flow_sha256.clone(),
+                step_id: "tests".into(),
+                task_id: "t-1".into(),
+                agent_id: "b".into(),
+                run_id: vec![7; 16],
+                statement: Some(s.clone()),
+            })),
+            ..Default::default()
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        n.mesh
+            .take_shared_flow_check(&req, Box::new(move |r| tx.send(r).unwrap()))
+            .unwrap();
+        assert_eq!(checks.running(), 1);
+        let end = |project: &str, run: u8| {
+            n.mesh.take_shared_flow(&v1::CommandRequest {
+                command: Some(Cmd::FlowCheckEnd(v1::FlowCheckEnd {
+                    project_id: project.into(),
+                    flow_sha256: s.flow_sha256.clone(),
+                    run_id: vec![run; 16],
+                })),
+                ..Default::default()
+            })
+        };
+        let e = end("elsewhere", 7).expect_err("not a shared project");
+        assert_eq!(e.code.as_str(), "protocol.invalid_message");
+        let empty = v1::CommandOk {
+            result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
+        };
+        assert_eq!(end(P, 8).unwrap(), empty, "another run: a no-op");
+        assert_eq!(checks.running(), 1, "another run's end leaves it running");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(end(P, 7).unwrap(), empty);
+        // Ended with no answer: the answer's sender is dropped with the check's thread, so it never reads as a pass.
+        assert!(matches!(
+            rx.recv_timeout(std::time::Duration::from_secs(15)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(checks.running(), 0);
+    }
+
     /// ADR-0185 step 09b: the check of a pinned flow's task runs for the agent this node gave it to, the statement vouched in the
     /// specialist domain (the one of what this node keeps), and only while that agent runs the pinned run; a restarted agent holds no
     /// check, and a statement other than the one kept is refused as for any flow.

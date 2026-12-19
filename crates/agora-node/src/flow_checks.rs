@@ -394,6 +394,8 @@ struct Running {
     project_id: String,
     flow_sha256: Vec<u8>,
     task_id: String,
+    /// ADR-0191: the writer's run id, so its `FlowCheckEnd` ends exactly this check.
+    run_id: Vec<u8>,
     stop: Arc<AtomicBool>,
 }
 
@@ -419,7 +421,13 @@ pub struct FlowChecks {
 struct Ends {
     all: u64,
     flows: BTreeMap<(String, Vec<u8>, Option<String>), u64>,
+    /// ADR-0191: the run ids the writer ended (project folded, flow, run id), the latest [`ENDED_RUNS`]: a check of one that is taken
+    /// after its end (the two requests are answered on threads of their own) is refused, so an end is never overtaken by its start.
+    runs: VecDeque<(String, Vec<u8>, Vec<u8>)>,
 }
+
+/// ADR-0191: how many ended run ids are kept. A writer ends a check it asked for moments before; far more than are ever in flight.
+const ENDED_RUNS: usize = 256;
 
 impl Ends {
     /// The ends a check of `task_id` of that flow is ended by, so far. ADR-0189: kept by the project's folded id, so an end named
@@ -542,6 +550,10 @@ impl FlowChecks {
             if running.contains_key(&req.agent_id) {
                 return Err(refused("busy"));
             }
+            // ADR-0191: the writer ended this run before its check was taken here: its run id is spent.
+            if self.run_was_ended(req) {
+                return Err(refused("replayed"));
+            }
             // F2640: its flow was stopped or replaced (its checks ended) after the read above: as if it had not been in force then.
             if self.ends_of(req) != ends_before {
                 return Err(Error::new(ErrorCode::FlowNotEnabled)
@@ -576,6 +588,7 @@ impl FlowChecks {
                     project_id: req.project_id.clone(),
                     flow_sha256: req.flow_sha256.clone(),
                     task_id: req.task_id.clone(),
+                    run_id: req.run_id.clone(),
                     stop: stop.clone(),
                 },
             );
@@ -674,6 +687,61 @@ impl FlowChecks {
                 r.stop.store(true, Ordering::SeqCst);
             }
         }
+    }
+
+    /// ADR-0191: the writer no longer waits for the check it asked for with `run_id` (its run paused, was stopped or replaced, or the
+    /// check was counted lost): ends exactly that check, if it runs here for that project and flow, with no answer, so it is never a
+    /// pass. Taken only under this machine's policy (`flow = give_and_check`, else `flow.policy_off`); an unknown or finished run id is
+    /// a no-op, and one ended before its check is taken refuses that check. Says whether a check was running.
+    pub fn end_run(
+        &self,
+        project_id: &str,
+        flow_sha256: &[u8],
+        run_id: &[u8],
+    ) -> Result<bool, Error> {
+        let policy = (self.sources.policy)();
+        if policy != "give_and_check" {
+            return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", policy));
+        }
+        if run_id.len() != 16 || flow_sha256.len() != 32 {
+            return Err(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "flow_check_end")
+            );
+        }
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut ends = self.ends.lock().unwrap_or_else(|e| e.into_inner());
+            if ends.runs.len() >= ENDED_RUNS {
+                ends.runs.pop_front();
+            }
+            ends.runs.push_back((
+                agora_core::fold_project_id(project_id).into_owned(),
+                flow_sha256.to_vec(),
+                run_id.to_vec(),
+            ));
+        }
+        let mut ended = false;
+        for r in running.values() {
+            if agora_core::same_project(&r.project_id, project_id)
+                && r.flow_sha256 == flow_sha256
+                && r.run_id == run_id
+            {
+                r.stop.store(true, Ordering::SeqCst);
+                ended = true;
+            }
+        }
+        Ok(ended)
+    }
+
+    /// ADR-0191: whether the writer ended `req`'s run already.
+    fn run_was_ended(&self, req: &v1::FlowCheckRun) -> bool {
+        let project = agora_core::fold_project_id(&req.project_id);
+        self.ends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .runs
+            .iter()
+            .any(|(p, f, r)| *p == project && *f == req.flow_sha256 && *r == req.run_id)
     }
 
     /// Ends every running check (the node stops). They answer nothing.
@@ -1661,6 +1729,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
+    /// ADR-0191: the writer's `FlowCheckEnd` ends exactly the check with its run id, for that project and flow, with no answer: an ended
+    /// check is never a pass (agent-249's read). Another flow's hash or an unknown run id leaves it running; this machine's policy off
+    /// refuses the end.
+    #[test]
+    fn a_check_the_writer_ends_is_ended_with_no_answer_so_it_is_never_a_pass() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        let r = rig("writer-ends", s.clone());
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 4), done).unwrap();
+        assert_eq!(r.checks.running(), 1);
+        // Not this check: another flow, another run, another project.
+        assert_eq!(r.checks.end_run("p", &[9; 32], &[4; 16]), Ok(false));
+        assert_eq!(r.checks.end_run("p", &s.flow_sha256, &[5; 16]), Ok(false));
+        assert_eq!(r.checks.end_run("q", &s.flow_sha256, &[4; 16]), Ok(false));
+        // Malformed: refused, nothing ended.
+        assert_eq!(
+            r.checks
+                .end_run("p", &s.flow_sha256, &[4; 15])
+                .map_err(|e| e.code),
+            Err(ErrorCode::ProtocolInvalidMessage)
+        );
+        // This machine's policy no longer runs checks: refused, nothing ended.
+        *r.policy.lock().unwrap() = "give";
+        assert_eq!(
+            r.checks
+                .end_run("p", &s.flow_sha256, &[4; 16])
+                .map_err(|e| e.code),
+            Err(ErrorCode::FlowPolicyOff)
+        );
+        *r.policy.lock().unwrap() = "give_and_check";
+        std::thread::sleep(HOLDS_EVERY * 2);
+        assert_eq!(r.checks.running(), 1, "only its own end ends it");
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        // Its own: ended, and never answered (the answer's sender is dropped when its thread ends), so never a pass.
+        assert_eq!(r.checks.end_run("p", &s.flow_sha256, &[4; 16]), Ok(true));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(r.checks.running(), 0);
+        // Ending it again, now finished, is a no-op.
+        assert_eq!(r.checks.end_run("p", &s.flow_sha256, &[4; 16]), Ok(false));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// ADR-0191: an end the writer sent before its check was taken here (each request is answered on a thread of its own) refuses that
+    /// check as a spent run id, so the end is never overtaken by its start; another run of the same flow is taken as before.
+    #[test]
+    fn an_end_that_comes_before_its_check_refuses_the_check() {
+        let s = statement(
+            if cfg!(windows) {
+                "ping -n 30 127.0.0.1 >NUL"
+            } else {
+                "sleep 30"
+            },
+            60,
+        );
+        let r = rig("writer-ends-first", s.clone());
+        assert_eq!(r.checks.end_run("p", &s.flow_sha256, &[5; 16]), Ok(false));
+        let (done, _rx) = answer();
+        let (refused, reason) = code(&r.checks.start(&request(&s, 5), done).unwrap_err());
+        assert_eq!(refused, "flow.check_refused");
+        assert!(reason.contains("replayed"), "{reason}");
+        assert_eq!(r.checks.running(), 0);
+        let (done, rx) = answer();
+        r.checks.start(&request(&s, 6), done).unwrap();
+        assert_eq!(r.checks.running(), 1, "another run is taken");
+        r.checks.end_all();
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
     /// t-10412: the holder is read from live state that can flicker for a moment, so one look (or two) that says it does not hold the
     /// task leaves the check alone; the count starts again at any look that says it does, and [`HOLDS_MISSES`] in a row end it.
     #[test]
@@ -1939,6 +2089,7 @@ mod tests {
                     project_id: "github.com/acme/repo#root".into(),
                     flow_sha256: vec![1; 32],
                     task_id: "t1".into(),
+                    run_id: vec![1; 16],
                     stop: exact_stop.clone(),
                 },
             );
@@ -1948,6 +2099,7 @@ mod tests {
                     project_id: "github.com/Acme/Repo#root".into(),
                     flow_sha256: vec![1; 32],
                     task_id: "t2".into(),
+                    run_id: vec![2; 16],
                     stop: mixed_stop.clone(),
                 },
             );

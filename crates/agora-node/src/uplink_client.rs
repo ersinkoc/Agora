@@ -1735,6 +1735,34 @@ fn flow_shared_capability(mesh: bool, policy: crate::daemon::FlowPolicy) -> Opti
     (mesh && policy.gives()).then_some(agora_protocol::handshake::FLOW_SHARED_V1)
 }
 
+/// ADR-0191 (t-11005): the refusal of a writer's `FlowCheckEnd` on a link whose Welcome did not agree `flow.check_end.v1`
+/// (`protocol.capability_missing`); `None` for any other request, or once the link agreed it. A refused end never reaches the mesh.
+fn check_end_not_agreed(req: &CommandRequest, agreed: &[String]) -> Option<CommandResponse> {
+    let check_end = agora_protocol::handshake::FLOW_CHECK_END_V1;
+    if !matches!(
+        &req.command,
+        Some(command_request::Command::FlowCheckEnd(_))
+    ) || agreed.iter().any(|c| c == check_end)
+    {
+        return None;
+    }
+    let error = agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
+        .with("capability", check_end);
+    Some(CommandResponse {
+        request_id: req.request_id.clone(),
+        result: Some(command_response::Result::Err(error.to_info())),
+    })
+}
+
+/// ADR-0191 (t-11005): a node that runs a shared project's checks for the hub (a mesh, and its policy `flow = give_and_check`) ends one
+/// when the hub's `FlowCheckEnd` names its run id.
+fn flow_check_end_capability(
+    mesh: bool,
+    policy: crate::daemon::FlowPolicy,
+) -> Option<&'static str> {
+    (mesh && policy.checks()).then_some(agora_protocol::handshake::FLOW_CHECK_END_V1)
+}
+
 /// ADR-0175 decision 5 (t-6332): every node with a mesh keeps the hub's statement of a shared project's team (`hub-teams.json`, taken
 /// only on this link: [`team_statement_answer`]), whether or not it writes teams, so the project's leader is known on every machine.
 fn team_statement_capability(mesh: bool) -> Option<&'static str> {
@@ -1923,6 +1951,7 @@ where
         offers.flow,
     ));
     capabilities.extend(flow_shared_capability(mesh.is_some(), offers.flow));
+    capabilities.extend(flow_check_end_capability(mesh.is_some(), offers.flow));
     // t-3205 S11a: an agent here can be the target of a leader's hand-on on a shared project, which this node checks itself; offered
     // only while its policy lets leaders give at all (the policy the node started with, checked again at each probe and dispatch).
     if mesh
@@ -2609,6 +2638,12 @@ where
                             request_id: req.request_id,
                             result: Some(command_response::Result::Err(error.to_info())),
                         });
+                        continue;
+                    }
+                    // ADR-0191 (t-11005): the writer's end of a check is taken only on a link that agreed `flow.check_end.v1` (the hub
+                    // sends it to no other); below, with the shared project's flow, it ends exactly that check.
+                    if let Some(refused) = check_end_not_agreed(&req, &welcome.capabilities) {
+                        let _ = answers_tx.send(refused);
                         continue;
                     }
                     // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow on a shared project, relayed by the hub, is
@@ -4823,6 +4858,22 @@ mod tests {
         assert!(!CAPABILITIES.contains(&agora_protocol::handshake::FLOW_SPECIALISTS_V1));
     }
 
+    /// ADR-0191 (t-11005): a node with a mesh offers to end a shared project's check by its run id only while its policy runs checks
+    /// here; never in the fixed list.
+    #[test]
+    fn a_node_offers_to_end_checks_only_as_its_policy_runs_them() {
+        use crate::daemon::FlowPolicy::{Give, GiveAndCheck, Off};
+        use agora_protocol::handshake::FLOW_CHECK_END_V1;
+        assert_eq!(flow_check_end_capability(true, Off), None);
+        assert_eq!(flow_check_end_capability(true, Give), None);
+        assert_eq!(
+            flow_check_end_capability(true, GiveAndCheck),
+            Some(FLOW_CHECK_END_V1)
+        );
+        assert_eq!(flow_check_end_capability(false, GiveAndCheck), None);
+        assert!(!CAPABILITIES.contains(&FLOW_CHECK_END_V1));
+    }
+
     /// ADR-0160 Amendment A decision 7 (t-6584 step 8): a dial offers `node.holder.confined.v1` only while the node's probe says it
     /// keeps its confined agents (its `sandbox.hold` on, a live holder session of link version 7, on a system whose holder starts them;
     /// the rule's own test covers the versions); a link with no probe never offers it, and it is never in the fixed list.
@@ -5090,6 +5141,49 @@ mod tests {
             .unwrap()
             .unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0191 (t-11005): a writer's end of a check on a link that did not agree `flow.check_end.v1` is refused at the link, so it
+    /// never reaches the mesh's `end_run`; once agreed, and for every other request, the guard lets it through.
+    #[test]
+    fn a_check_end_on_a_link_that_did_not_agree_it_is_refused_at_the_link() {
+        use agora_protocol::handshake::{FLOW_CHECK_END_V1, FLOW_SHARED_V1};
+        let end = CommandRequest {
+            request_id: "r-9".into(),
+            command: Some(command_request::Command::FlowCheckEnd(
+                agora_protocol::v1::FlowCheckEnd {
+                    project_id: "p".into(),
+                    flow_sha256: vec![1; 32],
+                    run_id: vec![7; 16],
+                },
+            )),
+            ..Default::default()
+        };
+        let Some(CommandResponse {
+            request_id,
+            result: Some(command_response::Result::Err(info)),
+        }) = check_end_not_agreed(&end, &[FLOW_SHARED_V1.to_string()])
+        else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(request_id, "r-9");
+        assert_eq!(info.code, "protocol.capability_missing");
+        assert_eq!(
+            info.params["capability"].value,
+            Some(agora_protocol::v1::param_value::Value::Str(
+                FLOW_CHECK_END_V1.into()
+            ))
+        );
+        assert!(check_end_not_agreed(
+            &end,
+            &[FLOW_SHARED_V1.to_string(), FLOW_CHECK_END_V1.to_string()]
+        )
+        .is_none());
+        let other = CommandRequest {
+            command: Some(command_request::Command::FlowCheckRun(Default::default())),
+            ..Default::default()
+        };
+        assert!(check_end_not_agreed(&other, &[]).is_none());
     }
 
     #[test]

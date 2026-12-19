@@ -836,6 +836,7 @@ impl super::MeshServer {
             C::SpecialistFlowEnable(e) => e.statement.as_ref()?.project_id.as_str(),
             C::FlowStop(s) => s.project_id.as_str(),
             C::FlowCheckRun(c) => c.project_id.as_str(),
+            C::FlowCheckEnd(c) => c.project_id.as_str(),
             _ => return None,
         };
         let project = agora_core::fold_project_id(spelled).into_owned();
@@ -938,6 +939,18 @@ impl super::MeshServer {
         let project = self
             .shared_flow_project(req)
             .ok_or_else(|| invalid("project_id"))?;
+        // ADR-0191 (t-11005): the writer no longer waits for a check it asked this machine to run: exactly that check ends, with no
+        // answer, so it is never a pass. An unknown or finished run id is a no-op, answered alike.
+        if let Some(C::FlowCheckEnd(end)) = req.command.as_ref() {
+            let checks = self.flow_checks().ok_or_else(|| {
+                Error::new(ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", agora_protocol::handshake::FLOW_CHECK_V1)
+            })?;
+            checks.end_run(&end.project_id, &end.flow_sha256, &end.run_id)?;
+            return Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
+            });
+        }
         let ended = match req.command.as_ref() {
             Some(C::FlowEnable(e)) => {
                 let s = e.statement.as_ref().ok_or_else(|| invalid("statement"))?;
