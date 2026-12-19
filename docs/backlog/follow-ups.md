@@ -532,12 +532,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hub link avoids it with a local connection per preview connection.
 - **Hub step 3, left:** `PreviewSuggested` reaches the owner and, since 2026-11-30, the person who started the agent from a window
   (point 7; the hub remembers starters in memory only, the last 4096, so after a hub restart a suggestion goes to the owner alone until
-  the agent is started again; an agent started on the node itself or by another agent has no starter but the owner); the keystroke round trip under a preview was measured on
-  loopback only (`crates/agora-hub/tests/preview_priority.rs`: p95 2.8 ms at 1.9 GB/s toward the node); over a slow link the kernel's
-  send buffer can still hold preview bytes ahead of a command (bounded by the credit windows). Measured over a shaped 10 Mbit/s link on
-  2026-12-18 (`preview_priority.rs`, `a_command_over_a_slow_link_waits_for_what_the_kernel_holds_of_a_preview`, t-10803): p95 244 ms
-  with one preview connection, 1.47 s with six (42.6 ms alone); the fix (cap the unsent bytes,
-  [ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md), Accepted 2026-12-18) is next, after t-10801.
+  the agent is started again; an agent started on the node itself or by another agent has no starter but the owner).
+- **A machine's link on Windows keeps the kernel's whole send buffer** ([ADR-0193](../adr/0193-a-link-keeps-little-unsent-in-the-kernel.md)):
+  Windows has no `TCP_NOTSENT_LOWAT`, so over a slow link a keystroke there can still wait behind a preview's bytes in the kernel
+  (bounded by the credit windows: 244 ms with one preview connection at 10 Mbit/s on Linux before the cap). The nearest equivalent is
+  the ideal-send-backlog notification; measure it on WHITE before building anything.
+- **Windows' sockets and ADR-0193's cap:** the hub caps only a machine's link. Capping every socket dropped no window in fanout rows 2
+  and 4 (2026-12-19, see ADR-0193's build note) but cost the hub about 13 MiB more at 4,095 cards, and t-5252 saw full-speed windows
+  dropped beside slow windows and phones. Decide with t-6736's slow-window row, measured with the cap on.
 - The default budgets are "no limit" for the rate and the forward's total (only the chunk, the window and the connection caps hold):
   choose real defaults once previews run against real dev servers.
 

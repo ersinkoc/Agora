@@ -1490,6 +1490,8 @@ async fn dial_hub(link: &HubLink, url: &str) -> Result<Dialled, LinkError> {
             .map_err(|e| LinkError::Transport(e.to_string()))?;
         // Keystrokes and echoes are small frames; do not let Nagle's algorithm hold them back.
         let _ = tcp.set_nodelay(true);
+        // ADR-0193: an echo written after preview bytes waits behind at most 16 KiB of them in the kernel (Windows: as before).
+        let _ = agora_platform::limit_unsent(&tcp, agora_platform::LINK_UNSENT_BYTES);
         let stream = if tls {
             let name =
                 ServerName::try_from(host.clone()).map_err(|e| LinkError::Bad(e.to_string()))?;

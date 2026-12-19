@@ -8,7 +8,8 @@
 //! kept small so that only the hub's send buffer queues, as on a real link): `AGORA_SHAPE_RATE` bytes a second (default 1 250 000,
 //! 10 Mbit/s), `AGORA_SHAPE_DELAY_MS` (default 20), `AGORA_SHAPE_WINDOW` (each connection's credit, default a node's 262 144; 0: none) and
 //! `AGORA_SHAPE_CONNECTIONS` (default 1). It prints the round trip alone and while a preview floods, and how much a command
-//! waited behind preview bytes the kernel already held (follow-ups.md, Previews, hub step 3).
+//! waited behind preview bytes the kernel already held. The hub's socket keeps at most ADR-0193's cap unsent, as the hub's own does
+//! for a machine; `AGORA_SHAPE_UNSENT` sets another (0: none, the kernel's own buffer, as before ADR-0193). Both measurements use it.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::net::SocketAddr;
@@ -123,6 +124,15 @@ async fn linked_through(shape: Option<(f64, Duration)>) -> (Arc<ServerState>, Co
     let hub = Arc::clone(&st);
     tokio::spawn(async move {
         let (s, _) = l.accept().await.unwrap();
+        // ADR-0193: the hub caps what a machine's link keeps unsent, as `server/accept.rs` does once the peer shows its
+        // certificate (`AGORA_SHAPE_UNSENT`, default the hub's; 0: the kernel's own buffer, as before).
+        let unsent = std::env::var("AGORA_SHAPE_UNSENT")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(agora_platform::LINK_UNSENT_BYTES);
+        if unsent > 0 {
+            let _ = agora_platform::limit_unsent(&s, unsent);
+        }
         let (conn, _) = ws::accept_with_token(s).await.unwrap();
         let _ = server::serve_node(conn, "n", &hub.hub, &hub.support).await;
     });

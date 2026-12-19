@@ -111,6 +111,7 @@ dependencies = [
  "agora-core",
  "agora-i18n",
  "agora-mesh",
+ "agora-platform",
  "agora-protocol",
  "flate2",
  "futures-util",

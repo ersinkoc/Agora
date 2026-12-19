@@ -12,6 +12,57 @@ use std::thread::JoinHandle;
 
 use crate::{ExitStatus, Pty, PtyConfig};
 
+/// ADR-0193: sets an `IPPROTO_TCP` option that takes an integer, on a connected TCP socket. The option's number is the caller's
+/// (it differs between Linux and macOS).
+pub(crate) fn set_tcp_option(
+    socket: std::os::fd::BorrowedFd<'_>,
+    option: libc::c_int,
+    value: u32,
+) -> io::Result<()> {
+    let value =
+        libc::c_int::try_from(value).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: the descriptor is borrowed for the call, and the option's value is a `c_int` whose size is passed with it.
+    let r = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            option,
+            (&value as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Reads back what [`set_tcp_option`] set (tests).
+#[cfg(test)]
+pub(crate) fn tcp_option(
+    socket: std::os::fd::BorrowedFd<'_>,
+    option: libc::c_int,
+) -> io::Result<u32> {
+    let mut value: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: as above; the kernel writes at most `len` bytes into `value`.
+    let r = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            option,
+            (&mut value as *mut libc::c_int).cast(),
+            &mut len,
+        )
+    };
+    if r == 0 {
+        u32::try_from(value).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// ADR-0171 (t-6112): `renameat` that never replaces what is at `to` (`EEXIST`): Linux `renameat2(RENAME_NOREPLACE)` (the system
 /// call itself, so no C library version is needed), macOS `renameatx_np(RENAME_EXCL)`. Neither follows a link at either name. A
 /// system without it fails (`ENOSYS`, `EINVAL`, `ENOTSUP`), and the caller decides.

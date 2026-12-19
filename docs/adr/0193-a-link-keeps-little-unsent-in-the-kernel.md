@@ -75,3 +75,32 @@ both directions. Option 2 if the maintainer prefers the hub to stay free of plat
 
 1. Option 1 (with the edge), 2 (a hook from the binary) or 4 (the node's side only for now)?
 2. 16 KiB, as measured, or another size?
+
+## Build note: windows are left out, by measurement (2026-12-19)
+
+The build caps a machine's link only: on the hub, a connection whose peer presents a certificate (`server/accept.rs`, right after the
+TLS accept), and on the node, its dial of the hub (`uplink_client.rs`). A window's socket keeps the kernel's own buffer. The reason was a
+measurement: in t-5252, `TCP_NOTSENT_LOWAT` alone at 32 and 128 KiB on window sockets dropped 9–14 full-speed windows a run (with slow
+windows and phones beside them), and the table above covered only the hub's socket toward a node. Recorded with the leader's word
+(agent-224, 2026-12-19), who tells the maintainer.
+
+**Measured with the build** (blackview, release builds of `a23882c1c` before, the build, and an experiment capping every accepted
+socket; one perf window, nothing else running):
+
+| | Before | The build | Every socket |
+| --- | --- | --- | --- |
+| `preview_priority`, 10 Mbit/s and 20 ms each way, command p95 with 1 / 6 preview connections | 243 ms / 1.47 s | 122 / 122 ms | — |
+| the same, the preview's rate | 1.08 MB/s | 1.06 MB/s | — |
+| `preview_priority` on loopback, command p95 while a preview floods | 2.8 ms (2,026 MB/s) | 0.9 ms (1,647 MB/s) | — |
+| `perf-relay.mjs` (real hub, node and Chromium), keystroke to echo frame p95 | 1.3 ms | 1.2 ms | 1.2–1.3 ms |
+| the same, one pane's output at the page / four panes' | 28.9–29.0 / 27.3–29.2 MB/s | 28.2–28.3 / 30.2–30.4 MB/s | 24.8–28.3 / 29.9–30.0 MB/s |
+| `perf-hub-fanout.mjs` rows 2 / 4 (50 windows, 5,200 events/s), catch-up p95, 2 of 3 runs | 64–68 / 44–50 ms | 72–80 / 47–56 ms | 63–84 / 50–85 ms |
+| the same, windows dropped / hub peak RSS | 0 / 62 and 83 MiB | 0 / 62 and 82–83 MiB | 0 / 66–67 and 96 MiB |
+
+The second fanout run had one spike of 0.5–1.3 s in each of the three builds, the build before included, and is left out (its windows
+still all kept up). Row 2's p95 with the build (72–80 ms) is above this window's before (64–68 ms) but inside what the unchanged
+build gave in t-10801 that day (72–91 ms on a quiet machine); the fanout's nodes are synthetic, so only the hub's side of the cap is in
+these rows. Capping every
+socket dropped no full-speed window here, but it held about 13 MiB more in the hub at 4,095 cards, and t-5252's drops were with slow windows
+and phones beside them, which these rows do not have. Windows are therefore decided with t-6736's slow-window row measured with the cap
+on (`docs/backlog/follow-ups.md`); until then this note stands.

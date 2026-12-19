@@ -276,6 +276,13 @@ async fn handle_counted(
         stream.get_ref().1.peer_certificates(),
         previous_ca.as_ref().map(|p| p.pem.as_str()),
     );
+    // ADR-0193: a machine's link (it presents a certificate) keeps at most 16 KiB unsent in the kernel, so a command written after
+    // preview bytes waits behind that much, not behind every preview connection's credit. A window's socket keeps the kernel's own
+    // buffer: alone, the cap dropped full-speed windows in t-5252 (`docs/design/performance.md`). Without the option (Windows) the
+    // link is as before.
+    if identity.is_some() {
+        let _ = agora_platform::limit_unsent(stream.get_ref().0, agora_platform::LINK_UNSENT_BYTES);
+    }
     // ADR-0065: a pairing machine presents no certificate; what binds its number to this TLS session is read here.
     let pairing = match (&identity, peer) {
         (None, Some(addr)) => crate::tls::pairing_exporter(stream.get_ref().1).map(|exporter| {

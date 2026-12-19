@@ -568,6 +568,40 @@ fn unsupported_io(what: &str) -> io::Error {
     )
 }
 
+/// ADR-0193: what a link between a node and the hub keeps unsent in the kernel, on each end. A command, a keystroke or an echo
+/// written after a preview's bytes waits for at most this much of them, whatever the number of preview connections, and a preview
+/// still has the link's full rate (measured over 10 Mbit/s in `agora-hub`'s `preview_priority` test).
+pub const LINK_UNSENT_BYTES: u32 = 16 * 1024;
+
+/// A socket [`limit_unsent`] takes: on Unix anything with a file descriptor, on Windows anything with a socket handle (tokio's
+/// and std's `TcpStream` on both).
+#[cfg(unix)]
+pub trait SocketHandle: std::os::fd::AsFd {}
+#[cfg(unix)]
+impl<T: std::os::fd::AsFd> SocketHandle for T {}
+/// A socket [`limit_unsent`] takes: on Unix anything with a file descriptor, on Windows anything with a socket handle (tokio's
+/// and std's `TcpStream` on both).
+#[cfg(windows)]
+pub trait SocketHandle: std::os::windows::io::AsSocket {}
+#[cfg(windows)]
+impl<T: std::os::windows::io::AsSocket> SocketHandle for T {}
+
+/// ADR-0193: caps the bytes a connected TCP socket keeps unsent in the kernel at `bytes` (`TCP_NOTSENT_LOWAT`), so that what is
+/// written after a burst waits behind at most that much. Returns whether the cap was set: `false` where the system has no such
+/// option (Windows), and the socket keeps the kernel's own buffer.
+pub fn limit_unsent(socket: &impl SocketHandle, bytes: u32) -> io::Result<bool> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        unix::set_tcp_option(socket.as_fd(), procinfo::TCP_NOTSENT_LOWAT, bytes)?;
+        Ok(true)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (socket, bytes);
+        Ok(false)
+    }
+}
+
 /// Listen on a local socket at `path`, readable and writable only by the current user. A stale socket file
 /// left by a crashed process is replaced; one that another process still serves is an error
 /// (`AddrInUse`).
@@ -7757,5 +7791,25 @@ mod copy_to_new_file_tests {
         assert!(super::copy_to_new_file_in_child(&d.join("missing"), &none).is_err());
         assert!(std::fs::symlink_metadata(&none).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod limit_unsent_tests {
+    /// ADR-0193: where the system has the option, a capped socket reads back the cap; elsewhere nothing is set and the call says so.
+    #[test]
+    fn a_link_socket_keeps_at_most_the_cap_unsent() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let set = super::limit_unsent(&socket, super::LINK_UNSENT_BYTES).unwrap();
+        assert_eq!(set, cfg!(any(target_os = "linux", target_os = "macos")));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use std::os::fd::AsFd;
+            let read = super::unix::tcp_option(socket.as_fd(), super::procinfo::TCP_NOTSENT_LOWAT)
+                .unwrap();
+            assert_eq!(read, super::LINK_UNSENT_BYTES);
+        }
     }
 }

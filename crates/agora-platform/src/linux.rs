@@ -17,6 +17,9 @@ pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
     "/snap/bin",
 ];
 
+/// ADR-0193: the socket option that caps a TCP socket's unsent bytes in the kernel.
+pub(crate) const TCP_NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
+
 /// A new terminal pair (master, slave) with both sides close-on-exec from their creation, sized `ws`: `posix_openpt` with
 /// `O_CLOEXEC`, and the slave from the master itself (`TIOCGPTPEER`, Linux 4.13), never looked up by its path. `openpty` makes both
 /// sides without the flag and they were marked a moment later, under a lock that only terminal starts take: a program another thread

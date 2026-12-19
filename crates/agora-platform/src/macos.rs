@@ -31,6 +31,10 @@ fn timebase() -> (u64, u64) {
     }
 }
 
+/// ADR-0193: the socket option that caps a TCP socket's unsent bytes in the kernel. `libc` has no binding for it on macOS; the
+/// number is `<netinet/tcp.h>`'s.
+pub(crate) const TCP_NOTSENT_LOWAT: libc::c_int = 0x201;
+
 pub(crate) fn stats(pid: u32) -> io::Result<crate::ProcessStats> {
     // SAFETY: an all-zero proc_taskinfo is a valid buffer for the kernel to fill.
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
