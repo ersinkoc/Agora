@@ -132,7 +132,7 @@ agent-start_quota = Nothing was started yet: { $limit ->
     }
 agent-running = { $agent_id } is still running. Stop it first.
 node-online = { $node_id } is connected. Only a machine that is offline can be forgotten.
-agent-not_interrupted = { $agent_id } was not interrupted, or it is no longer offered to resume.
+agent-not_interrupted = { $agent_id } was not stopped or interrupted, or it is no longer offered to restart.
 agent-session_missing = { $agent_id } cannot continue its own session. Start it again instead.
 agent-folder_changed = The folder of { $agent_id } is gone or belongs to another project now: { $path }
 agent-still_running = { $agent_id } is still running from before Agora restarted on its machine. Stop it first, then resume it.

@@ -1084,6 +1084,34 @@ mod idempotency_tests {
         }
         assert!(r.is_ok(), "{r:?}");
         assert_eq!(running, vec![AgentId::new("agent-6")]);
+        // Amendment C (t-11374): a person's Restart takes an ended agent, stopped on request or ended by itself.
+        assert_eq!(
+            code(resume_agent_by_person(&n.ctx, "agent-7", false)),
+            Some(ErrorCode::AgentSessionMissing),
+            "stopped on request: a shell has no session to continue, only Start again"
+        );
+        let r = resume_agent_by_person(&n.ctx, "agent-7", true);
+        let by_person: Vec<AgentId> = n
+            .ctx
+            .sup()
+            .list()
+            .into_iter()
+            .filter(|v| v.running)
+            .map(|v| v.id)
+            .collect();
+        for id in &by_person {
+            let _ = n.ctx.sup().stop(id);
+        }
+        assert!(
+            r.is_ok(),
+            "a person's Start again of a stopped agent: {r:?}"
+        );
+        assert_eq!(by_person, vec![AgentId::new("agent-7")]);
+        assert_eq!(
+            code(resume_agent_by_person(&n.ctx, "agent-9", true)),
+            Some(ErrorCode::AgentNotInterrupted),
+            "an agent the ledger never held"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

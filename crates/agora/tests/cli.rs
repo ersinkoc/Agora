@@ -752,7 +752,9 @@ fn agent_resume_refuses_what_it_cannot_resume_and_starts_again() {
     assert_eq!(code, 1);
     assert!(
         err.contains("agent.not_interrupted")
-            && err.contains("agent-9 was not interrupted, or it is no longer offered to resume."),
+            && err.contains(
+                "agent-9 was not stopped or interrupted, or it is no longer offered to restart."
+            ),
         "{err}"
     );
     let (code, _, err) = cli(
@@ -795,6 +797,24 @@ fn agent_resume_refuses_what_it_cannot_resume_and_starts_again() {
     let (code, _, err) = cli(&s, &["agent", "resume", "agent-1", "--again"]);
     assert_eq!(code, 1);
     assert!(err.contains("agent.not_interrupted"), "{err}");
+    let (code, _, err) = cli(&s, &["agent", "stop", "agent-1"]);
+    assert_eq!(code, 0, "{err}");
+    // ADR-0060 Amendment C: a person who stopped it can start it again (the ledger keeps the stopped run, 14 days).
+    // The stop answers before the node has written the run's end into its ledger; until it has, the agent is still "running" to it.
+    let end = Instant::now() + Duration::from_secs(30);
+    let again = loop {
+        let (code, out, err) = cli(&s, &["agent", "resume", "agent-1", "--again"]);
+        if code == 0 || Instant::now() > end {
+            break (code, out, err);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(again.0, 0, "{}", again.2);
+    assert!(
+        again.1.starts_with("Started agent agent-1 again in "),
+        "{}",
+        again.1
+    );
     let (code, _, err) = cli(&s, &["agent", "stop", "agent-1"]);
     assert_eq!(code, 0, "{err}");
 }

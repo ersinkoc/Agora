@@ -53,7 +53,7 @@ agora agent resume agent-1 --again
   `exited` waits only for its end). Without `--until` it waits for `idle,done,blocked`.
 - Both print `AGENT_ID<TAB>STATE` on stdout (`exited` when its process ended). They say why on stderr when it is not a plain end.
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
-  there instead.
+  there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
 
 Exit codes of `prompt --wait` and `wait`:
 

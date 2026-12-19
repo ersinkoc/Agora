@@ -1056,8 +1056,9 @@ All additions; nothing published changed.
   `protocol.capability_missing` for a node that did not offer it. Same agent id, same folder, same project, same kind. Without
   `new_session` the node runs the kind's `[resume]` argv with `{session_id}` replaced, or starts the adapter with the session to
   load; `agent.session_missing` when it has no session id or the kind cannot resume one. With `new_session` (Start again) it starts
-  a new session of the same kind in the same folder and forgets the old session id. Refusals: `agent.not_interrupted` (not held as
-  interrupted), `agent.folder_changed` (the folder is gone, or a directory agent's folder now has another project identity,
+  a new session of the same kind in the same folder and forgets the old session id. A person's `AgentResume` also takes an ended agent the ledger still keeps (stopped on request or ended by itself, ADR-0060
+  Amendment C); the node's own resumes do not. Refusals: `agent.not_interrupted` (not held as
+  interrupted or ended), `agent.folder_changed` (the folder is gone, or a directory agent's folder now has another project identity,
   ADR-0052), `agent.parent_not_running` (a helper is resumed only while the agent that started it runs; its grants and approvals are
   not restored), and the same node policy and limits as a start (`agent.sandbox_unavailable`, `node.resource_limit`, ...). Over the
   hub it is signed like `agent.launch`, with the same `DirectoryAuthorization` and message:

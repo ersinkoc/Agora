@@ -1,0 +1,1 @@
+- `agora agent resume` now also brings back an agent you stopped yourself, under the same name and in the same folder, for as long as the machine keeps it (14 days). Before, it said the agent was not interrupted. The window's Restart button follows. (ADR-0060)

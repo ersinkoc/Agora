@@ -922,7 +922,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         }),
         Cmd::AgentResume(a) => {
             // A person pressed Resume: they are there and can say what they want, so no "carry on" message (ADR-0060 Amendment A).
-            resume_agent(ctx, &a.agent_id, a.new_session, false, false).map(|r| v1::CommandOk {
+            resume_agent_by_person(ctx, &a.agent_id, a.new_session).map(|r| v1::CommandOk {
                 result: Some(Ok_::AgentLaunch(r)),
             })
         }
@@ -1837,14 +1837,52 @@ pub(crate) fn resume_agent(
     resume_agent_as(ctx, agent_id, new_session, carry_on, for_mail).map(|(r, _)| r)
 }
 
+/// ADR-0060 Amendment C (t-11374): a person's Resume, the signed command of the window and the terminal client or the CLI on the local
+/// socket. Beyond an interrupted agent it also takes an ended one the ledger still holds, stopped on request or ended by itself, under
+/// the same id, folder and project; every other check of [`resume_agent`] holds. Never used by the node's own resumes.
+pub(crate) fn resume_agent_by_person(
+    ctx: &ControlContext,
+    agent_id: &str,
+    new_session: bool,
+) -> Result<v1::AgentLaunchResult, Error> {
+    resume_agent_who(ctx, agent_id, new_session, false, ResumeBy::Person).map(|(r, _)| r)
+}
+
+/// Who asks for a resume: the node itself after a restart (`Auto`), the node for mail that came for a dormant agent (`Mail`), or a person
+/// (`Person`, Amendment C).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResumeBy {
+    Auto,
+    Mail,
+    Person,
+}
+
 /// [`resume_agent`], also saying whether the agent began a new session (t-6322: the resume for mail's audit says it).
 pub(crate) fn resume_agent_as(
     ctx: &ControlContext,
     agent_id: &str,
-    mut new_session: bool,
+    new_session: bool,
     carry_on: bool,
     for_mail: bool,
 ) -> Result<(v1::AgentLaunchResult, bool), Error> {
+    let by = if for_mail {
+        ResumeBy::Mail
+    } else {
+        ResumeBy::Auto
+    };
+    resume_agent_who(ctx, agent_id, new_session, carry_on, by)
+}
+
+fn resume_agent_who(
+    ctx: &ControlContext,
+    agent_id: &str,
+    mut new_session: bool,
+    carry_on: bool,
+    by: ResumeBy,
+) -> Result<(v1::AgentLaunchResult, bool), Error> {
+    let for_mail = by == ResumeBy::Mail;
+    // An ended agent is brought back in place by mail and by a person; the node's automatic resume takes only an interrupted one.
+    let takes_ended = by != ResumeBy::Auto;
     let ledger = ctx
         .ledger
         .as_ref()
@@ -1852,7 +1890,11 @@ pub(crate) fn resume_agent_as(
     let not_interrupted = || Error::new(ErrorCode::AgentNotInterrupted).with("agent_id", agent_id);
     // t-6322: for mail, a run that ended by itself is resumed as an interrupted one is.
     let resumable = |e: &crate::ledger::Entry| {
-        e.interrupted() || (for_mail && e.ended && e.end == crate::ledger::END_SELF)
+        e.interrupted()
+            || (for_mail && e.ended && e.end == crate::ledger::END_SELF)
+            || (by == ResumeBy::Person
+                && e.ended
+                && (e.end == crate::ledger::END_SELF || e.end == crate::ledger::END_REQUEST))
     };
     let entry = ledger
         .get(agent_id)
@@ -1877,7 +1919,7 @@ pub(crate) fn resume_agent_as(
         // on with it (its ended entry is replaced below, under the lock). One it runs, or will restart, is never resumed.
         if views
             .iter()
-            .any(|v| v.id == id && (!for_mail || v.running || sup.live(&id)))
+            .any(|v| v.id == id && (!takes_ended || v.running || sup.live(&id)))
         {
             return Err(not_interrupted());
         }
@@ -2039,7 +2081,13 @@ pub(crate) fn resume_agent_as(
         // t-6322: a run that ended by itself while this node ran is still held by the supervisor, ended: it is resumed in place, as
         // its own entry (the session, account, options and endpoint config of that run), and a failed try leaves it there as it was,
         // ended. Any other resume restores the agent from the ledger first.
-        let held = for_mail && !sup.live(&id) && sup.list().iter().any(|v| v.id == id);
+        let listed = !sup.live(&id) && sup.list().iter().any(|v| v.id == id);
+        // Amendment C: a person's Start again of an ended agent still listed begins a new session: its listed run is let go first, and
+        // the agent is restored from the ledger, so nothing of the old session carries over.
+        if by == ResumeBy::Person && new_session && listed {
+            sup.unrestore(&id);
+        }
+        let held = takes_ended && listed && !(by == ResumeBy::Person && new_session);
         if entry.directory && !entry.managed_worktree {
             sup.refuse_protected(
                 &restore.project.to_string(),

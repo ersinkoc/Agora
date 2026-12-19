@@ -133,7 +133,7 @@ agent-start_quota = Henüz hiçbir şey başlatılmadı: { $limit ->
     }
 agent-running = { $agent_id } hâlâ çalışıyor. Önce durdurun.
 node-online = { $node_id } bağlı. Yalnızca çevrimdışı bir makine unutulabilir.
-agent-not_interrupted = { $agent_id } yarıda kalmadı ya da artık devam ettirilmek üzere sunulmuyor.
+agent-not_interrupted = { $agent_id } ne durduruldu ne de yarıda kaldı; ya da artık yeniden başlatılmak üzere sunulmuyor.
 agent-session_missing = { $agent_id } kendi oturumuna devam edemiyor. Bunun yerine yeniden başlatın.
 agent-folder_changed = { $agent_id } ajanının klasörü yok ya da artık başka bir projeye ait: { $path }
 # t-935: changed with the English text; needs a native read.

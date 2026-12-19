@@ -66,6 +66,8 @@ pub(crate) use transfer::{leader_task_transfer, ControlPrompts};
 #[cfg(test)]
 pub(crate) use actions::record_always_answer;
 pub use client::{Client, RequestWriter};
+#[cfg(test)]
+pub(crate) use execute::resume_agent_by_person;
 use execute::*;
 pub(crate) use execute::{resume_agent, resume_agent_as};
 pub(crate) use server::opens_stream;
