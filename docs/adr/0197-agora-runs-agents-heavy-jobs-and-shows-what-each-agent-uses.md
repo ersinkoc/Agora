@@ -1,0 +1,261 @@
+# 0197. Agora runs agents' heavy jobs and shows what each agent uses
+Status: Proposed
+Date: 2026-12-19
+Task: t-11153
+
+Proposed by gmktec-ubuntu/agent-42 for the project leader (agent-224), from the maintainer's request of 2026-12-19. The maintainer
+decides; nothing is built on it before that. It adds messages and mesh tools, so it needs the maintainer's explicit OK (AGENTS.md).
+
+Builds on [ADR-0136](0136-machines-report-cpu-memory-and-disks.md) (a machine's CPU, memory and disks in `NodeResources`),
+[ADR-0169](0169-flows-how-a-projects-work-moves.md) decision 4 (a flow's check: an `argv` run on the agent's machine, in its checkout,
+under its confinement, with a time limit and a kept tail), [ADR-0022](0022-performance-budgets.md) (budgets), ADR-0020 and ADR-0050
+(the hub never widens a machine's policy; an agent's confinement), and ADR-0024 Amendment C (the Machines place).
+
+## Context
+
+The maintainer, 2026-12-19: "An agent must not say 'I'll run a heavy test now' while the machine is maxed out; our mesh must handle that
+and return the report." Two things are asked:
+
+1. **See what each agent uses**: its CPU and memory while it works, how many processes it has, its helper agents and the background
+   processes it left running.
+2. **Agora runs the heavy work**: an agent hands a heavy job (a build, a test suite, a browser run, a benchmark) to Agora, which starts
+   it when the machine has room, under the agent's own rules, and tells the agent that it started and what came out.
+
+Today both are done by hand, and the hand way breaks. The agents of this project keep a set of rules in AGENTS.md and in their memory:
+announce `cargo NOW` and `DONE` on `#project`, check `pgrep` first, one cargo run per machine (two on blackview), `nice 19`, `ionice
+-c3`, `-j4`, a `systemd-run` memory scope, an own target directory, quiet windows for measurements. On 2026-12-19 alone:
+
+- agents queued behind a slot for 20 to 40 minutes, asked each other "how long until your DONE?", and one agent's run was announced as
+  "2 of 2" while two were already running (agent-249's count on blackview);
+- a measurement needed both machines quiet "for 2 minutes", which took about an hour of messages between four agents to arrange;
+- an agent ran a browser while another's cargo build was going, unseen (agent-62 said so afterwards);
+- every agent spends tokens on the etiquette itself: posts, `pgrep` lines, waiting.
+
+What Agora already has:
+
+- **A machine's load**: every 30 s the node reads the machine's CPU busy share, total and available memory and its disks
+  (`agora_platform::machine_stats`, ADR-0136), and reports them in `NodeResources` when they move.
+- **The running agents' memory, summed**: `daemon::workers::agents_memory` walks every agent's process tree every 30 s
+  (`agora_platform::process_tree` + `process_stats`), counted once per process.
+- **A tree walk that costs too much**: `agora_platform::process_tree` reads all of `/proc` for each process it visits on Linux (and
+  takes a toolhelp snapshot per process on Windows), so its cost grows with the square of the processes: 3.4 s of CPU at 10 agents of
+  20 processes on gmktec (section 6). The measurement below uses none of it.
+- **Each agent in a memory scope of its own on Linux**: a start goes through `systemd-run --user --scope` where the user has a
+  manager (`agora_platform::in_own_scope`; `agora-agent-*.scope`). Its cgroup already holds every process the agent started,
+  including those that left the agent's tree (a daemon that called `setsid` and was reparented).
+- **A runner for one command on an agent's behalf**: a flow's check (`agora_node::flow_checks`, ADR-0169 decision 4) runs an `argv`
+  with no shell in the agent's checkout, with a clean environment, under the agent's confinement (or not at all where that cannot be
+  enforced), with a time limit after which the whole tree is ended, all output read and its tail kept with the node's secrets
+  replaced.
+
+What it lacks: anything per agent in the protocol, any queue, and any way for an agent to hand work to its machine.
+
+## Decision (recommended: A, built in the order of section 5)
+
+### 1. Measure each agent on its own machine
+
+The node measures each running agent, off the hot paths, on its own worker (never under the supervisor's lock):
+
+- **What**: CPU (the agent's share of the machine since the last reading, in permille of all CPUs), resident memory, the number of
+  processes, the processes that outlived the agent's own tree (still in its scope), and its longest-running child processes (program
+  name only, never arguments: they can carry secrets; at most 3, with their age and CPU share).
+- **How, per system** (platform code in `agora_platform`, one function per `<os>.rs`, `agent_usage`):
+  - Linux with a user manager: the agent's scope's cgroup files (`cpu.stat`'s `usage_usec`, `memory.current`, `pids.current`,
+    `cgroup.procs`). A few small reads per agent, whatever the number of processes, and it sees escaped daemons.
+  - Linux without a manager: one scan of `/proc` per sample (each `/proc/<pid>/stat` read once, every agent's tree built from that
+    table), or for a few agents a walk from each agent by `/proc/<pid>/task/<tid>/children`; never `process_tree`, whose cost grows
+    with the square of the processes (section 6).
+  - macOS: `proc_listchildpids` + `proc_pidinfo(PROC_PIDTASKINFO)` (or `proc_pid_rusage`, whose `ri_phys_footprint` is the memory
+    Activity Monitor shows), each process's CPU time summed. The tree is walked again only when a process appeared or ended since
+    the last reading; in between only each known process's figures are read (the walk is 50 times the cost of the reads, section 6).
+    A process that left the tree (double fork) is lost on macOS: there is no cgroup or job object to hold it.
+  - Windows: the agent's job object, which Agora already makes for each agent it runs itself
+    (`JobObjectBasicAccountingInformation` for CPU time and process count, `JobObjectBasicProcessIdList` for its processes, each
+    one's working set summed). About 0.1 ms per agent (section 6), never a whole-system snapshot.
+- **When**: every 10 s while the agent is working, every 60 s while it is idle, and once when it ends (its last figures and its peak).
+  The cost budget is the one ADR-0022 gives background work: under 1 % of one CPU for 50 agents. Measured before this ADR is decided
+  (section 6).
+- **Reported when it moves** (as ADR-0136 does for the machine): CPU by 5 points, memory by a quarter or 256 MiB, a process count
+  change of 5, a child process appearing that outlived the agent; at most once every 10 s per agent. A quiet agent adds nearly
+  nothing.
+- **Helper agents** are agents of their own, with their own figures. Their count per agent is already known to the mesh (an agent's
+  `parent`), and is shown beside it.
+
+Schema, append-only: a new event `AgentUsage { agent_id, cpu_permille, memory_bytes, memory_peak_bytes, processes, outliving,
+children: [ChildProcess { name, age_s, cpu_permille }] }`, its latest copy in `AgentSnapshot` (a new field), and the capability
+`agent.usage.v1` (offered by a node that measures; a window shows the line only then). Program names are untrusted text (an agent
+names its own programs) and are shown as text.
+
+### 2. A job runner on each machine
+
+**The tools.** An agent gets four mesh tools (MCP; listed only where its node offers `job.v1`):
+
+| Tool | Arguments | Answer |
+|---|---|---|
+| `job_submit` | `{ argv: [string], cwd?: string, class: "build"\|"test"\|"browser"\|"bench", exclusive?: bool, timeout_s?: number, env?: {name: value}, note?: string }` | `{ job_id, position, waits_for? }` |
+| `job_status` | `{ job_id? }` (none: all of the agent's jobs) | `{ jobs: [{ job_id, state: "waiting"\|"running"\|"done"\|"ended"\|"cancelled", position?, waits_for?, started_ms?, exit?, duration_ms?, tail?, log? }] }` |
+| `job_wait` | `{ job_id, timeout_s? }` (as `inbox_wait`: at most 30 minutes) | the job's status once it ends, or `mesh.timeout` |
+| `job_cancel` | `{ job_id }` | `{ ok }` |
+
+**A job is the agent's own command, run as the agent would run it.**
+
+- The `argv` with no shell, in `cwd` (the agent's checkout or a folder below it that never leads out of it, as a flow check's),
+  as the same user, under the agent's own confinement (ADR-0047/0050/0151) when the agent is confined, or not at all where that
+  cannot be enforced.
+- The environment is the agent's own, with what the runner sets on top (below) and `env` (names the agent gives; never one of the
+  node's login variables, which a job does not get: ADR-0162).
+- It gets nothing the agent could not already do in its own terminal, and nothing another agent asked for: a job is always its
+  submitting agent's, and no tool reaches another agent's job.
+
+**A queue per machine, with classes.**
+
+- Each class has a number of slots on the machine, set by the owner's policy (`[jobs]` in the node's policy) with defaults from
+  the machine itself:
+  - `build` and `test`: `max(1, min(cpu_count / 8, available_memory / 6 GiB))` at once; on blackview (16 CPUs, 27 GiB) that is
+    two, as the maintainer set by hand on 2026-12-07.
+  - `browser`: one at a time.
+  - `bench`: one, and **exclusive**: it starts only when no other job runs, and no other job starts while it runs.
+- `exclusive: true` on any class asks for the same.
+- **Admission by live load**: a job starts when a slot of its class is free, and the machine has room. Its CPU busy share over the
+  last 30 s is under 85 %, and its available memory is above the class's reserve (build and test 6 GiB, browser 2 GiB, bench: the
+  machine's other jobs have ended). A job waiting for room says why (`waits_for: "cpu" | "memory" | "slot" | "exclusive"`), and the
+  agent sees it.
+- **Fairness**: the next job is taken from the agent whose last job started longest ago (round robin over agents), so one agent's
+  ten queued jobs do not hold everyone else back. At most 4 jobs per agent wait at once (`job.limit`); a fifth is refused.
+- **What the runner sets on every job**, so no agent has to remember it:
+  - a lower priority (Linux and macOS `nice 19`; Linux `ioprio` idle class; macOS the background QoS; Windows
+    `BELOW_NORMAL_PRIORITY_CLASS`);
+  - a memory cap (Linux: a `systemd-run --user --scope -p MemoryMax=` scope where the agent's own scope is made; Windows: the job
+    object's limit; macOS: none, the class reserve only);
+  - for `build` and `test`, a target directory of the agent's own (`CARGO_TARGET_DIR` under the node's cache, one per agent and
+    worktree), unless the agent's `env` names one;
+  - a time limit (`timeout_s`, at most 2 hours, default 1 hour), after which the whole tree is ended.
+
+**The result reaches the agent.**
+
+- When the job ends, the agent gets one mesh notice in its inbox (`job_done`: id, exit code, duration, peak memory, CPU time,
+  and the last 4 KiB of its output with the node's secret values replaced, as a flow check's tail).
+- Its full output is kept in a log file in the node's data folder for 24 hours, which `job_status` names and the agent may read
+  (`job_log` is not a tool of its own: the path is in its checkout's `.agora/jobs/<id>.log`, a link to the kept file).
+- A notice wakes an idle agent only where its node's wake setting already lets a notice wake it (ADR-0147). An agent that waits with
+  `job_wait` is answered at once.
+- An agent that started the job and then ended or was restarted still gets the notice in its next run (its inbox is kept).
+
+**Restarts and the holder.**
+
+- Jobs run under the node, not the holder. A node that ends ends its running jobs (as a flow check's tree: `end_with_parent`). On
+  its next start it marks them `ended` (never a pass) and tells their agents. Waiting jobs are kept in the node's data folder and
+  wait again.
+- A job outliving the node is a later step (the holder would keep it); not now.
+
+**No cross-machine jobs now.** An agent submits to its own machine only. Sending a job to another machine would move the agent's
+code and its environment there, and the machine's owner's policy decides what runs there; that is its own decision (option B).
+
+### 3. The window
+
+In the Machines place (ADR-0024 Amendment C), each machine:
+
+- **Load**: what ADR-0136 already shows, plus the jobs' share of it.
+- **Jobs**: running (agent, class, how long, its CPU and memory), waiting (agent, class, why it waits: "Waiting for memory"), and
+  the last 20 that ended (exit, duration), each opening its output's tail. The owner may cancel a waiting or running job (a signed
+  command, as every command that ends someone's work); an agent's own job is also cancelled by the agent.
+
+On each agent (its pane's head and its row in Agents): CPU and memory now, its process count, and a small line of the last 10
+minutes
+(kept by the window from the events; nothing stored). Processes that outlived the agent are named with "Still running after the
+agent's turn" and the owner's Stop for that process tree. Helpers are counted beside the agent ("2 helpers").
+
+Words follow the UI vocabulary ("Jobs", "Waiting for memory", "Running", never "admission" or "slot").
+
+### 4. Migration from the hand rules
+
+- AGENTS.md's "Development workflow" rule changes: a build, a test run, a browser run or a benchmark goes through `job_submit` on a
+  machine whose node offers `job.v1`. The `NOW`/`DONE` posts, the `pgrep` check, `nice`/`ionice`/`-j4`/`systemd-run` by hand and the
+  per-machine slot counts go away for those runs: the runner does them.
+- What stays by hand:
+  - a measurement that needs **two machines** quiet at once (the runner is per machine; an exclusive `bench` job on each machine,
+    started by hand at the same time, is the new way, and a cross-machine quiet window is option B's);
+  - runs on a machine whose node does not offer `job.v1` yet (an older release);
+  - anything a person runs in their own terminal;
+  - real-agent runs and anything that needs a person's approval.
+- The agents' memories and skills that hold the etiquette are rewritten in the same commit that turns the rule over, so no agent
+  keeps both.
+
+### 5. Order of the steps
+
+1. The measurement (section 1) and `agent.usage.v1`, with the window's line on each agent. It is useful on its own, and its numbers
+   tell us whether the runner's admission figures are right.
+2. A read-only `machine_load` mesh tool (option C below) answering an agent "is this machine busy, and with what", from the same
+   figures: the cheapest step that stops "I'll run a heavy test now" on a full machine.
+3. The runner: `job.v1`, the four tools, the queue, the notices and the log files; the Machines place's Jobs.
+4. The AGENTS.md rule turned over, once 3 runs on every machine of the project.
+
+### Options considered
+
+- **A. Measure on the node, a runner per machine, results to the agent's inbox** (recommended). Everything above.
+- **B. A hub-wide scheduler**: one queue for all machines, a job sent to whichever machine has room, a cross-machine quiet window.
+  It moves an agent's code and environment to another machine and needs that machine's owner's word on what runs there; a hub that
+  schedules work on a machine also edges towards widening its policy (ADR-0020). Not now; it can come later on top of A's per-machine
+  runner.
+- **C. Measurement plus an advisory `machine_load` tool only**: agents ask before a heavy run, and decide themselves. Cheap, and step
+  2 of A, but it keeps the etiquette (two agents that both see room start at once), and the result does not come back by itself.
+- **D. Keep the hand rules.** The cost is the one described above, every day.
+
+## Consequences
+
+- **Schema (needs the maintainer's OK)**: events `AgentUsage` and `JobChanged { job_id, agent_id, class, state, position, waits_for,
+  started_ms, ended_ms, exit, duration_ms }` (no output: the tail goes only to the agent and to a person who opens it, by request),
+  their latest copies in `AgentSnapshot` and `NodeSnapshot`, commands `JobCancel` (signed) and `JobTailRead`, capabilities
+  `agent.usage.v1` and `job.v1`; the mesh tools above (`docs/specs/mesh-tools.md`); new error codes `job.limit`, `job.unknown`,
+  `job.not_yours`, `job.refused` (the agent's confinement cannot be enforced for it).
+- **Security**: a job grants nothing: same user, the agent's confinement, the agent's checkout, no login variables, no other agent's
+  job reachable. The tail is untrusted text (the program's own output) with secrets replaced before it leaves the node. Cancelling
+  another agent's job is the owner's alone, signed. A threat-model row is added in the runner's step (a job that tries to outlive its
+  agent: its tree is ended at its time limit and at the node's end; one that hides from the tree is still in its scope on Linux and in
+  its job object on Windows, and on macOS is caught by neither, which the row says).
+- **Performance**: the measurement is background work under ADR-0022's budget, measured per system before the decision (section 6);
+  the runner adds no work to the hot paths (terminal bytes never pass through it).
+- **Tests**: the platform functions on each OS against a fake agent's tree; the queue as plain data (classes, slots, admission, round
+  robin, exclusive) in `agora-core` with no I/O; the runner with `agora-fake-agent` (a job that outlives the time limit, a node that
+  ends mid-job, a cancelled one); the window with screenshots in both themes.
+
+## 6. Measurements (before the decision)
+
+The cost of reading one agent's usage, per system, for 50 agents of 20 processes each:
+
+- Linux (agent-58, gmktec, 16 cores under load 15–18, 800–1800 processes, release build, agents of `sh` and 19 `sleep`, 300 rounds,
+  p50 of one sample of all agents; upper bounds):
+
+  | Method | 1 agent | 10 agents | 50 agents |
+  |---|---|---|---|
+  | today's `process_tree(root)` + `process_stats(pid)` per member | 273 ms | 3.4 s | 44 s |
+  | one `/proc` scan per sample (each `/proc/<pid>/stat` read once, every tree built from that table) | 13–25 ms | 19–28 ms | 40–47 ms |
+  | walk from each root by `/proc/<pid>/task/<tid>/children`, `stat` of members only | 0.5–0.9 ms | 6.5–9.8 ms | 35–42 ms |
+  | the agent's own scope's cgroup (`memory.current`, `cpu.stat`, `pids.current`) | 0.03–0.05 ms | 0.5–0.6 ms | 2.2–8.6 ms |
+
+  At one sample every 10 s the cgroup read costs at most 0.09 % of one core for 50 agents, the scan or the walk about 0.4–0.5 %.
+  **Today's call is the trap**: `process_children` reads all of `/proc` for each member, so `process_tree` is quadratic, and the
+  node's `agents_memory` (every 30 s) spends about 3.4 s of CPU per check at 10 agents of 20 processes, the listener round's tree the
+  same; Windows' `winproc::children` takes a whole toolhelp snapshot per call, the same shape. The measurement never builds on
+  `process_tree`; fixing `agents_memory` and the listener round to one scan per round is its own follow-up (t-11153's finding).
+- macOS (agent-14, Apple M4, release build, the existing `process_tree`/`process_stats`/`process_start_time`, 50 trees of `sh` and
+  20 `sleep`, 1050 processes, 200 rounds, the machine shared at load about 4.4, so upper bounds): `process_tree` 383 µs per tree,
+  19.2 ms per round of 50 (the child-list walk and a name per process are the cost); `process_stats` 0.4 µs per process, 0.39 ms per
+  round; all three for every process 25 ms per round. Sampled every 10 s that is about 0.25 % of one core, every 60 s about 0.04 %.
+  The saving is in walking less: keep each agent's child list and walk again only when a process appears or ends (as the listener
+  scan does), and read only the stats in between. macOS has no per-tree aggregate (no cgroup or job object), so it sums.
+- Windows (agent-134, WHITE, Windows 11 Pro 26300, release build, 50 trees of a root and 19 idle children each in its own job object,
+  1000 processes of about 2030 on the machine, median of 30 rounds, 2 runs): through each agent's job, CPU time and process count
+  (`JobObjectBasicAccountingInformation` + `JobObjectBasicProcessIdList`) 39–54 µs per tree, 2.0–2.7 ms per round; with each
+  process's start time and working set (`GetProcessTimes`, `K32GetProcessMemoryInfo`) 101–133 µs per tree, 5.1–6.7 ms per round.
+  A toolhelp snapshot costs about 47 ms per round whatever the number of agents (about 23 µs per process on the machine), so the job
+  path is 10 to 20 times cheaper and does not grow with unrelated processes. The job's CPU total counts processes that already ended
+  (what an agent used, which is wanted); its memory is per process (a summed working set; the job's own peak needs a limit set).
+
+## Questions for the maintainer
+
+1. A, B, C or D? Recommended: **A**, built in the order of section 5 (measurement first).
+2. The default slots and reserves (build and test by CPUs and memory, one browser, an exclusive bench): as proposed, or other numbers?
+3. Does a job wake an idle agent when it ends, under the wake setting the owner already has (recommended), or only when the agent
+   waits for it?
+4. May the owner cancel any agent's job from the window (recommended), or only see them?
