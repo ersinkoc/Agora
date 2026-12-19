@@ -6551,8 +6551,9 @@ pub fn process_tree(root: u32) -> io::Result<Vec<ProcessInfo>> {
 ///
 /// Linux and Windows can only list a process's children by going through every process, so a tree walked one member at a time cost
 /// a pass over the whole table per member: 273 ms for one agent of 20 processes and 3.4 s for ten, on a machine with 800 to 1,000
-/// processes. A reading is one pass: one `/proc/<pid>/stat` per process on Linux, one process snapshot on Windows. macOS lists one
-/// process's children with one call, so its reading takes nothing up front and its walk asks each member.
+/// processes. A reading is one pass: one `/proc/<pid>/stat` per process on Linux, one process snapshot on Windows, one
+/// process list and one parent read per process on macOS (t-11530: its one-call child list costs about 50 µs on a machine of 1,000
+/// processes, so a walk member by member was quadratic there too).
 ///
 /// A process that starts after the reading is not in it, so read a new one for each round.
 pub struct ProcessTable {

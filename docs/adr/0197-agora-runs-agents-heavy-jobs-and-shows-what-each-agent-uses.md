@@ -292,9 +292,8 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   (the node offers it; the hub agrees from its own step), from the machine's first reading on (a share needs its number of CPUs): the idle
   agents' 60 s rate of section 1 is left out, since a round costs little (the commit's measured line). On Windows an agent whose job
   Agora named (the next note, t-11529) is read from that job, as section 1 says, and its outliving processes counted the same way as a
-  scope's; an agent without one (a holder older than that step) falls back to the process table. **macOS departs from section 1 for
-  now**: it walks the agent's tree every round instead of only when a process appeared or ended, under the 1 % budget but not section
-  1's way; the cached walk is a card of its own (t-11530).
+  scope's; an agent without one (a holder older than that step) falls back to the process table. **macOS takes the table, not
+  section 1's cached walk** (t-11530, the build note after the Windows one).
   **`children` stays empty for now**: a child's age needs a start time in seconds, which only Linux's reading gives; it comes with the
   window's step, per system.
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
@@ -338,3 +337,19 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   machine and only while the agent runs, cleared at its exit, interruption or a node start that does not take it up, and scoped as the
   agent: a window that does not see the agent gets neither the event nor the field (`scope` test). The replay checkpoint keeps it (its
   format is 6). The window shows it from its own step.
+- **Section 1 on macOS: one table reading per round instead of a cached walk** (t-11530; Mac agent, measured on an Apple M4, release
+  build, the machine shared at load 17 to 28, so upper bounds). Section 6's idea was to keep each agent's child list and walk again only
+  when a process appeared or ended. Measuring first showed where the cost is: `proc_listchildpids` costs about 50 µs a call on a
+  machine of 1,000 processes (it is no cheap lookup), so any walk member by member, cached or not, pays it, while a process's name
+  (1.7 µs), stats (1 µs) and `PROC_PIDTBSDINFO` (1 µs) are cheap. A cache would have to ask a child list per member to see that a
+  process appeared, which is the whole cost. Instead `ProcessTable::read` on macOS is now one `proc_listallpids` plus one
+  `PROC_PIDTBSDINFO` per process for its parent (`agora_platform::macos::table`), the same shape as Linux's `/proc` scan and Windows'
+  snapshot: **2 to 4.5 ms for any number of trees on 1,050 processes, against 55 to 82 ms for 50 trees of 20 processes by child
+  lists** (`macos::table_tests::the_table_costs`, by hand). It fixes every caller (`agents_memory`, the listener round, the browser
+  notice) as well as this one. One round of `agent_readings` for 50 agents of a shell and one child: 0.42 ms now, 1.22 ms before
+  (`agent_readings_cost`); for 10 agents 0.66 ms now and 0.47 ms before, no gain at that size (small trees, the noise of a loaded
+  machine). At one round per 10 s that is under 0.01 % of a core, and with 20 processes per agent the table is 15 to 20 times cheaper. A process another user owns cannot be read and has no parent in the table, so it is under no tree (an agent's own
+  processes are always readable). Still true on macOS: a process that left the tree by a double fork is lost (no cgroup or job object).
+  The table keeps no start time per process, as the old child-list walk kept none (Windows' reading does keep one per child); a caller that
+  ends processes reads the table right before, and a later step may keep `pbi_start_tvsec`/`pbi_start_tvusec` from the same call.
+  A list that keeps outgrowing its buffer is an error, never a short table.

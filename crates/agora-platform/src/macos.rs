@@ -142,18 +142,78 @@ pub(crate) fn cwd(pid: u32) -> io::Result<PathBuf> {
     Ok(PathBuf::from(path.to_string_lossy().into_owned()))
 }
 
-/// t-11228: macOS lists one process's children with one call (`proc_listchildpids`), so a tree costs a call per member and never a
-/// pass over every process: the reading takes nothing up front ([`crate::ProcessTable`]).
-pub(crate) struct Table;
+/// t-11228, t-11530: one reading of the machine's process table. `proc_listchildpids` (one call per process, [`children`]) is no
+/// cheap call on macOS: it costs about 50 µs on a machine of 1,000 processes, so a tree walked member by member is quadratic again
+/// (55 ms for 50 agents of 20 processes, measured), and the ADR-0197 reading would spend 0.5 % of a core on it. A reading is one
+/// `proc_listallpids` and one `PROC_PIDTBSDINFO` per process for its parent (about 1 µs each, 2 ms for the same machine, whatever the
+/// number of trees asked for). A process that cannot be read (another user's, or gone) has no parent here, so it is under no tree.
+pub(crate) struct Table {
+    children: std::collections::HashMap<u32, Vec<u32>>,
+}
 
 pub(crate) fn table() -> io::Result<Table> {
-    Ok(Table)
+    // The list is filled only as far as the buffer goes, and processes start while it is read: ask for the count with room to spare,
+    // and when the answer fills the buffer, grow it and ask again, so a short list is never taken for all of them.
+    // SAFETY: a null buffer of size 0 only asks for the count.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut pids = vec![0i32; count as usize + 256];
+    let mut grown = 0;
+    let n = loop {
+        // SAFETY: the buffer is valid for the byte size passed.
+        let n = unsafe {
+            libc::proc_listallpids(
+                pids.as_mut_ptr().cast(),
+                (pids.len() * std::mem::size_of::<i32>()) as i32,
+            )
+        };
+        if n <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // `proc_listallpids` returns how many pids it wrote (libproc divides the byte count by 4): a full buffer was too small.
+        if (n as usize) < pids.len() {
+            break n;
+        }
+        // A list that fills the buffer may be cut short, and a table that lacks processes would leave some of an agent's tree out
+        // (and survivors where a caller ends the tree): grow and ask again, and fail if the list keeps outgrowing the buffer.
+        grown += 1;
+        if grown > 4 {
+            return Err(io::Error::other("the process list kept growing"));
+        }
+        pids = vec![0i32; pids.len() * 2];
+    };
+    let mut children: std::collections::HashMap<u32, Vec<u32>> =
+        std::collections::HashMap::with_capacity(n as usize);
+    for &pid in pids.iter().take(n as usize).filter(|p| **p > 0) {
+        // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+        // SAFETY: the buffer is a live proc_bsdinfo of `size` bytes.
+        let r = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        if r == size && info.pbi_pid == pid as u32 {
+            children.entry(info.pbi_ppid).or_default().push(pid as u32);
+        }
+    }
+    for kids in children.values_mut() {
+        kids.sort_unstable();
+    }
+    Ok(Table { children })
 }
 
 impl Table {
-    /// [`children`], asked now.
+    /// The children of `pid` at the reading, in order; none for a process that had none (or is not in it).
     pub(crate) fn children(&self, pid: u32) -> io::Result<Vec<u32>> {
-        children(pid)
+        Ok(self.children.get(&pid).cloned().unwrap_or_default())
     }
 }
 
@@ -3705,5 +3765,105 @@ mod listening_ports_tests {
         );
         assert!(super::listening(&[u32::MAX - 1]).is_empty());
         assert!(super::listening(&[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod table_tests {
+    use std::time::Instant;
+
+    fn spawn_trees(n: usize, kids: usize) -> Vec<std::process::Child> {
+        let script = format!("{}wait", "sleep 600 & ".repeat(kids));
+        (0..n)
+            .map(|_| {
+                std::process::Command::new("sh")
+                    .args(["-c", &script])
+                    .spawn()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    fn end(mut trees: Vec<std::process::Child>, roots: &[u32]) {
+        for r in roots {
+            for c in super::children(*r).unwrap_or_default() {
+                // SAFETY: ends a `sleep` this test started.
+                unsafe { libc::kill(c as i32, libc::SIGKILL) };
+            }
+        }
+        for t in &mut trees {
+            let _ = t.kill();
+            let _ = t.wait();
+        }
+    }
+
+    /// The one-pass table finds the same tree as asking each process for its children (equal to the old answer by design, so there is no red
+    /// control against the old walk), and a tree holds none of another's.
+    #[test]
+    fn the_table_walks_the_same_tree_as_the_child_lists() {
+        let trees = spawn_trees(2, 3);
+        let roots: Vec<u32> = trees.iter().map(|t| t.id()).collect();
+        let mut tries = 0;
+        while roots.iter().any(|r| super::children(*r).unwrap().len() < 3) && tries < 100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            tries += 1;
+        }
+        let table = super::table().unwrap();
+        for r in &roots {
+            assert_eq!(table.children(*r).unwrap(), super::children(*r).unwrap());
+            assert_eq!(table.children(*r).unwrap().len(), 3);
+        }
+        let first = crate::ProcessTable::read().unwrap().tree(roots[0]).unwrap();
+        assert_eq!(first.len(), 4);
+        assert!(first
+            .iter()
+            .all(|p| p.pid == roots[0] || p.ppid == roots[0]));
+        end(trees, &roots);
+    }
+
+    /// ADR-0197 section 6 (t-11530): what a round of trees costs, the table against a child list per member. Run by hand:
+    /// `cargo test --release -p agora-platform --lib -- --ignored --nocapture the_table_costs`.
+    #[test]
+    #[ignore = "a measurement: run by hand in a release build"]
+    fn the_table_costs() {
+        let trees = spawn_trees(50, 20);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let roots: Vec<u32> = trees.iter().map(|t| t.id()).collect();
+        let rounds = 50u32;
+        let all: usize = roots
+            .iter()
+            .map(|r| super::children(*r).unwrap().len() + 1)
+            .sum();
+        let time = |what: &str, f: &mut dyn FnMut()| {
+            f();
+            let t = Instant::now();
+            for _ in 0..rounds {
+                f();
+            }
+            println!(
+                "{what}: {:.0} µs per round of {} trees, {all} processes",
+                (t.elapsed() / rounds).as_secs_f64() * 1e6,
+                roots.len()
+            );
+        };
+        time(
+            "one table, every tree from it (process_tree walk)",
+            &mut || {
+                let table = crate::ProcessTable::read().unwrap();
+                for r in &roots {
+                    std::hint::black_box(table.tree(*r).unwrap());
+                }
+            },
+        );
+        time("a child list per member (the old walk)", &mut || {
+            for r in &roots {
+                for c in super::children(*r).unwrap() {
+                    std::hint::black_box(super::children(c).ok());
+                }
+                std::hint::black_box(super::children(*r).ok());
+            }
+        });
+        end(trees, &roots);
     }
 }
