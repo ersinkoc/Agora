@@ -176,3 +176,20 @@ measurements above run before slice 4 claims a system.
   to the answer's `frame-ancestors`, beside the hub's own origin. Effect: any page on a loopback port of the machine, inside a webview that
   holds the preview's cookie, may frame it; the cookie is host-only on the mirror's origin and comes only from the entry ticket the app
   asked for, so no other program's page holds one. Measurement 5 (escapes) takes a framing attempt from another loopback origin.
+- **Slice 1 read (agent-249), S1: the webview's cookie jar is shared by every loopback port, so the entry credential stays out of it.**
+  Cookies ignore ports (RFC 6265): a host-only cookie on `127.0.0.1` is sent to every port of it, and with `SameSite=Strict` a fetch from one
+  mirror's page to another loopback port is same-site. A preview cookie `agora_preview_<pool port>` set by mirror A would reach any other
+  server on a loopback port that a previewed page makes the webview call (an agent's own dev server, say), and holds a token that mirror
+  A's relay accepts from anyone who can reach it. Decision, which changes point 2 and removes the Secure question of point 3 and
+  measurement 4's first half:
+  - `preview_mirror_open(port, ticket)` takes the entry ticket the hub gave (`/api/preview/enter`). The **shell** makes the entry request
+    itself, over the same pinned TLS (`GET /.agora-preview/enter?t=<ticket>` on the pool's port), reads the `agora_preview_<port>` token from
+    its `Set-Cookie`, and keeps it in the mirror's memory only. The page frames `origin + /`, with no entry URL and no cookie.
+  - The mirror reads each request's head (at most 16 KiB, as the hub does), removes every `agora_preview_*` cookie the webview sent and adds
+    its own, then relays the rest of the connection as bytes (a WebSocket upgrade included). The hub answers every final response with
+    `Connection: close`, so a connection carries one request; the hub sets the entry cookie only on the entry request, so the answers need no
+    rewriting. The webview therefore never stores an `agora_preview_*` cookie, and a page of another loopback port has none to receive.
+  - What stays in the jar are the previewed app's own cookies, renamed into the forward's partition (`p<port>-<tag>_name`); a page on another
+    loopback port may receive those, as any local dev server's cookies are shared across `localhost` ports. Measurement 4 gains "a page of
+    another loopback port receives no `agora_preview_*` cookie" and measurement 5 the same as an escape test.
+  - Slice 2's tunnel crate therefore carries the entry request and the head rewrite; slice 3's command takes the ticket.
