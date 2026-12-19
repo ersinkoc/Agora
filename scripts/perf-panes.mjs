@@ -9,6 +9,8 @@
 // PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
 // stream came back, and when the row changed (wall-clock milliseconds, so they line up with an `strace -tt` of the hub or the node), and
 // writes them to <file> as JSON.
+// PERF_CHROME_TRACE=<prefix> writes a Chromium performance trace of the four-pane flood and of the keys typed while the others flood.
+// A step "while N flood" whose floods ended before its last key is refused (the exit status is 1): it would time a quiet window.
 // Uses only a throw-away project and shells. See browser-harness.mjs for prerequisites.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -101,12 +103,20 @@ try {
     await page.locator(`#${id} .xterm`).click();
     await page.keyboard.type(text, { delay: 0 });
   };
-  const done = (ids, tag) => page.waitForFunction(([xs, t]) => xs.every((x) => (document.querySelector(`#${x} .xterm-rows`)?.innerText ?? '')
+  // Rows are read with `textContent`, never `innerText`: `innerText` makes the page compute style and layout, and polled every frame of a
+  // flood (as `waitForFunction` does) it added that work to the very frames being measured (t-10970).
+  const done = (ids, tag) => page.waitForFunction(([xs, t]) => xs.every((x) => [...(document.querySelector(`#${x} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n')
     .split('\n').some((line) => line.trim() === `${t}-DONE`)), [ids, tag], { timeout: 300000 }).catch(async (e) => {
     for (const x of ids) console.log(`pane ${x} tail:`, JSON.stringify((await page.evaluate((y) => document.querySelector(`#${y} .xterm-rows`)?.innerText ?? '(none)', x)).slice(-300)));
     await page.screenshot({ path: `${process.env.PERF_SHOT ?? '/tmp'}/perf-panes-timeout.png` });
     throw e;
   });
+  // PERF_CHROME_TRACE=<prefix>: a Chromium performance trace (timeline and the JS sampler) of the four-pane flood and of the keys
+  // typed while the others flood, written to <prefix>-flood4.json and <prefix>-echo.json.
+  const traceStart = async (step) => {
+    if (process.env.PERF_CHROME_TRACE) await page.context().browser().startTracing(page, { path: `${process.env.PERF_CHROME_TRACE}-${step}.json`, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'v8.execute', 'disabled-by-default-v8.cpu_profiler', 'toplevel'] });
+  };
+  const traceStop = async () => { if (process.env.PERF_CHROME_TRACE) await page.context().browser().stopTracing(); };
   const clear = async (ids) => { for (const id of ids) await type(id, 'clear\n'); await page.waitForTimeout(300); };
 
   console.log(`${process.env.PERF_HEADED === '1' ? 'Chromium in a window (GPU frames)' : 'headless Chromium (software frames)'}, terminals drawn by the page (DOM), viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
@@ -124,11 +134,13 @@ try {
     await clear(ids);
     const tag = `F${n}`;
     await watch();
+    if (n === 4) await traceStart('flood4');
     const t0 = Date.now();
     for (const id of ids) await type(id, flood(tag));
     await done(ids, tag);
     const secs = (Date.now() - t0) / 1000;
     const { frames, long } = await stop();
+    if (n === 4) await traceStop();
     const over = (limit) => frames.filter((f) => f > limit).length;
     console.log(`${n} pane(s) flooding (${n * megabytes} MB, ${(n * megabytes / secs).toFixed(1)} MB/s together, ${secs.toFixed(1)} s): ` +
       `frame p50 ${ms(pct(frames, 50))} ms, p95 ${ms(pct(frames, 95))} ms, p99 ${ms(pct(frames, 99))} ms, max ${ms(Math.max(...frames))} ms; ` +
@@ -146,7 +158,7 @@ try {
   const echoes = (n) => page.evaluate(async ([id, count]) => {
     const input = document.querySelector(`#${id} .xterm-helper-textarea`);
     const rows = document.querySelector(`#${id} .xterm-rows`);
-    const text = () => rows.innerText;
+    const text = () => [...rows.children].map((r) => r.textContent).join('\n');
     const key = (init) => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
     const out = [];
     for (let i = 0; i < count; i++) {
@@ -204,7 +216,7 @@ try {
     const t0 = performance.now();
     window.__t0 = t0;
     const poll = () => {
-      for (const x of xs) if (!window.__doneAt[x] && (document.querySelector(`#${x} .xterm-rows`)?.innerText ?? '').split('\n').some((l) => l.trim() === 'BG-DONE')) window.__doneAt[x] = performance.now() - t0;
+      for (const x of xs) if (!window.__doneAt[x] && [...(document.querySelector(`#${x} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n').split('\n').some((l) => l.trim() === 'BG-DONE')) window.__doneAt[x] = performance.now() - t0;
       if (Object.keys(window.__doneAt).length < xs.length) requestAnimationFrame(poll);
     };
     requestAnimationFrame(poll);
@@ -212,9 +224,17 @@ try {
   for (const id of others) await type(id, big('BG'));
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(300);
+  await traceStart('echo');
   const busy = await echoes(60);
-  const still = await page.evaluate((xs) => xs.filter((x) => !(document.querySelector(`#${x} .xterm-rows`)?.innerText ?? '').split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
+  await traceStop();
+  const still = await page.evaluate((xs) => xs.filter((x) => ![...(document.querySelector(`#${x} .xterm-rows`)?.children ?? [])].map((r) => r.textContent).join('\n').split('\n').some((l) => l.trim() === 'BG-DONE')).length, others);
   report(`while ${quiet} flood (${still} of ${others.length} still flooding at the end)`, busy);
+  // A flood that ended before the last key leaves keys typed into a quiet window: the step would time the quiet case again under the
+  // flooding one's name (a fast machine drains 4 MB per pane in under two seconds). Refuse it rather than report it.
+  if (still < others.length) {
+    console.log(`REFUSED: ${others.length - still} of ${others.length} floods ended before the last key, so the step above is not a measurement under flooding; run again with more megabytes per pane (now ${megabytes}; the floods here are ${megabytes * 10} MB each)`);
+    process.exitCode = 1;
+  }
   await split('flooding');
   if (process.env.PERF_TRACE) console.log(JSON.stringify(await page.evaluate(() => ({ samples: window.__at.map(([t, v]) => [Math.round(t - window.__t0), Math.round(v)]), done: window.__doneAt }))));
   await done(others, 'BG');

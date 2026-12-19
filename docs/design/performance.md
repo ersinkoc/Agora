@@ -875,6 +875,52 @@ What the table says and does not say:
 - The hub start is of an empty hub. A hub with a large event log pays the replay (see "Hub cold start against history size" above).
 - The frame figures are software frames in headless Chrome (`PERF_HEADED=1` was not run: nobody was at the machine).
 
+### What the window's main thread does while other panes flood (t-10970, 2026-12-19, gmktec)
+
+The two misses of the Linux row above, traced: a release build of `deabf8ebe`, headless Chrome for Testing 159 on gmktec,
+`perf-panes.mjs 32` with `PERF_ECHO_PANES=4`, `PERF_SPLIT` and the new `PERF_CHROME_TRACE` (a Chromium timeline and JS-sampler trace
+of the four-pane flood and of the keys typed while three flood). Other projects' test runs shared the machine (load average 5 to 18),
+so single figures move by about a third between runs; every comparison below was interleaved.
+
+**The script added work of its own.** It read the panes with `innerText`, which makes the page compute style and layout:
+`waitForFunction` polled every flooding pane's text on each animation frame until the floods ended, and the echo step polled the
+three flooding panes the same way. In the first trace, half of all style work (352 of 672 ms) ran inside those reads. The script
+now reads `textContent`, which needs neither. It also refuses an echo step whose floods ended before its last key (exit status 1):
+on this machine 4 and 8 MB per pane ended within two seconds, so the 0.3.87 row's runs at those sizes timed a quiet window under the
+flooding step's name. That happened at 32 MB per pane once too, and the run was refused.
+
+**The long tasks are new terminals measuring their characters.** In the four-pane flood, 270 of the 339 ms inside tasks over 50 ms
+is xterm's DOM renderer measuring a character's width (`renderRows` → `createRow` → `WidthCache.get` → `_measure`). Each terminal keeps
+its own cache and measures each new character (and each bold or italic one) once, with `offsetWidth`: that forces the page's style
+to be computed, and in the middle of drawing rows it restyles the 360 to 530 elements of the rows already rebuilt, 5 to 10 ms each.
+The flood command's twenty-odd new characters, typed into each pane in turn, gave the four bursts of 60 to 110 ms. Every layout
+switch makes new terminals (24 over one run of the script), so each step pays it again. With the flood running steadily and every
+character measured, there were no tasks over 50 ms at all.
+
+A temporary change confirmed it: each terminal measured the printable ASCII characters (regular and bold) once right after it
+opened, through xterm's private width cache. Interleaved, three runs each:
+
+| Step | Stock: long tasks (longest), max frame | Measured at open |
+| --- | --- | --- |
+| One pane flooding | 0 to 1 (62 to 78 ms), 33 to 83 ms | none, 17 to 33 ms |
+| Four panes flooding | 3 (81 to 116 ms), 117 ms | none, 33 to 67 ms |
+| Six panes flooding | 2 (93 to 114 ms), 117 to 133 ms | none, 33 to 50 ms |
+| Six panes' rate together | 75 to 91 MB/s | 83 to 100 MB/s |
+
+That change is not a fix: measuring 190 characters one by one took 50 to 800 ms for each terminal as it opened (1 to 4 ms each).
+A fix has to measure in one go: lay out all the characters' spans together, read every width after a single layout, and put
+them into the cache. xterm has no API for that, so it would use the cache's private fields (a test can pin them to the xterm version
+in use) or a patch to xterm. It has to run again after a font or character-size change, because those empty the cache.
+
+**The echo against flooding panes is a separate cost.** The same measuring at open did not move it (p95 62 to 101 ms against 68 to
+76 stock). Its trace has no task over 50 ms. The page's main thread was busy half to two thirds of the time (46 and 64 % in two traces): style recalculation of the DOM
+renderer's rows was the largest item (1.1 s of 6.5 s), then xterm's parsing (0.9 s), then receiving the WebSocket messages (0.8 s),
+then painting (about 0.6 s). `PERF_SPLIT` has both legs growing: out → back p50 2 to 6 ms, p95 25 to 60 ms (1 to 4 quiet). The echo waits
+behind the other panes' bytes in flight, which are paid for only once xterm has parsed them (ADR-0139). Back → drawn p50 22 to 31 ms,
+p95 50 to 93 ms (13 to 25 / 32 to 34 quiet). Holding or gathering the other panes was tried before and did not help (t-3175, t-3204).
+That leaves the graphics-card renderer, which has none of the rows' style, layout or paint, and which this script cannot measure
+yet (it reads the rows' text).
+
 ### Binary size with web assets
 
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
