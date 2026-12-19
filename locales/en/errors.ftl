@@ -69,6 +69,7 @@ agent-sandbox_unavailable = This machine is set to confine agents ({ $level }), 
         [writable_has_links] {" "}A file it may write also has another name in a different place (a hard link), so writing it would change that place too. Remove that link (or replace it with a copy) and start it again. Links inside node_modules, target and .git are not checked.
         [worktree_not_folder] {" "}Its folder is no longer a plain folder (something, such as a link, was put in its place).
         [window_station_refused] {" "}This machine's desktop session could not be opened to it, which its programs need to start.
+        [program_folder_overlap] {" "}A folder it would write lies in a program folder that is kept open to every confined agent, or holds one. Run `agora confinement forget-programs` to close those folders, then start it again.
        *[other] {""}
     }
 agent-not_authenticated = { $kind } is not signed in on machine { $node_id }.

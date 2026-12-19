@@ -837,6 +837,13 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
                 confinementcmd::confinement(say, op, o.positional.first().map(String::as_str))
             })
         }
+        // ADR-0050 Amendment F (t-10854): takes back every program tree kept open to confined agents (Windows).
+        ["confinement", "forget-programs"] => Box::new(|say, o| {
+            confinementcmd::forget_programs(
+                say,
+                &o.data.clone().unwrap_or_else(|| home().join("data")),
+            )
+        }),
         // t-2858 (ADR-0050 Amendment B, decision 2): the person fits one folder for confined agents on purpose (Windows).
         ["confinement", "prepare-folder"] => Box::new(|say, o| {
             confinementcmd::prepare_folder(say, o.positional.first().map(String::as_str), o.undo)
@@ -1128,6 +1135,9 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("confined-held-old-keeper", _) => key!("doctor-confined-held-old-keeper"),
         ("confined-held-no-step-keeper", _) => key!("doctor-confined-held-no-step-keeper"),
         ("hook-grant-kept", _) => key!("doctor-hook-grant-kept"),
+        ("program-read-kept", Status::Ok) => key!("doctor-program-read-kept"),
+        ("program-read-kept", _) => key!("doctor-program-read-kept-incomplete"),
+        ("program-reads-unreadable", _) => key!("doctor-program-reads-unreadable"),
         ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
         ("confined-namespaces-profile-moved", _) => {
             key!("doctor-confined-namespaces-profile-moved")

@@ -67,6 +67,30 @@ pub(crate) fn hook_grants_kept(data_dir: &std::path::Path) -> Vec<Check> {
         .collect()
 }
 
+/// ADR-0050 Amendment F (t-10854): `program-read-kept` (detail: the folder) for each program tree the machine keeps open to its
+/// confined agents' program readers SID (Windows). A note, so the owner sees what every confined agent may read; a Warn for one whose
+/// grant was started and not seen through (the next confined start that reads it grants it again). `program-reads-unreadable` when the
+/// file cannot be read.
+pub(crate) fn program_reads_kept(data_dir: &std::path::Path) -> Vec<Check> {
+    match agora_platform::program_reads_kept(&data_dir.join(crate::sandbox::PROGRAM_READERS_FILE)) {
+        Ok(kept) => kept
+            .into_iter()
+            .map(|k| {
+                let status = if k.complete { Status::Ok } else { Status::Warn };
+                check("program-read-kept", status, k.path.display().to_string())
+            })
+            .collect(),
+        Err(_) => vec![check(
+            "program-reads-unreadable",
+            Status::Warn,
+            data_dir
+                .join(crate::sandbox::PROGRAM_READERS_FILE)
+                .display()
+                .to_string(),
+        )],
+    }
+}
+
 /// ADR-0189: `board-project-former-id` (detail: the id the board's store keeps a project under; `now`: the id this machine gives it now)
 /// for each project the board left under a former id because the board already holds the project under its id now: never folded
 /// silently, never merged.
@@ -480,6 +504,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     }
     out.extend(board_rows_aside(&inputs.data_dir));
     out.extend(hook_grants_kept(&inputs.data_dir));
+    out.extend(program_reads_kept(&inputs.data_dir));
     out.extend(board_rows_aside_near_full(&inputs.data_dir));
     out.extend(board_project_former_id(&inputs.data_dir));
 

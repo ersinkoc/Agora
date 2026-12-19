@@ -323,6 +323,47 @@ fn node_replaced_check(
     })
 }
 
+/// `agora confinement forget-programs` (ADR-0050 Amendment F, t-10854): takes the program readers entry off every program tree the
+/// node keeps open to its confined agents (Windows), each checked to be the folder that was granted, and says what it did with each.
+/// Refused while a confined agent runs (stop them first); nothing to do elsewhere than Windows or where nothing is kept.
+pub(crate) fn forget_programs(say: &Say, data_dir: &Path) -> ExitCode {
+    let file = data_dir.join(agora_node::sandbox::PROGRAM_READERS_FILE);
+    match agora_platform::forget_program_reads(&file) {
+        Ok(done) => {
+            let each = [
+                (&done.forgotten, key!("cli-confinement-programs-forgotten")),
+                (&done.gone, key!("cli-confinement-programs-gone")),
+                (&done.replaced, key!("cli-confinement-programs-replaced")),
+                (&done.failed, key!("cli-confinement-programs-failed")),
+            ];
+            for (paths, sentence) in each {
+                for p in paths {
+                    say.out(sentence, &[("path", p.display().to_string().into())]);
+                }
+            }
+            if each.iter().all(|(paths, _)| paths.is_empty()) {
+                say.out(key!("cli-confinement-programs-none"), &[]);
+            }
+            if done.failed.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            say.err(key!("cli-confinement-programs-agents-running"), &[]);
+            ExitCode::from(1)
+        }
+        Err(_) => {
+            say.err(
+                key!("cli-confinement-programs-unreadable"),
+                &[("path", file.display().to_string().into())],
+            );
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// Where `prepare-folder` keeps what each folder had before (t-2858): one line per folder it changed, `PATH\tBEFORE\tAFTER` (the
 /// folder resolved; its permissions before, which `--undo` puts back; and what the fit left, empty until known). In the node's home,
 /// which confined agents are not given. Windows names and SDDL hold no tab or line break. Read, changed and written whole, with no lock:

@@ -8,7 +8,7 @@ cli-usage =
       agora status
       agora down [--agents]
       agora service install|remove|status
-      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo]
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs
       agora node run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--option KİMLİK]... [--prompt METİN] [--accept-project-id-change] [--socket YOL]
@@ -260,6 +260,9 @@ doctor-hook-grant-kept = { $reason ->
     [version-1] Kısıtlı bir ajanın, yerel hizmetin daha eski bir sürümünden kalan hooks dosyası izni ({ $detail }) olduğu gibi bırakıldı: o sürüm çalışmayı hangi sürecin tuttuğunu kaydetmedi; yerel hizmet çalışmanın bittiğini kanıtlayamadığı için hiçbir şeyi değiştirmiyor. Yeni bir başlatma onu kullanmaz.
    *[other] Kısıtlı bir ajanın hooks dosyası izninin kaydı ({ $detail }) okunamıyor; bu yüzden yerel hizmet onun için hiçbir şeyi değiştirmiyor. Yeni bir başlatma onu kullanmaz.
 }
+doctor-program-read-kept = Bu makinedeki her kısıtlı ajan { $detail } klasörünü okuyabilir: kısıtlı ajanlarının çalıştırdığı bir programın klasörü; kısıtlı bir başlatma her seferinde içindeki her dosyadan geçmesin diye açık tutuluyor. `agora confinement forget-programs` onu yeniden kapatır.
+doctor-program-read-kept-incomplete = { $detail } klasörünü kısıtlı ajanlara açmaya başlandı ve bitirilmedi, bu yüzden bir kısmı açık, bir kısmı kapalı olabilir. Bu programı çalıştıran bir sonraki kısıtlı başlatma işi bitirir; `agora confinement forget-programs` onu yeniden kapatır.
+doctor-program-reads-unreadable = Kısıtlı ajanlara açık tutulan program klasörlerinin listesi ({ $detail }) okunamıyor, bu yüzden her başlatmada yeniden açılıyorlar.
 # K19: needs a native read.
 doctor-shutdown-notice-missing = Bu makine kapanırken ya da yeniden başlarken yerel hizmete haber vermiyor (sistem veriyolunda logind yok; bir konteynerde ya da systemd'siz bir sistemde olduğu gibi): yerel hizmet durumunu yalnızca durması istendiğinde kaydeder, bu yüzden o anda yazmakta olduğu şey yarım kalabilir.
 doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent }'i). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.
@@ -1624,6 +1627,13 @@ doctor-trusted-alternates-unreadable = Yerel hizmetin güvenilen Git nesne depol
 cli-confinement-enabled = { $file } yazıldı ve yüklendi: { $program } programının her kısıtlı ajana kendine ait bir kullanıcı ve bağlama ad alanı vermesine izin veriyor, başka hiçbir şeyi değiştirmiyor. Kısıtlı ajanlar yerel hizmetin bir sonraki başlangıcından itibaren kendilerine ait bir /dev/shm alır (yerel hizmeti yeniden başlatın). Bir güncelleme { $program } programını taşırsa bunu yeniden çalıştırın; `agora doctor` ne zaman gerektiğini söyler.
 cli-confinement-disabled = Agora'nın AppArmor profili kaldırıldı. Kısıtlı ajanlar yerel hizmetin bir sonraki başlangıcından itibaren eskisi gibi başlar.
 cli-confinement-none = Kaldırılacak bir Agora AppArmor profili yok.
+cli-confinement-programs-forgotten = { $path } kısıtlı ajanlara yeniden kapatıldı.
+cli-confinement-programs-gone = { $path } artık yok: listeden çıkarıldı.
+cli-confinement-programs-replaced = { $path } artık açılan klasör değil, başka bir klasör; izinleri olduğu gibi bırakıldı: listeden çıkarıldı.
+cli-confinement-programs-failed = { $path } kısıtlı ajanlara kapatılamadı: şu anda izinlerini değiştiremezsiniz. Listede kalıyor; bunu daha sonra yeniden çalıştırın.
+cli-confinement-programs-none = Kısıtlı ajanlara açık tutulan bir program klasörü yok.
+cli-confinement-programs-agents-running = Kısıtlı ajanlar çalışıyor: önce onları durdurun ("agora down --agents"), sonra bunu yeniden çalıştırın. Hiçbir şey değiştirilmedi.
+cli-confinement-programs-unreadable = Kısıtlı ajanlara açık tutulan program klasörlerinin listesi ({ $path }) okunamıyor. Hiçbir şey değiştirilmedi.
 cli-confinement-folder-fits = { $path } kısıtlı ajanlara zaten uygun: hiçbir şey değiştirilmedi.
 cli-confinement-folder-fitted = { $path } klasörünün ve içinde izinlerini ondan alan her şeyin izinleri değiştirildi: artık yalnızca siz, SYSTEM ve Administrators kullanabilir (Authenticated Users ya da Users gibi diğer hesaplar sahip oldukları erişimi kaybeder) ve klasör izinlerini üstündeki klasörden almıyor.
     Önce: { $before }

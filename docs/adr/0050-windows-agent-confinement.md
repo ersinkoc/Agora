@@ -358,8 +358,8 @@ If (1) fails, neither option is built and a confined Windows agent's hooks stay 
 ## Amendment F (Accepted, 2026-12-19, t-10840) — One lasting SID that reads the agents' programs
 
 Status: Accepted, the maintainer, 2026-12-19 ("evet önerine onay", relayed by agent-224, about 00:55); the earlier status was
-Proposed. Built as t-10854, before t-6630 (Windows confinement on real agents and its default), as the recommendation below says. Not
-built yet: nothing below changes the token until t-10854 lands.
+Proposed. Built as t-10854 (2026-12-19, white/agent-134; see the build note below), before t-6630 (Windows confinement on real agents
+and its default), as the recommendation below says.
 
 **Why.** A confined agent named by a bare name reads its program's folder, and an npm shim's one package as a tree (agent-113's option
 A, 1852b787d). The tree is granted to the run's own SID: Windows writes an inherited entry on every file at the start and takes it
@@ -408,6 +408,44 @@ SID per kind): narrower, but a kind's SID must reach every start of that kind, w
 **Recommendation: build it before Windows confinement is on by default, not now.** While confinement stays off in every build, no
 person pays the walk; when it is turned on, a confined npm tool must not take seconds to start. Until then the measurement stands in the
 follow-up.
+
+**Build note (t-10854, 2026-12-19).** Built as written, with these choices (`crates/agora-platform/src/winconfine.rs`, "Amendment F"):
+- **What is kept.** `Sandbox::programs`, of `read`: a path-named program's folder and an npm shim's one package, each judged by the
+  node's program-folder refusals (`program_folder_opened`). The platform also leaves to the run a tree at, below or above a folder the
+  run may write (its worktree, its temp folder), and a tree in a git checkout or holding one directly below it (a project's own
+  program, so no project folder is ever kept). A bare-named program's own folder stays read on itself only (`read_here`), per run.
+- **A later run** (agent-249's read): a folder any run would write that lies in, or holds, a tree on the list, whoever kept it, refuses
+  that start before anything changes (`agent.sandbox_unavailable`, reason `program_folder_overlap`): its worktree would take the tree's
+  entry and be read by every confined agent, or it could change the programs they run.
+- **Where.** The SID and the list are one owner-only file, `<data>/program-readers`, made at the first confined start that keeps a tree
+  (never while confinement is off). Lines: `sid`, then `kept` or `pending`, the folder's volume serial and file ID, and its path.
+- **The token.** The SID joins the restricting list (after the agent's SID, before `Everyone` and `Users`) only for a run that reads a
+  kept tree; it is in no default DACL, window station, socket, label, ledger or mesh object.
+- **Granting.** Under the ledger lock, the folder is opened as itself (no link or junction followed) and held without delete sharing, so
+  it cannot be renamed or replaced meanwhile. It is granted again unless the list holds it as `kept` with the same file ID **and** its
+  DACL still carries the SID's own inheritable read entry: a grant cut short (`pending`) and a folder that npm replaced by a rename
+  (measured: a folder moved in carries no entry) are both granted again at the next start. Files added in place inherit the entry
+  (measured). A tree whose permissions the user may not change is left to the run, as before.
+- **Taking it back.** `agora confinement forget-programs` refuses while a node's confined agent runs (its reads would go from under
+  it), then opens each listed folder as itself and takes the entry off only where the file ID is the one recorded; a folder gone or
+  replaced is dropped from the list and left as it is. A folder that npm replaced by a rename keeps the entry on the old object, which
+  npm deletes; the list no longer names it. No uninstall step or machine-identity change exists to run it from: the person runs it.
+- **Measured on WHITE** (release build, a confined start and end with one synthetic package tree in a scratch folder):
+
+  | Files | The run's own grant: start / end | Kept, first start / end | Kept, later start / end | forget |
+  | --- | --- | --- | --- | --- |
+  | 2,000 | 190 ms / 188 ms | 200 ms / 2 ms | 3 ms / 2 ms | 189 ms |
+  | 20,000 | 2.12–2.16 s / 1.87–1.88 s | 2.07–2.30 s / 2–3 ms | 3–10 ms / 2 ms | 1.89–2.11 s |
+
+  The second 20,000 row's 10 ms later start includes the check of a later run's write grants against every kept tree (below).
+- **Tests** (Windows, `program_readers_tests`): a kept tree is granted to the SID and not the run's, is in no ledger, survives the run's
+  end, is read by the run and by another agent, takes a file added in place, and is forgotten; the token's restricting list and default
+  DACL; a tree inside or holding a write grant is the run's own; a folder replaced by a rename is granted again and forget leaves a
+  stranger under the recorded name alone; a pending grant is redone; no file is made without a tree; a program in a git checkout is
+  the run's own; a later start writing in or above a kept tree is refused and leaves no ledger; a folder in the tree whose permissions
+  the user may not change never takes the entry, and an entry the root took is always listed (measured: `SetNamedSecurityInfoW`
+  passes over such a folder and reports success, so a grant refused after the root is written stays `pending` only in theory, which
+  the code covers: after any failure the line is dropped only when the root, read through the held handle, carries no entry).
 
 ## Revised decision
 

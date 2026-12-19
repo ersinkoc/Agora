@@ -673,6 +673,10 @@ impl SandboxPolicy {
     }
 }
 
+/// ADR-0050 Amendment F: below the node's data folder, the owner-only file holding the machine's program readers SID and the program
+/// trees kept open to it (`agora confinement forget-programs` takes them back).
+pub const PROGRAM_READERS_FILE: &str = "program-readers";
+
 const AGENT_TEMP_PREFIX: char = 'a';
 const AGENT_TEMP_DIGEST_LEN: usize = 7;
 
@@ -895,6 +899,10 @@ impl SandboxPolicy {
         };
         // The agent's own program folder, when it is named by path (never a filesystem root).
         let mut read_here = Vec::new();
+        // ADR-0050 Amendment F: of those, the program trees a Windows node keeps open to its program readers SID, each judged as a
+        // program's own folder by `program_folder_opened` (one refused there is still read by this run alone, as before).
+        let mut programs = Vec::new();
+        let home = crate::usage_files::home_dir();
         if program.contains(['/', std::path::MAIN_SEPARATOR]) {
             if let Some(dir) = Path::new(program).parent() {
                 // Never a filesystem root, as written or once `..` and links are resolved (`/tmp/..` is `/`).
@@ -903,18 +911,33 @@ impl SandboxPolicy {
                     && canonical(dir).parent().is_some()
                 {
                     read.push(dir.to_path_buf());
+                    if self
+                        .program_folder_opened(Path::new(program), home.as_deref())
+                        .is_some()
+                    {
+                        programs.push(dir.to_path_buf());
+                    }
                 }
             }
-        } else if let Some((dir, package)) =
-            self.bare_program_reads(program, crate::usage_files::home_dir().as_deref())
-        {
+        } else if let Some((dir, package)) = self.bare_program_reads(program, home.as_deref()) {
             read_here.push(dir);
-            read.extend(package);
+            if let Some(package) = package {
+                if self
+                    .program_folder_opened(&package.join("package.json"), home.as_deref())
+                    .is_some()
+                {
+                    programs.push(package.clone());
+                }
+                read.push(package);
+            }
         }
+        let program_readers = self.data_dir.as_ref().map(|d| d.join(PROGRAM_READERS_FILE));
         read.extend(self.read.iter().cloned());
         if agora_platform::NARROW_GIT_WRITES {
             let mut sb = self.narrow_profile(kind, needs, worktree, read);
             sb.read_here = read_here;
+            sb.programs = programs;
+            sb.program_readers = program_readers;
             return sb;
         }
         let mut write = vec![worktree.to_path_buf(), PathBuf::from("/tmp")];
@@ -951,6 +974,8 @@ impl SandboxPolicy {
         // the agent turned into a link stays closed.
         sb.reopen = vec![worktree.to_path_buf()];
         sb.read_here = read_here;
+        sb.programs = programs;
+        sb.program_readers = program_readers;
         sb
     }
 

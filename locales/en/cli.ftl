@@ -8,7 +8,7 @@ cli-usage =
       agora status
       agora down [--agents]
       agora service install|remove|status
-      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo]
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs
       agora node run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--option ID]... [--prompt TEXT] [--accept-project-id-change] [--socket PATH]
@@ -264,6 +264,9 @@ doctor-hook-grant-kept = { $reason ->
     [version-1] A confined agent's hooks file grant ({ $detail }) from an earlier version of the local service is kept as it was: that version did not record which process held the run, so the local service cannot prove the run is over and changes nothing. No new start uses it.
    *[other] The record of a confined agent's hooks file grant ({ $detail }) cannot be read, so the local service changes nothing for it. No new start uses it.
 }
+doctor-program-read-kept = Every confined agent on this machine may read { $detail }: a program's folder its confined agents run from, kept open so that a confined start does not go through every file in it each time. `agora confinement forget-programs` closes it again.
+doctor-program-read-kept-incomplete = Opening { $detail } to confined agents was started and not finished, so some of it may be open and some not. The next confined start that runs this program finishes it; `agora confinement forget-programs` closes it again.
+doctor-program-reads-unreadable = The list of program folders kept open to confined agents ({ $detail }) cannot be read, so they are opened again for each start.
 # K19: Linux without logind: no shutdown notice reaches the node.
 doctor-shutdown-notice-missing = This machine does not tell the local service when it shuts down or restarts (no logind on the system bus, as in a container or a system without systemd): the local service saves its state only when it is told to stop, so what it was writing at that moment can be cut short.
 doctor-disk-low = The disk that holds { $detail } has only { $free } GB free ({ $percent }% of it). A local service cannot start on a full disk, and one that runs loses what it cannot save. Free some space on that disk.
@@ -1671,6 +1674,13 @@ doctor-trusted-alternates-unreadable = The local service’s trusted Git alterna
 cli-confinement-enabled = Wrote and loaded { $file }: it lets { $program } give each confined agent a user and mount namespace of its own, and changes nothing else. Confined agents get a /dev/shm of their own from the local service’s next start (restart it). After an update moves { $program }, run this again; `agora doctor` says when.
 cli-confinement-disabled = Removed Agora's AppArmor profile. Confined agents start as before from the local service’s next start.
 cli-confinement-none = There is no AppArmor profile of Agora's to remove.
+cli-confinement-programs-forgotten = Closed { $path } to confined agents again.
+cli-confinement-programs-gone = { $path } is no longer there: taken off the list.
+cli-confinement-programs-replaced = { $path } is another folder now than the one that was opened, so its permissions were left as they are: taken off the list.
+cli-confinement-programs-failed = { $path } could not be closed to confined agents: you may not change its permissions now. It stays on the list; run this again later.
+cli-confinement-programs-none = No program folder is kept open to confined agents.
+cli-confinement-programs-agents-running = Confined agents are running: stop them first ("agora down --agents"), then run this again. Nothing was changed.
+cli-confinement-programs-unreadable = The list of program folders kept open to confined agents ({ $path }) cannot be read. Nothing was changed.
 cli-confinement-folder-fits = { $path } already fits confined agents: nothing was changed.
 cli-confinement-folder-fitted = Changed the permissions of { $path } and of everything in it that takes them from it: only you, SYSTEM and Administrators may use it now (other accounts, such as Authenticated Users or Users, lose the access they had), and it no longer takes permissions from the folder above.
     Before: { $before }

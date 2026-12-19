@@ -2634,6 +2634,9 @@ pub(crate) struct Confinement {
     ledger: PathBuf,
     token: Token,
     git_config: Option<PathBuf>,
+    /// ADR-0050 Amendment F: the program trees this run reads through the program readers SID; never taken back at its end.
+    #[cfg_attr(not(test), allow(dead_code))]
+    kept_programs: Vec<PathBuf>,
 }
 
 impl Confinement {
@@ -2662,10 +2665,51 @@ impl Confinement {
         let spawn = random_numbers()?;
         let ledger = dir.join(format!("{sid_text}-{:08x}{:08x}.acl", spawn[0], spawn[1]));
         let git_config = sandbox.git_config_file();
+        // ADR-0050 Amendment F: program trees read through the machine's program readers SID, granted once and kept, so they are no
+        // part of this run's own grants (nor of its ledger). One that cannot be kept is granted to the run, as before.
+        // A folder this run writes never lies in, or holds, a kept tree, whoever kept it: it would take the tree's entry and be read by
+        // every confined agent that reads programs, or let this agent change the programs they run. Refused before anything changes.
+        if let Some(listed) = sandbox
+            .program_readers
+            .as_ref()
+            .and_then(|f| ProgramReaders::read(f).ok().flatten())
+        {
+            // Only folders that exist are compared: a folder made later is made by the node below one checked here (the worktree, its
+            // temp folder under %TEMP%), and a kept tree can never hold %TEMP% (`program_folder_opened` refuses it).
+            if sandbox
+                .write
+                .iter()
+                .any(|w| w.exists() && listed.roots.iter().any(|root| nested(w, &root.path)))
+            {
+                return Err(refused(SandboxRefusal::ProgramFolderOverlap));
+            }
+        }
+        let mut readers = match (&sandbox.program_readers, sandbox.programs.is_empty()) {
+            (Some(file), false) => match ProgramReaders::open(file) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    if first_time_left_out(file) {
+                        eprintln!(
+                            "agora-platform: confinement: program readers file {} unusable, trees granted per run: {e}",
+                            file.display()
+                        );
+                    }
+                    None
+                }
+            },
+            _ => None,
+        };
+        let kept: Vec<PathBuf> = match readers.as_mut() {
+            Some(r) => keepable_programs(sandbox)
+                .into_iter()
+                .filter(|p| p.exists() && r.keep(p))
+                .collect(),
+            None => Vec::new(),
+        };
         // Folders that exist, read ones first; a folder that is also writable keeps the stronger entry.
         let mut wanted: Vec<(PathBuf, u32)> = Vec::new();
         for p in &sandbox.read {
-            if p.exists() && !sandbox.write.contains(p) {
+            if p.exists() && !sandbox.write.contains(p) && !kept.contains(p) {
                 wanted.push((p.clone(), READ_MASK));
             }
         }
@@ -2712,7 +2756,7 @@ impl Confinement {
         let here_folders: Vec<PathBuf> = sandbox
             .read_here
             .iter()
-            .filter(|p| p.is_dir() && !all.contains(p))
+            .filter(|p| p.is_dir() && !all.contains(p) && !kept.contains(p))
             .fold(Vec::new(), |mut v, p| {
                 if !v.contains(p) {
                     v.push(p.clone());
@@ -2724,6 +2768,8 @@ impl Confinement {
             .map(|dir| (dir.clone(), direct_files(dir)))
             .collect();
         let mut destinations = all.clone();
+        // A kept tree's folders above it still get this run's traverse entries, as every granted folder's do.
+        destinations.extend(kept.iter().cloned());
         destinations.extend(git_config.iter().cloned());
         // ADR-0050 Amendment D (t-10581): the folders above the node's hooks folder get traversal only, recorded in this ledger as every
         // ancestor is; the hooks folder and the file below it get the run's settings grant by handle (`grant_hook_settings`).
@@ -2800,6 +2846,7 @@ impl Confinement {
             ledger,
             token: Token(null_mut()),
             git_config: None,
+            kept_programs: Vec::new(),
         };
         // Every path is recorded in `confinement` *before* it is changed: on failure `confinement` is dropped, which undoes whatever was
         // added so far, including a change that went half through.
@@ -2928,7 +2975,14 @@ impl Confinement {
                 return Err(refused(SandboxRefusal::WindowStationRefused));
             }
         }
-        confinement.token = restricted_token(&confinement.sid)?;
+        confinement.token = restricted_token(
+            &confinement.sid,
+            readers
+                .as_ref()
+                .filter(|_| !kept.is_empty())
+                .map(|r| &r.sid),
+        )?;
+        confinement.kept_programs = kept;
         Ok(confinement)
     }
 
@@ -3321,12 +3375,388 @@ fn set_default_dacl(token: HANDLE, sddl: &str) -> io::Result<()> {
     }
 }
 
+// ADR-0050 Amendment F (t-10854): one lasting "program readers" SID per machine. A program tree (a path-named program's folder, an
+// npm shim's one package: `Sandbox::programs`) is granted to it once and kept, so the walk over the tree is paid at the first confined
+// start only, not at every start and end. The SID is in a confined token's restricting list only while that run reads such a tree; no
+// default DACL, window station, socket, label or mesh object ever names it.
+
+/// The first line of the program readers file: the SID.
+const READERS_SID_LINE: &str = "sid";
+/// A tree whose grant went through.
+const READERS_KEPT_LINE: &str = "kept";
+/// A tree whose grant was started and not yet seen through (a crash in the walk): granted again at the next start, taken back by
+/// `forget-programs` all the same.
+const READERS_PENDING_LINE: &str = "pending";
+
+/// One tree on the program readers list: whether its grant went through, the folder's identity when it was granted (volume serial,
+/// file ID), and its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeptRoot {
+    done: bool,
+    id: (u64, u128),
+    path: PathBuf,
+}
+
+/// The machine's program readers SID and its list of kept trees, in one owner-only file the node names
+/// (`Sandbox::program_readers`), so the two never part.
+struct ProgramReaders {
+    file: PathBuf,
+    sid_text: String,
+    sid: Sid,
+    roots: Vec<KeptRoot>,
+}
+
+impl ProgramReaders {
+    /// The file as it is; `None` when there is none.
+    fn read(file: &Path) -> io::Result<Option<Self>> {
+        match std::fs::read_to_string(file) {
+            Ok(text) => Self::parse(file, &text).map(Some),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The file, made with a fresh SID and no tree when there is none.
+    fn open(file: &Path) -> io::Result<Self> {
+        if let Some(r) = Self::read(file)? {
+            return Ok(r);
+        }
+        let sid_text = random_sid_string()?;
+        let made = Self {
+            file: file.to_path_buf(),
+            sid: Sid::from_string(&sid_text)?,
+            sid_text,
+            roots: Vec::new(),
+        };
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        made.save()?;
+        Ok(made)
+    }
+
+    fn parse(file: &Path, text: &str) -> io::Result<Self> {
+        let mut sid_text = None;
+        let mut roots = Vec::new();
+        for line in text.lines() {
+            let mut fields = line.splitn(3, '\t');
+            match (fields.next(), fields.next(), fields.next()) {
+                (Some(READERS_SID_LINE), Some(sid), None) if sid_text.is_none() => {
+                    sid_text = Some(sid.to_string());
+                }
+                (
+                    Some(state @ (READERS_KEPT_LINE | READERS_PENDING_LINE)),
+                    Some(id),
+                    Some(path),
+                ) => {
+                    if let Some(id) = parse_object_id(id) {
+                        roots.push(KeptRoot {
+                            done: state == READERS_KEPT_LINE,
+                            id,
+                            path: path_from_ledger(path),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        let sid_text = sid_text
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no program readers SID"))?;
+        Ok(Self {
+            file: file.to_path_buf(),
+            sid: Sid::from_string(&sid_text)?,
+            sid_text,
+            roots,
+        })
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let mut text = format!("{READERS_SID_LINE}\t{}\n", self.sid_text);
+        for r in &self.roots {
+            let state = if r.done {
+                READERS_KEPT_LINE
+            } else {
+                READERS_PENDING_LINE
+            };
+            text.push_str(&format!(
+                "{state}\t{:x}:{:x}\t{}\n",
+                r.id.0,
+                r.id.1,
+                ledger_path(&r.path)
+            ));
+        }
+        crate::write_private(&self.file, text.as_bytes())
+    }
+
+    fn position(&self, path: &Path) -> Option<usize> {
+        let key = line_key(&ledger_path(path));
+        self.roots
+            .iter()
+            .position(|r| line_key(&ledger_path(&r.path)) == key)
+    }
+
+    /// Records `path` (with `id`) as granted (`done`) or being granted, in the file at once.
+    fn record(&mut self, path: &Path, id: (u64, u128), done: bool) -> io::Result<()> {
+        let root = KeptRoot {
+            done,
+            id,
+            path: path.to_path_buf(),
+        };
+        match self.position(path) {
+            Some(i) => self.roots[i] = root,
+            None => self.roots.push(root),
+        }
+        self.save()
+    }
+
+    fn drop_root(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(i) = self.position(path) {
+            self.roots.remove(i);
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Grants the tree at `path` to the SID and keeps it, unless it carries the grant already. `true` when the tree is (now) read
+    /// through this SID; `false` sends it back to the run's own grant (a tree whose permissions the user may not change, a link, a
+    /// folder that cannot be opened as itself, or a grant that failed).
+    fn keep(&mut self, path: &Path) -> bool {
+        // Held over the check and the walk: the folder cannot be renamed or replaced under the grant (no FILE_SHARE_DELETE).
+        let Some((root, id)) = open_kept_root(path) else {
+            return false;
+        };
+        let listed = self
+            .position(path)
+            .is_some_and(|i| self.roots[i].done && self.roots[i].id == id);
+        if listed && has_kept_read(&root, self.sid.0) {
+            return true;
+        }
+        // Journalled before the walk, so a crash in it leaves a tree that the next start grants again and that forget takes back.
+        if self.record(path, id, false).is_err() {
+            return false;
+        }
+        match change_acl(path, self.sid.0, READ_MASK, true) {
+            Ok(()) => self.record(path, id, true).is_ok(),
+            Err(e) => {
+                if first_time_left_out(path) {
+                    eprintln!(
+                        "agora-platform: confinement: program read grant on {} left to the run: {e}",
+                        path.display()
+                    );
+                }
+                // The walk may have written the root (and some of the tree) before it was refused further down (agent-249's read):
+                // the line is dropped only when the root, looked at through the handle still held, carries no entry of the SID.
+                // Otherwise it stays listed as pending, so the next start grants it again and forget takes it back.
+                if !has_kept_read(&root, self.sid.0) {
+                    let _ = self.drop_root(path);
+                }
+                drop(root);
+                false
+            }
+        }
+    }
+}
+
+fn parse_object_id(text: &str) -> Option<(u64, u128)> {
+    let (volume, file) = text.split_once(':')?;
+    Some((
+        u64::from_str_radix(volume, 16).ok()?,
+        u128::from_str_radix(file, 16).ok()?,
+    ))
+}
+
+/// The folder at `path` opened as itself (never a link or junction followed), shared for reading and writing but not for deleting, so
+/// it cannot be renamed or replaced while the handle is open, with its identity. `None` for anything that is not a plain folder.
+fn open_kept_root(path: &Path) -> Option<(std::fs::File, (u64, u128))> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    // READ_CONTROL (the DACL) and the attributes.
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0x0002_0000 | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let info = crate::windows::file_info(&file).ok()?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0
+        || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return None;
+    }
+    let id = crate::windows::volume_file_id(&file).ok()?;
+    Some((file, id))
+}
+
+/// Whether the folder open as `root` carries the SID's own read entry, passed to everything below it (not inherited from above).
+fn has_kept_read(root: &std::fs::File, sid: PSID) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    let (mut dacl, mut descriptor) = (null_mut::<ACL>(), null_mut());
+    // SAFETY: a live handle with READ_CONTROL; out pointers freed below.
+    let err = unsafe {
+        GetSecurityInfo(
+            root.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    let mut found = false;
+    if err == 0 && !dacl.is_null() {
+        // SAFETY: a valid ACL from the call above.
+        let count = unsafe { (*dacl).AceCount };
+        for i in 0..u32::from(count) {
+            let mut ace = null_mut();
+            // SAFETY: index within AceCount.
+            if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+                continue;
+            }
+            // SAFETY: every ACE starts with an ACE_HEADER. Type 0 is allowed; flags: OBJECT_INHERIT 0x1, CONTAINER_INHERIT 0x2,
+            // INHERITED 0x10.
+            let header = unsafe { &*(ace.cast::<ACE_HEADER>()) };
+            if header.AceType != 0 || header.AceFlags & 0x10 != 0 || header.AceFlags & 0x3 != 0x3 {
+                continue;
+            }
+            // SAFETY: type 0 is an ACCESS_ALLOWED_ACE.
+            let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
+            let ace_sid: PSID = (&allowed.SidStart as *const u32).cast_mut().cast();
+            // SAFETY: both are valid SIDs.
+            if allowed.Mask & READ_MASK == READ_MASK && unsafe { EqualSid(ace_sid, sid) } != 0 {
+                found = true;
+                break;
+            }
+        }
+    }
+    if !descriptor.is_null() {
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe { LocalFree(descriptor) };
+    }
+    found
+}
+
+/// Whether `a` and `b` are the same folder or one holds the other, as written or once resolved.
+fn nested(a: &Path, b: &Path) -> bool {
+    let near = |x: &Path, y: &Path| {
+        let (x, y) = (line_key(&ledger_path(x)), line_key(&ledger_path(y)));
+        let (x, y) = (x.trim_end_matches('\\'), y.trim_end_matches('\\'));
+        x == y || x.starts_with(&format!("{y}\\")) || y.starts_with(&format!("{x}\\"))
+    };
+    near(a, b)
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(x), Ok(y)) if near(&x, &y)
+        )
+}
+
+/// Whether `dir` lies in a git checkout (a `.git` in it or a folder above it) or holds one directly below it: a project's own program
+/// (`node_modules\.bin`, a tool in the project) is never kept, so no project folder is opened to every confined agent.
+fn in_or_holds_checkout(dir: &Path) -> bool {
+    dir.ancestors().any(|a| a.join(".git").exists())
+        || std::fs::read_dir(dir)
+            .is_ok_and(|entries| entries.flatten().any(|e| e.path().join(".git").exists()))
+}
+
+/// The program trees of `sandbox` that may be kept: each listed once, read (not written) by this run, and neither at, below nor above
+/// a folder the run may write (its worktree, its private temp folder): a program inside a worktree must never give every confined agent
+/// a lasting read of that worktree, nor in or holding a git checkout. The node has already judged each by `program_folder_opened`'s
+/// refusals.
+fn keepable_programs(sandbox: &Sandbox) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in &sandbox.programs {
+        if !sandbox.read.contains(p)
+            || out.contains(p)
+            || !p.is_absolute()
+            || sandbox.write.iter().any(|w| nested(p, w))
+            || in_or_holds_checkout(p)
+        {
+            continue;
+        }
+        out.push(p.clone());
+    }
+    out
+}
+
+/// ADR-0050 Amendment F, 4: takes the program readers SID's entry off every tree on its list, each opened as itself and checked to be
+/// the folder recorded, and empties the list. Refused (`WouldBlock`) while a node's confined agent runs: its reads would go from under
+/// it.
+pub(crate) fn forget_program_reads(file: &Path) -> io::Result<crate::ProgramReadsForgotten> {
+    let _lock = LedgerLock::acquire();
+    if live_ledgers(&ledger_dir()) {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "confined agents are running",
+        ));
+    }
+    forget_in(file)
+}
+
+fn forget_in(file: &Path) -> io::Result<crate::ProgramReadsForgotten> {
+    let mut done = crate::ProgramReadsForgotten::default();
+    let Some(mut readers) = ProgramReaders::read(file)? else {
+        return Ok(done);
+    };
+    let mut left = Vec::new();
+    for root in std::mem::take(&mut readers.roots) {
+        match open_kept_root(&root.path) {
+            None => done.gone.push(root.path),
+            // Another folder under the recorded name (moved, replaced): its permissions are not ours to change.
+            Some((_, id)) if id != root.id => done.replaced.push(root.path),
+            Some((held, _)) => match change_acl(&root.path, readers.sid.0, READ_MASK, false) {
+                Ok(()) => done.forgotten.push(root.path),
+                Err(_) => {
+                    drop(held);
+                    done.failed.push(root.path.clone());
+                    left.push(root);
+                }
+            },
+        }
+    }
+    readers.roots = left;
+    readers.save()?;
+    Ok(done)
+}
+
+/// ADR-0050 Amendment F: the trees the program readers file lists, read only, for `agora doctor`. Empty where there is no file.
+pub(crate) fn program_reads_kept(file: &Path) -> io::Result<Vec<crate::KeptProgramRead>> {
+    Ok(ProgramReaders::read(file)?
+        .map(|r| {
+            r.roots
+                .into_iter()
+                .map(|root| crate::KeptProgramRead {
+                    path: root.path,
+                    complete: root.done,
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// Whether a ledger in `dir` belongs to a node that still runs (a confined agent of it may run).
+fn live_ledgers(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        e.path().extension().is_some_and(|x| x == "acl")
+            && std::fs::read_to_string(e.path())
+                .ok()
+                .and_then(|t| t.lines().next().map(owner_alive))
+                .unwrap_or(false)
+    })
+}
+
 /// The current process's token, restricted: every privilege dropped, and the restricting list is the agent's SID, `Everyone` and
 /// `Users`. Not the logon SID (t-817 (b)): every normally started process of the user grants it `PROCESS_TERMINATE` (`0x121411`), so
 /// an agent holding it could end the node, the holder and the person's shell (T100), and the session's `Local\` namespace lets it make
 /// objects there. Nor `RESTRICTED` (`S-1-5-12`, ADR-0050 Amendment C as first written): the user's registry hive grants it read. The
 /// window station and desktop, which needed the logon SID, give the agent's own SID what it needs instead (`WINSTA_MASK`).
-fn restricted_token(agent: &Sid) -> io::Result<Token> {
+fn restricted_token(agent: &Sid, readers: Option<&Sid>) -> io::Result<Token> {
     let mut own: HANDLE = null_mut();
     // SAFETY: the pseudo handle of this process and an out pointer.
     if unsafe {
@@ -3344,10 +3774,17 @@ fn restricted_token(agent: &Sid) -> io::Result<Token> {
 
     let everyone = Sid::from_string("S-1-1-0")?;
     let users = Sid::from_string("S-1-5-32-545")?;
-    let list = [agent.0, everyone.0, users.0].map(|sid| SID_AND_ATTRIBUTES {
-        Sid: sid,
-        Attributes: 0,
-    });
+    // ADR-0050 Amendment F: the machine's program readers SID, only for a run that reads a kept program tree.
+    let mut sids = vec![agent.0];
+    sids.extend(readers.map(|r| r.0));
+    sids.extend([everyone.0, users.0]);
+    let list: Vec<SID_AND_ATTRIBUTES> = sids
+        .into_iter()
+        .map(|sid| SID_AND_ATTRIBUTES {
+            Sid: sid,
+            Attributes: 0,
+        })
+        .collect();
     let mut restricted: HANDLE = null_mut();
     // SAFETY: `list` and the SIDs it points to outlive the call.
     let ok = unsafe {
@@ -3415,7 +3852,7 @@ fn confined_can_end(pid: u32) -> io::Result<bool> {
     };
     use windows_sys::Win32::System::Threading::{SetThreadToken, PROCESS_TERMINATE};
     let agent = Sid::from_string(&random_sid_string()?)?;
-    let token = restricted_token(&agent)?;
+    let token = restricted_token(&agent, None)?;
     let mut imp: HANDLE = null_mut();
     // SAFETY: a token made by CreateRestrictedToken (full access) and an out pointer.
     if unsafe {
@@ -3654,7 +4091,7 @@ mod tests {
         let sid = Sid::from_string(&identity).unwrap();
         let other_identity = random_sid_string().unwrap();
         let other_sid = Sid::from_string(&other_identity).unwrap();
-        let token = restricted_token(&sid).unwrap();
+        let token = restricted_token(&sid, None).unwrap();
         let probe = || {
             let (path, settings, sibling) = (path.clone(), settings.clone(), sibling.clone());
             wearing(&token, move || {
@@ -4583,7 +5020,7 @@ mod tests {
         .unwrap();
         set_low_label(&work, true).unwrap();
         let agent_text = random_sid_string().unwrap();
-        let token = restricted_token(&Sid::from_string(&agent_text).unwrap()).unwrap();
+        let token = restricted_token(&Sid::from_string(&agent_text).unwrap(), None).unwrap();
         let mut imp: HANDLE = null_mut();
         // SAFETY: a token made by CreateRestrictedToken (full access) and an out pointer.
         assert!(
@@ -4782,7 +5219,7 @@ mod tests {
     fn the_restricting_list_holds_neither_the_logon_sid_nor_restricted() {
         use windows_sys::Win32::Security::TokenRestrictedSids;
         let agent_text = random_sid_string().unwrap();
-        let token = restricted_token(&Sid::from_string(&agent_text).unwrap()).unwrap();
+        let token = restricted_token(&Sid::from_string(&agent_text).unwrap(), None).unwrap();
         let mut needed = 0u32;
         // SAFETY: the documented size query.
         unsafe { GetTokenInformation(token.0, TokenRestrictedSids, null_mut(), 0, &mut needed) };
@@ -4834,7 +5271,7 @@ mod tests {
             last_error()
         );
         let agent = Sid::from_string(&random_sid_string().unwrap()).unwrap();
-        let confined = restricted_token(&agent).unwrap();
+        let confined = restricted_token(&agent, None).unwrap();
         let user = current_user_sid_text().unwrap();
 
         // (name, SDDL, the right asked for and its generic mapping's read).
@@ -5576,7 +6013,7 @@ mod stop_event_tests {
         let other = pid + 2;
         let event = crate::windows::make_stop_event(pid).unwrap();
         let agent = Sid::from_string(&random_sid_string().unwrap()).unwrap();
-        let token = restricted_token(&agent).unwrap();
+        let token = restricted_token(&agent, None).unwrap();
         let (mutex_pid, locked_pid) = (pid + 4, pid + 6);
         let agent_text = sid_text(agent.0).unwrap();
         let (set, opened, made, hostile) = wearing(&token, move || {
@@ -5659,5 +6096,495 @@ mod stop_event_tests {
         drop(event);
         // Gone with its last handle: a process that gets the pid later makes its own.
         drop(crate::windows::make_stop_event(pid).unwrap());
+    }
+}
+
+/// ADR-0050 Amendment F (t-10854): the program readers SID and its kept trees, on synthetic trees in scratch folders only, each
+/// forgotten before the asserts.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod program_readers_tests {
+    use super::stop_event_tests::wearing;
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("agora-pr-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ledgers")).unwrap();
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        root
+    }
+
+    fn icacls(path: &Path) -> String {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// A package-like tree: `files` files spread over a few nested folders, the deepest last.
+    fn tree(dir: &Path, files: usize) -> PathBuf {
+        let mut deep = dir.to_path_buf();
+        for i in 0..files {
+            if i % 100 == 0 {
+                deep = dir.join(format!("d{}", i / 100)).join("lib");
+                std::fs::create_dir_all(&deep).unwrap();
+            }
+            std::fs::write(deep.join(format!("f{i}.js")), b"synthetic").unwrap();
+        }
+        let last = dir.join("deep").join("a").join("b");
+        std::fs::create_dir_all(&last).unwrap();
+        let file = last.join("index.js");
+        std::fs::write(&file, b"synthetic").unwrap();
+        file
+    }
+
+    fn sandbox(root: &Path, program: &Path) -> Sandbox {
+        Sandbox {
+            read: vec![program.to_path_buf()],
+            programs: vec![program.to_path_buf()],
+            write: vec![root.join("work")],
+            program_readers: Some(root.join("data").join("program-readers")),
+            ..Default::default()
+        }
+    }
+
+    fn readers_sid(root: &Path) -> String {
+        ProgramReaders::read(&root.join("data").join("program-readers"))
+            .unwrap()
+            .unwrap()
+            .sid_text
+    }
+
+    fn restricting_sids(token: &Token) -> Vec<String> {
+        use windows_sys::Win32::Security::{TokenRestrictedSids, TOKEN_GROUPS};
+        let mut needed = 0u32;
+        // SAFETY: the documented size query.
+        unsafe { GetTokenInformation(token.0, TokenRestrictedSids, null_mut(), 0, &mut needed) };
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+        // SAFETY: `buf` is at least `needed` bytes, pointer-aligned.
+        assert!(
+            unsafe {
+                GetTokenInformation(
+                    token.0,
+                    TokenRestrictedSids,
+                    buf.as_mut_ptr().cast(),
+                    (buf.len() * 8) as u32,
+                    &mut needed,
+                )
+            } != 0
+        );
+        // SAFETY: a TOKEN_GROUPS at the start of `buf`, followed by its entries.
+        unsafe {
+            let groups = &*(buf.as_ptr().cast::<TOKEN_GROUPS>());
+            std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize)
+                .iter()
+                .map(|g| sid_text(g.Sid).unwrap())
+                .collect()
+        }
+    }
+
+    fn default_dacl_names(token: &Token, sid: &str) -> bool {
+        use windows_sys::Win32::Security::{TokenDefaultDacl, TOKEN_DEFAULT_DACL};
+        let mut needed = 0u32;
+        // SAFETY: the documented size query.
+        unsafe { GetTokenInformation(token.0, TokenDefaultDacl, null_mut(), 0, &mut needed) };
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+        // SAFETY: as above.
+        assert!(
+            unsafe {
+                GetTokenInformation(
+                    token.0,
+                    TokenDefaultDacl,
+                    buf.as_mut_ptr().cast(),
+                    (buf.len() * 8) as u32,
+                    &mut needed,
+                )
+            } != 0
+        );
+        let sid = Sid::from_string(sid).unwrap();
+        // SAFETY: a TOKEN_DEFAULT_DACL at the start of `buf`.
+        let dacl = unsafe { (*(buf.as_ptr().cast::<TOKEN_DEFAULT_DACL>())).DefaultDacl };
+        acl_names(dacl, sid.0)
+    }
+
+    /// The whole life of a kept tree: the first start grants it to the program readers SID (not to the run's), the token holds that SID
+    /// beside the agent's, `Everyone` and `Users`, the run reads the deepest file through it, the end leaves it, a later start and
+    /// another agent use it with no new walk, a file added in place inherits it, and forget takes it off.
+    #[test]
+    fn a_program_tree_is_kept_for_the_program_readers_sid_and_forgotten() {
+        let root = scratch("kept");
+        let program = root.join("tool");
+        let deep = tree(&program, 300);
+        let sb = sandbox(&root, &program);
+        let ledgers = root.join("ledgers");
+        let agent = random_sid_string().unwrap();
+        let c = Confinement::in_ledger_dir(&sb, &ledgers, Some(&agent)).unwrap();
+        let readers = readers_sid(&root);
+        let deep_acl = icacls(&deep);
+        let ledger_text: String = std::fs::read_dir(&ledgers)
+            .unwrap()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect();
+        let restricting = restricting_sids(&c.token);
+        let in_default = default_dacl_names(&c.token, &readers);
+        let read_by_run = {
+            let deep = deep.clone();
+            wearing(&c.token, move || std::fs::read(&deep).is_ok())
+        };
+        let kept_by_run = c.kept_programs.clone();
+        drop(c);
+        let after_end = icacls(&deep);
+        let added = program.join("d0").join("lib").join("added.js");
+        std::fs::write(&added, b"synthetic").unwrap();
+        let added_acl = icacls(&added);
+        let other = random_sid_string().unwrap();
+        let started = std::time::Instant::now();
+        let c2 = Confinement::in_ledger_dir(&sb, &ledgers, Some(&other)).unwrap();
+        let second_start = started.elapsed();
+        let read_by_other = {
+            let deep = deep.clone();
+            wearing(&c2.token, move || std::fs::read(&deep).is_ok())
+        };
+        drop(c2);
+        let listed = program_reads_kept(&root.join("data").join("program-readers")).unwrap();
+        let forgot = forget_in(&root.join("data").join("program-readers")).unwrap();
+        let after_forget = icacls(&deep);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(kept_by_run, vec![program.clone()]);
+        assert!(deep_acl.contains(&readers), "{deep_acl}");
+        assert!(
+            !deep_acl.contains(&agent),
+            "the run's own SID is not walked over the tree: {deep_acl}"
+        );
+        assert!(
+            !ledger_text.contains("tool"),
+            "a kept tree is in no ledger: {ledger_text}"
+        );
+        assert_eq!(
+            restricting,
+            vec![
+                agent.clone(),
+                readers.clone(),
+                "S-1-1-0".into(),
+                "S-1-5-32-545".into()
+            ]
+        );
+        assert!(
+            !in_default,
+            "the default DACL never names the program readers SID"
+        );
+        assert!(
+            read_by_run,
+            "the run reads the tree through the program readers SID"
+        );
+        assert!(
+            after_end.contains(&readers),
+            "kept after the run's end: {after_end}"
+        );
+        assert!(
+            added_acl.contains(&readers),
+            "a file added in place inherits it: {added_acl}"
+        );
+        assert!(read_by_other, "another agent reads the kept tree");
+        assert!(
+            second_start < std::time::Duration::from_secs(2),
+            "no new walk: {second_start:?}"
+        );
+        assert_eq!(
+            listed,
+            vec![crate::KeptProgramRead {
+                path: program.clone(),
+                complete: true
+            }]
+        );
+        assert_eq!(forgot.forgotten, vec![program.clone()]);
+        assert!(!after_forget.contains(&readers), "{after_forget}");
+    }
+
+    /// A program tree at, inside or above a folder the run may write is never kept: it is the run's own grant, as before.
+    #[test]
+    fn a_program_tree_holding_or_inside_a_write_grant_is_the_runs_own() {
+        let root = scratch("in-work");
+        let inside = root.join("work").join("bin");
+        let deep = tree(&inside, 10);
+        let mut sb = sandbox(&root, &inside);
+        let ledgers = root.join("ledgers");
+        let agent = random_sid_string().unwrap();
+        let c = Confinement::in_ledger_dir(&sb, &ledgers, Some(&agent)).unwrap();
+        let kept_inside = c.kept_programs.clone();
+        let acl = icacls(&deep);
+        drop(c);
+        // Above the write grant: the tree holds the worktree.
+        sb.read = vec![root.clone()];
+        sb.programs = vec![root.clone()];
+        let above = keepable_programs(&sb);
+        let file = root.join("data").join("program-readers");
+        let listed = program_reads_kept(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(kept_inside.is_empty());
+        assert!(acl.contains(&agent), "granted to the run: {acl}");
+        assert!(above.is_empty());
+        assert!(listed.is_empty(), "{listed:?}");
+    }
+
+    /// A program in a git checkout (a project's `node_modules\.bin`, a tool in the project) is never kept: it is the run's own.
+    #[test]
+    fn a_program_tree_in_a_git_checkout_is_the_runs_own() {
+        let root = scratch("checkout");
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        let tool = project.join("node_modules").join("tool");
+        tree(&tool, 5);
+        let sb = sandbox(&root, &tool);
+        let agent = random_sid_string().unwrap();
+        let c = Confinement::in_ledger_dir(&sb, &root.join("ledgers"), Some(&agent)).unwrap();
+        let kept = c.kept_programs.clone();
+        drop(c);
+        // A folder holding a checkout directly below it is not kept either.
+        let mut holding = sandbox(&root, &root);
+        holding.write = vec![root.join("elsewhere")];
+        let keepable = keepable_programs(&holding);
+        let listed = program_reads_kept(&root.join("data").join("program-readers")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(kept.is_empty());
+        assert!(keepable.is_empty());
+        assert!(listed.is_empty(), "{listed:?}");
+    }
+
+    /// A later run whose folder to write lies in, or holds, a tree another run kept is refused before anything changes: its worktree
+    /// would take the tree's entry, or it could change the programs every confined agent runs.
+    #[test]
+    fn a_write_grant_in_or_above_a_kept_tree_refuses_the_start() {
+        let root = scratch("overlap");
+        let program = root.join("tool");
+        tree(&program, 5);
+        let ledgers = root.join("ledgers");
+        let file = root.join("data").join("program-readers");
+        drop(
+            Confinement::in_ledger_dir(
+                &sandbox(&root, &program),
+                &ledgers,
+                Some(&random_sid_string().unwrap()),
+            )
+            .unwrap(),
+        );
+        let inside = program.join("d0");
+        let refusal = |write: PathBuf| {
+            let sb = Sandbox {
+                write: vec![write],
+                program_readers: Some(file.clone()),
+                ..Default::default()
+            };
+            Confinement::in_ledger_dir(&sb, &ledgers, Some(&random_sid_string().unwrap()))
+                .err()
+                .and_then(|e| crate::sandbox_refusal(&e))
+        };
+        let in_tree = refusal(inside.clone());
+        let above = refusal(root.clone());
+        let elsewhere = refusal(root.join("work"));
+        let ledger_files = std::fs::read_dir(&ledgers).unwrap().count();
+        forget_in(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(in_tree, Some(SandboxRefusal::ProgramFolderOverlap));
+        assert_eq!(above, Some(SandboxRefusal::ProgramFolderOverlap));
+        assert_eq!(elsewhere, None);
+        assert_eq!(ledger_files, 0, "a refused start leaves no ledger");
+    }
+
+    /// npm's update replaces a package folder by a rename: the folder moved in carries no entry, so the next start grants it again.
+    /// Forget then leaves alone a folder now under the recorded name that is not the one granted.
+    #[test]
+    fn a_tree_replaced_by_rename_is_granted_again_and_forget_leaves_a_stranger_alone() {
+        let root = scratch("replaced");
+        let program = root.join("tool");
+        tree(&program, 20);
+        let sb = sandbox(&root, &program);
+        let ledgers = root.join("ledgers");
+        drop(
+            Confinement::in_ledger_dir(&sb, &ledgers, Some(&random_sid_string().unwrap())).unwrap(),
+        );
+        let readers = readers_sid(&root);
+        let staged = root.join("staged");
+        let new_deep = tree(&staged, 20);
+        std::fs::rename(&program, root.join("tool-old")).unwrap();
+        std::fs::rename(&staged, &program).unwrap();
+        let moved_in = icacls(&program.join("deep").join("a").join("b").join("index.js"));
+        drop(
+            Confinement::in_ledger_dir(&sb, &ledgers, Some(&random_sid_string().unwrap())).unwrap(),
+        );
+        let _ = new_deep;
+        let granted_again = icacls(&program.join("deep").join("a").join("b").join("index.js"));
+        // Now swap once more and forget: the folder under the name is not the one granted.
+        std::fs::rename(&program, root.join("tool-granted")).unwrap();
+        std::fs::create_dir_all(&program).unwrap();
+        let forgot = forget_in(&root.join("data").join("program-readers")).unwrap();
+        // Clean up what forget left (on purpose) on folders it no longer names.
+        let sid = Sid::from_string(&readers).unwrap();
+        for p in [root.join("tool-old"), root.join("tool-granted")] {
+            let _ = change_acl(&p, sid.0, READ_MASK, false);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            !moved_in.contains(&readers),
+            "a folder moved in has no entry: {moved_in}"
+        );
+        assert!(granted_again.contains(&readers), "{granted_again}");
+        assert_eq!(forgot.replaced, vec![program.clone()]);
+        assert!(forgot.forgotten.is_empty());
+    }
+
+    /// A folder in the tree whose permissions the user may not change: whatever the walk does there, an entry the root took is never
+    /// left off the list (agent-249's read), and that folder stays closed (it never takes an entry it was not given). Measured on WHITE:
+    /// `SetNamedSecurityInfoW` passes over such a folder and reports success, so the tree is kept and the folder read only through
+    /// `Users`, as before.
+    #[test]
+    fn a_walk_refused_below_the_root_stays_listed() {
+        let root = scratch("refused-below");
+        let program = root.join("tool");
+        tree(&program, 5);
+        let locked = program.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("x.js"), b"synthetic").unwrap();
+        let user = format!("*{}", current_user_sid_text().unwrap());
+        // As `tests::unchangeable`: the owner may read and empty it, not change its permissions (OWNER RIGHTS).
+        let _ = std::process::Command::new("icacls")
+            .arg(&locked)
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                &format!("{user}:(OI)(CI)(RX,D,DC)"),
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "/grant:r",
+                "*S-1-3-4:(OI)(CI)(RX,D,DC)",
+            ])
+            .output();
+        let file = root.join("data").join("program-readers");
+        let c = Confinement::in_ledger_dir(
+            &sandbox(&root, &program),
+            &root.join("ledgers"),
+            Some(&random_sid_string().unwrap()),
+        )
+        .unwrap();
+        let kept = c.kept_programs.clone();
+        drop(c);
+        let listed = program_reads_kept(&file).unwrap();
+        let readers = readers_sid(&root);
+        let root_acl = icacls(&program);
+        let forgot = forget_in(&file).unwrap();
+        let root_after = icacls(&program);
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
+        let locked_acl = icacls(&locked);
+        if root_acl.contains(&readers) {
+            assert!(
+                listed.iter().any(|k| k.path == program),
+                "an entry on the root is always listed: {listed:?}"
+            );
+        } else {
+            assert!(listed.is_empty(), "{listed:?}");
+        }
+        assert!(!locked_acl.contains(&readers), "{locked_acl}");
+        assert_eq!(kept.is_empty(), !listed.iter().any(|k| k.complete));
+        assert!(
+            !root_after.contains(&readers) || forgot.failed == vec![program.clone()],
+            "{root_after} {forgot:?}"
+        );
+    }
+
+    /// A grant journalled and not seen through (a crash in the walk) is done again at the next start.
+    #[test]
+    fn a_pending_tree_is_granted_again() {
+        let root = scratch("pending");
+        let program = root.join("tool");
+        let deep = tree(&program, 10);
+        let file = root.join("data").join("program-readers");
+        let mut r = ProgramReaders::open(&file).unwrap();
+        let (held, id) = open_kept_root(&program).unwrap();
+        r.record(&program, id, false).unwrap();
+        drop(held);
+        let pending = program_reads_kept(&file).unwrap();
+        let sb = sandbox(&root, &program);
+        let c = Confinement::in_ledger_dir(
+            &sb,
+            &root.join("ledgers"),
+            Some(&random_sid_string().unwrap()),
+        )
+        .unwrap();
+        let kept = c.kept_programs.clone();
+        drop(c);
+        let acl = icacls(&deep);
+        let listed = program_reads_kept(&file).unwrap();
+        forget_in(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!pending[0].complete);
+        assert_eq!(kept, vec![program.clone()]);
+        assert!(acl.contains(&r.sid_text), "{acl}");
+        assert!(listed[0].complete);
+    }
+
+    /// No program readers file named, or no program tree: nothing is made and the token is as before.
+    #[test]
+    fn without_a_file_or_a_tree_nothing_is_kept_and_no_file_is_made() {
+        let root = scratch("none");
+        let program = root.join("tool");
+        tree(&program, 5);
+        let mut sb = sandbox(&root, &program);
+        sb.programs.clear();
+        let agent = random_sid_string().unwrap();
+        let c = Confinement::in_ledger_dir(&sb, &root.join("ledgers"), Some(&agent)).unwrap();
+        let restricting = restricting_sids(&c.token);
+        drop(c);
+        let made = root.join("data").join("program-readers").exists();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!made);
+        assert_eq!(
+            restricting,
+            vec![agent, "S-1-1-0".to_string(), "S-1-5-32-545".to_string()]
+        );
+    }
+
+    /// Measurement for ADR-0050 Amendment F (run by hand: `--ignored --nocapture`, `AGORA_PR_FILES` files, default 20,000): a
+    /// confined start and end with one program tree, the first start (the walk) and a later one (none), against a run's own grant.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_kept_program_starts() {
+        let files: usize = std::env::var("AGORA_PR_FILES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20_000);
+        let root = scratch("measure");
+        let program = root.join("tool");
+        tree(&program, files);
+        let ledgers = root.join("ledgers");
+        let mut per_run = sandbox(&root, &program);
+        per_run.program_readers = None;
+        let timed = |sb: &Sandbox| {
+            let t = std::time::Instant::now();
+            let c = Confinement::in_ledger_dir(sb, &ledgers, Some(&random_sid_string().unwrap()))
+                .unwrap();
+            let start = t.elapsed();
+            let t = std::time::Instant::now();
+            drop(c);
+            (start, t.elapsed())
+        };
+        let own = timed(&per_run);
+        let kept = sandbox(&root, &program);
+        let first = timed(&kept);
+        let later = timed(&kept);
+        let t = std::time::Instant::now();
+        forget_in(&root.join("data").join("program-readers")).unwrap();
+        let forget = t.elapsed();
+        let _ = std::fs::remove_dir_all(&root);
+        eprintln!(
+            "{files} files: run's own grant start {:?} end {:?}; kept, first start {:?} end {:?}; later start {:?} end {:?}; forget {forget:?}",
+            own.0, own.1, first.0, first.1, later.0, later.1
+        );
     }
 }

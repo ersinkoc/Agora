@@ -534,15 +534,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a bare-named program's folder is now read on itself and its direct files only (no walk), and an npm shim's one package as a tree.
   Measured on WHITE (debug build), with 100,000 files in another package of the same `node_modules`: start 0.7 s and stop 0.02 s,
   against 19-41 s each for the inherited entry on the whole folder (`NO_PROPAGATE_INHERIT_ACE` does not avoid that walk: same times).
-  Left:
-  - the package's own tree is still walked at each start and stop. WHITE's global packages hold 2,000-20,000 files each, and one
-    holds 152,000, which costs as the whole folder did. Measured again (t-10840, 2026-12-19, release build, a confined `cmd /c exit`
-    whose read list is one synthetic package tree, two runs each): 2,000 files 0.2-0.3 s to start and 0.3 s to end; 20,000 files
-    2.1-2.8 s and 2.1-2.3 s; 150,000 files 21 s and 21-30 s. Linear, about 0.14 ms per file each way: Windows writes the run's
-    inherited entry on every file, then takes it away. Material from about 20,000 files, and no change inside the per-run SID avoids
-    it. The fix is a lasting "program readers" SID in every agent's restricting list, given once (option B, needs an ADR-0050
-    amendment), before confinement is on by default;
-  - a program named by path in such a folder still gets its whole folder as a tree.
+  The package's own tree (and a path-named program's folder) is kept open to the machine's program readers SID since t-10854
+  (ADR-0050 Amendment F, its build note): the walk is paid at the first confined start only (20,000 files: 2.1-2.3 s, then 3-10 ms; end 2-3 ms).
+  Left: an npm update that replaces the package by a rename walks it once more at the next start; a tree whose permissions the user may
+  not change, or that holds or lies in a write grant, is still the run's own and walked each time.
 
 - **Node.js agents cannot spawn when confined** (was #895; ADR-0105). Cause in libuv's `src/win/pipe.c` (the server end of the stdio pipe
   is created with NULL security attributes). Filed upstream as libuv/libuv#5464 with a fix proposed in libuv/libuv#5467. Done when a

@@ -581,7 +581,7 @@ pub(crate) fn link_facts(file: &std::fs::File) -> io::Result<(u32, bool)> {
     ))
 }
 
-fn file_info(
+pub(crate) fn file_info(
     file: &std::fs::File,
 ) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
@@ -647,7 +647,7 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<crate::DirectoryIden
     Ok(crate::DirectoryIdentity(volume, file_id))
 }
 
-fn volume_file_id(file: &std::fs::File) -> io::Result<(u64, u128)> {
+pub(crate) fn volume_file_id(file: &std::fs::File) -> io::Result<(u64, u128)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,

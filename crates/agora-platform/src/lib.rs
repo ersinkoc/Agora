@@ -3425,6 +3425,53 @@ pub fn hook_grants_kept(journal: &std::path::Path) -> Vec<KeptHookGrant> {
     }
 }
 
+/// ADR-0050 Amendment F: one program tree the program readers file keeps ([`program_reads_kept`]); `complete` is false for a grant
+/// that was started and not seen through (granted again at the next confined start that reads it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptProgramRead {
+    pub path: PathBuf,
+    pub complete: bool,
+}
+
+/// ADR-0050 Amendment F: the program trees the program readers file `file` keeps open to every confined agent, read only, for
+/// `agora doctor`. Empty where there is no file, and elsewhere than Windows.
+pub fn program_reads_kept(file: &std::path::Path) -> io::Result<Vec<KeptProgramRead>> {
+    #[cfg(windows)]
+    {
+        winconfine::program_reads_kept(file)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        Ok(Vec::new())
+    }
+}
+
+/// What [`forget_program_reads`] did with each tree on the list: its entry taken off, the folder gone (dropped from the list), another
+/// folder now under the recorded name (dropped, left alone), or the entry could not be taken off (kept on the list).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ProgramReadsForgotten {
+    pub forgotten: Vec<PathBuf>,
+    pub gone: Vec<PathBuf>,
+    pub replaced: Vec<PathBuf>,
+    pub failed: Vec<PathBuf>,
+}
+
+/// ADR-0050 Amendment F, 4 (`agora confinement forget-programs`): takes the program readers SID's entry off every tree the file
+/// `file` lists, each opened as itself and checked to be the folder recorded. Refused with `WouldBlock` while a confined agent of a
+/// running node may still read them. Nothing to do elsewhere than Windows.
+pub fn forget_program_reads(file: &std::path::Path) -> io::Result<ProgramReadsForgotten> {
+    #[cfg(windows)]
+    {
+        winconfine::forget_program_reads(file)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        Ok(ProgramReadsForgotten::default())
+    }
+}
+
 /// What [`sweep_hook_grants`] did: the grants it took back, and the records it kept.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct HookSweep {
@@ -3525,6 +3572,15 @@ pub struct Sandbox {
     /// these objects an entry of its own, without walking a tree: a folder holding a large tree (npm's global folder) would otherwise
     /// cost a walk of that tree at every start and stop. Ignored elsewhere, where bare names add no folder ([`program_file`]).
     pub read_here: Vec<PathBuf>,
+    /// Of `read`, the program trees (a program named by path: its folder; an npm command shim: the one package it runs), which the
+    /// node has judged as a program's own folder. ADR-0050 Amendment F: Windows grants each to the machine's program readers SID once
+    /// and keeps it ([`Self::program_readers`]), so its tree is walked at the first confined start only; one that cannot be kept (a
+    /// folder at, below or above a `write` grant, a link, a tree the user may not change) is granted to the run as any `read` is.
+    /// Ignored elsewhere, where `read` grants them.
+    pub programs: Vec<PathBuf>,
+    /// ADR-0050 Amendment F: the node's owner-only file holding the machine's program readers SID and the trees granted to it, made at
+    /// the first confined start that keeps one. `None` grants `programs` to the run, as before. Windows only.
+    pub program_readers: Option<PathBuf>,
 }
 
 impl Sandbox {
@@ -4009,6 +4065,9 @@ pub enum SandboxRefusal {
     /// Windows (t-817): the agent's SID could not be given its entry on the window station or desktop it would start on (or this
     /// process has none), so its programs that load user32 could not start.
     WindowStationRefused,
+    /// Windows (ADR-0050 Amendment F): a folder the agent would write lies in, or holds, a program folder kept open to every confined
+    /// agent ([`Sandbox::program_readers`]): what it wrote there would be read by them all, or the programs they run changed.
+    ProgramFolderOverlap,
 }
 
 impl SandboxRefusal {
@@ -4022,6 +4081,7 @@ impl SandboxRefusal {
             Self::WritableIsLink => "writable_is_link",
             Self::WritableHasLinks => "writable_has_links",
             Self::WindowStationRefused => "window_station_refused",
+            Self::ProgramFolderOverlap => "program_folder_overlap",
         }
     }
 }

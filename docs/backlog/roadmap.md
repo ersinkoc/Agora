@@ -399,9 +399,9 @@ checkpoint and retention decision.
     (t-10724, protocol `4dc7a8a1c`, node and hub `15337940b`, window `014e0f0a6`).
   - [x] Stopping a Windows terminal also stops the detached child of Store PowerShell (t-6743, `4081f31a2`).
   - [x] per-project and per-kind choice of the level (decision 1): lines that only raise the default (2026-11-30)
-  - [ ] **win**: the open Windows lines are t-6630 (libuv and Bun blockers), which waits for t-10854.
-    Keep the npm tree walk until a standing program-reader permission is ready before the default changes (t-6744); that permission
-    is ADR-0050 Amendment F (Accepted 2026-12-19), built as t-10854.
+  - [ ] **win**: the open Windows line is t-6630 (libuv and Bun blockers). The standing program-reader permission the default
+    waited for (t-6744) is ADR-0050 Amendment F, built as t-10854 (2026-12-19): a kept program tree is walked at its first confined
+    start only.
     Measure Windows confinement on real agents before changing the default. Measured 2026-12-01: it does not hold (no
     shipped real kind works confined; the Shell kind and git do), so it stays off; what is left is in follow-ups.md
   - [x] Linux `worktree-offline` uses Landlock TCP rules (decision t-6791, built in t-10728, `81f889d63`). The named-host plan is dropped and Windows remains unsupported.
