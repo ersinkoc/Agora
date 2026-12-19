@@ -14,10 +14,9 @@ import { UpdateEverything } from './UpdateEverything';
 
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+beforeEach(() => { vi.useFakeTimers(); setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; vi.useRealTimers(); });
 
-const settle = async (rounds = 5) => { for (let i = 0; i < rounds; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); }); };
 const text = () => document.body.textContent?.replace(/[⁨⁩]/g, '') ?? '';
 const button = (name: RegExp) => [...document.querySelectorAll('button')].find((b) => name.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
 const said = (key: string, args: Record<string, string>) => t(key, args).replace(/[\u2068\u2069]/g, '');
@@ -40,6 +39,10 @@ const entry = (version: string) => ({
   targets: [{ target: 't', file: 'agora', size: 3, sha256: 'a'.repeat(64) }],
 });
 const timing = { pollMs: 1, verdictMs: 60, giveUpMs: 400 };
+// Advance the restart poll and Date.now together. Manifest hashing still finishes outside the fake clock.
+const poll = async (ms = timing.pollMs) => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+};
 
 /** A hub on 0.3.50 that keeps 0.3.51 once asked and runs `after` once it restarted. */
 function hub(after = '0.3.51') {
@@ -94,14 +97,15 @@ describe('updating everything', () => {
     const onMachines = vi.fn();
     show([home, m('a')], actions, { onMachines });
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle();
+    await act(async () => { await vi.waitFor(() => expect(actions.update).toHaveBeenCalled()); });
     expect(actions.keep).toHaveBeenCalledWith('0.3.51');
     expect(actions.update.mock.calls.map((c) => [c[0], c[1].version])).toEqual([['h', '0.3.51']]);
     expect(actions.restartHub).not.toHaveBeenCalled();
     expect(state('home')).toBe('updating');
     // The machine comes back on the new version: then your Agora restarts.
     show([{ ...home, build: '0.3.51' }, m('a')], actions, { onMachines });
-    await settle(20);
+    await poll();
+    await act(async () => { await vi.waitFor(() => expect(onMachines).toHaveBeenCalled()); });
     expect(actions.restartHub).toHaveBeenCalledTimes(1);
     expect(state('hub')).toBe('done');
     expect(onMachines).toHaveBeenCalledTimes(1);
@@ -119,14 +123,14 @@ describe('updating everything', () => {
     await act(async () => { button(/^Update everything$/)!.click(); });
     // Your Agora restarts; its machine's Agora is not connected to the new one yet.
     show([away], actions, { kept: true, onMachines });
-    open();
-    await settle(20);
+    await act(async () => { open(); });
+    await poll();
     expect(actions.restartHub).toHaveBeenCalledTimes(1);
     expect(state('hub')).toBe('updating');
     expect(text()).toContain(said('everything-hub-waiting-machine', { version: '0.3.51', name: 'h' }));
     expect(text()).not.toContain('Everything runs 0.3.51 now.');
     show([{ ...home, build: '0.3.51' }], actions, { kept: true, onMachines });
-    await settle(20);
+    await poll();
     expect(state('hub')).toBe('done');
     expect(text()).toContain(said('everything-hub-done', { version: '0.3.51' }));
   });
@@ -134,13 +138,16 @@ describe('updating everything', () => {
   it('says calmly that your Agora\'s machine has not connected yet when it stays away', async () => {
     const { actions } = hub();
     const open = held(actions);
+    const machineMs = 5;
     act(() => root.render(<UpdateEverything version="0.3.51" kept hubVersion="0.3.50" home={home} machines={[{ ...home, build: '0.3.51' }]}
-      live actions={actions} onMachines={() => {}} onClose={() => {}} timing={{ ...timing, machineMs: 5 }} />));
+      live actions={actions} onMachines={() => {}} onClose={() => {}} timing={{ ...timing, machineMs }} />));
     await act(async () => { button(/^Update everything$/)!.click(); });
     act(() => root.render(<UpdateEverything version="0.3.51" kept hubVersion="0.3.50" home={home} machines={[{ ...home, build: '0.3.51', online: false }]}
-      live actions={actions} onMachines={() => {}} onClose={() => {}} timing={{ ...timing, machineMs: 5 }} />));
-    open();
-    await settle(40);
+      live actions={actions} onMachines={() => {}} onClose={() => {}} timing={{ ...timing, machineMs }} />));
+    await act(async () => { open(); });
+    await poll(timing.pollMs + machineMs);
+    expect(state('hub')).toBe('updating');
+    await poll();
     expect(state('hub')).toBe('done');
     expect(text()).toContain(said('everything-hub-done-machine-late', { version: '0.3.51', name: 'h' }));
   });
@@ -150,7 +157,7 @@ describe('updating everything', () => {
     show([{ ...home, build: '0.3.51' }], actions, { kept: true });
     expect(document.querySelector('[data-everything="keep"]')).toBeNull();
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle(20);
+    await poll();
     expect(actions.keep).not.toHaveBeenCalled();
     expect(actions.update).not.toHaveBeenCalled();
     expect(state('home')).toBe('skipped');
@@ -162,7 +169,6 @@ describe('updating everything', () => {
     actions.keep.mockRejectedValueOnce({ code: 'update.signature' });
     show([home], actions);
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle();
     expect(state('keep')).toBe('failed');
     expect(text()).toContain('The new version did not pass its checks');
     expect(text()).toContain('Stopped here.');
@@ -175,9 +181,8 @@ describe('updating everything', () => {
     const { actions } = hub();
     show([home], actions, { kept: true });
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle();
+    await act(async () => { await vi.waitFor(() => expect(actions.update).toHaveBeenCalled()); });
     show([{ ...home, update: { version: '0.3.51', stage: 'put_back', code: '', atMs: 5 } }], actions, { kept: true });
-    await settle();
     expect(state('home')).toBe('failed');
     expect(actions.restartHub).not.toHaveBeenCalled();
   });
@@ -187,11 +192,11 @@ describe('updating everything', () => {
     const onMachines = vi.fn();
     show([{ ...home, build: '0.3.51' }, m('a')], actions, { kept: true, onMachines });
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle(3);
+    await poll();
     show([{ ...home, build: '0.3.51' }, m('a')], actions, { kept: true, onMachines, live: false });
-    await settle(3);
+    await poll();
     show([{ ...home, build: '0.3.51' }, m('a')], actions, { kept: true, onMachines, live: true });
-    await settle(10);
+    await poll();
     expect(state('hub')).toBe('failed');
     expect(text()).toContain('0.3.51 did not start, so your Agora went back to 0.3.50, and so did its machine.');
     expect(state('home')).toBe('failed');
@@ -208,10 +213,12 @@ describe('updating everything', () => {
     });
     show([{ ...home, build: '0.3.51' }], actions, { kept: true });
     await act(async () => { button(/^Update everything$/)!.click(); });
-    for (let i = 0; i < 100 && !document.querySelector('a[target="_blank"]'); i++) await settle(1);
+    await poll(timing.verdictMs - timing.pollMs);
+    expect(document.querySelector('a[target="_blank"]')).toBeNull();
+    await poll();
     expect(document.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(location.origin);
     offline = false;
-    await settle(20);
+    await poll();
     expect(state('hub')).toBe('done');
     expect(actions.restartHub).toHaveBeenCalledTimes(1);
     expect(document.querySelector('a[target="_blank"]')).toBeNull();
@@ -222,7 +229,7 @@ describe('updating everything', () => {
     lost.actions.restartHub.mockImplementationOnce(async () => { lost.set('0.3.51'); throw { code: 'node.offline' }; });
     show([{ ...home, build: '0.3.51' }], lost.actions, { kept: true });
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle(20);
+    await poll();
     expect(state('hub')).toBe('done');
 
     act(() => root.unmount());
@@ -231,7 +238,6 @@ describe('updating everything', () => {
     refused.actions.restartHub.mockRejectedValueOnce({ code: 'update.hub_not_newer' });
     show([{ ...home, build: '0.3.51' }], refused.actions, { kept: true });
     await act(async () => { button(/^Update everything$/)!.click(); });
-    await settle(5);
     expect(state('hub')).toBe('failed');
     expect(refused.actions.releases).not.toHaveBeenCalled();
   });
@@ -256,7 +262,6 @@ describe('updating everything', () => {
     await act(async () => { button(/^Update everything$/)!.click(); });
     act(() => root.unmount());
     await act(async () => { resolveReleases({ hubVersion: '0.3.50', releases: [entry('0.3.51')] }); });
-    await settle();
     expect(h.actions.update).not.toHaveBeenCalled();
   });
 });

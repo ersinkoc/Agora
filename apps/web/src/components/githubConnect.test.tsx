@@ -24,7 +24,11 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-const settle = async (n = 5) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+// Plans resolve as promises. Connect also signs asynchronously, so wait for the signed command before checking its result.
+const settle = async () => { await act(async () => {}); };
+const waitForConnect = async (sent: () => boolean) => {
+  await act(async () => { await vi.waitUntil(sent); });
+};
 const text = () => host.textContent?.replace(/[⁨⁩]/g, '') ?? '';
 const button = (name: RegExp) => [...host.querySelectorAll('button')].find((b) => name.test(b.textContent?.replace(/[⁨⁩]/g, '') ?? '')) as HTMLButtonElement | undefined;
 const m = (id: string, over: Partial<MachineModel> = {}): MachineModel => ({
@@ -75,7 +79,7 @@ describe("the empty GitHub tab's connect", () => {
     const command = show({ laptop: ready('acme/shop'), server: ready('acme/shop', false) }, { connect: { projectGithubConnected: { repository: 'acme/shop', repositoryId: 7, private: true } } });
     await settle();
     await act(async () => { button(/^Connect with server's GitHub login$/)!.click(); });
-    await settle();
+    await waitForConnect(() => command.mock.calls.some(([, body]) => !!body.projectGithubConnect));
     const [node, body] = command.mock.calls.find(([, b]) => b.projectGithubConnect)!;
     expect(node).toBe('server');
     const sent = body.projectGithubConnect!;
@@ -90,10 +94,10 @@ describe("the empty GitHub tab's connect", () => {
   });
 
   it("says the machine's refusal in its words and keeps the list", async () => {
-    show({ laptop: ready('acme/shop') }, { connect: new CommandError('github.repository_mismatch', { repository: 'acme/other' }) });
+    const command = show({ laptop: ready('acme/shop') }, { connect: new CommandError('github.repository_mismatch', { repository: 'acme/other' }) });
     await settle();
     await act(async () => { button(/^Connect with laptop's GitHub login$/)!.click(); });
-    await settle();
+    await waitForConnect(() => command.mock.calls.some(([, body]) => !!body.projectGithubConnect));
     expect(host.querySelector('[role=alert]')?.textContent).toContain('points at acme/other, not the repository you chose. Nothing was connected.');
     expect(button(/^Connect with laptop's GitHub login$/)?.disabled).toBe(false);
   });
@@ -205,7 +209,7 @@ describe("a read-only tab's Disconnect", () => {
       btn.click();
       btn.click();
     });
-    await settle();
+    await waitForConnect(() => connectCalls > 0);
     expect(connectCalls).toBe(1);
   });
 
@@ -221,7 +225,7 @@ describe("a read-only tab's Disconnect", () => {
     await settle();
     const btn = host.querySelector('[data-github-connect-machine="laptop"] button') as HTMLButtonElement;
     act(() => { btn.click(); });
-    await settle();
+    await waitForConnect(() => typeof resolveConnect === 'function');
     expect(btn.disabled).toBe(true);
 
     act(() => root.render(<GitHubConnect projectId="id:other" machines={[m('laptop')]} command={command} device={device} onConnected={() => { connected++; }} />));
