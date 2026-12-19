@@ -9,6 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 async function mesh(bin, env, socket) {
   const child = spawn(bin, ['mesh', 'stdio', '--socket', socket], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -58,10 +59,8 @@ try {
   const doing = await mk('Already being done');
   await client.tool('task_claim', { task_id: doing });
 
-  await page.getByRole('tab', { name: /^(Projects|Projeler)$/ }).click();
-  await page.locator('button[data-project-id]:visible').click();
-  const board = page.getByRole('dialog');
-  await board.waitFor();
+  await goPlace(page, 'Projects');
+  const board = page.locator('main [data-board-lanes]');
   const col = name => board.locator(`[data-column="${name}"]`);
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
   // The action is on Backlog cards only, and each names its task for a screen reader.
@@ -99,10 +98,11 @@ try {
   await give.locator('[data-give-step="confirm"]').waitFor();
   const confirm = await give.innerText();
   for (const part of ['Write the release notes', 'fake-adapter', 'Give this task to']) assert.ok(confirm.includes(part), `confirmation names ${part}: ${confirm}`);
-  // The machine: the harness names it `laptop` through HOSTNAME, which Windows does not use for the machine name (it shows the computer's
-  // own name there), so either is accepted.
-  const machines = ['laptop', process.env.COMPUTERNAME, hostname()].filter(Boolean).map((m) => m.toLowerCase());
-  assert.ok(machines.some((m) => confirm.toLowerCase().includes(m)), `confirmation names the machine (${machines.join(' or ')}): ${confirm}`);
+  // The node can display the system hostname or its short form (macOS commonly has a .local suffix).
+  const host = hostname();
+  const machines = ['laptop', process.env.COMPUTERNAME, host, host.split('.')[0]].filter(Boolean).map(name => name.toLowerCase());
+  const shownMachine = await give.locator('dt').filter({ hasText: /^Machine$/ }).locator('xpath=following-sibling::dd').innerText();
+  assert.ok(machines.includes(shownMachine.toLowerCase()), `confirmation names the machine (${machines.join(' or ')}): ${shownMachine}`);
   assert.doesNotMatch(confirm, /\b(claim|lease|mesh|dispatch)/i); // "release" is not "lease"
   await shoot('confirm');
   // The focus is on Back, never on "Give the task": a fresh Tab and Enter send it.
@@ -128,11 +128,9 @@ try {
   await shoot('refused');
   await page.keyboard.press('Escape');
   await give.waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await board.waitFor({ state: 'detached' });
-
-  // The command palette finds a Backlog task by its title and opens the same dialog.
-  await page.keyboard.press('Control+k');
+  // The command palette finds a Backlog task from another place and opens the same dialog.
+  await goPlace(page, 'Home');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
   await page.keyboard.type('Port the parser');
   const item = page.getByRole('option', { name: 'Give to an agent: Port the parser to the new API' });
   await item.waitFor();
