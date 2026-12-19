@@ -94,7 +94,9 @@ path; the reduced-motion path is then the only path. Both hold the same actions 
 - **Build notes (design read):** an action whose label does not fit its column takes the full row (span 2) rather than wrapping to two lines.
   One control, one glyph and one name whichever way the card moves: More / Less, with `aria-expanded`.
 
-**What it replaces.** The hover chip's ⋯ menu and the right-click menu on an agent *list row* go; they open the panel instead. Rename stays a
+**What it replaces (revised: nothing is removed).** The maintainer's rule of 2026-12-20 (t-11613) is that no slice removes or hides anything until he has read the before-and-now table. So More is **added** and the hover chip's ⋯ menu and the right-click menu on a list row **stay as they are**; retiring them is a separate question for him, after he has used More. The text below describes the end state he may choose.
+
+End state if he chooses it: the ⋯ menu and the right-click menu on an agent *list row* go; they open the panel instead. Rename stays a
 one-click chip on hover (the most used) and F2. Panes' headers, Home's tiles and the Office keep the context menu (no room to open), built
 from the same item list, so an action is declared once (`agentMenuItems`) and shown as a menu or as a panel. **No duplicate action places**
 (Amendment C): right click and More open the same panel on a list row, which is one place; the palette keeps its commands; Show machine and
@@ -109,7 +111,7 @@ preview, Move to, Colour), the facts that decide whether to act, and one place i
    words in `locales/*/web.ftl`. The colour rule's test.
 2. Density (`compact`, `rich` without CPU), the per-design setting, the per-card store for the sparkline and the benchmark for a list of 100.
 3. The panel as a component fed by `agentMenuItems` plus the facts; the More control, focus, one-at-a-time, reduced motion, e2e with keyboard only
-   and an accessible-name check; the row's ⋯ and right-click menu retire on list rows. Phone sheet.
+   and an accessible-name check; the row's ⋯ and right-click menu stay (nothing is removed, t-11613). Phone sheet.
 4. CPU and memory facts when ADR-0197's `agent.resources.v1` is offered; `rich`'s sparkline reads the same.
 5. After the maintainer has seen steps 1 to 3 built: whether a theme may carry a card look (ADR-0113 amendment).
 
@@ -117,7 +119,7 @@ Window budget (embedded 1,800,000 now): steps 1 and 2 are CSS and a few lines; s
 
 ## 5. Questions for the maintainer
 
-1. Retire the row's ⋯ and right-click menu in favour of the panel (this proposal), or keep the menu and add More beside it?
+1. The menus stay and More is added beside them (the build default under t-11613). Later, retire the row's ⋯ and right-click menu in favour of the panel, or keep both?
 2. Is `rich` (sparkline, CPU) wanted before ADR-0197 lands, with the facts hidden until then?
 3. Are `aura` and `ring` the right two new frames, with `compact` as a density? Are `glass` and `tab` wanted?
 4. Should a card turn over (the default, 3D on the one card) or open in place (the design reader's alternative)?
