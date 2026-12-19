@@ -211,15 +211,16 @@ export function pinProject(id: string, pinned: boolean, name = '', kv: KV | unde
 }
 
 /** Puts back an entry as it was before a removal (Undo), as a new change. */
-export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: KV | undefined = storage(), now = Date.now()) {
+export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: KV | undefined = storage(), now = Date.now(), name = '') {
   if (!idOk(id)) return;
   id = foldProjectId(id);
   const next = new Map(load(kv).projects);
   if (entry && !entry.removed) next.set(id, { ...entry, at: now });
   // An Undo of a project that was only shown because an agent runs in it puts it in the list (t-5494): an entry newer than the mark.
   // Leaving no entry would not undo it once the mark reached the hub, whose copy would come back with the next sync. Its name stays
-  // the one its agents give it.
-  else if (!entry) next.set(id, { name: '', folders: [], pinned: false, at: now });
+  // the one its agents give it. A project no agent runs in has none to give (t-10945), so the name the window showed it by (`name`; the
+  // caller passes one only then) is kept, and the left list does not fall back to the project's id.
+  else if (!entry) next.set(id, { name: cleanProjectName(name), folders: [], pinned: false, at: now });
   else next.set(id, { name: '', folders: [], pinned: false, at: now, removed: true });
   save(next, kv);
 }

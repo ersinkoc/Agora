@@ -118,6 +118,10 @@ try {
   check((await removed.innerText().catch(() => '')).includes(`Removed ${projects[1].name}`), 'with a "Removed …" line');
   await removed.getByRole('button', { name: 'Undo' }).click();
   check(await docs.waitFor().then(() => true, () => false), 'whose Undo brings it back');
+  // The left list, grouped by project, now has it too, by its name (an entry with no name used to fall back to the project's id).
+  const leftNames = (await page.locator('[data-group-name]').allInnerTexts()).map(n => n.trim());
+  check(leftNames.some(n => n === projects[1].name) && !leftNames.some(n => n.startsWith('id:')),
+    `the left list names it ${projects[1].name}, not its id (${leftNames.join(', ')})`);
   // A project agents run in asks first; Keep it keeps it.
   await menu(shop, projects[0].name);
   await page.getByRole('menuitem', { name: 'Remove from list' }).click();

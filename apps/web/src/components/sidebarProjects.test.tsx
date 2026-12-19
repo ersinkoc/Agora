@@ -11,7 +11,7 @@ import type { MachineModel } from '../net/view';
 import { STORAGE_KEY, addProject, projectListSnapshot, resetProjectList } from '../net/projectList';
 import { unfoldAll } from '../net/foldedGroups';
 import { Explorer } from './Explorer';
-import { ProjectAddContext, type ProjectAdding } from './SidebarProjects';
+import { ProjectAddContext, useProjectRemoval, type ProjectAdding } from './SidebarProjects';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -111,6 +111,23 @@ describe('the left list by project', () => {
     expect(groups()).toEqual(['id:empty']);
     expect(projectListSnapshot().get('id:empty')).toMatchObject({ name: before?.name, folders: before?.folders, pinned: true });
     expect(host.querySelector('[data-project-removed]')).toBeNull();
+  });
+
+  it('Undo of a project no agent runs in, one the list never kept, brings it back with its name, not its id (t-10945)', () => {
+    function Probe() {
+      const removal = useProjectRemoval(() => 0);
+      return <div>{removal.line}<button data-probe type="button" onClick={() => removal.ask({ key: 'id:44444444-4444-4444-8444-444444444444', name: 'docs' })}>x</button></div>;
+    }
+    act(() => root.render(<Probe />));
+    click(host.querySelector('[data-probe]'));
+    click([...host.querySelectorAll<HTMLButtonElement>('[data-project-removed] button')].find((b) => b.textContent === 'Undo'));
+    const kept = projectListSnapshot().get('id:44444444-4444-4444-8444-444444444444');
+    expect(kept).toMatchObject({ name: 'docs' });
+    expect(kept).not.toHaveProperty('removed');
+    // Grouped by project the list now names it by that name, with no agent in it.
+    render([]);
+    expect(host.textContent).toContain('docs');
+    expect(host.textContent).not.toContain('id:4444');
   });
 
   it('asks first while agents run in it, Keep it in focus; removed, its agents stay under Other agents', async () => {

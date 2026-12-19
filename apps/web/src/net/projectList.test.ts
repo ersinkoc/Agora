@@ -139,6 +139,14 @@ describe('ADR-0157 the person\'s project list', () => {
     ]);
   });
 
+  it('undoes the removal of a project no agent runs in with the name the window gave it, since nothing else names it (t-10945)', () => {
+    restoreProject('p-5', undefined, kv, 70, 'docs');
+    expect(projectListSnapshot(kv).get('p-5')).toEqual({ name: 'docs', folders: [], pinned: false, at: 70 });
+    // Without a name it is as before: the one its agents give it.
+    restoreProject('p-6', undefined, kv, 71);
+    expect(projectListSnapshot(kv).get('p-6')).toEqual({ name: '', folders: [], pinned: false, at: 71 });
+  });
+
   it('undoes the removal of a project only shown for its agents with an entry newer than the mark, so a mark the hub already has does not come back (t-5494)', () => {
     removeProject('p-3', kv, 40);
     const hub = projectListSnapshot(kv); // the mark reached the hub

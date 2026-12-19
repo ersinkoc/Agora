@@ -82,7 +82,7 @@ export const projectRowActions = 'absolute inset-y-0 end-0 my-auto me-1 flex h-f
 export function useProjectRemoval(runningIn: (key: string) => number, lineClassName = 'm-0 mx-1 mb-1.5') {
   const [removing, setRemoving] = useState<{ key: string; name: string; opener: HTMLElement | null }>();
   const undo = useRef<HTMLButtonElement>(null);
-  const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry }>();
+  const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry; quiet: boolean }>();
   useEffect(() => {
     if (!removed) return;
     const timer = setTimeout(() => setRemoved(undefined), 8000);
@@ -92,7 +92,7 @@ export function useProjectRemoval(runningIn: (key: string) => number, lineClassN
     const before = projectListEntry(projectListSnapshot(), row.key);
     removeProject(row.key);
     setRemoving(undefined);
-    setRemoved({ key: row.key, name: row.name, before });
+    setRemoved({ key: row.key, name: row.name, before, quiet: runningIn(row.key) === 0 });
   };
   const ask = (row: { key: string; name: string }) => {
     if (runningIn(row.key) > 0) {
@@ -106,7 +106,7 @@ export function useProjectRemoval(runningIn: (key: string) => number, lineClassN
     onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} />;
   const line = removed ? <p role="status" data-project-removed className={`${lineClassName} flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs`}>
     <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
-    <button ref={undo} type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
+    <button ref={undo} type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before, undefined, undefined, removed.quiet ? removed.name : ''); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
   </p> : null;
   return { ask, dialog, line };
 }
