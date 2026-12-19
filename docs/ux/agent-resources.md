@@ -1,0 +1,139 @@
+# Proposal: what each agent uses, shown in the window (ADR-0197 section 1, window step, t-11669)
+
+Status: **Proposed**, design first. The request (the maintainer, 2026-12-19, relayed by agent-224): "show each agent's CPU and RAM,
+visualised". Nothing here is built. Readers: the leader (agent-224), the design reader (agent-272), then the maintainer. It only adds;
+nothing that is on screen today moves or goes (AGENTS.md, the 2026-12-19 rule), and the before → now table is therefore empty.
+
+## 1. What the window already has
+
+- **The data.** The hub keeps `AgentSnapshot.resources` (e398b4658) and sends `AgentResources` events (ADR-0197 step 3): `cpu_permille`
+  (0..1000 of all the machine's CPUs), `memory_bytes`, `memory_peak_bytes`, `processes`, `outliving` (processes left running after the
+  agent's own process), up to 3 `children` (`name` untrusted text, `age_s` and `cpu_permille`; `age_s` is 0 until a node reads it on
+  that system) and `at_ms`. It exists only while the agent runs, only from the agent's own machine, and only where the node offers
+  `agent.resources.v1`. Older nodes send nothing.
+- **A machine's figures** are drawn by `MachineGauges` (CPU and memory as a word row and a bar each, ADR-0136) in the machine's tab.
+- **Cards.** `CardFace` draws every agent card from a design (`cardLayouts.ts`, about 70 fields, `memory` today is the *machine's*
+  memory). `docs/ux/agent-cards.md` already reserves "CPU (ADR-0197, when offered)" among the facts of the `rich` density.
+
+## 2. The rule for every place
+
+- **Quiet.** A figure is plain text in the muted tone, tabular numerals, never a coloured bar on a list row. Colour appears only when
+  something is worth a look (section 7), and never as the only sign.
+- **Absent is absent.** No reading (an older node, an ended agent, a node that cannot read it) draws nothing, not a dash and not a
+  zero. A reading older than 60 s (`at_ms`) draws muted with its age in the tooltip.
+- **One wording everywhere.** `12% CPU`, `1.2 GB`; the CPU share is of **the whole machine** (`cpu_permille / 10`, as the machine's own
+  gauge), and the tooltip says so ("12% of this machine's processor time"). 3 or fewer CPUs of a big machine show `<1%`, never `0%`
+  for something that works.
+- **Design tokens and the kit only**, both themes, en and tr (new keys under `agent-use-*` in `locales/*/web.ftl`), no new dependency.
+
+## 3. The Agents list: a figure on the agent's line
+
+The card design gets two new **fields**, `cpu` and `ram` (the agent's, named so they never clash with `memory`, the machine's), and the
+`rich` density of agent-cards.md section 2 draws them. Every existing design keeps drawing as today.
+
+```
+ Agents                                   (comfortable card, today)         (with the figure)
+ ┌──────────────────────────────┐        ┌──────────────────────────┐      ┌────────────────────────────────┐
+ │ ● agent-7  fixer        2m   │        │ ● agent-7  fixer     2m  │      │ ● agent-7  fixer           2m  │
+ │   editing parser.rs          │   →    │   editing parser.rs      │  →   │   editing parser.rs            │
+ │                              │        │                          │      │   12% CPU · 1.2 GB      ▁▂▅▃▂ │
+ └──────────────────────────────┘        └──────────────────────────┘      └────────────────────────────────┘
+```
+
+- **Default.** Off in every built-in design (nothing moves). A new design **Resources** (a plain card, the figure on its own last
+  line) ships in the picker, and a person can add the `cpu` and `ram` fields to any design in the card editor like any other field.
+- **The sparkline** (the last 60 s of CPU, one point per reading) is the `rich` density's, fed from the per-card store of agent-cards.md
+  (at most one update a second, never re-rendering the list); a test keeps 100 rich cards within the list budget.
+- **Phone (390):** the figure drops to the card's last line and the sparkline goes; a card with the figure is one line taller.
+
+## 4. The pane head and the breakdown behind the figure
+
+The pane head of an agent already shows its state, time and model. A quiet `12% · 1.2 GB` follows them (hidden below the 640 px head
+width, then only in the breakdown). It is a button (`aria-expanded`, Enter and Space, a tooltip with the whole sentence) that opens a
+small popover, the same one from the Agents list figure:
+
+```
+ ┌ What agent-7 uses ───────────────────────────┐
+ │ Processor   12% of this machine     ▁▂▅▃▂▃▅  │   sparkline: last 5 minutes while the popover is open
+ │ Memory      1.2 GB   (most so far 1.9 GB)    │
+ │ Processes   14                               │
+ │ Still running after the agent   2            │   "outliving": shown only when above 0, amber is NOT used (Needs you's)
+ │                                              │
+ │ Running longest                              │   up to 3 children: program name as text, age, CPU share
+ │   cargo        3 min   9%                    │
+ │   rustc        1 min   2%                    │
+ │ Read 4 s ago                                 │
+ └──────────────────────────────────────────────┘
+```
+
+Names are untrusted text: rendered as text, `bdi`, cut at 32 characters with the whole name in the title. No arguments are ever sent,
+so none are shown. The popover is the kit's `Popover` (focus returns to the figure, Esc closes), reachable by keyboard.
+
+## 5. Machines: a per-agent table with the machine's totals
+
+In a machine's tab, below `MachineGauges`:
+
+```
+ Agents on this machine                                     Processor 41% of 16 CPUs · Memory 14 of 27 GB
+ ┌───────────────┬─────────┬─────────┬───────────┬────────────┐
+ │ Agent         │ CPU  ▼  │ Memory  │ Processes │ Left running│
+ ├───────────────┼─────────┼─────────┼───────────┼────────────┤
+ │ agent-7       │ 12%     │ 1.2 GB  │ 14        │ 2          │
+ │ agent-12      │  4%     │ 640 MB  │ 6         │            │
+ │ agent-3       │ <1%     │ 210 MB  │ 3         │            │
+ ├───────────────┼─────────┼─────────┼───────────┼────────────┤
+ │ These agents  │ 17%     │ 2.0 GB  │ 23        │ 2          │
+ └───────────────┴─────────┴─────────┴───────────┴────────────┘
+   The rest of the machine: 24% CPU, 12 GB      (the machine's own figure minus the agents' sum, never below 0)
+```
+
+- A real `table` (headers `scope="col"`, sortable by CPU (default, descending), memory and name; the sort is `aria-sort`), a row is a link
+  to the agent. Agents of that machine only, running only, ordered stably (name breaks ties) so rows do not jump between readings:
+  the order is recomputed at most every 5 s.
+- The "rest of the machine" line is the answer to "is it my agents or something else": the machine's figure (ADR-0136) minus the sum.
+- A machine without the capability shows today's page unchanged. At 390 the table becomes a list: name and CPU on one line, the rest
+  beneath.
+
+## 6. Data path and cost
+
+- `net/view.ts`: `AgentV.resources?: AgentResourcesV` read from the snapshot and the `AgentResources` event (clearing at the agent's end,
+  as the hub does); `visible()` on every name. One more field per agent; nothing recomputed per frame.
+- A figure re-renders only its own cell: a reading is merged into a per-agent store that the figure subscribes to (the same shape as the
+  card sparkline store); the list itself does not re-render on a reading. A reading arrives at most once every 10 s per agent, only when
+  it moved (the node's steps), so the quiet agent costs nothing.
+- Window budget: the window is at 756,038 of 776,000 gzip after t-11624 (20 KB spare). This is estimated at +2.5 KB; the card editor's
+  new fields reuse the existing field table.
+
+## 7. What counts as worth a look (and what does not)
+
+- No alarms in this step. The figure is information. The only emphasis: a CPU share above 80% of the machine for an agent that is idle
+  (state idle, not working) draws its figure in the tone of **warn** (the kit's, not amber) with the words "busy while idle" in its tooltip;
+  "Still running after the agent: N" is a plain line, because a dev server left on is often wanted.
+- A person who wants limits (stop a runaway agent) uses the existing Stop and Restart; nothing new acts on a figure.
+
+## 8. Tests and gates
+
+- Unit: the readings → words (`<1%`, GB/MB, stale muted, absent nothing); the sort and the stable order; the "rest of the machine" sum
+  never below 0; names cut safely.
+- e2e with `agora-fake-agent`'s readings (a node that offers `agent.resources.v1`): the Agents list figure, the pane head figure and its
+  popover by keyboard, the Machines table sorted by CPU, a machine without readings unchanged.
+- Docker visual: the Resources card, the popover and the table, both themes, 1440 and 390; `reachable.json` rows for the figure, the
+  popover and the machines table (the AGENTS.md rule); `design/amberOnlyNeedsYou.test.ts` keeps amber off these figures.
+- axe in both themes on the popover and the table.
+
+## 9. Order of work (each step pushed on its own)
+
+1. `net/view.ts` data + the words module + unit tests (no UI).
+2. The Machines per-agent table (it needs no card change).
+3. The pane head figure and the popover.
+4. The card fields `cpu` / `ram`, the **Resources** design and the `rich` sparkline (after agent-cards.md's density step, which this
+   shares; if that is not built yet, only the two fields and the design).
+
+## 10. Questions for the readers
+
+1. Is a **default-off** figure on the agent cards right (a person turns it on with a design), or should the pane head figure be the only
+   always-on one? (Recommended: yes, default-off on cards, always-on in the pane head and Machines.)
+2. The CPU share is of the whole machine (as the machine's own gauge). A "per-CPU" reading (100% = one CPU) is what `top` shows; the
+   tooltip can give both. Recommended: whole machine, with "= 1.9 CPUs" in the tooltip.
+3. Should the "busy while idle" tone (section 7) be in this step, or left out until the figures are seen in use? (Recommended: left out of
+   the first push.)
