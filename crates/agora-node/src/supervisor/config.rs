@@ -27,22 +27,49 @@ fn is_hook_leaf_of(name: &str, agent: &str) -> bool {
         .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// ADR-0118 step 4 and t-10581 S3: removes `agent`'s hooks files in `dir` (`<agent>.json`, and the ones granted by handle), as far as
-/// it can: a file still held by a run's grant stays until that grant is taken back, and goes with the next removal.
+/// ADR-0118 step 4 and t-10581 S3: removes `agent`'s hooks files in `dir` (`<agent>.json`, and the ones granted by handle). A file
+/// still held by a confined run's grant (Windows holds it without delete sharing until the grant is taken back, on a thread of its own
+/// once the run's job is empty, up to 10 s after the run ends) cannot go yet: those exact files, each named afresh for its run, are
+/// tried again for a while ([`HELD_RETRY`]), so never a later run's file; `<agent>.json`, which a restart writes again under the same
+/// name, is tried once only. A file still held after that goes with the next removal.
 pub(crate) fn remove_hooks_files(dir: &Path, agent: &str) {
+    // The fixed name is tried once only: a restart writes the same name again, which a later retry must never take.
     let _ = std::fs::remove_file(dir.join(format!("{agent}.json")));
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        if e.file_name()
-            .to_str()
-            .is_some_and(|n| is_hook_leaf_of(n, agent))
-        {
-            let _ = std::fs::remove_file(e.path());
+    let mut held: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if e.file_name()
+                .to_str()
+                .is_some_and(|n| is_hook_leaf_of(n, agent))
+            {
+                let path = e.path();
+                if std::fs::remove_file(&path).is_err() && path.exists() {
+                    held.push(path);
+                }
+            }
         }
     }
+    debug_assert!(held.iter().all(|p| p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| is_hook_leaf_of(n, agent))));
+    if held.is_empty() {
+        return;
+    }
+    // CI 50507649864: the run's end said Stopped before its grant thread let the file go, and the file outlived its agent.
+    let _ = std::thread::Builder::new()
+        .name("hooks-file-retry".into())
+        .spawn(move || {
+            let end = std::time::Instant::now() + HELD_RETRY;
+            while !held.is_empty() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                held.retain(|p| std::fs::remove_file(p).is_err() && p.exists());
+            }
+        });
 }
+
+/// How long [`remove_hooks_files`] keeps trying a file a run's grant still held: longer than the grant's own wait for its job (10 s).
+pub(crate) const HELD_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Supervisor {
     /// ADR-0118 step 4: where each agent's hooks file is written (`<root>/<agent>.json`, readable by this user only and by that agent).

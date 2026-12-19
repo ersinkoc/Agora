@@ -5123,6 +5123,49 @@ mod hook_settings_by_handle {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// CI 50507649864: a hooks file a confined run's grant still holds (Windows: opened without delete sharing) is not left behind
+    /// when the agent's end is said before the grant lets it go; it goes once it is let go.
+    #[cfg(windows)]
+    #[test]
+    fn a_hooks_file_still_held_by_its_grant_goes_once_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("agora-hook-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let leaf = dir.join("agent-1.0123456789abcdef.json");
+        std::fs::write(&leaf, "{}").unwrap();
+        // The fixed name is tried once only: a restart may already have written it again.
+        let fixed = dir.join("agent-1.json");
+        std::fs::write(&fixed, "{}").unwrap();
+        let fixed_held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&fixed)
+            .unwrap();
+        // As the grant holds it: read access, shared for reading only.
+        let grant = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1) // FILE_SHARE_READ
+            .open(&leaf)
+            .unwrap();
+        super::config::remove_hooks_files(&dir, "agent-1");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(leaf.exists(), "held: it cannot go yet");
+        drop(grant);
+        drop(fixed_held);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while leaf.exists() {
+            assert!(
+                std::time::Instant::now() < end,
+                "the hooks file outlived its grant"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert!(fixed.exists(), "the fixed name is never retried");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-10581 S3 (ADR-0050 Amendment D): on Windows a confined run's hooks file is given by handle ([`HookLaunch::hook_settings`]),
     /// never through `read`, under a fresh name at each start, the earlier one removed; an unconfined run's is `<agent>.json` in `read`.
     #[test]
