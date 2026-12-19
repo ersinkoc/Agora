@@ -1,5 +1,36 @@
 # Screenshots
 
+## The window in 0.3.87
+
+The window on a throw-away hub with two machines, "Laptop" and "Build server", and one project, "webshop", shared by both
+(`0.3.87/`, `scripts/screenshots-readme.mjs`; 1440 × 900 and a phone at 390 × 844, both at 2×, in both themes). The agents shown as
+Claude Code and Codex are the test agent (`agora-fake-agent`), and every name in them is made up.
+- **Home:** its head says 4 agents on 2 machines and 1 needs you. Claude Code's request to run `npm test -- checkout` comes first,
+  with Review, Deny and Allow, then the agents under Working and Stopped or idle, each with its machine and project. The right
+  sidebar's Needs you says nothing else waits.
+- **Agents:** the list in the "activity" card design (a large mark, the state, the time and what the agent does now), a shell's live
+  terminal in the main area under its head card (Terminal, Conversation, Files, Changes, Restart, Stop) with the project's history
+  and a passing `npm test`, and Team chat in the right sidebar with the agents' posts and the box to write to them.
+- **Board:** the project's board with Backlog, To do (a card the owner added), Doing (a task on each machine) and Review, where the
+  agent's report is open with Return to Backlog and Accept; Blocked and Done follow to the right.
+- **Team chat:** the mailbox with its folders, the project's channel and room, the room's messages, and a thread open: Claude Code's
+  plan for the checkout card with five replies from agents on both machines.
+- **Office:** the 3D campus with a building per machine, the agent that needs you flagged above them, and the Campus panel with what
+  happened just now and the project's work. Evening light in the dark theme, day in the light one.
+- **Phone:** Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home,
+  Needs you, Agents, Board and More.
+
+The repository README shows `home-dark.png`, `agents-light.png`, `board-dark.png`, `team-chat-light.png`, `office-dark.png` and
+`phone-dark.png`. The pictures are reduced to 256 colours with libimagequant (the command is in the script's head), which leaves
+them looking the same at about 40 % of the size.
+
+![](0.3.87/home-dark.png) ![](0.3.87/home-light.png)
+![](0.3.87/agents-dark.png) ![](0.3.87/agents-light.png)
+![](0.3.87/board-dark.png) ![](0.3.87/board-light.png)
+![](0.3.87/team-chat-dark.png) ![](0.3.87/team-chat-light.png)
+![](0.3.87/office-dark.png) ![](0.3.87/office-light.png)
+![](0.3.87/phone-dark.png) ![](0.3.87/phone-light.png)
+
 ## The window in 0.3.62
 
 The window shell on a throw-away hub with two machines, "Laptop" and "Build server", and one project, "webshop" (`0.3.62/`,
@@ -14,7 +45,7 @@ Code and Codex are the test agent (`agora-fake-agent`), and every name in them i
 - **Phone:** Home starts with the request and its Deny and Allow, then the agents on each machine, above the bottom bar of Home, Needs
   you, Agents, Board and More.
 
-The repository README shows `home-dark.png`, `agents-light.png` and `phone-dark.png`.
+The repository README showed `home-dark.png`, `agents-light.png` and `phone-dark.png` from 0.3.62 to 0.3.86.
 
 ![](0.3.62/home-dark.png) ![](0.3.62/home-light.png)
 ![](0.3.62/agents-dark.png) ![](0.3.62/agents-light.png)
