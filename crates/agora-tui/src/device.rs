@@ -407,7 +407,7 @@ fn signed_pairs(items: &[(String, String)]) -> String {
 /// ADR-0134 decision 4 (M3.10): what a device signs for a launch that chose an account (an id or `none`): the launch fields under the
 /// domain `directory-action-v5`, with the options, the confirmations and the settings as length-prefixed lists (`0` when empty), then
 /// the account as sent, before the nonce. Checked against `schema/fixtures/signing/directory-action-v5.json`, as the node and the web
-/// window are. The terminal client has no start picker yet; [`Device::authorize_launch_with_account`] signs it.
+/// window are. [`Device::authorize_launch_with_account`] signs it for the start's account question (`crate::account`, t-6790).
 #[allow(clippy::too_many_arguments)] // the fields the node binds, each on its own
 pub fn launch_message_v5(
     node: &str,

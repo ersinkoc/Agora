@@ -881,6 +881,9 @@ pub struct Kind {
     pub level: i32,
     /// ADR-0154: whether the machine lists the kind's earlier conversations (`AgentSessions`); false from an older machine.
     pub sessions: bool,
+    /// ADR-0134 decision 4: whether the kind can start in an account of its own on the machine (`AgentAccounts`, `AgentLaunch.account_id`);
+    /// false from an older machine.
+    pub accounts: bool,
 }
 
 /// ADR-0092: the prefix of every kind a machine converted from the ACP registry (`agora_adapters::registry_convert`); such a kind is
@@ -2001,6 +2004,7 @@ impl Session {
         node: &str,
         kind: &str,
         path: &str,
+        account: &str,
         authorization: agora_protocol::v1::DirectoryAuthorization,
     ) -> Result<Vec<agora_protocol::v1::NativeSession>, ErrorInfo> {
         let ok = self.command_info(
@@ -2008,13 +2012,39 @@ impl Session {
             command_request::Command::AgentSessions(agora_protocol::v1::AgentSessions {
                 kind: kind.to_string(),
                 path: path.to_string(),
-                account_id: String::new(),
+                // ADR-0134: the account the start chose (an id or `none`; empty: the machine's choice), whose conversations are listed.
+                account_id: account.to_string(),
                 authorization: Some(authorization),
             }),
             Duration::from_secs(30),
         )?;
         match ok.result {
             Some(command_ok::Result::AgentSessions(r)) => Ok(r.sessions),
+            _ => Err(ErrorInfo {
+                code: "protocol.invalid_message".into(),
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// ADR-0134 decision 4 (M3.10): the accounts `kind` can start with on `node` (`AgentAccounts`), with this device's signature for that
+    /// kind (`directory-action-v1`, the operation `accounts`). Errors keep their parameters.
+    pub fn agent_accounts(
+        &mut self,
+        node: &str,
+        kind: &str,
+        authorization: agora_protocol::v1::DirectoryAuthorization,
+    ) -> Result<Vec<agora_protocol::v1::AgentAccount>, ErrorInfo> {
+        let ok = self.command_info(
+            node,
+            command_request::Command::AgentAccounts(agora_protocol::v1::AgentAccounts {
+                kind: kind.to_string(),
+                authorization: Some(authorization),
+            }),
+            Duration::from_secs(30),
+        )?;
+        match ok.result {
+            Some(command_ok::Result::AgentAccounts(r)) => Ok(r.accounts),
             _ => Err(ErrorInfo {
                 code: "protocol.invalid_message".into(),
                 ..Default::default()
@@ -2094,6 +2124,7 @@ impl Session {
                     program: k.program,
                     level: k.level,
                     sessions: k.sessions,
+                    accounts: k.accounts,
                 }
             })
             .collect())
@@ -4423,6 +4454,7 @@ mod start_kinds_tests {
             program: String::new(),
             level: 0,
             sessions: false,
+            accounts: false,
         }
     }
 

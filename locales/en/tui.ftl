@@ -1215,3 +1215,17 @@ tui-rename-done = The machine is now called { $name }.
 tui-rename-cleared = { $machine } has no name of its own now.
 tui-rename-failed = Could not name the machine ({ $code }).
 tui-rename-old-hub = Your Agora cannot name machines yet. Update it first.
+
+## ADR-0134 (t-6790): which account a start uses, as the window's start asks.
+tui-start-account-pick = Which account does it start with? Enter keeps the first.
+tui-start-account-machine = This machine's choice ({ $label })
+tui-start-account-machine-unknown = This machine's choice
+tui-start-account-own = The tool's own sign-in
+tui-start-account-row = { $label } ({ $status })
+tui-start-account-status-ready = signed in
+tui-start-account-status-needs-login = needs sign-in
+tui-start-account-status-unknown = not checked
+tui-start-account-status-unavailable = cannot be checked
+tui-start-account-needs-login = An account that needs sign-in: on that machine, run agora node account login { $id }
+tui-start-account-failed = This machine's accounts could not be listed ({ $code }). It starts with this machine's choice.
+tui-start-account-refused = The agent was not started with that account. Nothing else was used instead.

@@ -124,8 +124,10 @@ moved under it.
 
 Steps 1 (schema, f5620d92c), 2 (node and hub, 3797c66d1) and 3 (the web window) are built. The protocol is in
 `docs/specs/protocol.md`, "Agent accounts from the window"; the threat model row is T101; the window's part is in
-`docs/ux/main-window.md` (the start window's **Account** row and the pane's account chip). The terminal client has no start picker yet,
-so it only signs `directory-action-v5` against the shared vectors.
+`docs/ux/main-window.md` (the start window's **Account** row and the pane's account chip). The terminal client's start in a folder asks
+the same (t-6790, 2026-12-19): with the machine's accounts for the kind listed, the machine's choice first, then each account with its
+status, then the tool's own sign-in when the machine chose one; the answer is signed over `directory-action-v5` and sent in
+`AgentLaunch.account_id`, and the conversation question lists that account's conversations.
 - An owner window lists a kind's accounts (`AgentAccounts`, signed for the kind; id, label, status, the kind's choice; never a folder)
   and chooses one on launch (`AgentLaunch.account_id`: an id, `none`, or empty as before), signed over `directory-action-v5`. A
   node accepts both actions only from a device marked as the owner's own and without a project limit (K17). The hub refuses a

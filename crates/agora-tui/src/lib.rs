@@ -1,5 +1,6 @@
 //! Secondary terminal client for SSH-only use.
 
+pub mod account;
 pub mod activity;
 pub mod alerts;
 pub mod app;

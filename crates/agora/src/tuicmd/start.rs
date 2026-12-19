@@ -442,10 +442,12 @@ pub(super) fn start_folder(
     let machine = [("machine", Arg::Str(node.clone()))];
     let mut levels = std::collections::HashMap::new();
     let mut listing = std::collections::HashSet::new();
+    let mut accounting = std::collections::HashSet::new();
     let (kinds, missing) = match session.agent_kinds_all(&node) {
         Ok(all) => {
             levels.extend(all.iter().map(|k| (k.kind.clone(), k.level)));
             listing.extend(all.iter().filter(|k| k.sessions).map(|k| k.kind.clone()));
+            accounting.extend(all.iter().filter(|k| k.accounts).map(|k| k.kind.clone()));
             split_kinds(say, all)
         }
         Err(code) => return say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
@@ -486,6 +488,22 @@ pub(super) fn start_folder(
             return String::new();
         }
     }
+    // ADR-0134 decision 4 (t-6790): which account it starts with, for a kind that can keep accounts on this machine, asked only when the
+    // machine has some for it (a Helper starts with the machine's choice). A list that cannot be had says so and offers only that.
+    let mut account = String::new();
+    if helper.is_none() && accounting.contains(kind) {
+        let list =
+            || match device.authorize(&node, "accounts", "", kind, "", false, false, now_ms()) {
+                Some(auth) => session
+                    .agent_accounts(&node, kind, auth)
+                    .map_err(|e| e.code),
+                None => Err("client.sign".into()),
+            };
+        match ask_account(say, ask, kind, list) {
+            Some(a) => account = a,
+            None => return String::new(),
+        }
+    }
     // ADR-0154: which conversation it starts with, for a kind whose machine lists them (a Helper always starts a new one).
     let lists = snapshot
         .nodes
@@ -506,7 +524,7 @@ pub(super) fn start_folder(
             now_ms(),
         ) {
             Some(auth) => session
-                .agent_sessions(&node, kind, &info.path, auth)
+                .agent_sessions(&node, kind, &info.path, &account, auth)
                 .map_err(|e| e.code),
             None => Err("client.sign".into()),
         };
@@ -590,7 +608,7 @@ pub(super) fn start_folder(
         accept,
         (launch_options, confirmed_launch_options),
         settings,
-        &resume,
+        (&account, &resume),
         now_ms(),
     ) else {
         return say.text(
@@ -638,7 +656,39 @@ pub(super) fn start_folder(
             say.text(key!("tui-session-not-found"), &[])
         }
         Err(code) if code == "agent.session_in_use" => say.text(key!("tui-session-in-use"), &[]),
+        // ADR-0134: the machine would not start it with that account, and used none instead.
+        Err(code) if code == "agent.account_unavailable" => {
+            say.text(key!("tui-start-account-refused"), &[])
+        }
         Err(code) => say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
+    }
+}
+
+/// ADR-0134 decision 4 (t-6790): asks which of the machine's accounts the start uses ([`agora_tui::account::Question`]), from what
+/// `list` answers (the machine's accounts of `kind`, or an error code). Nothing is asked when it has none. The answer is what
+/// `AgentLaunch.account_id` sends (empty: the machine's choice, as before), or `None`: cancelled, or no answer in time.
+pub(super) fn ask_account(
+    say: &Say,
+    ask: &mut dyn Asker,
+    kind: &str,
+    list: impl FnOnce() -> Result<Vec<agora_protocol::v1::AgentAccount>, String>,
+) -> Option<String> {
+    use agora_tui::account::{rows_of, Question, Step};
+    let (rows, failed) = match list() {
+        Ok(l) => (rows_of(kind, l), None),
+        Err(code) => (Vec::new(), Some(code)),
+    };
+    let Some(mut q) = Question::new(rows, failed) else {
+        return Some(String::new());
+    };
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    loop {
+        let k = ask.key(&q.lines(&text), Duration::from_secs(60))?;
+        match q.key(k) {
+            Step::Ask => {}
+            Step::Done(account) => return Some(account),
+            Step::Cancelled => return None,
+        }
     }
 }
 
@@ -770,8 +820,9 @@ pub(super) fn ask_settings(
 }
 
 /// The launch a start in a folder sends: signed by `device` over exactly its options and settings, in the order sent
-/// (`directory-action-v4` when it has settings), and the earlier conversation it picked (`resume`, empty for a new one;
-/// `directory-action-v6`, ADR-0154). `None` when it could not be signed.
+/// (`directory-action-v4` when it has settings), the account it chose (`account`, empty for the machine's choice; `directory-action-v5`,
+/// ADR-0134) and the earlier conversation it picked (`resume`, empty for a new one; `directory-action-v6`, ADR-0154). `None` when it
+/// could not be signed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn signed_launch(
     device: &Device,
@@ -780,7 +831,7 @@ pub(super) fn signed_launch(
     accept: bool,
     (launch_options, confirmed_launch_options): (Vec<String>, Vec<String>),
     settings: Vec<(String, String)>,
-    resume: &str,
+    (account, resume): (&str, &str),
     now: u64,
 ) -> Option<agora_protocol::v1::AgentLaunch> {
     let auth = device.authorize_launch_with_session(
@@ -793,12 +844,12 @@ pub(super) fn signed_launch(
         &launch_options,
         &confirmed_launch_options,
         &settings,
-        "",
+        account,
         resume,
         now,
     )?;
     Some(agora_protocol::v1::AgentLaunch {
-        account_id: String::new(),
+        account_id: account.to_string(),
         resume_session_id: resume.to_string(),
         path: path.to_string(),
         project_id: project.to_string(),

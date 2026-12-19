@@ -809,6 +809,7 @@ mod adr0069_tests {
             program: program.into(),
             level: 0,
             sessions: false,
+            accounts: false,
         }
     }
 
@@ -3538,7 +3539,7 @@ mod viewer_console_tests {
             false,
             (vec!["fast".into()], Vec::new()),
             chosen,
-            "",
+            ("", ""),
             1_000,
         )
         .unwrap();
@@ -3577,7 +3578,7 @@ mod viewer_console_tests {
             false,
             (Vec::new(), Vec::new()),
             sent.clone(),
-            "0f3c2a9e-1b2d",
+            ("", "0f3c2a9e-1b2d"),
             1_000,
         )
         .unwrap();
@@ -3601,6 +3602,110 @@ mod viewer_console_tests {
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
             .verify(&message, &auth.signature)
             .expect("the node's v6 message verifies");
+        // ADR-0134 (t-6790): a chosen account is sent and signed over `directory-action-v5`, so no hub can add, swap or drop it.
+        let account = "acct-0123456789abcdef";
+        let launch = signed_launch(
+            &device,
+            "laptop",
+            ("/home/me/app", "proj-1", "codex"),
+            false,
+            (Vec::new(), Vec::new()),
+            sent.clone(),
+            (account, ""),
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(launch.account_id, account);
+        let auth = launch.authorization.unwrap();
+        let message = agora_node::directory::launch_signed_message_v5(
+            "laptop",
+            "/home/me/app",
+            "codex",
+            "proj-1",
+            false,
+            false,
+            &[],
+            &[],
+            &sent,
+            account,
+            &auth.nonce,
+            auth.expires_at_ms,
+        );
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
+            .verify(&message, &auth.signature)
+            .expect("the node's v5 message verifies");
+    }
+
+    /// ADR-0134 (t-6790): the account question of a start in a folder: nothing asked when the machine has no account for the kind;
+    /// Enter keeps the machine's choice (sends nothing); a number picks an account or the tool's own sign-in; a list that failed is said
+    /// and still starts with the machine's choice; Esc starts nothing.
+    #[test]
+    fn the_start_asks_which_account_as_the_window_does() {
+        use agora_protocol::v1::{AccountStatus, AgentAccount};
+        struct Keys {
+            rx: mpsc::Receiver<u8>,
+        }
+        impl Asker for Keys {
+            fn rx(&self) -> &mpsc::Receiver<u8> {
+                &self.rx
+            }
+            fn show(&mut self, _: &[String]) {}
+            fn frame(&mut self, _: &[u8]) {}
+        }
+        let keys = |bytes: &[u8]| {
+            let (tx, rx) = mpsc::channel();
+            for b in bytes {
+                tx.send(*b).unwrap();
+            }
+            Keys { rx }
+        };
+        let say = Say(agora_i18n::Catalog::english());
+        let a = |id: &str, chosen: bool| AgentAccount {
+            id: id.into(),
+            kind: "codex".into(),
+            label: "Work".into(),
+            status: AccountStatus::Ready as i32,
+            chosen,
+        };
+        let (one, two) = ("acct-0123456789abcdef", "acct-fedcba9876543210");
+        assert_eq!(
+            ask_account(&say, &mut keys(b""), "codex", || Ok(Vec::new())),
+            Some(String::new()),
+            "nothing to ask"
+        );
+        assert_eq!(
+            ask_account(&say, &mut keys(b"\r"), "codex", || Ok(vec![
+                a(one, true),
+                a(two, false)
+            ])),
+            Some(String::new())
+        );
+        assert_eq!(
+            ask_account(&say, &mut keys(b"3"), "codex", || Ok(vec![
+                a(one, true),
+                a(two, false)
+            ])),
+            Some(two.to_string())
+        );
+        assert_eq!(
+            ask_account(&say, &mut keys(b"4"), "codex", || Ok(vec![
+                a(one, true),
+                a(two, false)
+            ])),
+            Some(agora_tui::account::NONE.to_string())
+        );
+        assert_eq!(
+            ask_account(&say, &mut keys(b"\r"), "codex", || Err(
+                "auth.forbidden".into()
+            )),
+            Some(String::new())
+        );
+        assert_eq!(
+            ask_account(&say, &mut keys(b"\x1b"), "codex", || Ok(vec![a(
+                one, false
+            )])),
+            None
+        );
     }
 
     /// ADR-0154: the conversation question of a start in a folder: nothing asked when the machine lists none; Enter starts a new one; a
@@ -4391,6 +4496,7 @@ mod registry_picker_tests {
             program: program.into(),
             level: 0,
             sessions: false,
+            accounts: false,
         }
     }
 
