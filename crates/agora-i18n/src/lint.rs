@@ -4,7 +4,8 @@
 //! Rules:
 //! - every `key!("id")` in Rust code must exist in `locales/en/*.ftl` (error);
 //! - a non-English locale with an id missing from English has an extra key (error);
-//! - a non-English locale missing an English id is a warning.
+//! - a non-English locale missing an English id is a warning;
+//! - a line of `locales/*/*.ftl` that Fluent would drop as junk (`ftl_junk`) is an error.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -49,6 +50,80 @@ pub fn ftl_ids(src: &str) -> BTreeSet<String> {
         }
     }
     ids
+}
+
+/// Lines of Fluent source that the parser would drop as junk, by their 1-based number: a line at column 0 that is neither
+/// blank, a comment, the start of an entry (`id =`, `-term =`), nor a variant or `}` of a placeable its entry left open; a
+/// `}` with no placeable open; and an entry that ends with a placeable still open. A stray `}` after a one-line message
+/// was dropped silently (t-11604), since the ids around it still parse. Braces inside a placeable's string literal
+/// (`{"{"}`) do not count.
+pub fn ftl_junk(src: &str) -> Vec<usize> {
+    let mut junk = Vec::new();
+    let mut depth = 0_u32;
+    let mut entry: Option<usize> = None;
+    for (index, raw) in src.lines().enumerate() {
+        let number = index + 1;
+        let line = if index == 0 {
+            raw.strip_prefix('\u{feff}').unwrap_or(raw)
+        } else {
+            raw
+        };
+        let starts_entry = !line.starts_with(char::is_whitespace)
+            && line.split_once('=').is_some_and(|(lhs, _)| {
+                is_valid_id(lhs.trim_end().strip_prefix('-').unwrap_or(lhs.trim_end()))
+            });
+        let at_zero = !line.is_empty() && !line.starts_with(char::is_whitespace);
+        if starts_entry || (at_zero && line.starts_with('#')) {
+            if depth > 0 {
+                junk.extend(entry);
+            }
+            depth = 0;
+            entry = starts_entry.then_some(number);
+            if !starts_entry {
+                continue;
+            }
+        } else if at_zero
+            && !(depth > 0
+                && (line.starts_with('}') || line.starts_with('[') || line.starts_with("*[")))
+        {
+            junk.push(number);
+            continue;
+        } else if entry.is_none() && !line.trim().is_empty() {
+            // An indented line under a comment or at the top continues no entry.
+            junk.push(number);
+            continue;
+        }
+        let body = if starts_entry {
+            line.split_once('=').map_or("", |(_, value)| value)
+        } else {
+            line
+        };
+        let mut in_string = false;
+        let mut chars = body.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if in_string => {
+                    chars.next();
+                }
+                '"' if depth > 0 => in_string = !in_string,
+                '{' if !in_string => depth += 1,
+                '}' if !in_string => {
+                    if depth == 0 {
+                        junk.push(number);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if depth > 0 {
+        junk.extend(entry);
+    }
+    junk.sort_unstable();
+    junk.dedup();
+    junk
 }
 
 /// Marker that excludes a whole file from key scanning (used by the lint's own tests).
@@ -454,7 +529,20 @@ pub fn run(root: &Path) -> io::Result<Vec<Finding>> {
             refs.push((rel.clone(), id));
         }
     }
-    Ok(check(&locales, &refs))
+    let mut findings = check(&locales, &refs);
+    let mut ftl = Vec::new();
+    walk(&root.join("locales"), "ftl", &mut ftl)?;
+    for f in ftl {
+        let rel = f.strip_prefix(root).unwrap_or(&f).display().to_string();
+        for number in ftl_junk(&fs::read_to_string(&f)?) {
+            findings.push(Finding {
+                severity: Severity::Error,
+                message: format!("{rel}:{number}: Fluent drops this line as junk"),
+            });
+        }
+    }
+    findings.sort();
+    Ok(findings)
 }
 
 #[cfg(test)]
@@ -469,6 +557,20 @@ mod tests {
     fn parses_ids_ignoring_comments_continuations_and_selectors() {
         let src = "# c = x\napp-name = Agora\nn = { $c ->\n    [one] a = b\n   *[other] z\n}\n-brand = B\n";
         assert_eq!(ftl_ids(src), set(&["app-name", "n", "-brand"]));
+    }
+
+    #[test]
+    fn a_select_closed_at_column_zero_and_braces_in_strings_are_not_junk() {
+        let src = "\u{feff}# c\n\nn = { $c ->\n    [one] a\n   *[other] z\n}\nm =\n    { $c ->\n[one] x\n*[other] y\n    }\n    .title = t\nq = { \"{\" } and { \"}\" } \"quoted\"\n-brand = B\n";
+        assert_eq!(ftl_junk(src), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_stray_brace_stray_text_and_an_open_placeable_are_junk() {
+        // Line 2: a `}` after a one-line message (t-11604); line 4: text at column 0; line 5: an open `{` its entry never closes.
+        let src =
+            "a = one\n}\nb = two\nstray text\nc = { $x\nd = four\n    } in text\n# x\n    orphan\n";
+        assert_eq!(ftl_junk(src), vec![2, 4, 5, 7, 9]);
     }
 
     #[test]
