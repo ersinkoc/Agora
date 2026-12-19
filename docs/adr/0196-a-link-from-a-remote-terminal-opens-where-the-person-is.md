@@ -49,10 +49,25 @@ loopback port; Amendment B, the node suggests a listening port),
 - **A3. Leave it** (today): wrong for every remote machine.
 
 The path: today a forward's entry (`/.agora-preview/enter?t=…`) ends in a `302` to `/`. A1 adds one optional entry parameter, `to`, an
-absolute path with its query, at most 2 KiB. It must start with a single `/`, never `//` or `/\`, so it cannot become an open redirect,
-and the hub's `302` goes there instead. This is an addition to the hub's HTTP API. It is not in `schema/`. An older hub ignores the
-parameter and lands on `/`. The rest of A1 is window-only: the window already knows each pane's machine, and Preview's open and enter
-need nothing new.
+absolute path with its query, at most 2 KiB, and the hub's `302` goes there instead. It must never become an open redirect or split
+the answer's head (agent-249's and agent-14's reads). The hub refuses a bad `to` and never strips it:
+- It is refused when it has any byte below 0x20, 0x7f or a `\` anywhere. A CR or LF would split the `Location` header; browsers drop
+  a tab or a newline inside an address and read `\` as `/`, so `/\t/evil.example` or `/\evil.example` would become `//evil.example`.
+- It must start with exactly one `/` followed by something other than `/`. It is then resolved against a fixed base
+  (`https://preview.invalid/`); the result must keep that origin, and its serialized path must still start with a single `/`. Only
+  that path and its query go into `Location`, percent-encoded as given.
+- The hub's tests name at least `//x`, `/\x`, `/%5Cx`, `/\t/x`, a decoded `/%09/x`, `/\r\nSet-Cookie:x`, a CR LF pair and 2 KiB + 1.
+- `to` is used once, with the single-use ticket it came with. The hub never logs or stores it: in step 2 below it holds a sign-in's
+  code. The hub's access log and tracing never record an entry's query, which already holds the ticket `t=`; the build checks that
+  they do not today.
+- **Inside the desktop app no `to` is needed.** ADR-0194's mirror holds the entry itself, and the window frames the mirror's address
+  with the link's path. The window cleans that path by the same rules (a same-origin path only), so the app opens a link's own page
+  even with an older hub. Only the browser's path needs the hub's `to`.
+- **A forward is reused** only when it is for the same machine and port, opened by this device, and not expired. A mirror in the app
+  whose 8-hour life ended is opened again (`preview_mirror_open` replaces it).
+
+This is an addition to the hub's HTTP API. It is not in `schema/`. An older hub ignores the parameter and lands on `/`. The rest of A1
+is window-only: the window already knows each pane's machine, and Preview's open and enter need nothing new.
 
 ### (B) A program on a node asks to open an address
 
@@ -68,7 +83,8 @@ need nothing new.
 
 - **`agora open-url <address>`**, a subcommand of the node's own binary. It reaches the node on the agent's mesh socket
   (`AGORA_AGENT_SOCKET`) with the run's token (`AGORA_REPORT_TOKEN`, ADR-0118), so the node knows which agent and run asked.
-  - A terminal that has no token today (a plain Shell) gets one for this purpose only.
+  - A terminal that has no token today (a plain Shell) gets one scoped to `open-url` only. The node refuses it for a state report, a
+    stand or any other token-gated call on the mesh socket, so a shell's child gets no reporting identity it never had.
   - Where the platform gives the peer's process id (Linux `SO_PEERCRED`, macOS `LOCAL_PEERPID`), the node also checks that the caller is
     in that agent's process tree. That platform code lives in `agora-platform`.
   - It answers at once ("offered in the window") and exits 0, so the program goes on waiting for its callback as it would for a
@@ -78,8 +94,8 @@ need nothing new.
   `BROWSER`.
 - **Per system, on `PATH`, where safe:**
   - **Linux**: an `xdg-open` shim first on the agent's `PATH`. It takes a single `http`/`https` argument; anything else (a file, a
-    `mailto:`) goes to the real `xdg-open`, found on the rest of `PATH`. Also `sensible-browser`, `x-www-browser` and `www-browser`
-    (Go's `pkg/browser`, for one, tries these and not `BROWSER`).
+    `mailto:`) goes to the real `xdg-open`, found on the rest of `PATH` with the shim's own folder skipped, so it never calls itself.
+    Also `sensible-browser`, `x-www-browser` and `www-browser` (Go's `pkg/browser`, for one, tries these and not `BROWSER`).
   - **macOS**: an `open` shim on the same rule (one `http`/`https` argument; else `/usr/bin/open` with the same arguments). `open` is used
     for much more than browsers, so the shim never touches other arguments.
   - **Windows**: `BROWSER` only. `start` and `rundll32 url.dll` call the shell directly and cannot be caught without hooking the
@@ -113,7 +129,8 @@ need nothing new.
   it instead of adding one. The window shows the newest offer with "and N more".
 
 **A sign-in that waits on the node's localhost.** The node marks an offer `callback_port = P` when its query has a `redirect_uri`,
-`redirect_url` or `callback` parameter whose host is loopback with port P. Then:
+`redirect_url` or `callback` parameter whose host is loopback with port P. The parameter is percent-decoded once and parsed as an
+address before its host and port are read. One that does not parse, or has no explicit port, means no callback, never a guess. Then:
 
 1. **Codes first.** The pane's line says to prefer the program's device-code or pasted-code way when it has one; for those, Open is the
    whole flow. This is the safest way, and it is no work for Agora.
@@ -121,11 +138,16 @@ need nothing new.
    stopped at" with a field. The browser shows "can't connect to localhost:P" and the person copies that address. The window checks
    that its host is loopback and its port is P, then opens it through a forward to P on the agent's machine (A1, with `to` = its path
    and query). The waiting program gets its callback on its own machine. The forward is the person's own signed open, as any preview.
-3. **The desktop app catches it (later step).** During the offer's life, the app may listen on the person's own `127.0.0.1:P` and carry
-   that one callback through a mirror (ADR-0194) to the forward on P. Then the redirect completes with no paste. It is new network
-   surface on the person's computer (loopback only, one port, a few minutes, the `Host` checked to be `localhost:P` or
-   `127.0.0.1:P`), and P may be taken there. So it is a separate step, with
-   step 2 as the fallback.
+3. **The desktop app catches it (a later, separate decision).** During the offer's life, the app may listen on the person's own
+   `127.0.0.1:P` and carry that one callback to the forward on P. Then the redirect completes with no paste. It is not an ADR-0194
+   mirror, and that code is not reused unchanged (agent-14's read):
+   - P is a port the provider chose (often 3000, 8080 or 1455). It may be taken by the person's own dev server, and binding a
+     well-known port opens a window for any program on that computer.
+   - The callback arrives as a cross-site top-level `GET` from the provider (`Sec-Fetch-Site: cross-site`), which a mirror refuses by
+     design.
+   - Its own rules would be: `GET` only, only the callback's path, one request and then close, `Host` exactly `localhost:P` or
+     `127.0.0.1:P`, never a credential cookie set in the webview, a few minutes at most, and its own threat-model row.
+   - Until it is decided, step 2 is the way.
 
 ### (C) Where the person sees it
 
@@ -156,6 +178,10 @@ or fails.
   `chromium`, `google-chrome`, `msedge`, `firefox`, Playwright's `headless_shell`, WebKit's `MiniBrowser` and the `.app` and `.exe`
   equivalents. It reads the command line only to tell three things: whether it runs `--headless`, whether it has
   `--remote-debugging-port=<N>`, and which process is the browser's root, not a renderer child. It keeps nothing else and logs no content.
+  It never reads a process's environment, which in an agent's tree holds its tokens (the refusal recorded for t-10984):
+  - On Linux it reads `/proc/<pid>/cmdline`.
+  - On macOS `KERN_PROCARGS2` returns the arguments and then the environment, so the reader takes exactly `argc` strings and stops.
+  - On Windows it asks for the command line only (`ProcessCommandLineInformation`), never the process environment block.
   - A new event, `BrowserSeen { agent_id, browser_id, kind (chromium/firefox/webkit), headed: bool, devtools_port (0 when none) }`, is
     sent when it appears, and `BrowserGone { agent_id, browser_id }` when it ends. Each agent shows at most 4.
   - The pane's line says "A browser is open on <machine> (<agent>)", or "A headless browser is running" for a headless one, with
@@ -165,10 +191,10 @@ or fails.
     browser, ending it is the same as the browser crashing, so that agent sees an error.
   - Cost: an executable-name match in the existing walk, two events, one command. The walk only looks at browsers when the agent has
     a new process, as for listeners.
-- **D3. See it through Preview, when it has a DevTools port.** A Chromium started with `--remote-debugging-port=N` listens on the node's
-  loopback port N: Puppeteer does this by default (on a random port), and so does anything started with that flag by hand. **View**
-  opens that port through Preview (A1). There Chromium's own page lists the open tabs, and its DevTools shows each one live, with a screencast, through the
-  forward's WebSocket.
+- **D3. See it through Preview, when it has a DevTools port.** A Chromium started with `--remote-debugging-port=N` listens on the
+  node's loopback port N: Puppeteer does this by default (on a random port), and so does anything started with that flag by hand.
+  **View** opens that port through Preview (A1). There Chromium's own page lists the open tabs, and its DevTools shows each one live,
+  with a screencast, through the forward's WebSocket.
   - The node's own port suggestion (ADR-0088 Amendment B) names such a port as a browser's, not as the agent's app.
   - This reuses the forward and needs no new code on the node. A Playwright browser started with `--remote-debugging-pipe` (its
     default) has no port, so it gets only D2's line and Close.
@@ -176,7 +202,9 @@ or fails.
     not started to accept (`--remote-allow-origins`). The forward sets `Host` to `localhost:N` but carries the preview origin as
     `Origin`, so whether View works depends on how the program started its browser.
   - The risk is the person's own: DevTools controls that browser fully, its cookies and logged-in pages included. Opening it is the
-    person's signed forward to that port, as any preview.
+    person's signed forward to that port, as any preview, and the pane says once that View controls that browser.
+  - The element-selection bridge (ADR-0152) is never put into a DevTools origin.
+  - The `Origin` measurement covers both paths: the browser's preview origin, and in the app a mirror's `http://127.0.0.1:<M>`.
 - **D4. Agora takes its own screenshots or a screencast (not now).** The node would speak the DevTools protocol to the agent's browser,
   or run each agent's browsers in a virtual display (Xvfb on Linux) and stream that display through a forward (VNC). It works for
   every browser and any window, but costs a protocol client or a display server and a viewer in the node and the window, plus a
@@ -213,7 +241,9 @@ DevTools port exists, after it is measured). D4 and D5 are not proposed now. Bui
 - **A loopback link aimed at a sensitive port.** A1 opens nothing until Open. The forward keeps ADR-0088's refusals (the node's own
   ports, below 1024), and it names the port in the person's signature.
 - **Secrets in addresses.** The full address stays on the node (in memory, 10 minutes). It reaches only the person who takes it and is
-  never in an event, the event store, an audit row or a log line.
+  never in an event, the event store, an audit row or a log line. Two things pass through the hub with a secret in them, and the hub
+  never logs or stores either: an `OpenUrlTaken` answer it relays (the full address), and a preview entry's `to` (in step 2, the
+  callback's code), whose query the access log and tracing never record. The threat model's row names both.
 - **A flood of offers.** 3 a minute and 5 waiting per agent; repeats are merged; the window shows the newest offer.
 - **Confined agents (ADR-0050, ADR-0160).** The launcher and shims run inside the same confinement. They reach only the agent's own
   mesh socket, which the confinement already allows; their folder is read-only to the agent. A confined agent gains no new way out.
@@ -223,7 +253,10 @@ DevTools port exists, after it is measured). D4 and D5 are not proposed now. Bui
 - **Closing a browser (D2).** Close ends only a browser root process in that agent's own tree, checked again on the node by its start
   time, so a process id reused by another program is never ended. It never stops the agent, and the hub cannot send it on its own.
 - **Reading command lines (D2).** Only for processes already in an agent's tree, and only the three facts named. Nothing is kept or
-  logged.
+  logged, and no process environment is read on any system (see D2).
+- **The `open-url` token of a plain Shell.** It is good for `open-url` only, never for a report or a stand.
+- **The shims.** They pass anything but one `http`/`https` argument to the real opener (by absolute path on macOS; on Linux by `PATH`
+  with their own folder skipped), so other uses of `xdg-open` and `open` work as before and never loop.
 - **An agent that types its own address into another agent.** Unchanged: mesh content never opens anything (invariant). An offer is
   only ever from the agent's own process tree.
 
