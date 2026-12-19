@@ -17,6 +17,16 @@ const NUMBER = /t-\d{1,20}/gi;
 const BEFORE = /[\p{L}\p{N}_\-/\\.:@#?=&~$]/u;
 const AFTER = /[\p{L}\p{N}_\-/\\@#$]/u;
 
+/** Whether the number at `text[start, end)` stands as a word of its own, so it may name a task; Team chat's mailbox reads its task chips
+ *  by the same rule (t-10952). */
+export function standsAsWord(text: string, start: number, end: number): boolean {
+  const before = text[start - 1];
+  const after = text[end];
+  // A dot ends a sentence ("see t-12."), but a dot with more after it begins a file's extension ("t-12.md").
+  const dotted = after === '.' && /[\p{L}\p{N}]/u.test(text[end + 1] ?? '');
+  return !((before && BEFORE.test(before)) || (after && AFTER.test(after)) || dotted);
+}
+
 /** `text` as runs: plain text, and the task numbers standing in it as words (`ref`, lower case). */
 export function taskRefPieces(text: string): { text: string; ref?: string }[] {
   const out: { text: string; ref?: string }[] = [];
@@ -24,11 +34,7 @@ export function taskRefPieces(text: string): { text: string; ref?: string }[] {
   for (const m of text.matchAll(NUMBER)) {
     const start = m.index;
     const end = start + m[0].length;
-    const before = text[start - 1];
-    const after = text[end];
-    // A dot ends a sentence ("see t-12."), but a dot with more after it begins a file's extension ("t-12.md").
-    const dotted = after === '.' && /[\p{L}\p{N}]/u.test(text[end + 1] ?? '');
-    if ((before && BEFORE.test(before)) || (after && AFTER.test(after)) || dotted) continue;
+    if (!standsAsWord(text, start, end)) continue;
     if (start > at) out.push({ text: text.slice(at, start) });
     out.push({ text: m[0], ref: m[0].toLowerCase() });
     at = end;

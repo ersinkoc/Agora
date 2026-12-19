@@ -110,7 +110,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   (another page of the project gives way to them), and the keyboard goes back to the card when they close. Only a number brings tasks
   up, so the palette never ranks every card on each key. Only the window's shell has the Board place to open, so a phone's window or a
   window too narrow for the shell offers no such entry. A task number written in text opens the task the same way: in Team chat's
-  message reader (which closes first; a message's row is itself a button, so its preview stays text), the Everyone room, an agent's
+  message reader (which closes first; a message's row is itself a button, so its preview stays text), the shell's Team chat mailbox
+  (t-10952: its task chip opens the task when the window knows it, in the room's project for a room's mailbox, and the Board
+  otherwise), the Everyone room, an agent's
   reply (not inside code or a link) and a task's details and history. A number links only where it stands as a word of its own (never
   in `t-12.md`, `src/t-12` or an address) and only when the window knows exactly one task by it (in the details' own project); any
   other stays text. The Board place shows a quiet project in its main area as its side list marks it, and lets go of an ask for a

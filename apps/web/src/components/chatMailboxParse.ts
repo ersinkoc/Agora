@@ -2,6 +2,7 @@
 // collapsed base64/patch attachment cards, markdown blocks, and clickable commit/task/path/agent chips.
 // Agent text is untrusted data: never parsed as HTML, control/bidi chars stripped via visible().
 import { visible } from '../net/hidden';
+import { standsAsWord } from './TaskRef';
 import type { MessageModel } from '../net/view';
 
 export type ChipKind = 'hash' | 'task' | 'path' | 'agent';
@@ -61,7 +62,7 @@ const PART_END_RE = /^---\s*PIECE\s+.+?\s+END\s*---$/i;
 const PART_LINE_RE = /^(?:part\s+\d+\/\d+|sha256[:=]\s*[0-9a-f]{8,64})\b/i;
 const BASE64_LINE_RE = /^[A-Za-z0-9+/=]{48,}$/;
 
-const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\bt-\d{3,6}\b|\b(?:blackview|gmktec-ubuntu|mac|white)\/agent-\d+\b|\bagent-\d+\b|(?:apps|crates|docs|scripts|locales|schema|manifests|bench|packages)\/[A-Za-z0-9._/-]+|\b[0-9a-f]{7,40}\b)/g;
+const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\bt-\d{1,20}\b|\b(?:blackview|gmktec-ubuntu|mac|white)\/agent-\d+\b|\bagent-\d+\b|(?:apps|crates|docs|scripts|locales|schema|manifests|bench|packages)\/[A-Za-z0-9._/-]+|\b[0-9a-f]{7,40}\b)/g;
 
 export function tokenizeInline(text: string): InlineToken[] {
   const out: InlineToken[] = [];
@@ -74,8 +75,10 @@ export function tokenizeInline(text: string): InlineToken[] {
       out.push({ kind: 'code', text: tok.slice(1, -1) });
     } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
       out.push({ kind: 'bold', tokens: tokenizeInline(tok.slice(2, -2)) });
-    } else if (/^t-\d{3,6}$/.test(tok)) {
-      out.push({ kind: 'chip', chip: 'task', text: tok, value: tok });
+    } else if (/^t-\d{1,20}$/.test(tok)) {
+      // t-10952: a task chip only where the number stands as a word (never `t-12.md` or `src/t-12`), as the window's other readers.
+      if (!standsAsWord(text, idx, idx + tok.length)) out.push({ kind: 'text', text: tok });
+      else out.push({ kind: 'chip', chip: 'task', text: tok, value: tok });
     } else if (/^(?:(?:blackview|gmktec-ubuntu|mac|white)\/)?agent-\d+$/.test(tok)) {
       out.push({ kind: 'chip', chip: 'agent', text: tok, value: tok });
     } else if (tok.includes('/')) {

@@ -6,6 +6,7 @@ import { demoAgents } from '../fixtures';
 import { setLanguage } from '../i18n';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
+import { TaskRefContext, type TaskRefLookup } from './TaskRef';
 import { msgKey, TeamChatMailbox } from './TeamChatMailbox';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -166,5 +167,35 @@ describe('TeamChatMailbox', () => {
     ));
     expect(host.querySelector('.chat-mailbox')?.classList.contains('chat-mailbox--reading')).toBe(false);
     expect(host.querySelector('.chat-mailbox')?.classList.contains('chat-mailbox--picked')).toBe(false);
+  });
+
+  // t-10952: a number the window knows opens that task's details, as in the window's other readers; any other still opens the Board.
+  it('opens a task the window knows from its number, in the room\'s project, and the Board for any other', () => {
+    const open = vi.fn();
+    const asked: [string, string | undefined][] = [];
+    const lookup: TaskRefLookup = (number, project) => {
+      asked.push([number, project]);
+      return number === 't-5967' || number === 't-1797656984306001' ? { title: `Task ${number}`, open } : undefined;
+    };
+    const onOpenBoard = vi.fn();
+    const said: MessageModel[] = [{ from: 'claude · amber', fromId: 'a1', to: '#project', atMs: now - 60_000, crossMachine: false,
+      body: '[#project] Please start with t-5967, then t-1797656984306001 and t-12; the draft is in t-5967.md and src/t-5967 has the old one.' }];
+    act(() => root.render(
+      <TaskRefContext.Provider value={lookup}>
+        <TeamChatMailbox messages={said} fleet={demoAgents} now={now} title="Room" folderKey="all" roomProjectId="id:shop" onOpenBoard={onOpenBoard} />
+      </TaskRefContext.Provider>,
+    ));
+    // Three chips: `t-5967.md` and `src/t-5967`, part of a name and a path, stay text, as in the window's other readers.
+    const chips = [...host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__body .chat-mailbox__chip--task')];
+    expect(chips.map((c) => [c.textContent, c.getAttribute('data-task-ref')])).toEqual([
+      ['t-5967', 't-5967'], ['t-1797656984306001', 't-1797656984306001'], ['t-12', null]]);
+    expect(chips[0]?.getAttribute('aria-label')).toBe('Open t-5967: Task t-5967');
+    expect(asked.every(([, project]) => project === 'id:shop')).toBe(true);
+    act(() => chips[1]?.click());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(onOpenBoard).not.toHaveBeenCalled();
+    act(() => chips[2]?.click());
+    expect(onOpenBoard).toHaveBeenCalledWith('t-12');
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });

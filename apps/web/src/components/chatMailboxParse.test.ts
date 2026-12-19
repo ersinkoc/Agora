@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageModel } from '../net/view';
-import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, previewLine } from './chatMailboxParse';
+import { foldActivityPairs, groupPatchParts, matchesMailboxSearch, parseMailboxMessage, previewLine, tokenizeInline } from './chatMailboxParse';
 
 const msg = (body: string, overrides: Partial<MessageModel> = {}): MessageModel => ({
   from: 'agent-216',
@@ -120,5 +120,14 @@ describe('chatMailboxParse', () => {
     const p = parseMailboxMessage(at(long));
     expect(p.subject).toBe('The login form is merged and deployed.');
     expect(previewLine(p)).toBe('Please check the focus ring on the new button in both themes before the release today.');
+  });
+});
+
+// t-10952: a task chip stands where the number is a word of its own, at any length, never inside a name or a path.
+describe('tokenizeInline task numbers', () => {
+  const chips = (text: string) => tokenizeInline(text).filter((tok) => tok.kind === 'chip').map((tok) => tok.kind === 'chip' && tok.value);
+  it('chips a number standing as a word, short or long, and leaves one inside a name or a path as text', () => {
+    expect(chips('Start with t-12, then t-1797656984306001.')).toEqual(['t-12', 't-1797656984306001']);
+    expect(chips('see t-12.md, src/t-12, t-12-old and t-12_x')).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
@@ -9,6 +9,7 @@ import { kindOf } from './AgentTile';
 import { AgentAvatar, FilterField, RoleBadge, Tag } from './kit';
 import { Icon } from './Icon';
 import { EmptyState } from './EmptyState';
+import { TaskRefContext } from './TaskRef';
 import { TeamChatComposer } from './TeamChatComposer';
 import { fromLabel, NoticeRow, When } from './TeamChat';
 import { useAgentRoles } from './useAgentRole';
@@ -23,12 +24,27 @@ export function msgKey(m: MessageModel): string {
   return m.person?.messageId ? `p:${m.person.messageId}` : `${m.atMs}:${m.from}:${m.to}`;
 }
 
-function InlineRuns({ tokens, onChip }: { tokens: readonly InlineToken[]; onChip?: (kind: string, value: string) => void }) {
+/** t-10952: a task's number in a message: the task's details on the Board when the window knows exactly one task by it (in the room's
+ *  project when the mailbox is a room's), as a number in any other reader of the window opens (`TaskRef.tsx`); else the Board. */
+function TaskChip({ id, text, project, onChip }: { id: string; text: string; project?: string; onChip?: (kind: string, value: string) => void }) {
+  const target = useContext(TaskRefContext)?.(id, project);
+  const label = target && t('palette-open-task', { id: text, title: visible(target.title) });
+  return (
+    <button type="button" className="chat-mailbox__chip chat-mailbox__chip--task"
+      {...(target ? { 'data-task-ref': id.toLowerCase(), 'aria-label': label, title: label } : {})}
+      onClick={() => { if (target) target.open(); else onChip?.('task', id); }}>
+      <Tag>{text}</Tag>
+    </button>
+  );
+}
+
+function InlineRuns({ tokens, onChip, project }: { tokens: readonly InlineToken[]; onChip?: (kind: string, value: string) => void; project?: string }) {
   return <>
     {tokens.map((tok, i) => {
       if (tok.kind === 'text') return <span key={i}>{tok.text}</span>;
-      if (tok.kind === 'bold') return <strong key={i}><InlineRuns tokens={tok.tokens} onChip={onChip} /></strong>;
+      if (tok.kind === 'bold') return <strong key={i}><InlineRuns tokens={tok.tokens} onChip={onChip} {...(project ? { project } : {})} /></strong>;
       if (tok.kind === 'code') return <code key={i} className="chat-mailbox__code-inline">{tok.text}</code>;
+      if (tok.chip === 'task') return <TaskChip key={i} id={tok.value} text={tok.text} onChip={onChip} {...(project ? { project } : {})} />;
       return (
         <button key={i} type="button" className={`chat-mailbox__chip chat-mailbox__chip--${tok.chip}`}
           onClick={() => onChip?.(tok.chip, tok.value)}>
@@ -39,13 +55,14 @@ function InlineRuns({ tokens, onChip }: { tokens: readonly InlineToken[]; onChip
   </>;
 }
 
-function BodyBlocks({ blocks, onChip }: { blocks: readonly BodyBlock[]; onChip?: (kind: string, value: string) => void }) {
+function BodyBlocks({ blocks, onChip, project }: { blocks: readonly BodyBlock[]; onChip?: (kind: string, value: string) => void; project?: string }) {
+  const where = project ? { project } : {};
   return <div className="chat-mailbox__body">
     {blocks.map((b, i) => {
-      if (b.kind === 'paragraph') return <p key={i} dir="auto"><InlineRuns tokens={b.tokens} onChip={onChip} /></p>;
+      if (b.kind === 'paragraph') return <p key={i} dir="auto"><InlineRuns tokens={b.tokens} onChip={onChip} {...where} /></p>;
       if (b.kind === 'list') return (
         <ul key={i} className="chat-mailbox__ul">
-          {b.items.map((item, j) => <li key={j} dir="auto"><InlineRuns tokens={item} onChip={onChip} /></li>)}
+          {b.items.map((item, j) => <li key={j} dir="auto"><InlineRuns tokens={item} onChip={onChip} {...where} /></li>)}
         </ul>
       );
       return <pre key={i} className="chat-mailbox__pre"><code>{b.text}</code></pre>;
@@ -381,7 +398,7 @@ export function TeamChatMailbox({
                     {m.toMachine && <Tag>{visible(m.toMachine)}</Tag>}
                     <When atMs={m.atMs} now={now} className="chat-mailbox__time" />
                   </div>
-                  <h3 className="chat-mailbox__reader-subject" dir="auto"><InlineRuns tokens={tokenizeInline(p.subject)} onChip={handleChip} /></h3>
+                  <h3 className="chat-mailbox__reader-subject" dir="auto"><InlineRuns tokens={tokenizeInline(p.subject)} onChip={handleChip} {...(roomProjectId ? { project: roomProjectId } : {})} /></h3>
                 </div>
               </div>
             </header>
@@ -392,7 +409,7 @@ export function TeamChatMailbox({
             </div>
 
             <div className="chat-mailbox__reader-scroll">
-              <BodyBlocks blocks={p.blocks} onChip={handleChip} />
+              <BodyBlocks blocks={p.blocks} onChip={handleChip} {...(roomProjectId ? { project: roomProjectId } : {})} />
               {groupedAtts.map((att, i) => <AttachmentCard key={`${att.name}-${i}`} att={att} />)}
               {threadItems.length > 0 && (
                 <div className="chat-mailbox__thread">
