@@ -106,9 +106,12 @@ const wide = () => wideFrom(1024);
 export interface ConsoleProject { id: string; name: string }
 
 /** The top bar's More (⋯): its rows follow how far the bar is folded (topFit.ts), which the shell gives its end group. */
-function TopMore({ items }: { items: (fold: FoldLevel) => MenuItem[] }) {
+function TopMore({ items, dot }: { items: (fold: FoldLevel) => MenuItem[]; dot?: boolean }) {
   const fold = useContext(TopFold);
-  return <Menu label={t('shell-top-more')} items={() => items(fold)} className="ide-iconbtn"><Icon name="more" /></Menu>;
+  // `dot`: a preview suggestion the Preview pane has not shown yet (ADR-0088 Amendment B, t-10930); said in the button's name too.
+  return <Menu label={dot ? t('shell-top-more-new-preview') : t('shell-top-more')} items={() => items(fold)} className="ide-iconbtn">
+    <Icon name="more" />{dot && <span className="ide-iconbtn__dot" data-preview-unseen="" aria-hidden />}
+  </Menu>;
 }
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
@@ -620,7 +623,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them. Retry is not here (t-5390):
       // while the link is down it is offered once, in the offline banner of Home or of the Agents list.
       return [
-        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', run: showPreview }] : []),
+        ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', run: showPreview, ...(previews.state.unseen ? { hint: t('preview-suggestion-new') } : {}) }] : []),
         { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
         ...(fold > 0 ? [
           { label: t('layout-tools'), icon: 'terminal' as const, items: inAgents(toolItems(false)) },
@@ -669,7 +672,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
               <ThemePicker />
             </span>
             <span className="shell-top__more">
-              <TopMore items={moreItems} />
+              <TopMore items={moreItems} dot={!!previews?.state.unseen} />
             </span>
             {shellLayout.dialogs}
             {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}

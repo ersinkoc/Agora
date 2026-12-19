@@ -120,7 +120,12 @@ it would hand the window that trust; that is why those ports are refused even fo
 The **Preview** panel (`apps/web/src/components/PreviewPane.tsx`): the forwards this browser's device opened (another device's are
 listed with Close only), entered through `POST /api/preview/enter` into a frame on the forward's own origin, with its address, reload,
 a new tab (a fresh entry), three widths and Close; opening a port signs `PreviewOpen` with this device (`preview-action-v1`);
-`PreviewSuggested` is a card with an Open or View button. The forwards open before the window connected come from one `PreviewList` per
+`PreviewSuggested` is a card with an Open or View button and Dismiss. Without a note it says the agent started a server on the port
+(the node's own notice, ADR-0088 Amendment B); with one it gives the agent's words. The window keeps one card per machine and port:
+a suggestion without a note keeps the note the same agent gave for that port, and the node lets one repeat within the minute through
+when it brings the note the first lacked. Dismiss hides that card in this window only, until a newer suggestion for the machine and
+port. While a suggestion has arrived that the pane has not shown, More ⋯ carries a dot and its Preview row says so (by the
+suggestion's own time, so no clock is compared with the window's). The forwards open before the window connected come from one `PreviewList` per
 machine, asked when the pane is first shown in that window (each one is an Activity row); `PreviewChanged` keeps them current.
 Opening a suggested or manually entered machine and port reuses an active forward this device already opened there. If a
 machine explicitly selected in the manual chooser goes offline, the window asks for a fresh machine selection.

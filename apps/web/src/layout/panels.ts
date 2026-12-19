@@ -119,6 +119,8 @@ export interface PreviewState {
   readonly device?: string;
   /** The host the window reached the hub by (the previews are ports of it). */
   readonly hostname: string;
+  /** A suggestion arrived that the Preview pane has not shown yet (More ⋯ and its Preview item carry a dot). */
+  readonly unseen?: boolean;
 }
 
 /** What the Preview pane may do: open a port on a machine (signed by the window), close a forward, enter one. */
@@ -130,6 +132,10 @@ export interface PreviewActions {
   readonly want?: () => void;
   readonly feedback?: PreviewFeedback;
   readonly reviewSession?: PreviewReviewSession;
+  /** Hides a suggestion's card in this window; a newer suggestion for the same machine and port shows again. */
+  readonly dismiss?: (suggestion: PreviewSuggestion) => void;
+  /** The pane showed the suggestions up to this time (a suggestion's `atMs`): those are no longer unseen. */
+  readonly seen?: (upToMs: number) => void;
 }
 
 /** Reading what a node holds for an agent, each undefined when this window cannot (no hub, an older one). Reads only. */

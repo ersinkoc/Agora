@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPreviewReviewSession } from '../components/previewReviewSession';
-import { askEntry, forwardOf, signPreviewOpen, type Forward } from '../net/preview';
+import { askEntry, forwardOf, signPreviewOpen, type Forward, type PreviewSuggestion } from '../net/preview';
 import { BOUND_PREVIEW_FEEDBACK, previewFeedbackApi, sameRun } from '../net/previewFeedback';
 import { ownsMachines, type PersonRole } from '../net/role';
 import type { Live } from '../net/live';
@@ -13,6 +13,8 @@ import type { HubConnection } from '../net/session';
 // `onlineNodes` as for `useKnownKinds`. Undefined while previews are not allowed here (not an owner, not connected, no hub).
 // The machines are asked only once the Preview pane is shown in this window (`want`): every `PreviewList` is a row in Activity, and a
 // window that never shows the pane has no use for the answer (real-machine run 2026-12-03: the rows crowded out real actions).
+const suggestionKey = (s: PreviewSuggestion) => `${s.node}\u0000${s.port}\u0000${s.atMs}`;
+
 export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string, hubBoundFeedback = false, reviewContext = '') {
   const reviewSession = useMemo(createPreviewReviewSession, [hub?.url, hub?.token, role, device?.id, reviewContext]);
   const viewed = live !== undefined;
@@ -20,6 +22,12 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
   const askedForwards = useRef<Set<string> | undefined>(undefined);
   const [wanted, setWanted] = useState(false);
   const want = useCallback(() => setWanted(true), []);
+  // Suggestions the person dismissed in this window, by machine, port and time: a newer one for the port shows again.
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const dismiss = useCallback((s: PreviewSuggestion) => setDismissed((d) => new Set(d).add(suggestionKey(s))), []);
+  // The newest suggestion the pane has shown, by its own time (the machine's clock, so no clock is compared with this window's).
+  const [seenMs, setSeenMs] = useState(0);
+  const markSeen = useCallback((upTo: number) => setSeenMs((s) => Math.max(s, upTo)), []);
   const mayPreview = !!(hub && api && viewed && ownsMachines(role));
   const canSend = mayPreview && role === 'owner' && hubBoundFeedback;
   const feedbackAuthority = useRef({ api, canSend, device, live });
@@ -72,8 +80,9 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
       const err = e as { code?: unknown; params?: Record<string, unknown> };
       return { ok: false as const, code: typeof err?.code === 'string' ? err.code : 'unavailable', reason: typeof err?.params?.reason === 'string' ? err.params.reason : '' };
     };
+    const suggestions = (live.previewSuggestions ?? []).filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, suggestions: live.previewSuggestions ?? [], device: device?.id, hostname: window.location.hostname },
+      state: { forwards, suggestions, unseen: suggestions.some((s) => s.atMs > seenMs), device: device?.id, hostname: window.location.hostname },
       actions: {
         open: async (node: string, port: number, expiresSeconds: number) => {
           if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };
@@ -94,9 +103,11 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
         want,
         feedback,
         reviewSession,
+        dismiss,
+        seen: markSeen,
       },
     };
-  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback, reviewSession]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback, reviewSession, dismiss, dismissed, markSeen, seenMs]); // eslint-disable-line react-hooks/exhaustive-deps
   const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
   useEffect(() => {
     if (!Number.isFinite(nextPreviewEnd)) return;

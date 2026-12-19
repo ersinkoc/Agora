@@ -130,3 +130,29 @@ describe('the window asks the machines for their previews', () => {
     expect(got?.state.forwards.map((f) => f.id)).toEqual(['current']);
   });
 });
+
+// t-10930: a suggestion the Preview pane has not shown is unseen (More ⋯ carries a dot) until the pane shows it or it is dismissed; a
+// newer one for the same machine and port is unseen again, and a dismissed one is gone from this window.
+it('says whether a suggestion is unseen until the pane shows it or it is dismissed', async () => {
+  const api = { command: vi.fn() } as unknown as Live;
+  const first = { node: 'laptop', agentId: 'laptop/agent-1', port: 5173, note: '', atMs: 5 };
+  let live = { forwards: [], previewSuggestions: [first] } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
+  expect(got?.state.unseen).toBe(true);
+  await act(async () => { got?.actions.seen?.(5); });
+  expect(got?.state.unseen).toBe(false);
+  // The pane showing an older time never marks a newer one seen.
+  const newer = { ...first, atMs: 9 };
+  live = { forwards: [], previewSuggestions: [newer] } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
+  await act(async () => { got?.actions.seen?.(5); });
+  expect(got?.state.unseen).toBe(true);
+  await act(async () => { got?.actions.dismiss?.(newer); });
+  expect(got?.state.suggestions).toEqual([]);
+  expect(got?.state.unseen).toBe(false);
+  // A newer suggestion for the dismissed port shows again.
+  live = { forwards: [], previewSuggestions: [{ ...first, atMs: 12 }] } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="laptop" />); });
+  expect(got?.state.suggestions.map((s) => s.atMs)).toEqual([12]);
+  expect(got?.state.unseen).toBe(true);
+});

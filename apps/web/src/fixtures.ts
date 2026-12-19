@@ -1,3 +1,4 @@
+import type { PreviewState } from './layout/panels';
 import { demoFlowOn, demoFlowRuns } from './flows/flowDemo';
 import type { PairingUi } from './components/Pairing';
 import type { AccountRow } from './net/accounts';
@@ -389,7 +390,7 @@ export function demoSharedSource(): import('./net/share').SharedSource {
 
 // ADR-0088: the Preview pane on demo data: one suggestion from an agent, nothing open, and opening works without a machine (the frame is
 // not entered: there is no hub to give a ticket).
-export const demoPreviewState = { forwards: [], suggestions: [{ node: 'laptop', agentId: 'a1', port: 5173, note: 'vite dev server', atMs: Date.now() - 60_000 }], device: 'web-demo', hostname: 'localhost' };
+export const demoPreviewState: PreviewState = { forwards: [], suggestions: [{ node: 'laptop', agentId: 'a1', port: 5173, note: 'vite dev server', atMs: Date.now() - 60_000 }], device: 'web-demo', hostname: 'localhost' };
 export const demoPreviewActions = {
   open: async () => ({ ok: false as const, code: 'node.offline', reason: '' }),
   close: async () => undefined,

@@ -1266,8 +1266,14 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       const b = e.previewSuggested;
       const port = num(b.port);
       if (port < 1 || port > 65535) break;
-      const list = (v.previewSuggestions ?? []).filter((x) => !(x.node === producer && x.port === port));
-      list.push({ node: producer, agentId: b.agentId ? q(b.agentId) : '', port, note: visible(String(b.note ?? '')).slice(0, 200), atMs: num(ev.atMs) || Date.now() });
+      const agentId = b.agentId ? q(b.agentId) : '';
+      const old = (v.previewSuggestions ?? []).find((x) => x.node === producer && x.port === port);
+      const list = (v.previewSuggestions ?? []).filter((x) => x !== old);
+      // One card per machine and port. The node's own notice (ADR-0088 Amendment B) has no note: it keeps the words the same agent
+      // gave for that port, whichever came first.
+      const said = visible(String(b.note ?? '')).slice(0, 200);
+      const note = said || (old && old.agentId === agentId ? old.note : '');
+      list.push({ node: producer, agentId, port, note, atMs: num(ev.atMs) || Date.now() });
       v.previewSuggestions = list.slice(-MAX_SUGGESTIONS);
       break;
     }

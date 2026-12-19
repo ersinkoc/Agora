@@ -152,6 +152,8 @@
   .part-updated { @apply grid h-full min-h-0 place-items-center p-4; }
   .ide-iconbtn { @apply inline-grid size-7 place-items-center rounded-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink disabled:opacity-40; }
   .ide-iconbtn[aria-pressed='true'] { @apply bg-surface-2 text-ink; }
+  /* t-10930: something new behind the button (a preview suggestion behind More ⋯): a small accent dot at its top end corner. */
+  .ide-iconbtn__dot { @apply pointer-events-none absolute size-2 rounded-full bg-accent; top: 0.25rem; inset-inline-end: 0.25rem; box-shadow: 0 0 0 2px var(--surface-1); }
   .ide-iconbtn[aria-current='page'] { @apply bg-surface-2 text-accent; box-shadow: inset 0 -2px 0 var(--accent); }
   .ide-row { @apply flex w-full min-w-0 items-center gap-2 rounded-xs px-2 py-1 text-start transition-colors duration-150 hover:bg-surface-2; }
   /* The row in front (the Agents list, the Files tree, a section list): an accent tint and a bolder label, never a bar on its edge (ADR-0102,

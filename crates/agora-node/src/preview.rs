@@ -937,11 +937,17 @@ pub fn signed_message(
 
 /// ADR-0088: an agent's `preview_suggest`, raised as `PreviewSuggested` (a card with Open for the person; no authority). The same port
 /// from the same agent is said once a minute at most (a repeat is taken quietly), and an agent says at most
-/// [`SUGGESTIONS_PER_HOUR`] different ones an hour (`mesh.rate_limited` beyond).
+/// [`SUGGESTIONS_PER_HOUR`] different ones an hour (`mesh.rate_limited` beyond). One repeat within the minute is said: the first with
+/// a note after the port was said without one (the node's own notice, ADR-0088 Amendment B, has none), so the agent's words reach the
+/// card the window keeps for that port.
 pub struct Suggestions {
     say: SaySuggestion,
-    recent: Mutex<BTreeMap<String, VecDeque<(u32, std::time::Instant)>>>,
+    /// Per agent: each port said, when, and whether it was said with a note.
+    recent: Mutex<BTreeMap<String, VecDeque<Said>>>,
 }
+
+/// One suggestion said: the port, when, and whether it had a note.
+type Said = (u32, std::time::Instant, bool);
 
 /// Records one suggestion: the agent's id, the port, the note.
 pub type SaySuggestion = Box<dyn Fn(&str, u32, &str) + Send + Sync>;
@@ -970,23 +976,32 @@ impl Suggestions {
         recent.retain(|_, said| {
             while said
                 .front()
-                .is_some_and(|(_, at)| now.duration_since(*at) >= Duration::from_secs(3600))
+                .is_some_and(|(_, at, _)| now.duration_since(*at) >= Duration::from_secs(3600))
             {
                 said.pop_front();
             }
             !said.is_empty()
         });
         let mine = recent.entry(agent.to_string()).or_default();
-        if mine
-            .iter()
-            .any(|(p, at)| *p == port && now.duration_since(*at) < Duration::from_secs(60))
+        let noted = !note.is_empty();
+        if let Some(said) = mine
+            .iter_mut()
+            .rev()
+            .find(|(p, at, _)| *p == port && now.duration_since(*at) < Duration::from_secs(60))
         {
+            // Said within the minute: taken quietly, unless it now brings the note it lacked (once).
+            if !noted || said.2 {
+                return Ok(());
+            }
+            said.2 = true;
+            drop(recent);
+            (self.say)(agent, port, note);
             return Ok(());
         }
         if mine.len() >= SUGGESTIONS_PER_HOUR {
             return Err(ErrorCode::MeshRateLimited);
         }
-        mine.push_back((port, now));
+        mine.push_back((port, now, noted));
         drop(recent);
         (self.say)(agent, port, note);
         Ok(())
@@ -1443,6 +1458,36 @@ mod tests {
             ["agent-1"],
             "an agent quiet for an hour is dropped"
         );
+        drop(held);
+        // ADR-0088 Amendment B: the node's notice (no note) and then the agent's own words for the port, within the minute: the words
+        // are said once, and count as no new port.
+        let said_before = said.lock().unwrap().len();
+        let t1 = t0 + Duration::from_secs(7300);
+        assert_eq!(s.suggest_at("agent-3", 5173, "", t1), Ok(()));
+        assert_eq!(
+            s.suggest_at("agent-3", 5173, "", t1 + Duration::from_secs(5)),
+            Ok(())
+        );
+        assert_eq!(
+            s.suggest_at("agent-3", 5173, "vite", t1 + Duration::from_secs(6)),
+            Ok(())
+        );
+        assert_eq!(
+            s.suggest_at("agent-3", 5173, "vite again", t1 + Duration::from_secs(7)),
+            Ok(())
+        );
+        assert_eq!(
+            s.suggest_at("agent-3", 5173, "", t1 + Duration::from_secs(8)),
+            Ok(())
+        );
+        assert_eq!(
+            said.lock().unwrap()[said_before..],
+            [
+                ("agent-3".to_string(), 5173, String::new()),
+                ("agent-3".to_string(), 5173, "vite".to_string())
+            ]
+        );
+        assert_eq!(s.recent.lock().unwrap()["agent-3"].len(), 1);
     }
 
     #[test]

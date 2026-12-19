@@ -444,6 +444,9 @@ jobs:
       - name: A web server on the node previews in the window through the hub's own port (ADR-0088)
         run: node scripts/e2e-preview.mjs
         timeout-minutes: 5
+      - name: The node suggests an agent's web server by itself; More carries a dot until the card is seen (ADR-0088 Amendment B)
+        run: node scripts/e2e-preview-notice.mjs
+        timeout-minutes: 5
       - name: Under a name the hub is reached by, the window connects only to its own WebSocket origin (t-583 W002)
         run: node scripts/e2e-connect-src.mjs
         timeout-minutes: 5

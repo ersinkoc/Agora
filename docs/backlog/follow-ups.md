@@ -546,6 +546,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-preview-notice.mjs`: one timeout the cause of which is unknown (gmktec, 2026-12-19, t-10930). It came from an earlier
+  form of the script (the layout seeded, a reload, `[data-layout-root]`, then the card), in 1 of 12 runs. Its output kept only
+  `TimeoutError`, so the step is unknown. A node log kept since showed no back-off: the wait stays 5 s, a quiet round takes 0.4 ms,
+  and the card comes from the first round after the agent is registered. The form that goes through More ⋯ passed 23 of 23 at a 45 s
+  wait. One real miss was found and fixed on the way: a socket seen before the supervisor put its agent in place (t-6088) was cached
+  as no-one's for its whole life (`ListenerScan::forget_unowned`). If the script fails again, keep the node log (`AGORA_E2E_LOGS`)
+  before widening the wait.
+- On gmktec (2026-12-19, t-10930), `apps/web` `src/shell/shellTopBar.test.tsx` (`keeps Tools and the theme after the centred search`)
+  once found More holding only Layout, in a cold four-file `vitest run`. It passed in 3 runs of the file alone and in the same
+  four-file set again. The demo's previews load lazily (`useDemo`), so the menu may open before they arrive; not checked.
 - `agora-node` `git::checkpoint_fetch` tests: one failure the fix did not explain (gmktec, 2026-12-19, t-10871 / a25f1f87f). In the
   load proof, 24 copies of the module ran on one CPU with 16 busy loops. After the loaded-deadline seam and the deadline test's
   retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have

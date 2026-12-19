@@ -157,6 +157,39 @@ describe('the Preview pane', () => {
     expect(a.open).toHaveBeenCalledWith('mac', 3000, 8 * 3600);
   });
 
+  // ADR-0088 Amendment B: a suggestion without a note (the machine noticed the agent's server) says the agent started a server; one
+  // with a note keeps the agent's words. Dismiss hides the card and never opens anything.
+  it("says an agent started a server when there is no note, and dismisses a card without opening", async () => {
+    const dismiss = vi.fn();
+    const seen = vi.fn();
+    const a = actions({ dismiss, seen });
+    const fleet = [{ id: 'mac/agent-1', name: 'claude-1' }] as unknown as Parameters<typeof PreviewPane>[0]['fleet'];
+    await act(async () => {
+      root.render(<PreviewPane state={state({ suggestions: [
+        { node: 'mac', agentId: 'mac/agent-1', port: 5173, note: '', atMs: 1 },
+        { node: 'mac', agentId: 'mac/agent-1', port: 3000, note: 'the api', atMs: 2 },
+      ] })} actions={a} machines={machines} fleet={fleet} />);
+    });
+    // Shown: the suggestions up to the newest are seen (More ⋯ drops its dot).
+    expect(seen).toHaveBeenLastCalledWith(2);
+    const cards = [...host.querySelectorAll('.preview-suggestion')].map((c) => c.textContent);
+    expect(cards[1]).toContain('claude-1 started a server on port 5173 (mac)');
+    expect(cards[0]).toContain('claude-1 says its app is on port 3000 (mac)');
+    expect(cards[0]).toContain('the api');
+    const close = button('Dismiss the suggestion for port 5173 on mac');
+    expect(close?.textContent?.trim()).toBe('Dismiss');
+    await act(async () => { close?.click(); });
+    expect(dismiss).toHaveBeenCalledWith({ node: 'mac', agentId: 'mac/agent-1', port: 5173, note: '', atMs: 1 });
+    expect(a.open).not.toHaveBeenCalled();
+    setLanguage('tr');
+    await act(async () => {
+      root.render(<PreviewPane state={state({ suggestions: [{ node: 'mac', agentId: 'mac/agent-1', port: 5173, note: '', atMs: 1 }] })}
+        actions={a} machines={machines} fleet={fleet} />);
+    });
+    expect(host.textContent).toContain(t('preview-suggested-started', { agent: 'claude-1', port: '5173', machine: 'mac' }));
+    expect(host.textContent).toContain('bir sunucu başlattı');
+  });
+
   it('says in words why it could not enter', async () => {
     const enter = vi.fn<PreviewActions['enter']>()
       .mockResolvedValueOnce({ ok: false, code: 'preview.unavailable', reason: 'no_origin' })

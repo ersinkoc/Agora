@@ -50,7 +50,9 @@ Left to right, on a three-column grid so the search is centred on the window (as
 4. **Tools ▾** (the four tools beside the focused agent, then the right sidebar's five tabs with `Alt Shift 1…5`) as a text button, and
    **Choose theme** as an icon button (the maintainer, t-3974 part 2).
 5. **More ⋯**, always there: **Preview** (while a preview exists; it opens the Preview pane in Agents) and **Layout** (a submenu); Preview
-   shows its key when the person gave `panel.preview` one.
+   shows its key when the person gave `panel.preview` one. While a preview suggestion has arrived that the Preview pane has not shown
+   (ADR-0088 Amendment B), More carries a small accent dot, its name says so, and its Preview row says **New suggestion**; the phone's
+   More list says it on its Preview row (t-10930).
 6. A separator, the **right sidebar** switch (current while it is open), **Lock**.
 
 The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap

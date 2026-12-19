@@ -1,0 +1,123 @@
+// The node notices an agent's web server by itself (ADR-0088 Amendment B, t-10930) in a real browser: a throw-away hub and node, an
+// agent (the Shell kind, here a small HTTP server) that starts listening on a port, and More ⋯ carrying a dot until the Preview pane
+// shows its card. The card says the agent started a server there, opens only when Open is pressed, and is then dismissed. A server
+// of another program on the same machine is never suggested.
+// Linux and macOS (the node notices nothing on Windows yet).
+//
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-preview-notice.mjs
+// See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves the card in both themes, wide and on a phone.
+import { createServer } from 'node:http';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { startStack } from './browser-harness.mjs';
+
+if (process.platform === 'win32') {
+  console.log('SKIP: the node does not notice listening ports on Windows yet (ADR-0088 Amendment B).');
+  process.exit(0);
+}
+
+const MARK = 'agora-preview-notice-ok';
+const freePort = () => new Promise((resolve) => {
+  const probe = createServer();
+  probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
+const port = await freePort();
+// Another program's server on the same machine: never the agent's, never suggested.
+const other = createServer((req, res) => res.end('other'));
+await new Promise((r) => other.listen(0, '127.0.0.1', r));
+const otherPort = other.address().port;
+
+const serve = `require('node:http').createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); `
+  + `s.end('<!doctype html><title>dev</title><h1 id="mark">${MARK}</h1>'); }).listen(${port}, '127.0.0.1')`;
+let stack;
+try {
+  // AGORA_E2E_LOGS=<dir>: the hub's and the node's output go there (the node logs its preview notice).
+  const logDir = process.env.AGORA_E2E_LOGS;
+  if (logDir) mkdirSync(logDir, { recursive: true });
+  stack = await startStack({ shellLaunch: [process.execPath, '-e', serve], ...(logDir ? { logDir } : {}) });
+  const { page, origin, errors, start } = stack;
+  page.setDefaultTimeout(20_000);
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `preview-notice-${name}-${theme}.png`), animations: 'disabled' });
+    }
+  };
+
+  await start('Shell');
+  console.log('ok   an agent that starts a web server is running');
+
+  // Home, without the Preview pane: the suggestion arrives unseen, and More ⋯ says so with a dot (t-10930).
+  await page.goto(`${origin}/#/`);
+  // The node looks every 5 s; nothing is asked of the agent.
+  await page.locator('[data-preview-unseen]').waitFor({ timeout: 45_000 });
+  const more = page.getByRole('button', { name: 'More, a new preview suggestion', exact: true });
+  await more.waitFor();
+  console.log('ok   More carries a dot for an unseen suggestion');
+  await shoot('dot');
+  await more.click();
+  const item = page.getByRole('menu').getByRole('menuitem').filter({ hasText: 'Preview' });
+  assert.match(await item.innerText(), /New suggestion/);
+  await shoot('more');
+  await item.click();
+  console.log('ok   its Preview item says "New suggestion" and opens the Preview pane');
+  const pane = page;
+  // The cards of "Suggested apps" (the open previews are listed in rows of the same look above them).
+  const suggested = pane.getByRole('list', { name: 'Suggested apps' }).locator('.preview-suggestion');
+
+  // The node looks every 5 s (at most 60 s apart on a busy machine); the card arrives without anything asked of the agent.
+  const card = suggested.filter({ hasText: `started a server on port ${port}` });
+  await card.waitFor();
+  await page.getByRole('button', { name: 'More', exact: true }).waitFor();
+  assert.equal(await page.locator('[data-preview-unseen]').count(), 0, 'the dot goes once the pane shows the card');
+  assert.equal(await pane.locator('iframe').count(), 0, 'nothing opens by itself');
+  console.log(`ok   the card says the agent started a server on port ${port}: "${(await card.innerText()).replace(/\s+/g, ' ')}"`);
+  await shoot('card');
+  // On a phone the Preview is a screen of its own.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/#/preview`);
+  await page.getByText(`started a server on port ${port}`).waitFor();
+  await shoot('card-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Seen stays seen in this window (the hash changed, the page did not load again): More ⋯ has no dot and leads back to the card.
+  await page.goto(`${origin}/#/`);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem').filter({ hasText: 'Preview' }).click();
+  await card.waitFor();
+
+  await card.getByRole('button', { name: 'Open', exact: true }).click();
+  const frame = pane.frameLocator('iframe');
+  await frame.locator('#mark').waitFor({ timeout: 30_000 });
+  assert.equal(await frame.locator('#mark').innerText(), MARK);
+  console.log("ok   Open shows the agent's page in the pane, through the hub");
+
+  await pane.getByRole('button', { name: 'Switch app' }).click();
+  await card.getByRole('button', { name: 'View', exact: true }).waitFor();
+  assert.equal(await suggested.filter({ hasText: `port ${port}` }).count(), 1, 'one card for the machine and port');
+  await card.getByRole('button', { name: new RegExp(`^Dismiss the suggestion for port ${port} on `) }).click();
+  await card.waitFor({ state: 'detached' });
+  console.log('ok   Dismiss hides the card; the open preview stays listed');
+  await pane.getByRole('button', { name: 'View', exact: true }).waitFor();
+
+  // Two more rounds of the node's look (5 s each): another program's server is never suggested.
+  await page.waitForTimeout(11_000);
+  assert.equal(await pane.getByText(`port ${otherPort}`).count(), 0, "another program's port is never suggested");
+  console.log(`ok   another program's server (port ${otherPort}) is never suggested`);
+
+  await page.goto(`${origin}/#/`);
+  assert.deepEqual(errors, []);
+  console.log("PASS: the node's own suggestion shows as a card that opens only when pressed and can be dismissed.");
+} catch (e) {
+  if (stack) console.error(`window: ${(await stack.page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(-1500)}`);
+  throw e;
+} finally {
+  await stack?.close();
+  other.close();
+}

@@ -140,6 +140,9 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   };
   // Shown: now the machines are asked which forwards they hold (`usePreviews`).
   useEffect(() => { if (hasActions) actionsRef.current?.want?.(); }, [hasActions]);
+  // Shown: the suggestions on it are seen (More ⋯ drops its dot).
+  const newestSuggestion = state?.suggestions.reduce((m, s) => Math.max(m, s.atMs), 0) ?? 0;
+  useEffect(() => { if (hasActions && newestSuggestion > 0) actionsRef.current?.seen?.(newestSuggestion); }, [hasActions, newestSuggestion]);
   useEffect(() => {
     const f = currentRef.current;
     const act = actionsRef.current;
@@ -289,7 +292,8 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
           <li key={`${s.node}:${s.port}`} className="preview-suggestion">
             <span className="preview-suggestion__text">
               {s.agentId && agentName(s.agentId)
-                ? t('preview-suggested', { agent: agentName(s.agentId), port: String(s.port), machine: machineName(s.node) })
+                // No note: the machine noticed the agent's server by itself (ADR-0088 Amendment B), or the agent said nothing more.
+                ? t(s.note ? 'preview-suggested' : 'preview-suggested-started', { agent: agentName(s.agentId), port: String(s.port), machine: machineName(s.node) })
                 : t('preview-suggested-machine', { port: String(s.port), machine: machineName(s.node) })}
               {s.note && <span className="muted"> · {s.note}</span>}
             </span>
@@ -297,6 +301,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
               onClick={() => existing ? choose(keyOf(existing)) : void open(s.node, s.port, DEFAULT_HOURS)}>
               {t(existing ? 'preview-view' : 'preview-open')}
             </Button>
+            {actions.dismiss && <Button size="sm" variant="ghost" onClick={() => actions.dismiss?.(s)}
+              aria-label={t('preview-suggestion-dismiss-port', { port: String(s.port), machine: machineName(s.node) })}>
+              {t('preview-suggestion-dismiss')}
+            </Button>}
           </li>
         );
       })}

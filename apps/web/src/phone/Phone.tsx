@@ -418,12 +418,14 @@ export function PhoneBar({ current, needs }: { current?: PhoneTab; needs: number
 // unread, counted as the badge counts), Changes (the files of every folder with changes, a shared folder once), Clipboard (t-6188), Usage (the fullest
 // plan), Machines (how many online); then Office (the 3D Office, by the place's own name) and Settings. Start and Preview follow where this window offers them, and Lock
 // is last. Search is not here: the top bar has it (t-4361).
-function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
+function PhoneMore({ agents, machines, onStart, onLock, onPreview, previewUnseen }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   onStart?: () => void;
   onLock?: () => void;
   onPreview?: () => void;
+  /** A preview suggestion the Preview screen has not shown yet (t-10930). */
+  previewUnseen?: boolean;
 }) {
   const unread = teamUnread(agents);
   const files = changedFolders(agents).reduce((n, a) => n + (a.filesChanged ?? 0), 0);
@@ -449,7 +451,7 @@ function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
       {row('map', t('shell-place-office'), undefined, PHONE_OFFICE)}
       {row('settings', t('device-link'), undefined, '#/device')}
       {onStart && row('plus', t('phone-start'), undefined, onStart)}
-      {onPreview && row('monitor', t('preview-panel'), undefined, onPreview)}
+      {onPreview && row('monitor', t('preview-panel'), previewUnseen ? t('preview-suggestion-new') : undefined, onPreview)}
       {onLock && row('lock', t('lock-now'), undefined, onLock)}
     </ul>
   </section>;
@@ -458,7 +460,7 @@ function PhoneMore({ agents, machines, onStart, onLock, onPreview }: {
 // The list screens (t-4269): Home is the first request once, as a card with its wide Allow, then "N more in Needs you" and every machine
 // with its agents, and a low disk as one quiet line under them; Needs you lists every request as a card; Agents lists the machines and
 // their agents. No list repeats a request in a bar at the bottom (that bar stays on an agent's own screen). Tapping an agent opens it.
-export function PhoneHome({ view = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, start, pairing, guest, watching }: PhoneCommon & {
+export function PhoneHome({ view = 'home', agents, machines, approvals, onResolve, untrusted, notice, boards, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, previewUnseen, start, pairing, guest, watching }: PhoneCommon & {
   // t-4421: More is a list screen too, with the bar and no requests.
   view?: 'home' | 'needs' | 'agents' | 'more';
   agents: readonly AgentTileModel[];
@@ -469,6 +471,8 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
   onCommand?: () => void;
   onLock?: () => void;
   onPreview?: () => void;
+  /** A preview suggestion the Preview screen has not shown yet (t-10930). */
+  previewUnseen?: boolean;
   start?: ReactNode;
   // ADR-0065: machines asking to join, for an owner's session.
   pairing?: PairingUi;
@@ -550,7 +554,7 @@ export function PhoneHome({ view = 'home', agents, machines, approvals, onResolv
       {/* t-4361: Agents is the window's agent list (its filter, the four groupings and its short rows); Home keeps the machines. */}
       {view === 'agents' && !empty && <div className="phone-agents"><Explorer embedded stale={link !== 'live'} by={by} onBy={saveGroupBy} spread={spread} fleet={fleet} machines={machines} open={[]}
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing} /></div>}
-      {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} />}
+      {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} previewUnseen={previewUnseen} />}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
       {view === 'home' && groups.map((g) => (
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>
