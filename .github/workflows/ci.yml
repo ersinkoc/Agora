@@ -269,6 +269,9 @@ jobs:
       - name: A machine or hub that goes silent without ending is noticed, and all come back by themselves (ADR-0070)
         run: node scripts/e2e-link-silent.mjs
         timeout-minutes: 6
+      - name: A host-mode agent's provider, model and effort reach its row, and follow its own change (ADR-0190 Amendment A, t-10960)
+        run: node scripts/e2e-host-values.mjs
+        timeout-minutes: 5
       - name: About and updates' Manual row and the palette's Open the manual open this version's release page (t-10920)
         run: node scripts/e2e-manual.mjs
         timeout-minutes: 5
