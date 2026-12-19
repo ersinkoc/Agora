@@ -279,3 +279,38 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
 - **A name, not a meaning**: section 1's `AgentUsage` and `agent.usage.v1` are built as `AgentResources` (Event `agent_resources`,
   `AgentSnapshot.resources`) and `agent.resources.v1`, because `agora.v1.AgentUsage` already names ADR-0033's tokens and cost per agent
   (`UsageReportResult`); the new name matches the machine's own `NodeResources`.
+- **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
+  2026-12-19). Section 1 says Windows reads the job object "which Agora already makes for each agent it runs itself". For a held agent
+  (ADR-0079, the default since 0.3.45) the holder makes that job, so the node has no handle to it. Keeping a copy in the node would
+  defeat the job's kill-on-close if the holder ends (ADR-0079 decision 8), because a job lives until its last handle closes. So:
+  - **Every terminal's job is named after the agent's own process:** `Local\agora-job-<pid>-<creation time>`, the creation time in
+    100 ns units. The process is created suspended, and its job is named and the process put in it before the process runs, so both
+    numbers are fixed by then. A pid and a creation time never repeat together. The holder and the node's own start name it the same
+    way. The node finds the name from the agent's process, so nothing travels on the holder link and its terminal reference does not
+    change. A node that takes up held agents after its own restart finds their jobs the same way. An older holder makes unnamed jobs,
+    and its agents fall back (below).
+  - **The job has an owner-only DACL:** the user's SID alone, allowed to query and nothing more. The creator's own handle keeps full
+    access, and no child inherits it. If the name already exists, or creating it is refused, the start closes what it got and makes
+    an unnamed job as before. The name need not be secret: only an unconfined process of the same user could create it first, and
+    then the agent's job is unnamed and its reading falls back. A squatter can never get the agent into its job or make it read
+    wrongly.
+  - **The node never keeps a job handle.** For each reading it opens the agent's process by pid, reads the creation time from that
+    handle, builds the name, and opens the job with `JOB_OBJECT_QUERY` alone, not inherited. `IsProcessInJob` with that same process
+    handle must say the agent is in the job, so a reused pid cannot make another job read as the agent's. Both handles are closed
+    within that reading. The node never takes a job handle from the holder, and a test checks that no handle stays between readings.
+  - **The reading:** CPU time from `JobObjectBasicAccountingInformation`, which also counts members that ended, as a cgroup does. The
+    processes come from `JobObjectBasicProcessIdList`, its buffer grown while the answer says there are more, and the memory is the
+    members' working sets summed. A job has no counter for the memory in use now, and its `PeakJobMemoryUsed` counts commit, not the
+    working set, so the peak is left to the node's own sampler. What outlived the agent is the job's processes outside the agent's
+    tree, counted after two readings as on Linux.
+  - **Any failure falls back** to t-11275's process table for that reading, never an error: no named job (an older holder, or a
+    squatted name), the open refused, or the agent not in the job. The name is never logged, audited or sent to the hub.
+  - **A confined agent can neither create nor open the name.** The owner-only DACL refuses the restricted token: its restricting SIDs
+    (the agent's own, Everyone, Users) are not named there, so the second access check fails. At Low integrity it cannot create a
+    name in the session's object directory either. A test opens the name under the confined token the node gives agents and expects
+    access denied. An unconfined process of the same user can open it with query access, but it is inside the trust boundary
+    already. The threat model says so in its row, which comes with the code.
+  - **Known limit:** a program installed from the Microsoft Store runs in its package's own job, and what it starts runs in none
+    (t-6743). The reading misses those processes, as the kill does, so the figures for such an agent are low.
+  - **Cost:** section 6 measured 39–133 µs per agent through the job. The opens by name add to that, and the code's commit gives the
+    measured figure.
