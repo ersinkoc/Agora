@@ -12,10 +12,14 @@
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
 // AGORA_E2E_SPECIALISTS=1 also pins the Developer to a specialty on an activation candidate (ADR-0185).
+// AGORA_E2E_SPECIALIST_RESTARTS=1 with it adds t-9195's restarts (ADR-0185 step 13): D's run ends and starts again while task 2 waits for its
+// report (the run pauses, nothing of the flow moves), lap's node and the hub restart (still paused), and the owner binds D's new run,
+// assigns the specialty again and enables the flow again with fresh signed pins (the task is given again and goes on). Linux only (it
+// finds D's adapter by /proc).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the shared Flow page in both themes.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -58,6 +62,8 @@ const clients = [];
 try {
   stack = await startStack({ groupBy: 'project', logDir: own, ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
   const { page, bin, env, home, hubDir, addNode, origin } = stack;
+  // The hub stopped and started again on its own folder (the harness's own restart).
+  const stackRestartHub = async () => { await stack.stopHub(); stack.startHub(...(process.env.AGORA_TEST_WEB ? [process.env.AGORA_TEST_WEB] : [])); };
   page.setDefaultTimeout(15000);
   const fake = join(dirname(bin), 'agora-fake-agent');
   writeFileSync(join(home, 'manifests/probe.toml'), `kind = "probe"\ndisplay_name = "probe"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter", "--relay-session"]\n`);
@@ -239,6 +245,104 @@ try {
   if (offered) await accept.first().click();
   const accepted = await until(async () => (await task(ml, t1))?.status === 'done', 30000);
   check(!!accepted, `the owner's Accept takes task 1 to Done (${said(await task(ml, t1))})`);
+
+  // ---- t-9195 (ADR-0185 step 13, items 3 to 5), AGORA_E2E_SPECIALIST_RESTARTS=1 with the specialist switch: the pinned Developer's run
+  // changes while task 2 waits for its report; the run pauses and nothing of the flow moves; a restart of lap's node and of the hub
+  // leaves it paused; the owner assigns the specialty again and enables the flow again with fresh signed pins, and the run goes on.
+  if (specialist && process.env.AGORA_E2E_SPECIALIST_RESTARTS === '1') {
+    // D is the only agent on lap: its adapter process is the fake adapter whose working folder is lap's clone.
+    const pidOfD = () => {
+      let out = '';
+      try { out = execFileSync('pgrep', ['-f', '--', 'agora-fake-agent --adapter']).toString(); } catch { return 0; }
+      return out.trim().split('\n').map(Number).find((p) => { try { return readlinkSync(`/proc/${p}/cwd`) === lapDir; } catch { return false; } }) ?? 0;
+    };
+    const cardText = async (title) => {
+      await openBoard();
+      const card = page.locator('li[data-task-id]').filter({ hasText: title }).first();
+      await card.waitFor({ timeout: 30000 });
+      return flat(await card.innerText());
+    };
+    const reviewOf = async (title, exceptId) => {
+      const all = (await ml.tool('task_list')) ?? [];
+      return Array.isArray(all) && all.find((x) => x.task_id !== exceptId && x.title === title && x.owner);
+    };
+    const T2 = 'e2e shared flow: second';
+    const t2 = (await ml.tool('task_create', { title: T2, labels: ['flow'] }))?.task_id;
+    const given2 = await until(async () => isD(await holder(t2)), 60000);
+    check(!!t2 && !!given2, `the pinned give of task 2 reaches D on lap (${said(await task(ml, t2))})`);
+    // Item 3/4: D's run ends and its node starts it again, after the give and before its report.
+    const first = pidOfD();
+    if (first) process.kill(first, 'SIGKILL');
+    const second = await until(() => { const p = pidOfD(); return p && p !== first ? p : false; }, 60000);
+    check(!!first && !!second, `D's node starts it again as a new run (${first} -> ${second})`);
+    const pausedText = 'The flow is paused';
+    const paused = await until(async () => (await cardText(T2)).includes(pausedText), 60000);
+    check(!!paused, `task 2's run pauses once its pinned run is gone (${await cardText(T2)})`);
+    // The new run's report moves nothing of the flow: no check, no review task while the run is paused.
+    const md2 = await mesh(lap.home, d);
+    clients.push(md2);
+    const late = await md2.tool('task_complete', { task_id: t2, summary: 'done after a restart' });
+    console.log(`     D's report from its new run: ${said(late)}`);
+    await sleep(15000);
+    check(!(await reviewOf(T2, t2)), 'no review task is made for task 2 while its run is paused');
+    // Item 5: lap's node and the hub restart with the run paused; it reads back paused, and still nothing moves.
+    await lap.restart();
+    await stackRestartHub();
+    const back = await until(async () => (await cardText(T2)).includes(pausedText), 90000);
+    check(!!back, `after a restart of lap's node and of the hub, task 2's run is still paused (${await cardText(T2)})`);
+    check(!(await reviewOf(T2, t2)), 'and still no review task for task 2');
+    // Item 4's end: D runs again (a node's restart ends an adapter agent it does not hold; it is resumed by hand, as a person would),
+    // the owner assigns the specialty to it again and enables the flow again with fresh signed pins.
+    console.log(`     lap after its restart: ${flat(lap.run(['agent', 'list']))}`);
+    if (!pidOfD()) {
+      try { console.log(`     resume D: ${flat(lap.run(['agent', 'resume', d]))}`); } catch (e) { console.log(`     resume D refused: ${flat(`${e.stdout ?? ''}${e.stderr ?? e.message}`)}`); }
+    }
+    const runsAgain = await until(() => pidOfD(), 60000);
+    check(!!runsAgain, `D runs again on lap (${runsAgain})`);
+    // ADR-0155 point 1: a new run keeps its role and has no binding until the owner binds it.
+    check(/developer\s+lap\/\S+\s+not_bound/.test(team('show', pid).out), `D's new run keeps the Developer role, not bound (${flat(team('show', pid).out)})`);
+    const v0 = version();
+    const rebind = team('role', pid, `lap/${d}`, 'developer');
+    await until(() => version() > v0, 15000);
+    const bound = await until(() => /developer\s+lap\/\S+\s+bound/.test(team('show', pid).out), 30000);
+    check(rebind.ok && !!bound, `the owner binds D's new run to its role again (${flat(team('show', pid).out)})`);
+    await openBoard();
+    await page.locator('[data-project-tab="team"]').click();
+    const panel = page.locator('[data-project-team]');
+    const choice = panel.getByRole('combobox', { name: 'Assign to a running agent' });
+    const offeredAgain = await until(async () => (await choice.count()) > 0 && (await choice.locator('option[value="0"]').count()) > 0, 60000);
+    check(!!offeredAgain, 'the Team panel offers the specialty to D\'s new run');
+    if (!offeredAgain) {
+      console.log(`     Team panel: ${flat(await panel.innerText())}`);
+      console.log(`     team show: ${flat(team('show', pid).out)}`);
+    }
+    if (offeredAgain) {
+      await choice.selectOption('0');
+      await panel.getByRole('button', { name: 'Remove assignment' }).waitFor();
+    }
+    let again = await openFlow();
+    await again.locator('[data-flow-setup-open]').first().click();
+    await setup.waitFor();
+    const badge2 = setup.locator('[data-flow-part="developer"] [aria-pressed]').filter({ hasText: 'Fixture expert' });
+    if ((await badge2.getAttribute('aria-pressed')) !== 'true') await badge2.click();
+    await until(async () => !(await setup.locator('[data-flow-start]').isDisabled()), 15000);
+    await setup.locator('[data-flow-start]').click();
+    await signConfirm.waitFor({ timeout: 15000 });
+    await signConfirm.locator('[data-flow-sign-go]').click();
+    await setup.waitFor({ state: 'detached', timeout: 30000 }).catch(() => {});
+    const againAlert = await setup.locator('[role=alert]').innerText().catch(() => '');
+    check(!againAlert, `the owner's flow enabled again with fresh signed pins is taken (${flat(againAlert) || 'no refusal'})`);
+    // The run goes on from where it waited: the task, which lost its holder with D's old run, is given to D's new run again.
+    const regiven = await until(async () => isD(await holder(t2)), 90000);
+    check(!!regiven, `task 2 is given to D's new run (${said(await task(ml, t2))})`);
+    const md3 = await mesh(lap.home, d);
+    clients.push(md3);
+    const done2 = await md3.tool('task_complete', { task_id: t2, summary: 'done' });
+    check(!done2?.error, `D's new run reports task 2 (${said(done2)})`);
+    const goesOn = await until(async () => await reviewOf(T2, t2), 120000);
+    check(!!goesOn && isR(goesOn.owner), `the check passes and R gets task 2's review (${said(goesOn)})`);
+    if (goesOn) await mr.tool('task_complete', { task_id: goesOn.task_id, summary: 'second looks right' });
+  }
 
   // ---- Stop, from the window.
   flowPage = await openFlow();

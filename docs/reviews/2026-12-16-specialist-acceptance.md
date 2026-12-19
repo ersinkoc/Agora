@@ -142,6 +142,32 @@ The browser probes observed claims and subsequent steps. They did not compare th
 in a live agent's delivery log, interrupt a claim in flight, restart the node, or inspect
 the restored signed pins. All six real-machine checks below remain open.
 
+## Restarts with fake agents on two nodes (t-9195, 2026-12-19)
+
+`AGORA_E2E_SPECIALISTS=1 AGORA_E2E_SPECIALIST_RESTARTS=1 node scripts/e2e-flow-shared.mjs` on a private activation candidate of
+`3a1140ba3` (blackview, Linux, debug build, Chromium, a loopback hub, nodes `desk` and `lap`, fake adapters only). The candidate turns on
+`SPECIALISTS_ENABLED` in the hub and the node and offers `flow.specialists.v1` from the team-writer nodes, in `HUB_CAPABILITIES`, the
+unscoped owner's `Welcome` and `projection::PUBLISHED_CAPABILITIES`; nothing of it is on main. 37 of 37 checks in each of three runs; the
+same script without the restart switch passes too.
+
+After task 1's ordinary pass, task 2 is given to the pinned Developer D on lap, which claims it. Then:
+- **D's run ends and its node starts it again** (its adapter killed; a new run). The card says "The flow is paused" and the Developer
+  "Not running"; D's report from its new run is refused (`task.not_owner`); 15 s later no check has run and no review task exists.
+- **lap's node and the hub restart** with that run paused: the card reads back "The flow is paused", the task waits with no holder
+  ("Give to an agent"), and still no review task.
+- **Going on.** D is resumed by hand (a node's restart ends an adapter agent it does not hold). Its new run keeps the Developer role,
+  `not_bound` (ADR-0155 point 1: a new run has no binding until the owner binds it); the owner binds it (`agora team role`), assigns the
+  specialty to it in the Team panel and enables the flow again with fresh signed pins. The task is given to D's new run, D reports, the
+  check passes on lap and R gets the review on desk.
+
+What this covers of the list below, with fakes: item 4 at its "waiting for the report" step on the hub's board (the pinned run gone
+rather than the assignment edited) including "enabling again goes on", and item 5's "read back paused after a node and a hub restart".
+Still open: item 3 (the fake adapter claims at once, so there is no gap between the give and the claim to restart in), item 4 at "a
+check running" and "a give in flight" and on a machine's own board, item 5's "the pins are those the owner signed" and "an unrelated
+team edit does not make them stale", and items 1, 2 and 6, which need real agents. Two things the owner meets on the way, for t-9208's
+owner-window reasons: after a pinned run changes, the role shows unbound and the specialty assignment is gone, and only binding the role
+again (the test does it from the CLI) brings the Team panel's assignment back.
+
 ## Pinned runs on two real machines (t-9195)
 
 Owner walk of the engine, not of the picker. Needs a hub and two machines on an activation candidate
