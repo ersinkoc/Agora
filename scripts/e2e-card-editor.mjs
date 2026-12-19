@@ -132,6 +132,7 @@ try {
     }
   }
   await design.locator('[data-target-confirm]').click();
+  await design.waitFor({ state: 'hidden' });
   await quick.reload();
   await quick.locator('[data-agent-row=a8][data-frame=panel]').first().waitFor({ timeout: 10000 });
   assert.equal(await quick.locator('[data-agent-row=a1]').first().getAttribute('data-frame'), 'stripe');
