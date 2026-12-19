@@ -5171,3 +5171,67 @@ mod hook_settings_by_handle {
         format!("'{s}'")
     }
 }
+
+/// ADR-0134 (t-6641): a run's files are read in the folder of the account it was launched with, also for a run taken up from the holder
+/// after a node restart (`adopt_held` and `adopt_held_pipe` go through `restore`, which recalls the ledger's account): never the
+/// ordinary folder for a run that started in an account.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod account_dir_tests {
+    use super::*;
+
+    #[test]
+    fn a_recalled_account_names_the_run_s_folder_and_an_empty_one_none() {
+        let root = std::env::temp_dir().join(format!("agora-sup-acctdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = crate::accounts::AccountStore::in_data(&root.join("data"));
+        let work = store.add("k", "Work").unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.set_accounts(store.clone());
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"acp\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n",
+            )
+            .unwrap(),
+        );
+        let (taken, plain, unknown) = (
+            AgentId::new("taken-up"),
+            AgentId::new("plain"),
+            AgentId::new("unknown"),
+        );
+        // Through `restore`, as both take-up paths go (`adopt_held`, `adopt_held_pipe`): the ledger's account is the run's.
+        sup.restore(Restore {
+            account: Some(work.id.clone()),
+            picked: false,
+            id: taken.clone(),
+            kind: "acp".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: std::env::temp_dir(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+            fork_of: None,
+        })
+        .unwrap();
+        sup.recall_account(&plain, "");
+        let want = store
+            .ready_root(&work.id)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(sup.run_account_dir(&taken), Ok(Some(want)));
+        assert_eq!(sup.run_account_dir(&plain), Ok(None));
+        assert_eq!(sup.run_account_dir(&unknown), Ok(None));
+        // Its folder gone: none of its files is read.
+        std::fs::remove_dir_all(store.root(&work.id)).unwrap();
+        assert_eq!(sup.run_account_dir(&taken), Err(()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

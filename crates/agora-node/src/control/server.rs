@@ -361,7 +361,7 @@ pub(super) fn handle_request(
             let transcript = view
                 .as_ref()
                 .filter(|v| v.terminal)
-                .and_then(|v| sup.transcript_spec(&v.kind));
+                .and_then(|v| sup.transcript_spec(&v.kind, &v.id));
             (view.is_some(), transcript)
         };
         // ADR-0168: a terminal agent of a kind with `[transcript]` has its conversation read from its session file. The first look

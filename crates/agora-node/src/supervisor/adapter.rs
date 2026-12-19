@@ -1319,14 +1319,11 @@ impl Supervisor {
             .filter_map(|(id, e)| {
                 let terminal = e.terminal.as_ref()?;
                 let (launch, started) = (terminal.launch(), terminal.started());
-                let spec = self
-                    .kinds
-                    .get(&e.agent.kind)?
-                    .manifest
-                    .session
-                    .as_ref()?
-                    .file
-                    .clone()?;
+                let manifest = &self.kinds.get(&e.agent.kind)?.manifest;
+                let mut spec = manifest.session.as_ref()?.file.clone()?;
+                // ADR-0134 (t-6641): a run in an account folder writes its session there.
+                spec.glob =
+                    manifest.run_glob(&spec.glob, self.run_account_dir(id).ok()?.as_deref());
                 Some(crate::session_files::Target {
                     agent: id.clone(),
                     launch,

@@ -4,7 +4,8 @@
 //! A file is the agent's when it was written after the agent's process started, its first line passes `select`, names the agent's
 //! folder as its working directory, and its id is no other agent's. This is a guess that can be wrong, so it is made only when it cannot
 //! be confused. Everything is kept per process ([`Target::launch`]): a restart or a resume under the same agent id waits afresh (#925).
-//! Two agents waiting in one folder are rivals when they are of one kind, or of kinds whose globs could match the same files: the fixed
+//! Two agents waiting in one folder are rivals when they are of one kind with one glob (a run in an account folder has its own, ADR-0134),
+//! or when their globs could match the same files: the fixed
 //! directory of one glob, before its first `*`, is the other's or holds it, as written or with links resolved (even links whose target
 //! does not exist yet), compared without case (one folder on Windows and macOS; elsewhere this only adds rivals). A root that cannot be
 //! resolved counts as holding every other. They are not rivals when both `select`s ask for different literal values at the same path.
@@ -481,7 +482,9 @@ fn compare_rivals(
                 }
                 Some(true) => {}
             }
-            let rival = if a.kind == b.kind {
+            // ADR-0134 (t-6641): two runs of one kind with the same glob are rivals; one in an account folder has a glob of its own,
+            // so it is compared by where its files are, as two kinds are.
+            let rival = if a.kind == b.kind && a.spec.glob == b.spec.glob {
                 Some(true)
             } else {
                 let ((la, wa), (lb, wb)) = (
@@ -1238,6 +1241,84 @@ mod tests {
         let mut found = w.poll(now + SCAN_EVERY, targets, &HashSet::new());
         found.sort();
         found
+    }
+
+    /// ADR-0134 (t-6641): two runs of one kind in one folder, one in its ordinary configuration and one in an account folder (its glob
+    /// put in by the supervisor, `Manifest::run_glob`), each learn their own session from their own folder, never the other's.
+    #[test]
+    fn a_run_in_an_account_folder_learns_its_session_there_beside_an_ordinary_run() {
+        for reverse in [false, true] {
+            let root = tmp(if reverse {
+                "account-beside-reversed"
+            } else {
+                "account-beside"
+            });
+            let account = root.join("home/accounts/a1/s/rollout-*.jsonl");
+            let mut targets = vec![
+                target("tool-1", root.join("work/a")),
+                with_glob(
+                    target("tool-2", root.join("work/a")),
+                    "tool",
+                    &account.to_string_lossy(),
+                ),
+            ];
+            if reverse {
+                targets.reverse();
+            }
+            let found = found_after_gated_write(
+                &root,
+                &targets,
+                &[
+                    (
+                        ".tool/s/rollout-1.jsonl",
+                        "0199aaaa-0000-4000-8000-000000000111",
+                        "work/a",
+                    ),
+                    (
+                        "accounts/a1/s/rollout-2.jsonl",
+                        "0199aaaa-0000-4000-8000-000000000222",
+                        "work/a",
+                    ),
+                ],
+            );
+            assert_eq!(
+                found,
+                vec![
+                    (
+                        AgentId::new("tool-1"),
+                        "0199aaaa-0000-4000-8000-000000000111".to_string()
+                    ),
+                    (
+                        AgentId::new("tool-2"),
+                        "0199aaaa-0000-4000-8000-000000000222".to_string()
+                    ),
+                ],
+                "reverse={reverse}"
+            );
+            // Two runs of one account in one folder are rivals, as two ordinary runs are: neither gets an id.
+            let same = vec![
+                with_glob(
+                    target("tool-3", root.join("work/b")),
+                    "tool",
+                    &account.to_string_lossy(),
+                ),
+                with_glob(
+                    target("tool-4", root.join("work/b")),
+                    "tool",
+                    &account.to_string_lossy(),
+                ),
+            ];
+            let found = found_after_gated_write(
+                &root,
+                &same,
+                &[(
+                    "accounts/a1/s/rollout-3.jsonl",
+                    "0199aaaa-0000-4000-8000-000000000333",
+                    "work/b",
+                )],
+            );
+            assert_eq!(found, vec![], "reverse={reverse}");
+        }
     }
 
     #[test]

@@ -962,8 +962,8 @@ pub struct AgentView {
     pub launch_settings: Vec<(String, String)>,
     /// ADR-0094: the kind of the program a person runs by hand in this plain terminal, found by its foreground program.
     pub runs_inside: Option<String>,
-    /// t-574 (ADR-0134): the account the current run started with (`Some("")`: none, its ordinary configuration); `None` when this
-    /// node did not launch it (a run taken up from the holder: the ledger keeps what the node before wrote).
+    /// t-574 (ADR-0134): the account the current run started with (`Some("")`: none, its ordinary configuration). A run taken up from
+    /// the holder has the one the ledger keeps from the node before (t-6641); `None` only when neither this node nor that entry knows.
     pub account: Option<String>,
     /// t-577 (ADR-0047): the confinement level the current run was launched with, when this node launched it (`None` for a run taken
     /// up from the holder: the ledger keeps what the node before wrote).
@@ -1867,7 +1867,8 @@ pub struct Supervisor {
 
 /// ADR-0091 step 4: one plan window a run's status line reporter said. ADR-0156 implementation note 9: the account the run was launched
 /// with is pinned here, when the report arrives (`Some("")` the default login, `Some(id)` a named account; `None` when this node has no
-/// record of the run's launch, as for a run the holder kept through a node restart), so a later run or restart never moves it.
+/// record of the run's launch: a run the holder kept through a node restart has the ledger's, ADR-0134 t-6641, and only one from an
+/// older node's entry has none), so a later run or restart never moves it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuotaReport {
     /// The agent's kind (never anything the report says).

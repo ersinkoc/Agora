@@ -41,7 +41,9 @@ use serde::Deserialize;
 /// 41: `[resume] fork_args`, the arguments with which a resume continues under a new id the node chose (ADR-0118 Amendment D).
 /// 42: `[host]`, a terminal agent that speaks the host protocol: it reports its own events and takes its wake as a notification
 /// (ADR-0190).
-pub const ENGINE_VERSION: u32 = 42;
+/// 43: `{config_dir}` may start a `[usage.file]` or `[session.file]` glob: the run's account folder when it was started in one
+/// (`[accounts] config_dir_env`, ADR-0134), else the kind's `[sessions] config_dir` (t-6641).
+pub const ENGINE_VERSION: u32 = 43;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1699,6 +1701,39 @@ impl Manifest {
             .unwrap_or_default()
     }
 
+    /// ADR-0134 (t-6641, engine 43): a `[usage.file]` or `[session.file]` glob as one run of this kind sees it. A leading
+    /// `{config_dir}` is the folder the run was started in (`account_dir`: its account's, which `[accounts] config_dir_env` pointed it
+    /// at), else the kind's `[sessions] config_dir`, which keeps `{home}` for the reader to put in. Any other glob is as written.
+    pub fn run_glob(&self, glob: &str, account_dir: Option<&str>) -> String {
+        let Some(rest) = glob.strip_prefix("{config_dir}/") else {
+            return glob.to_string();
+        };
+        let dir = match account_dir {
+            Some(dir) => dir,
+            None => match self.sessions.as_ref().and_then(|s| s.config_dir.as_deref()) {
+                Some(dir) => dir,
+                None => return glob.to_string(),
+            },
+        };
+        format!("{}/{rest}", dir.trim_end_matches(['/', '\\']))
+    }
+
+    /// ADR-0134 (t-6641): whether `glob` (a `[usage.file]` or `[session.file]` glob) may start as it does: with `{home}/`, or from
+    /// engine 43 with `{config_dir}/` when the kind says its ordinary folder (`[sessions] config_dir`).
+    fn file_glob_start_ok(&self, glob: &str) -> bool {
+        // Only at the start: anywhere else it would be put in nowhere.
+        let rest = glob.strip_prefix("{config_dir}/").unwrap_or(glob);
+        !rest.contains("{config_dir}")
+            && (glob.starts_with("{home}/")
+                || (glob.starts_with("{config_dir}/")
+                    && self.min_engine >= 43
+                    && self
+                        .sessions
+                        .as_ref()
+                        .and_then(|s| s.config_dir.as_deref())
+                        .is_some()))
+    }
+
     /// ADR-0149: the configuration variable the opted-in CLI uses for its ordinary login.
     pub fn default_login_config_env(&self) -> Option<&str> {
         self.accounts
@@ -2084,7 +2119,7 @@ impl Manifest {
                 .chain(u.dedupe.iter())
                 .chain(u.select.iter().map(|s| &s.path))
                 .all(|p| !p.is_empty());
-            let glob_ok = u.glob.starts_with("{home}/")
+            let glob_ok = self.file_glob_start_ok(&u.glob)
                 && !u.glob.split(['/', '\\']).any(|c| c == "..")
                 && !u.glob.contains('\0');
             if !paths_ok || !glob_ok || u.format.as_deref().is_some_and(|f| f != "jsonl") {
@@ -2274,7 +2309,7 @@ impl Manifest {
                 || (sp.id_args.iter().any(|a| a.contains("{session_id}"))
                     && sp.id_args.iter().all(|a| !a.contains('\0')));
             let file_ok = sp.file.as_ref().is_none_or(|f| {
-                f.glob.starts_with("{home}/")
+                self.file_glob_start_ok(&f.glob)
                     && !f.glob.split(['/', '\\']).any(|c| c == "..")
                     && !f.glob.contains('\0')
                     && !f.id.is_empty()
@@ -4955,6 +4990,78 @@ mod usage_tests {
             assert!(
                 matches!(Manifest::parse(&bad), Err(ManifestError::Invalid { field }) if field == "sessions"),
                 "{bad}"
+            );
+        }
+    }
+
+    /// ADR-0134 (t-6641, engine 43): a `[usage.file]` or `[session.file]` glob may start at `{config_dir}`, the run's account folder or
+    /// the kind's own (`[sessions] config_dir`); never before engine 43, never without that default, and never anywhere but the start.
+    #[test]
+    fn a_file_glob_may_start_at_the_run_s_config_folder_from_engine_43() {
+        let at = |engine: u32, body: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n\
+                 [resume]\nargv = [\"k\", \"--resume\", \"{{session_id}}\"]\n{body}"
+            ))
+        };
+        let sessions = "[sessions]\nglob = \"{config_dir}/p/*/*.jsonl\"\nconfig_dir = \"{home}/.k\"\nid = \"sessionId\"\ncwd = \"cwd\"\n";
+        let usage = "[usage]\nsource = \"file\"\n[usage.file]\nglob = \"{config_dir}/p/*/*.jsonl\"\ncwd = \"cwd\"\nmodel = \"m\"\ninput = \"i\"\noutput = \"o\"\nmode = \"delta\"\n";
+        let session = "[session.file]\nglob = \"{config_dir}/s/*.jsonl\"\nid = \"payload.id\"\ncwd = \"payload.cwd\"\n";
+        let m = at(43, &format!("{sessions}{usage}{session}"))
+            .expect("engine 43 with a default folder");
+        let glob = m
+            .usage
+            .as_ref()
+            .unwrap()
+            .file
+            .as_ref()
+            .unwrap()
+            .glob
+            .clone();
+        assert_eq!(m.run_glob(&glob, None), "{home}/.k/p/*/*.jsonl");
+        assert_eq!(
+            m.run_glob(&glob, Some("/agora/accounts/a1/home/")),
+            "/agora/accounts/a1/home/p/*/*.jsonl"
+        );
+        assert_eq!(
+            m.run_glob("{home}/.k/x/*.jsonl", Some("/acct")),
+            "{home}/.k/x/*.jsonl"
+        );
+        let file = m
+            .session
+            .as_ref()
+            .unwrap()
+            .file
+            .as_ref()
+            .unwrap()
+            .glob
+            .clone();
+        assert_eq!(m.run_glob(&file, Some("/acct")), "/acct/s/*.jsonl");
+        for (engine, body, field) in [
+            (42, format!("{sessions}{usage}"), "usage.file"),
+            (42, format!("{sessions}{session}"), "session"),
+            (43, usage.to_string(), "usage.file"),
+            (43, session.to_string(), "session"),
+            (
+                43,
+                format!(
+                    "{sessions}{}",
+                    usage.replace("{config_dir}/p", "{home}/x/{config_dir}/p")
+                ),
+                "usage.file",
+            ),
+            (
+                43,
+                format!(
+                    "{sessions}{}",
+                    usage.replace("{config_dir}/p", "{config_dir}/../p")
+                ),
+                "usage.file",
+            ),
+        ] {
+            assert!(
+                matches!(at(engine, &body), Err(ManifestError::Invalid { field: f }) if f == field),
+                "{engine} {body}"
             );
         }
     }

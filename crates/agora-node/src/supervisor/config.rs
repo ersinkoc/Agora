@@ -1860,6 +1860,31 @@ impl Supervisor {
         })
     }
 
+    /// ADR-0134 (t-6641): the account folder `id`'s current run was launched in (the folder its `[accounts] config_dir_env` names),
+    /// which names where the run's session and usage files are ([`agora_adapters::manifest::Manifest::run_glob`]). `Ok(None)`: a run
+    /// in its ordinary configuration, or one this node did not launch. `Err`: a run in an account whose folder is not a real folder now
+    /// ([`crate::accounts::AccountStore::ready_root`]: gone, or a link put in its place): none of its files is read, never the
+    /// ordinary folder's in its stead.
+    pub(super) fn run_account_dir(&self, id: &AgentId) -> Result<Option<String>, ()> {
+        let launched = self
+            .launched_accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .filter(|a| !a.is_empty())
+            .cloned();
+        let Some(account) = launched else {
+            return Ok(None);
+        };
+        let root = self
+            .accounts
+            .as_ref()
+            .ok_or(())?
+            .ready_root(&account)
+            .ok_or(())?;
+        Ok(Some(root.to_string_lossy().into_owned()))
+    }
+
     pub(super) fn note_account(&self, id: &AgentId, account: Option<&str>) {
         self.launched_accounts
             .lock()

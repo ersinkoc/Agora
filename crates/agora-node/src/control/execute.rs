@@ -84,7 +84,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 sup.list()
                     .into_iter()
                     .find(|v| v.id == agent && v.terminal)
-                    .and_then(|v| sup.transcript_spec(&v.kind))
+                    .and_then(|v| sup.transcript_spec(&v.kind, &v.id))
             };
             let (entries, more) = match (transcript, ctx.terminal_chats.as_ref()) {
                 (Some(_), Some(chats)) => chats

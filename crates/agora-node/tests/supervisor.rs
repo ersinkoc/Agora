@@ -915,6 +915,78 @@ fn a_chosen_account_is_launched_in_its_own_folder_or_not_at_all() {
     let _ = std::fs::remove_dir_all(&e.dir);
 }
 
+/// ADR-0134 (t-6641): a run started in an account folder has its session and usage files read there, and an ordinary run of the same
+/// kind in its own folder (`[sessions] config_dir`), so neither is ever taken for the other's. Unix only: it puts a link in the folder's
+/// place.
+#[cfg(unix)]
+#[test]
+fn a_run_in_an_account_folder_has_its_files_read_there() {
+    if !sh_on_path() || std::env::consts::OS == "windows" {
+        return;
+    }
+    let e = env("account-files");
+    let store = agora_node::accounts::AccountStore::in_data(&e.dir.join("data"));
+    let work = store.add("fake", "Work").unwrap();
+    let mut sup = supervisor(RestartPolicy::default());
+    sup.register(
+        Manifest::parse(
+            "kind = \"fake\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 43\n[process]\n\
+             launch = [\"sh\", \"-c\", \"sleep 30\"]\n\
+             [accounts]\nconfig_dir_env = \"RM_FAKE_HOME\"\n\
+             [resume]\nargv = [\"sh\", \"-c\", \"sleep 30\", \"{session_id}\"]\n\
+             [sessions]\nglob = \"{config_dir}/s/*/*.jsonl\"\nconfig_dir = \"{home}/.fake\"\nid = \"id\"\ncwd = \"cwd\"\n\
+             [session.file]\nglob = \"{config_dir}/s/*/*.jsonl\"\nid = \"id\"\ncwd = \"cwd\"\n\
+             [usage]\nsource = \"file\"\n[usage.file]\nglob = \"{config_dir}/u/*.jsonl\"\ncwd = \"cwd\"\nmodel = \"m\"\ninput = \"i\"\noutput = \"o\"\nmode = \"delta\"\n",
+        )
+        .unwrap(),
+    );
+    sup.set_accounts(store.clone());
+    let plain = sup.start(&request(&e, "plain"), Instant::now()).unwrap();
+    store.choose("fake", Some(&work.id)).unwrap();
+    let in_work = sup.start(&request(&e, "work"), Instant::now()).unwrap();
+    let root = store
+        .ready_root(&work.id)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let session_glob = |id: &AgentId| {
+        sup.session_file_targets()
+            .into_iter()
+            .find(|t| &t.agent == id)
+            .map(|t| t.spec.glob)
+    };
+    let usage_glob = |id: &AgentId| {
+        sup.usage_targets()
+            .into_iter()
+            .find(|t| &t.agent == id)
+            .map(|t| t.spec.glob)
+    };
+    assert_eq!(
+        session_glob(&plain).as_deref(),
+        Some("{home}/.fake/s/*/*.jsonl")
+    );
+    assert_eq!(
+        usage_glob(&plain).as_deref(),
+        Some("{home}/.fake/u/*.jsonl")
+    );
+    assert_eq!(session_glob(&in_work), Some(format!("{root}/s/*/*.jsonl")));
+    assert_eq!(usage_glob(&in_work), Some(format!("{root}/u/*.jsonl")));
+    // The account's folder replaced by a link: none of the run's files is read, never the ordinary folder's in its stead.
+    let real = store.ready_root(&work.id).unwrap();
+    let aside = real.with_extension("aside");
+    std::fs::rename(&real, &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, &real).unwrap();
+    assert_eq!(session_glob(&in_work), None);
+    assert_eq!(usage_glob(&in_work), None);
+    assert_eq!(
+        session_glob(&plain).as_deref(),
+        Some("{home}/.fake/s/*/*.jsonl")
+    );
+    sup.stop(&plain).unwrap();
+    sup.stop(&in_work).unwrap();
+    let _ = std::fs::remove_dir_all(&e.dir);
+}
+
 /// ADR-0134: an account cannot be chosen into a kind that cannot keep it apart (no `config_dir_env`), nor into a confined launch of a
 /// node without a home of its own (Amendment A keeps the folder inside its data folder there; `sandboxed_agent.rs` has the grant).
 #[test]

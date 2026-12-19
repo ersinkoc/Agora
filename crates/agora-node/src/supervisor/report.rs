@@ -924,7 +924,9 @@ impl Supervisor {
     ) -> Option<crate::usage_files::Target> {
         let e = self.agents.get(id)?;
         let manifest = &self.kinds.get(&e.agent.kind)?.manifest;
-        let spec = manifest.usage.as_ref()?.file.clone()?;
+        let mut spec = manifest.usage.as_ref()?.file.clone()?;
+        // ADR-0134 (t-6641): a run in an account folder writes its usage there.
+        spec.glob = manifest.run_glob(&spec.glob, self.run_account_dir(id).ok()?.as_deref());
         Some(crate::usage_files::Target {
             agent: id.clone(),
             worktree: e.worktree.clone(),
@@ -1124,11 +1126,17 @@ impl Supervisor {
     }
 
     /// ADR-0168: how a terminal agent of `kind` has its conversation read from its session file: the format its manifest names and
-    /// the `[reply]` rules that tell the person's turns. `None` for a kind without `[transcript]`.
-    pub fn transcript_spec(&self, kind: &str) -> Option<crate::terminal_chat::Source> {
-        self.kinds
-            .get(kind)
-            .and_then(|k| transcript_of(&k.manifest))
+    /// the `[reply]` rules that tell the person's turns. `None` for a kind without `[transcript]`. `agent`: the run whose file it is,
+    /// so a run in an account folder is read there (ADR-0134, t-6641).
+    pub fn transcript_spec(
+        &self,
+        kind: &str,
+        agent: &AgentId,
+    ) -> Option<crate::terminal_chat::Source> {
+        let manifest = &self.kinds.get(kind)?.manifest;
+        let mut source = transcript_of(manifest)?;
+        source.glob = manifest.run_glob(&source.glob, self.run_account_dir(agent).ok()?.as_deref());
+        Some(source)
     }
 
     /// ADR-0149: discover the node's opted-in kinds without probing their logins.
