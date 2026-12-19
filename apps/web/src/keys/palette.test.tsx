@@ -92,6 +92,10 @@ const ELSEWHERE: Record<string, string> = {
   'machines.allow': 'only while this hub can open the window for new machines',
   'typing.focus-bar': 'only while a terminal shows its typing OK bar (t-4565)',
   'notice.focus': 'only while the window shows a notice, Agora was updated (t-6414)',
+  // S5 (t-11053): Projects, Team chat and Usage left the window's Tools; only a phone's palette opens them, as its own screens, until S7.
+  'panel.tasks': 'only on a phone, until S7 (ADR-0024 Amendment C)',
+  'panel.messages': 'only on a phone, until S7 (ADR-0024 Amendment C)',
+  'panel.usage': 'only on a phone, until S7 (ADR-0024 Amendment C)',
 };
 
 describe('the command palette lists every command', () => {

@@ -166,7 +166,7 @@ import { AnswerHoldsProvider } from './components/useAnswerGuard';
 import { attentionList } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { TOOL_PANELS } from './net/paneTools';
-import { GLOBAL_PANEL_COMMANDS, panelAvailable } from './layout/panels';
+import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, panelAvailable } from './layout/panels';
 import { placeOfAddress } from './net/placeAddress';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, paletteExtras, projectsOf } from './net/paletteExtras';
 import { SettingsScreens } from './pages/SettingsScreens';
@@ -1716,9 +1716,10 @@ export function App() {
       if (!panelAvailable(id, !!previews)) return [`panel.${id}`, false];
       if (!phone) return [`panel.${id}`, { run: () => { toWindow(); requestPanel(id); } }];
       if (id === 'preview') return [`panel.${id}`, { run: openPhonePreview }];
-      if (id === 'tasks' || id === 'messages' || id === 'usage') return [`panel.${id}`, { run: () => go(PHONE_DETAILS[id === 'tasks' ? 'board' : id]) }];
       return [`panel.${id}`, false];
     })),
+    // S5 (t-11053): Projects, Team chat and Usage left the window's Tools; a phone's palette still opens its screens until S7.
+    ...Object.fromEntries(PHONE_SCREEN_PANELS.map(({ id }) => [`panel.${id}`, phone ? { run: () => go(PHONE_DETAILS[id === 'tasks' ? 'board' : id]) } : false])),
     'terminal.new': !phone && hub && changes ? { run: () => { toWindow(); openStart(undefined, true); } } : false,
     'go.machines': { run: () => go('#/machines') },
     'machines.allow': extra('pair'),
@@ -1775,7 +1776,7 @@ export function App() {
           run: () => { toWindow(); projectStarter.plus(row); }, group: 'actions' as const, icon: 'plus' as const,
         }));
       })() : []),
-      ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
+      ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...PHONE_SCREEN_PANELS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('link.reconnect'), ...cmd('go.settings'), ...cmd('go.audit'),
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('cards.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'), ...ZOOM_COMMANDS.flatMap(({ id }) => cmd(id)),
       ...themeStore.names().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),

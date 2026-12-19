@@ -21,6 +21,7 @@ import type { PairingUi } from '../components/Pairing';
 import type { StartChoice } from '../components/StartApproval';
 import type { AnswerGuard, AnswerResult } from '../components/useAnswerGuard';
 import type { Bind } from './tree';
+import { movedPane } from '../net/placeAddress';
 import type { PreviewFeedback } from '../net/previewFeedback';
 import type { PreviewReviewSession } from '../components/previewReviewSession';
 import type { EntryResult, Forward, PreviewSuggestion } from '../net/preview';
@@ -44,6 +45,9 @@ export interface PanelInfo {
   readonly binds: 'nothing' | 'agent';
   /** Can request a terminal stream or history. Only a pane on screen draws, so only it subscribes (ADR-0068 §7); only such a panel is given one. */
   readonly streams: boolean;
+  /** Drawn where the window asks for it but never offered in Show… or the empty pane's chooser (the theme editor, which Settings takes in
+   *  S6; until then `theme.editor` opens its pane). Set by the window, never by a plugin. */
+  readonly unlisted?: boolean;
   /** Alone in the window it is drawn without a pane bar (Home, the empty pane). Every other panel always has the host's bar. */
   readonly lone?: boolean;
   /** A plugin's panel (ADR-0114): its name as plain text from the plugin's manifest, shown as it is and never looked up as a Fluent key,
@@ -62,7 +66,7 @@ export const BUILTIN_PANELS = [
   { id: 'usage', label: 'ide-tab-cost', kind: 'global', binds: 'nothing', streams: false },
   { id: 'preview', label: 'preview-panel', kind: 'global', binds: 'nothing', streams: false },
   { id: 'map', label: 'map-panel', kind: 'global', binds: 'nothing', streams: false },
-  { id: 'theme', label: 'theme-editor-title', kind: 'global', binds: 'nothing', streams: false },
+  { id: 'theme', label: 'theme-editor-title', kind: 'global', binds: 'nothing', streams: false, unlisted: true },
   { id: 'terminal', label: 'focus-terminal', kind: 'tool', binds: 'agent', streams: true },
   { id: 'changes', label: 'ide-tab-changes', kind: 'tool', binds: 'agent', streams: false },
   { id: 'files', label: 'console-files', kind: 'tool', binds: 'agent', streams: false },
@@ -78,8 +82,12 @@ export type ToolPanel = Extract<(typeof BUILTIN_PANELS)[number], { kind: 'tool' 
 export const TOOL_PANELS: readonly ToolPanel[] = BUILTIN_PANELS.flatMap((p) => (p.kind === 'tool' ? [p.id] : []));
 export const isToolPanel = (id: string): id is ToolPanel => (TOOL_PANELS as readonly string[]).includes(id);
 
-/** Global panels that need their own palette entry. Home and the theme editor already have commands. */
-export const GLOBAL_PANEL_COMMANDS = BUILTIN_PANELS.filter((p) => p.kind === 'global' && p.id !== 'fleet' && p.id !== 'theme');
+/** Global panels that need their own palette entry: those still offered (Preview). Home and the theme editor have their own commands, and
+ *  the subjects that have a place (ADR-0024 Amendment C, S5: `MOVED_PANES`) are reached as places. */
+export const GLOBAL_PANEL_COMMANDS = BUILTIN_PANELS.filter((p) => p.kind === 'global' && !movedPane(p.id) && !('unlisted' in p));
+/** S5 (t-11053): the subjects that left Tools but that a phone's palette still opens, as screens of their own, until S7 gives the phone
+ *  its places (its Projects, Team chat and Usage). A window offers none of them. */
+export const PHONE_SCREEN_PANELS = BUILTIN_PANELS.filter((p) => p.id === 'tasks' || p.id === 'messages' || p.id === 'usage');
 export const panelAvailable = (id: string, previewAvailable: boolean): boolean => id !== 'preview' || previewAvailable;
 
 /** What every panel may see: read-only slices of the window's state. A panel never gets the connection, the store or the signing key. */
@@ -259,7 +267,10 @@ export function panelRegistry<T extends PanelInfo>(defs: readonly T[]): PanelReg
   for (const d of defs) if (!byId.has(d.id)) byId.set(d.id, Object.freeze({ ...d }));
   const ids = Object.freeze([...byId.keys()]);
   const list = [...byId.values()];
-  const offered = { global: Object.freeze(list.filter((d) => d.kind === 'global')), tool: Object.freeze(list.filter((d) => d.kind === 'tool')) };
+  // S5 (t-11053): a subject with its own place (`MOVED_PANES`, net/placeAddress.ts), and a panel drawn only on request, are never
+  // offered. A plugin's ids (`plugin.<id>.<panel>`) never match one.
+  const listed = list.filter((d) => !movedPane(d.id) && !d.unlisted);
+  const offered = { global: Object.freeze(listed.filter((d) => d.kind === 'global')), tool: Object.freeze(listed.filter((d) => d.kind === 'tool')) };
   return Object.freeze({
     ids,
     get: (id: string) => byId.get(id),

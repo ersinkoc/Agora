@@ -4,7 +4,7 @@
 // keybindings file names them.
 import type { PaletteGroup } from '../components/CommandPalette';
 import type { IconName } from '../components/Icon';
-import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS } from '../layout/panels';
+import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, TOOL_PANELS } from '../layout/panels';
 import { PRESETS } from '../layout/engine';
 import { type Binding, type Stroke, parseBinding, strokeText } from './strokes';
 
@@ -57,6 +57,8 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'helper.start', label: 'palette-start-helper', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   ...TOOL_PANELS.map((p): CommandDef => ({ id: `tool.${p}`, label: `palette-open-${p}`, group: 'actions', icon: TOOL_ICON[p], context: 'window', keys: [] })),
   ...GLOBAL_PANEL_COMMANDS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: id === 'preview' ? 'monitor' : 'layout', context: 'anywhere', keys: [] })),
+  // S5 (t-11053): offered only on a phone, where they open its own screens (App), until S7.
+  ...PHONE_SCREEN_PANELS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: 'layout', context: 'anywhere', keys: [] })),
   { id: 'clipboard.open', label: 'clipboard-window-title', group: 'actions', icon: 'copy', context: 'anywhere', keys: [] },
   { id: 'terminal.new', label: 'palette-new-terminal', group: 'actions', icon: 'terminal', context: 'window', keys: [] },
   { id: 'go.machines', label: 'palette-go-machines', group: 'go', icon: 'machine', context: 'anywhere', keys: [] },

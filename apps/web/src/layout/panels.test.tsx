@@ -16,10 +16,11 @@ import { GiveContext, type GiveApi } from '../components/GiveTask';
 import type { TerminalSource } from '../terminal/source';
 import { BUILTIN_REGISTRY, type HostActions, withPaths } from './builtinPanels';
 import { type Action, type Workspace as WorkspaceState, reduce, workspaceOf } from './engine';
-import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, isToolPanel, panelRegistry, type PanelContext, type PanelDef, type PanelState } from './panels';
+import { BUILTIN_PANELS, GLOBAL_PANEL_COMMANDS, PANEL_INFO, PHONE_SCREEN_PANELS, TOOL_PANELS, isToolPanel, panelRegistry, type PanelContext, type PanelDef, type PanelState } from './panels';
 import { streamPlan } from './streams';
 import { LAYOUT_VERSION, type LayoutNode } from './tree';
 import { Workspace } from './Workspace';
+import { COMMANDS } from '../keys/commands';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -82,7 +83,9 @@ describe('the registry', () => {
   });
 
   it('lists what Show… and the chooser offer in the window\'s order, and the tools for the palette', () => {
-    expect(BUILTIN_REGISTRY.offered('global').map((p) => p.id)).toEqual(['fleet', 'approvals', 'tasks', 'messages', 'usage', 'preview', 'map', 'theme']);
+    // ADR-0024 Amendment C (S5, t-11053): the subjects with a place of their own and the theme editor are never offered.
+    expect(BUILTIN_REGISTRY.offered('global').map((p) => p.id)).toEqual(['preview']);
+    expect(GLOBAL_PANEL_COMMANDS.map((p) => p.id)).toEqual(['preview']);
     expect(BUILTIN_REGISTRY.offered('tool').map((p) => p.id)).toEqual(['terminal', 'changes', 'files', 'manager']);
     expect(TOOL_PANELS).toEqual(['terminal', 'changes', 'files', 'manager']);
     expect(isToolPanel('manager') && !isToolPanel('agent') && !isToolPanel('approvals')).toBe(true);
@@ -152,14 +155,51 @@ describe('the window draws panels from the registry', () => {
     draw(ws(row(pane('p1', 'empty'), pane('p2', 'machines-map'))), BUILTIN_REGISTRY,
       { ...state, previews: { forwards: [], suggestions: [], hostname: 'localhost' } });
     const chips = [...(host.querySelector('#pane-p1') as HTMLElement).querySelectorAll('.ide-chip')].map((b) => b.textContent);
-    expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Overview', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme']);
+    expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Preview']);
     act(() => { (host.querySelector('[aria-label="Pane options: Empty pane"]') as HTMLButtonElement).click(); });
     const show = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')].find((m) => m.textContent?.startsWith('Show')) as HTMLElement;
     act(() => { show.click(); });
     const items = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]')].map((m) => m.textContent?.trim());
     const from = items.indexOf('What needs you next');
     expect(items.slice(from)).toEqual(['What needs you next', 'The agent selected in the list', 'claude · amber', 'codex · teal',
-      'Overview', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme', 'Terminal', 'Changes', 'Files', 'File manager']);
+      'Preview', 'Terminal', 'Changes', 'Files', 'File manager']);
+  });
+
+  // S5 (t-11053, agent-272's read): S7 gives the phone its five places and deletes this on purpose.
+  it('the phone keeps panel.tasks, panel.messages and panel.usage in its palette until S7, and no window offers them', () => {
+    expect(PHONE_SCREEN_PANELS.map((p) => p.id)).toEqual(['tasks', 'messages', 'usage']);
+    const ids = COMMANDS.map((c) => c.id);
+    for (const id of ['panel.tasks', 'panel.messages', 'panel.usage']) expect(ids, id).toContain(id);
+    for (const id of ['panel.approvals', 'panel.map', 'panel.fleet', 'panel.theme']) expect(ids, id).not.toContain(id);
+    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8');
+    expect(app).toContain("PHONE_SCREEN_PANELS.map(({ id }) => [`panel.${id}`, phone ? ");
+  });
+
+  // S5 (t-11053): a saved layout (browser storage) may still hold a pane of a subject that has its own place now. In the window's shell it
+  // opens as the empty pane with one way to that place; the old frame, given no places, still draws the panel itself.
+  it('opens a saved pane of a subject with its own place as the empty pane with a way there, only in the shell', () => {
+    const opened: string[] = [];
+    const places = { name: (p: string) => ({ office: 'Map', board: 'Projects' } as Record<string, string>)[p] ?? p, open: (p: string) => { opened.push(p); } };
+    function Shelled() {
+      return <div style={{ position: 'relative', width: 800, height: 600 }}>
+        <Workspace ws={ws(row(pane('p1', 'map'), pane('p2', 'tasks')))} dispatch={none} fleet={fleet} bindings={{ attention: new Map() }} narrow={false}
+          panels={BUILTIN_REGISTRY} state={state} sources={{}} actions={actions} terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })}
+          welcome={<p data-welcome>welcome</p>} placeLinks={places} />
+      </div>;
+    }
+    act(() => root.render(<Shelled />));
+    const map = host.querySelector('#pane-p1 [data-pane-moved="office"]') as HTMLElement;
+    expect(map.textContent).toContain('Map moved');
+    expect(map.textContent).toContain('It has its own place now: Map.');
+    expect(host.querySelector('#pane-p2 [data-pane-moved="board"]')?.textContent).toContain('Projects moved');
+    act(() => { (map.querySelector('button') as HTMLButtonElement).click(); });
+    expect(opened).toEqual(['office']);
+    // Its bar stays the window's, so it closes or shows something else as any pane does.
+    expect(host.querySelector('[aria-label="Pane options: Map"]')).not.toBeNull();
+
+    act(() => root.unmount()); root = createRoot(host);
+    draw(ws(row(pane('p1', 'map'), pane('p2', 'tasks'))));
+    expect(host.querySelector('[data-pane-moved]')).toBeNull();
   });
 
   it('omits Preview from the chooser and Show when the window has no preview access', () => {

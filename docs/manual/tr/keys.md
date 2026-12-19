@@ -84,7 +84,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `helper.start` (varsayılan hazır ajan Yardımcı’yı başlatır) | yok |
 | `project.start-here` (sol listede proje satırı odaktayken + düğmesi gibi projenin olağan ajanını başlatır) | A |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | yok |
-| `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map` | yok |
+| `panel.preview`; telefonda ayrıca `panel.tasks`, `panel.messages`, `panel.usage` (Projeler, Ekip sohbeti ve Kullanım ekranları) | yok |
 | `machines.allow`, `window.lock`, `link.reconnect` | yok |
 | `language.system`, `language.en`, `language.tr` | yok |
 | `theme.editor`, `plugins.open`, `gallery.open` | yok |

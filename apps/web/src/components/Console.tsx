@@ -217,6 +217,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   }, [dispatch]);
   const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string }>(() => ({ place: loadPlace(), item: loadItem() }));
   const goPlace = useCallback((place: PlaceId, item?: string) => { setShellAt({ place, item }); savePlace(place, item); }, []);
+  // S5 (t-11053): where a saved pane of a subject that has its own place points (its place's name, and going there).
+  const movedPlaces = useMemo(() => ({
+    name: (place: PlaceId) => { const p = PLACES.find((x) => x.id === place); return p ? t(p.labelKey) : ''; },
+    open: (place: PlaceId) => goPlace(place),
+  }), [goPlace]);
   const [selection, setSelection] = useState<string | undefined>();
   const [localProject, setLocalProject] = useState('');
   const selectedProject = projectScope?.selected;
@@ -601,7 +606,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     showMachine: (a) => agentMenuRef.current.showMachine?.(a),
   }), [canRestart]);
   const workspaceView = (actions: HostActions) => <Workspace ws={ws} dispatch={dispatch} fleet={fleet} bindings={bindings} narrow={narrow} panels={panels}
-    state={panelState} sources={panelSources} actions={actions} terminalFor={terminalFor} plusItems={plusItems} welcome={welcome} />;
+    state={panelState} sources={panelSources} actions={actions} terminalFor={terminalFor} plusItems={plusItems} welcome={welcome}
+    {...(shellOn ? { placeLinks: movedPlaces } : {})} />;
   // t-3974 (2): the shell's top bar offers the layout menu too, as a button and inside its "More" menu, with one set of dialogs.
   const shellLayout = useLayoutMenu({ ws, dispatch, agents: presetAgents, onReset: resetLayout, narrow });
   const [themeAsked, setThemeAsked] = useState(0);

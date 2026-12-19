@@ -48,7 +48,16 @@ Bind   = { "agent": string } | { "follow": "attention" | "selection" }
 | `map` | a live map of the fleet (ADR-0129): the hub, the machines around it, each machine's agents and helpers; mesh messages move along the lines; an agent opens on a click; an older window shows it as an unknown panel |
 | `preview` | an agent's local web app, on its own origin (ADR-0088): the previews this browser opened, opening a port on a machine, the machines' suggestions; an older window shows it as an unknown panel |
 | `theme` | the theme editor (`themes.md`); added in rung 2, an older window shows it as an unknown panel |
-| `empty` | a chooser: an agent, "what needs you next", "the selected agent", or one of the panels above |
+| `empty` | a chooser: an agent, "what needs you next", "the selected agent", or one of the panels above that is still offered |
+
+**Moved to their places** ([ADR-0024 Amendment C](../adr/0024-simplicity-and-visual-quality.md), S5, t-11053). `fleet`, `approvals`,
+`tasks`, `messages`, `usage` and `map` each have a place of their own, and `theme` goes to Settings › Appearance in S6. None of them is
+offered in Show…, the empty pane's chooser or the palette; the panel commands keep only Preview (a phone's palette keeps Projects, Team
+chat and Usage as its own screens until S7). The ids stay in the format, so a saved layout still reads. In the window's shell a saved
+pane of a moved panel (browser storage only, nothing on the hub) opens as the empty pane with one way to its place
+(`MOVED_PANES`, `apps/web/src/net/placeAddress.ts`; today Home, Needs you, Projects, Team chat, Usage and Map, changed as S3, S4 and
+S5c move places). `theme.editor` still opens the theme editor's pane until S6, and the old frame (`agora.shell=off`) draws every
+panel as before until S6 removes it.
 
 A panel id this client does not know (a newer client's panel) is kept in the layout and drawn as a visible
 **"unknown panel"** placeholder; it never fails the layout. A `bind` this client does not understand is dropped, the pane
