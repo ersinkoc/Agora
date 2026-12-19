@@ -317,6 +317,10 @@ pub enum ErrorCode {
     FlowCheckTimeout,
     /// ADR-0169 decision 5: the flow or team version the request names is not the one in force.
     FlowStaleVersion,
+    /// ADR-0169 Amendment D (t-11088): a new flow's `take` step (`step`) could take the cards of a flow in force (`flow`, its name).
+    FlowOverlap,
+    /// ADR-0169 Amendment D (t-11088): the project already keeps the most flows in force (`limit`, 8); stop one or replace one.
+    FlowTooMany,
     // ADR-0086 step 2 (M3.9): a hub record that is malformed, not signed by one of the owner's devices this machine trusts now, not newer
     // than the one kept, a second record of the same (epoch, serial), of another installation; and a hub behind a newer epoch.
     HubRecordInvalid,
@@ -580,6 +584,8 @@ impl ErrorCode {
         ErrorCode::FlowCheckRefused,
         ErrorCode::FlowCheckTimeout,
         ErrorCode::FlowStaleVersion,
+        ErrorCode::FlowOverlap,
+        ErrorCode::FlowTooMany,
         ErrorCode::HubRecordInvalid,
         ErrorCode::HubRecordUntrusted,
         ErrorCode::HubRecordStale,
@@ -826,6 +832,8 @@ impl ErrorCode {
             ErrorCode::FlowCheckRefused => "flow.check_refused",
             ErrorCode::FlowCheckTimeout => "flow.check_timeout",
             ErrorCode::FlowStaleVersion => "flow.stale_version",
+            ErrorCode::FlowOverlap => "flow.overlap",
+            ErrorCode::FlowTooMany => "flow.too_many",
             ErrorCode::HubRecordInvalid => "hub.record_invalid",
             ErrorCode::HubRecordUntrusted => "hub.record_untrusted",
             ErrorCode::HubRecordStale => "hub.record_stale",
@@ -1085,6 +1093,8 @@ impl ErrorCode {
             ErrorCode::FlowCheckRefused => &["reason"],
             ErrorCode::FlowCheckTimeout => &["limit_s"],
             ErrorCode::FlowStaleVersion => &[],
+            ErrorCode::FlowOverlap => &["flow", "step"],
+            ErrorCode::FlowTooMany => &["limit"],
             // ADR-0086 step 2 (M3.9).
             ErrorCode::HubRecordInvalid => &["field"],
             ErrorCode::HubRecordUntrusted => &["device_id"],

@@ -1,11 +1,16 @@
-//! ADR-0169 (t-6001): the bytes the project's owner signs to enable a flow (`agora-flow-enable-v1`), and the statement's own rules. One
-//! place for the writer, the node and the window's vectors (`schema/fixtures/signing/flow-enable-v1.json`). Pure: no hashing, no I/O; a
-//! checker hashes `flow` itself and compares it with `flow_sha256`.
+//! ADR-0169 (t-6001): the bytes the project's owner signs to enable a flow (`agora-flow-enable-v1`, and from Amendment D
+//! `agora-flow-enable-v2`), and the statement's own rules. One place for the writer, the node and the window's vectors
+//! (`schema/fixtures/signing/flow-enable-v1.json`, `flow-enable-v2.json`). Pure: no hashing, no I/O; a checker hashes `flow` itself and
+//! compares it with `flow_sha256`.
 
 use crate::signing::{field, nonce_ok};
 use crate::v1::{flow_role_binding, FlowBudget, FlowRoleBinding, FlowStatement, TeamRole};
 
 const DOMAIN: &[u8] = b"agora-flow-enable-v1\0";
+const DOMAIN_V2: &[u8] = b"agora-flow-enable-v2\0";
+
+/// ADR-0169 Amendment D (t-11088): the most flows one project keeps in force at once.
+pub const MAX_FLOWS_IN_FORCE: usize = 8;
 
 /// The longest a flow's TOML may be (ADR-0169 decision 1: a small graph).
 pub const MAX_FLOW_BYTES: usize = 64 * 1024;
@@ -76,6 +81,51 @@ fn budget_of(b: Option<&FlowBudget>) -> (u32, u32, u32) {
 /// see [`shape`]) and the numbers are canonical decimals. The flow's bytes are signed through their SHA-256; the signature is not part
 /// of the bytes, the signer's id is.
 pub fn message_of(s: &FlowStatement) -> Vec<u8> {
+    signed_in(DOMAIN, s)
+}
+
+/// ADR-0169 Amendment D (t-11088): the signed bytes under `agora-flow-enable-v2`: [`message_of`]'s fields after the v2 domain, then
+/// `F(hex replaces_flow_sha256)` (`F("")` when it is empty: the flow is added beside the ones in force). A device signs these only for
+/// a writer that agreed `flow.many.v1`.
+pub fn message_v2_of(s: &FlowStatement) -> Vec<u8> {
+    let mut out = signed_in(DOMAIN_V2, s);
+    field(&mut out, hex(&s.replaces_flow_sha256).as_bytes());
+    out
+}
+
+/// ADR-0169 Amendment D: what an enable statement does to the project's flows in force, as the domain its signature holds in says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enables {
+    /// Signed under `agora-flow-enable-v1` with `replaces_flow_sha256` empty: it replaces every flow in force for the project.
+    ReplacesAll,
+    /// Signed under `agora-flow-enable-v2` with `replaces_flow_sha256` empty: added beside the flows in force.
+    AddsBeside,
+    /// Signed under `agora-flow-enable-v2`, naming the `flow_sha256` of the flow in force it replaces.
+    Replaces([u8; 32]),
+}
+
+/// The meaning of a statement whose shape held ([`shape`]), taken from the signature: `verifies` says whether the signature holds over
+/// the bytes it is given. The v2 bytes are tried first; the v1 bytes only when `replaces_flow_sha256` is empty, since no v1 signer sets
+/// it (a v1 signature beside a replaced hash means the hash was added after signing: refused, so no unsigned hash is ever kept or shown
+/// as the owner's). Each domain gives one meaning, and a signature cannot hold in both. `None`: refused as a bad signature. A v2
+/// replacement stripped of its hash, or an addition given a hash, signs other v2 bytes and holds in neither.
+pub fn enables(s: &FlowStatement, mut verifies: impl FnMut(&[u8]) -> bool) -> Option<Enables> {
+    let v2 = match s.replaces_flow_sha256.len() {
+        0 => Some(Enables::AddsBeside),
+        32 => <[u8; 32]>::try_from(s.replaces_flow_sha256.as_slice())
+            .ok()
+            .map(Enables::Replaces),
+        _ => None,
+    };
+    if let Some(meaning) = v2 {
+        if verifies(&message_v2_of(s)) {
+            return Some(meaning);
+        }
+    }
+    (s.replaces_flow_sha256.is_empty() && verifies(&message_of(s))).then_some(Enables::ReplacesAll)
+}
+
+fn signed_in(domain: &[u8], s: &FlowStatement) -> Vec<u8> {
     let mut bindings = Vec::new();
     for b in &s.bindings {
         let mut one = Vec::new();
@@ -83,7 +133,7 @@ pub fn message_of(s: &FlowStatement) -> Vec<u8> {
         field(&mut bindings, &one);
     }
     let (tasks, steps, checks) = budget_of(s.budget.as_ref());
-    let mut out = DOMAIN.to_vec();
+    let mut out = domain.to_vec();
     for x in [
         s.project_id.as_bytes(),
         s.name.as_bytes(),
@@ -132,8 +182,9 @@ fn binding_ok(b: &FlowRoleBinding) -> bool {
 /// Why a statement's shape refuses it before any signature is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlowShape {
-    /// A name or project that is not one, an empty or oversized flow, a hash not of 32 bytes, bindings unsorted, repeated or unbound,
-    /// a budget past its caps, no team version, or a lifetime past [`MAX_FLOW_MS`] (`protocol.invalid_message` `field` `flow`).
+    /// A name or project that is not one, an empty or oversized flow, a hash not of 32 bytes, a `replaces_flow_sha256` neither empty
+    /// nor of 32 bytes, bindings unsorted, repeated or unbound, a budget past its caps, no team version, or a lifetime past
+    /// [`MAX_FLOW_MS`] (`protocol.invalid_message` `field` `flow`).
     Invalid,
     /// Past its expiry at `now_ms` (`flow.not_enabled`).
     Expired,
@@ -161,6 +212,7 @@ pub fn shape(s: &FlowStatement, now_ms: u64) -> Result<(), FlowShape> {
         && !s.flow.is_empty()
         && s.flow.len() <= MAX_FLOW_BYTES
         && s.flow_sha256.len() == 32
+        && matches!(s.replaces_flow_sha256.len(), 0 | 32)
         && bindings_ok
         && budget_ok
         && s.team_version > 0
@@ -267,6 +319,7 @@ static NO_STATEMENT: FlowStatement = FlowStatement {
     nonce: String::new(),
     signer_device_id: String::new(),
     signature: Vec::new(),
+    replaces_flow_sha256: Vec::new(),
 };
 
 /// Decode a local record without treating a specialist signature as an ordinary one.

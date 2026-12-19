@@ -1354,6 +1354,7 @@ mod hub_tests {
                 nonce: "0123456789abcdef0123456789abcdef".into(),
                 signer_device_id: device.into(),
                 signature: Vec::new(),
+                replaces_flow_sha256: Vec::new(),
             };
             s.signature = key.sign(&agora_protocol::flow::message_of(&s));
             s
@@ -1662,6 +1663,7 @@ mod hub_tests {
                 nonce: nonce.into(),
                 signer_device_id: device.into(),
                 signature: vec![0; 64],
+                replaces_flow_sha256: Vec::new(),
             };
             let mut e = v::SpecialistFlowEnable {
                 statement: Some(s.clone()),
@@ -7549,6 +7551,7 @@ mod hub_tests {
                 nonce: "0123456789abcdef0123456789abcdef".into(),
                 signer_device_id: "d1".into(),
                 signature: Vec::new(),
+                replaces_flow_sha256: Vec::new(),
             };
             s.signature = key.sign(&agora_protocol::flow::message_of(&s));
             s

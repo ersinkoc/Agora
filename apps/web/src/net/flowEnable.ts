@@ -10,6 +10,7 @@ import { uint64 } from './teamActions';
 
 const enc = new TextEncoder();
 const DOMAIN = [...enc.encode('agora-flow-enable-v1'), 0];
+const DOMAIN_V2 = [...enc.encode('agora-flow-enable-v2'), 0];
 const frame = (b: readonly number[] | Uint8Array): number[] => [...enc.encode(`${b.length}:`), ...b];
 const field = (x: string): number[] => frame(enc.encode(x));
 
@@ -18,6 +19,8 @@ export const FLOW_CAPABILITY = 'flow.v1';
 export const FLOW_SPECIALISTS_CAPABILITY = 'flow.specialists.v1';
 export const FLOW_GIVE_CAPABILITY = 'flow.give.v1';
 export const FLOW_CHECK_CAPABILITY = 'flow.check.v1';
+/** ADR-0169 Amendment D: a writer that keeps several flows per project and reads `agora-flow-enable-v2`. */
+export const FLOW_MANY_CAPABILITY = 'flow.many.v1';
 /** The budget's defaults (a zero signs as its default) and caps (docs/specs/protocol.md "Flows"). */
 export const FLOW_BUDGET_DEFAULT = { tasks: 10, stepsPerTask: 50, checksPerHour: 20 } as const;
 export const FLOW_BUDGET_MAX = { tasks: 100, stepsPerTask: 500, checksPerHour: 120 } as const;
@@ -60,19 +63,30 @@ const limit = (v: number, fallback: number): string => String(v === 0 ? fallback
 
 /** The signed bytes of a flow's enable statement (`agora_protocol::flow`). */
 export function flowEnableMessage(f: FlowEnableFields): Uint8Array {
+  return Uint8Array.from([...DOMAIN, ...enableFields(f)]);
+}
+
+/** ADR-0169 Amendment D (t-11088): the bytes under `agora-flow-enable-v2` (`agora_protocol::flow::message_v2_of`, vectors in
+ * schema/fixtures/signing/flow-enable-v2.json): v1's fields after the v2 domain, then F(hex of the flow it replaces), F("") to add the
+ * flow beside the ones in force. Signed only for a writer that agreed `flow.many.v1`. */
+export function flowEnableMessageV2(f: FlowEnableFields, replacesFlowSha256: string): Uint8Array {
+  const replaces = replacesFlowSha256 === '' ? '' : lowerHex(replacesFlowSha256, 64);
+  return Uint8Array.from([...DOMAIN_V2, ...enableFields(f), ...field(replaces)]);
+}
+
+function enableFields(f: FlowEnableFields): number[] {
   const bindings = f.bindings.flatMap((b) => frame([
     ...field(b.slot),
     ...('role' in b
       ? [...field('role'), ...field(b.role)]
       : [...field('agent'), ...field(b.agent.node), ...field(b.agent.agent), ...field(lowerHex(b.agent.firstRun, 32))]),
   ]));
-  return Uint8Array.from([
-    ...DOMAIN,
+  return [
     ...field(f.projectId), ...field(f.name), ...field(lowerHex(f.flowSha256, 64)), ...frame(bindings),
     ...field(limit(f.budget.tasks, FLOW_BUDGET_DEFAULT.tasks)), ...field(limit(f.budget.stepsPerTask, FLOW_BUDGET_DEFAULT.stepsPerTask)),
     ...field(limit(f.budget.checksPerHour, FLOW_BUDGET_DEFAULT.checksPerHour)), ...field(f.includeSkipPermissions ? '1' : '0'),
     ...field(u64(f.teamVersion)), ...field(u64(f.issuedAtMs)), ...field(u64(f.expiresAtMs)), ...field(f.nonce), ...field(f.signerDeviceId),
-  ]);
+  ];
 }
 
 const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');

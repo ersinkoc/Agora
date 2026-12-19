@@ -252,6 +252,12 @@ pub const FLOW_CHECK_END_V1: &str = "flow.check_end.v1";
 /// (`Event.flow_person_message`), and the hub writes that person's notice from the statement in force (`FlowPersonNotice`). Both sides
 /// offer it; a node sends the event only to a hub that agreed. Named in the schema step; offered by neither side until the build steps.
 pub const FLOW_PERSON_MESSAGE_V1: &str = "flow.person_message.v1";
+/// ADR-0169 Amendment D (t-11088): a board's writer (the hub, a node's broker) keeps up to 8 flows in force per project, reads an enable
+/// signed under `agora-flow-enable-v2` (added beside, or replacing one flow by its hash) and refuses a flow whose `take` steps overlap
+/// another's (`flow.overlap`); a node keeps the set and checks a give or a check against it. A window signs v2 only for a writer that
+/// agreed on it, and offers "add beside" only where every machine with the project's agents agreed too. Named in the schema step;
+/// offered by neither side until the build steps.
+pub const FLOW_MANY_V1: &str = "flow.many.v1";
 
 /// ADR-0089 decision 5: read the saved earlier structured session.
 pub const CHAT_EARLIER_HISTORY_V1: &str = "chat.history.earlier.v1";
@@ -412,6 +418,7 @@ pub const NAMED: &[&str] = &[
     FLOW_SHARED_V1,
     FLOW_CHECK_END_V1,
     FLOW_PERSON_MESSAGE_V1,
+    FLOW_MANY_V1,
     CHAT_EARLIER_HISTORY_V1,
     TEAM_V1,
     TEAM_SPECIALISTS_V1,

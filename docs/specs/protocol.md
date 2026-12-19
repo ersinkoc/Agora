@@ -4425,7 +4425,7 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   default, zero meaning the default; at most 100, 500 and 120), `include_skip_permissions` (decision 3, as ADR-0155's grant: without it
   the flow never gives work to an agent that acts without asking; it only narrows), `team_version` (the version the statement makes, the
   expected one + 1), `issued_at_ms`, `expires_at_ms` (the flow's wall time: at most 24 hours later), `nonce` (32 lowercase hex, fresh),
-  `signer_device_id`, `signature` (64 bytes).
+  `signer_device_id`, `signature` (64 bytes), and from ADR-0169 Amendment D `replaces_flow_sha256` (14; see "Several flows" below).
 - **Signed bytes** (`agora-flow-enable-v1`, `agora_protocol::flow`): `agora-flow-enable-v1`, one NUL byte, then `F(project_id) F(name)
   F(hex flow_sha256) F(bindings) F(tasks) F(steps_per_task) F(checks_per_hour) F("1"|"0" include_skip_permissions) F(team_version)
   F(issued_at_ms) F(expires_at_ms) F(nonce) F(signer_device_id)`, where `F(bindings)` frames each binding in order as `F(F(slot)
@@ -4433,6 +4433,22 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   `reviewer`, `communications`, `board_keeper`), a budget limit of zero is signed as its default, and `F(x)` is as for the start grant.
   The flow's bytes are signed through their hash: a checker hashes `flow` itself and compares it with `flow_sha256`. ES256 over those
   bytes. Vectors: `schema/fixtures/signing/flow-enable-v1.json` (written by a separate implementation).
+- **Several flows** ([ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088),
+  capability `flow.many.v1`; the schema step, t-11088: named, offered by neither side until the writers' and the nodes' build steps).
+  A project keeps up to 8 flows in force (`agora_protocol::flow::MAX_FLOWS_IN_FORCE`). `FlowStatement.replaces_flow_sha256` (14) is
+  read only under the domain `agora-flow-enable-v2`, whose bytes are `agora-flow-enable-v2`, one NUL byte, the v1 fields above, then
+  `F(hex replaces_flow_sha256)` (`flow::message_v2_of`; vectors `schema/fixtures/signing/flow-enable-v2.json`, written by a separate
+  implementation). The domain the signature holds in gives the meaning (`flow::enables`, v2 tried first): v2 with the field empty adds
+  the flow beside the ones in force, v2 with 32 bytes replaces the flow in force with that hash, and a v1 signature replaces every flow
+  in force, read only with the field empty (no v1 signer sets it, so a v1 signature beside a hash is refused as a bad signature). A
+  field neither empty nor of 32 bytes fails the shape (`protocol.invalid_message` `field` `flow`). So a hub cannot turn a replacement
+  into an addition or back, nor add a hash to a v1 statement: each signs other bytes and holds in neither domain. A flow added beside
+  8 in force is refused with `flow.too_many` `limit`. A window signs
+  v2 only for a writer that agreed `flow.many.v1`, and offers adding beside only where every machine with the project's agents agreed
+  it too. A new flow whose `take` steps could take another flow's cards (the same column, and the same `label` or either without one;
+  a flow it replaces is not compared) is refused with `flow.overlap` `flow` `step`, by the writer and by each node. A window that sets
+  `Subscribe.many_flows` (6) gets every `FlowInForce` of a board in `Snapshot.flows`; another gets only the flow enabled last on each
+  board. ADR-0185's pinned enable stays a v1 statement inside its own domain, so it replaces every flow in force.
 - **Shape** (`agora_protocol::flow::shape`, before any signature): the names and project as above, a flow of 1 byte to 64 KiB, a 32-byte
   hash, bindings sorted and each bound (a role other than unspecified; an agent with ids and a 16-byte run), at most 32 bindings, the
   budget within its caps, a team version, and a lifetime of at most 24 hours (`protocol.invalid_message` `field` `flow`); not past its

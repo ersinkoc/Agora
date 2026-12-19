@@ -533,6 +533,15 @@ replacement is signed). The cap of 8 bounds what a node keeps and checks. The ov
 (b) the writers and the nodes (the set, the overlap rule, per-flow budgets; tests with fake agents); (c) the window (the list, Add/Replace,
 the overlap shown before signing; e2e of two flows on one board, each taking its own label).
 
+**Built.** (a) The schema step (t-11088): `FlowStatement.replaces_flow_sha256` 14 and `Subscribe.many_flows` 6, the domain
+`agora-flow-enable-v2` (`agora_protocol::flow::message_v2_of`, the window's `flowEnableMessageV2`, vectors
+`schema/fixtures/signing/flow-enable-v2.json` from a separate implementation), the meaning taken from the domain the signature holds in
+(`flow::enables`), a replaced hash neither empty nor of 32 bytes refused by the shape, `flow.many.v1` named (offered by neither side
+yet), `flow.overlap` and `flow.too_many` (`limit`: the 9th flow, agent-249's read) with their words, fixtures in
+`schema/fixtures/flow-many/`. A v1 signature is read only without a replaced hash: no v1 signer sets it, so one beside a v1
+signature was added after signing and is refused (agent-249's read); "a v1 statement replaces all" holds for every real one. Nothing reads them yet: (b) and (c) follow. ADR-0185's
+pinned enable stays a v1 statement in its own domain, so it replaces every flow in force.
+
 **Questions for the maintainer.**
 1. Up to 8 flows per project?
 2. Refuse overlapping flows (recommended), or let the board's order decide?

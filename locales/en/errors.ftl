@@ -360,6 +360,8 @@ flow-check_refused = This machine did not run the flow's check{ $reason ->
     }
 flow-check_timeout = The flow's check ran longer than { $limit_s } seconds and was stopped.
 flow-stale_version = The flow has changed since this was sent. Look at it again.
+flow-overlap = This flow could take the same tasks as { $flow }, which already runs (step { $step }). Give the two flows different labels.
+flow-too_many = This project already runs { $limit } flows. Stop one, or replace one with this flow.
 hub-record_invalid = The saved address for your Agora has an invalid field ({ $field }). Nothing was changed.
 hub-record_untrusted = The saved address for your Agora lacks a signature from an owner's device this machine trusts ({ $device_id }). Nothing was changed.
 hub-record_stale = This machine has a newer saved address for your Agora (the offered epoch is { $epoch }, record { $serial }). Nothing was changed.

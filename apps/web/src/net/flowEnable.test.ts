@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
-import { flowEnableMessage, flowStop, signSpecialistFlowEnable, specialistFlowMessage, signFlowEnable, type FlowBindingFields } from './flowEnable';
+import { flowEnableMessage, flowEnableMessageV2, flowStop, signSpecialistFlowEnable, specialistFlowMessage, signFlowEnable, type FlowBindingFields } from './flowEnable';
 import type { TeamRoleName } from './team';
 
 type Binding = { slot: string; role?: string; agent?: { node_id: string; agent_id: string; first_run_hex: string } };
@@ -80,6 +80,33 @@ describe('a flow\'s enable statement (t-6005 S5b)', () => {
     expect(toHex(flowStop('p', 'ab'.repeat(32)).flowSha256 as Uint8Array)).toBe('ab'.repeat(32));
     expect(flowStop('p', 'ab'.repeat(32), 't-1').taskId).toBe('t-1');
     expect(() => flowStop('p', 'AB')).toThrow();
+  });
+});
+
+describe('several flows per project: the v2 bytes (ADR-0169 Amendment D, t-11088)', () => {
+  const v2 = (JSON.parse(readFileSync('../../schema/fixtures/signing/flow-enable-v2.json', 'utf8')
+    .replace(/"team_version": (\d+)/g, '"team_version": "$1"')) as { cases: (Vector & { replaces_flow_sha256_hex: string })[] }).cases;
+  const fields = (c: Vector) => ({
+    projectId: c.project_id, name: c.name, flowSha256: c.flow_sha256_hex, bindings: c.bindings.map(binding),
+    budget: { tasks: c.budget?.tasks ?? 0, stepsPerTask: c.budget?.steps_per_task ?? 0, checksPerHour: c.budget?.checks_per_hour ?? 0 },
+    includeSkipPermissions: c.include_skip_permissions, teamVersion: c.team_version, issuedAtMs: c.issued_at_ms,
+    expiresAtMs: c.expires_at_ms, nonce: c.nonce, signerDeviceId: c.signer_device_id,
+  });
+
+  it('builds every vector byte for byte, adding beside and replacing', () => {
+    expect(v2.length).toBeGreaterThanOrEqual(4);
+    expect(v2.some((c) => c.replaces_flow_sha256_hex === '')).toBe(true);
+    expect(v2.some((c) => c.replaces_flow_sha256_hex.length === 64)).toBe(true);
+    for (const c of v2) expect(toHex(flowEnableMessageV2(fields(c), c.replaces_flow_sha256_hex)), c.case).toBe(c.signed_hex);
+  });
+
+  it('never signs the v1 bytes, and refuses a replaced hash that is not 64 lowercase hex characters', () => {
+    const c = v2[1]!;
+    expect(toHex(flowEnableMessageV2(fields(c), ''))).not.toBe(toHex(flowEnableMessageV2(fields(c), c.replaces_flow_sha256_hex)));
+    expect(toHex(flowEnableMessage(fields(c)))).not.toBe(c.signed_hex);
+    for (const bad of ['ab', c.replaces_flow_sha256_hex.toUpperCase(), `${c.replaces_flow_sha256_hex}00`]) {
+      expect(() => flowEnableMessageV2(fields(c), bad)).toThrow(RangeError);
+    }
   });
 });
 

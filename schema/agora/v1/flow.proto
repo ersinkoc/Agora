@@ -40,6 +40,12 @@ message FlowStatement {
   string signer_device_id = 12;
   // ES256 over the signed bytes, exactly 64 bytes.
   bytes signature = 13;
+  // ADR-0169 Amendment D (t-11088): which flow in force this statement replaces. Read only under the domain `agora-flow-enable-v2`,
+  // whose signed bytes end with it: empty adds the flow beside the project's flows in force (at most 8), and exactly 32 bytes name the
+  // `flow_sha256` of the one it replaces. Any other length is refused before any state changes. A statement signed under
+  // `agora-flow-enable-v1` leaves it empty and replaces every flow in force for the project; a v1 signature beside a set hash is
+  // refused.
+  bytes replaces_flow_sha256 = 14;
 }
 
 // One of the flow's role slots, bound to a team role or to one named agent of the project's team.

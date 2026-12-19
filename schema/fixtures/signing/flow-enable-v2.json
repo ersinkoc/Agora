@@ -1,0 +1,103 @@
+{
+  "about": "ADR-0169 Amendment D agora-flow-enable-v2: what the project owner's device signs to add a flow beside the ones in force or to replace one of them, for a writer that agreed flow.many.v1. The bytes: agora-flow-enable-v2, one NUL byte, then the same fields as agora-flow-enable-v1 (flow-enable-v1.json: F(project_id) F(name) F(hex flow_sha256) F(bindings) F(tasks) F(steps_per_task) F(checks_per_hour) F(1|0 include_skip_permissions) F(team_version) F(issued_at_ms) F(expires_at_ms) F(nonce) F(signer_device_id)), then F(hex replaces_flow_sha256), which is F(\"\") when the flow is added beside the others. F(x) = decimal byte length of the UTF-8 text, `:`, x. Written from the layout by a separate implementation (Python); checked by crates/agora-protocol/tests/flow_many.rs and apps/web/src/net/flowEnable.test.ts.",
+  "cases": [
+    {
+      "project_id": "github.com/acme/shop",
+      "name": "dev-tests",
+      "flow_sha256_hex": "5d41402abc4b2a76b9719d911017c592ae0b7e3f8c4d1a2e9f7b6c5d4e3f2a10",
+      "bindings": [
+        {
+          "slot": "developer",
+          "role": "TEAM_ROLE_DEVELOPER"
+        }
+      ],
+      "include_skip_permissions": false,
+      "team_version": 8,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796914400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "replaces_flow_sha256_hex": "",
+      "case": "added beside the flows in force: the replaced hash signs as F(\"\")",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76320032303a6769746875622e636f6d2f61636d652f73686f70393a6465762d746573747336343a3564343134303261626334623261373662393731396439313130313763353932616530623765336638633464316132653966376236633564346533663261313033313a32383a393a646576656c6f706572343a726f6c65393a646576656c6f706572323a3130323a3530323a3230313a30313a3831333a3137393639303030303030303031333a3137393639313434303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d30303131323233333434353536363737303a"
+    },
+    {
+      "project_id": "github.com/acme/shop",
+      "name": "dev-tests",
+      "flow_sha256_hex": "5d41402abc4b2a76b9719d911017c592ae0b7e3f8c4d1a2e9f7b6c5d4e3f2a10",
+      "bindings": [
+        {
+          "slot": "developer",
+          "role": "TEAM_ROLE_DEVELOPER"
+        }
+      ],
+      "include_skip_permissions": false,
+      "team_version": 8,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796914400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "replaces_flow_sha256_hex": "466532147d760c91e4036d6792e1b4f280f7c1c14c4ecd5fd0bd081106d50613",
+      "case": "replaces the flow in force with that hash (the v1 vectors' lead-dev-review)",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76320032303a6769746875622e636f6d2f61636d652f73686f70393a6465762d746573747336343a3564343134303261626334623261373662393731396439313130313763353932616530623765336638633464316132653966376236633564346533663261313033313a32383a393a646576656c6f706572343a726f6c65393a646576656c6f706572323a3130323a3530323a3230313a30313a3831333a3137393639303030303030303031333a3137393639313434303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d3030313132323333343435353636373736343a34363635333231343764373630633931653430333664363739326531623466323830663763316331346334656364356664306264303831313036643530363133"
+    },
+    {
+      "project_id": "github.com/acme/shop",
+      "name": "coverage-review",
+      "flow_sha256_hex": "5d41402abc4b2a76b9719d911017c592ae0b7e3f8c4d1a2e9f7b6c5d4e3f2a10",
+      "bindings": [
+        {
+          "slot": "developer",
+          "agent": {
+            "node_id": "blackview",
+            "agent_id": "agent-3",
+            "first_run_hex": "000102030405060708090a0b0c0d0e0f"
+          }
+        },
+        {
+          "slot": "reviewer",
+          "role": "TEAM_ROLE_REVIEWER"
+        }
+      ],
+      "include_skip_permissions": true,
+      "team_version": 13,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796986400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "budget": {
+        "tasks": 5,
+        "steps_per_task": 20,
+        "checks_per_hour": 10
+      },
+      "replaces_flow_sha256_hex": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+      "case": "a slot bound to one agent, a budget of its own, agents that skip permissions, replacing another flow",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76320032303a6769746875622e636f6d2f61636d652f73686f7031353a636f7665726167652d72657669657736343a356434313430326162633462326137366239373139643931313031376335393261653062376533663863346431613265396637623663356434653366326131303130353a37333a393a646576656c6f706572353a6167656e74393a626c61636b76696577373a6167656e742d3333323a303030313032303330343035303630373038303930613062306330643065306632363a383a7265766965776572343a726f6c65383a7265766965776572313a35323a3230323a3130313a31323a313331333a3137393639303030303030303031333a3137393639383634303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d3030313132323333343435353636373736343a66666565646463636262616139393838373736363535343433333232313130306666656564646363626261613939383837373636353534343333323231313030"
+    },
+    {
+      "project_id": "github.com/acme/şop",
+      "name": "unblock",
+      "flow_sha256_hex": "5d41402abc4b2a76b9719d911017c592ae0b7e3f8c4d1a2e9f7b6c5d4e3f2a10",
+      "bindings": [
+        {
+          "slot": "developer",
+          "role": "TEAM_ROLE_DEVELOPER"
+        }
+      ],
+      "include_skip_permissions": false,
+      "team_version": 1,
+      "issued_at_ms": 1796900000000,
+      "expires_at_ms": 1796914400000,
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signer_device_id": "web-0011223344556677",
+      "budget": {
+        "tasks": 0,
+        "steps_per_task": 0,
+        "checks_per_hour": 0
+      },
+      "replaces_flow_sha256_hex": "",
+      "case": "a non-ASCII project id, a zero budget signs as its defaults, added beside",
+      "signed_hex": "61676f72612d666c6f772d656e61626c652d76320032303a6769746875622e636f6d2f61636d652fc59f6f70373a756e626c6f636b36343a3564343134303261626334623261373662393731396439313130313763353932616530623765336638633464316132653966376236633564346533663261313033313a32383a393a646576656c6f706572343a726f6c65393a646576656c6f706572323a3130323a3530323a3230313a30313a3131333a3137393639303030303030303031333a3137393639313434303030303033323a303031313232333334343535363637373838393961616262636364646565666632303a7765622d30303131323233333434353536363737303a"
+    }
+  ]
+}

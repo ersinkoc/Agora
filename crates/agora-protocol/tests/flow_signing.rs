@@ -74,6 +74,7 @@ fn flow_enable_v1_vectors_follow_the_documented_layout() {
             nonce: s("nonce"),
             signer_device_id: s("signer_device_id"),
             signature: vec![7; 64], // Not part of the signed bytes.
+            replaces_flow_sha256: Vec::new(),
         };
         assert_eq!(
             hex(&message_of(&statement)),
