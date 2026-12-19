@@ -33,7 +33,7 @@ recalibrated at the Phase 2 and Phase 3 exits, never relaxed silently.
 | Hub on 2 vCPU / 2 GB | 100 nodes, 50 clients, 5,000 events/s sustained; ≤ 300 MB RSS |
 | Cold start | node ≤ 200 ms; hub ≤ 500 ms; client first useful paint ≤ 1.5 s (≤ 500 ms cached) |
 | Single binary incl. web assets | ≤ 48 MB on Windows, ≤ 41 MB on Linux, ≤ 40 MB on macOS (ADR-0022 Amendments A and B) |
-| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 732 kB gzip, both together (a window opened with a session) ≤ 935 kB gzip, the Office's chunk ≤ 213 kB gzip, the whole app ≤ 1.58 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
+| Web bundle | the sign-in entry ≤ 207 kB gzip, the window ≤ 776 kB gzip, both together (a window opened with a session) ≤ 987 kB gzip, the Office's chunk ≤ 221 kB gzip, the whole app ≤ 1.76 MB as embedded; checked by every `npm run build` ([the web bundle's size](#the-web-bundles-size-t-6516-2026-12-12)) |
 
 ### Measured at the Phase 2 exit (node, Linux, development machine)
 
@@ -941,10 +941,15 @@ same commit.
 | Size | Budget | 7d1b1984b (2026-12-08) | v0.3.68 | ac3c62e3a (2026-12-12) |
 | --- | ---: | ---: | ---: | ---: |
 | Entry chunk (`index-*.js`), gzip: every page loads and parses it before its first paint; since t-6575 the sign-in screen alone | 207,000 (1,100,000 until t-6517, 935,000 until t-6575) | 868,735 | 1,036,271 | 1,058,413 |
-| The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 761,000 (732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
-| A window opened with a session: the entry and the window, gzip | 972,000 (935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
+| The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 776,000 (761,000 until 2026-12-19, 732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
+| A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
 | The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,760,000 (1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+
+**Raised for room to build (2026-12-19).** The window stood at 760,245 of 761,000 (99.9 %) on f830c5e14, so every new feature fought
+for the last few hundred bytes. Moving the demo data out of it (9d5dce5f3) took it to 754,492 (99.1 %); the maintainer then approved
+raising the window by 15,000 to 776,000 and the session by the same to 987,000 ("web bütçesine onayımı aldın say, evet onaylıyorum",
+2026-12-19), which leaves about 2.8 % room. The entry, the Office and the whole app as embedded (1,748,335 of 1,760,000) stay.
 
 **Raised for the shipped font (t-10263, 2026-12-17).** The window ships its UI font (ADR-0024 Amendment B): Inter in two woff2 subsets,
 47,660 and 76,712 bytes, already compressed, so the whole `dist` as embedded went from 1,580,698 to 1,706,874 bytes at 5817ea9e3 (the

@@ -9,7 +9,7 @@ The three proposals listed here on 2026-12-09 — ADR-0146, ADR-0163 and ADR-001
 from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "Amendment E evet") were listed on this page until
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
 Amendment F (0db734784) and the typing chip's move (t-4403). On 2026-12-08 the maintainer accepted ADR-0100 Amendment A option (b)
-and the macOS shutdown decision. The [macOS measurements and shutdown ordering fix](../design/macos-shutdown-notice.md)
+and the macOS shutdown decision. On 2026-12-19 the maintainer approved the web window's first-load budget at 776,000 bytes gzip and the session's at 987,000 ("web bütçesine onayımı aldın say, evet onaylıyorum"), built in the same commit and recorded in [performance.md](../design/performance.md#the-web-bundles-size-t-6516-2026-12-12). The [macOS measurements and shutdown ordering fix](../design/macos-shutdown-notice.md)
 (t-4623 and t-4639) confirmed that the tested checkpoint works without a GUI hook.
 Closed 2026-12-09 ("18: kapat"): the macOS keychain prompt
 after a desktop update (option (d); the window kept its device key across 0.3.61 → 0.3.62, t-4589, 912a40f4e; the full item is in
