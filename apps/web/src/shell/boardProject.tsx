@@ -1,7 +1,5 @@
-// The Board place's project pages (t-4304, t-10507): the shown project's Team, Flow, Workspaces, GitHub and Board settings, which the old
-// frame kept as tabs of the project dialog, open in the main area in place of the columns from the views under the project's title
-// (projectViews.tsx); a click on the project's own row goes back to the columns. Which page is open is kept for this visit only.
-import { useContext, useSyncExternalStore } from 'react';
+// A project's Team, Flow, Workspaces, GitHub and Settings, shared by the shell and the phone.
+import { useContext } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { FlowPage } from '../flows/FlowPage';
@@ -21,28 +19,8 @@ import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import type { IconName } from '../components/Icon';
 import { visible } from '../net/hidden';
 
-/** The sections of a project beyond its Overview, Tasks (`columns`) and Changes: the ones the phone's frame still draws as its views. */
-export type ProjectSection = 'team' | 'flow' | 'workspaces' | 'github' | 'settings';
-/** A project's tabs in the main area (ADR-0024 Amendment C, S4): Overview first, Settings last. */
-export type BoardPage = 'overview' | 'columns' | 'changes' | ProjectSection;
-
-const BOARD_PAGES: readonly BoardPage[] = ['overview', 'columns', 'changes', 'team', 'flow', 'workspaces', 'github', 'settings'];
-/** A page named by an address's section, if it is one. */
-export const boardPageOf = (section: string | undefined): BoardPage | undefined => BOARD_PAGES.find((p) => p === section);
-
-let open: { project: string; page: BoardPage } | undefined;
-const listeners = new Set<() => void>();
-const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
-
-/** Opens a page of the project in the main area. A project opens on its Overview. */
-export function openBoardPage(project: string, page: BoardPage): void {
-  open = { project, page };
-  for (const l of listeners) l();
-}
-/** The page the main area shows for this project. */
-export function useBoardPage(project: string | undefined): BoardPage {
-  return useSyncExternalStore(subscribe, () => (project !== undefined && open?.project === project ? open.page : 'overview'), () => 'overview');
-}
+import type { ProjectSection } from './projectPage';
+export type { BoardPage, ProjectSection } from './projectPage';
 
 export function Two({ name, line, strong }: { name: string; line: string; strong?: boolean }) {
   return <span className="grid min-w-0"><span className={`truncate ${strong ? 'font-semibold' : ''}`}>{name}</span><span className="truncate text-caption font-normal text-muted">{line}</span></span>;
@@ -50,9 +28,9 @@ export function Two({ name, line, strong }: { name: string; line: string; strong
 
 /** The main area's page for the shown board other than its columns, under its name and views (t-10507: GitHub and Board settings were
  *  the old frame's project dialog's alone). GitHub's Investigate goes back to the columns, where the new task is. */
-export function BoardProjectPage({ board, page, machines, phone }: { board: BoardModel; page: ProjectSection; machines: readonly { id: string; name: string }[]; phone?: boolean }) {
+export function BoardProjectPage({ board, page, machines, phone, onTasks }: { board: BoardModel; page: ProjectSection; machines: readonly { id: string; name: string }[]; phone?: boolean; onTasks?: () => void }) {
   if (page === 'flow') return <FlowPage board={board} phone={phone} />;
-  if (page === 'github') return <ProjectGitHub projectId={board.projectId} showDrafts folderNodes={board.folders.map((f) => f.nodeId)} onInvestigated={() => openBoardPage(board.projectId, 'columns')} />;
+  if (page === 'github') return <ProjectGitHub projectId={board.projectId} showDrafts folderNodes={board.folders.map((f) => f.nodeId)} onInvestigated={() => onTasks?.()} />;
   if (page === 'settings') return <div className="grid max-w-3xl content-start gap-4">
     <AppliesTo scope={visible(board.project)} />
     <BoardReviewSwitch projectId={board.projectId} enabled={!!board.reviewEnabled} />
@@ -112,10 +90,10 @@ export function BoardFilters({ board }: { board: BoardModel }) {
 
 /** The second area's head's one primary action (t-4357, the frame's "Add task"): where this window may add to the shown board (a shared
  *  board, a member's or the owner's live window). It opens the board's columns, which open the new task's dialog. */
-export function BoardAddTask({ board }: { board: BoardModel }) {
+export function BoardAddTask({ board, onTasks }: { board: BoardModel; onTasks: () => void }) {
   const editing = useContext(BoardEditContext);
   if (board.writer || !board.shared || !editing?.edit) return null;
-  return <Button variant="primary" size="sm" data-board-add-task="" onClick={(e) => { openBoardPage(board.projectId, 'columns'); askAddTask(boardKey(board), e.currentTarget); }}>
+  return <Button variant="primary" size="sm" data-board-add-task="" onClick={(e) => { onTasks(); askAddTask(boardKey(board), e.currentTarget); }}>
     <Icon name="plus" className="size-4" />{t('board-task-add')}
   </Button>;
 }

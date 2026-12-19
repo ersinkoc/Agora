@@ -87,7 +87,6 @@ import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarC
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
 import { homeNeedsItem } from '../net/homeItem';
 import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type ShellHost } from '../shell/place';
-import { openBoardPage } from '../shell/boardProject';
 
 const MAX_AUTO_PINNED = 4;
 // The tools' and panels' icons in the menus (t-3977), as the palette draws them (keys/commands.ts).
@@ -120,7 +119,7 @@ function TopMore({ items, preview, open, onOpen }: { items: (fold: FoldLevel) =>
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine, initialProjectAddress }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -176,6 +175,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   settings?: SettingsHost;
   /** ADR-0024 Amendment C (S3): one part of a machine's details, for the Machines place (`ShellHost.machine`). */
   machine?: ShellHost['machine'];
+  /** A Projects link takes precedence over the remembered place on this mount, even before its board arrives. */
+  initialProjectAddress?: { item?: string; section?: string };
 }) {
   const cleared = useSyncExternalStore(subscribeDismissed, dismissedIds, dismissedIds);
   // What was cleared stays hidden only while the agent is closed: one that runs again (a new run under the same id) is back in the list.
@@ -208,12 +209,21 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     return next === cur.ws && touched === cur.touched ? cur : { ws: next, touched };
   }); }, []);
   useEffect(() => { saveWorkspace(stored, undefined, 200); }, [stored]);
-  const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string }>(() => ({ place: loadPlace(), item: loadItem() }));
+  const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string; section?: string }>(() =>
+    initialProjectAddress ? { place: 'board', item: initialProjectAddress.item, section: initialProjectAddress.section } : { place: loadPlace(), item: loadItem() });
+  const lastProjectTab = useRef(shellAt.place === 'board' && shellAt.item && shellAt.item !== ALL_BOARDS
+    ? { item: shellAt.item, section: shellAt.section } : undefined);
   // ADR-0024 Amendment C (S2): every move to a place or an item writes its address, so Back, a reload and a link come back to it; the
   // place first shown (remembered from the last visit) replaces the bare window address instead of adding a step to Back.
-  const goPlace = useCallback((place: PlaceId, item?: string, replace = false) => {
-    setShellAt({ place, item }); savePlace(place, item);
-    writeAddress(addressOfPlace(place, item), replace);
+  const goPlace = useCallback((place: PlaceId, item?: string, replace = false, section?: string) => {
+    // Returning by the icon bar keeps the last project and tab for this visit. A bare external address keeps its default.
+    const remembered = place === 'board' && !item && !replace ? lastProjectTab.current : undefined;
+    const at = { place, item, section, ...remembered };
+    if (place === 'board' && at.item && at.item !== ALL_BOARDS) {
+      lastProjectTab.current = { item: at.item, section: at.section };
+    }
+    setShellAt(at); savePlace(place, at.item);
+    writeAddress(addressOfPlace(place, at.item, at.section), replace);
   }, []);
   // A panel asked for from outside the window (the command palette, This device, the full-size view's Preview), also one asked for just
   // before it opened. It opens in the panes, and the panes are the Agents place: go there too (from Settings it stayed unseen, t-11453).
@@ -508,7 +518,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       const place = parsePlace(r?.place);
       if (!r || !place) return;
       if (place === 'agents' && r.item) openFromFleet(r.item);
-      goPlace(place, r.item);
+      goPlace(place, r.item, r.replace, r.section);
     };
     take();
     return subscribePlaceRequests(take);
@@ -548,7 +558,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     openAgent: (id: string) => { openFromFleet(id); goPlace('agents', id); },
     openFromHome: (id: string) => { openFromFleet(id); goPlace('agents', id); },
     openTool: (panel: ToolPanel, agentId?: string) => { openTool(panel, agentId); goPlace('agents'); },
-    showNeeds: () => goPlace('home'), showChanges: () => { openBoardPage(ALL_BOARDS, 'changes'); goPlace('board', ALL_BOARDS); },
+    showNeeds: () => goPlace('home'), showChanges: () => goPlace('board', ALL_BOARDS, false, 'changes'),
     showMessages: (id: string) => { setChatFocus(id); goPlace('chat', id); },
     showPreview: previews ? () => { goPlace('agents'); showPanel('preview'); } : undefined,
   });
@@ -664,7 +674,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const shellProps: PlaceProps = {
     state: panelState, sources: panelSources, actions: shellActions,
     // In Agents the item is the agent in the focused pane, so the breadcrumb follows the panes.
-    nav: { place: shellAt.place, item: shellAt.place === 'agents' ? current?.id ?? shellAt.item : shellAt.item, go: goPlace },
+    nav: { place: shellAt.place, item: shellAt.place === 'agents' ? current?.id ?? shellAt.item : shellAt.item, section: shellAt.section, go: goPlace },
     host: {
       workspace: () => workspaceView(shellActions),
       panel: (id) => { const def = panels.get(id); return def?.render ? def.render({ pane: `shell-${id}`, panel: id, state: panelState, sources: panelSources, actions: { ...shellActions, rebind: () => {} } }) : undefined; },

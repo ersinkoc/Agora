@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 // @vitest-environment jsdom
 // t-10886: the Board place opens a task the palette (or a number in text) asked for, on a quiet project too, and lets go of an ask for a
 // board it cannot show, so it never opens on a later visit.
@@ -12,7 +13,6 @@ import type { BoardEditApi } from '../net/boardEdit';
 import { boardKey, type BoardModel, type MachineModel } from '../net/view';
 import { BoardEditContext } from '../components/BoardTaskDetails';
 import { askOpenTask, takeOpenTask, usePendingOpenTask } from '../components/boardQuery';
-import { openBoardPage } from './boardProject';
 import { PLACES } from './places';
 import type { PlaceProps } from './place';
 
@@ -36,7 +36,6 @@ function Pending() { pending = usePendingOpenTask(); return null; }
 beforeEach(() => {
   setLanguage('en');
   localStorage.clear();
-  openBoardPage('demo-login', 'columns');
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -49,12 +48,24 @@ afterEach(() => {
 });
 
 const api = { read: vi.fn(() => new Promise(() => {})) } as unknown as BoardEditApi;
-const props = (item: string): PlaceProps => ({
-  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item, go: vi.fn() },
+const props = (item: string, section = 'columns'): PlaceProps => ({
+  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item, section, go: vi.fn() },
   host: { workspace: () => null, panel: () => null, agentList: () => null },
 });
-const draw = (item: string) => act(() => root.render(<BoardEditContext.Provider value={api}>
-  <aside className="shell-side"><Second {...props(item)} /></aside><main><Main {...props(item)} /></main><Pending />
+function useTestNav(initial: PlaceProps['nav']): PlaceProps['nav'] {
+  const [at, setAt] = useState(initial);
+  const go = useMemo((): PlaceProps['nav']['go'] => (place, item, replace, section) => {
+    initial.go(place, item, replace, section);
+    setAt((current) => ({ ...current, place, item, section }));
+  }, [initial]);
+  return { ...at, go };
+}
+function Project({ p }: { p: PlaceProps }) {
+  const nav = useTestNav(p.nav);
+  return <><aside className="shell-side"><Second {...p} nav={nav} /></aside><main><Main {...p} nav={nav} /></main><Pending /></>;
+}
+const draw = (item: string, section?: string) => act(() => root.render(<BoardEditContext.Provider value={api}>
+  <Project p={props(item, section)} />
 </BoardEditContext.Provider>));
 const title = () => host.querySelector('main .shell-main__title')?.textContent;
 const dialog = () => document.querySelector('[role="dialog"]');
@@ -68,8 +79,7 @@ describe('the Board place and a task asked for by its number', () => {
   it('opens the asked task\'s details over its project\'s columns, from another page of the project', () => {
     const login = boards.find((b) => b.projectId === 'demo-login')!;
     const task = login.tasks[0]!;
-    act(() => openBoardPage('demo-login', 'team'));
-    draw('demo-login');
+    draw('demo-login', 'workspaces');
     act(() => askOpenTask(boardKey(login), task.id));
     expect(title()).toBe('login-fix');
     expect(dialog()?.textContent).toContain(task.title);

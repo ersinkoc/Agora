@@ -27,7 +27,8 @@ import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import { ALL_BOARDS, type Crumb, type Place, type PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
-import { BoardAddTask, BoardFilters, BoardProjectPage, Two, openBoardPage, useBoardPage, type BoardPage } from './boardProject';
+import { BoardAddTask, BoardFilters, BoardProjectPage, Two } from './boardProject';
+import { boardPageOf, type BoardPage } from './projectPage';
 import { projectTabWord, useProjectTabs } from './projectViews';
 import { ProjectOverview, agentsOfProject, projectNeeds, reviewOf } from './projectOverview';
 import { boardKey, projectBoard } from '../net/view';
@@ -162,7 +163,7 @@ function BoardSecond({ state, nav }: PlaceProps) {
   const [chip, setChip] = useState<ProjectChip>('all');
   const mine = (b: { projectId: string }) => agentsOfProject(state.fleet, b.projectId).some((a) => !a.shared);
   const rows = chip === 'mine' ? allBoards.filter(mine) : boards;
-  const open = (id: string) => { openBoardPage(id, 'overview'); nav.go('board', id); };
+  const open = (id: string) => nav.go('board', id);
   const row = (b: (typeof boards)[number], strong?: boolean) => {
     const waiting = projectNeeds(state, b.projectId) + reviewOf(b);
     return <ProjectRow key={b.projectId} id={b.projectId} name={b.project} colourOf={colourOf} onRemove={removal.ask}>
@@ -278,24 +279,23 @@ export function shownBoard(boards: readonly { projectId: string }[], item: strin
   const last = lastBoard();
   return last && ids.includes(last) ? last : ids[0];
 }
-// Board opens on a project's columns (a card's terminal opens in Agents): the chosen one, else the last opened, else the first (t-4270);
-// All projects, or no board at all, shows every project's board as the side panel listed them.
+// Projects opens on the chosen tab, or Overview for a project with no tab in its address. All projects defaults to Tasks.
 function BoardMain(p: PlaceProps) {
   const boards = namedBoards(p.state);
   // A quiet project (t-6019) opens here as its row in the side list marks it (t-10886): the side and the main area show one board.
   const { listed, quiet, removed } = useListedBoards(p.state);
   const own = [...listed, ...quiet, ...removed];
   const id = shownBoardOf([...listed, ...quiet], removed, p.nav.item);
-  const { item, go } = p.nav;
+  const { item, section, go } = p.nav;
+  const page = item && id && sameProject(item, id) ? boardPageOf(section) : undefined;
   useEffect(() => {
     if (!id) return;
     keepBoard(id);
-    if (item !== id) go('board', id, true);
-  }, [id, item, go]);
+    if (item !== id) go('board', id, true, page);
+  }, [id, item, page, go]);
   // t-10886: a task the palette asked for on a board this place cannot show is let go, so it never opens on a later visit.
   const asked = usePendingOpenTask();
   useEffect(() => { if (asked && !own.some((b) => boardKey(b) === asked.key)) takeOpenTask(); }, [asked, own]);
-  const page = useBoardPage(id);
   const board = id ? own.find((b) => sameProject(b.projectId, id)) : undefined;
   // All projects (or no board): every board but the ones the person removed from their list (t-5494).
   if (!board) return <AllProjects {...p} state={{ ...p.state, boards: boards.filter((b) => !removed.some((r) => sameProject(r.projectId, b.projectId))) }} />;
@@ -304,48 +304,55 @@ function BoardMain(p: PlaceProps) {
 /** All projects in the main area (ADR-0024 Amendment C, S4): every board, and every project's changes under its second tab. With no board
  *  at all it is the board's empty state alone. */
 function AllProjects(p: PlaceProps) {
-  const { state } = p;
-  const page = useBoardPage(ALL_BOARDS);
+  const { state, nav: { item, section, go } } = p;
+  const page = item === ALL_BOARDS ? boardPageOf(section) : undefined;
+  useEffect(() => {
+    if (section && item === ALL_BOARDS && page !== 'changes' && page !== 'columns') go('board', ALL_BOARDS, true);
+  }, [item, section, page, go]);
   if (state.boards.length === 0) return <DetailsMain {...p} tab="board" />;
   const on = page === 'changes' ? 'changes' : 'columns';
   const tasks = state.boards.reduce((n, b) => n + (b.writer ? 0 : b.tasks.length), 0);
   return <div className="shell-scroll">
     <MainHead title={t('shell-all-projects')} facts={t('projects-task-count', { count: tasks })} lead={<Icon name="board" className="size-5 text-muted" />} />
     <DetailTabs tabs={[{ id: 'columns' as const, label: projectTabWord('columns') }, { id: 'changes' as const, label: projectTabWord('changes'), count: state.changed.length }]} current={on}
-      label={t('projects-tabs')} onSelect={(id) => openBoardPage(ALL_BOARDS, id)} attrs={(id) => ({ 'data-project-view': id })} />
+      label={t('projects-tabs')} onSelect={(id) => go('board', ALL_BOARDS, false, id)} attrs={(id) => ({ 'data-project-view': id })} />
     <div className="mt-3"><DetailsBody {...p} tab={on === 'changes' ? 'changes' : 'board'} /></div>
   </div>;
 }
 
 /** One project in the main area (ADR-0024 Amendment C, S4): its head (name, facts, Add task), its tabs, and the tab chosen; a tab the
  *  project no longer offers (its Flow was turned off, the person lost Board settings) gives way to its Overview. */
-function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page: BoardPage; removed: boolean }) {
-  const { board, state } = p;
+function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page?: BoardPage; removed: boolean }) {
+  const { board, state, nav: { go } } = p;
   const tabs = useProjectTabs(board);
-  const page = tabs.includes(p.page) ? p.page : 'overview';
+  // A recognized tab may become available when its project data arrives. Keep its address in the meantime.
+  const page = p.page && tabs.includes(p.page) ? p.page : 'overview';
+  const openTab = (next: BoardPage) => go('board', board.projectId, false, next === 'overview' ? undefined : next);
   // t-10886: a task the palette asked for opens over the columns, so another tab of the project gives way to them.
   const openAsk = useOpenTaskAsk(boardKey(board));
-  useEffect(() => { if (openAsk && page !== 'columns') openBoardPage(board.projectId, 'columns'); }, [openAsk, page, board.projectId]);
+  useEffect(() => {
+    if (openAsk && page !== 'columns') go('board', board.projectId, true, 'columns');
+  }, [openAsk, page, board.projectId, go]);
   const own = agentsOfProject(state.fleet, board.projectId);
   const changed = changesForProject(state.changed, board.projectId);
   const facts = [t('projects-task-count', { count: board.tasks.length }), ...(own.length > 0 ? [t('ide-status-agents', { count: own.length })] : [])].join(' · ');
   return <div className="shell-scroll">
-    <MainHead title={board.project} facts={facts} lead={<Icon name="folder" className="size-5 text-muted" />} action={<BoardAddTask board={board} />} />
+    <MainHead title={board.project} facts={facts} lead={<Icon name="folder" className="size-5 text-muted" />} action={<BoardAddTask board={board} onTasks={() => openTab('columns')} />} />
     {p.removed && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
       <span>{t('shell-board-not-listed')}</span>
       <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
     </p>}
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', ...(id === 'changes' ? { count: changed.length } : {}) }))} current={page}
-      label={t('projects-tabs')} onSelect={(id) => openBoardPage(board.projectId, id)} attrs={(id) => ({ 'data-project-view': id })} />
+      label={t('projects-tabs')} onSelect={openTab} attrs={(id) => ({ 'data-project-view': id })} />
     {/* The columns are the scroll area's direct child, as before (shell.css `:has(> [data-board-frame])`), so they fill its height. */}
-    {page === 'overview' && <ProjectOverview board={board} state={state} onNeeds={() => p.nav.go('home')} onOpen={(to) => openBoardPage(board.projectId, to)} />}
+    {page === 'overview' && <ProjectOverview board={board} state={state} onNeeds={() => p.nav.go('home')} onOpen={openTab} />}
     {page === 'columns' && <>
       <BoardRecovery board={board} />
       <BoardFilters board={board} />
-      <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openBoardPage(board.projectId, 'flow')} />
+      <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openTab('flow')} />
     </>}
     {page === 'changes' && <div className="mt-3"><DetailsBody {...p} state={{ ...state, changed }} tab="changes" /></div>}
-    {page !== 'overview' && page !== 'columns' && page !== 'changes' && <div className="mt-3"><BoardProjectPage board={board} page={page} machines={state.machines} /></div>}
+    {page !== 'overview' && page !== 'columns' && page !== 'changes' && <div className="mt-3"><BoardProjectPage board={board} page={page} machines={state.machines} onTasks={() => openTab('columns')} /></div>}
   </div>;
 }
 

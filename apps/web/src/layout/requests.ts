@@ -64,11 +64,11 @@ export const subscribeOfficeRequests = (l: () => void) => { officeListeners.add(
 
 // t-3703: a place of the window shell asked for from outside it (a notification's click, the palette's Home): which place, and the item in
 // it (a request in Needs you, an agent in Agents). Only a window that draws the shell takes it.
-export interface PlaceRequest { place: string; item?: string }
+export interface PlaceRequest { place: string; item?: string; section?: string; replace?: boolean }
 let pendingPlace: PlaceRequest | undefined;
 const placeListeners = new Set<() => void>();
-export function requestPlace(place: string, item?: string) {
-  pendingPlace = item === undefined ? { place } : { place, item };
+export function requestPlace(place: string, item?: string, options?: Pick<PlaceRequest, 'section' | 'replace'>) {
+  pendingPlace = { place, ...(item === undefined ? {} : { item }), ...options };
   placeListeners.forEach((l) => l());
 }
 export function takePlaceRequest(): PlaceRequest | undefined {

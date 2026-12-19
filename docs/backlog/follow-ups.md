@@ -34,10 +34,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   other than the one enabled last should be driven end to end through `hub_flow_dispatch` and `FlowChecks::start` on a node that keeps
   several, and refused `flow.stale_version` on one that keeps only the last. The per-flow allowance of checks (`FlowChecks.started`, keyed
   by project and flow hash) should get a test of its own: one flow spending its allowance leaves the others' whole.
-- **A project's open tab is not part of its address** (t-11052, agent-272's read of S4, 2026-12-19). The tab lives in `openBoardPage`'s store
-  (`shell/boardProject.tsx`), while S2b writes `#/projects/<id>` for a project, so Back does not bring back the tab and a copied link
-  opens the Overview. Move the tab into the item (`<id>/<tab>`, Overview leaves it out) and give `addressOfPlace` the Projects case
-  that writes it; `#/changes` already lands on `#/projects/*` with its Changes tab.
 - **`screenshots-visual-pass`'s pairing step is unchecked under the Machines place** (t-11051, S3; the other screenshot scripts were moved to the machine's tabs, 2026-12-19). Its static `machines` row runs on the place. The live `pairing` step (`--part live`, a built `agora`) still goes to `#/machines`, presses Add a machine › Allow a new machine to join and waits for the new machine's name in the list; those controls are on All machines, so it should hold, but no run has proved it. The desktop place also lists only the demo's own machines, so `?demo-lan`'s Mac is drawn only on the phone's Machines page (`screenshots-machine-update` takes that picture there).
 - **A stand before the first report after a forked take-up is refused** (t-10311, agent-249, 2026-12-18). A run taken up under the id
   its launch wrote down (ADR-0118 Amendment D's t-10311 note) moves the held id at its first report; a Stop-hook stand that names

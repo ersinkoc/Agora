@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 // @vitest-environment jsdom
 // t-10507 (was t-4304, R3-11): the shown project's Tasks, Team, Flow, Workspaces, GitHub and Board settings are views under its title in
 // the main area (the old project dialog's tabs), not rows at the bottom of the second area. A view opens its page in place of the
@@ -15,7 +16,6 @@ import { ProjectGitHubContext } from '../components/ProjectGitHub';
 import { BoardReviewSwitchContext } from '../components/BoardReviewSwitch';
 import { teamKey, type TeamV } from '../net/team';
 import { ALL_BOARDS, PLACES } from './places';
-import { openBoardPage } from './boardProject';
 import { projectViewsOf, viewsThatFit } from './projectViews';
 import type { PlaceProps } from './place';
 
@@ -34,7 +34,6 @@ let root: Root;
 beforeEach(() => {
   setLanguage('en');
   localStorage.clear();
-  openBoardPage('demo-login', 'columns');
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -45,8 +44,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const props = (item?: string): PlaceProps => ({
-  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item, go: vi.fn() },
+const props = (item?: string, section: string | undefined = 'columns'): PlaceProps => ({
+  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item, section, go: vi.fn() },
   host: { workspace: () => null, panel: () => null, agentList: () => null },
 });
 const team: TeamV = {
@@ -60,10 +59,22 @@ const source = (teams?: Map<string, TeamV>): TeamSource => ({
   ...(teams ? { teams } : {}), agents: [], online: new Set(), speaks: () => true,
 });
 const github = { command: () => new Promise<never>(() => {}), live: true };
+function useTestNav(initial: PlaceProps['nav']): PlaceProps['nav'] {
+  const [at, setAt] = useState(initial);
+  const go = useMemo((): PlaceProps['nav']['go'] => (place, item, replace, section) => {
+    initial.go(place, item, replace, section);
+    setAt((current) => ({ ...current, place, item, section }));
+  }, [initial]);
+  return { ...at, go };
+}
+function Project({ p }: { p: PlaceProps }) {
+  const nav = useTestNav(p.nav);
+  return <><aside><Second {...p} nav={nav} /></aside><main><Main {...p} nav={nav} /></main></>;
+}
 const draw = (p: PlaceProps, opts: { team?: TeamSource; more?: boolean } = {}) => act(() => root.render(
   <ProjectGitHubContext.Provider value={opts.more ? github : undefined}>
     <BoardReviewSwitchContext.Provider value={opts.more ? {} : undefined}>
-      <TeamContext.Provider value={opts.team}><aside><Second {...p} /></aside><main><Main {...p} /></main></TeamContext.Provider>
+      <TeamContext.Provider value={opts.team}><Project p={p} /></TeamContext.Provider>
     </BoardReviewSwitchContext.Provider>
   </ProjectGitHubContext.Provider>));
 const tabs = () => host.querySelector('main .kit-tabs');
@@ -73,13 +84,15 @@ const order = () => [...host.querySelectorAll<HTMLElement>('main .kit-tabs [data
 
 describe('the shown project\'s tabs under its head (ADR-0024 Amendment C, S4)', () => {
   it('has Overview, Tasks, Workspaces and Changes under the head, opens Workspaces in place of the columns, and goes back from Tasks', () => {
-    draw(props('demo-login'));
+    const p = props('demo-login');
+    draw(p);
     expect(tabs()).not.toBeNull();
     expect(tabs()?.previousElementSibling?.querySelector('.shell-main__title')?.textContent).toBe('login-fix');
     expect(order()).toEqual(['overview', 'columns', 'workspaces', 'changes']);
     expect(current()).toEqual(['columns']);
     expect(tab(t('projects-tab-team'))).toBeUndefined();
     act(() => { tab(t('projects-tab-workspaces'))?.click(); });
+    expect(p.nav.go).toHaveBeenCalledWith('board', 'demo-login', false, 'workspaces');
     expect(current()).toEqual(['workspaces']);
     expect(host.querySelector('main')?.textContent).toContain(t('board-project-folders', { count: 2 }));
     expect(host.querySelector('main [data-board-lanes]')).toBeNull();
@@ -89,8 +102,7 @@ describe('the shown project\'s tabs under its head (ADR-0024 Amendment C, S4)', 
   });
 
   it('opens a project on its Overview, with what needs the person first', () => {
-    act(() => { openBoardPage('demo-login', 'overview'); });
-    draw(props('demo-login'));
+    draw(props('demo-login', 'overview'));
     expect(current()).toEqual(['overview']);
     const tiles = [...host.querySelectorAll('main [data-project-overview] .kit-stat')].map((x) => x.querySelector('.kit-stat__label')?.textContent);
     expect(tiles).toEqual([t('attention-title'), t('board-col-review')]);
@@ -124,12 +136,15 @@ describe('the shown project\'s tabs under its head (ADR-0024 Amendment C, S4)', 
     expect(current()).toEqual(['settings']);
   });
 
-  it('shows the Overview when the tab kept for the project is no longer offered', () => {
-    act(() => { openBoardPage('demo-login', 'settings'); });
-    draw(props('demo-login'));
+  it('opens a linked tab as soon as its project data makes it available', () => {
+    const p = props('demo-login', 'settings');
+    draw(p);
     expect(tab(t('projects-tab-settings'))).toBeUndefined();
     expect(current()).toEqual(['overview']);
     expect(host.querySelector('main [data-project-overview]')).not.toBeNull();
+    draw(p, { more: true });
+    expect(current()).toEqual(['settings']);
+    expect(p.nav.go).not.toHaveBeenCalled();
   });
 
   it('puts Changes in the project, scoped to it, with its count', () => {

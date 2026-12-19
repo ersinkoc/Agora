@@ -15,7 +15,6 @@ import { BoardNoticeContext, BoardRecoverContext } from '../components/BoardReco
 import { BoardEditContext } from '../components/BoardTaskDetails';
 import { TITLE_MAX, plain } from '../components/boardColumns';
 import { PLACES } from './places';
-import { openBoardPage } from './boardProject';
 import { setSharedBoardQuery } from '../components/boardQuery';
 import { ALL_TASKS } from '../components/boardChores';
 import type { PlaceProps } from './place';
@@ -40,7 +39,6 @@ let root: Root;
 beforeEach(() => {
   setLanguage('en');
   localStorage.clear();
-  openBoardPage('demo-login', 'columns');
   setSharedBoardQuery('', ALL_TASKS);
   host = document.createElement('div');
   document.body.append(host);
@@ -53,7 +51,7 @@ afterEach(() => {
 });
 
 const props = (): PlaceProps => ({
-  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item: 'demo-login', go: vi.fn() },
+  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item: 'demo-login', section: 'columns', go: vi.fn() },
   host: { workspace: () => null, panel: () => null, agentList: () => null },
 });
 const editing: BoardEditApi = { edit: vi.fn(async () => {}) };
@@ -68,7 +66,6 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     const unreadable = vi.fn(async (id: string) => id === 'demo-login');
     const api = { unreadable };
     const show = async (id: string, writer?: BoardModel['writer']) => {
-      openBoardPage(id, 'columns');
       const p = props();
       const board = { ...login()!, projectId: id, writer, tasks: [], shared: false };
       await act(async () => root.render(<BoardNoticeContext.Provider value={api}>
@@ -98,7 +95,6 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     expect(host.querySelector('[data-board-unreadable]')).toBeNull();
     const p = props();
     const other = { ...login()!, projectId: 'other', tasks: [] };
-    openBoardPage('other', 'columns');
     await act(async () => root.render(<BoardRecoverContext.Provider value={api}>
       <Main {...p} state={{ ...p.state, boards: [other] }} nav={{ ...p.nav, item: 'other' }} />
     </BoardRecoverContext.Provider>));

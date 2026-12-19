@@ -10,7 +10,6 @@ import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { MachineModel } from '../net/view';
 import { PLACES } from './places';
-import { openBoardPage } from './boardProject';
 import { setSharedBoardQuery } from '../components/boardQuery';
 import { ALL_TASKS } from '../components/boardChores';
 import type { PlaceProps } from './place';
@@ -30,7 +29,6 @@ let root: Root;
 beforeEach(() => {
   setLanguage('en');
   localStorage.clear();
-  openBoardPage('demo-login', 'columns');
   setSharedBoardQuery('', ALL_TASKS);
   host = document.createElement('div');
   document.body.append(host);
@@ -42,11 +40,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const props = (): PlaceProps => ({
-  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item: 'demo-login', go: vi.fn() },
+const props = (section: string): PlaceProps => ({
+  state: state(), sources: {}, actions: {} as HostActions, nav: { place: 'board', item: 'demo-login', section, go: vi.fn() },
   host: { workspace: () => null, panel: () => null, agentList: () => null },
 });
-const draw = () => act(() => root.render(<><aside><Second {...props()} /></aside><main><Main {...props()} /></main></>));
+const draw = (section = 'columns') => act(() => root.render(<><aside><Second {...props(section)} /></aside><main><Main {...props(section)} /></main></>));
 const cards = () => [...host.querySelectorAll('main [data-board-lanes] li.kit-card')].length;
 const chips = () => host.querySelector('main [data-board-show]');
 const choose = (label: string, value: string) => act(() => {
@@ -84,8 +82,8 @@ describe('the Board\'s filters are chips above the columns (ADR-0024 Amendment C
     const select = host.querySelector<HTMLSelectElement>(`main [data-board-show] select[aria-label="${t('board-filter-agent')}"]`);
     choose(t('board-filter-agent'), select?.options[1]?.value ?? '');
     const some = cards();
-    act(() => { openBoardPage('demo-login', 'workspaces'); });
-    act(() => { openBoardPage('demo-login', 'columns'); });
+    draw('workspaces');
+    draw();
     expect(cards()).toBe(some);
   });
 });

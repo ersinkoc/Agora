@@ -13,7 +13,6 @@ import type { MachineModel } from '../net/view';
 import { pinProject, projectListSnapshot, removeProject, resetProjectList } from '../net/projectList';
 import { setSharedBoardQuery } from '../components/boardQuery';
 import { ALL_TASKS } from '../components/boardChores';
-import { openBoardPage } from './boardProject';
 import { PLACES } from './places';
 import type { PlaceProps } from './place';
 
@@ -35,7 +34,6 @@ beforeEach(() => {
   setLanguage('en');
   localStorage.clear();
   resetProjectList();
-  openBoardPage('demo-login', 'columns');
   setSharedBoardQuery('', ALL_TASKS);
   host = document.createElement('div');
   document.body.append(host);
@@ -49,7 +47,7 @@ afterEach(() => {
 });
 
 const props = (place: string, item?: string): PlaceProps => ({
-  state: state(), sources: {}, actions: {} as HostActions, nav: { place: place as PlaceProps['nav']['place'], item, go: vi.fn() },
+  state: state(), sources: {}, actions: {} as HostActions, nav: { place: place as PlaceProps['nav']['place'], item, section: 'columns', go: vi.fn() },
   host: { workspace: () => null, panel: () => null, agentList: () => null },
 });
 const drawBoard = (item = 'demo-login') => {

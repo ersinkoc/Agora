@@ -14,14 +14,15 @@ An older saved overview pane stays in the layout data. Home shows that overview 
 
 **Addresses** (ADR-0024 Amendment C, S2, S3, S4, S5c and S6) follow the chosen place and item.
 The window writes `#/home`, `#/home/needs/<request or join>`, `#/home/review/<task>`, `#/home/overview`, `#/agents[/<agent>]`,
-`#/projects[/<project>]`, `#/chat[/<room or filter>]`, `#/machines[/<machine>[/<tab>]]` and `#/settings[/<section>[/<row>]]`.
-All projects has the address `#/projects/*`. The old `#/changes` link opens its Changes tab.
+`#/projects[/<project>[/<tab>]]`, `#/chat[/<room or filter>]`, `#/machines[/<machine>[/<tab>]]` and `#/settings[/<section>[/<row>]]`.
+A project opens on Overview at `#/projects/<project>`. Its other tabs add a part such as `/tasks` or `/changes`.
+All projects has the address `#/projects/*`. The old `#/changes` link opens `#/projects/*/changes`.
 All machines' Plans and Map tabs are `#/machines/plans` and `#/machines/map`, and a machine's id is one encoded part.
 On a phone the same address opens the Machines page on that machine.
 Usage and the Map keep `#/usage` and `#/office` until their icons go.
 A person's move adds a step to Back. An automatic first choice (the first project, the first unread room or
 Home's first request) replaces the address instead, as does the first place shown on load. Back, Forward, a reload
-and a copied link open the place and item named by the address. Older links such as `#/board`, `#/messages`,
+and a copied link open the place, item and tab named by the address. Older links such as `#/board`, `#/messages`,
 `#/needs`, `#/approvals/<request>` and `#/device` still work and take their new form. The phone keeps its own addresses. Widening a phone
 into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav.ts`).
 

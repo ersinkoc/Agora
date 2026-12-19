@@ -78,7 +78,6 @@ import { Console, type ConsoleProject } from './components/Console';
 import type { SettingsHost, ShellHost } from './shell/place';
 import { NetworkView } from './components/NetworkView';
 import { shownBoard } from './shell/places';
-import { boardPageOf, openBoardPage } from './shell/boardProject';
 import { settingsTarget } from './shell/places/settings/sections';
 import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
@@ -1648,8 +1647,7 @@ export function App() {
   const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo;
   const openSettingsFlow = useCallback(() => {
     const id = shownBoard(boardList, consoleProject?.id);
-    if (id) openBoardPage(id, 'flow');
-    requestPlace('board', id);
+    requestPlace('board', id, { section: id ? 'flow' : undefined });
   }, [boardList, consoleProject?.id]);
   // The phone keeps its own history. The shell replaces legacy links and keeps a section or row in the address.
   const settingsPage = phone && address?.place === 'settings';
@@ -1677,8 +1675,10 @@ export function App() {
         item = selected?.row ? `${selected.section}/${selected.row}` : selected?.section;
       }
     }
-    const page = place === 'board' && item ? boardPageOf(address.section) : undefined;
-    if (page && item) openBoardPage(item, page);
+    if (place === 'board') {
+      requestPlace(place, item, { section: address.section, replace: true });
+      return;
+    }
     writeAddress(addressOfPlace(place, item), true);
     requestPlace(place, item);
   }, [address, hash, shellDrawn]);
@@ -2039,7 +2039,8 @@ export function App() {
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
-          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost} />}
+          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost}
+          initialProjectAddress={address?.place === 'board' ? address : undefined} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <UpdatedNotice live={!hub || link === 'live'} />

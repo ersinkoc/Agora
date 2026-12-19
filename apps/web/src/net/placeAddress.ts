@@ -5,6 +5,7 @@
 // Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
 import { ALL_BOARDS, type PlaceId } from '../shell/place';
 import { machineAddressParts } from '../shell/machineItem';
+import { boardPageOf, projectPageSegment } from '../shell/projectPage';
 import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem } from './homeItem';
 
 export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
@@ -52,7 +53,10 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
     case 'home': return first === 'needs' ? homeItem(decode(second), homeNeedsItem) : first === 'review' ? homeItem(decode(second), homeReviewItem)
       : first === HOME_OVERVIEW ? target('home', HOME_OVERVIEW) : target('home');
     case 'agents': return target('agents', decode(first));
-    case 'projects': return target('board', decode(first), decode(second));
+    case 'projects': {
+      const item = decode(first);
+      return target('board', item, item ? boardPageOf(decode(second)) : undefined);
+    }
     case 'chat': return target('chat', decode(first));
     // S3: #/machines[/<machine>[/<part>] | /plans | /map]: the whole rest is the place's item (shell/machineItem.ts).
     case 'machines': return target('machines', itemOfSegments(rest));
@@ -81,7 +85,7 @@ const withItem = (base: string, item: string | undefined): string => (item ? `${
 
 // Every written address round-trips through placeOfAddress. Machines (S3) writes `#/machines[/<machine>[/<part>]]`, its id one encoded
 // part, and `#/machines/plans` or `/map` for All machines' tabs; on a phone or with the shell off the same address opens the Machines page.
-export function addressOfPlace(place: PlaceId, item?: string): string {
+export function addressOfPlace(place: PlaceId, item?: string, section?: string): string {
   switch (place) {
     case 'settings': return withSegments('#/settings', item ? item.split('/') : []);
     case 'home': {
@@ -89,7 +93,10 @@ export function addressOfPlace(place: PlaceId, item?: string): string {
       return at?.kind === 'needs' ? withItem('#/home/needs', at.key) : at?.kind === 'review' ? withItem('#/home/review', at.id) : at ? `#/home/${HOME_OVERVIEW}` : '#/home';
     }
     case 'agents': return withItem('#/agents', item);
-    case 'board': return withItem('#/projects', item);
+    case 'board': {
+      const page = projectPageSegment(section);
+      return item && page ? withSegments('#/projects', [item, page]) : withItem('#/projects', item);
+    }
     case 'chat': return withItem('#/chat', item);
     case 'usage': return '#/usage';
     case 'office': return '#/office';

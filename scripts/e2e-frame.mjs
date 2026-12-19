@@ -20,7 +20,7 @@ export async function goPlace(page, name) {
   const icon = page.locator('nav.shell-bar').getByRole('button', { name: new RegExp(`^${name}\\b`) });
   const here = (await icon.getAttribute('aria-current')) === 'page';
   if (!here || (await icon.getAttribute('aria-expanded')) === 'false') await icon.click();
-  // A project opens on its Overview (ADR-0024 Amendment C, S4); the scripts that go to Projects mean its tasks.
+  // Scripts that go to Projects mean its Tasks tab. Opening it also adds a Back step if a different tab was shown.
   if (name === 'Projects') await openProjectTab(page, 'columns');
 }
 

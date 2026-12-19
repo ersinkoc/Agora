@@ -23,9 +23,17 @@ try {
   run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
   run(['agent', 'start', 'shell', '--cwd', proj]);
 
+  let projectId;
   const step = async (s) => {
-    if (s.hash !== undefined) await page.evaluate((h) => { window.location.hash = h; }, s.hash);
-    else if (s.place) await goPlace(page, s.place);
+    if (s.hash !== undefined) {
+      if (s.hash.includes('{project}') && !projectId) {
+        await goPlace(page, 'Projects');
+        projectId = await page.locator('[data-board-projects] [data-shell-project]').first().getAttribute('data-shell-project');
+        if (!projectId) throw new Error('The scratch project is missing');
+      }
+      const hash = projectId ? s.hash.replace('{project}', encodeURIComponent(projectId)) : s.hash;
+      await page.evaluate((h) => { window.location.hash = h; }, hash);
+    } else if (s.place) await goPlace(page, s.place);
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
     // A tab or toggle that is already chosen is left alone, so a second click does not close it.
     else if (s.select) {

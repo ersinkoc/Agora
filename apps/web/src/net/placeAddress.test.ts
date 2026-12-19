@@ -33,7 +33,7 @@ describe('placeOfAddress', () => {
     expect(placeOfAddress('#/agents/mac%2Fa1')).toEqual({ place: 'agents', item: 'mac/a1' });
     expect(placeOfAddress('#/projects')).toEqual({ place: 'board' });
     expect(placeOfAddress('#/projects/p1')).toEqual({ place: 'board', item: 'p1' });
-    expect(placeOfAddress('#/projects/p1/tasks')).toEqual({ place: 'board', item: 'p1', section: 'tasks' });
+    expect(placeOfAddress('#/projects/p1/tasks')).toEqual({ place: 'board', item: 'p1', section: 'columns' });
     expect(placeOfAddress('#/chat')).toEqual({ place: 'chat' });
     expect(placeOfAddress('#/chat/to-me')).toEqual({ place: 'chat', item: 'to-me' });
     // t-11057: the old filter folders keep their address; Team chat opens All messages with that chip on (or Show activity, for activity).
@@ -60,6 +60,20 @@ describe('placeOfAddress', () => {
     expect(NEW_ADDRESS['#/messages']).toBe('#/chat');
     expect(NEW_ADDRESS['#/agent']).toBe('#/agents');
     expect(NEW_ADDRESS['#/device']).toBe('#/settings');
+  });
+});
+
+describe('a project’s tab in the address (t-11500)', () => {
+  it('round-trips Tasks and Changes without splitting the project id', () => {
+    for (const [item, section] of [['id:4f2c', 'columns'], ['a/b c?#d', 'changes'], ['*', 'changes']] as const) {
+      expect(placeOfAddress(addressOfPlace('board', item, section))).toEqual({ place: 'board', item, section });
+    }
+    expect(addressOfPlace('board', 'id:4f2c', 'columns')).toBe('#/projects/id%3A4f2c/tasks');
+    expect(placeOfAddress('#/projects/a%2Fb/columns')).toEqual({ place: 'board', item: 'a/b', section: 'columns' });
+    expect(addressOfPlace('board', 'id:4f2c', 'overview')).toBe('#/projects/id%3A4f2c');
+    expect(placeOfAddress('#/projects/p1/unknown')).toEqual({ place: 'board', item: 'p1' });
+    expect(placeOfAddress('#/projects//tasks')).toEqual({ place: 'board' });
+    expect(addressOfPlace('board', undefined, 'columns')).toBe('#/projects');
   });
 });
 

@@ -3,23 +3,29 @@
 // (#/device/flows) opens the project's Flow and a phone widened into the window opens its place.
 // See browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> is not used.
 import { startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, openProjectTab } from './e2e-frame.mjs';
+import { meshRelay } from './mesh-relay.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
 
 let stack;
+let relay;
 try {
   stack = await startStack({ meshRelay: true });
-  const { page, origin, errors, proj, run } = stack;
+  const { page, origin, errors, proj, run, bin, home } = stack;
   page.setDefaultTimeout(15000);
-  run(['agent', 'start', 'shell', '--cwd', proj]);
+  const agent = run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  if (!agent) throw new Error('The scratch agent did not start');
+  relay = await meshRelay(bin, home, agent, 'place-addresses');
+  const task = await relay.tool('task_create', { title: 'Address test project task' });
+  if (!task?.task_id) throw new Error('The scratch project task was not created');
   await page.goto(`${origin}/#/`);
   await goPlace(page, 'Home');
   const here = () => page.locator('nav.shell-bar [aria-current="page"]').first().innerText().then((s) => s.split('\n')[0].trim(), () => '');
   const hashNow = () => page.evaluate(() => window.location.hash);
   // Old and new addresses, each from Home: the place it names is the one marked, and the address is the place's new one.
-  const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects'],
+  const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects/*/changes'],
     ['#/messages', 'Team chat', '#/chat'], ['#/chat', 'Team chat', '#/chat'], ['#/usage', 'Usage', '#/usage'], ['#/office', 'Map', '#/office'],
     ['#/needs', 'Home', '#/home'], ['#/approvals/gone', 'Home', '#/home'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents'], ['#/machines', 'Machines', '#/machines']];
   for (const [address, place, written] of table) {
@@ -54,7 +60,7 @@ try {
   check((await hashNow()) === '#/home', `Home writes #/home, its Overview with nothing waiting (${await hashNow()})`);
   await goPlace(page, 'Team chat');
   check((await hashNow()) === '#/chat', `Team chat writes #/chat (${await hashNow()})`);
-  await goPlace(page, 'Projects');
+  await page.locator('nav.shell-bar').getByRole('button', { name: /^Projects\b/ }).click();
   check((await hashNow()).startsWith('#/projects'), `Projects writes #/projects (${await hashNow()})`);
   await page.goBack();
   await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
@@ -65,6 +71,60 @@ try {
   await page.goForward();
   await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
   check((await here()).startsWith('Team chat'), `Forward goes to Team chat again (${await here()})`);
+  // A project's tabs are history entries. A copied Tasks URL opens Tasks again, including after reload.
+  await goPlace(page, 'Home');
+  await page.locator('nav.shell-bar').getByRole('button', { name: /^Projects\b/ }).click();
+  const projectRow = page.locator('[data-board-projects] [data-shell-project]').first();
+  const projectId = await projectRow.getAttribute('data-shell-project');
+  if (!projectId) throw new Error('The address test project is missing');
+  const projectAddress = `#/projects/${encodeURIComponent(projectId)}`;
+  await page.waitForURL(`**/${projectAddress}`);
+  const goToProjectTab = async (tab, address) => {
+    await openProjectTab(page, tab);
+    await page.waitForURL(`**/${address}`);
+  };
+  const tabIs = (tab) => page.locator(`main [data-project-view="${tab}"][aria-current="page"]`).count();
+  await goToProjectTab('columns', `${projectAddress}/tasks`);
+  check(await tabIs('columns') === 1, 'Tasks writes the project’s /tasks address');
+  await goToProjectTab('changes', `${projectAddress}/changes`);
+  check(await tabIs('changes') === 1, 'Changes writes the project’s /changes address');
+  await page.goBack();
+  await page.waitForURL(`**/${projectAddress}/tasks`);
+  await page.locator('main [data-project-view="columns"][aria-current="page"]').waitFor();
+  await page.goBack();
+  await page.waitForURL(`**/${projectAddress}`);
+  await page.locator('main [data-project-view="overview"][aria-current="page"]').waitFor();
+  await page.goBack();
+  await page.waitForURL('**/#/home');
+  check(await hashNow() === '#/home', 'Back walks the project tabs, then goes to Home without an extra entry');
+  await page.goForward();
+  await page.waitForURL(`**/${projectAddress}`);
+  await page.goForward();
+  await page.waitForURL(`**/${projectAddress}/tasks`);
+  await page.locator('main [data-project-view="columns"][aria-current="page"]').waitFor();
+  await page.reload();
+  await page.locator('main [data-project-view="columns"][aria-current="page"]').waitFor();
+  check(await tabIs('columns') === 1, 'Forward and reload keep the project’s Tasks tab');
+  await page.goto(`${origin}/${projectAddress}/unknown-tab`);
+  await page.waitForURL(`**/${projectAddress}`);
+  await page.locator('main [data-project-view="overview"][aria-current="page"]').waitFor();
+  check(await tabIs('overview') === 1, 'An unknown project tab falls back to Overview');
+  await goToProjectTab('changes', `${projectAddress}/changes`);
+  await goPlace(page, 'Home');
+  await page.locator('nav.shell-bar').getByRole('button', { name: /^Projects\b/ }).click();
+  await page.waitForURL(`**/${projectAddress}/changes`);
+  check(await tabIs('changes') === 1, 'The Projects icon restores the last project tab');
+  await goPlace(page, 'Settings');
+  const settingsAddress = await hashNow();
+  await page.locator('[data-settings-flows-link]').click();
+  await page.waitForURL(`**/${projectAddress}/flow`);
+  await page.reload();
+  await page.locator('main [data-project-view="flow"][aria-current="page"]').waitFor();
+  check(await tabIs('flow') === 1, 'A cold reload of the project’s Flow link opens Flow as its data arrives');
+  await page.goBack();
+  await page.waitForURL(`**/${settingsAddress}`);
+  await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Settings'));
+  check((await here()).startsWith('Settings') && (await hashNow()) === settingsAddress, 'Back from the Settings Flows button returns to Settings');
   // S3: Machines writes its machine and the tab chosen (`#/machines/<id>/updates`), the id as one part; a reload opens that tab again.
   await goPlace(page, 'Machines');
   check((await hashNow()) === '#/machines', `Machines writes #/machines (${await hashNow()})`);
@@ -119,6 +179,7 @@ try {
   console.log(`FAIL ${e.stack ?? e}`);
   failed = true;
 } finally {
+  relay?.close();
   await stack?.close();
 }
 process.exit(failed ? 1 : 0);

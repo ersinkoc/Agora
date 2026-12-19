@@ -1,5 +1,5 @@
 {
-  "about": "What the window must keep reachable (t-11613, the maintainer: an improvement must never break or lose something). scripts/e2e-reachable.mjs opens each entry and fails if it is gone or the page errors. A UI slice runs it before its push and adds what it adds; an entry leaves this list only with the maintainer's OK. Steps: {\"hash\": address} sets the address, {\"place\": name} clicks the icon bar, {\"click\": css} clicks the first visible match, {\"select\": css} clicks it unless it is already chosen, {\"key\": \"Alt+Shift+2\"} presses a key. \"expect\" is a css selector that must be visible after the steps; \"menuHas\" lists words that rows of a menu (opened by its css) must contain.",
+  "about": "What the window must keep reachable (t-11613, the maintainer: an improvement must never break or lose something). scripts/e2e-reachable.mjs opens each entry and fails if it is gone or the page errors. A UI slice runs it before its push and adds what it adds; an entry leaves this list only with the maintainer's OK. A hash may use {project} for the scratch project's encoded id. Steps: {\"hash\": address} sets the address, {\"place\": name} clicks the icon bar, {\"click\": css} clicks the first visible match, {\"select\": css} clicks it unless it is already chosen, {\"key\": \"Alt+Shift+2\"} presses a key. \"expect\" is a css selector that must be visible after the steps; \"menuHas\" lists words that rows of a menu (opened by its css) must contain.",
   "desktop": [
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},
@@ -18,6 +18,14 @@
     {"id": "project.workspaces", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"workspaces\"]"}], "expect": "main [data-project-view=\"workspaces\"][aria-current=\"page\"]"},
     {"id": "project.changes", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"changes\"]"}], "expect": "main [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "project.settings", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"settings\"]"}], "expect": "main [data-project-view=\"settings\"][aria-current=\"page\"]"},
+    {"id": "project.address.overview", "steps": [{"hash": "#/projects/{project}"}], "expect": "main [data-project-view=\"overview\"][aria-current=\"page\"]"},
+    {"id": "project.address.tasks", "steps": [{"hash": "#/projects/{project}/tasks"}], "expect": "main [data-project-view=\"columns\"][aria-current=\"page\"]"},
+    {"id": "project.address.flow", "steps": [{"hash": "#/projects/{project}/flow"}], "expect": "main [data-project-view=\"flow\"][aria-current=\"page\"]"},
+    {"id": "project.address.team", "steps": [{"hash": "#/projects/{project}/team"}], "expect": "main [data-project-view=\"team\"][aria-current=\"page\"]"},
+    {"id": "project.address.workspaces", "steps": [{"hash": "#/projects/{project}/workspaces"}], "expect": "main [data-project-view=\"workspaces\"][aria-current=\"page\"]"},
+    {"id": "project.address.changes", "steps": [{"hash": "#/projects/{project}/changes"}], "expect": "main [data-project-view=\"changes\"][aria-current=\"page\"]"},
+    {"id": "project.address.settings", "steps": [{"hash": "#/projects/{project}/settings"}], "expect": "main [data-project-view=\"settings\"][aria-current=\"page\"]"},
+    {"id": "project.address.all-changes", "steps": [{"hash": "#/projects/*/changes"}], "expect": "main [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "changes.old-address", "steps": [{"hash": "#/changes"}], "expect": "main [data-project-view=\"changes\"][aria-current=\"page\"]"},
     {"id": "machines.health", "steps": [{"hash": "#/machines"}], "expect": "main[data-place=\"machines\"]"},
     {"id": "machines.plans", "steps": [{"hash": "#/machines/plans"}], "expect": "main[data-place=\"machines\"]"},
