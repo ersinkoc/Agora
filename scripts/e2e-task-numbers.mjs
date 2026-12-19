@@ -13,7 +13,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { relaySocket, startStack } from './browser-harness.mjs';
+import { checkA11y, relaySocket, startStack } from './browser-harness.mjs';
 import { goPlace } from './e2e-frame.mjs';
 
 let failed = false;
@@ -84,6 +84,7 @@ try {
   if (chromium) check((await page.evaluate(() => navigator.clipboard.readText())) === notes.id, 'and copies it');
   check(await details.count() === 0, 'and opens nothing');
   if (shots) await page.screenshot({ path: join(shots, 'task-numbers-e2e-board.png') });
+  await checkA11y(page, { include: '[data-board-frame]', label: "a project's tasks with task numbers", themes: ['dark', 'light'] });
   const filter = page.getByPlaceholder('Filter by number, title, agent or machine');
   await filter.fill(notes.id.slice(2));
   const narrowed = await number(parser).waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false);
@@ -102,6 +103,7 @@ try {
     'choosing it opens Board with that task\'s details');
   check(await page.locator(`nav.shell-bar [aria-current="page"]`).first().innerText().then(s => s.startsWith('Projects'), () => false), 'on the Board place');
   if (shots) await page.screenshot({ path: join(shots, 'task-numbers-e2e-details.png') });
+  await checkA11y(page, { include: '[data-board-task-dialog]', label: "a task's details", themes: ['dark', 'light'] });
   await page.keyboard.press('Escape');
   await details.waitFor({ state: 'detached' });
 
@@ -116,6 +118,7 @@ try {
   })));
   check(refs.length > 0 && refs.every(r => r.text === notes.id), `the message links ${notes.id} where it stands as a word (${refs.length})`);
   const inside = refs.filter(r => r.after.startsWith('.md') || r.before.endsWith('src/'));
+  await checkA11y(page, { include: 'main', label: 'Team chat reading a message with a task number', themes: ['dark', 'light'] });
   check(inside.length === 0, `while ${notes.id}.md and src/${notes.id} stay text (${inside.map(r => `${r.before}|${r.text}|${r.after}`).join('; ')})`);
   await ref.first().click().catch(() => {});
   check(await details.waitFor().then(() => true, () => false) && (await details.innerText()).includes(notes.title),

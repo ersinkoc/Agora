@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { startStack } from './browser-harness.mjs';
+import { checkA11y, startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 import { goPlace, shellShown } from './e2e-frame.mjs';
 
@@ -121,6 +121,7 @@ try {
   const bar = page.locator('[data-review-batch-bar]');
   check(/3 chosen/.test(flat(await bar.innerText())), `Choose all chooses the three reports (${flat(await bar.innerText())})`);
   await shoot('chosen', page.locator('[data-board-frame]'));
+  await checkA11y(page, { include: '[data-board-frame]', label: "a project's tasks with three reports chosen", themes: ['dark', 'light'] });
   await page.locator('[data-review-batch="accept"]').click();
   const confirm = page.locator('[data-review-batch-dialog="confirm"]');
   await confirm.waitFor();
@@ -128,6 +129,7 @@ try {
     'Accept 3 lists the three reports and asks first');
   check(/Tasks that wait on them can start/.test(await confirm.innerText()), 'the confirm says that waiting tasks can start');
   await shoot('confirm', confirm);
+  await checkA11y(page, { include: '[data-review-batch-dialog="confirm"]', label: 'Accept several: the confirm', themes: ['dark', 'light'] });
 
   // ---- Meanwhile, from a second window: the owner returns the middle task, and A reports it again (a newer report).
   const other = await page.context().newPage();
@@ -153,6 +155,8 @@ try {
   check(/A newer report came in after you chose it/.test(text) && (await result.locator(`[data-review-batch-row="${ids[1]}"]`).count()) === 1,
     'the middle task is named with its reason');
   await shoot('result', result);
+  await checkA11y(page, { include: '[data-review-batch-dialog="result"]', label: 'Accept several: the result', themes: ['dark', 'light'] });
+  check(await result.locator('[data-review-batch="close"]').evaluate((e) => e === document.activeElement), 'the result has its focus on Close');
   const states = await until(async () => {
     const all = await Promise.all(ids.map(task));
     return all[0]?.status === 'done' && all[2]?.status === 'done' ? all : false;
@@ -161,6 +165,9 @@ try {
   check((await task(ids[1]))?.status === 'review', 'the middle task, whose newer report was not read, still waits in Review');
   await result.locator('[data-review-batch="close"]').click();
   await result.waitFor({ state: 'detached' });
+  // The dialog gives the focus back a moment after it is gone (its close runs after the unmount).
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-review-batch') === 'cancel', null, { timeout: 3000 }).catch(() => {});
+  check(await page.evaluate(() => document.activeElement?.getAttribute('data-review-batch') === 'cancel'), 'after Close the focus is back on the column\'s Cancel');
   const left = review.locator('li[data-task-id]').filter({ hasText: titles[1] }).first();
   check(await left.getAttribute('data-review-chosen') === 'true', 'after Close the middle task stays chosen');
   check(/1 chosen/.test(flat(await bar.innerText())), `the bar says 1 chosen (${flat(await bar.innerText())})`);
