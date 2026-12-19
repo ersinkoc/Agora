@@ -216,6 +216,21 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   and console steps are gone from it: `start_piped` runs them on every system. `crates/agora/tests/node_start_step.rs` runs a real
   node with the fake agent's adapter confined by its kind's line: the adapter is the node's own child, runs with `NoNewPrivs`, and
   its agent becomes idle, before and after the program's file was replaced (seen failing with the step's pipes mode broken).
+- **Step 4c, flow checks through the step** (t-10811, 2026-12-19). A flow check (ADR-0169) was the node's last frequent fork on
+  Linux: confined, and since t-10418 bound to the node by `end_with_parent`, whose watcher is two more forks inside the node-sized
+  child. `PipedStart` gains `pipe_stderr` and `end_with_parent`, and the flow check starts with `start_piped_tree`, so through the
+  step where the node uses it. The pipes plan accepts `DIE_WITH_PARENT` (still version 1; `fixtures/start-step-plan-pipes-parent-v1.bin`
+  pins it, one flag bit more than the pipes fixture): the step binds the program to the node, the process at the other end of its
+  socket (`SO_PEERCRED`), with the fork path's own steps (`linux::bind_to_parent`: the parent-death signal, `getppid` against the
+  node, the watcher) after its session, so the watcher ends with the program's group. A start the holder would run is refused
+  with it (the holder outlives the node). `crates/agora/tests/start_step_piped.rs`: through the real binary, a bound program and
+  what it started end when their starter is killed outright, and still run after the start returned; one that ends leaves nothing
+  in its group; its error comes on its own pipe by either path; a held start is refused (each seen failing with the step's binding,
+  the plan's flag or the refusal left out). Measured on gmktec (`crates/agora/tests/fork_window.rs`, release, at the node's shape of
+  77 threads, 300 starts a row, three runs; p50 / p99 ms): at 30 MiB touched the forked check took 8.9 / 12.3 and stalled another
+  thread's 1 MiB mapping to 2.9 at p99, through the step 2.6 / 3.5 and 0.05 (`posix_spawn` alone 0.3 / 0.5, 0.05); at 120 MiB the
+  forked check took 25 / 31 (5.0) and the step 2.6 / 3.4 (0.05). What still forks on Linux: the holder's own starts (a 3 MiB process,
+  1.4 ms), the node's one namespace probe, and the rare detached starts.
 
 ## Amendment A (Accepted 2026-12-16, t-6584): a confined agent survives its node's restart: the holder is its parent, the node's own step confines it
 
