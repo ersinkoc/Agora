@@ -1,6 +1,7 @@
 // The window shell (t-3703, docs/ux/mockups/2026-12-shell): an icon bar of places on the far left, a second area whose content follows
 // the chosen place, and the main area that shows what is chosen there. A place is plain data plus two drawings; the shell (Shell.tsx)
 // draws the bar from the list in places.tsx and gives every place the same props. Pure types, so a place is written and tested alone.
+import type { MachinePart } from './machineItem';
 import type { ComponentType, ReactNode } from 'react';
 import type { IconName } from '../components/Icon';
 import type { HostActions } from '../layout/builtinPanels';
@@ -39,6 +40,10 @@ export interface ShellHost {
   readonly offlineSince?: number;
   /** Every Team chat message the window holds (at most 50), newest first, for the Team chat place; `state.messages` is the 5 newest (t-4360). */
   readonly heldMessages?: readonly MessageModel[];
+  /** ADR-0024 Amendment C (S3): one part of a machine's details as the old Manage page draws it, with its dialogs (update, restart,
+   *  forget, rename, take-over); with no machine, the lines about every machine that All machines shows above its tabs (Update all, the
+   *  release, requests to join, standby). Undefined where the window has none. */
+  readonly machine?: (id: string | undefined, part: MachinePart) => ReactNode;
 }
 
 /** One part of the header's breadcrumb after the place's name (t-3845): its words and, for every part but the last, where it leads. */

@@ -1,0 +1,1 @@
+- Machines is one place with tabs: All machines shows Update all and the other lines about every machine above Health, Plans and the Map, and a chosen machine shows Overview, Updates, Permissions and Settings right there, instead of a separate Manage page. Each machine and tab has its own address, so Back, a reload or a link opens it again.

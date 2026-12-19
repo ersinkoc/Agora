@@ -33,7 +33,8 @@ try {
   const { page, home, origin, errors } = stack;
   page.setDefaultTimeout(20000);
   writeFileSync(join(home, 'manifests', 'noupd.toml'), 'kind = "noupd"\ndisplay_name = "No Updater"\nversion = "1"\nmin_engine = 3\n[process]\nlaunch = ["noupd"]\n');
-  await page.goto(`${origin}/#/machines/laptop`);
+  // A machine's Updates tab in the Machines place (S3).
+  await page.goto(`${origin}/#/machines/laptop/updates`);
   await page.reload();
   const card = page.locator('[data-machine-agent-updates]').first();
   await card.waitFor();

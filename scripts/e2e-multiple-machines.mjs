@@ -124,13 +124,16 @@ try {
   await reloaded.getByRole('menuitem', { name: 'Copy agent address', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   check(await page.locator('aside section[data-machine-id]').count() === 2, 'snapshot reload preserves machine identity and session addresses');
-  await page.goto(`${origin}/#/machines`);
-  // The cards are keyed by enrollment ID even when both machines display the same host name.
-  await page.locator('main article#machine-laptop').waitFor();
-  await page.locator('main article#machine-desktop').waitFor();
+  // The cards are keyed by enrollment ID even when both machines display the same host name: each machine's address opens its own
+  // (S3: the Machines place on that machine).
+  for (const id of ['laptop', 'desktop']) {
+    await page.goto(`${origin}/#/machines/${id}`);
+    await page.locator(`main article#machine-${id}`).waitFor();
+  }
   check(true, 'machine details expose enrollment identities separately from host names');
   await page.addInitScript(() => Object.defineProperty(navigator, 'language', { get: () => 'tr-TR' }));
-  await page.goto(`${origin}/#/`);
+  // Back to the panes: the window now remembers Machines as its place (S3).
+  await page.goto(`${origin}/#/agents`);
   await page.reload();
   await (await paneMenu(first, /^Bölme seçenekleri: /)).getByRole('menuitem', { name: 'Ajan adresini kopyala', exact: true }).waitFor();
   await page.keyboard.press('Escape');

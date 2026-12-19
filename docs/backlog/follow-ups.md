@@ -18,6 +18,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`shell/boardProject.tsx`), while S2b writes `#/projects/<id>` for a project, so Back does not bring back the tab and a copied link
   opens the Overview. Move the tab into the item (`<id>/<tab>`, Overview leaves it out) and give `addressOfPlace` the Projects case
   that writes it; `#/changes` already lands on `#/projects/*` with its Changes tab.
+- **The screenshot scripts still open the Machines page's `#/machines`** (t-11051, S3, 2026-12-19). Under the shell (the default)
+  `#/machines` is now the Machines place: All machines lists no cards, and a machine shows one tab at a time. `screenshots-agent-namespaces`,
+  `-agent-self-update`, `-cert-ending`, `-machine-rename`, `-machine-restart`, `-machine-update`, `-root-step`, `-standby`,
+  `-update-everything` and `-visual-pass` should open the machine's tab that draws what they shoot (`#/machines/<id>/updates`, `/settings`,
+  …) or choose the old frame (`chooseFrame(ctx, 'old')`) where the page itself is the subject. The e2e scripts moved with S3.
 - **ADR-0191's sweep keys a check by its project's one flow** (t-11005, agent-249's read, 2026-12-19). `end_unwaited_checks`
   (agora-hub `hub/flows.rs`) counts a check as waited on when the project's kept flow's run waits on that run id; ADR-0169 Amendment D
   (several flows per project, t-11088) makes that per flow, so its build keys the sweep by (project, flow sha) with the rest.

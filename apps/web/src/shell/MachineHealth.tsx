@@ -109,8 +109,10 @@ function Group({ id, label, count, open, onFold, children }: { id: string; label
 /** The second area while the ring is chosen. Machines in four groups so many of them stay readable: those that need a look (worst
  *  first, each with its reasons in words), those that are fine, those without figures, and those offline (folded at first, when last seen). A
  *  row opens its machine in Machines. */
-export function HealthSide({ health, machines, now, live, onOpenMachine }: {
+export function HealthSide({ health, machines, now, live, onOpenMachine, inMain = false }: {
   health: MachineHealth; machines: readonly MachineModel[]; now: number;
+  /** Machines' Health tab (ADR-0024 Amendment C, S3): the same groups in the main area, under the place's head, without the side's head and foot. */
+  inMain?: boolean;
   /** The window hears from the hub: without it the figures are the last ones known, said as such, and no machine is marked online. */
   live: boolean;
   onOpenMachine: (id?: string) => void;
@@ -132,8 +134,8 @@ export function HealthSide({ health, machines, now, live, onOpenMachine }: {
       {body}
     </button>;
   return <>
-    <SideHead labelKey="machine-health-title" />
-    <div className="machine-health-side" data-machine-health-side="">
+    {!inMain && <SideHead labelKey="machine-health-title" />}
+    <div className={`machine-health-side${inMain ? ' machine-health-side--main' : ''}`} data-machine-health-side={inMain ? 'main' : ''}>
       {!live ? <p className="m-0 px-1 text-caption text-muted" data-health-stale="">{t('machine-health-stale-note')}</p>
         : health.reasons.length === 0 && <p className="m-0 px-1 text-caption text-muted">{healthSummary(health)}</p>}
       <Group id="attention" label={t('machine-health-group-attention')} count={attention.length} open={!folded.has('attention')} onFold={() => fold('attention')}>
@@ -156,8 +158,8 @@ export function HealthSide({ health, machines, now, live, onOpenMachine }: {
       </Group>
     </div>
     {/* Pinned at the area's foot, as the Agents list's "Add a project" is. */}
-    <div className="flex-none border-t border-line p-1">
+    {!inMain && <div className="flex-none border-t border-line p-1">
       <button type="button" className="ide-row text-muted hover:text-ink" onClick={() => onOpenMachine()} data-machine-health-open=""><Icon name="machine" className="size-3.5" />{t('machine-health-open-machines')}</button>
-    </div>
+    </div>}
   </>;
 }

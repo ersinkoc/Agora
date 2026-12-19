@@ -1630,6 +1630,8 @@
   /* My machines (redesign PR 9): a header with Add a machine, request cards, the strip of counts, one card per machine. No diagram. */
   .machines { @apply grid gap-4; grid-template-columns: minmax(0, 1fr); }
   .machines__head { @apply flex flex-wrap items-center justify-between gap-3; }
+  /* S3: the Machines place's lines about every machine: a head with no button left is not drawn. */
+  .machines--lines .machines__head:empty { display: none; }
   .machines-add { @apply gap-3 outline-none; }
   .machines-add__title { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machines-add__steps { @apply m-0 grid gap-3 ps-5; list-style: decimal; }
@@ -1652,6 +1654,8 @@
   .machine-card { @apply min-w-0 content-start gap-3 outline-none; }
   .machine-card--away { @apply border-dashed; }
   .machine-management { @apply grid items-start gap-3; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+  /* One part of a machine's details, as a tab of the Machines place: one column, at a readable width. */
+  .machine-management--part { grid-template-columns: minmax(0, 48rem); }
   .machine-section-title { @apply m-0 flex items-center gap-2 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machine-card__head { @apply flex min-w-0 items-start gap-3; }
   .machine-card__name { @apply font-semibold text-ink; font-size: var(--text-title); }

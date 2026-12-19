@@ -12,11 +12,13 @@ The shell is the window's only desktop layout. It opens on Home the first time a
 An older saved overview pane stays in the layout data. Home shows that overview now. Below 700 px the phone layout takes over.
 [Settings](settings.md) keeps the catalogs and activity log in their own sections.
 
-**Addresses** (ADR-0024 Amendment C, S2, S4 and S6) follow the chosen place and item.
+**Addresses** (ADR-0024 Amendment C, S2, S3, S4 and S6) follow the chosen place and item.
 The window writes `#/home`, `#/home/needs[/<request>]`, `#/agents[/<agent>]`, `#/projects[/<project>]`,
-`#/chat[/<room or filter>]` and `#/settings[/<section>[/<row>]]`.
+`#/chat[/<room or filter>]`, `#/machines[/<machine>[/<tab>]]` and `#/settings[/<section>[/<row>]]`.
 All projects has the address `#/projects/*`. The old `#/changes` link opens its Changes tab.
-Usage and the Map keep `#/usage` and `#/office` until they move into Machines. Machines keeps its page until S3.
+All machines' Plans and Map tabs are `#/machines/plans` and `#/machines/map`, and a machine's id is one encoded part.
+On a phone the same address opens the Machines page on that machine.
+Usage and the Map keep `#/usage` and `#/office` until their icons go.
 A person's move adds a step to Back. An automatic first choice (the first project, the first unread room or
 the oldest request) replaces the address instead, as does the first place shown on load. Back, Forward, a reload
 and a copied link open the place and item named by the address. Older links such as `#/board`, `#/messages`,
@@ -93,8 +95,17 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   the answer rules of every request card (docs/ux/approvals.md; T44; [dark](screens/needs-page-1440-dark.png), [light](screens/needs-page-1440-light.png), 1280: [dark](screens/needs-page-1280-dark.png), [light](screens/needs-page-1280-light.png)); with none waiting, the agents that wait without one or the calm line; Agents is the panes; Board is a project's columns: the one chosen, else the one last opened there, else the first, named in
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357); its columns sit on the main area's surface as titled groups with no frame (a head with its hairline, the columns parted by space), and its tasks are Home's cards (ADR-0024 Amendment B S5; high contrast brings the frames back), and All projects every board with the ones other people write; Team chat shows the chosen room's,
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360; its head's title is the page title's size and wraps to two lines rather than cut the name, and an open message's head and its actions are one block under one hairline, its thread's rows parted by tone: ADR-0024 Amendment B S5); Changes is today's panel under a head ("Changes · 2 agents · 5 files", the chosen project by its name; t-4422), each agent's or shared folder's change one of Home's cards holding its row and its files (ADR-0024 Amendment B S5; the right sidebar's Changes tab keeps plain rows), and Office is
-  today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with how many agents run there or
-  "offline"), then lists one machine per row, each one of Home's cards (ADR-0024 Amendment B S5) (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
+  today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with its system, its state and how many
+  agents run there). All machines (ADR-0024 Amendment C, S3) then shows the lines about every machine the Machines page
+  had above its cards (Update all, update all agents, the release line, what is left to do as administrator, requests to join,
+  standby), and three tabs: **Health** (Machine health's groups:
+  needs a look, fine, no figures, offline; a row opens its machine), **Plans** (Usage's All plans) and **Map** (the map, flat or 3D by its
+  own switch); a chosen machine has **Overview** (its resources and agents), **Updates** (update, restart, workspaces cleanup, agents'
+  updates, forget), **Permissions** (flow, typing, take over, helpers) and **Settings** last (name, ID, agent settings, frame colour),
+  each drawn by the same parts as the old Manage page, with its dialogs. The item is the machine's id then its tab (`<id>/updates`;
+  Overview is the id alone), or All machines' tab (`plans`, `map`; Health is none); the address is `#/machines/` and that item, one
+  module for both (`shell/machineItem.ts`). A place host without the machine parts (`ShellHost.machine`)
+  lists one machine per row, each one of Home's cards (ADR-0024 Amendment B S5) (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans is, under a "Plans" head with
   their count as Home's groups have (ADR-0024 Amendment B S5), one card per plan on Home's card surface, with its windows as the tools last
   reported them (ADR-0091; a cell keeps its percentage with its sign and says its reset short, "Resets

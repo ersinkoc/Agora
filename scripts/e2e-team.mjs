@@ -572,7 +572,8 @@ try {
     // The project's dialog covers the window: close it, then open Machines.
     await page.keyboard.press('Escape');
     await sharedBox.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    if (await shellShown(page)) await goPlace(page, 'Machines'); else await page.goto(`${origin}/#/machines`);
+    // S3: far's own Overview in the Machines place (All machines lists no rows).
+    await page.goto(`${origin}/#/machines/far`);
     const keptRow = page.locator('[data-kept-teams]:visible').first();
     const rowSaid = await until('kept on the machine', async () => (await keptRow.count()) && flat(await keptRow.innerText()), 15000);
     // By the project's name, as the agents named it (theirs ended with far's restart), not its id.

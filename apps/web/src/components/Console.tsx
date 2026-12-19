@@ -83,7 +83,7 @@ import { PLACES } from '../shell/places';
 import { addressOfPlace } from '../net/placeAddress';
 import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
 import { mainNeeds, sidebarHasNews, withoutMain } from '../shell/sidebarShown';
-import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost } from '../shell/place';
+import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type ShellHost } from '../shell/place';
 import { openBoardPage } from '../shell/boardProject';
 
 const MAX_AUTO_PINNED = 4;
@@ -115,7 +115,7 @@ function TopMore({ items, dot }: { items: (fold: FoldLevel) => MenuItem[]; dot?:
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -169,6 +169,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   workspaces?: WorkspaceActions;
   /** t-3703: one Settings section as the shell's Settings place draws it (the app's Settings page, that section only). */
   settings?: SettingsHost;
+  /** ADR-0024 Amendment C (S3): one part of a machine's details, for the Machines place (`ShellHost.machine`). */
+  machine?: ShellHost['machine'];
 }) {
   const cleared = useSyncExternalStore(subscribeDismissed, dismissedIds, dismissedIds);
   // What was cleared stays hidden only while the agent is closed: one that runs again (a new run under the same id) is back in the list.
@@ -640,6 +642,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       workspace: () => workspaceView(shellActions),
       panel: (id) => { const def = panels.get(id); return def?.render ? def.render({ pane: `shell-${id}`, panel: id, state: panelState, sources: panelSources, actions: { ...shellActions, rebind: () => {} } }) : undefined; },
       ...(settings ? { settings } : {}),
+      ...(machine ? { machine } : {}),
       project: { id: projectFilter, choose: chooseProject },
       ...(offlineSince !== undefined ? { offlineSince } : {}),
       ...(heldMessages ? { heldMessages } : {}),

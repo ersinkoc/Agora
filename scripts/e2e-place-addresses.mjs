@@ -21,9 +21,13 @@ try {
   // Old and new addresses, each from Home: the place it names is the one marked, and the address is the place's new one.
   const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects'],
     ['#/messages', 'Team chat', '#/chat'], ['#/chat', 'Team chat', '#/chat'], ['#/usage', 'Usage', '#/usage'], ['#/office', 'Map', '#/office'],
-    ['#/needs', 'Needs you', '#/home/needs'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents']];
+    ['#/needs', 'Needs you', '#/home/needs'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents'], ['#/machines', 'Machines', '#/machines']];
   for (const [address, place, written] of table) {
     await goPlace(page, 'Home');
+    // Home's address first, and its hashchange handled: a hash set before that event runs makes both events read the row's address,
+    // which the window already holds from the last row (#/chat after #/messages), so it stays on Home (useHash's race, t-11532).
+    await page.waitForFunction(() => window.location.hash.startsWith('#/home'), undefined, { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => new Promise((r) => { addEventListener('hashchange', () => setTimeout(r, 0), { once: true }); setTimeout(r, 500); }));
     await page.evaluate((a) => { window.location.hash = a; }, address);
     await page.waitForFunction((p) => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith(p), place).catch(() => {});
     const at = await here();
@@ -50,6 +54,22 @@ try {
   await page.goForward();
   await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Team chat')).catch(() => {});
   check((await here()).startsWith('Team chat'), `Forward goes to Team chat again (${await here()})`);
+  // S3: Machines writes its machine and the tab chosen (`#/machines/<id>/updates`), the id as one part; a reload opens that tab again.
+  await goPlace(page, 'Machines');
+  check((await hashNow()) === '#/machines', `Machines writes #/machines (${await hashNow()})`);
+  const machineRow = page.locator('.shell-list .kit-row').nth(1);
+  await machineRow.click();
+  await page.waitForFunction(() => /^#\/machines\/[^/]+$/.test(window.location.hash), null, { timeout: 3000 }).catch(() => {});
+  const machineAddress = await hashNow();
+  check(/^#\/machines\/[^/]+$/.test(machineAddress), `a machine writes #/machines/<id> (${machineAddress})`);
+  const machineId = decodeURIComponent(machineAddress.split('/')[2] ?? '');
+  await page.locator('main nav.kit-tabs button', { hasText: 'Updates' }).click();
+  await page.waitForFunction((a) => window.location.hash === `${a}/updates`, machineAddress, { timeout: 3000 }).catch(() => {});
+  check((await hashNow()) === `${machineAddress}/updates`, `its Updates tab writes ${machineAddress}/updates (${await hashNow()})`);
+  await page.reload();
+  await page.locator('main nav.kit-tabs [aria-current="page"]').first().waitFor({ timeout: 8000 }).catch(() => {});
+  const tabNow = (await page.locator('main nav.kit-tabs [aria-current="page"]').first().innerText().catch(() => '')).trim();
+  check((await here()).startsWith('Machines') && tabNow.startsWith('Updates'), `a reload opens the machine on Updates again (${await here()}, "${tabNow}")`);
   // A reload keeps the place its address names.
   await page.evaluate(() => { window.location.hash = '#/projects'; });
   await page.waitForFunction(() => document.querySelector('nav.shell-bar [aria-current="page"]')?.textContent?.trim().startsWith('Projects')).catch(() => {});
@@ -63,6 +83,10 @@ try {
   const body = (await page.locator('body').innerText()).trim();
   check((await hashNow()) === '#/board/flow', `#/device/flows on a phone goes to the board screen (${await hashNow()})`);
   check(body.length > 20, 'and the page is not blank');
+  // The shell's address of a machine's tab, opened on a phone: the Machines page, on that machine.
+  await page.goto(`${origin}/${machineAddress}/updates`);
+  await page.locator(`[id="machine-${machineId}"]`).waitFor({ timeout: 8000 }).catch(() => {});
+  check(await page.locator(`[id="machine-${machineId}"]`).count() === 1, `${machineAddress}/updates on a phone shows that machine on the Machines page`);
   // A phone writes no place address of its own; widened into the window, the phone's Team chat address opens Team chat and takes its new form.
   await page.goto(`${origin}/#/messages`);
   await page.waitForTimeout(800);

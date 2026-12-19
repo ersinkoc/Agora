@@ -526,6 +526,13 @@
 .machine-health[aria-pressed='true'][data-health='critical'] { color: var(--danger); }
 /* Its second area: the reasons in words first, every machine's glance, then the way to Machines. */
 .machine-health-side { flex: 1 1 auto; display: grid; align-content: start; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-3); overflow-y: auto; min-height: 0; }
+/* ADR-0024 Amendment C (S3): Machines' tabs. A part or a tab sits under the detail tabs; Health's groups in the main area keep a readable
+   width and scroll with the page; the Map fills what is left under the head and tabs. */
+.shell-machine-part, .shell-machines-tab { display: grid; align-content: start; gap: var(--space-3); padding-block-start: var(--space-3); min-width: 0; }
+.machine-health-side--main { overflow: visible; padding: 0; max-width: 48rem; }
+.shell-machines-mapped { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100%; min-height: 0; }
+.shell-machines-mapped > .shell-machines-tab { display: flex; flex-direction: column; min-height: 0; }
+.shell-machines-mapped > .shell-machines-tab > * { flex: 1 1 auto; min-height: 0; }
 /* A machine is a row of the group, as an agent is in the Agents list (a tile, so they count at a glance): its name, its reasons in words
    when it has any (critical red, a low disk amber, the rest in the text's colour), then CPU, memory and its fullest disk side by side. */
 .machine-health-row { display: grid; gap: var(--space-1); width: 100%; text-align: start; font: inherit; color: inherit; cursor: pointer; }

@@ -1,7 +1,7 @@
 // Machines (t-3703, agent-191's place between Usage and Office): one machine per full-width row, its details at the start and what is open
 // on it (projects, agents, terminals) at the end, wrapping under on a narrow window. The hub's machine comes first with a "Hub" badge, a
 // standby says "Standby", every other one "Machine". Managing a machine (updates, forgetting, workspaces) stays on its page.
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
@@ -10,18 +10,21 @@ import { MachineKeptTeams } from '../components/KeptTeam';
 import { projectNames } from '../net/chatRooms';
 import { MachineFacts, MachineName, OsTile } from '../components/machineFacts';
 import { StateMark } from '../components/StateBadge';
-import { Button, EmptyState, ListRow, Pill, RoleBadge } from '../components/kit';
+import { Button, DetailTabs, EmptyState, ListRow, Pill, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { JoinSteps } from '../components/FleetConsole';
 import { JoinAgain, offlineWord } from '../components/JoinAgain';
 import { visible } from '../net/hidden';
 import type { MachineModel } from '../net/view';
-import type { AgentTileModel } from '../model';
+import { machineKey, type AgentTileModel } from '../model';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
 import { machineRowMenu } from '../components/NetworkView';
+import { ALL_MACHINES_TABS as ALL_TABS, MACHINE_PARTS, machineItem, machineItemOf as itemOf, type AllMachinesTab, type MachinePart } from './machineItem';
 import { machinesHash } from '../net/paletteExtras';
 import { MainHead } from './mainHead';
+import { HealthSide, useMachineHealth } from './MachineHealth';
+import { MachinesPlans } from './places/usage';
 
 export type MachineRole = 'hub' | 'standby' | 'machine';
 export const machineRole = (m: Pick<MachineModel, 'hubLocal' | 'following'>): MachineRole => (m.hubLocal ? 'hub' : m.following ? 'standby' : 'machine');
@@ -74,20 +77,27 @@ function MachineRow({ m, agents, now, open, current, names, owner, hub }: { m: M
   );
 }
 
-const agentsOn = (m: MachineModel, fleet: readonly AgentTileModel[]) => fleet.filter((a) => !a.closed && (a.machineId ? a.machineId === m.id : a.machine === m.name));
+// The agents on a machine by the one rule the machine's own parts use (`machineKey`: its id, else its workspace's node), the window's
+// count (not closed); an agent that names only a machine's name is matched by the name.
+const agentsOn = (m: MachineModel, fleet: readonly AgentTileModel[]) => fleet.filter((a) => {
+  if (a.closed) return false;
+  const key = machineKey(a);
+  return key === m.id || (!a.machineId && !a.workspaceRef && key === m.name);
+});
 
 // t-4271 (the t-4232 gap audit, item 12): the second area, as every other place has one: All machines (how many are online), then each
 // machine in the main area's order with its state; a row shows that machine alone, and the crumb names it.
 function MachinesSecond({ state, nav, actions }: PlaceProps) {
   const list = machineOrder(state.machines);
-  const chosen = list.some((m) => m.id === nav.item);
+  const at = machineItem(nav.item, list.map((m) => m.id));
+  const chosen = list.some((m) => m.id === at.id);
   const online = list.filter((m) => m.online).length;
   return <>
     <SideHead labelKey="shell-place-machines" />
     <div className="shell-list">
       <ListRow current={!chosen} onClick={() => nav.go('machines')} leading={<Icon name="machine" className="size-4 text-muted" />} label={t('shell-all-machines')}
         meta={<span className="shell-meta">{`${online}/${list.length}`}</span>} />
-      {list.map((m) => <ListRow key={m.id} current={nav.item === m.id} onClick={() => nav.go('machines', m.id)} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
+      {list.map((m) => <ListRow key={m.id} current={at.id === m.id} onClick={() => nav.go('machines', m.id)} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
         label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : offlineWord(m)}</span></span>} />)}
     </div>
   </>;
@@ -108,13 +118,61 @@ function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>
   };
 }
 
-function MachinesMain({ state, actions, nav }: PlaceProps) {
+// All machines' tabs (ADR-0024 Amendment C, S3) and a machine's item: shell/machineItem.ts, which the address reads too.
+const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-tab-health', plans: 'shell-usage-plans', map: 'shell-place-office' };
+
+const PART_KEYS: Record<MachinePart, string> = { overview: 'machine-tab-overview', updates: 'machine-tab-updates', permissions: 'machine-tab-permissions', settings: 'machine-tab-settings' };
+
+// ADR-0024 Amendment C (S3): a chosen machine is one detail, as every place's: one head (its system, its name, online or not, how many
+// agents run there) and its parts as tabs (Overview, Updates, Permissions, Settings last), each drawn by the parts the old Manage page
+// shows, with their dialogs, so the two frames never differ.
+function MachineDetail({ m, part, state, nav, host }: { m: MachineModel; part: MachinePart } & Pick<PlaceProps, 'state' | 'nav' | 'host'>) {
+  const role = machineRole(m);
+  const facts = m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : offlineWord(m);
+  return (
+    <div className="shell-scroll">
+      <MainHead title={visible(m.name)} facts={facts} lead={<OsTile os={m.os} />}
+        state={<>{role !== 'machine' && <Pill tone="accent">{t(`shell-machine-${role}`)}</Pill>}<Pill tone={m.online ? 'finished' : 'plain'}>{m.online ? t('machine-online') : offlineWord(m)}</Pill></>} />
+      <DetailTabs label={t('machine-tabs', { name: visible(m.name) })} current={part} onSelect={(p) => nav.go('machines', itemOf(m.id, p))}
+        tabs={MACHINE_PARTS.map((p) => ({ id: p, label: t(PART_KEYS[p]), settings: p === 'settings' }))} />
+      <div className="shell-machine-part">{host.machine?.(m.id, part)}</div>
+    </div>
+  );
+}
+
+// All machines (ADR-0024 Amendment C, S3): their Health (needs a look, fine, offline), their Plans (Usage's All plans) and the Map, as
+// tabs under one head; a machine's own figures are its Overview.
+function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; head: ReactNode } & Pick<PlaceProps, 'state' | 'nav' | 'host'>) {
+  const health = useMachineHealth(state.machines);
+  return (
+    <div className={tab === 'map' ? 'shell-machines-mapped' : 'shell-scroll'}>
+      {head}
+      {host.machine?.(undefined, 'overview')}
+      <DetailTabs label={t('shell-all-machines')} current={tab} onSelect={(x) => nav.go('machines', x === 'health' ? undefined : x)}
+        tabs={ALL_TABS.map((x) => ({ id: x, label: t(ALL_KEYS[x]) }))} />
+      <div className="shell-machines-tab" data-machines-tab={tab}>
+        {tab === 'health' ? <HealthSide inMain health={health} machines={state.machines} now={state.now} live={state.link === 'live'} onOpenMachine={(id) => nav.go('machines', id)} />
+          : tab === 'plans' ? <MachinesPlans fleet={state.fleet} machines={state.machines} />
+          : host.panel('map')}
+      </div>
+    </div>
+  );
+}
+
+function MachinesMain({ state, actions, nav, host }: PlaceProps) {
   const all = machineOrder(state.machines);
   const keptNames = all.some((m) => m.keptTeams) ? projectNames(state.fleet) : undefined;
+  const at = machineItem(nav.item, all.map((m) => m.id));
   // A chosen machine alone; All machines, or one that is gone, every one.
-  const one = all.filter((m) => m.id === nav.item);
+  const one = all.filter((m) => m.id === at.id);
   const list = one.length ? one : all;
   const add = useAddMachine({ state, actions });
+  if (one[0] && host?.machine) return <MachineDetail m={one[0]} part={at.part} state={state} nav={nav} host={host} />;
+  // With the machines' own parts at hand, All machines is its tabs; a window without them keeps the rows.
+  if (host?.machine && all.length > 0) {
+    return <AllMachines tab={at.all ?? 'health'} state={state} nav={nav} host={host}
+      head={<><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={add.button} />{add.steps}</>} />;
+  }
   if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} action={add.button} />{add.steps}</div>;
   // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).
   const chosen = one[0];
@@ -138,7 +196,10 @@ export const machinesPlace: Place = {
   icon: 'machine',
   labelKey: 'shell-place-machines',
   // t-3845: the breadcrumb names the machine a link chose (`#/machines/<id>`, the status bar, Home's list).
-  itemLabel: (state, item) => state.machines.find((m) => m.id === item)?.name,
+  itemLabel: (state, item) => {
+    const at = machineItem(item, state.machines.map((m) => m.id));
+    return at.id ? state.machines.find((m) => m.id === at.id)?.name : at.all && at.all !== 'health' ? t(ALL_KEYS[at.all]) : undefined;
+  },
   Second: MachinesSecond,
   Main: MachinesMain,
 };

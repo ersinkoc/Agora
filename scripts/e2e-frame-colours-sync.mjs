@@ -23,8 +23,16 @@ try {
   const comeBack = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const openMachines = async (page) => {
     await page.goto(`${origin}/#/`);
-    if (await shellShown(page)) await goPlace(page, 'Machines'); else await page.goto(`${origin}/#/machines`);
-    await page.getByRole('link', { name: /^Manage/ }).first().click().catch(async (e) => { if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); throw e; });
+    const shot = async (e) => { if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); throw e; };
+    if (await shellShown(page)) {
+      // S3: the Machines place, the first machine in its list, then that machine's Settings tab (where its frame colour is).
+      await goPlace(page, 'Machines');
+      await page.locator('.shell-list .kit-row').nth(1).click().catch(shot);
+      await page.locator('main nav.kit-tabs button', { hasText: 'Settings' }).click().catch(shot);
+    } else {
+      await page.goto(`${origin}/#/machines`);
+      await page.getByRole('link', { name: /^Manage/ }).first().click().catch(shot);
+    }
     await page.locator('.machine-colour').first().waitFor().catch(async (e) => { if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); throw e; });
   };
   const swatch = (page, colour) => page.locator('.machine-colour').first().locator(`[data-colour=${colour}]`);

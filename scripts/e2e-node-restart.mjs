@@ -146,10 +146,11 @@ try {
   check(await answers(), `a fake agent runs on ${id}`);
 
   const machineRestartButton = async () => {
-    await page.goto(`${origin}/#/machines/${id}`);
+    // Its Updates tab in the Machines place (S3), where Maintenance is.
+    await page.goto(`${origin}/#/machines/${id}/updates`);
     await page.keyboard.press('Escape');
     const card = page.locator(`#machine-${id}`);
-    await card.getByText('Online', { exact: true }).waitFor();
+    await card.getByRole('region', { name: 'Maintenance' }).waitFor();
     return card.getByRole('region', { name: 'Maintenance' }).getByRole('button', { name: 'Restart Agora on this machine' });
   };
   // From the machine's menu, "Restart Agora on this machine", Restart, then the dialog's words once `done` matches.

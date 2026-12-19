@@ -145,14 +145,19 @@ describe('command palette extras', () => {
     expect(machineOfHash('#/machines/%zz')).toBeUndefined();
     expect(machineOfHash('#/machines/%E0%80')).toBeUndefined();
     expect(machineOfHash(machinesHash('n/1 x'))).toBe('n/1 x');
+    // S3: the shell's address of a machine's tab opens the Machines page (the phone, the old frame) on that machine.
+    expect(machineOfHash('#/machines/n%2F1%20x/updates')).toBe('n/1 x');
+    expect(machineOfHash('#/machines/laptop/permissions')).toBe('laptop');
   });
 });
 
 describe('Start an agent and New terminal on My machines', () => {
   it('go to the window first, where the Start window is drawn, so it opens at once (#1116)', () => {
     const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
-    const page = app.slice(app.indexOf('<MachinesPage'), app.indexOf('/>', app.indexOf('<MachinesPage')));
-    expect(page).toContain('onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); }');
-    expect(page).toContain('onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); }');
+    // S3: the Machines page and the Machines place's parts take one set of props.
+    const props = app.slice(app.indexOf('const machinesProps = {'), app.indexOf('\n  };', app.indexOf('const machinesProps = {')));
+    expect(app).toContain('<MachinesPage {...machinesProps}');
+    expect(props).toContain('onStart: hub && api && live && changes ? (node: string) => { toWindow(); openStart(node); }');
+    expect(props).toContain('onNewTerminal: hub && api && live && changes ? (node: string) => { toWindow(); openStart(node, true); }');
   });
 });

@@ -201,12 +201,13 @@ describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140
     expect(answers(document.body)).toEqual([]);
   });
 
-  it('the attention dialog over My machines', async () => {
+  it('the attention dialog over an agent\'s own page', async () => {
+    // A page outside the shell: since S3 `#/machines` is the Machines place, where a request's home is Home and Needs you (Amendment A).
     focused = true;
-    await windowAs(MEMBER, '#/machines');
+    await windowAs(MEMBER, '#/agent/n1%2Fa1');
     await until(() => expect(answers(document.querySelector('.attention-card'))).toEqual([t('approval-deny'), t('approval-allow')]));
     again();
-    await windowAs(VIEWER, '#/machines');
+    await windowAs(VIEWER, '#/agent/n1%2Fa1');
     await until(() => expect(document.querySelector('.attention-card')?.textContent).toContain('src/auth.rs'));
     const card = document.querySelector('.attention-card');
     expect(answers(card)).toEqual([]);
@@ -351,7 +352,8 @@ describe('a viewer\'s window offers no other change the hub would refuse (ADR-01
   it('forgetting a machine is the owner\'s alone (and an older hub\'s window keeps it)', async () => {
     const forget = () => buttons(document.body).filter((b) => b.includes(t('forget-machine-action')));
     for (const [role, offered] of [[OWNER, true], [UNSPECIFIED, true], [MEMBER, false], [VIEWER, false]] as const) {
-      await windowAs(role, '#/machines');
+      // The machine's Updates tab in the Machines place (S3), where Forget is.
+      await windowAs(role, '#/machines/n2/updates');
       await until(() => expect(document.body.textContent).toContain('Gone'));
       expect(forget().length > 0).toBe(offered);
       again();

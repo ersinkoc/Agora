@@ -227,12 +227,13 @@ try {
   check(!!(await answers(agentA, a)), `a fake agent runs on ${a.id}`);
 
   // From a machine's menu, "Update to X", then its dialog until `done` (its words) or the timeout.
-  const machinesPage = async () => {
-    await page.goto(`${origin}/#/machines`);
+  // A machine's Updates tab (S3: All machines in the Machines place lists no cards).
+  const machinesPage = async (id) => {
+    await page.goto(`${origin}/#/machines/${encodeURIComponent(id)}/updates`);
     await page.keyboard.press('Escape');
   };
   const updateFromWindow = async (n, v, until_text) => {
-    await page.goto(`${origin}/#/machines/${n.id}`);
+    await page.goto(`${origin}/#/machines/${n.id}/updates`);
     await page.keyboard.press('Escape');
     const card = page.locator(`#machine-${n.id}`);
     await card.waitFor();
@@ -275,7 +276,7 @@ try {
   const status = execFileSync(join(b.home, 'bin', `agora${ext}`), ['status'], { env: b.env }).toString();
   check(status.includes('updates itself from its hub (update.auto = stable)'), `agora status on ${b.id}: it updates itself`);
   check(status.includes(`last update by itself: ${newV}`), `agora status on ${b.id}: its last update by itself is ${newV}`);
-  await machinesPage();
+  await machinesPage(b.id);
   await until(`${b.id}'s card says it updated itself`, async () => ((await page.locator(`#machine-${b.id} [data-self-update]`).textContent().catch(() => '')) ?? '').includes(`Updated itself to ${newV}.`), 60000, 1000);
   check(true, `${b.id}'s card says "Updated itself to ${newV}."`);
   check(!!(await answers(agentB, b)), `${b.id}'s agent survived its update by itself`);

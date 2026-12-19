@@ -75,7 +75,8 @@ import { PublicNames, SignedInSettings } from './components/SignedIn';
 import { ReachSettings } from './components/ReachSettings';
 import { loadReach, openAddress } from './net/hubReach';
 import { Console, type ConsoleProject } from './components/Console';
-import type { SettingsHost } from './shell/place';
+import type { SettingsHost, ShellHost } from './shell/place';
+import { NetworkView } from './components/NetworkView';
 import { shownBoard } from './shell/places';
 import { boardPageOf, openBoardPage } from './shell/boardProject';
 import { settingsTarget } from './shell/places/settings/sections';
@@ -1690,9 +1691,11 @@ export function App() {
     writeAddress(addressOfPlace(place, item), true);
     requestPlace(place, item);
   }, [address, hash, shellDrawn]);
-  const showsHome = current === undefined && hash !== '#/gallery' && !settingsDemo && !settingsPage && !isMachinesHash(hash) && !phoneDetails && !phonePreview && !phoneOffice;
+  // S3: in the window `#/machines…` is the Machines place's address; the Machines page is the phone's.
+  const machinesPage = isMachinesHash(hash) && !shellDrawn;
+  const showsHome = current === undefined && hash !== '#/gallery' && !settingsDemo && !settingsPage && !machinesPage && !phoneDetails && !phonePreview && !phoneOffice;
   // Away from Home and My machines, requests to join share the floating card slot (below).
-  const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
+  const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, machinesPage);
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
   const pairingFocusTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current); }, []);
@@ -1903,6 +1906,29 @@ export function App() {
   const agentUpdates: AgentUpdates | undefined = deviceProps.loadKinds && ownsMachines(role)
     ? { loadKinds: deviceProps.loadKinds, loadVersions: loadAgentVersions, selfUpdates: deviceProps.selfUpdates }
     : !hub && demoAgentUpdates() ? demoAgentUpdatesHere : undefined;
+  // The Machines page's parts (the phone's #/machines) and the Machines place's tabs (ADR-0024 Amendment C, S3) take one
+  // set of machines and actions, so the two never differ.
+  const machinesProps = {
+    owner: !hub || ownsMachines(role),
+    machines: live ? machines(live) : hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines,
+    agents: agents,
+    onForget: hub && ownsMachines(role) ? forgetMachines : undefined,
+    rename: hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined),
+    restart: hub && changes && ownsMachines(role) ? restartMachine : (!hub && demo?.demoRestart() ? demo.demoRestartMachine : undefined),
+    hubCanPlainRestart: hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : !!demo?.demoRestart(),
+    workspaces: hub && changes && ownsMachines(role) ? workspaceActions : undefined,
+    updates: (hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined,
+    heldGrants: hub && api ? heldGrants : undefined,
+    live: !hub || link === 'live',
+    revokeHeld: hub && changes ? revokeHeld : undefined,
+    agentUpdates: agentUpdates,
+    pairing: pairing.ui,
+    onStart: hub && api && live && changes ? (node: string) => { toWindow(); openStart(node); } : undefined,
+    onNewTerminal: hub && api && live && changes ? (node: string) => { toWindow(); openStart(node, true); } : undefined,
+  };
+  const machineHost: ShellHost['machine'] = (id, part) => (id === undefined
+    ? <NetworkView {...machinesProps} hubName={window.location.host} fleetLines />
+    : <NetworkView {...machinesProps} hubName={window.location.host} focus={id} part={part} />);
   const settingsHost: SettingsHost = {
     openFlow: openSettingsFlow,
     openUpdates: () => go('#/machines'),
@@ -1990,8 +2016,7 @@ export function App() {
     <TeamContext.Provider value={teamSource}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage owner={!hub || ownsMachines(role)} focus={machineOfHash(hash)} machines={live ? machines(live) : hub || !demo ? [] : demoUpdate() ? withDemoUpdates(demo.demoMachines) : demo.demoRenamed() ? demo.demoMachines.map((m) => m.id === 'laptop' ? { ...m, name: 'Build server', displayName: 'Build server', hostname: 'Laptop' } : m) : demo.demoRestart() ? demo.demoMachines.map((m): MachineModel => m.online ? { ...m, capabilities: demo.demoRestartCapabilities() } : m) : demoAgentUpdates() ? withAgentUpdates(demo.demoMachines) : demo.demoMachines} agents={agents} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} rename={hub && ownsMachines(role) && hubCapabilities.includes('node.rename.v1') ? renameMachine : (!hub && demo?.demoRenamed() ? demo.demoRenameMachine : undefined)} restart={hub && changes && ownsMachines(role) ? restartMachine : (!hub && demo?.demoRestart() ? demo.demoRestartMachine : undefined)} hubCanPlainRestart={hub ? hubCapabilities.includes(HUB_RESTART_PLAIN_CAPABILITY) : !!demo?.demoRestart()} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} live={!hub || link === 'live'} revokeHeld={hub && changes ? revokeHeld : undefined} agentUpdates={agentUpdates}
-        pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
+      {hash === '#/gallery' ? <Gallery /> : githubDemo ? <GitHubConnectDemo /> : settingsDemo ? <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} onBack={() => go(phone ? PHONE_MORE : '#/')} backLabel={phone ? t('phone-back-more') : undefined} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
@@ -2023,7 +2048,7 @@ export function App() {
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
-          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} />}
+          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <UpdatedNotice live={!hub || link === 'live'} />

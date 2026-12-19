@@ -10,7 +10,9 @@ export const isMachinesHash = (hash: string) => hash === '#/machines' || hash.st
 // Settings keeps its old address (#/device); #/settings is the same page. A section is one more segment: #/device/passkeys.
 export const isSettingsHash = (hash: string) => ['#/device', '#/settings'].some((r) => hash === r || hash.startsWith(`${r}/`));
 export const settingsSectionOf = (hash: string): string | undefined => (isSettingsHash(hash) ? hash.split('/')[2] || undefined : undefined);
-export const machineOfHash = (hash: string): string | undefined => (hash.startsWith('#/machines/') ? decodeHash(hash.slice('#/machines/'.length)) || undefined : undefined);
+// The machine is the first part only: the shell (S3) writes `#/machines/<machine>/<tab>`, and `#/machines/plans` or `/map` for All
+// machines' tabs, which the phone's Machines page opens on the machine, or on its list.
+export const machineOfHash = (hash: string): string | undefined => (hash.startsWith('#/machines/') ? decodeHash(hash.slice('#/machines/'.length).split('/')[0] ?? '') || undefined : undefined);
 
 // The projects the fleet has agents in, once each, by name.
 export function projectsOf(agents: readonly AgentTileModel[]): { id: string; name: string }[] {

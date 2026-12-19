@@ -44,7 +44,7 @@ describe('placeOfAddress', () => {
     }
   });
   it('leaves what is not a place’s address to the rest of the window', () => {
-    for (const h of ['', '#', '#/', '#/demo', '#/agent/a1', '#/machines', '#/machines/laptop', '#/gallery', '#/boards', '#/needsyou', '#/homes']) {
+    for (const h of ['', '#', '#/', '#/demo', '#/agent/a1', '#/gallery', '#/boards', '#/needsyou', '#/homes']) {
       expect(placeOfAddress(h), h).toBeUndefined();
     }
   });
@@ -72,11 +72,27 @@ describe('addressOfPlace (S2: the address the shell writes)', () => {
     expect(addressOfPlace('board', '*')).toBe('#/projects/*');
     expect(placeOfAddress('#/projects/*')).toEqual({ place: 'board', item: '*' });
   });
-  it('keeps the old address of the places that move later, and the window’s for Machines', () => {
+  it('keeps the old address of the places that move later, and writes Settings’ section and row', () => {
     expect(addressOfPlace('usage')).toBe('#/usage');
     expect(addressOfPlace('office')).toBe('#/office');
     for (const place of ['usage', 'office'] as const) expect(placeOfAddress(addressOfPlace(place))).toEqual({ place });
-    expect(addressOfPlace('machines', 'laptop')).toBe('#/');
     expect(addressOfPlace('settings', 'terminal/a b')).toBe('#/settings/terminal/a%20b');
+  });
+  it('writes Machines’ item part by part, the machine’s id whole (S3), and reads it back', () => {
+    expect(addressOfPlace('machines')).toBe('#/machines');
+    expect(addressOfPlace('machines', 'health')).toBe('#/machines');
+    expect(addressOfPlace('machines', 'plans')).toBe('#/machines/plans');
+    expect(addressOfPlace('machines', 'map')).toBe('#/machines/map');
+    expect(addressOfPlace('machines', 'laptop')).toBe('#/machines/laptop');
+    expect(addressOfPlace('machines', 'laptop/updates')).toBe('#/machines/laptop/updates');
+    expect(addressOfPlace('machines', 'id:4f2c/permissions')).toBe('#/machines/id%3A4f2c/permissions');
+    expect(addressOfPlace('machines', 'n/1 x/settings')).toBe('#/machines/n%2F1%20x/settings');
+    for (const item of [undefined, 'plans', 'map', 'laptop', 'laptop/updates', 'id:4f2c/permissions', 'n/1 x', 'n/1 x/settings']) {
+      const address = addressOfPlace('machines', item);
+      expect(placeOfAddress(address), address).toEqual(item === undefined ? { place: 'machines' } : { place: 'machines', item });
+    }
+    // The old frame's and the phone's addresses land too, a machine's included.
+    expect(placeOfAddress('#/machines/n%2F1%20x')).toEqual({ place: 'machines', item: 'n/1 x' });
+    expect(placeOfAddress('#/machines/%E0%A4')).toEqual({ place: 'machines' });
   });
 });

@@ -4,6 +4,7 @@
 // item writes its address, so Back, a reload and a copied link come back to it. S3 to S6 move places into others (Needs you into Home, Changes into
 // Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
 import { ALL_BOARDS, type PlaceId } from '../shell/place';
+import { machineAddressParts } from '../shell/machineItem';
 
 export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
 
@@ -27,7 +28,7 @@ export const NEW_ADDRESS: Readonly<Record<string, string>> = {
 };
 
 /** The place an address names (old or new), with the item and section chosen in it; none for an address that is not a place's: the window,
- *  `#/demo`, and the pages that have their own handling (an agent, Machines). */
+ *  `#/demo`, and the pages that have their own handling (an agent). */
 export function placeOfAddress(hash: string): PlaceTarget | undefined {
   const [head = '', ...rest] = hash.replace(/^#\//, '').split('/');
   const [first, second] = rest;
@@ -51,6 +52,8 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
     case 'agents': return target('agents', decode(first));
     case 'projects': return target('board', decode(first), decode(second));
     case 'chat': return target('chat', decode(first));
+    // S3: #/machines[/<machine>[/<part>] | /plans | /map]: the whole rest is the place's item (shell/machineItem.ts).
+    case 'machines': return target('machines', itemOfSegments(rest));
     default: return undefined;
   }
 }
@@ -71,7 +74,8 @@ function itemOfSegments(rest: readonly string[]): string | undefined {
 
 const withItem = (base: string, item: string | undefined): string => (item ? `${base}/${encodeURIComponent(item)}` : base);
 
-// Every written address round-trips through placeOfAddress. Machines keeps its page until S3.
+// Every written address round-trips through placeOfAddress. Machines (S3) writes `#/machines[/<machine>[/<part>]]`, its id one encoded
+// part, and `#/machines/plans` or `/map` for All machines' tabs; on a phone or with the shell off the same address opens the Machines page.
 export function addressOfPlace(place: PlaceId, item?: string): string {
   switch (place) {
     case 'settings': return withSegments('#/settings', item ? item.split('/') : []);
@@ -82,6 +86,7 @@ export function addressOfPlace(place: PlaceId, item?: string): string {
     case 'chat': return withItem('#/chat', item);
     case 'usage': return '#/usage';
     case 'office': return '#/office';
+    case 'machines': return withSegments('#/machines', machineAddressParts(item));
     default: return '#/';
   }
 }

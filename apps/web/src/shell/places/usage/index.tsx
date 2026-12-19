@@ -140,7 +140,7 @@ function UsageSecond(props: PlaceProps) {
 
 // Where All plans is drawn: the Usage place's main area (`page`), the phone's Usage screen (`phone`, t-10263 S6) or the right sidebar's
 // Usage tab (`side`, t-10475). The phone and the sidebar have their own title (the top bar, the tab) and their own scroll and margins.
-type AllPlansAt = 'page' | 'phone' | 'side';
+type AllPlansAt = 'page' | 'phone' | 'side' | 'tab';
 function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
@@ -251,6 +251,11 @@ export function PhoneUsage({ fleet, machines }: { fleet: PlaceProps['state']['fl
  *  (machines' gauges, stat tiles, per-machine rows); the machines' figures are Machines' and the icon bar's machine health. */
 export function SideUsage({ fleet, machines }: { fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {
   return <UsageAt at="side" fleet={fleet} machines={machines} />;
+}
+
+/** Machines' Plans tab (ADR-0024 Amendment C, S3): All plans under the place's own head and tabs. */
+export function MachinesPlans({ fleet, machines }: { fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {
+  return <UsageAt at="tab" fleet={fleet} machines={machines} />;
 }
 
 function UsageAt({ at, fleet, machines }: { at: AllPlansAt; fleet: PlaceProps['state']['fleet']; machines: PlaceProps['state']['machines'] }) {

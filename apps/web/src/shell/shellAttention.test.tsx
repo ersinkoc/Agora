@@ -56,21 +56,22 @@ const banner = () => document.querySelector('.attention-banner');
 const place = () => document.querySelector('main[data-place]')?.getAttribute('data-place');
 
 describe('the window shell and a request (t-3703)', () => {
-  it('draws no card over the shell, but a page without the shell (My machines) keeps one', async () => {
+  it('draws no card over the shell, but a page without the shell (an agent\'s own) keeps one', async () => {
     window.location.hash = '#/';
     await act(async () => { root.render(<App />); });
     await wait(3000);
     expect(place()).toBe('home');
     expect(card()).toBeNull();
     expect(banner()).toBeNull();
-    await act(async () => { window.location.hash = '#/machines'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    // S3: `#/machines` is the Machines place now; an agent's own page (`#/agent/<id>`) is drawn without the shell.
+    await act(async () => { window.location.hash = '#/agent/a1'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
     await wait(3000);
     expect(place()).toBeUndefined();
     expect(card() ?? banner()).not.toBeNull();
   });
 
   it('the palette\'s Settings opens the Settings place, from a page without the shell too', async () => {
-    window.location.hash = '#/machines';
+    window.location.hash = '#/agent/a1';
     await act(async () => { root.render(<App />); });
     await wait(0);
     expect(place()).toBeUndefined();
@@ -94,7 +95,7 @@ describe('the window shell and a request (t-3703)', () => {
     expect(place()).toBe('settings');
     await act(async () => { window.location.hash = '#/settings/machines'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
     await wait(0);
-    expect(window.location.hash).toBe('#/');
+    expect(window.location.hash).toBe('#/machines');
     expect(place()).toBe('machines');
   });
 

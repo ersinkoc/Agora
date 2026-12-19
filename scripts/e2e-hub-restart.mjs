@@ -119,7 +119,8 @@ try {
   await page.waitForSelector('.codebox');
   const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
   run(['node', 'trust', trust[3], trust[4]]);
-  await page.goto(`${origin}/#/machines`);
+  // The machine itself (S3: All machines in the Machines place lists no cards).
+  await page.goto(`${origin}/#/machines/hubnode`);
   await page.locator('#machine-hubnode').waitFor({ timeout: 60000 });
   await page.reload();
   await page.goto(`${origin}/#/`);
@@ -164,7 +165,7 @@ try {
   check(await answers(), 'fake agent runs on hub machine');
 
   const openDialog = async () => {
-    await page.goto(`${origin}/#/machines/hubnode`);
+    await page.goto(`${origin}/#/machines/hubnode/updates`);
     await page.keyboard.press('Escape');
     const card = page.locator('#machine-hubnode');
     await card.waitFor();
