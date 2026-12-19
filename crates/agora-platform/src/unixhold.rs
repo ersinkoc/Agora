@@ -1566,6 +1566,7 @@ mod tests {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         };
         let t = HeldTerminal::start(&cfg).unwrap();
         let r = t.start_reader().unwrap();
@@ -1592,6 +1593,7 @@ mod tests {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         };
         let t = HeldTerminal::start(&cfg).unwrap();
         let r = t.start_reader().unwrap();
@@ -1629,6 +1631,7 @@ mod tests {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         }
     }
 

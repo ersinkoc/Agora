@@ -1043,7 +1043,7 @@ All additions; nothing published changed.
   signalled. `agent.stop` of any interrupted agent succeeds: when its old process has ended meanwhile nothing is signalled, and it is
   announced again without `still_running`, so clients offer Resume and Start again. Not on Windows, where a node's agents end with it.
   A terminal agent's process is also written down as it is spawned, before the start is answered (t-6465, the node's
-  `spawned-processes.json`, private, until the ledger holds it): a node killed before its next tick recorded the process leaves it found
+  `spawned-processes.json`, private, until the ledger holds it; on Linux before the agent's program runs, t-10976): a node killed before its next tick recorded the process leaves it found
   at the next start, as the interrupted agent's (`still_running`), or ended when the ledger says its agent was stopped or ended, holds
   no such agent, or holds another of its processes that still runs (each matched by pid, start time and boot, not by its name, which a
   launcher changes as it hands over to the agent's program, t-6472; a line in the node's log says so; one that still runs but could not

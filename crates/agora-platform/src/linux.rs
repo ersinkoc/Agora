@@ -3204,6 +3204,7 @@ mod held_output_tests {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         })
         .unwrap();
         let end = Instant::now() + Duration::from_secs(10);
@@ -6820,7 +6821,7 @@ pub(crate) fn write_root_update_status(path: &std::path::Path, contents: &[u8]) 
     if path.file_name() != Some(std::ffi::OsStr::new("status.json")) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    super::write_private_with(path, contents, |temporary, path| {
+    super::write_private_with(path, contents, true, |temporary, path| {
         let file = super::open_read_no_follow(temporary)?;
         file.set_permissions(fs::Permissions::from_mode(0o644))?;
         file.sync_all()?;

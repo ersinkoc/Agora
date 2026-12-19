@@ -3,16 +3,23 @@
 //! The ledger takes an agent's process from the supervision tick after the agent is in its place (ADR-0060,
 //! `daemon::workers::record_new_processes`), so a node killed (`kill -9`) between a terminal agent's spawn and that tick left the
 //! process running with no record. Every terminal spawn ([`crate::supervisor::ProcessHook`]) is noted here before it returns, and
-//! written down before any answer: t-10692, the record's own writer makes the durable write without the supervisor's lock, and the start's
+//! written down before any answer: t-10692, the record's own writer makes the write without the supervisor's lock, and the start's
 //! answer waits for it ([`flush_noted`]). A row goes once the ledger has its pid, start time and boot, or once the process is gone. At the
 //! next start, [`reconcile`] looks at what is left: a process that still runs is the interrupted agent's (adopted into the ledger, listed
 //! as still running), or one whose agent was ended, forgotten or runs as another process, which is ended. A terminal sign-in's process
-//! is noted under the sign-in's own id (`signin-agent-N`, t-10842), never its agent's, and is ended (no node shows it any more). Only a
-//! kill between the spawn's return and the write (~13 ms) leaves one unrecorded; a start no one answers (a restart, a resume for mail)
-//! is written as soon, only not waited for.
+//! is noted under the sign-in's own id (`signin-agent-N`, t-10842), never its agent's, and is ended (no node shows it any more). A start
+//! no one answers (a restart, a resume for mail) is written as soon, only not waited for.
+//!
+//! t-10976: on Linux a node's own terminal start goes through the start step, and its process is written down (and on disk) before the
+//! step gets its plan, so before the agent's program runs ([`agora_platform::SpawnedHook`]): a node killed in between leaves a step that
+//! ends with nothing run. Elsewhere (macOS; Linux without the step) the row is written once the spawn returns, and a kill between that
+//! return and the write (well under a millisecond) leaves one unrecorded. A start through the holder needs neither: a take-up ends a
+//! held terminal it cannot adopt. Windows' own starts end with the node (its job object).
 //!
 //! One private file in the node's data folder, at most [`MAX_ROWS`] rows, written whole on each change (changes made during a write are
-//! written together next).
+//! written together next). t-10976: written without a sync ([`agora_platform::write_private_quick`]), a fraction of a millisecond: the
+//! record has to outlive the node being killed, which the kernel's copy does, never a power loss or a hard reset, which ends every
+//! process it could name (an empty or garbled file is read as nothing recorded).
 
 use std::cell::RefCell;
 use std::io;
@@ -42,7 +49,7 @@ pub struct Spawned {
 }
 
 /// The rows, kept in memory and written to the file by a thread of the record's own (t-10692): a change is made in memory, under the
-/// supervisor's lock when a spawn notes its process, and the file's durable write (~13 ms) is made by the writer without that lock.
+/// supervisor's lock when a spawn notes its process, and the file's write is made by the writer without that lock.
 /// Changes made while it writes are written together next (the latest rows win). Whoever answers a start waits, without the lock, for
 /// what its own thread noted ([`flush_noted`]), so the row is still on disk before any answer. Dropping the record writes what is left.
 pub struct SpawnRecord {
@@ -156,7 +163,7 @@ impl Shared {
         let Some(path) = &self.path else {
             return;
         };
-        let _ = agora_platform::write_private(path, encode(rows).as_bytes());
+        let _ = agora_platform::write_private_quick(path, encode(rows).as_bytes());
     }
 }
 
@@ -774,9 +781,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// t-6714 (1): what the spawn record's durable write costs, the part of a start made under the supervisor's lock by a terminal agent
+    /// t-6714 (1): what the spawn record's write costs, the part of a start made under the supervisor's lock by a terminal agent
     /// started in a folder and by a sign-in's terminal, by hand (`--ignored measure_a_note --nocapture`): one `note` against a record
-    /// in a real folder, a few rows already in it.
+    /// in a real folder, a few rows already in it; and (t-10976) a note with the wait for its write, what a start's answer waits for.
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn measure_a_note_in_a_file_backed_record() {
@@ -804,12 +811,30 @@ mod tests {
         }
         r.flush();
         each.sort();
-        // t-10692: a note is made in memory; the durable write is the writer's, which the answer waits for unlocked.
+        // t-10692: a note is made in memory; the write is the writer's, which the answer waits for unlocked.
         eprintln!(
             "note: median {:?}, p90 {:?}, max {:?} over {n}",
             each[each.len() / 2],
             each[each.len() * 9 / 10],
             each[each.len() - 1]
+        );
+        let mut written = Vec::new();
+        for i in 0..n {
+            let at = std::time::Instant::now();
+            r.note(
+                &AgentId::new("agent-9"),
+                proc(1000, "fake"),
+                1000 + u64::from(i),
+            );
+            flush_noted();
+            written.push(at.elapsed());
+        }
+        written.sort();
+        eprintln!(
+            "note and its write: median {:?}, p90 {:?}, max {:?} over {n}",
+            written[written.len() / 2],
+            written[written.len() * 9 / 10],
+            written[written.len() - 1]
         );
         let _ = std::fs::remove_dir_all(&d);
     }

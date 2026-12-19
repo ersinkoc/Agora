@@ -1166,6 +1166,7 @@ fn start_piped_through(
         None,
         ruleset.as_ref(),
         passed.as_ref().map(AsRawFd::as_raw_fd),
+        None,
     )?;
     drop(passed);
     child.stdin = Some(std::process::ChildStdin::from(std::os::fd::OwnedFd::from(
@@ -1530,6 +1531,7 @@ pub(crate) fn start_child_with(
             held,
             ruleset.as_ref(),
             passed.as_ref().map(AsRawFd::as_raw_fd),
+            config.spawned.as_ref(),
         )?;
         // t-4050: the master of the agent's own terminal, when the step made one in its terminal space.
         return Ok((Started::Child(child), File::from(own.unwrap_or(master))));
@@ -3488,6 +3490,7 @@ mod writer_slot_tests {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         }
     }
 

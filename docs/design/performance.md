@@ -2086,6 +2086,23 @@ A start's own latency is unchanged: it still waits for its write, only no longer
 at the put-back, under the lock, so it can now go out up to one write (~13 ms) before its row is on disk. A node killed in that window
 leaves the process unrecorded, which is the same instant as before: the spawn has returned and the write is not done.
 
+**The spawn record is written without syncs, and on Linux before the agent runs (t-10976, 2026-12-19).** The record only has to
+outlive the node being killed, which the kernel's copy of a write does; a power loss or a hard reset ends every process it could
+name, and the boot id tells such rows apart. So it is written with `write_private_quick` (a private file renamed over the old one, no
+sync of the file or its folder): this drops t-10692's durable-write wait. On Linux a node's own terminal start goes through the start
+step, which runs nothing before it has its plan: the node writes the row, and waits for it, after the step exists and before its plan
+(`PtyConfig::spawned`), so the agent's program never runs unrecorded. That wait is under the lock for a launch that spawns under it
+(an AgentLaunch in place): one quick write. Measured on gmktec (debug build, own scopes):
+
+| | Before (synced write) | After (quick write) |
+| --- | ---: | ---: |
+| A note and the wait for its write, p50 (`measure_a_note_in_a_file_backed_record`, 200) | 12.7–12.8 ms | 0.12 ms (p90 0.17, max 0.44) |
+| The answer's wait for the row, lock let go, p50 (`measure_the_lock_held_by_a_terminal_folder_launch`, 40 × 2) | 12.7–12.8 ms | 0.36 ms |
+| Lock held per launch with the record on disk, p50, in place / separate worktree | 4.6–4.9 / 4.4–4.8 ms | 4.1 / 4.2 ms |
+
+So a terminal start is answered about 12 ms sooner. The fork path (macOS; a test build on Linux) writes the row once the spawn
+returns, as before, only quicker: the instant a kill leaves a process unrecorded there is now about 0.1 ms (`docs/backlog/follow-ups.md`).
+
 **A start's manifest reload (t-10929, 2026-12-19).** Before each `agent.start` (and `agent.kinds`, a launch, resume, restart and the
 prompt launches) the node read its manifests again: all 48 kinds parsed, and every kind's detectors built under the supervisor's
 lock. In a debug build under CPU load that was about 90% of a start's time (t-10916, `docs/backlog/follow-ups.md`). Now a reload

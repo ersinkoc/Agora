@@ -173,10 +173,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   checks start time before and after the membership lookup. A small race remains in that fallback. In the 2026-12-18
   measurement, the first PID reuse followed 98,446 process starts (62 s at 1,580 starts/s). An ended process also keeps
   its PID until its parent collects it. A job that calls `setsid` leaves the session and would need separate containment.
-- **A process a node killed mid-start may outlive it unrecorded, in one instant** (t-6088, narrowed by t-6465, 2026-12-12). Every
-  terminal spawn is now written down before it is answered (`spawn_record`; t-10692: by the record's writer, without the supervisor's
-  lock), and the next start adopts or ends what it names. Only a kill between `SpawnPlan::spawn` getting the process back and that write
-  (~13 ms; the pid is not known before the spawn) leaves one unrecorded.
+- **A process a node killed mid-start may outlive it unrecorded, in one instant, on macOS and on Linux without the start step**
+  (t-6088, narrowed by t-6465 and t-10976, 2026-12-19). Every terminal spawn is written down before it is answered (`spawn_record`), and
+  the next start adopts or ends what it names. On Linux the node's own starts go through the start step, which runs nothing before the
+  node wrote the row and sent its plan, so there is no such instant; Windows' own starts end with the node (its job object), and a
+  start through the holder is ended at take-up when it cannot be adopted. Left: a node's own start on macOS, and on Linux without the
+  step (a test build), where a kill between the spawn's return and the row's write (about 0.1 ms since t-10976's write without syncs)
+  leaves one unrecorded. Closing it there means a gate in the fork's `pre_exec`: `std`'s spawn returns only once the child ran its
+  program, so the child would send its own pid on a second pipe to a gate thread, which writes the row and lets it go on. That is more
+  unsafe code than the instant calls for now (agent-249, 2026-12-19); an environment scan was refused (it reads unrelated programs'
+  secrets, and the marker is inherited).
 - **A terminal agent started in a folder still spawns under the node's supervisor lock** (t-5903, t-6088, t-10623, 2026-12-18). Every
   adapter agent's start, resume, restart and stop, and a terminal agent's AgentStart, resume and restart, run their process's start
   or end without the lock since t-6088 (A, B1–B3b, B1b, B1c). A terminal agent's AgentLaunch and a terminal helper an agent starts

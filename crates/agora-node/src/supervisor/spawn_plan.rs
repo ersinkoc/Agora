@@ -252,12 +252,27 @@ impl SpawnPlan {
             None
         };
         let before = SystemTime::now();
+        let before_ms = before
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let stamp = planned.stamp;
         // t-6465: the process is written down before the spawn returns (so before any answer), whoever started it.
         let told = planned.spawned.clone().map(|hook| {
             let id = planned.recorded_as.clone();
             (hook, id.unwrap_or_else(|| planned.id.clone()))
         });
+        // t-10976: where the start can say the pid before the agent's program runs (Linux, through the start step), it is written
+        // down then, and on disk before the program runs: a node killed in between leaves a step that ends, never an agent of no
+        // record. Elsewhere the spawn's return below writes it, as before.
+        let noted_early = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Some((hook, id)) = &told {
+            let (hook, id, noted) = (Arc::clone(hook), id.clone(), Arc::clone(&noted_early));
+            planned.cfg.spawned = Some(agora_platform::SpawnedHook(Arc::new(move |pid| {
+                hook(&id, pid, before_ms);
+                crate::spawn_record::flush_noted();
+                noted.store(true, std::sync::atomic::Ordering::SeqCst);
+            })));
+        }
         // t-10311: a forked run's id is written down before its process exists, so a node that ends before its tick records the run
         // still left it for the node that takes the run up.
         let fork =
@@ -283,10 +298,9 @@ impl SpawnPlan {
             }
         }
         if let (Ok(t), Some((hook, id))) = (&started, told) {
-            let before_ms = before
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            hook(&id, t.pid(), before_ms);
+            if !noted_early.load(std::sync::atomic::Ordering::SeqCst) {
+                hook(&id, t.pid(), before_ms);
+            }
         }
         started.map(|t| {
             let t = t.with_native_session_hooks(native_session_hooks);

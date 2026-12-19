@@ -512,3 +512,87 @@ fn a_confined_start_the_holder_cannot_take_runs_here_confined_and_one_whose_ask_
     assert!(!asked);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// t-10976: the "node" of [`a_node_killed_before_the_steps_plan_leaves_no_agent_running`], run as this test binary again: it starts
+/// a shell through the real step that writes `ran` at once, and is told the step's pid. When `die` is set it writes the pid down and ends
+/// at once (a node killed in that instant: its end of the step's socket closes before any plan was sent). Otherwise it waits a moment
+/// in the hook and writes down whether the shell had run by then (`seen`: `ran` or `not yet`), then lets the start go on.
+#[cfg(target_os = "linux")]
+fn step_node(dir: &Path, die: bool) {
+    let ran = dir.join("ran");
+    let mut cfg = sh(&format!("echo yes > '{}'", ran.display()));
+    let (pid_file, seen) = (dir.join("pid"), dir.join("seen"));
+    cfg.spawned = Some(agora_platform::SpawnedHook(std::sync::Arc::new(
+        move |pid| {
+            std::fs::write(&pid_file, pid.to_string()).unwrap();
+            if die {
+                std::process::exit(0);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            let by_then = if ran.exists() { "ran" } else { "not yet" };
+            std::fs::write(&seen, by_then).unwrap();
+        },
+    )));
+    let pty = spawn_through_step(&cfg, None, agora()).unwrap();
+    let _ = output(pty);
+}
+
+/// t-10976: a start through the step tells its caller the step's pid before the step has its plan, so the agent's program runs only
+/// after the caller is done with it (it had not run while the caller waited in the hook, and runs once it returns), and a caller
+/// killed in between leaves a step that ends with nothing run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_node_killed_before_the_steps_plan_leaves_no_agent_running() {
+    const ROLE: &str = "AGORA_TEST_STEP_NODE";
+    if let Some(dir) = std::env::var_os(ROLE) {
+        let die = std::env::var_os("AGORA_TEST_STEP_NODE_DIES").is_some();
+        step_node(Path::new(&dir), die);
+        return;
+    }
+    for die in [true, false] {
+        let dir = scratch(if die { "node-dies" } else { "node-lives" });
+        let mut node = std::process::Command::new(std::env::current_exe().unwrap());
+        node.args([
+            "--exact",
+            "a_node_killed_before_the_steps_plan_leaves_no_agent_running",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ROLE, &dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+        if die {
+            node.env("AGORA_TEST_STEP_NODE_DIES", "1");
+        } else {
+            node.env_remove("AGORA_TEST_STEP_NODE_DIES");
+        }
+        assert!(node.status().unwrap().success());
+        let pid: u32 = std::fs::read_to_string(dir.join("pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while Path::new(&format!("/proc/{pid}")).exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A moment more for a program that would still write.
+        std::thread::sleep(Duration::from_millis(300));
+        let ran = dir.join("ran").exists();
+        let seen = std::fs::read_to_string(dir.join("seen")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        if die {
+            assert!(
+                !Path::new(&format!("/proc/{pid}")).exists(),
+                "the step outlived its node"
+            );
+            assert!(!ran, "the agent's program ran although its node died first");
+        } else {
+            assert_eq!(
+                seen, "not yet",
+                "the agent's program ran before its node was told its pid"
+            );
+            assert!(ran, "the agent's program did not run with its node alive");
+        }
+    }
+}

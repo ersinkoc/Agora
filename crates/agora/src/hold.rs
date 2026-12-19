@@ -1119,6 +1119,7 @@ impl Holder {
             identity: None,
             env_remove: s.env_remove.clone(),
             pass: pass.cloned(),
+            spawned: None,
         };
         let started = if terminal_agent {
             HeldTerminal::start_agent(&config)
@@ -1470,6 +1471,7 @@ mod tests {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         };
         let term = HeldTerminal::start(&config).unwrap();
         Agent {

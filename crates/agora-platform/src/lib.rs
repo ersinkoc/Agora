@@ -1943,10 +1943,20 @@ pub fn close_to_others(path: &std::path::Path) -> io::Result<()> {
 /// existing file: `0600` on Unix; on Windows a protected ACL for the user and SYSTEM, so a folder that lets other users in
 /// (a data volume's default ACL) does not reach the file.
 pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
-    write_private_with(path, contents, |temporary, path| {
+    write_private_with(path, contents, true, |temporary, path| {
         std::fs::rename(temporary, path)?;
         sync_parent_dir(path);
         Ok(())
+    })
+}
+
+/// t-10976: [`write_private`] without its syncs: private and whole in the same way (written beside `path` and renamed over it), but
+/// neither the file nor its folder is synced, so it costs a fraction of a millisecond, not a disk's flush. What it wrote survives the
+/// writing process being killed (the kernel has it), not a power loss or a hard reset, which may leave the old file, an empty one or
+/// none: only for a record nothing outlives such a loss to need, and whose reader takes an empty or garbled file as nothing recorded.
+pub fn write_private_quick(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
+    write_private_with(path, contents, false, |temporary, path| {
+        std::fs::rename(temporary, path)
     })
 }
 
@@ -1955,11 +1965,11 @@ pub fn write_private(path: &std::path::Path, contents: &[u8]) -> io::Result<()> 
 pub fn write_private_durable(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
-        write_private_with(path, contents, unix::rename_replace_durable)
+        write_private_with(path, contents, true, unix::rename_replace_durable)
     }
     #[cfg(windows)]
     {
-        write_private_with(path, contents, windows::rename_replace_durable)
+        write_private_with(path, contents, true, windows::rename_replace_durable)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1990,6 +2000,7 @@ pub fn rename_replace_durable(from: &std::path::Path, to: &std::path::Path) -> i
 fn write_private_with(
     path: &std::path::Path,
     contents: &[u8],
+    sync_file: bool,
     publish: impl FnOnce(&std::path::Path, &std::path::Path) -> io::Result<()>,
 ) -> io::Result<()> {
     #[cfg(any(unix, windows))]
@@ -2013,7 +2024,9 @@ fn write_private_with(
             #[cfg(windows)]
             let mut f = windows::create_private_new(&tmp, 0)?;
             f.write_all(contents)?;
-            f.sync_all()?;
+            if sync_file {
+                f.sync_all()?;
+            }
             // Windows cannot rename a file that is still open.
             drop(f);
             publish(&tmp, path)
@@ -2026,7 +2039,7 @@ fn write_private_with(
     #[cfg(not(any(unix, windows)))]
     {
         {
-            let _ = publish;
+            let _ = (publish, sync_file);
             std::fs::write(path, contents)
         }
     }
@@ -3138,6 +3151,22 @@ pub struct PtyConfig {
     pub env_remove: Vec<String>,
     /// ADR-0162 (b): bytes the process reads from one inherited descriptor, whose number its variable names ([`pass_bytes`]).
     pub pass: Option<PassedFd>,
+    /// t-10976: told the process's pid once it exists and before the program `argv` names runs, where a start can tell it then.
+    pub spawned: Option<SpawnedHook>,
+}
+
+/// t-10976: what a start calls with its process's pid in the instant between that process's creation and its program's run, so the
+/// caller writes the process down before anything of the program's runs: a caller that is killed before it is done leaves a
+/// process that never runs it. Called only where the start can (Linux through the start step: the step exists, and waits for its
+/// plan, which is sent once this returns); elsewhere never, and the caller learns the pid when the start returns, as before. Called at
+/// most once, on the starting thread. A start that fails after it was called has a process that ran nothing and was ended.
+#[derive(Clone)]
+pub struct SpawnedHook(pub std::sync::Arc<dyn Fn(u32) + Send + Sync>);
+
+impl std::fmt::Debug for SpawnedHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SpawnedHook")
+    }
 }
 
 /// ADR-0162 (b): the most bytes [`pass_bytes`] takes, a login's size (ADR-0084's `MAX_VALUE`), well below every system's pipe buffer, so
@@ -4102,6 +4131,7 @@ impl PtyConfig {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         }
     }
 }

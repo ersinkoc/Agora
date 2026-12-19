@@ -165,6 +165,7 @@ impl Screen {
             identity: None,
             env_remove: Vec::new(),
             pass: None,
+            spawned: None,
         })
         .unwrap();
         Self {

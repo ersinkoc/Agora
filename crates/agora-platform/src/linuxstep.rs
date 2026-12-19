@@ -645,6 +645,9 @@ impl Report {
 /// start, the step is reaped, and nothing ran. The child is the step's process, which became the agent: the node's own child.
 /// ADR-0160 Amendment A (t-6584 step 3): [`spawn`] and [`converse`], the halves a start through the holder uses apart (the holder
 /// spawns, the node converses).
+/// t-10976: `spawned` is told the step's pid (the agent's, once it `exec`s) after the step exists and before its plan is sent: the
+/// step runs nothing without its plan, so a node killed before `spawned` returned leaves a step that reads the end of its socket and
+/// ends, never an agent of no record.
 pub(crate) fn start(
     step: &std::path::Path,
     plan: &Plan,
@@ -652,12 +655,16 @@ pub(crate) fn start(
     held: Option<RawFd>,
     ruleset: Option<&crate::linux::Ruleset>,
     pass: Option<RawFd>,
+    spawned: Option<&crate::SpawnedHook>,
 ) -> io::Result<(std::process::Child, Option<OwnedFd>)> {
     if descriptors(&streams, held, ruleset, pass).len() != plan.descriptors() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     let (ours, theirs) = socket_pair()?;
     let mut child = spawn(step, theirs)?;
+    if let Some(hook) = spawned {
+        (hook.0)(child.id());
+    }
     match converse(&ours, plan, streams, held, ruleset, pass) {
         Ok(own) => Ok((child, own)),
         Err(e) => {

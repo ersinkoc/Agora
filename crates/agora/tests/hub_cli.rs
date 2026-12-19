@@ -2070,6 +2070,7 @@ fn the_screen_password_is_typed_twice_unseen_and_ctrl_c_stops_it() {
         identity: None,
         env_remove: Vec::new(),
         pass: None,
+        spawned: None,
     })
     .unwrap();
     let mut seen = String::new();
@@ -2106,6 +2107,7 @@ fn the_screen_password_is_typed_twice_unseen_and_ctrl_c_stops_it() {
         identity: None,
         env_remove: Vec::new(),
         pass: None,
+        spawned: None,
     })
     .unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
