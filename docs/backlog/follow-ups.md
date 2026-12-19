@@ -598,8 +598,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   anti-aliased rounded-corner edges while a dialog is open: the top bar's search box and its Ctrl O chip under the overlay, and the
   theme cards' corners and checked box inside the opaque dialog. Watch for two things. An `--update` run rewrites these six PNGs
   even when nothing changed, so commit only the baselines a change really moved. If a compare ever counts pixels here with no change
-  behind them, probe one variable at a time (viewport-only capture, an opaque overlay, Chromium raster flags) before any wider
-  threshold.
+  behind them, start from the probe below before any wider threshold. Probed 2026-12-19 (agent-1, t-10851's session, Mac Docker on
+  arm64, 3 `--update` runs per variant, sha256 of the six PNGs; blackview not run, so the other 20 baselines are unchecked with the
+  flag): the same six differ there. A dialog snapped to whole pixels (no half-pixel `translate(-50%)`), no dialog shadow, and
+  transitions and animations off all stay unstable. An opaque overlay (the dialog's own pixels unchanged) makes all six byte-identical,
+  so the variation is the page under the translucent `.kit-overlay` (70 % `surface-0` with `backdrop-blur-sm`) when composited. Of the
+  Chromium flags, `--disable-partial-raster` alone (in `chromium.launch` args of `scripts/visual-regression.mjs`) makes all six
+  byte-identical in 3 runs; `--num-raster-threads=1`, `--disable-gpu-rasterization`, lcd text and Skia runtime opts alone do not. Left
+  as is (leader, 2026-12-18): the compare counts 0 pixels. If it ever matters: add that one flag, then Docker-visual on blackview and
+  check that all 26 stay at 0 px before committing it.
 - `scripts/e2e-team-chat-reload.mjs` failed once in agent-113's local-ci at dcf76d723 (blackview, 2026-12-07). The run used a
   clean clone with its own target, with other cargo runs going beside it. The error was "no relay socket for agent-1" after
   `relaySocket`'s 15 s wait: the fake agent's relay never listened. A fresh rerun on dcc3e76a2 passed 8/8, and CI's web job
