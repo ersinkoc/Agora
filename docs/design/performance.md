@@ -836,6 +836,9 @@ suggests where to look: the first `git.exe` launches and Defender's first scan o
 [ADR-0022 Amendment B](../adr/0022-performance-budgets.md#amendment-b-linux-release-size-and-cli-optimization)
 sets a Linux limit of 41,000,000 bytes before packaging. The published `release-lto` build optimizes only the
 `agora` entry package for size (`opt-level = "s"`). The TUI and all other packages stay at level 3.
+Under fat LTO that is not what happens: the link-time pass over the whole program runs at the entry package's level, so every
+crate's code is in effect at `s` ([ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again),
+Proposed, t-10866). The board draw measured through such a link is 1.6 % slower than with no override, inside the 3 % tolerance.
 With package overrides, Cargo 1.99.1, pinned in `rust-toolchain.toml`, needs explicit `strip = true` to
 preserve symbol stripping. Local `--release` builds and ordinary benchmarks keep their previous settings.
 
@@ -907,6 +910,21 @@ The next two workspace increases were `agora_protocol` (+18,464) and `agora_adap
 Within `core`, slice sort symbols naming `local_board::Row` grew from 20,397 to 51,262 bytes.
 One stable sort specialization used by `LocalBoards::handover_rows` accounts for 22,898 bytes
 in 0.3.86. These bytes are already included in the table.
+
+[Release 0.3.87](https://github.com/ersinkoc/Agora/releases/tag/v0.3.87) (`886991040`, t-10866) is further over. Both Linux
+executables, the AppImage and the .deb match their SHA-256 files and verify against the release key; the x86_64 executable passed
+all 17 smoke checks.
+
+| Linux target | Published bytes | Relative to 41,000,000 bytes |
+| --- | ---: | ---: |
+| `x86_64-unknown-linux-gnu` | 41,380,600 | 380,600 over |
+| `aarch64-unknown-linux-gnu` | 35,345,904 | 5,654,096 below |
+
+The x86_64 download grew 266,624 bytes from 0.3.86, mostly `.text` (+214,784), then `.rodata` (+28,672), `.eh_frame` (+12,872)
+and `.gcc_except_table` (+7,532). Unstripped local builds of 0.3.85 and `4acbb1760` (as above) put the code growth since 0.3.85 at
+535,228 bytes: `agora_node` +174,956, `core` +88,875, `prost` +41,866, `agora` +40,901, `agora_hub` +38,432, `agora_adapters`
++33,868, `agora_protocol` +28,326. By module it is spread over about a dozen of 10–35 KB each. The options, `z` on the entry package
+measured against `s`, are in ADR-0022 Amendment C.
 
 Release profile comparison (t-6240) used v0.3.68 (`75307e476`), Rust 1.99.1, and the same embedded web build within each pair.
 Sizes are raw binary bytes before any release signing or packaging.

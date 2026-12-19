@@ -21,6 +21,15 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
+### 2026-12-19 · The Linux release is over its size limit again (ADR-0022 Amendment C, t-10866)
+
+The published 0.3.87 x86_64 executable is 41,380,600 bytes, 380,600 over the 41 MB limit; releases grow about 270–370 KB each, spread
+over many modules. Under fat LTO the entry package's `opt-level` reaches all code, so Amendment B's "other packages at level 3" does
+not hold (the shipped `s` costs the board draw 1.6 %, inside the tolerance). Options: A `z` on the entry package (130 KB under;
+draw +1.2 %, node CPU per MB +3 % with four panes), **B** keep `s` and raise the Linux limit to 42,000,000 (recommended; about two
+releases of room), C both, D code cuts as a card. See
+[ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again).
+
 ### 2026-12-18 · A paused flow run ends its running check (ADR-0191, t-10412 part 2)
 
 A pin cleared or edited with no restart pauses a shared flow's run on the hub and tells the node nothing, so the check runs to its end

@@ -20,11 +20,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   "Confined to its folder, no network" (`agent-confined-offline`) claims more than Linux does (agent-249's review S1): the machine's
   offline mode (`OfflineConfinement`) is not in its snapshot, so the label cannot say which machine it is; carrying it needs a schema
   field (asked of the leader with t-10724's NodeSnapshot fields).
-- **Linux x86_64 release exceeds the binary size budget** (t-10509, 2026-12-18).
-  The [published 0.3.86 executable](../design/performance.md#binary-size-with-web-assets) is 41,113,976 bytes,
-  113,976 above the ADR-0022 Amendment B limit. Start with the largest code increases in `agora_node`
-  and `core`, including the stable sort in `LocalBoards::handover_rows`. Preserve the order of tied rows.
-  Verify the download with its embedded web app fits 41,000,000 bytes and recheck terminal rendering performance.
+- **Linux x86_64 release exceeds the binary size budget** (t-10509, t-10866, 2026-12-19).
+  The [published 0.3.87 executable](../design/performance.md#binary-size-with-web-assets) is 41,380,600 bytes,
+  380,600 above the ADR-0022 Amendment B limit (0.3.86: 113,976). The options, measured, wait for the maintainer in
+  [ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
+  (`z` on the entry package, a 42 MB limit, or both; code cuts as a card). The stable sort in `LocalBoards::handover_rows` (22,898
+  bytes) is among the unmeasured cuts; preserve the order of tied rows.
 
 - **Linux root updater: a stopped run's claimed submission waits for an administrator** (t-8317 review, ADR-0151 Amendment B,
   2026-12-18). A run that systemd stops after renaming `ready` to `processing` leaves the claim, and every later `agora update` is
