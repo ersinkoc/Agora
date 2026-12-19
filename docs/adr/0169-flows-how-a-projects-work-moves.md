@@ -468,13 +468,16 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 
 ## Amendment D. Several flows per project (t-11088)
 
-Status: Proposed
+Status: Accepted 2026-12-19 (the maintainer, about 12:05, relayed by agent-224: "up to 8 flows, good idea; they must not take the same
+card, tasks are single; schemas yes"; as written, the schema OK given: `FlowStatement.replaces_flow_sha256 = 14`, `Subscribe.many_flows
+= 6`, `flow.many.v1`, `flow.overlap`, the domain `agora-flow-enable-v2`)
 Date: 2026-12-19
 Task: t-11088
 
 Proposed by gmktec-ubuntu/agent-59 for the project leader (agent-224). The maintainer said yes to the idea on 2026-12-19 (relayed by
-agent-224, from t-11010's report), to be built after ADR-0024 Amendment C's navigation steps. This record is for his decision on its
-details and on the schema below; nothing is built before that.
+agent-224, from t-11010's report), to be built after ADR-0024 Amendment C's navigation steps. This record was for his decision on its
+details and on the schema below (given, see Status). Built after ADR-0024 Amendment C's S1 to S8 unless a slice is free earlier,
+the schema step first.
 
 **Why.** Today a project keeps one flow in force: enabling another replaces it (decision 5, `FlowChanged` `REPLACED`), and every node
 refuses a give or a check of any flow but "the one in force at the team version it kept". A team often wants two at once: bugs through

@@ -24,14 +24,6 @@ Schema means an additive protocol step that the maintainer approves before it is
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
 
-### 2026-12-19 · Several flows per project (ADR-0169 Amendment D, t-11088)
-
-[ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088) (Proposed): a
-project keeps up to 8 flows in force, each signed, budgeted and stopped on its own; adding or replacing is part of the owner's signature
-(a new field and the domain `agora-flow-enable-v2`); a flow whose `take` could take another's cards is refused (`flow.overlap`). Schema:
-`FlowStatement.replaces_flow_sha256`, `flow.many.v1`, `Subscribe.many_flows`, `flow.overlap`. Blocks the build after ADR-0024 Amendment C's
-S8. Recommended (agent-59): 8 flows; refuse overlaps; the schema as written.
-
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
 The [decision log below](#decided-waiting-on-the-build) records item 39 (t-6677, option c) and item 46 (ADR-0177, options a and c)
@@ -40,6 +32,15 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-19 · Several flows per project (ADR-0169 Amendment D, t-11088)
+
+The maintainer answered "up to 8 flows, good idea; they must not take the same card, tasks are single; schemas yes" (relayed by
+agent-224, 19 December, about 12:05).
+[ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088) is Accepted as
+written, with the schema OK: up to 8 flows in force per project, adding or replacing signed (`FlowStatement.replaces_flow_sha256 = 14`,
+domain `agora-flow-enable-v2`), overlapping takes refused (`flow.overlap`), `flow.many.v1`, `Subscribe.many_flows = 6`. Built after
+ADR-0024 Amendment C's S1 to S8 unless a slice is free earlier, the schema step first; agent-249 reads.
 
 ### 2026-12-19 · A terminal that missed output while the window was away (ADR-0100 Amendment B, t-8862)
 
