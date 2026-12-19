@@ -256,3 +256,9 @@ measurements above run before slice 4 claims a system.
   their own runs; until each passes, that system is not claimed as supported. Slice 5 (this commit): threat-model T160, ADR-0048
   Amendment I, the manual's preview row, the changelog line.
 
+- **Fix found by the native runs (slice 2's `Sec-Fetch-Site` rule refused the window's own first load).** The shell's connect screen is
+  `tauri://localhost`, another site, and moves the window to the tunnel with a top-level navigation that carries `Sec-Fetch-Site: cross-site`; the
+  tunnel answered it `403`, so the window was an empty document until a reload (seen on macOS WKWebView and WebKitGTK; Chrome and Playwright's
+  WebKit never saw it because the e2e starts on the tunnel). The tunnel's own entry now also takes a cross-site `GET` navigation into a
+  document (the page that started it cannot read the answer); a mirror, frames, subresources, other methods and every same-site request
+  from a preview page are still refused. Unit test `the_connect_screens_navigation_loads_and_no_other_page_request_does`.

@@ -144,8 +144,10 @@ const FORBIDDEN: &[u8] =
 /// - `none` and `same-origin`, or no such field (an older webview: the `Origin` check stands alone): allowed;
 /// - `same-site` only when `navigation` is allowed and it is a `GET` navigation into a frame or a document (what the window's frame
 ///   of a mirror does), the hub's own rule for a preview's port;
+/// - `cross-site` only when `entry` is set (the tunnel's own first request, not a mirror's) and it is a `GET` top-level navigation
+///   into a document: the shell's connect screen moving the window to the tunnel;
 /// - anything else: refused.
-fn fetch_site(head: &[u8], navigation: bool) -> bool {
+fn fetch_site(head: &[u8], navigation: bool, entry: bool) -> bool {
     let Ok(text) = std::str::from_utf8(head) else {
         return false;
     };
@@ -169,6 +171,15 @@ fn fetch_site(head: &[u8], navigation: bool) -> bool {
                     field("sec-fetch-dest").as_deref(),
                     Some("iframe" | "document")
                 )
+        }
+        // The window's own first load: the shell's connect screen (`tauri://localhost`, another site) moves the window to the tunnel
+        // with a top-level GET navigation. A response to a navigation is not readable by the page that started it, so only the
+        // tunnel's entry takes it, and never a frame, a subresource or another method.
+        Some("cross-site") => {
+            entry
+                && text.starts_with("GET ")
+                && field("sec-fetch-mode").as_deref() == Some("navigate")
+                && field("sec-fetch-dest").as_deref() == Some("document")
         }
         Some(_) => false,
     }
@@ -442,7 +453,7 @@ async fn open_with_limit(
                     return;
                 }
                 // ADR-0194: a page on a preview's mirror is the same site as this one: its requests to the tunnel are refused.
-                if !fetch_site(&first[..head_len], false) {
+                if !fetch_site(&first[..head_len], false, true) {
                     let _ = inbound.write_all(FORBIDDEN).await;
                     let _ = inbound.shutdown().await;
                     return;
@@ -814,6 +825,35 @@ mod tests {
         assert!(addressed_to_tunnel(
             b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
             80
+        ));
+    }
+
+    /// The shell's connect screen (another site) moves the window to the tunnel with a top-level navigation, which must load; nothing else
+    /// that is cross-site or same-site may (a previewed page on a mirror is the same site).
+    #[test]
+    fn the_connect_screens_navigation_loads_and_no_other_page_request_does() {
+        let head = |line: &str, site: &str, mode: &str, dest: &str| {
+            format!("{line} HTTP/1.1\r\nHost: 127.0.0.1:7000\r\nSec-Fetch-Site: {site}\r\nSec-Fetch-Mode: {mode}\r\nSec-Fetch-Dest: {dest}\r\n\r\n")
+        };
+        let entry = |l: &str, s: &str, m: &str, d: &str| {
+            fetch_site(head(l, s, m, d).as_bytes(), false, true)
+        };
+        assert!(entry("GET /", "cross-site", "navigate", "document"));
+        assert!(!entry("GET /", "cross-site", "navigate", "iframe"));
+        assert!(!entry("GET /", "cross-site", "cors", "empty"));
+        assert!(!entry("POST /", "cross-site", "navigate", "document"));
+        assert!(!entry("GET /", "same-site", "navigate", "document"));
+        assert!(!entry("GET /", "same-site", "cors", "empty"));
+        // A mirror never takes a cross-site request, navigation or not.
+        assert!(!fetch_site(
+            head("GET /", "cross-site", "navigate", "document").as_bytes(),
+            true,
+            false
+        ));
+        assert!(fetch_site(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:7000\r\n\r\n",
+            false,
+            true
         ));
     }
 

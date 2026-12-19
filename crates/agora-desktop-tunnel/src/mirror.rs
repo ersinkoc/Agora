@@ -200,7 +200,7 @@ async fn mirror_to(
                         let _ = inbound.shutdown().await;
                         return;
                     }
-                    if !fetch_site(head, true) {
+                    if !fetch_site(head, true, false) {
                         let _ = inbound.write_all(FORBIDDEN).await;
                         let _ = inbound.shutdown().await;
                         return;
