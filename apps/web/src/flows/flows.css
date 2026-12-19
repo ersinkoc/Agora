@@ -91,7 +91,6 @@
 .flow-template__step { width: 1.125rem; height: 1.125rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); }
 .flow-template__again { background: transparent; }
 .flow-template__step.flow-step__kind--check { background: var(--tint-accent); color: var(--accent); }
-.flow-template__step.flow-step__kind--ask { background: var(--tint-needs); color: var(--state-needs-you); }
 .flow-setup__text { width: 100%; min-height: 18rem; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); color: var(--text); padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; }
 .flow-setup__foot { position: sticky; bottom: -1.25rem; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; margin: 0 -1.25rem -1.25rem; padding: 0.75rem 1.25rem 1.25rem; border-top: 1px solid var(--border); background: var(--surface-raised); }
 .flow-setup__scroll-cue { flex: 1 0 100%; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0.25rem 0.625rem; margin-bottom: 0.25rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-caption); cursor: pointer; }
