@@ -1,0 +1,1 @@
+- Claude Code can have accounts of its own on a machine: `agora node account add`, sign it in with `agora node account login`, and `agora node account use` makes its new agents start with it. Each account keeps its login and sessions in a folder of its own, its agents' usage, Chat view and Continue read from there, and your own login outside Agora is not touched.

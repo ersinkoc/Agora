@@ -6,8 +6,12 @@
 > `agent.account_unavailable` (`no_isolation`, `missing`, `confined`, `unreadable`) instead of any fallback, on every start, restart and
 > resume. `status` runs the kind's `status` program for at most 15 s (no output kept); removal refuses while the account is chosen or an
 > agent of its kind runs or waits to be resumed (or the node cannot be asked); `<data>/accounts/audit.log` records each action by id and
-> kind. Not yet: a confined agent with an account (refused), the choice per launch from a window (a schema step), cached status, and any
-> shipped kind with `config_dir_env` (each needs a person's check on a real release).
+> kind. Not yet: a confined agent with an account (refused), the choice per launch from a window (a schema step), and cached status.
+> Shipped kinds with `config_dir_env` (t-6641): claude-code (`CLAUDE_CONFIG_DIR`), checked offline on a real release (an empty folder
+> reads as not signed in, the default login untouched); a person's check with two real accounts is still open. Its session and usage
+> globs start at `{config_dir}` (engine 43), so a run in an account is read in that account's folder, and a run whose account folder
+> is not a real folder now is not read at all. Its own status line command is still read from the ordinary configuration. codex waits
+> for its shared skills to follow the account's folder; antigravity, opencode and wrongstack name no variable yet.
 >
 > **Partly built (ADR-0084).** Built: one manifest field, `[accounts] credential_env`; the node's secret store (`agora node secret set|list|remove`, a
 > file per name under `<data>/secrets`, owner-only, on every system; the macOS Keychain is not used); the policy line `credentials.<kind> = NAME, ...`;

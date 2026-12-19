@@ -1235,3 +1235,52 @@ fn claude_code_and_codex_stand_by_in_stop_and_change_no_other_hook() {
     }
     assert_eq!(changed, 1);
 }
+
+/// ADR-0134 (t-6641): a shipped kind names the variable for its configuration folder only after it was checked on a real release that
+/// the tool keeps its whole login there, and once the node reads its session and usage files from the run's folder (engine 43). This
+/// list is the record of which kinds were; another kind joins it only with that check.
+#[test]
+fn only_the_checked_kinds_name_their_account_folder_variable() {
+    let mut named = Vec::new();
+    for entry in std::fs::read_dir(root()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "toml") {
+            let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            if let Some(var) = manifest
+                .accounts
+                .as_ref()
+                .and_then(|a| a.config_dir_env.clone())
+            {
+                // Its files are read where an account's run writes them.
+                for glob in [
+                    manifest
+                        .usage
+                        .as_ref()
+                        .and_then(|u| u.file.as_ref())
+                        .map(|f| &f.glob),
+                    manifest
+                        .session
+                        .as_ref()
+                        .and_then(|s| s.file.as_ref())
+                        .map(|f| &f.glob),
+                    manifest.sessions.as_ref().map(|s| &s.glob),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    assert!(
+                        glob.starts_with("{config_dir}/"),
+                        "{}: {glob}",
+                        manifest.kind
+                    );
+                }
+                named.push((manifest.kind.clone(), var));
+            }
+        }
+    }
+    named.sort();
+    assert_eq!(
+        named,
+        [("claude-code".to_string(), "CLAUDE_CONFIG_DIR".to_string())]
+    );
+}
