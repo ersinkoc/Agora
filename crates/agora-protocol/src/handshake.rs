@@ -352,6 +352,15 @@ pub const OPEN_URL_V1: &str = "open_url.v1";
 /// until the D2 build step.
 pub const BROWSER_SEEN_V1: &str = "browser.seen.v1";
 
+/// ADR-0197: this node measures each of its running agents (`AgentResources` events, `AgentSnapshot.resources`). A window shows an agent's
+/// CPU, memory and processes only from a node that offers it. Offered by the node; published to windows.
+pub const AGENT_RESOURCES_V1: &str = "agent.resources.v1";
+
+/// ADR-0197: this node runs agents' heavy jobs through its queue (the mesh tools `job_submit`, `job_status`, `job_wait`, `job_cancel`),
+/// sends `JobChanged`, and takes `JobCancel` and `JobTailRead`. The hub routes those two only to a node that offers it. Offered by the
+/// node; published to windows.
+pub const JOB_V1: &str = "job.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -449,6 +458,8 @@ pub const NAMED: &[&str] = &[
     BOARD_REVIEW_DEPS_V1,
     OPEN_URL_V1,
     BROWSER_SEEN_V1,
+    AGENT_RESOURCES_V1,
+    JOB_V1,
 ];
 
 /// What one side supports.

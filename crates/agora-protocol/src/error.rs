@@ -315,6 +315,15 @@ pub enum ErrorCode {
     FlowCheckRefused,
     /// ADR-0169 decision 4: the check ran past its time limit and was ended (`limit_s`).
     FlowCheckTimeout,
+    /// ADR-0197: the agent already has the most jobs waiting on its machine (`limit`, 4).
+    JobLimit,
+    /// ADR-0197: no such job on this machine, or it already ended (the caller named it).
+    JobUnknown,
+    /// ADR-0197: the job is another agent's (the caller named it); only its own agent or the owner ends it.
+    JobNotYours,
+    /// ADR-0197: the job cannot run here as asked (`reason`: the agent's confinement cannot be enforced for it, its folder is outside the
+    /// agent's checkout, or its arguments are refused).
+    JobRefused,
     /// ADR-0169 decision 5: the flow or team version the request names is not the one in force.
     FlowStaleVersion,
     /// ADR-0169 Amendment D (t-11088): a new flow's `take` step (`step`) could take the cards of a flow in force (`flow`, its name).
@@ -585,6 +594,10 @@ impl ErrorCode {
         ErrorCode::FlowPolicyOff,
         ErrorCode::FlowCheckRefused,
         ErrorCode::FlowCheckTimeout,
+        ErrorCode::JobLimit,
+        ErrorCode::JobUnknown,
+        ErrorCode::JobNotYours,
+        ErrorCode::JobRefused,
         ErrorCode::FlowStaleVersion,
         ErrorCode::FlowOverlap,
         ErrorCode::FlowTooMany,
@@ -834,6 +847,10 @@ impl ErrorCode {
             ErrorCode::FlowPolicyOff => "flow.policy_off",
             ErrorCode::FlowCheckRefused => "flow.check_refused",
             ErrorCode::FlowCheckTimeout => "flow.check_timeout",
+            ErrorCode::JobLimit => "job.limit",
+            ErrorCode::JobUnknown => "job.unknown",
+            ErrorCode::JobNotYours => "job.not_yours",
+            ErrorCode::JobRefused => "job.refused",
             ErrorCode::FlowStaleVersion => "flow.stale_version",
             ErrorCode::FlowOverlap => "flow.overlap",
             ErrorCode::FlowTooMany => "flow.too_many",
@@ -1096,6 +1113,10 @@ impl ErrorCode {
             ErrorCode::FlowPolicyOff => &["policy"],
             ErrorCode::FlowCheckRefused => &["reason"],
             ErrorCode::FlowCheckTimeout => &["limit_s"],
+            ErrorCode::JobLimit => &["limit"],
+            ErrorCode::JobUnknown => &[],
+            ErrorCode::JobNotYours => &[],
+            ErrorCode::JobRefused => &["reason"],
             ErrorCode::FlowStaleVersion => &[],
             ErrorCode::FlowOverlap => &["flow", "step"],
             ErrorCode::FlowTooMany => &["limit"],

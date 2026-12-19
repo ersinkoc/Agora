@@ -1363,9 +1363,9 @@ pub(crate) mod tests {
     #[test]
     fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
         use agora_protocol::v1::{
-            AgentReachChanged, AgentUnreadChanged, FlowPersonMessage, FlowUse, FlowUseChanged,
-            NodeResources, NodeTyping, NodeTypingMode, QuotaRouteObserved, TeamChanged,
-            WorkspaceHeldChanged,
+            AgentReachChanged, AgentResources, AgentUnreadChanged, BrowserGone, BrowserSeen,
+            FlowPersonMessage, FlowUse, FlowUseChanged, JobChanged, NodeResources, NodeTyping,
+            NodeTypingMode, OpenUrlOffered, QuotaRouteObserved, TeamChanged, WorkspaceHeldChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -1421,6 +1421,30 @@ pub(crate) mod tests {
                 task_id: "t-1".into(),
                 step_id: "tell".into(),
                 at_ms: 99,
+            }),
+            Body::OpenUrlOffered(OpenUrlOffered {
+                agent_id: "agent-44".into(),
+                offer_id: "o-1".into(),
+                ..Default::default()
+            }),
+            Body::BrowserSeen(BrowserSeen {
+                agent_id: "agent-44".into(),
+                browser_id: "b-1".into(),
+                ..Default::default()
+            }),
+            Body::BrowserGone(BrowserGone {
+                agent_id: "agent-44".into(),
+                browser_id: "b-1".into(),
+            }),
+            Body::AgentResources(AgentResources {
+                agent_id: "agent-44".into(),
+                cpu_permille: 120,
+                ..Default::default()
+            }),
+            Body::JobChanged(JobChanged {
+                job_id: vec![1; 16],
+                agent_id: "agent-44".into(),
+                ..Default::default()
             }),
         ];
         assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());

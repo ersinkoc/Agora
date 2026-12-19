@@ -53,6 +53,10 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
+    // agrees from their hub steps.
+    agora_protocol::handshake::AGENT_RESOURCES_V1,
+    agora_protocol::handshake::JOB_V1,
     // ADR-0196 (t-11156, the schema step): a program's open offered in the window, and a browser in an agent's tree; the node steps offer
     // them, the hub step agrees on them and sends `OpenUrlTake` and `BrowserClose`.
     agora_protocol::handshake::OPEN_URL_V1,

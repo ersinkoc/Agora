@@ -1,0 +1,16 @@
+{
+  "agentId": "x",
+  "cpuPermille": 1,
+  "memoryBytes": "1",
+  "memoryPeakBytes": "1",
+  "processes": 1,
+  "outliving": 1,
+  "children": [
+    {
+      "name": "x",
+      "ageS": "1",
+      "cpuPermille": 1
+    }
+  ],
+  "atMs": "1"
+}

@@ -1,0 +1,121 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0197 (t-11275): what each agent uses, and the heavy jobs Agora runs for agents on their machine.
+//
+// Carriage: `AgentResources` and `JobChanged` are `Event` arms (146, 147); the latest of each is in `AgentSnapshot.resources` (70) and
+// `NodeSnapshot.jobs` (36). `JobCancel` and `JobTailRead` are `CommandRequest` arms (236, 237); `JobTailRead` is answered by
+// `CommandOk.job_tail` (113), `JobCancel` by an empty `CommandOk`. Capabilities: `agent.resources.v1` (a node that measures its agents) and
+// `job.v1` (a node that runs jobs). The agents' own tools (`job_submit`, `job_status`, `job_wait`, `job_cancel`) are mesh tools
+// (docs/specs/mesh-tools.md), not messages here. Everything here is new; nothing published changed.
+
+// What one running agent uses on its machine, measured by its node off the hot paths and sent when it moves (ADR-0197 section 1).
+// Zero means "not measured" for a figure a system cannot read, never "none".
+message AgentResources {
+  // The node's own agent id (`agent-7`).
+  string agent_id = 1;
+  // The agent's share of all the machine's CPU time since the previous reading, 0..1000.
+  uint32 cpu_permille = 2;
+  // Resident memory of all its processes, counted once each, in bytes; and the most it has used since it started.
+  uint64 memory_bytes = 3;
+  uint64 memory_peak_bytes = 4;
+  // How many processes it has, and how many of them are no longer under its own process (they left its tree but stay in its scope or
+  // job: a daemon it started).
+  uint32 processes = 5;
+  uint32 outliving = 6;
+  // Its longest-running child processes, at most 3: the program's name only (never its arguments), untrusted text.
+  repeated ChildProcess children = 7;
+  // When the node read these figures, ms since the epoch.
+  uint64 at_ms = 8;
+}
+
+message ChildProcess {
+  // The program's name as the system reports it, at most 64 bytes; untrusted (an agent names its own programs), shown as text.
+  string name = 1;
+  // How long it has run, in seconds.
+  uint64 age_s = 2;
+  // Its share of all the machine's CPU time since the previous reading, 0..1000.
+  uint32 cpu_permille = 3;
+}
+
+// The kind of a job, which sets its slots on the machine (ADR-0197 section 2).
+enum JobClass {
+  JOB_CLASS_UNSPECIFIED = 0;
+  JOB_CLASS_BUILD = 1;
+  JOB_CLASS_TEST = 2;
+  JOB_CLASS_BROWSER = 3;
+  JOB_CLASS_BENCH = 4;
+}
+
+enum JobState {
+  JOB_STATE_UNSPECIFIED = 0;
+  // In the queue, not started yet (`waits_for` says why).
+  JOB_STATE_WAITING = 1;
+  JOB_STATE_RUNNING = 2;
+  // It ran to its end; `exit` says how.
+  JOB_STATE_DONE = 3;
+  // Ended by the runner: its time limit, or its node ended while it ran. Never a pass.
+  JOB_STATE_ENDED = 4;
+  // Cancelled by its agent or the owner.
+  JOB_STATE_CANCELLED = 5;
+}
+
+// Why a waiting job has not started.
+enum JobWaitsFor {
+  JOB_WAITS_FOR_UNSPECIFIED = 0;
+  // Every slot of its class is taken.
+  JOB_WAITS_FOR_SLOT = 1;
+  // The machine's CPU is too busy.
+  JOB_WAITS_FOR_CPU = 2;
+  // The machine's free memory is under the class's reserve.
+  JOB_WAITS_FOR_MEMORY = 3;
+  // An exclusive job runs, or this one is exclusive and others run.
+  JOB_WAITS_FOR_EXCLUSIVE = 4;
+}
+
+// A job's state as its node says it, sent each time it changes (ADR-0197 section 3). It never carries the job's command line or its
+// output: those stay with the agent and with a person who asks (`JobTailRead`).
+message JobChanged {
+  // 16 random bytes the node gives the job.
+  bytes job_id = 1;
+  // The node's own id of the agent whose job it is.
+  string agent_id = 2;
+  JobClass job_class = 3;
+  bool exclusive = 4;
+  JobState state = 5;
+  // While waiting: its place in the machine's queue (1 is next) and why it waits.
+  uint32 position = 6;
+  JobWaitsFor waits_for = 7;
+  // ms since the epoch; zero until known.
+  uint64 submitted_ms = 8;
+  uint64 started_ms = 9;
+  uint64 ended_ms = 10;
+  // Once it ended by itself (`DONE`): its exit code, or a negative signal number.
+  sint32 exit = 11;
+  // Its peak memory and its CPU time, once it ended.
+  uint64 memory_peak_bytes = 12;
+  uint64 cpu_ms = 13;
+  // The agent's short note on what it is, at most 200 bytes; untrusted text.
+  string note = 14;
+}
+
+// The owner ends a waiting or running job on a machine (ADR-0197 section 3). Owner only, routed by the hub to the job's node; not signed:
+// it only narrows (as `AgentStop` and `FlowStop`). An unknown or finished job is answered `job.unknown`.
+message JobCancel {
+  string node_id = 1;
+  bytes job_id = 2;
+}
+
+// A person reads the tail of a job's output (the owner, or one whose grant holds the job's project on that machine).
+message JobTailRead {
+  string node_id = 1;
+  bytes job_id = 2;
+}
+
+// The last bytes of a job's output, at most 4 KiB, with the node's known secret values replaced; untrusted text (the program's own).
+message JobTailReadResult {
+  string tail = 1;
+  // Older output was dropped to stay within the bound.
+  bool cut = 2;
+}

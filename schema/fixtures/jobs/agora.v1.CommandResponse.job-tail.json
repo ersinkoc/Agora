@@ -1,0 +1,9 @@
+{
+  "requestId": "r-32",
+  "ok": {
+    "jobTail": {
+      "tail": "test result: FAILED. 2083 passed; 1 failed\n",
+      "cut": true
+    }
+  }
+}

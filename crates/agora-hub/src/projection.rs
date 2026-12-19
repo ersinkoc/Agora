@@ -1078,6 +1078,9 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::WorkspaceHeldChanged(_)
         // ADR-0175 decision 6: how mail reaches an agent of the producer's own machine; it names no other node.
         | Body::AgentReachChanged(_)
+        // ADR-0197: what an agent of the producer's own machine uses, and a job it runs for one; they name no other node.
+        | Body::AgentResources(_)
+        | Body::JobChanged(_)
         // t-606: a pending sign-in of the producer's own machine; it names no other node.
         | Body::AgentSignInRequired(_)
         | Body::AgentSignInEnded(_)
@@ -2697,6 +2700,8 @@ impl View {
             Body::BroadcastPosted(_) => {}
             // ADR-0155 Amendment B (t-10723): a notice for the owner's open windows; the view keeps nothing of it.
             Body::TeamGiveRefused(_) => {}
+            // ADR-0197 (schema step): nothing is kept of an agent's resources or a node's jobs in the view until the hub step.
+            Body::AgentResources(_) | Body::JobChanged(_) => {}
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),

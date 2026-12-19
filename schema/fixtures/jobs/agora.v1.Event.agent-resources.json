@@ -1,0 +1,18 @@
+{
+  "producerId": "laptop",
+  "seq": "512",
+  "atMs": "1797678000000",
+  "agentResources": {
+    "agentId": "agent-7",
+    "cpuPermille": 184,
+    "memoryBytes": "2147483648",
+    "memoryPeakBytes": "3221225472",
+    "processes": 23,
+    "outliving": 1,
+    "children": [
+      { "name": "cargo", "ageS": "312", "cpuPermille": 170 },
+      { "name": "node", "ageS": "4100", "cpuPermille": 2 }
+    ],
+    "atMs": "1797678000000"
+  }
+}

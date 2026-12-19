@@ -368,6 +368,10 @@ flow-check_refused = This machine did not run the flow's check{ $reason ->
        *[other] .
     }
 flow-check_timeout = The flow's check ran longer than { $limit_s } seconds and was stopped.
+job-limit = You already have { $limit } jobs waiting on this machine. Wait until one starts.
+job-unknown = There is no such job on this machine, or it has already ended.
+job-not_yours = This job belongs to another agent.
+job-refused = This job cannot run here as asked ({ $reason }).
 flow-stale_version = The flow has changed since this was sent. Look at it again.
 flow-overlap = This flow could take the same tasks as { $flow }, which already runs (step { $step }). Give the two flows different labels.
 flow-too_many = This project already runs { $limit } flows. Stop one, or replace one with this flow.

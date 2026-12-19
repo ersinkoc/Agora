@@ -1,0 +1,16 @@
+{
+  "jobId": "AQID",
+  "agentId": "x",
+  "jobClass": "JOB_CLASS_BUILD",
+  "exclusive": true,
+  "state": "JOB_STATE_WAITING",
+  "position": 1,
+  "waitsFor": "JOB_WAITS_FOR_SLOT",
+  "submittedMs": "1",
+  "startedMs": "1",
+  "endedMs": "1",
+  "exit": 1,
+  "memoryPeakBytes": "1",
+  "cpuMs": "1",
+  "note": "x"
+}

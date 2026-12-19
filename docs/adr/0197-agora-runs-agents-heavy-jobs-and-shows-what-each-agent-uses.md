@@ -160,8 +160,9 @@ In the Machines place (ADR-0024 Amendment C), each machine:
 
 - **Load**: what ADR-0136 already shows, plus the jobs' share of it.
 - **Jobs**: running (agent, class, how long, its CPU and memory), waiting (agent, class, why it waits: "Waiting for memory"), and
-  the last 20 that ended (exit, duration), each opening its output's tail. The owner may cancel a waiting or running job (a signed
-  command, as every command that ends someone's work); an agent's own job is also cancelled by the agent.
+  the last 20 that ended (exit, duration), each opening its output's tail. The owner may cancel a waiting or running job (the
+  owner's command, not signed: it only narrows, as stopping an agent; see the build notes); an agent's own job is also cancelled by
+  the agent.
 
 On each agent (its pane's head and its row in Agents): CPU and memory now, its process count, and a small line of the last 10
 minutes
@@ -208,12 +209,12 @@ Words follow the UI vocabulary ("Jobs", "Waiting for memory", "Running", never "
 
 - **Schema (needs the maintainer's OK)**: events `AgentUsage` and `JobChanged { job_id, agent_id, class, state, position, waits_for,
   started_ms, ended_ms, exit, duration_ms }` (no output: the tail goes only to the agent and to a person who opens it, by request),
-  their latest copies in `AgentSnapshot` and `NodeSnapshot`, commands `JobCancel` (signed) and `JobTailRead`, capabilities
+  their latest copies in `AgentSnapshot` and `NodeSnapshot`, commands `JobCancel` (the owner's, not signed: it only narrows) and `JobTailRead`, capabilities
   `agent.usage.v1` and `job.v1`; the mesh tools above (`docs/specs/mesh-tools.md`); new error codes `job.limit`, `job.unknown`,
   `job.not_yours`, `job.refused` (the agent's confinement cannot be enforced for it).
 - **Security**: a job grants nothing: same user, the agent's confinement, the agent's checkout, no login variables, no other agent's
   job reachable. The tail is untrusted text (the program's own output) with secrets replaced before it leaves the node. Cancelling
-  another agent's job is the owner's alone, signed. A threat-model row is added in the runner's step (a job that tries to outlive its
+  another agent's job is the owner's alone (not signed: it only narrows, as `AgentStop`). A threat-model row is added in the runner's step (a job that tries to outlive its
   agent: its tree is ended at its time limit and at the node's end; one that hides from the tree is still in its scope on Linux and in
   its job object on Windows, and on macOS is caught by neither, which the row says).
 - **Performance**: the measurement is background work under ADR-0022's budget, measured per system before the decision (section 6);
@@ -262,3 +263,19 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
 3. Does a job wake an idle agent when it ends, under the wake setting the owner already has (recommended), or only when the agent
    waits for it?
 4. May the owner cancel any agent's job from the window (recommended), or only see them?
+
+## Build notes
+
+- **Step 1, the schema** (t-11275): `schema/agora/v1/jobs.proto` (`AgentResources`, `ChildProcess`, `JobChanged`, `JobCancel`,
+  `JobTailRead`, `JobTailReadResult`, enums `JobClass`, `JobState`, `JobWaitsFor`); Event 146 and 147, CommandRequest 236 and 237,
+  CommandOk 113, `AgentSnapshot.resources` 70, `NodeSnapshot.jobs` 36 (numbers given by agent-224 after ADR-0196's and ADR-0190
+  Amendment B's); `agent.resources.v1` and `job.v1` named, offered by nobody yet; error codes `job.limit`, `job.unknown`, `job.not_yours`,
+  `job.refused`; fixtures in `schema/fixtures/jobs/`. **One correction to section 3**: the owner's cancel is **not signed**. Ending a
+  job only narrows, as `AgentStop` and `FlowStop` do (ADR-0020 signs what widens), so `JobCancel` is the owner's, routed by the hub,
+  unsigned; the threat model's row in the runner's step says so. The maintainer agreed on 2026-12-19, about 14:45 ("imzasız olsun",
+  relayed by agent-224).
+- **Step 1 also gates the two events** (`agora_protocol::gated_events::GATED`: 146 under `agent.resources.v1`, 147 under `job.v1`), so a
+  hub that has not agreed gets them without their bodies and never refuses them.
+- **A name, not a meaning**: section 1's `AgentUsage` and `agent.usage.v1` are built as `AgentResources` (Event `agent_resources`,
+  `AgentSnapshot.resources`) and `agent.resources.v1`, because `agora.v1.AgentUsage` already names ADR-0033's tokens and cost per agent
+  (`UsageReportResult`); the new name matches the machine's own `NodeResources`.

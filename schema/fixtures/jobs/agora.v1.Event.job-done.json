@@ -1,0 +1,18 @@
+{
+  "producerId": "laptop",
+  "seq": "540",
+  "atMs": "1797678400000",
+  "jobChanged": {
+    "jobId": "AAECAwQFBgcICQoLDA0ODw==",
+    "agentId": "agent-7",
+    "jobClass": "JOB_CLASS_TEST",
+    "state": "JOB_STATE_DONE",
+    "submittedMs": "1797678001000",
+    "startedMs": "1797678090000",
+    "endedMs": "1797678400000",
+    "exit": 101,
+    "memoryPeakBytes": "5368709120",
+    "cpuMs": "1840000",
+    "note": "cargo test -p agora-node"
+  }
+}

@@ -893,6 +893,9 @@ impl Scope {
             Body::AgentReachChanged(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentSessionReported(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentUsageReported(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            // ADR-0197: an agent's resources and its jobs, as the agent: whoever sees it.
+            Body::AgentResources(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            Body::JobChanged(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentSessionOptions(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             // ADR-0090
             Body::AgentSessionConfig(e) => self.granted(self.agents.get(&q(&e.agent_id))),

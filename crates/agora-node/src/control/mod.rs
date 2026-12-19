@@ -834,6 +834,9 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::FlowCheckRun(_) => "flow.check_run",
         // ADR-0191: the writer's end of a check it asked for; taken from the hub's link only (the node step).
         Cmd::FlowCheckEnd(_) => "flow.check_end",
+        // ADR-0197: the owner's cancel of a job and a person's read of its tail; answered once the node runs jobs (the runner's step).
+        Cmd::JobCancel(_) => "job.cancel",
+        Cmd::JobTailRead(_) => "job.tail_read",
         // ADR-0196: an agent's offered address and a browser in its tree; answered from the node steps.
         Cmd::OpenUrlTake(_) => "open_url.take",
         Cmd::BrowserClose(_) => "browser.close",

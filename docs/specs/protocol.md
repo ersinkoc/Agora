@@ -3105,6 +3105,26 @@ again writes nothing. `agora hub machines rename ID "Name"` sends the command to
 - A window shows a machine by its display name, else its host name, else its id, with the host name and id beside it wherever a machine
   is chosen or acted on.
 
+### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
+
+Schema step built (t-11275); no node or hub offers the words yet. The messages are in `schema/agora/v1/jobs.proto`.
+- `AgentResources` (Event 146: `agent_id`, `cpu_permille` of all the machine's CPU, `memory_bytes`, `memory_peak_bytes`, `processes`,
+  `outliving`, at most 3 `children` with the program's `name`, `age_s` and `cpu_permille`, and `at_ms`), a node's own for its running
+  agents, under `agent.resources.v1`, sent when a figure moves (at most once every 10 s per agent). The latest is `AgentSnapshot.resources`
+  (70), cleared when the agent stops. A child's name is untrusted text and never carries arguments. Zero is "not measured".
+- `JobChanged` (Event 147: `job_id` of 16 bytes, `agent_id`, `job_class`, `exclusive`, `state`, while waiting its `position` and
+  `waits_for`, the `submitted_ms`, `started_ms` and `ended_ms`, a finished job's `exit`, `memory_peak_bytes` and `cpu_ms`, and the agent's
+  `note`), under `job.v1`, each time a job changes state; never its command line or output. `NodeSnapshot.jobs` (36) holds every
+  waiting and running job and the last 20 that ended. Scoped as each job's agent.
+- `JobCancel` (CommandRequest 236: `node_id`, `job_id`), the owner's, routed by the hub to that node only where it offers `job.v1`
+  (`protocol.capability_missing` otherwise), answered `empty`. Not signed: it only narrows, as `AgentStop`. `job.unknown` for a job the
+  node does not have or that already ended.
+- `JobTailRead` (CommandRequest 237: `node_id`, `job_id`) answered by `CommandOk.job_tail` (113): `JobTailReadResult` with the last
+  4 KiB of the job's output (`tail`, the node's secret values replaced, untrusted text) and whether older output was dropped (`cut`). The
+  owner, or a person whose grant holds the job's project on that machine.
+- Error codes `job.limit`, `job.unknown`, `job.not_yours`, `job.refused` (error-codes.md). The agents' own side is mesh tools
+  (`job_submit`, `job_status`, `job_wait`, `job_cancel`; mesh-tools.md once the runner is built).
+
 ## Helpers on another machine (ADR-0119)
 
 Capability `mesh.spawn.remote`, named in the schema; no node or hub offers it until ADR-0119's build steps 2 to 4, and both refuse the

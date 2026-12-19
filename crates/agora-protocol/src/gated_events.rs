@@ -49,6 +49,9 @@ pub const GATED: &[(u32, &str)] = &[
     // ADR-0196 (D2): `BrowserSeen` and `BrowserGone`, the same way, before any node records them.
     (144, handshake::BROWSER_SEEN_V1),
     (145, handshake::BROWSER_SEEN_V1),
+    // ADR-0197 (t-11275): `AgentResources` and `JobChanged`, sent only to a hub that agreed on their words.
+    (146, handshake::AGENT_RESOURCES_V1),
+    (147, handshake::JOB_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -278,6 +281,20 @@ mod tests {
                     browser_id: "b-1".into(),
                 }),
                 handshake::BROWSER_SEEN_V1,
+            ),
+            (
+                Body::AgentResources(v1::AgentResources {
+                    agent_id: "agent-1".into(),
+                    ..Default::default()
+                }),
+                handshake::AGENT_RESOURCES_V1,
+            ),
+            (
+                Body::JobChanged(v1::JobChanged {
+                    job_id: vec![1],
+                    ..Default::default()
+                }),
+                handshake::JOB_V1,
             ),
         ];
         assert_eq!(arms.len(), GATED.len());

@@ -377,6 +377,10 @@ flow-check_refused = Bu makine akışın denetimini çalıştırmadı{ $reason -
        *[other] .
     }
 flow-check_timeout = Akışın denetimi { $limit_s } saniyeden uzun sürdü ve durduruldu.
+job-limit = Bu makinede zaten bekleyen { $limit } işiniz var. Biri başlayana kadar bekleyin.
+job-unknown = Bu makinede böyle bir iş yok ya da çoktan bitti.
+job-not_yours = Bu iş başka bir ajana ait.
+job-refused = Bu iş burada istendiği gibi çalışamaz ({ $reason }).
 flow-stale_version = Akış, bu gönderildikten sonra değişti. Yeniden bakın.
 flow-overlap = Bu akış, zaten çalışan { $flow } ile aynı görevleri alabilir ({ $step } adımı). İki akışa farklı etiketler verin.
 flow-too_many = Bu projede zaten { $limit } akış çalışıyor. Birini durdurun ya da birinin yerine bu akışı koyun.

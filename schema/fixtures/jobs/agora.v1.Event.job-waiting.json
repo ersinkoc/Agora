@@ -1,0 +1,15 @@
+{
+  "producerId": "laptop",
+  "seq": "513",
+  "atMs": "1797678001000",
+  "jobChanged": {
+    "jobId": "AAECAwQFBgcICQoLDA0ODw==",
+    "agentId": "agent-7",
+    "jobClass": "JOB_CLASS_TEST",
+    "state": "JOB_STATE_WAITING",
+    "position": 2,
+    "waitsFor": "JOB_WAITS_FOR_MEMORY",
+    "submittedMs": "1797678001000",
+    "note": "cargo test -p agora-node"
+  }
+}
