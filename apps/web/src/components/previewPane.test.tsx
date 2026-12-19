@@ -207,31 +207,71 @@ describe('the Preview pane', () => {
     expect(button('View')).toBeDefined();
   });
 
-  it('in the desktop app sends previews to the browser and enters none (ADR-0048 Amendment B)', async () => {
+  const inApp = async (invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>, run: () => Promise<void>) => {
     const shell = window as unknown as { isTauri?: unknown; __TAURI_INTERNALS__?: unknown };
-    const invoke = vi.fn(async () => undefined);
     shell.isTauri = true;
     shell.__TAURI_INTERNALS__ = { invoke };
-    try {
+    try { await run(); } finally { delete shell.isTauri; delete shell.__TAURI_INTERNALS__; }
+  };
+
+  it('in the desktop app shows a preview through the app\'s loopback mirror, never the hub\'s ticket address (ADR-0194)', async () => {
+    const invoke = vi.fn(async (cmd: string) => cmd === 'preview_mirror_open' ? 50001 : undefined);
+    await inApp(invoke, async () => {
+      const a = actions();
+      await render(state({ forwards: [fwd()] }), a);
+      await act(async () => { button('View')?.click(); });
+      expect(a.enter).toHaveBeenCalledWith(expect.objectContaining({ port: 5173 }), true);
+      expect(invoke).toHaveBeenCalledWith('preview_mirror_open', { port: 7451, ticket: 'T' });
+      const frame = host.querySelector('iframe');
+      expect(frame?.getAttribute('src')).toBe('http://127.0.0.1:50001/');
+      // The frame never gets to navigate the window, and the ticket is the app's alone.
+      const sandbox = frame?.getAttribute('sandbox') ?? '';
+      expect(sandbox).not.toMatch(/top-navigation|escape-sandbox/);
+      expect(host.innerHTML).not.toContain('enter?t=');
+      // A typed path stays on the mirror, and there is no "new tab" (the browser could not enter the mirror).
+      expect(host.querySelector('[aria-label="Open in a new tab"]')).toBeNull();
+      const address = host.querySelector('input[aria-label="Address"]') as HTMLInputElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(address, '/a/b');
+        address.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { (host.querySelector('[aria-label="Reload"]') as HTMLButtonElement).click(); });
+      expect(host.querySelector('iframe')?.getAttribute('src')).toBe('http://127.0.0.1:50001/a/b');
+      // Leaving the preview ends the mirror.
+      await act(async () => { button('Switch app')?.click(); });
+      expect(invoke).toHaveBeenCalledWith('preview_mirror_close', { port: 50001 });
+    });
+  });
+
+  it('in the desktop app an app that has no mirror sends previews to the browser (ADR-0048 Amendment B)', async () => {
+    const invoke = vi.fn(async (cmd: string) => { if (cmd === 'preview_mirror_open') throw 'Command preview_mirror_open not found'; return undefined; });
+    await inApp(invoke, async () => {
       const a = actions();
       await render(state({ forwards: [fwd()], suggestions: [{ node: 'mac', port: 5173, agentId: '', note: '', atMs: 1 }] }), a);
+      await act(async () => { button('View')?.click(); });
       expect(host.textContent).toContain('previews open in your browser');
-      expect(host.querySelector('form')).toBeNull();
       expect(host.querySelector('iframe')).toBeNull();
-      expect(button('View')).toBeUndefined();
       await act(async () => { button('Open Agora in the browser')?.click(); });
       expect(invoke).toHaveBeenCalledWith('open_hub_in_browser', {});
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(a.enter).not.toHaveBeenCalled();
       expect(a.open).not.toHaveBeenCalled();
-      // An app that cannot open the browser (older than the command, or no hub remembered) says so.
       invoke.mockRejectedValueOnce('refused');
       await act(async () => { button('Open Agora in the browser')?.click(); });
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('could not open your browser');
-    } finally {
-      delete shell.isTauri;
-      delete shell.__TAURI_INTERNALS__;
-    }
+    });
+  });
+
+  it('in the desktop app a mirror that failed this once says so and can be retried', async () => {
+    let tries = 0;
+    const invoke = vi.fn(async (cmd: string) => { if (cmd !== 'preview_mirror_open') return undefined; if (tries++ === 0) throw 'entry'; return 50002; });
+    await inApp(invoke, async () => {
+      await render(state({ forwards: [fwd()] }), actions());
+      await act(async () => { button('View')?.click(); });
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(host.querySelector('iframe')).toBeNull();
+      await act(async () => { button('Retry now')?.click(); });
+      expect(host.querySelector('iframe')?.getAttribute('src')).toBe('http://127.0.0.1:50002/');
+    });
   });
 
   it('prefers the focused machine and asks when there is no machine context', async () => {

@@ -130,7 +130,8 @@ export interface PreviewState {
 export interface PreviewActions {
   readonly open: (node: string, port: number, expiresSeconds: number) => Promise<{ ok: true; forward: Forward } | { ok: false; code: string; reason: string }>;
   readonly close: (forward: Forward) => Promise<string | undefined>;
-  readonly enter: (forward: Forward) => Promise<EntryResult>;
+  /** `mirrored`: the desktop app's window, which enters through a loopback mirror (ADR-0194). */
+  readonly enter: (forward: Forward, mirrored?: boolean) => Promise<EntryResult>;
   /** The pane is shown: the window asks the machines for the forwards they hold (once), not before. */
   readonly want?: () => void;
   readonly feedback?: PreviewFeedback;

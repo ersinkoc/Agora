@@ -3,8 +3,9 @@ import { getLanguage, t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { openHubInBrowser } from '../net/desktopBrowser';
+import { closeMirror, openMirror } from '../net/desktopMirror';
 import { inDesktopApp } from '../net/desktopNotify';
-import { entryUrl, originUrl, previewErrorKey, type Forward } from '../net/preview';
+import { entryUrl, mirrorUrl, originUrl, previewErrorKey, type Forward } from '../net/preview';
 import { PublicNames, viaWayIn } from '../net/wayIn';
 import type { MachineModel } from '../net/view';
 import { visible } from '../net/view';
@@ -34,7 +35,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const others = useMemo(() => (state?.forwards ?? []).filter((f) => f.creator !== state?.device), [state]);
   const [chosen, setChosen] = useState<string | undefined>();
   const current = mine.find((f) => keyOf(f) === chosen);
-  const [src, setSrc] = useState<{ key: string; url: string; port: number; n: number } | undefined>();
+  const [src, setSrc] = useState<{ key: string; url: string; port: number; n: number; mirror?: number } | undefined>();
   const [closing, setClosing] = useState<string | undefined>();
   useEffect(() => { if (closing && !mine.some((f) => keyOf(f) === closing)) setClosing(undefined); }, [closing, mine]);
   const [path, setPath] = useState('/');
@@ -75,6 +76,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const [port, setPort] = useState('');
   const [hours, setHours] = useState<number>(DEFAULT_HOURS);
   const [entryAttempt, setEntryAttempt] = useState(0);
+  // ADR-0194: inside the desktop app a preview enters through a loopback mirror the app opens; an app that cannot (older, or the mirror
+  // was refused) sends previews to the person's browser as before (ADR-0048 Amendment B).
+  const desktop = useMemo(() => inDesktopApp(), []);
+  const [mirrorFailed, setMirrorFailed] = useState(false);
 
   // Entering the forward in view (again when it changes): a fresh ticket, single use.
   const currentRef = useRef(current);
@@ -157,18 +162,33 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     if (!f || !act || hostname === undefined || closing === currentKey) return;
     if (src?.key === currentKey) return;
     if (wayIn) { setError('preview-error-way-in'); setRefused(keyOf(f)); return; }
+    if (desktop && mirrorFailed) return;
     let live = true;
-    void act.enter(f).then((r) => {
+    void (desktop ? act.enter(f, true) : act.enter(f)).then(async (r) => {
       if (!live) return;
-      if (r.ok) { setSrc({ key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 }); setPath('/'); setError(undefined); setRefused(undefined); }
-      else { setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); }
+      if (!r.ok) { setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); return; }
+      let next = { key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 } as NonNullable<typeof src>;
+      if (desktop) {
+        const m = await openMirror(r.port, r.ticket);
+        if (!live) { if (m.ok) void closeMirror(m.port); return; }
+        // An app that does not take the command (older) or refuses us sends this pane's previews to the browser until the pane is opened again;
+        // a mirror that failed for a reason of its own (the four codes) says so, and Retry enters again.
+        if (!m.ok) { if (['limit', 'port', 'ticket', 'entry'].includes(m.code)) { setError('preview-unavailable'); setRefused(keyOf(f)); } else setMirrorFailed(true); return; }
+        next = { ...next, url: mirrorUrl(m.port, '/'), mirror: m.port };
+      }
+      setSrc(next); setPath('/'); setError(undefined); setRefused(undefined);
     }, () => { if (live) { setError('preview-unavailable'); setRefused(keyOf(f)); } });
     return () => { live = false; };
-  }, [currentKey, src?.key, hasActions, hostname, closing, entryAttempt, wayIn]);
+  }, [currentKey, src?.key, hasActions, hostname, closing, entryAttempt, wayIn, desktop, mirrorFailed]);
+  // The mirror ends with the frame it served: another forward, the pane closing, or the page going away.
+  const mirrorPort = src?.mirror;
+  useEffect(() => {
+    if (!mirrorPort) return;
+    const end = () => { void closeMirror(mirrorPort); };
+    window.addEventListener('pagehide', end);
+    return () => { window.removeEventListener('pagehide', end); end(); };
+  }, [mirrorPort]);
 
-  // ADR-0048 Amendment B (t-2321): the desktop app cannot show a preview in this pane (its tunnel is not the hub's own address), so
-  // previews open in the person's browser, signed in there as that browser's device.
-  const desktop = useMemo(() => inDesktopApp(), []);
   const [browserFailed, setBrowserFailed] = useState(false);
   if (!state || !actions) return <div className="preview-pane preview-pane--empty"><p className="muted m-0">{t('preview-unavailable')}</p></div>;
 
@@ -224,7 +244,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const go = () => {
     if (!src || !state) return;
     bridge.invalidate();
-    setSrc({ ...src, url: originUrl(state.hostname, src.port, path || '/'), n: src.n + 1 });
+    setSrc({ ...src, url: src.mirror ? mirrorUrl(src.mirror, path || '/') : originUrl(state.hostname, src.port, path || '/'), n: src.n + 1 });
   };
   // The tab opens in the click itself (a browser blocks one opened after a wait), cut off from this window, and goes to the entry once
   // the ticket comes.
@@ -349,7 +369,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     {elsewhere}
   </>);
 
-  if (desktop) return (
+  if (desktop && mirrorFailed) return (
     <div className="preview-pane">
       <div className="preview-pane--empty preview-chooser">
         <p className="m-0">{t('preview-desktop-browser')}</p>
@@ -373,7 +393,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
           <input aria-label={t('preview-address')} value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} autoComplete="off" />
         </form>
         <button type="button" className="ide-iconbtn" onClick={go} aria-label={t('preview-reload')} title={t('preview-reload')} disabled={!src}><Icon name="restore" /></button>
-        <button type="button" className="ide-iconbtn" onClick={() => void newTab()} aria-label={t('preview-new-tab')} title={t('preview-new-tab')}><Icon name="maximize" /></button>
+        {!desktop && <button type="button" className="ide-iconbtn" onClick={() => void newTab()} aria-label={t('preview-new-tab')} title={t('preview-new-tab')}><Icon name="maximize" /></button>}
         <SegmentedControl label={t('preview-size')} value={size} onChange={(next) => { if (next !== size) bridge.invalidate(); setSize(next); }}
           items={[{ value: 'full', label: t('preview-size-full') }, { value: 'tablet', label: t('preview-size-tablet') }, { value: 'phone', label: t('preview-size-phone') }]} />
         <Button id={`${id}-inspect`} size="sm" disabled={!frameKey || busy} aria-pressed={selecting} onClick={selectElement}

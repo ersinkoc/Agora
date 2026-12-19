@@ -69,12 +69,18 @@ export function originUrl(hostname: string, port: number, path: string): string 
 /** What the hub answered to an entry: the port and the ticket, or the stable code (and reason) of a refusal. */
 export type EntryResult = { ok: true; port: number; ticket: string } | { ok: false; code: string; reason: string };
 
-/** Asks the hub for an entry ticket (`POST /api/preview/enter`), with the session's bearer token. */
-export async function askEntry(token: string, node: string, forward: string, fetcher: typeof fetch = fetch): Promise<EntryResult> {
+/** The forward's page through the desktop app's loopback mirror (ADR-0194), for paths typed in the address. */
+export function mirrorUrl(port: number, path: string): string {
+  return `http://127.0.0.1:${port}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+/** Asks the hub for an entry ticket (`POST /api/preview/enter`), with the session's bearer token. `mirrored`: the desktop app's window,
+ * which enters through a loopback mirror (ADR-0194). */
+export async function askEntry(token: string, node: string, forward: string, fetcher: typeof fetch = fetch, mirrored = false): Promise<EntryResult> {
   try {
     const r = await fetcher('/api/preview/enter', {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ node, forward }),
+      body: JSON.stringify(mirrored ? { node, forward, mirrored: true } : { node, forward }),
     });
     const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
     if (r.ok && typeof j.port === 'number' && typeof j.ticket === 'string') return { ok: true, port: j.port, ticket: j.ticket };

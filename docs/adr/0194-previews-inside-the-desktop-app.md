@@ -227,3 +227,23 @@ measurements above run before slice 4 claims a system.
   `allow-top-navigation`, `allow-top-navigation-by-user-activation` and `allow-popups-to-escape-sandbox`, and the app e2e asserts that a preview
   page's `window.top.location = …` and a `target=_top` link leave the window on the tunnel; the page closes its mirrors when it unloads (a reload
   does not close them: they last until reopened, cleared or 8 h).
+- **Slice 4 (the window, t-11040).** `PreviewPane` inside the app: `POST /api/preview/enter` with `mirrored: true`, then `preview_mirror_open(port,
+  ticket)`, and the frame goes to `http://127.0.0.1:<mirror>/` (a typed path stays on the mirror); the page closes the mirror when the frame
+  goes (another forward, the pane closing) and on `pagehide`. An app without the command, or one that refuses it, keeps the browser
+  fallback (D); a mirror that failed with `limit`, `port`, `ticket` or `entry` says so and offers Retry. "Open in a new tab" is hidden in the
+  app (a browser cannot enter a mirror). The frame's `sandbox` is unchanged and still without `allow-top-navigation`,
+  `allow-top-navigation-by-user-activation` and `allow-popups-to-escape-sandbox` (a unit test pins it). The selection bridge's origin is the
+  frame's own, so it is the mirror's. `scripts/e2e-preview-mirror.mjs` runs this in a real browser (Chrome and Playwright's WebKit) against a real
+  hub and node, with `crates/agora-desktop-tunnel/examples/mirror_harness.rs` standing in for the shell: the page loads at the tunnel's address
+  with Tauri's `invoke` shim answering the two commands. It asserts: the preview is drawn through the mirror; the frame's address has no
+  ticket; **no `agora_preview_*` cookie in the browser's jar and none on a request the preview page makes to another loopback port**; the
+  preview page's `window.top.location` and a `target=_top` link do not move the window (WebKit turns a blocked `_top` click into a popup,
+  which the app sends to the person's browser; the window stays); a typed path loads; leaving the preview ends the mirror (nothing listens
+  on its port). Red control: with `allow-top-navigation` added to the sandbox the window leaves the tunnel and the script fails. **Not yet
+  measured:** the real WKWebView (macOS), WebView2 and WebKitGTK inside the Tauri shell; until each has its run, no system is claimed
+  as supported (this slice's changelog line waits for the macOS run).
+  Slice 4 read (agent-249): GO, push now. **Release gate:** the next release waits for the native macOS run (slice 4b: the real WKWebView with
+  slices 1-4). The failure the browser fallback does not catch is a native webview that opens the mirror and then draws a blank or blocked
+  frame (the page sees `ok`, so there is no Retry and no fallback); if 4b cannot make that release, it ships with the desktop branch turned off.
+  Nit kept for later: a page restored from the back-forward cache keeps a frame pointing at a closed mirror (a `pageshow` with `persisted` could
+  re-enter); unlikely in a Tauri webview.

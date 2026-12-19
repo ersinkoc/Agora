@@ -100,7 +100,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
           try { await api.command(f.node, { previewClose: { forwardId: f.id } }); setListedForwards((prev) => prev.filter((x) => key(x) !== key(f))); return undefined; }
           catch (e) { return failure(e).code; }
         },
-        enter: (f: Forward) => askEntry(hub.token, f.node, f.id),
+        enter: (f: Forward, mirrored?: boolean) => askEntry(hub.token, f.node, f.id, undefined, mirrored),
         want,
         feedback,
         reviewSession,
