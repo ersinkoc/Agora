@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { binaryBytes, inputBytes, snapshotAfterSize } from './frames';
+import { binaryBytes, inputBytes, replayTail, snapshotAfterSize } from './frames';
 import { historyCapLine, reconnectLine } from './reconnectLine';
 import { TerminalFloat } from './TerminalFloat';
 import { ClipboardShare, fitsClipboardText } from '../components/clipboardShare';
@@ -97,8 +97,9 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
   const [gapNote, setGapNote] = useState(false);
   // ADR-0100 Amendment B: a reconnect whose replay would replace the pane's oldest lines offers to load it, with what it holds.
   const [loadNote, setLoadNote] = useState<{ given: number; own: number } | undefined>(undefined);
-  // The held replay behind that offer (ADR-0100 Amendment B): its lines and screen, loaded only on the person's click.
-  const missedRef = useRef<{ given: number; own: number; bytes: Uint8Array; screen: Uint8Array } | undefined>(undefined);
+  // ADR-0100 Amendment B: "Load what was missed" draws the pane anew, as a first open: a new terminal and a new subscription that asks
+  // for the window's own history (the node gives what it keeps).
+  const [reloads, setReloads] = useState(0);
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
     if (!pluginNote) return;
@@ -200,27 +201,38 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
       if (e.type === 'data') r.write(e.bytes, e.done);
       else if (e.type === 'snapshot') {
         setDrawn(true);
-        // ADR-0100 Amendment B, option (c): after a reconnect the node's replay is taken when the pane's own history fits in it
-        // (nothing is lost: the replay has at least as many lines as the pane holds), and offered otherwise, since taking it would
-        // drop the pane's oldest lines. No line is dropped without the person's click. A program on the alternate screen has no
-        // scrollback of its own to lose, so its replay is taken as a first open's.
-        const alt = r.onAlternateScreen();
-        const own = alt ? 0 : r.historyLines();
-        const given = e.history ? (s?.historyGiven?.() ?? { lines: 0, capped: false }) : undefined;
-        const take = !!e.history && given !== undefined && given.lines >= own;
-        const offer = e.reconnected && !!e.history && !take ? { given: given?.lines ?? 0, own, bytes: e.history, screen: e.bytes } : undefined;
-        missedRef.current = offer;
-        setLoadNote(offer ? { given: offer.given, own } : undefined);
+        // ADR-0100 Amendment B, option (c): after a reconnect of the window's own connection the node's replay comes with the screen. It
+        // rebuilds the pane when it holds at least as many lines as the pane's own scrollback (nothing is lost), and is offered
+        // otherwise: the pane keeps its lines and shows the reconnect, and "Load what was missed" reloads the pane from the node. No
+        // line is dropped without the person's click. A first open's history (not a reconnect) fills a new, empty pane.
         window.clearTimeout(gapTimer);
-        if (offer) {
-          // The pane keeps its history; its oldest lines are replaced only on the person's click.
-        } else if (take) {
-          // Nothing the pane had is lost: the replay holds at least as many lines as it. The cap line ("output before this may be
-          // missing") goes last, above the live prompt, when the node no longer had it all: written before the screen, the screen's
-          // own clear would erase it.
-          r.reset(e.bytes, e.history);
-          if (given?.capped) r.write(historyCapLine(t('terminal-history-may-be-missing')));
-          setGapNote(false);
+        if (e.reconnected && e.history) {
+          const own = r.historyLines();
+          const given = s?.historyGiven?.() ?? { lines: 0, capped: false };
+          // Nothing missed: the replay ends with the lines the pane's scrollback already ends with (the program wrote nothing that
+          // scrolled while the window was away). The screen is repainted and nothing is offered (t-8862 fix: else every pane of a
+          // window offered after a hub restart).
+          const tail = replayTail(e.history, 3);
+          const same = tail.length > 0 && tail.join('\n') === r.historyTail(tail.length).join('\n');
+          if (same && given.lines < own) {
+            // As a plain reconnect: the line where it can be written, the note where it cannot (the alternate screen).
+            const line = reconnectLine(e.bytes, t('terminal-reconnected'));
+            r.reset(e.bytes, line);
+            setGapNote(!line);
+            if (!line) gapTimer = window.setTimeout(() => setGapNote(false), 6000);
+            setLoadNote(undefined);
+          } else if (given.lines >= own) {
+            r.rebuild(e.bytes, e.history);
+            // The cap line goes last, above the live prompt: written before the screen, the screen's own clear would erase it.
+            if (given.capped) r.write(historyCapLine(t('terminal-history-may-be-missing')));
+            setGapNote(false);
+            setLoadNote(undefined);
+          } else {
+            // The pane's own lines stay; its load note says "Reconnected", so no gap note beside it.
+            r.reset(e.bytes, reconnectLine(e.bytes, t('terminal-reconnected')));
+            setGapNote(false);
+            setLoadNote({ given: given.lines, own });
+          }
         } else if (e.reconnected) {
           const line = reconnectLine(e.bytes, t('terminal-reconnected'));
           setGapNote(!line);
@@ -228,7 +240,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
           r.reset(e.bytes, line);
         } else {
           setGapNote(false);
-          r.reset(e.bytes);
+          r.reset(e.bytes, e.history);
         }
       }
       else if (e.type === 'resize') sizing.resized({ cols: e.cols, rows: e.rows });
@@ -278,7 +290,6 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
       window.clearTimeout(bell.current);
       window.clearTimeout(gapTimer);
       setGapNote(false);
-      missedRef.current = undefined;
       setLoadNote(undefined);
       delete el.dataset.bell;
       window.removeEventListener('agora-terminal-size', onSize);
@@ -297,7 +308,7 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
     };
   // The translated ARIA label can change without disposing the renderer or reconnecting the terminal. A change of touch screen (a
   // tablet's keyboard attached) moves the terminal into or out of the key bar's frame, so it is mounted again.
-  }, [source, touch, pluginLinks]);
+  }, [source, touch, pluginLinks, reloads]);
 
   const closeFind = () => { setFinding(false); renderer.current?.clearFind(); renderer.current?.focus(); };
   const copyOffer = () => {
@@ -332,14 +343,9 @@ export function TerminalView({ source, label, dropMachine, agent, places, away }
         load={loadNote ? { given: loadNote.given, own: loadNote.own, text: t('terminal-load-missed', { given: loadNote.given, own: loadNote.own }) }
           : undefined}
         onLoad={() => {
-          const m = missedRef.current;
-          const r = renderer.current;
-          if (!m || !r) return;
-          // The person asked: the pane's own older lines are replaced by the node's replay (ADR-0100 Amendment B).
-          missedRef.current = undefined;
+          // The person asked: the pane's own older lines are replaced by what the node keeps (ADR-0100 Amendment B).
           setLoadNote(undefined);
-          r.reset(m.screen, m.bytes);
-          r.focus();
+          setReloads((n) => n + 1);
         }} />
     </div>
   );

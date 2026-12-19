@@ -96,12 +96,13 @@ function paramsOf(p: { [k: string]: agora.v1.IParamValue } | null | undefined): 
 }
 
 // The history a terminal subscription asks for (ADR-0100 decision 2, Amendment B): the window's own setting while its terminal has no
-// screen yet (a first open, a reload, a remount: a new stream), and what the node keeps once it has one (a reconnect, or after falling
-// behind). The node sends at most min(asked, kept) lines, so asking for its cap lets it rebuild a pane whose history is shorter than
-// that (option (c)), while a longer window history keeps its oldest lines: only the node's newest can come back.
+// screen yet (a first open, a reload, a remount: a new stream); after the window's own connection came back (`rebuild`), what the node
+// keeps, so it can rebuild a pane whose history is shorter than that (option (c)); and 0 after the hub ended a relay (the window fell
+// behind, t-8862 fix): asking for history there would make a slow window slower each time. The node sends at most min(asked, kept).
 export const NODE_HISTORY_LINES = 2000;
-export function historyToAsk(t: { history: number; painted: boolean }): number {
+export function historyToAsk(t: { history: number; painted: boolean; rebuild?: boolean }): number {
   if (!t.painted) return Math.max(0, Math.floor(t.history));
+  if (!t.rebuild) return 0;
   return Math.min(Math.max(0, Math.floor(t.history)), NODE_HISTORY_LINES);
 }
 
@@ -241,7 +242,7 @@ export function connectLive(o: LiveOptions): Live {
   // whether it reached the node's caps), for the window's own decision whether to rebuild. `pairing`: the history frames of the
   // current subscription, held for its snapshot; reset whenever a subscription starts or ends, so history never reaches another
   // subscription's snapshot.
-  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; reconnecting?: boolean; historyReceived?: { lines: number; capped: boolean }; pairing: ReturnType<typeof historyPairing> } & Due>();
+  const terminals = new Map<number, { node: string; terminalId: string; onEvent: (e: TerminalEvent) => void; size?: { cols: number; rows: number }; history: number; painted: boolean; reconnecting?: boolean; rebuild?: boolean; historyReceived?: { lines: number; capped: boolean }; pairing: ReturnType<typeof historyPairing> } & Due>();
 
   const chats = new Map<number, { node: string; agentId: string; onLines: (lines: ChatLine[], replace: boolean) => void } & Due>();
 
@@ -350,6 +351,8 @@ export function connectLive(o: LiveOptions): Live {
     for (const t of terminals.values()) {
       t.pairing.reset();
       t.reconnecting = t.painted;
+      // ADR-0100 Amendment B: the window's own connection came back: its painted terminals ask for what the node keeps (`historyToAsk`).
+      t.rebuild = t.painted;
     }
     pending.clear();
     if (refusals >= 2 && !closed) { closed = true; unwake(); o.onRejected?.(); return; }
@@ -521,8 +524,11 @@ export function connectLive(o: LiveOptions): Live {
         if (e?.type === 'snapshot') {
           // Consume the gap once, even if the relay needed several retries. A resize or a
           // repaint within the same subscription does not mean the window disconnected.
-          if (t.reconnecting && !e.history) e.reconnected = true;
+          // A reconnect's snapshot says so whether or not history came with it (ADR-0100 Amendment B: the window decides whether to take
+          // a replay only after a reconnect).
+          if (t.reconnecting) e.reconnected = true;
           t.reconnecting = false;
+          t.rebuild = false;
           t.painted = true;
           // What the replay gave back (ADR-0100 Amendment B): its lines, and whether it was cut (the window could not hold it, or it
           // reached the node's line cap), so the window can tell whether all the missed output came back.

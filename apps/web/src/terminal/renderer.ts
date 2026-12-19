@@ -31,11 +31,15 @@ export interface TerminalRenderer {
   /** Repaints from an ANSI snapshot, in one paint (after a reconnect or when the client fell behind), after the history the node sent
    * before it (kind 4, ADR-0100), when there is one. */
   reset(snapshot: Uint8Array, history?: Uint8Array): void;
-  /** How many lines the terminal's own history holds (ADR-0100 Amendment B: `buffer.normal.length` less the screen), for deciding
+  /** ADR-0100 Amendment B: replaces everything the terminal holds (both screens and the scrollback) with the node's history and its
+   *  snapshot, as a first open draws it. Used only when the history holds at least as many lines as the terminal's own. */
+  rebuild(snapshot: Uint8Array, history: Uint8Array): void;
+  /** ADR-0100 Amendment B (t-8862 fix): the last `n` lines of the scrollback that hold text (a wrapped line joined, trailing spaces
+   *  dropped), to compare with a replay's ([`replayTail`]). */
+  historyTail(n: number): string[];
+  /** How many lines the terminal's own history holds (ADR-0100 Amendment B: its scrollback's lines, a wrapped one counted once), for deciding
    *  whether a replay would replace any of them. */
   historyLines(): number;
-  /** The program is on the alternate screen: it has no scrollback of its own to keep, so a replay replaces nothing. */
-  onAlternateScreen(): boolean;
   /** Shows the terminal at the size the node reports (which may be smaller than the element: it is shared, see sizing.ts). */
   resize(cols: number, rows: number): void;
   /** Size that fits the mounted element, to report to the node. Measures only: the terminal keeps its size. */
@@ -566,18 +570,40 @@ export class XtermRenderer implements TerminalRenderer {
     this.term.write(all);
   }
 
+  rebuild(snapshot: Uint8Array, history: Uint8Array): void {
+    // A full reset empties the scrollback, so the replay is not written on top of the lines it already holds (t-8862 fix).
+    this.term.reset();
+    this.reset(snapshot, history);
+  }
+
+  historyTail(n: number): string[] {
+    const buffer = this.term.buffer.normal;
+    const out: string[] = [];
+    let line = '';
+    for (let y = Math.max(0, buffer.length - this.term.rows) - 1; y >= 0 && out.length < n; y--) {
+      const row = buffer.getLine(y);
+      line = (row?.translateToString(true) ?? '') + line;
+      if (row?.isWrapped) continue;
+      const text = line.trimEnd();
+      if (text !== '') out.unshift(text);
+      line = '';
+    }
+    return out;
+  }
+
   resize(cols: number, rows: number): void {
     if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
   }
 
-  // ADR-0100 Amendment B: the lines in this terminal's scrollback (xterm counts the screen in `normal.length`, so it is taken out).
+  // ADR-0100 Amendment B: the lines in this terminal's scrollback (xterm counts the screen in `normal.length`, so it is taken out), as
+  // the program wrote them: a row that only continues a wrapped line is not a line of its own, as the node's replay counts them
+  // (`countLines`). Counting rows instead made a narrow pane hold "more" than any replay, so it was never rebuilt (t-8862 fix).
   historyLines(): number {
     const buffer = this.term.buffer.normal;
-    return Math.max(0, buffer.length - this.term.rows);
-  }
-
-  onAlternateScreen(): boolean {
-    return this.term.buffer.active.type === 'alternate';
+    const end = Math.max(0, buffer.length - this.term.rows);
+    let lines = 0;
+    for (let y = 0; y < end; y++) if (!buffer.getLine(y)?.isWrapped) lines++;
+    return lines;
   }
 
   measure(): { cols: number; rows: number } | undefined {

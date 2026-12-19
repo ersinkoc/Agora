@@ -80,6 +80,16 @@ function joined(parts: Uint8Array[]): Uint8Array {
 // The most history held for one snapshot: one replay, as the node caps it (512 KiB, docs/specs/protocol.md, kind 4).
 export const HISTORY_PENDING_MAX = 512 * 1024;
 
+/** ADR-0100 Amendment B (t-8862 fix): the last `n` lines of a history replay that hold text, without escape sequences, carriage
+ *  returns or trailing spaces: what the window compares with the end of its own scrollback ([`TerminalRenderer.historyTail`]) to tell
+ *  whether the replay holds anything the pane does not already have. */
+export function replayTail(bytes: Uint8Array, n: number): string[] {
+  const text = new TextDecoder().decode(bytes)
+    // eslint-disable-next-line no-control-regex -- the escape sequences are what is taken out
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]|\r/g, '');
+  return text.split('\n').map((l) => l.trimEnd()).filter((l) => l !== '').slice(-n);
+}
+
 /** How many lines a history replay holds (ADR-0100 Amendment B): one per line feed that ends a line, plus the last line when the replay
  *  does not end with one. A count for a decision, not an exact terminal measure: a wrapped line counts twice, and the node writes every
  *  replayed line with a line break. */

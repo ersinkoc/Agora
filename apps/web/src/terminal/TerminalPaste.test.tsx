@@ -31,7 +31,8 @@ vi.mock('./renderer', () => ({ XtermRenderer: class {
   onInput(cb: (data: string, binary?: boolean) => void) { this.input = cb; }
   mount() {} write() {} reset() {} resize() {}
   historyLines() { return 0; }
-  onAlternateScreen() { return false; }
+  historyTail() { return []; }
+  rebuild() {}
   measure() { return { cols: 80, rows: 24 }; }
   setPrefs() {} setFontSize() {} onScrollState() {} onClipboardOffer() {} onLinkHover() {} onFindRequest() {} onMenuRequest() {} selectAll() {} onBell() {}
   applicationCursor() { return false; }

@@ -1,0 +1,1 @@
+- A terminal pane that reconnects after the window's connection dropped gets back what the program wrote meanwhile: it is rebuilt from the machine's history when that holds at least the pane's own lines, and otherwise the pane keeps its lines and offers **Load what was missed**; a pane that missed nothing just reconnects (ADR-0100 Amendment B, t-8862).

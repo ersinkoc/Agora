@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { countLines, decodeTerminalFrame, HISTORY_PENDING_MAX, historyPairing, inputBytes, snapshotAfterSize, SNAPSHOT_WAIT_MS, type TerminalEvent } from './frames';
+import { countLines, decodeTerminalFrame, replayTail, HISTORY_PENDING_MAX, historyPairing, inputBytes, snapshotAfterSize, SNAPSHOT_WAIT_MS, type TerminalEvent } from './frames';
 
 const u16x2 = (a: number, b: number) => new Uint8Array(new Uint16Array([a, b]).buffer); // little-endian hosts
 const i32 = (v: number) => new Uint8Array(new Int32Array([v]).buffer);
@@ -123,5 +123,14 @@ describe('history (kind 4) is paired with the snapshot it comes before (ADR-0100
     g.push({ type: 'resize', cols: 80, rows: 24 });
     g.push({ type: 'data', bytes: bytes('d') });
     expect(shape(out)).toEqual(['resize', 'snapshot(ab)', 'data']);
+  });
+});
+
+describe('replayTail (t-8862 fix)', () => {
+  it('gives the last lines that hold text, without escape sequences, carriage returns or trailing spaces', () => {
+    const bytes = new TextEncoder().encode('one\r\n\x1b[31mtwo\x1b[0m  \r\n\x1b]0;title\x07three\n\n');
+    expect(replayTail(bytes, 2)).toEqual(['two', 'three']);
+    expect(replayTail(bytes, 5)).toEqual(['one', 'two', 'three']);
+    expect(replayTail(new Uint8Array(), 3)).toEqual([]);
   });
 });

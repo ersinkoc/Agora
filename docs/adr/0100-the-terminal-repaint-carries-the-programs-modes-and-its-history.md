@@ -147,9 +147,13 @@ behind (`TerminalHandle::resync`, node-local) never carries history; a window th
 - **The window holds kind 4 with the snapshot** (the web window's `snapshotAfterSize` already holds the snapshot for its size frame) and
   writes history and repaint together in one synchronized write (mode 2026), so it is one paint, at the right width.
 - **What windows ask.** The web window asks for its own history setting (1000 to 20 000 lines; the node caps it at what it keeps) when
-  its terminal has no history of its own (first open, reload, remount). On a reconnect or after falling behind it asks for at most
-  what the node keeps (2000 lines, Amendment B below), taking the replay when it holds at least as many lines as the pane's own
-  history and otherwise offering it with both counts. The terminal client asks for its scrollback on a fresh pane and 0
+  its terminal has no history of its own (first open, reload, remount). After its own connection came back it asks for at most
+  what the node keeps (2000 lines, Amendment B below), rebuilding the pane from the replay when it holds at least as many lines as the
+  pane's own history and otherwise offering it with both counts ("Load what was missed" draws the pane anew); after the hub ended a
+  relay because the window fell behind it asks for none, so a slow window is not sent more (t-8862 fix). A pane whose scrollback
+  already ends with the replay's last lines missed nothing and is not offered anything; the burst is measured by
+  `scripts/perf-reconnect.mjs` (20 panes of 1,500 lines across a hub restart: 0.66 MB against 0.02 MB, the first key answered in
+  the same 2.4 to 2.6 s). The terminal client asks for its scrollback on a fresh pane and 0
   on a resubscribe. A phone may ask for less.
 - **Cost against ADR-0022.** Per attach: one capture under the terminal's lock, newest line first and stopping at the line count or the
   byte cap, so the lock is held for at most the cap's worth of cells, then formatted after the lock is released (as the screen repaint

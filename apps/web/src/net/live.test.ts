@@ -934,9 +934,16 @@ describe('terminal history (ADR-0100 decision 2)', () => {
     // than that (option (c)); a longer window history keeps its oldest lines, since only that many can come back.
     const third = await reconnect();
     expect(asked(third)).toEqual([NODE_HISTORY_LINES]);
+    // The hub ends the relay before that screen came: the rebuild is still owed, so it is asked again.
     deliver(third, 3, STREAM_CLOSE, new Uint8Array());
     await new Promise((r) => setTimeout(r, 600));
     expect(asked(third)).toEqual([NODE_HISTORY_LINES, NODE_HISTORY_LINES]);
+    // Once the screen came, the hub ending the relay (the window fell behind) asks for none: a slow window is not sent more
+    // (t-8862 fix).
+    deliver(third, 3, 1, new TextEncoder().encode('screen'));
+    deliver(third, 3, STREAM_CLOSE, new Uint8Array());
+    await new Promise((r) => setTimeout(r, 600));
+    expect(asked(third)).toEqual([NODE_HISTORY_LINES, NODE_HISTORY_LINES, 0]);
     live.close();
   });
 

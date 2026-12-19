@@ -11,13 +11,18 @@ import type { TerminalSession, TerminalSource } from './source';
 import { TerminalView } from './TerminalView';
 
 const resets: [string, string | undefined][] = [];
-let alt = false;
+const rebuilds: [string, string][] = [];
+let own = 1000;
+let tail: string[] = ['older'];
+let renderers = 0;
 vi.mock('./renderer', () => ({ XtermRenderer: class {
   onPasteConfirm() {} onInput() {}
+  constructor() { renderers++; }
   mount() {} write() {} resize() {}
   reset(screen: Uint8Array, history?: Uint8Array) { resets.push([new TextDecoder().decode(screen), history && new TextDecoder().decode(history)]); }
-  historyLines() { return 1000; }
-  onAlternateScreen() { return alt; }
+  rebuild(screen: Uint8Array, history: Uint8Array) { rebuilds.push([new TextDecoder().decode(screen), new TextDecoder().decode(history)]); }
+  historyLines() { return own; }
+  historyTail() { return tail; }
   measure() { return { cols: 80, rows: 24 }; }
   setPrefs() {} setFontSize() {} onScrollState() {} onClipboardOffer() {} onLinkHover() {} onFindRequest() {} onMenuRequest() {} selectAll() {} onBell() {}
   applicationCursor() { return false; }
@@ -30,7 +35,8 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   setLanguage('en');
-  alt = false;
+  own = 1000;
+  tail = ['older'];
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -46,7 +52,8 @@ function source() {
   let push: ((e: TerminalEvent) => void) | undefined;
   let given: { lines: number; capped: boolean } | undefined;
   const session: TerminalSession = { sendInput() {}, resize() {}, close() {}, historyGiven: () => given };
-  const terminal: TerminalSource = { connect: (fn) => { push = fn; return session; } };
+  const asked: (number | undefined)[] = [];
+  const terminal: TerminalSource = { connect: (fn, options) => { push = fn; asked.push(options?.historyLines); return session; } };
   const snapshot = () => act(() => { push?.({ type: 'snapshot', bytes: new TextEncoder().encode('screen') }); vi.advanceTimersByTime(5000); });
   // A reconnect whose replay the node gave back, `lines` of them.
   const reconnect = ({ bytes, lines }: { bytes: Uint8Array; lines: number }) => act(() => {
@@ -54,7 +61,7 @@ function source() {
     push?.({ type: 'snapshot', bytes: new TextEncoder().encode('screen'), history: bytes, reconnected: true });
     vi.advanceTimersByTime(5000);
   });
-  return { terminal, snapshot, reconnect, resets: () => resets };
+  return { terminal, snapshot, reconnect, resets: () => resets, asked };
 }
 const said = () => host.querySelector('[data-terminal-away]')?.textContent ?? null;
 
@@ -82,31 +89,51 @@ it('says nothing for a terminal whose machine is there', () => {
   expect(said()).toBeNull();
 });
 
-it('offers a reconnect\'s replay when it would replace the pane\'s own lines, and loads it only on the click (ADR-0100 Amendment B)', () => {
+it('offers a reconnect\'s replay when it would replace the pane\'s own lines, and reloads the pane only on the click (ADR-0100 Amendment B)', () => {
   const s = source();
   act(() => root.render(<TerminalView source={s.terminal} label="Terminal" />));
   s.snapshot();
-  // The pane holds 1000 lines; the node can give back 50: the replay is offered, not taken.
+  const before = s.resets().length;
+  const made = renderers;
+  // The pane holds 1000 lines; the node can give back 50: the pane keeps its lines and shows the reconnect, and offers the replay.
   s.reconnect({ bytes: new TextEncoder().encode('replay'), lines: 50 });
   const note = () => host.querySelector('[data-load-note]');
   expect(note()?.querySelector('span')?.textContent).toBe(t('terminal-load-missed', { given: 50, own: 1000 }));
-  // The pane keeps its history: no reset was made for the offer.
-  const before = s.resets().length;
-  expect(s.resets().at(-1)).toEqual(['screen', undefined]);
+  expect(rebuilds).toEqual([]);
+  const painted = s.resets().slice(before);
+  expect(painted).toHaveLength(1);
+  expect(painted[0]?.[0]).toBe('screen');
+  // The replay is not written over the pane's lines (the note already says "Reconnected").
+  expect(painted[0]?.[1]).not.toBe('replay');
+  // The click draws the pane anew, as a first open: a new terminal that asks for the window's own history.
   act(() => host.querySelector<HTMLButtonElement>('[data-load-missed]')?.click());
-  expect(s.resets().slice(before)).toEqual([['screen', 'replay']]);
+  expect(renderers).toBe(made + 1);
+  expect(s.asked).toHaveLength(2);
   expect(note()).toBeNull();
 });
 
-it('takes a reconnect\'s replay on the alternate screen, which has no scrollback to lose (ADR-0100 Amendment B)', () => {
+it('rebuilds the pane from a reconnect\'s replay that holds at least its own lines, replacing them (ADR-0100 Amendment B)', () => {
+  rebuilds.length = 0;
   const s = source();
   act(() => root.render(<TerminalView source={s.terminal} label="Terminal" />));
   s.snapshot();
-  alt = true;
-  const before = s.resets().length;
-  s.reconnect({ bytes: new TextEncoder().encode('replay'), lines: 2 });
-  // Taken, not offered: the pane holds 1000 lines on the normal screen, but the alternate screen has none to replace.
+  own = 40;
+  s.reconnect({ bytes: new TextEncoder().encode('replay'), lines: 40 });
   expect(host.querySelector('[data-load-note]')).toBeNull();
-  expect(s.resets().slice(before)).toEqual([['screen', 'replay']]);
-  alt = false;
+  // A rebuild, not a write on top of the scrollback the pane already holds (t-8862 fix).
+  expect(rebuilds).toEqual([['screen', 'replay']]);
+});
+
+it('offers nothing when the replay ends as the pane\'s scrollback does: nothing was missed (t-8862 fix)', () => {
+  rebuilds.length = 0;
+  const s = source();
+  act(() => root.render(<TerminalView source={s.terminal} label="Terminal" />));
+  s.snapshot();
+  // The pane holds 1000 lines and the node 50, but the replay's last line is the pane's: nothing scrolled while it was away.
+  tail = ['replay'];
+  const before = s.resets().length;
+  s.reconnect({ bytes: new TextEncoder().encode('\x1b[1mreplay\x1b[0m\r\n'), lines: 50 });
+  expect(host.querySelector('[data-load-note]')).toBeNull();
+  expect(rebuilds).toEqual([]);
+  expect(s.resets().slice(before).map(([screen]) => screen)).toEqual(['screen']);
 });
