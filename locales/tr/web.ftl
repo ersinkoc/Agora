@@ -1739,6 +1739,17 @@ open-url-notice-dismiss = { $address } adresini açma önerisini kapat
 open-url-more-row = { $agent }, { $address } adresini açmak istiyor
 open-url-more-rest = { $count } ajan daha bir adres açmak istiyor
 open-url-notice-dismiss-all = { $count } adres açma önerisini kapat
+browser-notice-open = { $machine } makinesinde { $count ->
+    [one] bir tarayıcı
+   *[other] { $count } tarayıcı
+} açık
+browser-notice-headless = { $machine } makinesinde { $count ->
+    [one] penceresiz bir tarayıcı
+   *[other] { $count } penceresiz tarayıcı
+} çalışıyor
+browser-notice-close = Kapat
+browser-notice-close-newest = En yeni tarayıcıyı kapat
+browser-notice-close-failed = Tarayıcı kapatılamadı. Yeniden deneyin.
 preview-others = Başka yerden açılanlar
 preview-other-device = başka bir cihazdan açıldı
 # t-935: changed with the English text; needs a native read.

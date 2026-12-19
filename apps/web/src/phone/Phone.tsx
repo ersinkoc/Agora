@@ -27,6 +27,7 @@ import { noMailWhy, showsNoMail, showsWakesOnMail } from '../components/NoMailCh
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
 import { PreviewNotice } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
+import { BrowserNotice } from '../components/BrowserNotice';
 import { FinishedMark } from '../components/FinishedMark';
 import { AlwaysNote, AlwaysOnly, AsksLessChip, alwaysNoteId } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
@@ -681,9 +682,13 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         <PhoneMail agent={agent} />
         {/* t-10944: a server the agent started, below the requests as the mail line is. */}
         {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
-          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} className="border-t" />}
+          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} className="border-t phone-note" />}
         {/* ADR-0196 (B): an address a program of the agent asked to open, as the full-size view says it. */}
-        {!agent.closed && <OpenUrlNotice agentId={agent.id} agentName={visible(agent.name)} state={previews?.state} actions={previews?.actions} onPreview={onPreview} className="border-t" />}
+        {!agent.closed && <OpenUrlNotice agentId={agent.id} agentName={visible(agent.name)} state={previews?.state} actions={previews?.actions} onPreview={onPreview} className="border-t phone-note" />}
+        {/* ADR-0196 (D2): a real browser in the agent's tree on its machine, as the full-size view says it. */}
+        {!agent.closed && <BrowserNotice agentId={agent.id} state={previews?.state} actions={previews?.actions}
+          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node}
+          machineOnline={(node) => machines.find((m) => m.id === node)?.online !== false} className="border-t phone-note" />}
         {helperGrants && revokeGrant && !agent.closed && <div className="phone-helpers"><HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && machines.find((m) => m.id === agent.machineId)?.online !== false} /></div>}
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>

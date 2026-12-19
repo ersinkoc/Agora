@@ -7,6 +7,7 @@ import { AgentAddress } from '../components/AgentAddress';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
 import { PreviewNotice } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
+import { BrowserNotice } from '../components/BrowserNotice';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import { ThemePicker } from '../components/ThemePicker';
 import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
@@ -65,7 +66,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   /** t-10944: the previews this window may show, the machines' names, and bringing the window's Preview pane; absent where previews are
    *  not offered. */
   previews?: { state: PreviewState; actions: PreviewActions };
-  machines?: readonly { id: string; name: string }[];
+  machines?: readonly { id: string; name: string; online?: boolean }[];
   onPreview?: () => void;
 }) {
   const preview = agent?.preview ?? '';
@@ -123,6 +124,10 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
           machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} />}
         {/* ADR-0196 (B): an address a program of the agent asked to open, offered here: one line, with Open (or Preview). */}
         {!agent.closed && <OpenUrlNotice agentId={agent.id} agentName={visible(agent.name)} state={previews?.state} actions={previews?.actions} onPreview={onPreview} />}
+        {/* ADR-0196 (D2): a real browser in the agent's tree on its machine: one line, with Close. */}
+        {!agent.closed && <BrowserNotice agentId={agent.id} state={previews?.state} actions={previews?.actions}
+          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node}
+          machineOnline={(node) => machines.find((m) => m.id === node)?.online !== false} />}
         {/* t-6434 (RM-21): a live "more like this" permission, with Revoke, wherever the agent is opened, as in its pane; a viewer's
             window lists none (ADR-0106: the hub keeps a helper's grants from all but the owner). */}
         {helperGrants && revokeGrant && !agent.closed &&

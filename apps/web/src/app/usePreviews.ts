@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPreviewReviewSession } from '../components/previewReviewSession';
 import { askEntry, forwardOf, signPreviewOpen, type Forward, type PreviewSuggestion } from '../net/preview';
 import { takenLink, type OpenUrlOffer } from '../net/openUrl';
+import type { OpenBrowser } from '../net/browsers';
 import { LINK_FEATURES } from '../terminal/links';
 import { BOUND_PREVIEW_FEEDBACK, previewFeedbackApi, sameRun } from '../net/previewFeedback';
 import { ownsMachines, type PersonRole } from '../net/role';
@@ -95,7 +96,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
     const suggestions = [...(live.previewSuggestions ?? []), ...fromOpen.filter((s) => !(live.previewSuggestions ?? []).some((x) => x.node === s.node && x.port === s.port))]
       .filter((s) => !dismissed.has(suggestionKey(s)));
     return {
-      state: { forwards, suggestions, offers, unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
+      state: { forwards, suggestions, offers, browsers: live.browsers ?? [], unseen: suggestions.some((s) => s.atMs > (seenMs.get(s.node) ?? 0)), seenMs, device: device?.id, hostname: window.location.hostname },
       actions: {
         take: async (o: OpenUrlOffer) => {
           try {
@@ -110,6 +111,13 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
           } catch (e) { return failure(e); }
         },
         dismissOffer,
+        // ADR-0196 (D2): ends the browser on its machine, which checks it is still that browser in that agent's tree; the agent keeps running.
+        closeBrowser: async (b: OpenBrowser) => {
+          try {
+            await api.command(b.node, { browserClose: { agentId: b.agentId.slice(b.node.length + 1), browserId: b.browserId } });
+            return { ok: true as const };
+          } catch (e) { return failure(e); }
+        },
         open: async (node: string, port: number, expiresSeconds: number) => {
           if (!device) return { ok: false as const, code: 'approval.signature_invalid', reason: '' };
           try {

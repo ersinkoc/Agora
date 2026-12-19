@@ -1,0 +1,55 @@
+// ADR-0196 (D2): a real browser runs in an agent's process tree on its machine. The machine says it when it starts (and again every 5
+// minutes while it runs, since the hub keeps no view of it) and when it ends. The window keeps what the machine said: which agent's tree, the
+// browser's family, whether it draws a window, and its DevTools port when it has one.
+
+export interface OpenBrowser {
+  node: string;
+  /** `<node>/<agent>`. */
+  agentId: string;
+  /** The machine's own name for it (`b-3`), never a process id. */
+  browserId: string;
+  kind: 'chromium' | 'firefox' | 'webkit';
+  /** It draws a window, so it is on that machine's screen where nobody sees it. */
+  headed: boolean;
+  /** The loopback port of its `--remote-debugging-port`; 0 when it has none. */
+  devtoolsPort: number;
+  atMs: number;
+}
+
+/** How many browsers a window keeps (a machine says at most 4 per agent). */
+export const MAX_BROWSERS = 64;
+
+const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
+
+type SeenWire = { agentId?: string | null; browserId?: string | null; kind?: unknown; headed?: boolean | null; devtoolsPort?: unknown };
+type GoneWire = { agentId?: string | null; browserId?: string | null };
+
+// `kind` arrives as the enum's name (protobuf JSON) or its number; anything else is no browser kind this window knows.
+const KINDS: Record<string, OpenBrowser['kind']> = { BROWSER_KIND_CHROMIUM: 'chromium', 1: 'chromium', BROWSER_KIND_FIREFOX: 'firefox', 2: 'firefox', BROWSER_KIND_WEBKIT: 'webkit', 3: 'webkit' };
+
+const sameBrowser = (b: OpenBrowser, node: string, agent: string, id: string) => b.node === node && b.agentId === `${node}/${agent}` && b.browserId === id;
+const wellFormed = (agent: string, id: string) => !!agent && !agent.includes('/') && !!id && id.length <= 64;
+
+/** `list` with the browser a machine said; the same machine, agent and id replaces what it held (a repeat, or a port that showed up
+ *  later). A shape that is not a browser is dropped: a machine's words are shown, so an unknown kind or a bad port is no browser. */
+export function applyBrowserSeen(list: readonly OpenBrowser[], producer: string, wire: SeenWire | undefined, atMs: number): OpenBrowser[] {
+  const agent = String(wire?.agentId ?? '');
+  const id = String(wire?.browserId ?? '');
+  const kind = KINDS[String(wire?.kind ?? '')];
+  if (!kind || !wellFormed(agent, id)) return [...list];
+  const port = num(wire?.devtoolsPort);
+  const b: OpenBrowser = { node: producer, agentId: `${producer}/${agent}`, browserId: id, kind, headed: !!wire?.headed, devtoolsPort: port >= 1 && port <= 65535 ? port : 0, atMs };
+  return [...list.filter((x) => !sameBrowser(x, producer, agent, id)), b].slice(-MAX_BROWSERS);
+}
+
+/** `list` without the browser a machine said ended. */
+export function applyBrowserGone(list: readonly OpenBrowser[], producer: string, wire: GoneWire | undefined): OpenBrowser[] {
+  const agent = String(wire?.agentId ?? '');
+  const id = String(wire?.browserId ?? '');
+  return list.filter((x) => !sameBrowser(x, producer, agent, id));
+}
+
+/** `list` without what a machine said: a machine that goes offline says nothing of its browsers' ends. */
+export function dropBrowsersOf(list: readonly OpenBrowser[], node: string): OpenBrowser[] {
+  return list.filter((b) => b.node !== node);
+}

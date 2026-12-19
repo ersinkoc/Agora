@@ -1,0 +1,1 @@
+- An agent's pane says when a real browser runs in its process tree on its machine, where nobody sees it, and has Close, which ends that browser and leaves the agent running (ADR-0196).

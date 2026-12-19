@@ -1818,6 +1818,17 @@ open-url-notice-more = { $count ->
 open-url-notice-sign-in = If the program can sign in with a code instead, use that.
 open-url-notice-open = Open
 open-url-notice-failed = The address could not be opened. Ask the agent to open it again.
+browser-notice-open = { $count ->
+    [one] A browser is open on { $machine }
+   *[other] { $count } browsers are open on { $machine }
+}
+browser-notice-headless = { $count ->
+    [one] A browser with no window is running on { $machine }
+   *[other] { $count } browsers with no window are running on { $machine }
+}
+browser-notice-close = Close
+browser-notice-close-newest = Close the newest browser
+browser-notice-close-failed = The browser could not be closed. Try again.
 open-url-notice-dismiss = Dismiss the offer to open { $address }
 open-url-more-row = { $agent } wants to open { $address }
 open-url-more-rest = { $count ->

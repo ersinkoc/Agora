@@ -7,6 +7,11 @@ import { actionBytes, type InstallAction, type InstallFinished } from './net/age
 import type { SelfUpdateActions, SelfUpdates } from './components/AgentSelfUpdate';
 import { actionBytes as selfUpdateActionBytes, addLine, SELF_UPDATE_CAPABILITY, type SelfUpdateAction, type SelfUpdateFinished, type SelfUpdateLine } from './net/agentSelfUpdate';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
+import { BrowserNotice } from './components/BrowserNotice';
+import { OpenUrlNotice } from './components/OpenUrlNotice';
+import { applyBrowserSeen } from './net/browsers';
+import { applyOffer } from './net/openUrl';
+import type { PreviewActions, PreviewState } from './layout/panels';
 import { DeviceRequest } from './components/DeviceRequest';
 import { HubRecordCard } from './components/HubRecordCard';
 import { SignInRequest } from './components/SignInRequest';
@@ -257,6 +262,40 @@ function RouteAdviceDemo() {
   </div>;
 }
 
+// ADR-0196 (B, D2): the two lines an agent's pane shows for what a program of the agent does on its machine: an address it asked to
+// open, and a real browser in its process tree. In the pane's width (two lines under each other) and in the phone's (one hairline
+// between them, never two). Built through the same `applyOffer` and `applyBrowserSeen` the live window uses; nothing is sent.
+const browserNoticeDemo = once(() => {
+  const seen = (browserId: string, headed: boolean, agentId: string, producer: string, atMs: number) =>
+    applyBrowserSeen([], producer, { agentId, browserId, kind: 1, headed, devtoolsPort: 0 }, atMs)[0]!;
+  const offers = applyOffer([], 'laptop', { agentId: 'agent-1', offerId: 'o-1', scheme: 'https', host: 'example.com', port: 443, path: '/login', expiresAtMs: 4e12 }, 1);
+  const wide: PreviewState = {
+    forwards: [], suggestions: [], offers, hostname: 'localhost',
+    browsers: [seen('b-1', true, 'agent-1', 'laptop', 10), seen('b-2', true, 'agent-1', 'laptop', 20)],
+  };
+  const narrow: PreviewState = {
+    forwards: [], suggestions: [], hostname: 'localhost', offers,
+    browsers: [seen('b-3', false, 'agent-1', 'build', 30)],
+  };
+  const actions = { take: async () => ({ ok: true as const }), closeBrowser: async () => ({ ok: true as const }), dismissOffer: () => {} } as unknown as PreviewActions;
+  const names: Record<string, string> = { laptop: 'Laptop', build: 'Build server' };
+  return { wide, narrow, actions, name: (node: string) => names[node] ?? node };
+});
+
+function BrowserNoticeDemo() {
+  const { wide, narrow, actions, name } = browserNoticeDemo();
+  return <div data-browser-notice-gallery className="gallery__row items-start max-w-3xl">
+    <div className="w-full max-w-xl overflow-hidden rounded-m border border-line">
+      <OpenUrlNotice agentId="laptop/agent-1" agentName="claude · amber" state={wide} actions={actions} onPreview={undefined} />
+      <BrowserNotice agentId="laptop/agent-1" state={wide} actions={actions} machineName={name} />
+    </div>
+    <div className="w-72 max-w-xs overflow-hidden rounded-m border border-line">
+      <OpenUrlNotice agentId="build/agent-1" agentName="claude · amber" state={{ ...narrow, offers: applyOffer([], 'build', { agentId: 'agent-1', offerId: 'o-2', scheme: 'https', host: 'example.com', port: 443, path: '/login', expiresAtMs: 4e12 }, 1) }} actions={actions} onPreview={undefined} className="border-t phone-note" />
+      <BrowserNotice agentId="build/agent-1" state={narrow} actions={actions} machineName={name} className="border-t phone-note" />
+    </div>
+  </div>;
+}
+
 // t-6462: who created a card on a machine's own board is that machine's word: one a person made and one its flow made, said as the
 // machine says it (the shared board's own creator is in the polish gallery's board).
 function CreatorOnMachineDemo() {
@@ -396,6 +435,7 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <RouteAdviceDemo />
       <TaskCheckpointDemo />
       <CreatorOnMachineDemo />
+      <BrowserNoticeDemo />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [
