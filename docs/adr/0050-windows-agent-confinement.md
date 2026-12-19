@@ -451,6 +451,13 @@ follow-up.
   the user may not change never takes the entry, and an entry the root took is always listed (measured: `SetNamedSecurityInfoW`
   passes over such a folder and reports success, so a grant refused after the root is written stays `pending` only in theory, which
   the code covers: after any failure the line is dropped only when the root, read through the held handle, carries no entry).
+- **On by default: waits for a token change (the maintainer, 2026-12-19, relayed by agent-224; t-6630).** Amendment F was the last
+  step this ADR named before the default flips, but the 2026-12-01 review's conditions still do not hold (t-6630, 2026-12-19): the
+  libuv fix for a child's pipes under the token (libuv/libuv#5467) is unmerged, so no Node or Bun has it, and a confined Claude Code
+  has no shell tool, since neither msys nor PowerShell 7 starts under the token (Amendment E). The maintainer's decision: a confined
+  Claude Code without a shell tool is not acceptable as the default, so `ENABLED` stays `false` until a token change (a new amendment)
+  lets a shell start. A node whose policy asks for `worktree` keeps being refused before start with its reason. Codex, a native
+  program, is measured confined meanwhile (t-6630 S1).
 
 ## Revised decision
 
