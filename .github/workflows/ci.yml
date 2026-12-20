@@ -335,6 +335,9 @@ jobs:
       - name: A shared project's flow, which the hub runs across two machines, set up and stopped from the window (ADR-0169 Amendment A, t-6476)
         run: node scripts/e2e-flow-shared.mjs
         timeout-minutes: 10
+      - name: Two flows in force on one shared board, each taking its own label's cards; one stopped alone (ADR-0169 Amendment D, t-11088)
+        run: node scripts/e2e-flow-many.mjs
+        timeout-minutes: 10
       - name: The owner accepts several reports in Review together, one of them made stale on the way (t-10701)
         run: node scripts/e2e-review-accept-several.mjs
         timeout-minutes: 10
