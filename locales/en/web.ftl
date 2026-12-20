@@ -896,6 +896,8 @@ history-failed = Could not read the history from that machine.
 history-no-subject = (no message)
 chat-empty = Nothing said yet. Tell it what to do below.
 chat-empty-watching = Nothing said yet.
+# t-11614 F12: an empty conversation's title, above the commands the agent offers. { $name } is the agent's name.
+chat-empty-title = Tell { $name } what to do
 chat-log = Conversation
 chat-plan-steps =
     { $count ->
@@ -3469,6 +3471,9 @@ chat-steps-failed = Ended with an error
 prompt-closed = This agent has ended, so it cannot take a request.
 chat-thought-for = Thought for { $time }
 chat-plan-progress = { $done } of { $total } done
+# The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
+chat-plan-show = Show the plan: { $done } of { $total } done
+chat-plan-show-step = Show the plan: { $done } of { $total } done, { $step }
 chat-review-changes = Review changes
 chat-diff-show-all = Show all { $count } lines
 chat-state-since = { $state } · { $time }

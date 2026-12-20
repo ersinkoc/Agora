@@ -1,0 +1,1 @@
+- An agent's chat keeps its plan in sight: while steps are left, one line above the box says "Plan · 1 of 2 done · fix the bug" and takes you to the plan. An empty conversation says "Tell {name} what to do" and offers up to three of the agent's own commands, which go in the box without sending anything (t-11614).

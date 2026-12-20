@@ -63,6 +63,7 @@ try {
   const main = page.locator('main[data-place="agents"]');
   assert.ok(await main.getByText('counted', { exact: true }).count() > 0, 'the last conversation is kept offline');
   assert.equal(await main.getByText(/Nothing said yet/).count(), 0, 'no "Nothing said yet" under a kept view');
+  assert.equal(await main.locator('[data-chat-empty]').count(), 0, 'no empty conversation\'s invitation under a kept view (t-11614)');
 
   const shots = process.env.AGORA_SCREENSHOTS;
   if (shots) mkdirSync(shots, { recursive: true });

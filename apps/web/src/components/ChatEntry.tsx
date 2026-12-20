@@ -1,6 +1,6 @@
 import { writeClipboardText } from '../net/clipboard';
 import { TaskRefText } from './TaskRef';
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { getLanguage, t } from '../i18n';
 import type { CallStatus, ChatLine } from '../net/chat';
 import { parseHunks } from '../net/diff';
@@ -12,6 +12,8 @@ import { duration, preciseDuration } from '../net/time';
 import { useHighlightedCode } from '../highlight/useHighlight';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar } from './kit';
+import { applyCommand } from '../net/slash';
+import type { CommandModel } from '../model';
 import { StateMark } from './StateBadge';
 import { alwaysText } from '../net/always';
 import { visible } from '../net/hidden';
@@ -557,6 +559,77 @@ export function FilesChanged({ lines, onGo, onReview }: { lines: readonly ChatLi
       </ul>
       <span className="flex-1" />
       {onReview && <button type="button" className="button px-3 py-1 text-[0.8125rem]" onClick={onReview}>{t('chat-review-changes')}</button>}
+    </div>
+  );
+}
+
+/** What the plan strip says (t-11614 F10): the latest plan's progress and the step in hand, while it has steps not done; undefined when
+ *  there is no plan, the node reports no step status, or every step is done. */
+export function planStrip(lines: readonly ChatLine[]): { done: number; total: number; step?: string } | undefined {
+  let plan: ChatLine | undefined;
+  for (let i = lines.length - 1; i >= 0 && !plan; i--) { const l = lines[i]; if (l?.role === 'agent' && l.kind === 'plan') plan = l; }
+  if (!plan) return undefined;
+  const steps = planSteps(plan);
+  const status = steps.map((s) => s.status);
+  const progress = planProgress(status);
+  if (!progress || progress.done === progress.total) return undefined;
+  const at = currentStep(status);
+  return { done: progress.done, total: progress.total, ...(at !== undefined && steps[at] ? { step: steps[at].text } : {}) };
+}
+
+// One quiet line right above the composer while the latest plan has steps not done (t-11614 F10): "Plan · 1 of 2 done · fix the bug".
+// Pressing it takes the reader to the plan's card. It goes when every step is done, or a minute after the agent's turn ended; a
+// conversation opened with no turn running shows none (when that turn ended is not known here).
+export function PlanStrip({ lines, turnOver, onGo, log }: { lines: readonly ChatLine[]; turnOver: boolean; onGo: () => void; log?: RefObject<HTMLElement | null> }) {
+  const strip = useMemo(() => planStrip(lines), [lines]);
+  const [stale, setStale] = useState(turnOver);
+  useEffect(() => {
+    if (!turnOver) { setStale(false); return; }
+    const timer = setTimeout(() => setStale(true), 60_000);
+    return () => clearTimeout(timer);
+  }, [turnOver]);
+  // agent-272's N2: while the plan's own card is whole on screen the strip would only repeat it, so it steps aside. Hiding it makes the
+  // log taller, which keeps the card in view, so the two never take turns.
+  const [cardShown, setCardShown] = useState(false);
+  useEffect(() => {
+    const root = log?.current;
+    const card = [...(root?.querySelectorAll<HTMLElement>('[data-plan]') ?? [])].pop();
+    if (!root || !card || typeof IntersectionObserver !== 'function') { setCardShown(false); return; }
+    const watch = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      if (last) setCardShown(last.isIntersecting && last.intersectionRatio >= 0.98);
+    }, { root, threshold: [0, 0.98] });
+    watch.observe(card);
+    return () => watch.disconnect();
+  }, [log, lines]);
+  if (!strip || stale || cardShown) return null;
+  const progress = t('chat-plan-progress', { done: strip.done, total: strip.total });
+  return (
+    <button type="button" onClick={onGo} aria-label={strip.step ? t('chat-plan-show-step', { done: strip.done, total: strip.total, step: visible(strip.step) }) : t('chat-plan-show', { done: strip.done, total: strip.total })} className="mx-auto flex h-7 w-full max-w-240 min-w-0 items-center gap-2 rounded-s px-1 text-start text-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink pointer-coarse:min-h-11" data-plan-strip>
+      <Icon name="board" className="size-3.5 flex-none" />
+      {/* One run of text, so the dot has one space each side (as in every " · " line) and the step's end is what truncates. */}
+      <span className="min-w-0 truncate">
+        {`${t('chat-plan-label')} · ${progress}`}
+        {strip.step && <>{' · '}<bdi className="text-ink">{visible(strip.step)}</bdi></>}
+      </span>
+    </button>
+  );
+}
+
+// An empty conversation (t-11614 F12): centred in the log, the agent's avatar, "Tell {name} what to do", and up to three of the commands
+// the agent itself offers (never invented ones) as chips that put "/command " in the box and focus it; nothing is sent. With none, the
+// title alone. `note` is the line an older node's agent keeps under it (it works through requests, not a terminal).
+export function EmptyChat({ name, accent, kind, commands, onPick, note }: { name: string; accent?: string; kind?: string; commands: readonly CommandModel[]; onPick: (c: CommandModel) => void; note?: string }) {
+  return (
+    <div className="m-auto flex max-w-md flex-col items-center gap-2 py-8 text-center" data-chat-empty>
+      <AgentAvatar size="l" accent={accent ?? 'var(--agent-slate)'} kind={kind || name} />
+      <p className="m-0 text-sm text-ink">{t('chat-empty-title', { name: visible(name) })}</p>
+      {note && <p className="m-0 text-xs text-muted">{note}</p>}
+      {commands.length > 0 && (
+        <div className="flex flex-wrap justify-center gap-1.5" data-chat-empty-commands>
+          {commands.slice(0, 3).map((c) => <button key={c.name} type="button" className="ide-chip h-7 font-mono hover:border-accent" onClick={() => onPick(c)} title={c.description || undefined}>{applyCommand('', 0, c).text.trim()}</button>)}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // t-10920 (0.3.86/0.3.87, t-10753) in a real browser: an agent whose machine is away says so in every view, and each view comes back
 // by itself once the machine is there again. Two agents on one machine: a chat agent (agora-fake-agent over ACP) and a shell.
-//   1. With the machine there, the chat agent shows its own state, its chat invites writing ("Nothing said yet. Tell it what to do
-//      below.") and its prompt box has no waiting line.
+//   1. With the machine there, the chat agent shows its own state, its chat invites writing ("Tell {name} what to do", t-11614)
+//      and its prompt box has no waiting line.
 //   2. The machine freezes (its node stopped with SIGSTOP, so its link stays open and silent, as a sleeping laptop looks to the hub).
 //      Once the window shows it offline: the chat agent says "Machine away", its prompt box says it waits for the machine and keeps
 //      what is typed, and its chat no longer invites writing above that line. The shell's head says "Machine away, last seen … ago",
@@ -21,7 +21,8 @@ const shots = process.env.E2E_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 // The hub's silence deadline (`NODE_SILENCE`) and the window's ping deadline, with room for a backoff (as e2e-link-silent).
 const NOTICE_MS = 45_000;
-const INVITATION = 'Nothing said yet. Tell it what to do below.';
+// An empty conversation's title (t-11614 F12): "Tell {name} what to do".
+const INVITATION = / what to do$/m;
 const SHOWN_WHEN = /^Shown when .+ is back\.$/;
 const WAITING = /^Waiting for .+ to connect again\. What you type here is kept, and you can send it once it is back\.$/;
 // The fake agent beside the `agora` the harness runs (AGORA_TEST_BINARY, else AGORA_PERF_BIN), else the repository's debug build.
@@ -64,7 +65,7 @@ try {
   await page.waitForSelector(`${machine}[data-online="true"]`, { timeout: 120_000 });
   await page.goto(urlOf(chat));
   await page.waitForSelector('form textarea', { timeout: 30_000 });
-  check((await main.innerText()).includes(INVITATION), 'with its machine there, the chat agent\'s chat invites writing');
+  check(INVITATION.test(await main.innerText()), 'with its machine there, the chat agent\'s chat invites writing');
   check(await away.count() === 0, 'its prompt box has no waiting line');
   check(!(await main.innerText()).includes('Machine away'), 'and it does not say its machine is away');
 
@@ -81,7 +82,7 @@ try {
   check(/Machine away/.test(chatHead), 'the chat agent says "Machine away" instead of its last state');
   const line = (await away.innerText()).trim();
   check(WAITING.test(line), `its prompt box says it waits for the machine and keeps what is typed ("${line}")`);
-  check(!chatHead.includes(INVITATION), 'its chat no longer invites writing above the waiting line');
+  check(!INVITATION.test(chatHead), 'its chat no longer invites writing above the waiting line');
   if (shots) await page.screenshot({ path: join(shots, 'machine-away-e2e-away.png') });
   await checkA11y(page, { include: 'main', label: "a chat agent whose machine is away", themes: ['dark', 'light'] });
   await page.goto(urlOf(shell));

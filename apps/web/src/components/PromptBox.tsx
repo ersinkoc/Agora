@@ -3,14 +3,14 @@ import { registerClipboardTarget } from '../net/clipboardTarget';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import { machineKey, type AgentTileModel, type SessionModel } from '../model';
+import { machineKey, type AgentTileModel, type CommandModel, type SessionModel } from '../model';
 import { isRich, mergeLines, queuedNote, queueState, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
 import { groupTurns, pairDiffs, type TurnItem } from '../net/chatView';
 import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
 import { refusalKey, type ActionResult } from '../net/refusal';
 import { applyCommand, filterCommands, slashQuery, stepIndex, uniqueCommands } from '../net/slash';
 import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
-import { FilesChanged, Item, Turn, WorkingLine } from './ChatEntry';
+import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './ChatEntry';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
 import { ChatActionsContext, promptFailure, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
@@ -636,6 +636,23 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     field.current.setSelectionRange(caretTo.current, caretTo.current);
     caretTo.current = undefined;
   }, [text]);
+  // An empty conversation's command chips (t-11614 F12): "/command " goes in front of whatever is in the box, the box takes the focus,
+  // nothing is sent.
+  const pickCommand = (c: CommandModel) => {
+    const next = applyCommand('', 0, c);
+    caretTo.current = next.caret;
+    setText(next.text + text); setCaret(next.caret);
+    field.current?.focus();
+  };
+  // The plan strip (F10) takes the reader to the latest plan's card, opening any fold around it.
+  const toPlan = () => {
+    const target = [...(log.current?.querySelectorAll<HTMLElement>('[data-plan]') ?? [])].pop();
+    if (!target) { if (view.hidden > 0) earlier(); return; }
+    for (let el: HTMLElement | null = target; el; el = el.parentElement) if (el instanceof HTMLDetailsElement) el.open = true;
+    target.scrollIntoView?.({ block: 'center' });
+    const el = log.current;
+    if (el && !atBottom(el)) leave();
+  };
   const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', failed: 'prompt-failed' }[sent]);
 
   return (
@@ -653,8 +670,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
-          <div className="mx-auto flex max-w-240 flex-col gap-3 [&>*]:shrink-0">
-            {lines.length === 0 && !(machineAway && !agent.closed) && <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>}
+          <div className={`mx-auto flex max-w-240 flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
+            {lines.length === 0 && !(machineAway && !agent.closed) && (send && !agent.closed
+              ? <EmptyChat name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} note={source ? undefined : t('prompt-intro-watching')} />
+              : <p className="muted m-0">{t(source ? (send ? 'chat-empty' : 'chat-empty-watching') : (send ? 'prompt-intro' : 'prompt-intro-watching'))}</p>)}
             {held.trimmed > 0 && <p role="note" className="muted m-0 self-center text-xs" data-trimmed>{t('chat-trimmed', { count: held.trimmed })}</p>}
             {view.hidden > 0 && <button type="button" className="button justify-self-center self-center px-3 py-1 text-xs" onClick={earlier}>{t('chat-earlier-items', { count: view.hidden })}</button>}
             {view.hidden === 0 && held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && (
@@ -701,6 +720,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           )}
         </div>
       )}
+      {!agent.closed && <PlanStrip lines={lines} turnOver={turnOver} onGo={toPlan} log={log} />}
       <form ref={form} className="relative mx-auto flex w-full max-w-240 flex-none flex-col gap-2 rounded-l border border-line bg-surface-1 p-2.5 shadow-card transition-colors focus-within:border-accent" onSubmit={(e) => { e.preventDefault(); void go(); }}
         {...(imageTarget ? {
           // Files dropped on the composer (in a browser; the desktop app's own drop puts paths in the box, net/desktopDrop.ts) wait as images.

@@ -839,6 +839,8 @@ history-failed = Geçmiş o makineden okunamadı.
 history-no-subject = (mesaj yok)
 chat-empty = Henüz bir şey söylenmedi. Aşağıdan ona ne yapacağını söyleyin.
 chat-empty-watching = Henüz bir şey söylenmedi.
+# t-11614 F12: boş bir konuşmanın başlığı, ajanın sunduğu komutların üstünde. { $name } ajanın adı.
+chat-empty-title = { $name } ne yapsın, söyleyin
 chat-log = Konuşma
 chat-plan-steps =
     { $count ->
@@ -3297,6 +3299,9 @@ chat-steps-failed = Hatayla bitti
 prompt-closed = Bu ajan sona erdi, istek alamaz.
 chat-thought-for = { $time } düşündü
 chat-plan-progress = { $done } / { $total } tamam
+# The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
+chat-plan-show = Planı göster: { $done } / { $total } tamam
+chat-plan-show-step = Planı göster: { $done } / { $total } tamam, { $step }
 chat-review-changes = Değişiklikleri incele
 chat-diff-show-all = Tüm { $count } satırı göster
 chat-state-since = { $state } · { $time }

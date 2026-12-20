@@ -49,6 +49,8 @@ describe('an agent\'s conversation while the hub is away', () => {
     expect(host.textContent).toContain('hello world');
     expect(host.textContent).toContain('counted');
     expect(host.textContent).not.toContain('Nothing said yet');
+    // Nor the empty conversation's invitation (t-11614 F12).
+    expect(host.querySelector('[data-chat-empty]')).toBeNull();
   });
 
   it('takes what the agent says once live again, in place of the kept lines', async () => {
@@ -74,6 +76,7 @@ describe('an agent\'s conversation while the hub is away', () => {
     other.state.live = false;
     await mount(other.source);
     expect(host.textContent).not.toContain('counted');
-    expect(host.textContent).toContain('Nothing said yet');
+    // The empty conversation (t-11614 F12: the agent's avatar and "Tell {name} what to do").
+    expect(host.querySelector('[data-chat-empty]')).not.toBeNull();
   });
 });

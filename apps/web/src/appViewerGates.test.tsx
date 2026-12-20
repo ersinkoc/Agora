@@ -290,7 +290,8 @@ describe('a viewer\'s window has nothing to type to a chat agent, and its settin
       if (open) await click(document.querySelector('[data-agent-row="n1/c1"]'));
       await until(() => expect(box()).not.toBeNull());
       expect(buttons(document.body)).toContain(t('prompt-send'));
-      expect(document.body.textContent).toMatch(new RegExp(`${t('prompt-intro')}|${t('chat-empty')}`.replace(/[.?]/g, '\\$&')));
+      // An empty conversation invites a member to write (t-11614 F12: "Tell {name} what to do" over the agent's own commands).
+      expect(document.querySelector('[data-chat-empty]')).not.toBeNull();
       expect(await modeOff()).toBe(false);
       again();
       await windowAs(VIEWER, hash, open);
@@ -301,6 +302,7 @@ describe('a viewer\'s window has nothing to type to a chat agent, and its settin
       // Nothing above it tells a viewer to give the agent something to do.
       expect(document.body.textContent).not.toContain(t('prompt-intro'));
       expect(document.body.textContent).not.toContain(t('chat-empty'));
+      expect(document.querySelector('[data-chat-empty]')).toBeNull();
       expect(await modeOff()).toBe(true);
     });
   }

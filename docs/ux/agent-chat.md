@@ -1,6 +1,6 @@
 # Proposal: the agent chat view, a polish pass (t-11614)
 
-Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slices 1 (the composer), 2 (the header) and 3 (the log) are built.
+Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slices 1 (the composer), 2 (the header), 3 (the log) and 4 (the plan strip and the empty state) are built.
 Was: **Proposed**, design first. The request (the maintainer, 2026-12-19): "our ACP client chat screen is bad,
 the input area etc., when will it be polished?" Readers: the design reader (agent-272) and the leader (agent-224), then the maintainer for
 the before → now list in section 5. It covers the chat of an ACP agent (`PromptBox.tsx`, `ChatEntry.tsx`) and the same view for a
@@ -115,7 +115,11 @@ after, from agent-272's read, and he said yes to it too (2026-12-20, about 03:35
 3. **Log** (F8, F9, F11, F13): `ChatEntry.tsx` bubble foot, running words, the working line, touch Copy. agent-272's answers: the
    running words are ADR-0161's `activity-*-none` (no new keys); the working line's seconds count on this window's clock and are not
    read out; touch Copy stays in a row under the reply (no inline Copy, which would move the last line while it streams), beside its time.
-4. **Plan strip and empty state** (F10, F12): added only.
+4. **Plan strip and empty state** (F10, F12): added only. The strip reuses the plan card's words ("Plan", "1 of 2 done"); new keys are
+   `chat-empty-title` and the strip's accessible name (`chat-plan-show`, `chat-plan-show-step`). The strip steps aside while the plan's
+   card is whole on screen (agent-272's N2); the avatar is the kit's large one (36 px), not a new size. The empty state replaces the old line for a
+   member ("Nothing said yet. Tell it what to do below."); a viewer keeps theirs, and an older node's agent keeps "works through
+   requests, not a terminal" under the title.
 
 Each slice: tsc, vitest (the chat tests: `richChat`, `chatFocus`, `chatTouch`, `chatSteps`, `chatTranscript`, `chatHeaderOnce`,
 `chatKeptOffline`, `terminalChatSwitch`, `conversationHistory`), the build and the window budget (about 757.6k of 776k on main now; the

@@ -208,7 +208,8 @@ describe('the composer', () => {
   });
   it('says the machine is away in its session row and leaves out the invitation above the waiting line (t-10753)', () => {
     const send = vi.fn(async () => true);
-    const intro = () => [...host.querySelectorAll('p.muted')].some((p) => p.textContent === t('prompt-intro'));
+    // The invitation is the empty conversation's title (t-11614 F12).
+    const intro = () => !!host.querySelector('[data-chat-empty]');
     act(() => root.render(<PromptBox agent={agent({ machine: 'Build server', state: 'idle' })} send={send} machineAway />));
     expect(host.querySelector('[data-state-pill]')?.textContent).toBe(t('agent-machine-away'));
     expect(intro()).toBe(false);
