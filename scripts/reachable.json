@@ -68,6 +68,7 @@
     {"id": "palette.pane-map", "steps": [{"place": "Agents"}, {"key": "Control+K"}, {"key": "p"}, {"key": "a"}, {"key": "n"}, {"key": "e"}], "expect": ".palette [role=\"option\"]:has-text(\"Map pane\")"},
     {"id": "palette.pane-theme", "steps": [{"place": "Agents"}, {"key": "Control+K"}, {"key": "p"}, {"key": "a"}, {"key": "n"}, {"key": "e"}], "expect": ".palette [role=\"option\"]:has-text(\"Theme pane\")"},
     {"id": "agent.pending-card", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='pending']"}], "expect": ".card-slot[title='Why messages are waiting']"},
+    {"id": "agent.footprint-card", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='footprint']"}], "expect": "[data-card-option=featured]:has(option[value=cpu]):has(option[value=ram])"},
     {"id": "agent.card-frames", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=frame]:has(option[value=aura]):has(option[value=ring])"},
     {"id": "agent.card-fill-agent", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=fill]:has(option[value=agent-colour])"},
     {"id": "agent.card-density", "steps": [{"place": "Agents"}, {"click": "[data-card-themes]"}, {"click": "[data-preset='dossier']"}], "expect": "[data-card-option=density]:has(option[value=compact]):has(option[value=rich])"},
