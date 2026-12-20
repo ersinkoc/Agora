@@ -390,6 +390,8 @@ pub fn unused_text(u: Unused, t: Text<'_>) -> String {
                 "state-display" => key!("tui-theme-chrome-state-display"),
                 "icons" => key!("tui-theme-chrome-icons"),
                 "shadow" => key!("tui-theme-chrome-shadow"),
+                "layout" => key!("tui-theme-chrome-layout"),
+                "glow" => key!("tui-theme-chrome-glow"),
                 _ => key!("tui-theme-chrome-motion"),
             },
             &[],

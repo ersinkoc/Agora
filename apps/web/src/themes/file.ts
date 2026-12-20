@@ -4,7 +4,7 @@
 // piece that could become CSS or reach outside the page. A format-1 file is read by tokens.ts `parseTheme` exactly as before and
 // becomes a one-scheme theme; every theme is written back as format 2. Nothing here touches the DOM.
 import {
-  ANSI, ANSI_NAMES, CARD, CARD_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, LINE_HEIGHT, MIN_BASE_TEXT, REGIONS, REGION_DEFAULT, REGION_PARTS,
+  ANSI, ANSI_NAMES, CARD, CARD_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, LATE_CHROME, DEFAULT_TEXT, LINE_HEIGHT, MIN_BASE_TEXT, REGIONS, REGION_DEFAULT, REGION_PARTS,
   SYNTAX_KEYS, TERMINAL_KEYS, TEXT_FIELDS, UNSAFE, WEIGHTS, type AnsiName, type CardLook, type CardName, type Chrome, type ChromeName, type LookExtras, type RegionColours,
   type RegionDefault, type RegionName, type Regions, type SyntaxColours, type TerminalColours, type TextStyle, type Weight, backgroundTwin,
   floorOf, hasOwn, isCardName, isChromeName, isRegion, isRegionPart, isSyntaxKey, isTerminalKey, isUnsafe,
@@ -430,7 +430,8 @@ export function writeTheme(theme: Pick<Theme, 'scheme' | 'tokens' | 'looks' | 'c
   file.shape = Object.fromEntries(SHAPE_TOKENS.map((n) => [n, tokens[n]]));
   const text = textOf(theme);
   file.text = { 'font-ui': tokens['font-ui'], 'font-mono': tokens['font-mono'], weight: text.weight, 'line-height': text['line-height'], ligatures: text.ligatures };
-  file.chrome = Object.fromEntries(CHROME_NAMES.map((n) => [n, chromeOf(theme)[n]]));
+  // A word added after format 2's release is written only off its default, so a window from before it still reads the file (look.ts).
+  file.chrome = Object.fromEntries(CHROME_NAMES.filter((n) => !LATE_CHROME.includes(n) || chromeOf(theme)[n] !== DEFAULT_CHROME[n]).map((n) => [n, chromeOf(theme)[n]]));
   // Only the card words the theme sets: a theme with none writes no block.
   const card = CARD_NAMES.filter((n) => theme.card?.[n] !== undefined).map((n) => [n, theme.card?.[n]]);
   if (card.length > 0) file.card = Object.fromEntries(card);

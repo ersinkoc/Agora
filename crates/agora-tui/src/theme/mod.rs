@@ -84,7 +84,7 @@ pub const FONT_TOKENS: [&str; 2] = ["font-ui", "font-mono"];
 /// The smallest base text size format 2 accepts (the smallest text is three quarters of it, and none is under 12 px).
 pub const MIN_BASE_TEXT: f64 = 16.0;
 /// Tokens of `tokens.css` that follow from another: a file that sets one is told to set that one instead.
-pub const DERIVED: [(&str, &str); 10] = [
+pub const DERIVED: [(&str, &str); 16] = [
     ("text-12", "text-16"),
     ("text-13", "text-16"),
     ("text-14", "text-16"),
@@ -95,6 +95,13 @@ pub const DERIVED: [(&str, &str); 10] = [
     ("space-4", "space-1"),
     ("space-6", "space-1"),
     ("space-8", "space-1"),
+    // ADR-0113 amendment of 2026-12-20: the six colours no theme sets (`apps/web/src/themes/derived.ts`).
+    ("ground", "surface-0"),
+    ("inset", "surface-0"),
+    ("side", "surface-0"),
+    ("brand-from", "accent"),
+    ("brand-to", "accent"),
+    ("on-brand", "accent"),
 ];
 pub const MAX_NAME: usize = 60;
 const FONT_UI: &str =
@@ -268,7 +275,7 @@ pub const CARD: [(&str, &[&str]); 6] = [
 ];
 
 /// The window's frame (`look.ts` `CHROME`), in the web's order.
-pub const CHROME: [(&str, ChromeKind); 10] = [
+pub const CHROME: [(&str, ChromeKind); 12] = [
     (
         "pane-borders",
         ChromeKind::List {
@@ -342,6 +349,22 @@ pub const CHROME: [(&str, ChromeKind); 10] = [
             default: 0,
         },
     ),
+    // ADR-0113 amendment of 2026-12-20 (Nightfall): the window's canvas and its glow. Read so a theme that names them is not
+    // refused, and listed as not used here.
+    (
+        "layout",
+        ChromeKind::List {
+            values: &["canvas", "flat"],
+            default: 0,
+        },
+    ),
+    (
+        "glow",
+        ChromeKind::List {
+            values: &["soft", "none"],
+            default: 0,
+        },
+    ),
 ];
 pub const C_PANE_BORDERS: usize = 0;
 pub const C_PANE_GAP: usize = 1;
@@ -352,7 +375,7 @@ pub const DRAWN_CHROME: [usize; 4] = [C_PANE_BORDERS, C_PANE_GAP, C_LINE_WIDTH, 
 
 /// A theme's chrome: for a list value its index in the list, for pixels the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Chrome(pub [u8; 10]);
+pub struct Chrome(pub [u8; 12]);
 
 impl Default for Chrome {
     fn default() -> Self {
@@ -746,8 +769,8 @@ mod tests {
         }
         assert_eq!(
             ts.matches(": list([").count(),
-            CARD.len() + 8,
-            "look.ts has a list beyond CARD's 6 and CHROME's 8 word lists: add it here too"
+            CARD.len() + 10,
+            "look.ts has a list beyond CARD's 6 and CHROME's 10 word lists: add it here too"
         );
     }
 

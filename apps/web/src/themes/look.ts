@@ -91,9 +91,16 @@ export const CHROME = {
   icons: list(['lines', 'rounded'] as const, 'lines'),
   shadow: list(['none', 'soft', 'strong'] as const, 'soft'),
   motion: list(['system', 'reduced', 'off'] as const, 'system'),
+  // ADR-0113 amendment of 2026-12-20 (Nightfall): the work on a raised canvas inset on the ground, or today's one surface to the edges;
+  // and a wash of the brand's two hues at the canvas's top. Added after format 2's release, so the writer leaves each out at its default
+  // (`LATE_CHROME`): a window from before it refuses only a theme that turns one off.
+  layout: list(['canvas', 'flat'] as const, 'canvas'),
+  glow: list(['soft', 'none'] as const, 'soft'),
 } as const satisfies Record<string, ListKind<string> | PxKind>;
 export type ChromeName = keyof typeof CHROME;
 export const CHROME_NAMES = Object.keys(CHROME) as ChromeName[];
+/** Chrome words added after format 2's release: written in a file only when not at their default. */
+export const LATE_CHROME: readonly ChromeName[] = ['layout', 'glow'];
 type ValueOf<K> = K extends PxKind ? number : K extends ListKind<infer V> ? V : never;
 export type Chrome = { [K in ChromeName]: ValueOf<(typeof CHROME)[K]> };
 export const DEFAULT_CHROME: Chrome = Object.fromEntries(CHROME_NAMES.map((n) => [n, CHROME[n].default])) as Chrome;

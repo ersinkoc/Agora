@@ -191,7 +191,7 @@ fn refuses_a_newer_format_unknown_fields_at_every_level_and_bad_values_all_at_on
         "light": "yes",
         "shape": { "font-ui": "Inter", "space-1": "9px", "text-12": "12px", "radius-q": 1 },
         "text": { "weight": 450, "line-height": 3, "ligatures": "no", "text-16": "16px", "kerning": true },
-        "chrome": { "pane-gap": 17, "line-width": 1.5, "tab-style": "tabs", "tab-bar": "left", "glow": 1, "icons": "emoji", "motion": "OFF" }
+        "chrome": { "pane-gap": 17, "line-width": 1.5, "tab-style": "tabs", "tab-bar": "left", "sparkle": 1, "icons": "emoji", "motion": "OFF" }
     })));
     let bad = |f: &str, expect: Expect| Issue::BadField {
         field: field(f),
@@ -225,7 +225,7 @@ fn refuses_a_newer_format_unknown_fields_at_every_level_and_bad_values_all_at_on
             Expect::List("underline, filled, pill".into()),
         ),
         bad("chrome.tab-bar", Expect::List("top, bottom".into())),
-        Issue::UnknownField(field("chrome.glow")),
+        Issue::UnknownField(field("chrome.sparkle")),
         bad("chrome.icons", Expect::List("lines, rounded".into())),
         bad("chrome.motion", Expect::List("system, reduced, off".into())),
         Issue::UnknownField(field("dark.colours")),
@@ -643,4 +643,48 @@ fn a_card_look_is_read_like_the_window_reads_it_and_never_drawn() {
         matches!(issues(&r).as_slice(), [Issue::Floor { .. }]),
         "{r:?}"
     );
+}
+
+/// ADR-0113 amendment of 2026-12-20 (Nightfall): the window's `layout` and `glow` words are read so a theme that names them is not
+/// refused, and listed as unused; the six derived colours are refused in a file, naming what they follow from (`derived.test.ts`).
+#[test]
+fn nightfall_words_are_read_and_unused_and_derived_colours_are_refused() {
+    let r = read_value(&v2(
+        json!({ "inherits": "dark", "chrome": { "layout": "flat", "glow": "none" } }),
+    ));
+    let theme = r.theme().unwrap_or_else(|| panic!("{r:?}"));
+    let layout = CHROME
+        .iter()
+        .position(|(n, _)| *n == "layout")
+        .unwrap_or(usize::MAX);
+    let glow = CHROME
+        .iter()
+        .position(|(n, _)| *n == "glow")
+        .unwrap_or(usize::MAX);
+    assert_eq!(theme.chrome.word(layout), Some("flat"));
+    assert_eq!(theme.chrome.word(glow), Some("none"));
+    assert!(theme.unused().contains(&Unused::Chrome(layout)));
+    assert!(theme.unused().contains(&Unused::Chrome(glow)));
+    let bad = read_value(&v2(
+        json!({ "inherits": "dark", "chrome": { "layout": "floating" } }),
+    ));
+    assert!(bad.theme().is_none(), "{bad:?}");
+    let r = read_value(&v2(
+        json!({ "inherits": "dark", "dark": { "tokens": { "ground": "#000000", "brand-from": "#123456" } } }),
+    ));
+    assert!(r.theme().is_none());
+    assert!(has(
+        &r,
+        &Issue::DerivedToken {
+            token: field("ground"),
+            base: "surface-0"
+        }
+    ));
+    assert!(has(
+        &r,
+        &Issue::DerivedToken {
+            token: field("brand-from"),
+            base: "accent"
+        }
+    ));
 }

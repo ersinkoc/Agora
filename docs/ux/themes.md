@@ -74,6 +74,20 @@ No other field is allowed.
 - A **size** is `"18px"` or the number `18`, within the token's range.
 - `text-12`, `text-13`, `text-14`, `text-20`, `text-28` and `space-2` … `space-8` exist in `tokens.css` but **follow** from
   `text-16` and `space-1`; a file that sets one is refused with "follows from `text-16`: set `text-16` instead".
+- Six colours **follow** from the surfaces and the accent and are never set, in either format (ADR-0113 amendment of 2026-12-20,
+  `themes/derived.ts`):
+  - `ground`, the window around the work: `surface-0` 45 % toward black in a dark scheme, 5 % toward `text` in a light one;
+  - `inset`, under code, diffs and the terminal: halfway from `surface-0` to `ground` in a dark scheme, `surface-2` 3 % toward `text`
+    in a light one;
+  - `side`, the side column: halfway from `surface-0` to `surface-1` in a dark scheme, to `ground` in a light one;
+  - `brand-from` and `brand-to`, the brand gradient: the accent in OKLCH at lightness 0.555, its hue turned −17° and +13°, its chroma
+    ×1.2 and ×1.3 (at most 0.22 and 0.24), darkened 0.02 a step until white reads at 4.5:1 on both ends;
+  - `on-brand`, white.
+
+  Mixes are in sRGB as written, rounded half up to whole bytes. With `layout: flat` (and always in High contrast) they are the plain
+  surfaces and the accent itself: `ground` and `side` are `surface-0`, `inset` is `surface-2`, the brand is the accent with
+  `on-accent` on it. A file that names one is refused with "follows from …". Text, secondary text and the ink on the brand are checked
+  on them as warnings (the editor lists a pair that would be hard to read), never as a refusal.
 - In format 1, motion (`motion-*`) and `shadow` are not themeable: motion follows the system's reduced-motion setting, shadows
   follow the scheme. Format 2 has `motion` and `shadow` chrome values.
 
@@ -172,6 +186,15 @@ builds CSS.
 | `icons` | `lines`, `rounded` | The icon set: Lucide's (`lines`) or Tabler's outline icons (`rounded`), one glyph per name on the same grid and stroke. `rounded` is a chunk of its own, fetched the first time a theme names it; until it loads the window draws `lines`. It is newer than the rest: a window or terminal client older than the change reads a theme that names it as a bad value (the whole theme is not applied, nothing is lost). The terminal client draws no icons and accepts the word. |
 | `shadow` | `soft`, `none`, `strong` | The one elevation (menus, overlays); cards and panels stay flat. |
 | `motion` | `system`, `reduced`, `off` | Follow the system's reduced-motion setting; reduced: the marks that pulse or breathe (a state, a working dot, a loading row) stand still; off: no animation or transition at all. |
+| `layout` | `canvas`, `flat` | The work on a raised canvas inset on the window's `ground` (Nightfall), or one surface to the edges with the accent as the brand. The built-in High contrast is always `flat`. Drawn from ADR-0024 Amendment D's slice N2; the editor shows it from then. |
+| `glow` | `soft`, `none` | A soft wash of the brand's two hues at the canvas's top. The built-in High contrast never has it. Drawn from slice N2. |
+
+High contrast is flat and without glow **by its id**: a copy of it ("Customize") is a theme like any other, with the `layout` and
+`glow` it is given.
+
+`layout` and `glow` came after format 2's release, like `rounded`: a window or terminal client older than them refuses a theme that
+names them as a whole. So a theme's file **names each only off its default**: a theme copied from a built-in or made in the editor
+leaves both out, and an older device still applies it. The terminal client reads both and lists them as not used.
 
 ### Card look
 

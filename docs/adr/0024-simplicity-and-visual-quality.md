@@ -313,11 +313,12 @@ lists ruled into boxes.
    | `on-accent` | `#0b0a1a` | `#ffffff` |
    | `brand-from` → `brand-to` (new, derived from the accent: the brand gradient) | `#4060f1` → `#893de8` | `#1367f0` → `#7a45f1` |
    | `on-brand` (new, derived) | `#ffffff` | `#ffffff` |
-   | `inset` (new, derived: code, diffs, the terminal) | `#080a10` | `#eff1f7` |
-   | `side` (new, derived: the side column) | `#0e111c` | `#eff1f7` |
+   | `inset` (new, derived: code, diffs, the terminal) | `#090a11` | `#e9eaf1` |
+   | `side` (new, derived: the side column) | `#0f111c` | `#f0f1f5` |
 
    The new values are derived, never set (ADR-0113's amendment says how), so the table gives what the derivation yields for these two
-   themes. The state colours, the danger red, the kinds' colours and the agents' colours do not change. Every pair passes the theme editor's
+   themes (`themes/derived.vectors.json`). Corrected 2026-12-20 in N1a-1 with the leader's GO (ADR-0113's amendment says what changed):
+   the accepted text had `inset` `#080a10` / `#eff1f7` and `side` `#0e111c` / `#eff1f7`, worked by hand. The state colours, the danger red, the kinds' colours and the agents' colours do not change. Every pair passes the theme editor's
    contrast table on every surface it sits on, ground to `surface-2`: text 14.5:1 or more, muted text 5.3:1 or more, the accent 5.1:1
    or more, `on-accent` on the accent 6:1, and white on either end of the gradient 4.9:1 or more. Today's values
    become a starter theme, **Classic**, so a person who prefers them keeps them in one click.

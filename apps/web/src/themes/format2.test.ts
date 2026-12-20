@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { terminalTheme } from '../terminal/palette';
 import { MAX_FILE_BYTES, MAX_ISSUES, cloneLooks, deserialise, judge, readTheme, serialise, writeTheme } from './file';
-import { ANSI, ANSI_NAMES, CARD, CARD_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, FLOOR, FLOOR_ITEMS, REGIONS, REGION_PARTS, SYNTAX_KEYS, regionVar, terminalVar } from './look';
+import { ANSI, ANSI_NAMES, CARD, CARD_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, FLOOR, LATE_CHROME, FLOOR_ITEMS, REGIONS, REGION_PARTS, SYNTAX_KEYS, regionVar, terminalVar } from './look';
 import { chromeLabel, chromeValueLabel, floorLabel, floorReason, issueText } from './messages';
 import { USER_KEY, createThemeStore, loadState } from './store';
 import { readSync } from './sync';
@@ -125,7 +125,8 @@ describe('format 2', () => {
     // Everything is written out (not `inherits`), so the file reads the same where the built-in themes differ.
     const file = JSON.parse(out);
     expect(file.inherits).toBeUndefined();
-    expect(Object.keys(file.chrome)).toEqual(CHROME_NAMES);
+    // The words added after format 2's release (`layout`, `glow`) are left out at their default (derived.test.ts).
+    expect(Object.keys(file.chrome)).toEqual(CHROME_NAMES.filter((n) => !LATE_CHROME.includes(n)));
     expect(Object.keys(file.dark.tokens)).toHaveLength(13);
     // Every built-in theme exported as format 2 reads back.
     for (const b of BUILT_IN) expect(readTheme(writeTheme(b, 'x')).ok, b.id).toBe(true);
@@ -140,7 +141,7 @@ describe('format 2', () => {
       light: 'yes',
       shape: { 'font-ui': 'Inter', 'space-1': '9px', 'text-12': '12px', 'radius-q': 1 },
       text: { weight: 450, 'line-height': 3, ligatures: 'no', 'text-16': '16px', kerning: true },
-      chrome: { 'pane-gap': 17, 'line-width': 1.5, 'tab-style': 'tabs', 'tab-bar': 'left', glow: 1, icons: 'emoji', motion: 'OFF' },
+      chrome: { 'pane-gap': 17, 'line-width': 1.5, 'tab-style': 'tabs', 'tab-bar': 'left', sparkle: 1, icons: 'emoji', motion: 'OFF' },
     }));
     expect(issues(r)).toEqual(expect.arrayContaining([
       { code: 'unknown-field', field: 'wallpaper' },
@@ -159,7 +160,7 @@ describe('format 2', () => {
       { code: 'bad-field', field: 'chrome.line-width', expect: 'size', min: 0, max: 2 },
       { code: 'bad-field', field: 'chrome.tab-style', expect: 'list', values: 'underline, filled, pill' },
       { code: 'bad-field', field: 'chrome.tab-bar', expect: 'list', values: 'top, bottom' },
-      { code: 'unknown-field', field: 'chrome.glow' },
+      { code: 'unknown-field', field: 'chrome.sparkle' },
       { code: 'bad-field', field: 'chrome.icons', expect: 'list', values: 'lines, rounded' },
       { code: 'bad-field', field: 'chrome.motion', expect: 'list', values: 'system, reduced, off' },
       { code: 'unknown-field', field: 'dark.colours' },

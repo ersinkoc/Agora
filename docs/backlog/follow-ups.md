@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The terminal client does not yet draw Nightfall's `ground`** (t-12053 N1a-1, 2026-12-20). ADR-0113's amendment has it derive
+  `ground` for its outer background, held to `apps/web/src/themes/derived.vectors.json`, which it must read itself (`include_str!`),
+  never a copy. It lands with N1a-2, the value flip.
 - **`AgentSnapshot.model`'s comment in `schema/agora/v1/client.proto` still lists ADR-0123's old order** (t-12073, 2026-12-20). The
   model reported since the start now comes before the launch setting `model` (ADR-0123 Amendment A). The field's shape and meaning
   are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:

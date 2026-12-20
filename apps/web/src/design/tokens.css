@@ -8,7 +8,9 @@
    the script has applied the chosen one (src/themes/tokens.ts holds the same values; a test keeps them equal).
    `--kind-*` are the colours of a tool step's kind in a chat log (ADR-0138): read, search, edit, run. They name a kind, not a state, and
    are used only on a step's icon and the strip of its group; fixed per scheme like the red (a theme cannot set them; themes/tints.ts
-   holds the same values and the kit's contrast test checks them on every built-in theme). */
+   holds the same values and the kit's contrast test checks them on every built-in theme).
+   `--ground`, `--inset`, `--side` and `--brand-*` are the six colours no theme sets (ADR-0113 amendment of 2026-12-20): they follow from
+   the surfaces and the accent (src/themes/derived.ts, which a test holds these values to). */
 :root {
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
@@ -76,6 +78,12 @@
   --agent-slate: #94a3b8;
   --agent-sky: #7dd3fc;
   --agent-mint: #86efac;
+  --ground: #060609;
+  --inset: #09090d;
+  --side: #0f0f16;
+  --brand-from: #2d6bdf;
+  --brand-to: #7951de;
+  --on-brand: #ffffff;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.35);
   color-scheme: dark;
 }
@@ -107,6 +115,12 @@
   --agent-slate: #475569;
   --agent-sky: #0369a1;
   --agent-mint: #15803d;
+  --ground: #ebebee;
+  --inset: #e9e9ef;
+  --side: #f1f1f3;
+  --brand-from: #0968f0;
+  --brand-to: #7945f2;
+  --on-brand: #ffffff;
   --shadow: 0 1px 2px rgb(20 20 40 / 0.06), 0 8px 24px rgb(20 20 40 / 0.08);
   color-scheme: light;
 }
@@ -140,6 +154,12 @@
     --agent-slate: #475569;
     --agent-sky: #0369a1;
     --agent-mint: #15803d;
+    --ground: #ebebee;
+    --inset: #e9e9ef;
+    --side: #f1f1f3;
+    --brand-from: #0968f0;
+    --brand-to: #7945f2;
+    --on-brand: #ffffff;
     --shadow: 0 1px 2px rgb(20 20 40 / 0.06), 0 8px 24px rgb(20 20 40 / 0.08);
     color-scheme: light;
   }

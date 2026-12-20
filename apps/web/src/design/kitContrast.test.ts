@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { deriveColours } from '../themes/derived';
 import { MACHINE_COLOURS } from '../net/machineColour';
 import {
   AVATAR_STRENGTH, CHIP_STRENGTH, DANGER, INDICATORS as EDITOR_INDICATORS, KIND, ON_DANGER as EDITOR_ON_DANGER, RAISED_STRENGTH, ROLE_KIT_COLOUR, STEP_KINDS, TINT_ROLES, TINT_STRENGTH,
@@ -43,7 +44,7 @@ function derived(tokens: Tokens, scheme: Scheme) {
 function palette(tokens: Tokens, scheme: Scheme): Record<string, string> {
   const d = derived(tokens, scheme);
   const tints = Object.fromEntries(ROLES.map((r) => [`tint-${r}`, d.tint[r]]));
-  return { ...tokens, ...tints, danger: RED[scheme], 'on-danger': ON_DANGER[scheme], 'surface-raised': mix(tokens.text, RAISED, tokens['surface-1']), 'border-strong': mix(tokens.text, STRONG, tokens.border) };
+  return { ...tokens, ...deriveColours(tokens, scheme), ...tints, danger: RED[scheme], 'on-danger': ON_DANGER[scheme], 'surface-raised': mix(tokens.text, RAISED, tokens['surface-1']), 'border-strong': mix(tokens.text, STRONG, tokens.border) };
 }
 // The declarations of one kit rule in app.css, and the token a property of it names.
 const rule = (selector: string) => { const i = appCss.indexOf(`  ${selector} {`); expect(i, selector).toBeGreaterThanOrEqual(0); return appCss.slice(i, appCss.indexOf('}\n', i)); };

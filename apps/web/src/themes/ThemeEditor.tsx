@@ -14,7 +14,7 @@ import type { Converted } from './import/convert';
 import { ImportDialog } from './ImportDialog';
 import { TerminalSample } from './TerminalSample';
 import {
-  ANSI_NAMES, CHROME, CHROME_NAMES, FLOOR_ITEMS, LINE_HEIGHT, MIN_BASE_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, WEIGHTS,
+  ANSI_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, FLOOR_ITEMS, LATE_CHROME, LINE_HEIGHT, MIN_BASE_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, WEIGHTS,
   type Chrome, type ChromeName, type RegionName, type RegionPart, type SyntaxKey, type TerminalKey, type TextStyle, type Weight,
 } from './look';
 import {
@@ -190,7 +190,8 @@ export function fileOf(theme: Theme, scheme: Scheme, d: Draft): { file: Record<s
     ...writeTheme(theme, d.name), [scheme]: section,
     shape: Object.fromEntries(SHAPE_TOKENS.map((n) => [n, d.tokens[n]])),
     text: { 'font-ui': d.tokens['font-ui'], 'font-mono': d.tokens['font-mono'], weight: d.text.weight, 'line-height': d.text['line-height'], ligatures: d.text.ligatures },
-    chrome: d.chrome,
+    // As `writeTheme`: a word added after format 2's release is written only off its default (look.ts `LATE_CHROME`).
+    chrome: Object.fromEntries(Object.entries(d.chrome).filter(([n, v]) => !LATE_CHROME.includes(n as ChromeName) || v !== DEFAULT_CHROME[n as ChromeName])),
   };
   const complete = d.name.trim().length > 0
     && [...COLOR_TOKENS, ...SHAPE_ROWS].every((n) => readValue(n, d.tokens[n]) !== undefined)
@@ -286,7 +287,8 @@ function ThemeFields({ theme, scheme, onSaved }: { theme: Theme; scheme: Scheme;
 
       <fieldset className="m-0 grid gap-2 border-0 p-0" disabled={ro}>
         <legend className="ide-section px-0">{t('theme-chrome')}</legend>
-        {CHROME_NAMES.map((n) => <ChromeRow key={n} name={n} value={draft.chrome[n]} disabled={ro} onChange={(v) => setChrome(n, v)} />)}
+        {/* `layout` and `glow` get their rows with the shell that draws them (ADR-0024 Amendment D, slice N2). */}
+        {CHROME_NAMES.filter((n) => !LATE_CHROME.includes(n)).map((n) => <ChromeRow key={n} name={n} value={draft.chrome[n]} disabled={ro} onChange={(v) => setChrome(n, v)} />)}
       </fieldset>
 
       <Floor />

@@ -1,6 +1,7 @@
 // The widget kit's derived colours (design/app.css, ADR-0102), computed the way the browser mixes them: `color-mix(in oklab, …)`.
 // One copy of the math for the theme editor's readability check (tokens.ts) and the kit's contrast test (design/kitContrast.test.ts),
 // which also holds these constants equal to app.css and tokens.css. Plain data and arithmetic: nothing here touches the DOM.
+import { type DerivedName, deriveColours } from './derived';
 import type { AgentColourName, ColourToken, Scheme, TokenName, Tokens } from './tokens';
 
 // How strong a soft state background is (`--tint` in app.css): Light stays at 10 % so amber text on its tint keeps 4.5:1.
@@ -66,7 +67,7 @@ export const tints = (tokens: Tokens, scheme: Scheme) => roleMix(tokens, scheme,
 
 // A colour the kit can name: a theme token, the fixed red and its label, a chosen option's background, and each role's tint and icon
 // chip, and each agent's badge.
-export type KitColour = ColourToken | 'danger' | 'on-danger' | 'surface-raised' | `tint-${TintRole}` | `chip-${TintRole}` | `avatar-${AgentColourName}`;
+export type KitColour = ColourToken | DerivedName | 'danger' | 'on-danger' | 'surface-raised' | `tint-${TintRole}` | `chip-${TintRole}` | `avatar-${AgentColourName}`;
 // The colour each role is drawn in, by name (`--kit-fg` of `.kit-tone-*`).
 export const ROLE_KIT_COLOUR = { ...ROLE_TOKEN, danger: 'danger' } as const satisfies Record<TintRole, KitColour>;
 
@@ -78,6 +79,8 @@ export function kitPalette(tokens: Tokens, scheme: Scheme, agents: Readonly<Reco
   const chip = roleMix(tokens, scheme, CHIP_STRENGTH);
   return {
     ...own,
+    // The six colours a theme never sets (derived.ts), as Nightfall draws them: checked so, the strictest case (a flat layout uses the surfaces).
+    ...deriveColours(tokens, scheme),
     danger: DANGER[scheme],
     'on-danger': ON_DANGER[scheme],
     'surface-raised': mix(tokens.text, RAISED_STRENGTH, tokens['surface-1']),

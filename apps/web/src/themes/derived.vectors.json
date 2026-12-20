@@ -1,0 +1,191 @@
+[
+  {
+    "name": "nightfall",
+    "scheme": "dark",
+    "flat": false,
+    "input": {
+      "surface-0": "#0b0d16",
+      "surface-1": "#121522",
+      "surface-2": "#1a1e2e",
+      "text": "#eef0f8",
+      "accent": "#8c7dff",
+      "on-accent": "#0b0a1a"
+    },
+    "derived": {
+      "ground": "#06070c",
+      "inset": "#090a11",
+      "side": "#0f111c",
+      "brand-from": "#4060f1",
+      "brand-to": "#893de8",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "nightfall",
+    "scheme": "light",
+    "flat": false,
+    "input": {
+      "surface-0": "#f5f6fb",
+      "surface-1": "#ffffff",
+      "surface-2": "#f0f1f8",
+      "text": "#11131d",
+      "accent": "#5145e6",
+      "on-accent": "#ffffff"
+    },
+    "derived": {
+      "ground": "#eaebf0",
+      "inset": "#e9eaf1",
+      "side": "#f0f1f5",
+      "brand-from": "#1367f0",
+      "brand-to": "#7a45f1",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "classic",
+    "scheme": "dark",
+    "flat": false,
+    "input": {
+      "surface-0": "#0b0b10",
+      "surface-1": "#13131b",
+      "surface-2": "#1a1a24",
+      "text": "#ededf3",
+      "accent": "#8b93ff",
+      "on-accent": "#0b0b14"
+    },
+    "derived": {
+      "ground": "#060609",
+      "inset": "#09090d",
+      "side": "#0f0f16",
+      "brand-from": "#2d6bdf",
+      "brand-to": "#7951de",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "classic",
+    "scheme": "light",
+    "flat": false,
+    "input": {
+      "surface-0": "#f6f6f9",
+      "surface-1": "#ffffff",
+      "surface-2": "#f0f0f5",
+      "text": "#16161d",
+      "accent": "#4f46e5",
+      "on-accent": "#ffffff"
+    },
+    "derived": {
+      "ground": "#ebebee",
+      "inset": "#e9e9ef",
+      "side": "#f1f1f3",
+      "brand-from": "#0968f0",
+      "brand-to": "#7945f2",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "slate",
+    "scheme": "dark",
+    "flat": false,
+    "input": {
+      "surface-0": "#0f1419",
+      "surface-1": "#151c24",
+      "surface-2": "#1e2732",
+      "text": "#e6edf3",
+      "accent": "#5cc8c2",
+      "on-accent": "#062320"
+    },
+    "derived": {
+      "ground": "#080b0e",
+      "inset": "#0c1014",
+      "side": "#12181e",
+      "brand-from": "#11866e",
+      "brand-to": "#14828b",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "sand",
+    "scheme": "light",
+    "flat": false,
+    "input": {
+      "surface-0": "#f5f1e8",
+      "surface-1": "#fbf8f2",
+      "surface-2": "#ece5d6",
+      "text": "#2b2620",
+      "accent": "#9a4a1f",
+      "on-accent": "#ffffff"
+    },
+    "derived": {
+      "ground": "#ebe7de",
+      "inset": "#e6dfd1",
+      "side": "#f0ece3",
+      "brand-from": "#b84b3f",
+      "brand-to": "#a85d0c",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "grey-accent",
+    "scheme": "dark",
+    "flat": false,
+    "input": {
+      "surface-0": "#111111",
+      "surface-1": "#1a1a1a",
+      "surface-2": "#222222",
+      "text": "#eeeeee",
+      "accent": "#e5e5e5",
+      "on-accent": "#111111"
+    },
+    "derived": {
+      "ground": "#090909",
+      "inset": "#0d0d0d",
+      "side": "#161616",
+      "brand-from": "#737373",
+      "brand-to": "#737373",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "pale-accent",
+    "scheme": "dark",
+    "flat": false,
+    "input": {
+      "surface-0": "#0a0f14",
+      "surface-1": "#10171e",
+      "surface-2": "#18212a",
+      "text": "#e6edf3",
+      "accent": "#66e5ff",
+      "on-accent": "#04212a"
+    },
+    "derived": {
+      "ground": "#06080b",
+      "inset": "#080c10",
+      "side": "#0d1319",
+      "brand-from": "#078385",
+      "brand-to": "#017fa2",
+      "on-brand": "#ffffff"
+    }
+  },
+  {
+    "name": "high-contrast",
+    "scheme": "dark",
+    "flat": true,
+    "input": {
+      "surface-0": "#000000",
+      "surface-1": "#0a0a0a",
+      "surface-2": "#1c1c1c",
+      "text": "#ffffff",
+      "accent": "#ffd60a",
+      "on-accent": "#000000"
+    },
+    "derived": {
+      "ground": "#000000",
+      "inset": "#1c1c1c",
+      "side": "#000000",
+      "brand-from": "#ffd60a",
+      "brand-to": "#ffd60a",
+      "on-brand": "#000000"
+    }
+  }
+]

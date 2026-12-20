@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { readTheme, writeTheme } from './file';
-import { ANSI_NAMES, CHROME_NAMES, FLOOR_ITEMS, REGIONS, REGION_PARTS, SYNTAX_KEYS } from './look';
+import { ANSI_NAMES, CHROME_NAMES, FLOOR_ITEMS, LATE_CHROME, REGIONS, REGION_PARTS, SYNTAX_KEYS } from './look';
 import { chromeLabel, floorLabel, floorReason, regionLabel, regionPartLabel, syntaxLabel, terminalLabel } from './messages';
 import { themeStore } from './store';
 import { ThemeEditor, draftOf, fileOf } from './ThemeEditor';
@@ -43,7 +43,7 @@ describe('the theme editor (format 2)', () => {
     }
     for (const k of ['background', 'foreground', 'cursor', 'selection', ...ANSI_NAMES] as const) expect(labelled(terminalLabel(k)), k).toBeDefined();
     for (const k of SYNTAX_KEYS) expect(labelled(syntaxLabel(k)), k).toBeDefined();
-    for (const n of CHROME_NAMES) expect(host.textContent, n).toContain(chromeLabel(n));
+    for (const n of CHROME_NAMES.filter((c) => !LATE_CHROME.includes(c))) expect(host.textContent, n).toContain(chromeLabel(n));
     const floor = [...host.querySelectorAll('[data-floor]')];
     expect(floor.map((f) => f.getAttribute('data-floor'))).toEqual([...FLOOR_ITEMS]);
     for (const f of FLOOR_ITEMS) {

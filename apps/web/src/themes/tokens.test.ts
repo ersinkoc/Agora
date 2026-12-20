@@ -7,6 +7,7 @@ import {
   TINT_PAIRS, cssVariables, deserialiseTheme, parseTheme, readValue, serialiseTheme, themeFile, themeWarnings, tintIssues,
 } from './tokens';
 import { CONTROLS, DANGER, INDICATORS, TINT_ROLES, kitPalette, tints, type KitColour } from './tints';
+import { DERIVED_NAMES } from './derived';
 
 const file = (tokens: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ 'agora-theme': 1, name: 'Mine', scheme: 'dark', tokens, ...extra });
 
@@ -250,7 +251,7 @@ describe('theme tokens', () => {
     expect(vars['--text-scale']).toBe('1.25');
     expect(vars['--space-1']).toBe('0.25rem');
     expect(vars['--radius-s']).toBe('10px');
-    expect(Object.keys(vars).filter((k) => !TOKEN_NAMES.includes(k.slice(2) as never))).toEqual(['--text-scale', ...AGENT_COLOUR_NAMES.map((n) => `--agent-${n}`)]);
+    expect(Object.keys(vars).filter((k) => !TOKEN_NAMES.includes(k.slice(2) as never))).toEqual([...DERIVED_NAMES.map((n) => `--${n}`), '--text-scale', ...AGENT_COLOUR_NAMES.map((n) => `--agent-${n}`)]);
     const set = new Map<string, string>();
     const root = { style: { setProperty: (k: string, v: string) => { set.set(k, v); }, removeProperty: (k: string) => set.delete(k) }, dataset: {} as Record<string, string | undefined> };
     applyTheme(root, BUILT_IN.find((b) => b.id === 'sand')!);
@@ -258,7 +259,7 @@ describe('theme tokens', () => {
     expect(set.get('--accent')).toBe('#9a4a1f');
     expect(set.get('--text-scale')).toBe('1');
     expect(set.get('--agent-slate')).toBe(AGENT_COLOURS.light.slate); // sand's surfaces are light
-    expect(set.size).toBe(TOKEN_NAMES.length + 1 + AGENT_COLOUR_NAMES.length);
+    expect(set.size).toBe(TOKEN_NAMES.length + DERIVED_NAMES.length + 1 + AGENT_COLOUR_NAMES.length);
     // Back to Dark: the stylesheet's own values show again (and `data-theme` flips still work).
     applyTheme(root, BUILT_IN[0]!);
     expect(set.size).toBe(0);

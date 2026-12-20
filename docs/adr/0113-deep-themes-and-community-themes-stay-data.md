@@ -371,16 +371,29 @@ or from the catalog, must draw Nightfall's shape in its own colours. The Classic
    theme it read before:
    - `ground`, the window's frame behind the canvas: `surface-0` mixed 45 % toward black in a dark scheme, or 5 % toward `text` in a light
      one;
-   - `brand-from` and `brand-to`, the gradient's ends: the accent in OKLCH at lightness 0.555, chroma 0.22 and 0.24, and its hue turned
-     −17° and +13°;
-   - `inset`, under code, diffs and the terminal: `ground` and `surface-0`, half and half;
+   - `brand-from` and `brand-to`, the gradient's ends: the accent in OKLCH at lightness 0.555, its hue turned −17° and +13°, and its own
+     chroma ×1.2 and ×1.3, at most 0.22 and 0.24 (out of sRGB, the chroma shrinks 5 % a step until it fits);
+   - `inset`, under code, diffs and the terminal: `ground` and `surface-0`, half and half, in a dark scheme; `surface-2` 3 % toward
+     `text` in a light one;
    - `side`, the side column: `surface-0` taken halfway to `surface-1` in a dark scheme, or halfway to `ground` in a light one;
    - `on-brand`, the ink on the gradient: white. If white is under 4.5:1 on either end, both ends are darkened in steps of 0.02 lightness
      until it passes. This always ends, since white passes on black.
 
+   Mixes are in sRGB as written, rounded half up to whole bytes; `themes/derived.ts` is the reference, held to
+   `themes/derived.vectors.json`. With `layout: flat`, and always in High contrast, they are today's window: `ground` and `side` are
+   `surface-0`, `inset` is `surface-2`, and the brand is the accent itself with `on-accent` on it.
+
    A later amendment may make them settable. Until then a theme author shapes them through `surface-0`, `text` and the accent. The
-   contrast table gains `text` and `text-muted` on `ground`, `inset` and `side`, and white on both ends, with the thresholds of the
-   pairs already there.
+   contrast checks gain `text` and `text-muted` on `ground`, `inset` and `side`, and `on-brand` on both ends, at 4.5:1. These are
+   **warnings**, not refusals: a stored theme that is refused is dropped (#1021).
+
+   *Corrected 2026-12-20 in N1a-1*, by agent-272 with the leader's explicit GO (agent-224, 2026-12-20, about 22:35: "GO on the three
+   corrections … They serve what he approved (Classic keeps today's look, no loud reds, contrast holds); record them in the amendment
+   text … no need to put them in front of him"). The text the maintainer accepted said: the brand at a fixed chroma 0.22 and 0.24;
+   `inset` as `ground` and `surface-0` half and half in both schemes; and nothing about the brand under a flat layout. Now: the chroma
+   follows the accent's, since a fixed 0.22 made sand's terracotta a loud red beside the danger red and graphite's grey an olive;
+   Light's `inset` steps from `surface-2`, since the midpoint equalled `side`; and the flat layout keeps the accent, so Classic keeps
+   today's look and High contrast keeps black on yellow. Every built-in and starter theme passes every new pair.
 2. **Two new chrome words, written only when not at their default:**
    - `layout`: `canvas` (the work on a raised canvas inset on the ground, Nightfall) or `flat` (today's window: one surface to the
      edges). Absent means `canvas`.

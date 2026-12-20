@@ -4,6 +4,7 @@ import {
   type RegionName, type SyntaxKey, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
 } from './look';
 import { replaceHidden } from '../net/hidden';
+import { DERIVED_FROM, deriveColours } from './derived';
 import { type Control, INDICATORS, type KitColour, ROLE_TOKEN, TINT_ROLES, type TintRole, TINT_STRENGTH, kitPalette, mix, roleColours, tints } from './tints';
 
 // Themes are data (ADR-0068 rung 2, docs/ux/themes.md): a theme file names design tokens from design/tokens.css and their values.
@@ -55,6 +56,8 @@ export const isTokenName = (n: string): n is TokenName => Object.prototype.hasOw
 export const DERIVED: Readonly<Record<string, TokenName>> = {
   'text-12': 'text-16', 'text-13': 'text-16', 'text-14': 'text-16', 'text-20': 'text-16', 'text-28': 'text-16',
   'space-2': 'space-1', 'space-3': 'space-1', 'space-4': 'space-1', 'space-6': 'space-1', 'space-8': 'space-1',
+  // ADR-0113 amendment of 2026-12-20: the ground, inset, side and brand colours follow from the surfaces and the accent (derived.ts).
+  ...DERIVED_FROM,
 };
 
 // One scheme's colours (theme format 2, look.ts): the tokens, and the regions, terminal and syntax colours the theme sets.
@@ -252,6 +255,10 @@ export const KIT_PAIRS: readonly { fg: KitColour; bg: KitColour; min: number }[]
   ...SURFACES.map((bg) => ({ fg: 'danger' as const, bg, min: 4.5 })),
   { fg: 'on-danger', bg: 'danger', min: 4.5 }, // the label on the red: both fixed (tints.ts), so it never fails, but it is asked
   ...AGENT_COLOUR_NAMES.map((n) => ({ fg: 'text' as const, bg: `avatar-${n}` as const, min: 4.5 })),
+  // The derived colours (derived.ts): words on the ground, an inset and the side column, and the ink on both ends of the brand.
+  ...(['ground', 'inset', 'side'] as const).flatMap((bg) => (['text', 'text-muted'] as const).map((fg) => ({ fg, bg, min: 4.5 }))),
+  { fg: 'on-brand', bg: 'brand-from', min: 4.5 },
+  { fg: 'on-brand', bg: 'brand-to', min: 4.5 },
 ];
 const pairKey = (fg: string, bg: string) => `${fg}/${bg}`;
 // The most this module asks of a pair of kit colours: a refusal, a warning, or 0 for a pair it never checks.
@@ -370,9 +377,11 @@ export const serialiseTheme = (file: ThemeFile) => JSON.stringify(file, null, 2)
 
 // The CSS variables a theme sets on the page. Sizes become rem so the browser's own text size still counts: the base text
 // size is a scale on the root font size, the spacing a multiple of it (Tailwind's spacing and text utilities are in rem).
-export function cssVariables(theme: Pick<Theme, 'tokens'>): Record<string, string> {
+// `flat`: the chrome word `layout: flat`, and High contrast always (derived.ts).
+export function cssVariables(theme: Pick<Theme, 'tokens'>, scheme: Scheme = 'dark', flat = false): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const n of TOKEN_NAMES) vars[`--${n}`] = theme.tokens[n];
+  for (const [n, v] of Object.entries(deriveColours(theme.tokens, scheme, flat))) vars[`--${n}`] = v;
   vars['--text-scale'] = String(pxOf(theme.tokens['text-16']) / 16);
   vars['--space-1'] = `${pxOf(theme.tokens['space-1']) / 16}rem`;
   for (const [n, v] of Object.entries(agentColours(theme.tokens))) vars[`--agent-${n}`] = v;
@@ -445,7 +454,10 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
   // theme change drew every row in the other scheme's ink for that moment (and a screenshot taken then caught it). Transitions are off
   // while the variables change and for two frames after (design/app.css `data-theme-switching`).
   if (root.dataset.theme && root.dataset.theme !== s) holdTransitions(root);
-  for (const [k, v] of Object.entries(cssVariables(look))) {
+  // High contrast always draws the flat window, whatever a copy of it says (ADR-0113 amendment of 2026-12-20).
+  const contrastTheme = theme.id === 'high-contrast';
+  const flat = contrastTheme || chromeOf(theme).layout === 'flat';
+  for (const [k, v] of Object.entries(cssVariables(look, s, flat))) {
     if (plain) root.style.removeProperty(k);
     else root.style.setProperty(k, v);
   }
@@ -469,6 +481,7 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
     else root.style.setProperty(k, v);
   }
   const data = plain ? {} : chromeAttributes(theme, look);
+  if (contrastTheme) { data[chromeData('layout')] = 'flat'; data[chromeData('glow')] = 'none'; }
   for (const k of CHROME_DATA) setData(root, k, data[k]);
   chooseIconSet(data.icons); // t-6699: a set other than `lines` is drawn once its chunk has loaded
   root.dataset.theme = s; // the scheme's shadows, `color-scheme` and the terminal's palette follow it
