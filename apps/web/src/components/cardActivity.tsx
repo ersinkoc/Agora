@@ -56,14 +56,14 @@ export function useActivity(id: string, working: boolean): readonly Sample[] {
 }
 const empty: readonly Sample[] = [];
 
-export function ActivityStrip({ id, working }: { id: string; working: boolean }) {
+export function ActivityStrip({ id, working, inline = false }: { id: string; working: boolean; inline?: boolean }) {
   const samples = useActivity(id, working);
   const seen = samples.filter(s => s !== null);
   const busy = seen.reduce<number>((sum, s) => sum + s, 0);
   const label = seen.length ? t('card-activity', { count: busy, total: seen.length }) : t('card-activity-empty');
   const x = (i: number) => i * 2; // a young strip fills from the left, so it reads as a timeline that has only just begun
-  return <span className="card-line card-activity" data-activity role="img" aria-label={label} title={label}>
-    <svg viewBox={`0 0 ${seconds * 2} 8`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+  return <span className={`${inline ? '' : 'card-line '}card-activity`} data-activity role="img" aria-label={label} title={label}>
+    <svg className="strip-bars" viewBox={`0 0 ${seconds * 2} 8`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
       <line data-track x1="0" x2={seconds * 2} y1="7.5" y2="7.5" />
       {samples.map((s, i) => s === null ? null : s ? <rect key={i} data-busy x={x(i)} y="1" width="1.5" height="6" rx="0.5" /> : <rect key={i} x={x(i)} y="6" width="1.5" height="1" />)}
     </svg>

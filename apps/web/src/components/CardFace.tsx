@@ -6,6 +6,7 @@ import type { AgentRoleV } from '../net/team';
 import { agoShort, agoWords, duration } from '../net/time';
 import { bytesLabel, kindWords, visible, type BoardModel, type MachineModel } from '../net/view';
 import { cpuWords, figureTitle, memoryWords, staleResources } from '../net/agentResources';
+import { CpuStrip } from './CpuStrip';
 import { plain } from './boardColumns';
 import type { Field, Layout } from './cardLayouts';
 
@@ -193,7 +194,10 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
     {logo !== 'none' && <AgentAvatar role={role} kind={agentKind(a)} accent={a.accent} needsYou={needs} size={logo === 'large' ? 'l' : 's'} />}
     <span className="card-copy" data-spacing={layout.spacing} data-density={layout.density}>
       {lines.map((line, i) => <span key={i} className="card-line">{line.map(render)}</span>)}
-      {layout.density === 'rich' && <ActivityStrip id={a.id} working={a.state === 'working'} />}
+      {layout.density === 'rich' && <span className="card-line card-strips">
+        <ActivityStrip id={a.id} working={a.state === 'working'} inline />
+        {!a.closed && !facts.stale && a.resources && !staleResources(a.resources, facts.now) && <CpuStrip history={a.resources.history} inline />}
+      </span>}
       {needs && !lines.some(line => line.includes('doing') && facts.doing) &&
         <span className="card-line" data-request><span className="truncate">{visible(facts.doing || t('state-needs-you'))}</span></span>}
       {!preview && !a.closed && <LimitChip agent={a} compact fit />}

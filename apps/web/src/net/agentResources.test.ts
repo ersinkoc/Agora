@@ -1,7 +1,7 @@
 // ADR-0197 (t-11669 step 1): an agent's figures from the hub's snapshot and events, the words for them, and the machine table's sums.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
-import { cpuWords, cpusWords, figureWords, machineTable, resourcesOf, staleResources, type AgentResourcesV, type TableRow } from './agentResources';
+import { HISTORY_MAX, cpuWords, cpusWords, figureWords, machineTable, resourcesOf, staleResources, withHistory, type AgentResourcesV, type TableRow } from './agentResources';
 import { applyEvent, emptyView, fromSnapshot, tiles, type MachineFigures } from './view';
 
 const MB = 1024 ** 2;
@@ -82,6 +82,17 @@ describe('a machine\'s table', () => {
   });
 });
 
+describe('withHistory', () => {
+  it('starts with the reading itself, and adds a point only for a newer reading', () => {
+    const a = withHistory(read({ cpuPermille: 5, atMs: 1 }), undefined)!;
+    expect(a.history).toEqual([5]);
+    const b = withHistory(read({ cpuPermille: 7, atMs: 2 }), a)!;
+    expect(b.history).toEqual([5, 7]);
+    expect(withHistory(read({ cpuPermille: 9, atMs: 2 }), b)!.history).toEqual([5, 7]);
+    expect(withHistory(undefined, b)).toBeUndefined();
+  });
+});
+
 describe('in the view', () => {
   const start = (v: ReturnType<typeof emptyView>) => applyEvent(v, 1, { producerId: 'n1', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'n1', kind: 'claude-code', worktreeId: 'w' } } as never);
   let seq = 1;
@@ -104,6 +115,22 @@ describe('in the view', () => {
     say(v, {});
     applyEvent(v, ++seq, { producerId: 'n1', body: 'agentExited', agentExited: { agentId: 'agent-1', exitCode: 0 } } as never);
     expect(resources(v)).toBeUndefined();
+  });
+
+  it('keeps the processor shares of the last readings, once per reading, bounded, and drops them with the agent', () => {
+    const v = emptyView();
+    start(v);
+    const history = () => tiles(v).find((a) => a.id.endsWith('agent-1'))?.resources?.history;
+    say(v, { cpuPermille: 10, atMs: 100 });
+    expect(history()).toEqual([10]);
+    say(v, { cpuPermille: 20, atMs: 200 });
+    say(v, { cpuPermille: 20, atMs: 200 });
+    say(v, { cpuPermille: 99, atMs: 150 });
+    expect(history()).toEqual([10, 20]);
+    for (let i = 0; i < HISTORY_MAX + 5; i++) say(v, { cpuPermille: 30, atMs: 300 + i });
+    expect(history()).toHaveLength(HISTORY_MAX);
+    applyEvent(v, ++seq, { producerId: 'n1', body: 'agentExited', agentExited: { agentId: 'agent-1', exitCode: 0 } } as never);
+    expect(history()).toBeUndefined();
   });
 
   it('is read from a snapshot, for a running agent only', () => {

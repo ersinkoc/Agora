@@ -133,14 +133,14 @@ In a machine's tab, below `MachineGauges`:
 3. The pane head figure and the popover. Built: `components/AgentUse.tsx` in a pane's info row, before the usage button, and in the full-size
    agent's bar (`pages/Focus.tsx`, before its tokens), and a kit
    `Popover` (`components/kit/Popover.tsx`, agent-272's spec: non-modal, placed by `layout/placement.ts` as menus are, focus inside, Escape
-   or a second press closes it back to the figure, Tab goes on past the figure). The sparkline waits for step 4's per-agent store. A
+   or a second press closes it back to the figure, Tab goes on past the figure). The strip came with step 4. A
    reading is stale after `STALE_MS` (two minutes, step 1), not the 60 s said in section 2. reachable rows `agent.use-figure` and
    `agent.use-breakdown`; e2e `scripts/e2e-agent-use.mjs` part 4.
 4. The card fields `cpu` / `ram`, the **Agent resources** design and the default card's figure. Built: `CardFace.tsx` (`cpu`, `ram`,
    drawn in italics with when they were read once the reading is old), `cardLayouts.ts` (`footprint`), `Explorer.tsx` (the default card's
    second line, `data-agent-use-line`); words and title in `net/agentResources.ts` (`figureShortWords`, `figureTitle`, shared with the pane
    head). reachable rows `agent.list-use` and `phone.agents.list-use`; e2e `scripts/e2e-agent-use.mjs` part 5; vitest
-   `components/agentUseCards.test.tsx`. The `rich` density's CPU sparkline is still to come (follow-ups).
+   `components/agentUseCards.test.tsx`. The CPU strip is built (`components/CpuStrip.tsx`): the window keeps the last 30 readings of an agent's CPU with the agent (`withHistory`, dropped when it ends), the `rich` card draws them beside its activity strip on one line, and the breakdown draws them under its figures; nothing below two readings, nothing for a stale reading or an ended agent.
 
 ## 10. Questions for the readers
 

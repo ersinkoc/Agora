@@ -6629,6 +6629,7 @@ cards-compact = One line
 cards-rich = With activity
 card-activity-empty = Activity shows from now
 card-activity = Busy {$count} of the last {$total} seconds
+card-cpu-strip = Processor use over the last { $count } readings: now { $value }, most { $max }
 cards-spacing = Line spacing
 cards-normal = Normal
 cards-tight = Compact

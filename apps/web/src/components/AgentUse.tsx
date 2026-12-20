@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import { cpusWords, cpuWords, figureTitle, figureWords, memoryWords, staleResources, type AgentResourcesV } from '../net/agentResources';
 import { visible } from '../net/hidden';
 import { agoWords, duration } from '../net/time';
+import { CpuStrip } from './CpuStrip';
 import { Popover } from './kit/Popover';
 import { elapsedShort } from './sessionChoice';
 
@@ -62,6 +63,7 @@ export function AgentUseBreakdown({ name, resources: r, cpuCount, now }: { name:
         <dd className={`${value} m-0`}>{r.outliving}</dd>
       </>}
     </dl>
+    <CpuStrip history={r.history} />
     {r.children.length > 0 && <div className="grid gap-1" data-agent-use-children="">
       <h4 className={`m-0 font-normal ${label}`}>{t('agent-use-longest')}</h4>
       <ul className="m-0 grid list-none gap-0.5 p-0">

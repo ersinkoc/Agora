@@ -331,10 +331,13 @@
 .card-copy[data-density=compact] > [data-request] { flex: 1 1 0; min-width: 0; }
 .card-copy[data-density=compact] > .ide-chip { flex: none; }
 .card-activity { min-height: 0.75rem; }
-.card-activity svg { display: block; width: 100%; max-width: 7.5rem; height: 0.5rem; fill: var(--text-muted); }
+.card-strips { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.card-strips .card-activity { flex: 1 1 0; min-width: 0; }
+.card-activity { display: flex; align-items: center; gap: var(--space-1); }
+.card-activity .strip-bars { display: block; width: 100%; max-width: 7.5rem; height: 0.5rem; fill: var(--text-muted); }
 .card-activity rect[data-busy] { fill: var(--text); }
 .card-activity line[data-track] { stroke: var(--border); stroke-width: 1px; vector-effect: non-scaling-stroke; }
-@media (forced-colors: active) { .card-activity svg, .card-activity rect[data-busy] { fill: CanvasText; } }
+@media (forced-colors: active) { .card-activity .strip-bars, .card-activity rect[data-busy] { fill: CanvasText; } }
 
 /* The back of a card (AgentBack.tsx): one card turns, no other card gets a 3D transform. Under reduced motion or the Motion setting the
    duration token is 0 and it is at once. */

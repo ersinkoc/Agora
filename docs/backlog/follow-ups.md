@@ -12,10 +12,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   builds every `AgentResources` with `children: Vec::new()`. A shell agent running `sleep 300` reads `processes: 2` and no child, so
   the breakdown's "Running longest" (ADR-0197 section 1, `docs/ux/agent-resources.md` section 4) never shows in use; the window draws
   them when present (`agentUseFigure.test.tsx`). Fill them from the same reading (scope members or the table walk), at most 3, by age.
-- **The `rich` card density has no CPU sparkline** (agent-272, t-11669 step 4, 2026-12-20): the `cpu`/`ram` fields, the Agent
-  resources design and the default card's figure are built (`docs/ux/agent-resources.md` section 3), but `rich`'s strip still draws
-  activity only. Keep the last 60 s of `cpu_permille` per agent in the per-card store (`cardActivity.tsx`, one point per reading, no list
-  re-render) and draw it in the strip, with the 100-card benchmark.
 - **Under 340 px the phone top bar's activity still cuts** (agent-272's read of t-11904, 2026-12-20): with the machine gone from the
   line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
   leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:

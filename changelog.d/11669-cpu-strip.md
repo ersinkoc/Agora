@@ -1,0 +1,1 @@
+- A rich agent card and the breakdown behind an agent's "12% CPU · 1.2 GB" show the last readings of its processor use as a small strip (t-11669).

@@ -37,7 +37,7 @@ import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
-import { resourcesOf, type AgentResourcesV } from './agentResources';
+import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
@@ -653,7 +653,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(runHex(a.firstRunId) ? { firstRunId: runHex(a.firstRunId) } : {}),
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
       ...(unread ? { unread } : {}),
-      ...(a.running && resourcesOf(a.resources) ? { resources: resourcesOf(a.resources) } : {}),
+      ...(a.running && resourcesOf(a.resources) ? { resources: withHistory(resourcesOf(a.resources), undefined) } : {}),
       ...(a.running && reachOf(a.meshReach, a.meshReachReason) ? { reach: reachOf(a.meshReach, a.meshReachReason) } : {}),
       // t-6402: a stopped agent the hub says mail may resume.
       ...(!a.running && stoppedReachOf(a.meshReach, a.meshReachReason) ? { reach: stoppedReachOf(a.meshReach, a.meshReachReason) } : {}),
@@ -1183,7 +1183,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     // ADR-0197: what a running agent uses, from the machine that runs it; a reading with no process clears it.
     case 'agentResources': {
       const a = v.agents.get(q(e.agentResources.agentId));
-      if (a && a.running && a.nodeId === producer) a.resources = resourcesOf(e.agentResources);
+      if (a && a.running && a.nodeId === producer) a.resources = withHistory(resourcesOf(e.agentResources), a.resources);
       break;
     }
     case 'agentUnreadChanged': {

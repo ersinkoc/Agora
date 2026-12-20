@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { setLanguage } from '../i18n';
 import { ActivityStrip } from './cardActivity';
-import { cardLineCount, designFile, parseDesignFile, presets } from './cardLayouts';
+import { CardFace } from './CardFace';
+import type { AgentTileModel } from '../model';
+import { cardLineCount, designFile, parseDesignFile, presets, type Layout } from './cardLayouts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mount = (node: ReactNode) => {
@@ -80,5 +82,20 @@ describe('card density', () => {
     expect(listRenders).toBe(first);
     expect(performance.now() - started).toBeLessThan(2000);
     unmount();
+  });
+  it('puts the processor strip beside the activity strip on a rich card, only for a fresh reading of a running agent', () => {
+    const resources = { cpuPermille: 120, memoryBytes: 2 ** 30, memoryPeakBytes: 2 ** 30, processes: 2, outliving: 0, children: [], atMs: 100_000, history: [10, 120, 60] };
+    const agent = { id: 'm/a1', name: 'a1', state: 'working', resources } as unknown as AgentTileModel;
+    const face = (layout: Layout = { ...presets.minimal!, density: 'rich' }, facts: object = {}) =>
+      mount(<CardFace layout={layout} facts={{ agent, now: 110_000, ...facts } as never} preview />);
+    let m = face();
+    const line = m.host.querySelector('.card-strips');
+    expect(line?.querySelector('[data-activity]')).not.toBeNull();
+    expect(line?.querySelector('[data-cpu-strip]')).not.toBeNull();
+    m.unmount();
+    m = face(); expect(m.host.querySelectorAll('.card-strips').length).toBe(1); m.unmount();
+    m = face(undefined, { now: 100_000 + 130_000 }); expect(m.host.querySelector('[data-cpu-strip]')).toBeNull(); m.unmount();
+    m = face(undefined, { agent: { ...agent, closed: true } }); expect(m.host.querySelector('[data-cpu-strip]')).toBeNull(); m.unmount();
+    m = face({ ...presets.minimal!, density: 'comfortable' }); expect(m.host.querySelector('[data-cpu-strip]')).toBeNull(); m.unmount();
   });
 });

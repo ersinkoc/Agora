@@ -22,6 +22,8 @@ export interface AgentResourcesV {
   children: ChildUse[];
   /** When the node read these figures, ms since the epoch. */
   atMs: number;
+  /** The CPU shares (permille) of the last readings the window saw, oldest first, at most `HISTORY_MAX`: the strip of a rich card and of the breakdown. Kept in memory with the agent, gone with it. */
+  history?: readonly number[];
 }
 
 type Wire = {
@@ -35,6 +37,17 @@ export const CHILD_NAME_MAX = 64;
 /** A reading older than this is stale: drawn in italics, with its age in words. The node says each running agent at least once a minute
  *  (2bd0d4c45); two minutes leave room for a node whose clock is a little behind the window's (both compare `at_ms` with the window's own time). */
 export const STALE_MS = 120_000;
+
+/** How many readings of CPU the window keeps of an agent. */
+export const HISTORY_MAX = 30;
+
+/** `next` with the CPU history of `prev` and its own point added, once per reading (a reading seen again, or an older one, adds none). */
+export function withHistory(next: AgentResourcesV | undefined, prev: AgentResourcesV | undefined): AgentResourcesV | undefined {
+  if (!next) return undefined;
+  const before = prev?.history ?? (prev ? [prev.cpuPermille] : []);
+  const fresh = !prev || next.atMs > prev.atMs;
+  return { ...next, history: (fresh ? [...before, next.cpuPermille] : before).slice(-HISTORY_MAX) };
+}
 
 /** A reading from the wire, or nothing when there is none (`null`/`undefined`) or it holds no process: a figure of nothing is not a figure. */
 export function resourcesOf(w: Wire | null | undefined): AgentResourcesV | undefined {

@@ -6222,6 +6222,7 @@ cards-compact = Tek satır
 cards-rich = Etkinlikle
 card-activity-empty = Etkinlik şu andan itibaren gösterilir
 card-activity = Son {$total} saniyenin {$count} saniyesi meşgul
+card-cpu-strip = Son { $count } okumada işlemci kullanımı: şimdi { $value }, en çok { $max }
 cards-spacing = Satır aralığı
 cards-normal = Normal
 cards-tight = Sıkı
