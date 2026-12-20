@@ -1,7 +1,7 @@
 //! The web's `format2.test.ts` cases, read by this client's parser: the same files are accepted and refused, for the same reasons.
 
 use super::*;
-use crate::theme::{base_colours, built_ins, colour::hex, Scheme, C_DENSITY, C_PANE_GAP};
+use crate::theme::{base_colours, built_ins, colour::hex, Scheme, Unused, C_DENSITY, C_PANE_GAP};
 use serde_json::json;
 
 fn v1(tokens: Value) -> Value {
@@ -592,4 +592,55 @@ fn blanks_are_the_webs() {
     assert!(read_value(&v1(json!({ "accent": "#8b93ff\u{85}" })))
         .theme()
         .is_none());
+}
+
+/// ADR-0113 amendment of 2026-12-20: the window's `a theme's card look` cases. The block is read as the window reads it, named as unused
+/// in the theme list, and a card's lines are never a key.
+#[test]
+fn a_card_look_is_read_like_the_window_reads_it_and_never_drawn() {
+    let look = json!({ "frame": "ticket", "fill": "tinted", "rail": "state", "logo": "small", "density": "compact", "spacing": "roomy" });
+    let r = read_value(&v2(json!({ "inherits": "slate", "card": look })));
+    let theme = r.theme().unwrap_or_else(|| panic!("{r:?}"));
+    assert!(theme.card);
+    assert!(theme.unused().contains(&Unused::Card));
+    for (name, words) in CARD {
+        for w in words {
+            let r = read_value(&v2(json!({ "inherits": "slate", "card": { name: w } })));
+            assert!(r.theme().is_some(), "{name} {w}: {r:?}");
+        }
+    }
+    // An empty block, or none, is no card look.
+    let none = read_value(&v2(json!({ "inherits": "slate", "card": {} })));
+    assert!(!none.theme().unwrap_or_else(|| panic!("{none:?}")).card);
+    assert!(!read_value(&harbour())
+        .theme()
+        .unwrap_or_else(|| panic!("harbour"))
+        .unused()
+        .contains(&Unused::Card));
+    let r = read_value(&v2(
+        json!({ "inherits": "slate", "card": { "lines": [["name", "cost"]], "featured": "cost", "frame": "zigzag", "fill": "url(x)", "rail": 3 } }),
+    ));
+    assert!(r.theme().is_none());
+    assert!(has(&r, &Issue::UnknownField(field("card.lines"))));
+    assert!(has(&r, &Issue::UnknownField(field("card.featured"))));
+    assert!(has(&r, &Issue::Unsafe(field("card.fill"))));
+    for (f, words) in [("card.frame", CARD[0].1), ("card.rail", CARD[2].1)] {
+        assert!(
+            has(
+                &r,
+                &Issue::BadField {
+                    field: field(f),
+                    expect: Expect::List(words.join(", "))
+                }
+            ),
+            "{f}: {r:?}"
+        );
+    }
+    let r = read_value(&v2(
+        json!({ "inherits": "slate", "card": { "needs-you": "plain" } }),
+    ));
+    assert!(
+        matches!(issues(&r).as_slice(), [Issue::Floor { .. }]),
+        "{r:?}"
+    );
 }

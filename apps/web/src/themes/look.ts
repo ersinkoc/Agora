@@ -101,6 +101,24 @@ export const isChromeName = (n: string): n is ChromeName => hasOwn(CHROME, n);
 // The data attribute a list value is shown by (`data-tab-style` on <html>), as a `dataset` key.
 export const chromeData = (n: ChromeName) => n.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
+// ---- Card look (ADR-0113 amendment of 2026-12-20, t-11470 step 5) ----------------------------------------------------------------
+
+// What a theme may suggest for the agent cards, used only when a person picks "Follow the theme": the card designs' own closed lists
+// (`components/cardLayouts.ts` reads them from here), one word each. Never a card's lines or its featured field, never CSS.
+export const CARD = {
+  frame: list(['plain', 'stripe', 'panel', 'ledger', 'ticket', 'aura', 'ring'] as const, 'plain'),
+  fill: list(['base', 'raised', 'tinted', 'status', 'agent-colour'] as const, 'base'),
+  rail: list(['off', 'number', 'role', 'kind', 'state'] as const, 'off'),
+  logo: list(['none', 'small', 'large', 'end'] as const, 'none'),
+  density: list(['comfortable', 'compact', 'rich'] as const, 'comfortable'),
+  spacing: list(['normal', 'tight', 'roomy'] as const, 'normal'),
+} as const satisfies Record<string, ListKind<string>>;
+export type CardName = keyof typeof CARD;
+export const CARD_NAMES = Object.keys(CARD) as CardName[];
+/** A theme's card look: only the words it sets; a word left out keeps the default design's. */
+export type CardLook = { [K in CardName]?: (typeof CARD)[K]['values'][number] };
+export const isCardName = (n: string): n is CardName => hasOwn(CARD, n);
+
 // ---- Interface text ------------------------------------------------------------------------------------------------------------
 
 export const WEIGHTS = [300, 400, 500] as const;

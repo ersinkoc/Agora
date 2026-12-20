@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { AgentTileModel, UiState } from '../model';
 import { replaceHidden } from '../net/hidden';
+import { CARD } from '../themes/look';
 
 export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'context', 'state', 'time', 'doing', 'project', 'machine', 'folder', 'branch', 'files', 'tokens', 'mail', 'shared', 'parent',
   'title', 'mode', 'provider', 'window', 'cost', 'age', 'tool', 'path', 'step', 'reach', 'waiting', 'permissions',
@@ -11,12 +12,13 @@ export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'con
   // t-11669 step 4 (ADR-0197): what the agent itself uses on its machine; `memory` is the machine's service, so these are named apart.
   'cpu', 'ram'] as const;
 export type Field = typeof fields[number];
-export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket', 'aura', 'ring'] as const;
-export const logos = ['none', 'small', 'large', 'end'] as const;
-export const fills = ['base', 'raised', 'tinted', 'status', 'agent-colour'] as const;
-export const rails = ['off', 'number', 'role', 'kind', 'state'] as const;
-export const spacing = ['normal', 'tight', 'roomy'] as const;
-export const densities = ['comfortable', 'compact', 'rich'] as const;
+// The lists a design's words come from: one source with the theme format's `card` block (ADR-0113 amendment of 2026-12-20).
+export const frames = CARD.frame.values;
+export const logos = CARD.logo.values;
+export const fills = CARD.fill.values;
+export const rails = CARD.rail.values;
+export const spacing = CARD.spacing.values;
+export const densities = CARD.density.values;
 export const maxLines = 6;
 export interface Layout {
   spacing?: typeof spacing[number];

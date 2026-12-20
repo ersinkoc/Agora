@@ -10,11 +10,11 @@ use serde_json::{Map, Value};
 use super::colour::{contrast, js_blank, js_trim, mix, over, parse_hex, Rgb};
 use super::{
     base_colours, built_ins, floor_of, is_unsafe, BuiltIn, Chrome, ChromeKind, FloorItem, Look,
-    RegionDefault, Scheme, TextStyle, Theme, ACCENT, ANSI, CHROME, COLOUR_TOKENS, DEFAULT_FONTS,
-    DEFAULT_SHAPE, DEFAULT_TEXT, DERIVED, FONT_TOKENS, MAX_NAME, MIN_BASE_TEXT, ON_ACCENT, REGIONS,
-    REGION_DEFAULT, REGION_PARTS, SHAPE_TOKENS, STATES, SURFACE_0, SURFACE_1, SURFACE_2,
-    SYNTAX_KEYS, TERMINAL_KEYS, TEXT, TEXT_MUTED, T_ANSI, T_BACKGROUND, T_FOREGROUND, T_SELECTION,
-    WEIGHTS,
+    RegionDefault, Scheme, TextStyle, Theme, ACCENT, ANSI, CARD, CHROME, COLOUR_TOKENS,
+    DEFAULT_FONTS, DEFAULT_SHAPE, DEFAULT_TEXT, DERIVED, FONT_TOKENS, MAX_NAME, MIN_BASE_TEXT,
+    ON_ACCENT, REGIONS, REGION_DEFAULT, REGION_PARTS, SHAPE_TOKENS, STATES, SURFACE_0, SURFACE_1,
+    SURFACE_2, SYNTAX_KEYS, TERMINAL_KEYS, TEXT, TEXT_MUTED, T_ANSI, T_BACKGROUND, T_FOREGROUND,
+    T_SELECTION, WEIGHTS,
 };
 
 /// The largest theme file read (the per-person settings cap of ADR-0113 decision 6).
@@ -526,6 +526,7 @@ fn read_format1(value: &Map<String, Value>) -> Read {
             fonts: p.fonts,
             text: DEFAULT_TEXT,
             chrome: Chrome::default(),
+            card: false,
         }),
         warnings,
     }
@@ -533,7 +534,7 @@ fn read_format1(value: &Map<String, Value>) -> Read {
 
 // ---- Format 2 ----------------------------------------------------------------------------------------------------------------
 
-const TOP_FIELDS: [&str; 8] = [
+const TOP_FIELDS: [&str; 9] = [
     "agora-theme",
     "name",
     "inherits",
@@ -542,6 +543,7 @@ const TOP_FIELDS: [&str; 8] = [
     "shape",
     "text",
     "chrome",
+    "card",
 ];
 const LOOK_FIELDS: [&str; 4] = ["tokens", "regions", "terminal", "syntax"];
 const TEXT_FIELDS: [&str; 5] = ["font-ui", "font-mono", "weight", "line-height", "ligatures"];
@@ -822,6 +824,32 @@ fn read_format2(value: &Map<String, Value>) -> Read {
         }
     }
 
+    // ADR-0113 amendment of 2026-12-20: the card look, read as the window reads it (one word from each list; a card's lines are no key
+    // here), so a theme is taken or refused alike in both clients.
+    let mut card = false;
+    let card_group = r.group(value.get("card"), "card");
+    for (k, v) in card_group.into_iter().flatten() {
+        let field = format!("card.{k}");
+        if r.floor_key(k, &field) {
+            continue;
+        }
+        let Some((_, values)) = CARD.iter().find(|(n, _)| n == k) else {
+            r.unknown(&field);
+            continue;
+        };
+        if !r.ok(&field) {
+            continue;
+        }
+        if v.as_str().is_some_and(|s| values.contains(&s)) {
+            card = true;
+        } else {
+            r.issues.push(Issue::BadField {
+                field,
+                expect: Expect::List(values.join(", ")),
+            });
+        }
+    }
+
     // The schemes: each section present, and the scheme of the theme it inherits from.
     let mut raw: [Option<Raw>; 2] = [None, None];
     for (si, scheme) in Scheme::BOTH.into_iter().enumerate() {
@@ -1004,6 +1032,7 @@ fn read_format2(value: &Map<String, Value>) -> Read {
         fonts: resolved_fonts,
         text,
         chrome,
+        card,
     };
     let (refusals, warnings) = judge(&theme);
     if !refusals.is_empty() {

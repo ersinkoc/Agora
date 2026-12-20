@@ -161,6 +161,15 @@ describe('writing a pack', () => {
     expect(writePack({ name: back.pack.name, themes: back.pack.themes.map((x) => ({ theme: x.theme, name: x.theme.name })), layouts: back.pack.layouts, keys: back.pack.keys?.file })).toEqual(file);
   });
 
+  // ADR-0113 amendment of 2026-12-20 (agent-249's N2): a theme's card look travels in a pack.
+  it('carries a theme\'s card look through a pack and back', () => {
+    const r = readTheme({ 'agora-theme': 2, name: 'Cards', inherits: 'slate', card: { frame: 'ticket', rail: 'state' } });
+    if (!r.ok) throw new Error('card');
+    const back = deserialisePack(serialisePack(writePack({ name: 'Mine', themes: [{ theme: r.theme, name: 'Cards' }], layouts: [], keys: EMPTY_FILE })));
+    if (!back.ok) throw new Error(JSON.stringify(back.issues));
+    expect(back.pack.themes[0]?.theme.card).toEqual({ frame: 'ticket', rail: 'state' });
+  });
+
   it('leaves out a part with nothing in it', () => {
     expect(writePack({ name: 'x', themes: [], layouts: [], keys: EMPTY_FILE })).toEqual({ 'agora-pack': 1, name: 'x' });
   });

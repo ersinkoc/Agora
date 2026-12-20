@@ -141,7 +141,8 @@ export interface Merged {
 }
 
 // A theme's own fields, without this browser's local id or its origin.
-const dataOf = (t: Theme): ThemeData => ({ name: t.name, scheme: t.scheme, tokens: t.tokens, looks: looksOf(t), chrome: chromeOf(t), text: textOf(t) });
+const dataOf = (t: Theme): ThemeData => ({ name: t.name, scheme: t.scheme, tokens: t.tokens, looks: looksOf(t), chrome: chromeOf(t), text: textOf(t),
+  ...(t.card ? { card: t.card } : {}) });
 const byUid = <T extends { uid: string }>(a: T, b: T) => (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0);
 const markOf = (marks: readonly Removed[]) => new Map(marks.map((m) => [m.uid, m.at]));
 

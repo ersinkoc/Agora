@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { terminalTheme } from '../terminal/palette';
 import { MAX_FILE_BYTES, MAX_ISSUES, cloneLooks, deserialise, judge, readTheme, serialise, writeTheme } from './file';
-import { ANSI, ANSI_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, FLOOR, FLOOR_ITEMS, REGIONS, REGION_PARTS, SYNTAX_KEYS, regionVar, terminalVar } from './look';
+import { ANSI, ANSI_NAMES, CARD, CARD_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, FLOOR, FLOOR_ITEMS, REGIONS, REGION_PARTS, SYNTAX_KEYS, regionVar, terminalVar } from './look';
 import { chromeLabel, chromeValueLabel, floorLabel, floorReason, issueText } from './messages';
 import { USER_KEY, createThemeStore, loadState } from './store';
+import { readSync } from './sync';
+import { densities, fills, frames, logos, rails, spacing } from '../components/cardLayouts';
 import { BUILT_IN, type Theme, type ThemeIssue, applyTheme, baseTokens, contrast, parseTheme, themeFile } from './tokens';
 
 const v1 = (tokens: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({ 'agora-theme': 1, name: 'Mine', scheme: 'dark', tokens, ...extra });
@@ -238,6 +240,71 @@ describe('format 2', () => {
     // No text under 12 px: in format 2 the base size is at least 16 px.
     expect(issues(readTheme(v2({ inherits: 'dark', shape: { 'text-16': 15 } })))).toEqual([{ code: 'text-floor', field: 'shape.text-16', min: 16 }]);
     expect(readTheme(v2({ inherits: 'dark', shape: { 'text-16': 16 } })).ok).toBe(true);
+  });
+});
+
+// ADR-0113 amendment of 2026-12-20 (t-11470 step 5): a theme may suggest a card look, words from the card designs' lists only.
+describe('a theme\'s card look', () => {
+  const look = { frame: 'ticket', fill: 'tinted', rail: 'state', logo: 'small', density: 'compact', spacing: 'roomy' };
+  it('reads the card block word by word, keeps only what the file sets, and writes and reads it back the same', () => {
+    const r = readTheme(v2({ inherits: 'slate', card: look }));
+    expect(r.ok && r.theme.card).toEqual(look);
+    const some = readTheme(v2({ inherits: 'slate', card: { frame: 'ring' } }));
+    expect(some.ok && some.theme.card).toEqual({ frame: 'ring' });
+    if (!r.ok) throw new Error('card');
+    const out = serialise(writeTheme(r.theme, 'Harbour'));
+    expect(JSON.parse(out).card).toEqual(look);
+    const back = deserialise(out);
+    expect(back.ok && back.theme).toEqual(r.theme);
+    // The lists are the card designs' own, every word of each.
+    for (const n of CARD_NAMES) expect(CARD[n].values).toEqual(({ frame: frames, fill: fills, rail: rails, logo: logos, density: densities, spacing })[n]);
+    for (const n of CARD_NAMES) for (const w of CARD[n].values) expect(readTheme(v2({ inherits: 'slate', card: { [n]: w } })).ok, `${n} ${w}`).toBe(true);
+  });
+  it('writes no block for a theme without one, and no built-in theme has one', () => {
+    const r = readTheme(harbour());
+    expect(r.ok && r.theme.card).toBeUndefined();
+    if (r.ok) expect(writeTheme(r.theme, 'Harbour').card).toBeUndefined();
+    const empty = readTheme(v2({ inherits: 'slate', card: {} }));
+    expect(empty.ok && empty.theme.card).toBeUndefined();
+    for (const b of BUILT_IN) expect(b.card, b.id).toBeUndefined();
+  });
+  it('never reaches a card\'s lines or its featured field, CSS or a word off the lists: the whole theme is refused, every problem listed', () => {
+    const r = readTheme(v2({ inherits: 'slate', card: { lines: [['name', 'cost']], featured: 'cost', frame: 'zigzag', fill: 'url(x)', rail: 3 } }));
+    expect(r.ok).toBe(false);
+    expect(issues(r)).toEqual(expect.arrayContaining([
+      { code: 'unknown-field', field: 'card.lines' },
+      { code: 'unknown-field', field: 'card.featured' },
+      { code: 'bad-field', field: 'card.frame', expect: 'list', values: CARD.frame.values.join(', ') },
+      { code: 'unsafe', field: 'card.fill' },
+      { code: 'bad-field', field: 'card.rail', expect: 'list', values: CARD.rail.values.join(', ') },
+    ]));
+    expect(codes(readTheme(v2({ inherits: 'slate', card: 'ticket' })))).toEqual(['bad-field']);
+    // The floor is no card word either.
+    expect(codes(readTheme(v2({ inherits: 'slate', card: { 'needs-you': 'plain' } })))).toEqual(['floor']);
+  });
+  it('is kept by a copy and by the store, which saves themes as their files', () => {
+    const kv = memory();
+    const s = createThemeStore({ kv, prefersLight: () => false });
+    expect(s.import(JSON.stringify(v2({ inherits: 'slate', card: look }))).ok).toBe(true);
+    expect(s.byId('user-1')?.card).toEqual(look);
+    const copy = s.copy(s.active(), 'Mine');
+    expect(copy.ok && copy.theme.card).toEqual(look);
+    // agent-249's N3: a change of a token (the editor's save goes the same way, from the theme's file) keeps the card look.
+    expect(s.update('user-1', { tokens: { accent: '#5cc8c2' } }).ok).toBe(true);
+    expect(s.byId('user-1')?.card).toEqual(look);
+    // And a stored theme reads back with it.
+    expect(loadState(kv).user[0]?.card).toEqual(look);
+  });
+  // agent-249's N1: a card word survives sync, and an older reader that cannot read the block keeps the entry as it came.
+  it('keeps the card look through a sync round trip, and an unreadable entry is written back untouched', () => {
+    const r = readTheme(v2({ inherits: 'slate', card: look }));
+    if (!r.ok) throw new Error('card');
+    const value = { 'agora-theme-sync': 1, themes: [{ uid: '0'.repeat(23) + '1', edited: 4, file: writeTheme(r.theme, 'Harbour') }] };
+    const read = readSync(JSON.stringify(value));
+    expect(read.ok && read.remote.themes[0]?.data.card).toEqual(look);
+    const older = { uid: '0'.repeat(23) + '2', edited: 5, file: { ...writeTheme(r.theme, 'Older'), card: { frame: 'hexagon' } } };
+    const kept = readSync(JSON.stringify({ ...value, themes: [older] }));
+    expect(kept.ok && kept.remote.invalid[0]?.raw).toEqual(older);
   });
 });
 

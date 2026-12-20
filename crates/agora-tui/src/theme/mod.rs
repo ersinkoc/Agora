@@ -248,6 +248,25 @@ pub enum ChromeKind {
     },
 }
 
+/// The card look a theme may suggest (`look.ts` `CARD`, ADR-0113 amendment of 2026-12-20): each key's words, in the web's order. The
+/// terminal client reads it so a theme the window takes is not refused here, and draws none of it.
+pub const CARD: [(&str, &[&str]); 6] = [
+    (
+        "frame",
+        &[
+            "plain", "stripe", "panel", "ledger", "ticket", "aura", "ring",
+        ],
+    ),
+    (
+        "fill",
+        &["base", "raised", "tinted", "status", "agent-colour"],
+    ),
+    ("rail", &["off", "number", "role", "kind", "state"]),
+    ("logo", &["none", "small", "large", "end"]),
+    ("density", &["comfortable", "compact", "rich"]),
+    ("spacing", &["normal", "tight", "roomy"]),
+];
+
 /// The window's frame (`look.ts` `CHROME`), in the web's order.
 pub const CHROME: [(&str, ChromeKind); 10] = [
     (
@@ -441,6 +460,8 @@ pub struct Theme {
     pub fonts: [String; 2],
     pub text: TextStyle,
     pub chrome: Chrome,
+    /// Whether the theme suggests a card look (read, never drawn here).
+    pub card: bool,
 }
 
 impl Theme {
@@ -483,6 +504,9 @@ impl Theme {
                 out.push(Unused::Chrome(i));
             }
         }
+        if self.card {
+            out.push(Unused::Card);
+        }
         out
     }
 }
@@ -501,6 +525,8 @@ pub enum Unused {
     Syntax,
     /// A chrome value ([`CHROME`] index).
     Chrome(usize),
+    /// The agent cards' look ([`CARD`]): the window's cards only.
+    Card,
 }
 
 // ---- Built-in themes -----------------------------------------------------------------------------------------------------------
@@ -571,6 +597,7 @@ fn built_in(id: &'static str, scheme: Scheme, colours: [Rgb; 13], shape: [&str; 
             fonts: DEFAULT_FONTS.map(str::to_string),
             text: DEFAULT_TEXT,
             chrome: Chrome::default(),
+            card: false,
         },
     }
 }
@@ -706,6 +733,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The card look's lists are the web's (`look.ts` `CARD`), word for word and in its order (agent-249's N4, t-11470 step 5).
+    #[test]
+    fn card_lists_are_the_web_ones() {
+        let ts = include_str!("../../../../apps/web/src/themes/look.ts");
+        for (name, words) in CARD {
+            let quoted: Vec<String> = words.iter().map(|w| format!("'{w}'")).collect();
+            let line = format!("  {name}: list([{}] as const,", quoted.join(", "));
+            assert!(ts.contains(&line), "{line}");
+        }
+        assert_eq!(
+            ts.matches(": list([").count(),
+            CARD.len() + 8,
+            "look.ts has a list beyond CARD's 6 and CHROME's 8 word lists: add it here too"
+        );
     }
 
     /// The built-in themes are the web's (`tokens.ts`): every colour value of each appears in its definition there.

@@ -4,10 +4,10 @@
 // piece that could become CSS or reach outside the page. A format-1 file is read by tokens.ts `parseTheme` exactly as before and
 // becomes a one-scheme theme; every theme is written back as format 2. Nothing here touches the DOM.
 import {
-  ANSI, ANSI_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, LINE_HEIGHT, MIN_BASE_TEXT, REGIONS, REGION_DEFAULT, REGION_PARTS,
-  SYNTAX_KEYS, TERMINAL_KEYS, TEXT_FIELDS, UNSAFE, WEIGHTS, type AnsiName, type Chrome, type ChromeName, type LookExtras, type RegionColours,
+  ANSI, ANSI_NAMES, CARD, CARD_NAMES, CHROME, CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, LINE_HEIGHT, MIN_BASE_TEXT, REGIONS, REGION_DEFAULT, REGION_PARTS,
+  SYNTAX_KEYS, TERMINAL_KEYS, TEXT_FIELDS, UNSAFE, WEIGHTS, type AnsiName, type CardLook, type CardName, type Chrome, type ChromeName, type LookExtras, type RegionColours,
   type RegionDefault, type RegionName, type Regions, type SyntaxColours, type TerminalColours, type TextStyle, type Weight, backgroundTwin,
-  floorOf, hasOwn, isChromeName, isRegion, isRegionPart, isSyntaxKey, isTerminalKey, isUnsafe,
+  floorOf, hasOwn, isCardName, isChromeName, isRegion, isRegionPart, isSyntaxKey, isTerminalKey, isUnsafe,
 } from './look';
 import { replaceHidden } from '../net/hidden';
 import { roleMix, tints } from './tints';
@@ -28,7 +28,7 @@ const isShapeToken = (n: string) => (SHAPE_TOKENS as readonly string[]).includes
 const isFontToken = (n: string) => (FONT_TOKENS as readonly string[]).includes(n);
 
 // A theme as read from a file, before it has an id.
-export type ThemeData = Required<Pick<Theme, 'looks' | 'chrome' | 'text'>> & Pick<Theme, 'name' | 'scheme' | 'tokens'>;
+export type ThemeData = Required<Pick<Theme, 'looks' | 'chrome' | 'text'>> & Pick<Theme, 'name' | 'scheme' | 'tokens' | 'card'>;
 export type ReadTheme = { ok: true; theme: ThemeData; warnings?: ThemeIssue[] } | { ok: false; issues: ThemeIssue[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -107,7 +107,7 @@ function readFormat1(value: Record<string, unknown>): ReadTheme {
   return warnings.length > 0 ? { ok: true, theme, warnings } : { ok: true, theme };
 }
 
-const TOP_FIELDS = ['agora-theme', 'name', 'inherits', 'dark', 'light', 'shape', 'text', 'chrome'];
+const TOP_FIELDS = ['agora-theme', 'name', 'inherits', 'dark', 'light', 'shape', 'text', 'chrome', 'card'];
 const LOOK_FIELDS = ['tokens', 'regions', 'terminal', 'syntax'];
 const MAX_DEPTH = 6;
 
@@ -215,6 +215,21 @@ function readFormat2(value: Record<string, unknown>): ReadTheme {
     }
   }
 
+  // ADR-0113 amendment of 2026-12-20: the card look, one word from each card list; a card's lines or featured field are no key here, so a
+  // file that names one is refused like any unknown field.
+  const card: CardLook = {};
+  for (const [k, v] of Object.entries(group(value.card, 'card') ?? {})) {
+    const field = `card.${k}`;
+    if (floorKey(k, field)) continue;
+    if (!isCardName(k)) { unknown(field); continue; }
+    if (!ok(field)) continue;
+    const values = CARD[k].values as readonly string[];
+    // The value kept is the list's own word, never the file's string.
+    const i = typeof v === 'string' ? values.indexOf(v) : -1;
+    if (i < 0) issues.push({ code: 'bad-field', field, expect: 'list', values: values.join(', ') });
+    else (card as Record<CardName, string>)[k] = values[i] as string;
+  }
+
   // The schemes: each section present, and the scheme of the theme it inherits from.
   const raw: Partial<Record<Scheme, { tokens: Partial<Tokens>; extras: LookExtras }>> = {};
   for (const scheme of SCHEMES) {
@@ -278,7 +293,7 @@ function readFormat2(value: Record<string, unknown>): ReadTheme {
     const shapeFrom = base ? Object.fromEntries([...SHAPE_TOKENS, ...FONT_TOKENS].map((n) => [n, base.tokens[n]])) : {};
     looks[scheme] = { tokens: { ...from, ...shapeFrom, ...shared, ...r.tokens }, ...r.extras };
   }
-  const data = themeData(name, looks, chrome, text);
+  const data = themeData(name, looks, chrome, text, card);
   const judged = judge(data);
   if (judged.refusals.length > 0) return { ok: false, issues: judged.refusals };
   return judged.warnings.length > 0 ? { ok: true, theme: data, warnings: judged.warnings } : { ok: true, theme: data };
@@ -290,9 +305,10 @@ function dedupe(issues: ThemeIssue[]): ThemeIssue[] {
 }
 
 // A theme's data from its looks: `scheme` and `tokens` are its first scheme's (dark before light).
-export function themeData(name: string, looks: Looks, chrome: Chrome, text: TextStyle): ThemeData {
+export function themeData(name: string, looks: Looks, chrome: Chrome, text: TextStyle, card?: CardLook): ThemeData {
   const scheme: Scheme = looks.dark ? 'dark' : 'light';
-  return { name, scheme, tokens: (looks[scheme] as Look).tokens, looks, chrome, text };
+  const data: ThemeData = { name, scheme, tokens: (looks[scheme] as Look).tokens, looks, chrome, text };
+  return card && Object.keys(card).length > 0 ? { ...data, card } : data;
 }
 
 // ---- Readability ----------------------------------------------------------------------------------------------------------------
@@ -393,7 +409,7 @@ export function judge(theme: Pick<Theme, 'scheme' | 'tokens' | 'looks'>): { refu
 
 // The format-2 file of a theme: every token, shape, text and chrome value written out (so it reads the same in a client whose
 // defaults differ), and the regions, terminal and syntax colours the theme sets. Reading it back gives the same theme.
-export function writeTheme(theme: Pick<Theme, 'scheme' | 'tokens' | 'looks' | 'chrome' | 'text'>, name: string): Record<string, unknown> {
+export function writeTheme(theme: Pick<Theme, 'scheme' | 'tokens' | 'looks' | 'chrome' | 'text' | 'card'>, name: string): Record<string, unknown> {
   const looks = looksOf(theme);
   const first = looks[theme.scheme] ?? looks.dark ?? looks.light;
   const tokens = (first as Look).tokens;
@@ -415,6 +431,9 @@ export function writeTheme(theme: Pick<Theme, 'scheme' | 'tokens' | 'looks' | 'c
   const text = textOf(theme);
   file.text = { 'font-ui': tokens['font-ui'], 'font-mono': tokens['font-mono'], weight: text.weight, 'line-height': text['line-height'], ligatures: text.ligatures };
   file.chrome = Object.fromEntries(CHROME_NAMES.map((n) => [n, chromeOf(theme)[n]]));
+  // Only the card words the theme sets: a theme with none writes no block.
+  const card = CARD_NAMES.filter((n) => theme.card?.[n] !== undefined).map((n) => [n, theme.card?.[n]]);
+  if (card.length > 0) file.card = Object.fromEntries(card);
   return file;
 }
 export const serialise = (file: Record<string, unknown>) => JSON.stringify(file, null, 2);

@@ -122,9 +122,10 @@ Fields (no other is allowed, at any level):
   400 or 500), `line-height` (`"normal"`, each text size's own, or a number from 1.2 to 1.8) and `ligatures` (`true` or `false`;
   the interface and code blocks, not terminals: xterm has no ligatures without an add-on).
 - `chrome`: the window's frame (below).
+- `card` (optional): the agent cards' look the theme suggests (below), used only when a person picks "Follow the theme".
 
-Export writes every token, every shape, text and chrome value, and the regions, terminal and syntax colours the theme sets (not
-`inherits`), so a file reads the same in a client whose defaults differ, and a file exported and imported is identical.
+Export writes every token, every shape, text and chrome value, and the regions, terminal and syntax colours and card words the theme
+sets (not `inherits`), so a file reads the same in a client whose defaults differ, and a file exported and imported is identical.
 Themes are kept in this browser as format-2 files; one stored before this format is a format-1 file and is read as above.
 
 ### Regions
@@ -171,6 +172,27 @@ builds CSS.
 | `icons` | `lines`, `rounded` | The icon set: Lucide's (`lines`) or Tabler's outline icons (`rounded`), one glyph per name on the same grid and stroke. `rounded` is a chunk of its own, fetched the first time a theme names it; until it loads the window draws `lines`. It is newer than the rest: a window or terminal client older than the change reads a theme that names it as a bad value (the whole theme is not applied, nothing is lost). The terminal client draws no icons and accepts the word. |
 | `shadow` | `soft`, `none`, `strong` | The one elevation (menus, overlays); cards and panels stay flat. |
 | `motion` | `system`, `reduced`, `off` | Follow the system's reduced-motion setting; reduced: the marks that pulse or breathe (a state, a working dot, a loading row) stand still; off: no animation or transition at all. |
+
+### Card look
+
+ADR-0113 amendment of 2026-12-20 (t-11470 step 5). A theme may suggest how agent cards look, as words from the card designs' own lists
+(`look.ts` `CARD`, which `components/cardLayouts.ts` reads): each key optional, a key left out keeps the default design's word. It is
+never what a card shows: a card's lines and featured field are no keys here, so a file that names one is refused, as is a word off a
+list. The window applies it only when a person picks "Follow the theme" in Agent card designs (not the default); a design set per
+agent, project, machine or state still wins. No built-in theme has one.
+
+| Key | Values | What it suggests |
+| --- | --- | --- |
+| `frame` | `plain`, `stripe`, `panel`, `ledger`, `ticket`, `aura`, `ring` | The card's outline. |
+| `fill` | `base`, `raised`, `tinted`, `status`, `agent-colour` | Its background (an amber or rose agent's colour never fills a card). |
+| `rail` | `off`, `number`, `role`, `kind`, `state` | The strip at its start. |
+| `logo` | `none`, `small`, `large`, `end` | The agent kind's logo. |
+| `density` | `comfortable`, `compact`, `rich` | How much the card shows. |
+| `spacing` | `normal`, `tight`, `roomy` | Its padding. |
+
+A window or terminal client older than the block reads `card` as an unknown field and does not apply the theme. Sync keeps such an
+entry as it came, so the hub's copy is never lost; but a theme kept only in a browser that goes back to an older window is dropped there
+when that window next saves its themes.
 
 ## The floor: what no theme can change
 
@@ -760,7 +782,8 @@ These are drawn by the client into ratatui's test screen and shown in a browser 
 - **Not used here, and listed as such.** Under the selected theme the list says "Not used in the terminal client: …" for what that
   theme sets that this client cannot draw: text size, spacing and corners (the terminal's cells), fonts and text style (the
   terminal's font), the other regions' colours, the cursor colour (the user's terminal's own), code colours, and the tab bar's
-  position, the tab style, the state display, icons, shadows and motion. Large text, for example, is Dark's colours here.
+  position, the tab style, the state display, icons, shadows and motion, and the agent cards' look. Large text, for example, is Dark's
+  colours here.
 - **The floor.** The request box (the box that asks for an answer, `app::dialog`) is cleared to the terminal's own colours and
   drawn as before, whatever the theme; every "needs you" mark (the `!` and the words in the agents list, a waiting tab's label,
   the tab row's count, the welcome's list, the theme list's banner) keeps its fixed colour and bold and sits on the terminal's own

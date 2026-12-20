@@ -382,6 +382,7 @@ pub fn unused_text(u: Unused, t: Text<'_>) -> String {
         ),
         Unused::Cursor => t(key!("tui-theme-unused-cursor"), &[]),
         Unused::Syntax => t(key!("tui-theme-unused-syntax"), &[]),
+        Unused::Card => t(key!("tui-theme-unused-card"), &[]),
         Unused::Chrome(i) => t(
             match CHROME.get(i).map_or("", |c| c.0) {
                 "tab-bar" => key!("tui-theme-chrome-tab-bar"),
@@ -773,10 +774,16 @@ mod tests {
                     .unwrap_or_else(|| panic!("missing {id}"))
             };
             let mut all: Vec<String> = every_issue().iter().map(|p| issue_text(p, &t)).collect();
-            let unused = [Unused::Sizes, Unused::Text, Unused::Cursor, Unused::Syntax]
-                .into_iter()
-                .chain((0..10).map(Unused::Region))
-                .chain((0..10).map(Unused::Chrome));
+            let unused = [
+                Unused::Sizes,
+                Unused::Text,
+                Unused::Cursor,
+                Unused::Syntax,
+                Unused::Card,
+            ]
+            .into_iter()
+            .chain((0..10).map(Unused::Region))
+            .chain((0..10).map(Unused::Chrome));
             all.extend(unused.map(|u| unused_text(u, &t)));
             all.extend(built_ins().iter().map(|b| built_in_name(b.id, &t)));
             all.push(t(

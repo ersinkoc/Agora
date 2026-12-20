@@ -568,6 +568,7 @@ tui-theme-unused-text = yazı tipleri ve yazı biçimi
 tui-theme-unused-region = { $region } renkleri
 tui-theme-unused-cursor = imleç rengi
 tui-theme-unused-syntax = kod renkleri
+tui-theme-unused-card = ajan kartlarının görünümü
 tui-theme-chrome-tab-bar = sekme çubuğunun yeri
 tui-theme-chrome-tab-style = sekme biçimi
 tui-theme-chrome-state-display = ajan durumunun gösterimi

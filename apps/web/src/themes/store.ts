@@ -265,7 +265,8 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
       if (!id) return { ok: false, full: true };
       const looks = cloneLooks(looksOf(from));
       const scheme = from.scheme;
-      return adopt({ id, name: name.slice(0, MAX_NAME), scheme, tokens: looks[scheme]?.tokens ?? { ...from.tokens }, looks, chrome: { ...chromeOf(from) }, text: { ...textOf(from) } });
+      return adopt({ id, name: name.slice(0, MAX_NAME), scheme, tokens: looks[scheme]?.tokens ?? { ...from.tokens }, looks, chrome: { ...chromeOf(from) }, text: { ...textOf(from) },
+        ...(from.card ? { card: { ...from.card } } : {}) });
     },
     // A change to one of the person's themes, checked like an imported file: one that is refused changes nothing. `file` is the whole
     // theme as the editor holds it (a format-2 file); `tokens` changes the tokens of one scheme (its first, unless `scheme` says).
@@ -389,8 +390,8 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
       for (const e of next.themes.slice(0, MAX_USER_THEMES)) {
         const id = byUid.get(e.uid) ?? `user-${++n}`;
         // The theme's own fields only: never an id or an origin that came along with them.
-        const { name, scheme, tokens, looks, chrome, text } = e.data;
-        const data: ThemeData = { name, scheme, tokens, looks, chrome, text };
+        const { name, scheme, tokens, looks, chrome, text, card } = e.data;
+        const data: ThemeData = { name, scheme, tokens, looks, chrome, text, ...(card ? { card } : {}) };
         user.push(e.catalog ? { id, ...data, catalog: e.catalog } : { id, ...data });
         nextMeta.set(id, { uid: e.uid, edited: e.edited });
       }

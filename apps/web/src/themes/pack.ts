@@ -181,7 +181,7 @@ export const packLayout = (layout: Layout): Layout => ({ version: layout.version
  *  and the keybindings file. */
 export interface PackContents {
   name: string;
-  themes: readonly { theme: Pick<Theme, 'scheme' | 'tokens' | 'looks' | 'chrome' | 'text'>; name: string }[];
+  themes: readonly { theme: Pick<Theme, 'scheme' | 'tokens' | 'looks' | 'chrome' | 'text' | 'card'>; name: string }[];
   layouts: readonly Named[];
   keys?: KeyFile;
 }

@@ -353,3 +353,6 @@ a person who likes a theme rebuilds its look by hand. The card's content stays t
 the theme" in `CardThemes.tsx` and `cardLayouts.ts` (the reserved id, its order under `targets` and `byState`), en/tr words, Vitests
 for the precedence and the colour rule's fallback; (3) one starter theme with a block, the Docker visual of it in both schemes at 1440 and
 390, e2e of the choice and `reachable.json` rows, a changelog fragment. Window budget: about 1 KB gzip.
+
+**Built.** Step 1, the format: `look.ts` `CARD` (the lists `cardLayouts.ts` now reads), read and written by `themes/file.ts`, kept by a
+copy, the store and sync; the terminal client reads the block alike (`theme/file.rs`) and lists "the agent cards' look" as not used.

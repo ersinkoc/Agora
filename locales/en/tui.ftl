@@ -603,6 +603,7 @@ tui-theme-unused-text = fonts and text style
 tui-theme-unused-region = colours of { $region }
 tui-theme-unused-cursor = the cursor colour
 tui-theme-unused-syntax = code colours
+tui-theme-unused-card = the agent cards' look
 tui-theme-chrome-tab-bar = tab bar position
 tui-theme-chrome-tab-style = tab style
 tui-theme-chrome-state-display = how an agent's state is shown

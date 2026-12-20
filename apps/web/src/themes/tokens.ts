@@ -1,6 +1,6 @@
 import { chooseIconSet } from '../components/iconSets';
 import {
-  CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type Chrome, type FloorItem, type LookExtras,
+  CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type CardLook, type Chrome, type FloorItem, type LookExtras,
   type RegionName, type SyntaxKey, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
 } from './look';
 import { replaceHidden } from '../net/hidden';
@@ -76,6 +76,8 @@ export interface Theme {
   looks?: Looks;
   chrome?: Chrome;
   text?: TextStyle;
+  // ADR-0113 amendment of 2026-12-20: the card look the theme suggests, used only under "Follow the theme". Absent: none.
+  card?: CardLook;
   // ADR-0113 decision 6: installed from the hub's community catalog, with its id there and the version installed. Kept beside the
   // theme's file, never in it, so an export is the theme alone.
   catalog?: CatalogOrigin;
