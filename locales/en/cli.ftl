@@ -346,6 +346,7 @@ doctor-devices = { $detail ->
    *[other] { $detail } devices are trusted on this machine
 }; { $unlimited } of them may act in every project.
 doctor-devices-none = No device is trusted on this machine yet, so it accepts no signed request: requests for your OK and starts from the window are refused here. Trust your browser or terminal with "agora node trust --from-hub".
+doctor-hub-record-trust-file = This machine refused your Agora’s record because it cannot read its { $detail } file, so it cannot tell whether the device that signed it was removed. Until the file is fixed, if your Agora moves to another machine, this one will not follow. In this machine’s data folder, fix or remove the damaged line in that file (keep the others) or restore it from a backup; do not delete the whole file, since a device you removed could be trusted again.
 doctor-hub-record-untrusted = This machine refused your Agora’s record: device { $detail } signed it, and this machine does not trust that device as one of your own. So if your Agora moves to another machine, this one will not follow. Run "agora node trust --from-hub" here, compare the fingerprint it shows with "This device" in that browser, and answer y.
 doctor-skip-permissions = { $detail ->
     [allow] Agents may be started in a mode that skips their permission questions, after your confirmation and signature (policy: skip_permissions = allow).
@@ -1203,6 +1204,7 @@ status-update-auto-off-unreadable = update.auto does nothing: this machine’s p
 status-hub-record = Saved address: epoch { $epoch }, record { $serial }, confirmed by your device { $device }
 status-hub-record-conflict = refused a conflicting saved address: another record of epoch { $epoch }, record { $serial }, from device { $device } ({ $when }); this machine kept the one it had
 status-hub-record-other-group = refused a saved address of another Agora (epoch { $epoch }, record { $serial }, from device { $device }, { $when })
+status-hub-record-trust-file = refused your Agora’s record ({ $when }) because this machine cannot read its { $file } file, so it would not follow a move of your Agora to another machine until the file is fixed. In this machine’s data folder, fix or remove the damaged line (keep the others) or restore the file from a backup; never delete the whole file
 status-hub-record-untrusted = refused your Agora’s record: it is signed by device { $device } ({ $when }), which this machine does not trust as one of your own devices, so it would not follow a move of your Agora to another machine. Run `agora node trust --from-hub` here, compare the fingerprint it shows with "This device" in that browser, and answer y
 status-notice-left-in-box = an older Agora typed a notice of waiting messages into the input box of { $agents } and never sent it, so no new notice reaches them: press Enter in each one's terminal, or clear the box
 status-hub-record-not-reached = following your Agora of epoch { $epoch } ({ $name }), not reached yet: this machine refuses your Agora before it and keeps trying this one

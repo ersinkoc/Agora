@@ -305,3 +305,30 @@ fn a_full_store_frees_old_clears_and_nothing_else() {
         Err(full)
     );
 }
+
+/// t-11955: a set an owner device signed, on a machine that cannot read its revocations file whole, is refused naming the file
+/// (`device.trust_file_unreadable`, the machine and the file's name), not as a bad signature; a set whose signature does not verify
+/// is refused as before and says nothing of the file (agent-249's M1). Nothing is taken either way.
+#[test]
+fn a_set_on_a_machine_that_cannot_read_its_revocations_names_the_file_only_for_a_good_signature() {
+    let o = Owner::new("unreadable-revocations", true);
+    let s = o.store();
+    std::fs::write(
+        o.dir.join(crate::device_trust::REVOCATIONS_FILE),
+        b"dev-gone 1\n\xff\xfe\n",
+    )
+    .unwrap();
+    assert_eq!(
+        s.set(&o.set("node-a", "", "team-max", NOW), NOW),
+        Err(Error::new(ErrorCode::DeviceTrustFileUnreadable)
+            .with("node_id", "node-a")
+            .with("file", crate::device_trust::REVOCATIONS_FILE))
+    );
+    let mut bad = o.set("node-a", "", "team-max", NOW + 1);
+    bad.signature[5] ^= 1;
+    assert_eq!(
+        s.set(&bad, NOW).map_err(|e| e.code),
+        Err(ErrorCode::ApprovalSignatureInvalid)
+    );
+    assert_eq!(s.group_of("claude-code", ""), None, "nothing was taken");
+}

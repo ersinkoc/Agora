@@ -236,6 +236,46 @@ fn read_text_for_write(path: &Path) -> std::io::Result<String> {
     }
 }
 
+/// t-11955: why the owner check refused a signed action. `Code` is the refusal the caller says in its own words, as before;
+/// `TrustFileUnreadable` is a signature that verified on a machine that cannot read a trust file whole, answered as
+/// `device.trust_file_unreadable` (the machine and the file's name) so the person learns what to fix.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OwnerRefusal {
+    Code(ErrorCode),
+    TrustFileUnreadable(Error),
+}
+
+impl OwnerRefusal {
+    /// The code of the answer.
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            OwnerRefusal::Code(code) => code.clone(),
+            OwnerRefusal::TrustFileUnreadable(e) => e.code.clone(),
+        }
+    }
+
+    /// The answer: the file named, or the caller's own words for `Code`.
+    pub fn error(self, words: impl FnOnce(ErrorCode) -> Error) -> Error {
+        match self {
+            OwnerRefusal::Code(code) => words(code),
+            OwnerRefusal::TrustFileUnreadable(e) => e,
+        }
+    }
+}
+
+/// t-11955: what [`DeviceTrust::owner_signer_checked`] refuses with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OwnerSignerRefusal {
+    /// `unknown`, `not_owner`, `limited`, `depth` or `revoked`.
+    Refused(&'static str),
+    /// The device could sign as far as the trusted devices go, but `file` cannot be read whole: its key, and the answer naming it.
+    TrustFileUnreadable {
+        key: Vec<u8>,
+        file: String,
+        error: Error,
+    },
+}
+
 /// t-10555: what [`read_text_for_write`] refuses with, so an answer to the hub can say which file (by its name: never its path, which
 /// names the person's folders) instead of a bare `internal`.
 #[derive(Debug)]
@@ -1042,21 +1082,51 @@ impl DeviceTrust {
     /// in [`OWNERS_FILE`] with the key it is trusted with), not limited to some projects (by an endorser or the policy file), within the endorsement depth an endorser may
     /// have, and never revoked here (whatever a record says about when it was signed: a revoked device could backdate one). `Err`
     /// says which: `unknown`, `not_owner`, `limited`, `depth` or `revoked`.
+    /// A revocations file that cannot be read whole: `trust_file_unreadable` (t-11955; [`Self::owner_signer_checked`] says more).
     pub fn owner_signer(&self, id: &str, now_ms: u64) -> Result<Vec<u8>, &'static str> {
+        self.owner_signer_checked(id, now_ms).map_err(|r| match r {
+            OwnerSignerRefusal::Refused(why) => why,
+            OwnerSignerRefusal::TrustFileUnreadable { .. } => "trust_file_unreadable",
+        })
+    }
+
+    /// [`Self::owner_signer`], saying apart (t-11955) a device that could sign as far as the trusted devices go but whose revocation
+    /// cannot be known, since the revocations file cannot be read whole: refused all the same, with its key (so a caller checks a
+    /// signature before it names the file, agent-249's M1) and the answer that names the file.
+    pub fn owner_signer_checked(
+        &self,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, OwnerSignerRefusal> {
         let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let (entries, _) = read_entries(&self.file);
-        let revocations = read_revocations(&self.revocations()).map_err(|_| "revoked")?;
-        if revocations.iter().any(|(d, _)| d == id) {
-            return Err("revoked");
+        let revocations = read_revocations(&self.revocations());
+        if let Ok(list) = &revocations {
+            if list.iter().any(|(d, _)| d == id) {
+                return Err(OwnerSignerRefusal::Refused("revoked"));
+            }
         }
         let Some(e) = entries
             .iter()
             .find(|e| e.id == id && alive(&entries, e, now_ms))
         else {
-            return Err("unknown");
+            return Err(OwnerSignerRefusal::Refused("unknown"));
         };
-        self.owner_eligibility(&entries, e)?;
-        Ok(e.key.clone())
+        self.owner_eligibility(&entries, e)
+            .map_err(OwnerSignerRefusal::Refused)?;
+        match revocations {
+            Ok(_) => Ok(e.key.clone()),
+            Err(err) => Err(match self.owner_refusal(err) {
+                OwnerRefusal::TrustFileUnreadable(error) => {
+                    OwnerSignerRefusal::TrustFileUnreadable {
+                        key: e.key.clone(),
+                        file: REVOCATIONS_FILE.to_string(),
+                        error,
+                    }
+                }
+                OwnerRefusal::Code(_) => OwnerSignerRefusal::Refused("revoked"),
+            }),
+        }
     }
 
     fn owner_eligibility(&self, entries: &[Entry], entry: &Entry) -> Result<(), &'static str> {
@@ -1074,25 +1144,38 @@ impl DeviceTrust {
 
     /// Verifies an owner action against one trust snapshot. Only an authenticated,
     /// currently trusted signer can receive an owner-policy refusal.
+    /// t-11955: a signature that verifies, on a machine whose revocations file cannot be read whole, is refused naming that file
+    /// ([`OwnerRefusal::TrustFileUnreadable`]); one that does not verify is `approval.signature_invalid` whatever the file holds, so an
+    /// asker learns nothing of this machine's files without a valid signature (agent-249's M1).
     pub(crate) fn verify_owner_action(
         &self,
         id: &str,
         message: &[u8],
         signature: &[u8],
         now_ms: u64,
-    ) -> Result<(), ErrorCode> {
+    ) -> Result<(), OwnerRefusal> {
         let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let (entries, _) = read_entries(&self.file);
         let entry = self
             .signer(&entries, id, id, message, signature, now_ms)
-            .map_err(|_| ErrorCode::ApprovalSignatureInvalid)?;
-        let revocations = read_revocations(&self.revocations())
-            .map_err(|_| ErrorCode::ApprovalSignatureInvalid)?;
+            .map_err(|_| OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid))?;
+        let revocations =
+            read_revocations(&self.revocations()).map_err(|e| self.owner_refusal(e))?;
         if revocations.iter().any(|(device, _)| device == id) {
-            return Err(ErrorCode::ApprovalSignatureInvalid);
+            return Err(OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid));
         }
         self.owner_eligibility(&entries, &entry)
-            .map_err(|_| ErrorCode::AuthForbidden)
+            .map_err(|_| OwnerRefusal::Code(ErrorCode::AuthForbidden))
+    }
+
+    /// t-11955: a trust file the owner check could not read whole, named as [`Self::io`] names it; any other failure is a refusal of the
+    /// signature, as before.
+    fn owner_refusal(&self, e: std::io::Error) -> OwnerRefusal {
+        if e.get_ref().is_some_and(|r| r.is::<Unreadable>()) {
+            OwnerRefusal::TrustFileUnreadable(self.io(e))
+        } else {
+            OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid)
+        }
     }
 
     /// Applies an endorsement the hub carried, after checking everything ADR-0061 asks (docs/specs/protocol.md "Devices").
@@ -2459,6 +2542,83 @@ mod tests {
             Err(UntrustError::BadId)
         ));
         assert_eq!(std::fs::read(&rev_path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-11955: the owner check and the owner signer name a revocations file that cannot be read whole (not text, a folder in its
+    /// place, a mode that forbids reading), but only for a signature that verifies: a bad one learns nothing of the file (agent-249's
+    /// M1). A missing file is nothing revoked, and a readable one that names the device refuses it as before.
+    #[test]
+    fn the_owner_check_names_an_unreadable_revocations_file_only_for_a_signature_that_verifies() {
+        let d = dir("owner-check-unreadable");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let owner = Key::new();
+        confirm(&file, "dev-owner", &owner.public(), true).unwrap();
+        let trust = DeviceTrust::new("node-a", &file);
+        let now = crate::grants::now_ms();
+        let msg = b"an owner action";
+        let good = owner.sign(msg);
+        let mut bad = good.clone();
+        bad[5] ^= 1;
+        let rev = d.join(REVOCATIONS_FILE);
+        assert_eq!(
+            trust.verify_owner_action("dev-owner", msg, &good, now),
+            Ok(())
+        );
+        assert_eq!(trust.owner_signer("dev-owner", now), Ok(owner.public()));
+        let named = Error::new(ErrorCode::DeviceTrustFileUnreadable)
+            .with("node_id", "node-a")
+            .with("file", REVOCATIONS_FILE);
+        let unreadable = |what: &str| {
+            assert_eq!(
+                trust.verify_owner_action("dev-owner", msg, &good, now),
+                Err(OwnerRefusal::TrustFileUnreadable(named.clone())),
+                "{what}"
+            );
+            assert_eq!(
+                trust.verify_owner_action("dev-owner", msg, &bad, now),
+                Err(OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid)),
+                "{what}: a bad signature learns nothing of the file"
+            );
+            assert_eq!(
+                trust.owner_signer_checked("dev-owner", now),
+                Err(OwnerSignerRefusal::TrustFileUnreadable {
+                    key: owner.public(),
+                    file: REVOCATIONS_FILE.to_string(),
+                    error: named.clone(),
+                }),
+                "{what}"
+            );
+            assert_eq!(
+                trust.owner_signer("dev-owner", now),
+                Err("trust_file_unreadable"),
+                "{what}"
+            );
+        };
+        std::fs::write(&rev, b"dev-gone 1\n\xff\xfe\n").unwrap();
+        unreadable("not text");
+        std::fs::remove_file(&rev).unwrap();
+        std::fs::create_dir(&rev).unwrap();
+        unreadable("a folder in its place");
+        std::fs::remove_dir(&rev).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&rev, b"dev-gone 1\n").unwrap();
+            std::fs::set_permissions(&rev, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // A user that reads it anyway (root) has nothing to check here.
+            if std::fs::read(&rev).is_err() {
+                unreadable("a mode that forbids reading");
+            }
+            std::fs::set_permissions(&rev, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        // Readable, and the device revoked: refused as before, whatever the signature.
+        std::fs::write(&rev, b"dev-owner 1\n").unwrap();
+        assert_eq!(
+            trust.verify_owner_action("dev-owner", msg, &good, now),
+            Err(OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid))
+        );
+        assert_eq!(trust.owner_signer("dev-owner", now), Err("revoked"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

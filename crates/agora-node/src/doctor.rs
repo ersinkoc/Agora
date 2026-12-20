@@ -926,12 +926,21 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     });
     // The hub's record refused because no device this machine trusts as the owner's signed it (white/agent-73, 0.3.52): this machine
     // would not follow a move of the hub, which nothing else says.
-    if let Some((_, _, _, signer, _)) = crate::hub_record::last_untrusted(data_dir) {
-        out.push(check(
-            "hub-record-untrusted",
-            Status::Warn,
-            crate::device_trust::shown(&signer, 64),
-        ));
+    if let Some((code, _, _, signer, _)) = crate::hub_record::last_untrusted(data_dir) {
+        // t-11955: refused because this machine cannot read its revocations file, not for its signer: the file is what to fix.
+        if code == agora_protocol::ErrorCode::DeviceTrustFileUnreadable.as_str() {
+            out.push(check(
+                "hub-record-trust-file",
+                Status::Warn,
+                crate::device_trust::REVOCATIONS_FILE.to_string(),
+            ));
+        } else {
+            out.push(check(
+                "hub-record-untrusted",
+                Status::Warn,
+                crate::device_trust::shown(&signer, 64),
+            ));
+        }
     }
     // t-6238 (the event resend audit's S5): the hub refused one of this machine's events (it holds another at that number), so the
     // node holds off before sending it again; the detail is the number. Written by the running node, cleared when it starts.
@@ -3097,6 +3106,28 @@ mod tests {
         assert_eq!(
             (w[0].status, w[0].detail.as_str()),
             (Status::Warn, "web-860d")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-11955: a hub record refused because this machine cannot read its revocations file is a warning naming the file, never the
+    /// untrusted-signer one (whose advice, trusting the device, would not help).
+    #[test]
+    fn a_hub_record_refused_for_an_unreadable_trust_file_is_a_warning_naming_the_file() {
+        let d = tmp("record-trust-file");
+        std::fs::write(
+            d.join(crate::hub_record::UNTRUSTED_FILE),
+            "device.trust_file_unreadable 1 1 web-860d 1700000000000\n",
+        )
+        .unwrap();
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        let c = authority(&d, &p, 1_000);
+        assert!(find(&c, "hub-record-untrusted").is_empty(), "{c:?}");
+        let w = find(&c, "hub-record-trust-file");
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(
+            (w[0].status, w[0].detail.as_str()),
+            (Status::Warn, crate::device_trust::REVOCATIONS_FILE)
         );
         let _ = std::fs::remove_dir_all(&d);
     }

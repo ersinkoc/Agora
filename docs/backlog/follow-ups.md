@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The window says only "failed" when a machine cannot read its revocations file** (agent-249's N2 on t-11955, 2026-12-20): an
+  owner-signed start, team, flow, quota or local-review change refused as `device.trust_file_unreadable` (t-11955) reaches the web's
+  own code switches (`approvalFailureKey` in `net/approval.ts`, `projectQuotaFailureKey` in `net/projectQuota.ts`, `flowRefusal` in
+  `net/flowLive.ts`), which know no such code and fall back to the action's general failure. Fall back to `errorText(code, params)`
+  (errors.ftl, which names the machine and the file and says not to delete the whole file) before the general sentence.
 - **Under 340 px the phone top bar's activity still cuts** (agent-272's read of t-11904, 2026-12-20): with the machine gone from the
   line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
   leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:
@@ -153,7 +158,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   settle the report using the person's recorded decision on that exact work report. Keep the person's identity on the decision and
   preserve the separate decision for an agent-created review card.
 
-- **A corrupt revocations file blocks owner signing with the wrong words** (t-6963, 2026-12-13; t-10555, 2026-12-18): since the F2756 fix an unreadable, linked or non-text `device-revocations` file in the node's data folder makes `endorse`, the owner signer and the owner check refuse (and `untrust` too), instead of treating the list as empty and overwriting it. Endorsing and revoking now answer `device.trust_file_unreadable` (the machine and the file), so the window says what to fix. Still left: the owner check (`verify_owner_action`, through `owner_signed` at each signed action) answers `approval.signature_invalid`, the owner signer (hub record, standby grant, `agora hub takeover`) says `revoked`. (`agora node untrust` now says which file in the person's language: `cli-trust-file-unreadable`.) What a person does: the node's log names the file (`trusted devices: ... not rewritten`); fix or delete the bad line (keep the others: they stop an old endorsement coming back) or restore the file from a backup.
 - **F2691's Windows variant needs a Windows run** (t-6472, 2026-12-12): std's `Instant` on Windows cannot go back past the machine's
   start, so a resume older than the uptime could not be placed. The fix counts it as now; prove on WHITE that a reboot within the hour
   after resumes keeps the bounds.

@@ -51,6 +51,9 @@ pub(crate) enum Refusal {
     NoRecord,
     /// The node's kept record is there but cannot be read: it could be a newer one.
     KeptUnreadable(std::path::PathBuf),
+    /// t-11955: the terminal key is the owner's as far as the trusted devices go, but this machine's trust file (its name) cannot be
+    /// read whole, so whether the key was revoked is not known.
+    TrustFileUnreadable(String),
     /// The node keeps a record of a newer epoch than the copy's: someone took over already.
     Newer,
 }
@@ -63,6 +66,7 @@ impl Refusal {
             Refusal::OtherGroup => "other_group",
             Refusal::NoRecord => "no_record",
             Refusal::KeptUnreadable(_) => "kept_record",
+            Refusal::TrustFileUnreadable(_) => "trust_file",
             Refusal::Newer => "newer",
         }
     }
@@ -85,6 +89,13 @@ impl Refusal {
             }
             Refusal::Newer => {
                 say.err(key!("cli-takeover-standby-newer"), &[]);
+                ExitCode::from(1)
+            }
+            Refusal::TrustFileUnreadable(file) => {
+                say.err(
+                    key!("cli-trust-file-unreadable"),
+                    &[("file", file.as_str().into())],
+                );
                 ExitCode::from(1)
             }
         }
@@ -116,12 +127,17 @@ pub(crate) fn owner_here(
         node_id.trim(),
         &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
     );
-    match devices.owner_signer(&device.id, now_ms) {
+    match devices.owner_signer_checked(&device.id, now_ms) {
         Ok(key) if key == device.public_key() => Ok(Owner {
             device,
             pinned,
             node_id: node_id.trim().to_string(),
         }),
+        Err(agora_node::device_trust::OwnerSignerRefusal::TrustFileUnreadable {
+            key,
+            file,
+            ..
+        }) if key == device.public_key() => Err(Refusal::TrustFileUnreadable(file)),
         _ => Err(Refusal::NotOwner(device.id.clone())),
     }
 }
@@ -1008,5 +1024,45 @@ mod tests {
         assert_eq!(probe(std::slice::from_ref(&closed)), Probe::Silent);
         assert_eq!(probe(&[closed.clone(), open]), Probe::Answers);
         assert_eq!(probe(&[]), Probe::Silent);
+    }
+
+    /// t-11955: a takeover at a terminal whose key the trusted devices give as the owner's, on a machine that cannot read its
+    /// revocations file whole, names that file; a key the file would not matter for (not the owner's) is refused as not the owner's.
+    #[test]
+    fn a_takeover_on_a_machine_that_cannot_read_its_revocations_names_the_file() {
+        let d =
+            std::env::temp_dir().join(format!("agora-takeover-revocations-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (link, data) = (d.join("link"), d.join("data"));
+        std::fs::create_dir_all(&link).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(link.join("ca.pem"), "pinned").unwrap();
+        std::fs::write(link.join("node-id"), "node-a\n").unwrap();
+        let (device, p8) = agora_tui::device::Device::generate().unwrap();
+        let key = d.join("tui-device.p8");
+        std::fs::write(&key, p8).unwrap();
+        let trusted = data.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+        agora_node::device_trust::confirm(&trusted, &device.id, &device.public_key(), true)
+            .unwrap();
+        let now = agora_node::grants::now_ms();
+        let here = || owner_here(&key, &link, &data, now).map(|o| o.node_id);
+        assert_eq!(here(), Ok("node-a".to_string()));
+        std::fs::write(
+            data.join(agora_node::device_trust::REVOCATIONS_FILE),
+            b"dev-gone 1\n\xff\xfe\n",
+        )
+        .unwrap();
+        assert_eq!(
+            here(),
+            Err(Refusal::TrustFileUnreadable(
+                agora_node::device_trust::REVOCATIONS_FILE.to_string()
+            ))
+        );
+        // Another key under that id: not the owner's, whatever the file says.
+        let (other, _) = agora_tui::device::Device::generate().unwrap();
+        std::fs::remove_file(&trusted).unwrap();
+        agora_node::device_trust::confirm(&trusted, &device.id, &other.public_key(), true).unwrap();
+        assert_eq!(here(), Err(Refusal::NotOwner(device.id.clone())));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

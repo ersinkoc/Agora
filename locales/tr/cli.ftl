@@ -350,6 +350,7 @@ doctor-devices = { $detail ->
    *[other] Bu makinede { $detail } cihaz güvenilir
 }; bunlardan { $unlimited } tanesi her projede işlem yapabilir.
 doctor-devices-none = Bu makinede henüz güvenilen bir cihaz yok, bu yüzden imzalı hiçbir isteği kabul etmez: pencereden gelen onaylar ve başlatmalar burada reddedilir. Tarayıcınıza ya da terminalinize "agora node trust --from-hub" ile güvenin.
+doctor-hub-record-trust-file = Bu makine Agora kaydını reddetti, çünkü { $detail } dosyasını okuyamıyor ve kaydı imzalayan cihazın kaldırılıp kaldırılmadığını bilemiyor. Dosya düzelene kadar Agora başka bir makineye taşınırsa bu makine onu izlemez. Bu makinenin veri klasöründe o dosyadaki bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin; dosyanın tamamını silmeyin, kaldırdığınız bir cihaz yeniden güvenilir olabilir.
 doctor-hub-record-untrusted = Bu makine Agora kaydını reddetti: kaydı { $detail } cihazı imzalamış ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor. Bu yüzden Agora başka bir makineye taşınırsa bu makine onu izlemez. Burada "agora node trust --from-hub" çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın.
 doctor-skip-permissions = { $detail ->
     [allow] Ajanlar, onayınız ve imzanızla, izin sorularını atlayan bir kipte başlatılabilir (politika: skip_permissions = allow).
@@ -1145,6 +1146,7 @@ status-update-auto-off-unreadable = update.auto bir şey yapmıyor: yerel hizmet
 status-hub-record = Kayıtlı Agora adresi: dönem { $epoch }, kayıt { $serial }, cihazınız { $device } tarafından onaylandı
 status-hub-record-conflict = Çelişen bir kayıtlı Agora adresi reddedildi: dönem { $epoch }, kayıt { $serial } için başka bir kayıt, cihaz { $device } ({ $when }); bu makine elindekini tuttu
 status-hub-record-other-group = başka bir Agora'nın kayıtlı Agora adresi reddedildi (dönem { $epoch }, kayıt { $serial }, cihaz { $device }, { $when })
+status-hub-record-trust-file = Kayıtlı Agora adresi reddedildi ({ $when }), çünkü bu makine { $file } dosyasını okuyamıyor; dosya düzelene kadar Agora başka bir makineye taşınırsa onu izlemez. Bu makinenin veri klasöründe bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin; dosyanın tamamını asla silmeyin
 status-hub-record-untrusted = Kayıtlı Agora adresi reddedildi: kaydı { $device } cihazı imzalamış ({ $when }) ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor; bu yüzden Agora başka bir makineye taşınırsa onu izlemez. Burada `agora node trust --from-hub` çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın
 status-notice-left-in-box = eski bir Agora sürümü { $agents } giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi, bu yüzden onlara yeni bildirim ulaşmıyor: her birinin terminalinde Enter'a basın ya da kutuyu temizleyin
 status-hub-record-not-reached = { $epoch }. Dönemin Agora'ını ({ $name }) izliyor, henüz ulaşılamadı: bu makine önceki Agora'yı reddediyor ve bunu denemeyi sürdürüyor

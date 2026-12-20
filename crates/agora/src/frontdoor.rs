@@ -1619,7 +1619,17 @@ fn notice_left_line(say: &Say, data: &std::path::Path) -> Option<String> {
 /// `agora status`'s line when the hub's record was refused because the device that signed it is not one of the owner's devices this
 /// machine trusts: this machine would not follow a takeover until it does (white/agent-73, 0.3.52). Nothing once a record is taken.
 fn hub_record_untrusted_line(say: &Say, data: &std::path::Path) -> Option<String> {
-    let (_, _, _, signer, at) = agora_node::hub_record::last_untrusted(data)?;
+    let (code, _, _, signer, at) = agora_node::hub_record::last_untrusted(data)?;
+    // t-11955: refused because this machine cannot read its revocations file: the file is what to fix, not the signer's trust.
+    if code == agora_protocol::ErrorCode::DeviceTrustFileUnreadable.as_str() {
+        return Some(say.text(
+            key!("status-hub-record-trust-file"),
+            &[
+                ("file", agora_node::device_trust::REVOCATIONS_FILE.into()),
+                ("when", crate::hubcli::utc(at).into()),
+            ],
+        ));
+    }
     Some(say.text(
         key!("status-hub-record-untrusted"),
         &[

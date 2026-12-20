@@ -205,9 +205,17 @@ pub fn check(
     }
     let untrusted =
         || Error::new(ErrorCode::HubRecordUntrusted).with("device_id", r.signer_device_id.as_str());
-    let key = devices
-        .owner_signer(&r.signer_device_id, now_ms)
-        .map_err(|_| untrusted())?;
+    let key = match devices.owner_signer_checked(&r.signer_device_id, now_ms) {
+        Ok(key) => key,
+        // t-11955: the owner's device signed it, but whether that device was revoked here cannot be known (the revocations file
+        // cannot be read whole): refused naming the file, and only for a record whose signature verifies (agent-249's M1).
+        Err(crate::device_trust::OwnerSignerRefusal::TrustFileUnreadable {
+            key, error, ..
+        }) if crate::device_trust::verifies(&key, &signed_message(r), &r.signature) => {
+            return Err(error);
+        }
+        Err(_) => return Err(untrusted()),
+    };
     if !crate::device_trust::verifies(&key, &signed_message(r), &r.signature) {
         return Err(untrusted());
     }
@@ -293,7 +301,11 @@ pub fn offer(
         );
         let note_file = match e.code {
             ErrorCode::HubRecordConflict | ErrorCode::HubRecordOtherGroup => Some(REFUSED_FILE),
-            ErrorCode::HubRecordUntrusted => Some(UNTRUSTED_FILE),
+            // t-11955: a record refused because this machine cannot read its revocations file is noted as one refused for its signer
+            // (with its own code, which `agora status` and `agora doctor` say apart), and its offer kept to be judged again.
+            ErrorCode::HubRecordUntrusted | ErrorCode::DeviceTrustFileUnreadable => {
+                Some(UNTRUSTED_FILE)
+            }
             _ => None,
         };
         if let Some(note_file) = note_file {
@@ -326,7 +338,10 @@ pub fn offer(
         }
         // t-2416: the record refused for its signer, kept to be judged again when this node trusts another device (written only when it
         // changed: the hub offers its record at every connection).
-        if e.code == ErrorCode::HubRecordUntrusted {
+        if matches!(
+            e.code,
+            ErrorCode::HubRecordUntrusted | ErrorCode::DeviceTrustFileUnreadable
+        ) {
             let bytes = r.encode_to_vec();
             let path = place.dir.join(OFFERED_FILE);
             if agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE).ok()
@@ -691,6 +706,51 @@ pub(crate) mod tests {
         let bundle = format!("{}{}", new.0, rogue.0);
         assert!(pins(&bundle, &new.1));
         assert!(!pins(&bundle, &rogue.1));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-11955: a record the owner's device signed, offered to a machine that cannot read its revocations file whole, is refused
+    /// naming the file (not as an untrusted signer, and nothing is kept); one whose signature does not verify is untrusted as before
+    /// and says nothing of the file (agent-249's M1).
+    #[test]
+    fn a_record_on_a_machine_that_cannot_read_its_revocations_names_the_file_only_when_it_verifies()
+    {
+        let d = dir("offer-unreadable-revocations");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mine = key();
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        std::fs::write(
+            d.join(crate::device_trust::REVOCATIONS_FILE),
+            b"dev-gone 1\n\xff\xfe\n",
+        )
+        .unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let pinned = ca();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let now = crate::grants::now_ms();
+        let good = sign(&mine, record(&pinned, 1, 1, ""), "web-mine");
+        let mut bad = good.clone();
+        bad.signature[5] ^= 1;
+        assert_eq!(
+            offer(&place, &devices, &bad, now).map_err(|e| e.code),
+            Err(ErrorCode::HubRecordUntrusted)
+        );
+        assert_eq!(
+            offer(&place, &devices, &good, now),
+            Err(Error::new(ErrorCode::DeviceTrustFileUnreadable)
+                .with("node_id", "laptop")
+                .with("file", crate::device_trust::REVOCATIONS_FILE))
+        );
+        assert_eq!(read(&d), None, "nothing was kept");
+        // Noted with its own code, so `agora status` and `agora doctor` say what to fix (the file, not the signer).
+        assert_eq!(
+            last_untrusted(&d).map(|n| n.0),
+            Some("device.trust_file_unreadable".to_string())
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

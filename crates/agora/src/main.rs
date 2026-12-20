@@ -1233,6 +1233,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("devices", _) => key!("doctor-devices"),
         ("devices-none", _) => key!("doctor-devices-none"),
         ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
+        ("hub-record-trust-file", _) => key!("doctor-hub-record-trust-file"),
         ("skip-permissions", _) => key!("doctor-skip-permissions"),
         ("mesh-tell-idle", _) => key!("doctor-mesh-tell-idle"),
         ("mesh-standby", _) => key!("doctor-mesh-standby"),

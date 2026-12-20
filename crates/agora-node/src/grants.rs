@@ -18,6 +18,7 @@ use agora_protocol::{Error, ErrorCode};
 
 use crate::approvals::{NodeApprovals, Term};
 use crate::control::{agent_of_terminal, command_name};
+use crate::device_trust::OwnerRefusal;
 
 mod bound_input;
 mod nonce;
@@ -1002,12 +1003,14 @@ impl Grants {
             agora_protocol::local_review::signed_message(&self.node_id, request).ok_or_else(bad)?;
         let device = &authorization.device_id;
         self.owner_signed(device, &message, &authorization.signature, now)
-            .map_err(|code| {
-                if code == ErrorCode::AuthForbidden {
-                    forbidden()
-                } else {
-                    bad()
-                }
+            .map_err(|r| {
+                r.error(|code| {
+                    if code == ErrorCode::AuthForbidden {
+                        forbidden()
+                    } else {
+                        bad()
+                    }
+                })
             })?;
         self.spend_nonce(
             device,
@@ -1060,12 +1063,14 @@ impl Grants {
                 .ok_or_else(bad)?;
         let device = &authorization.device_id;
         self.owner_signed(device, &message, &authorization.signature, now)
-            .map_err(|code| {
-                if code == ErrorCode::AuthForbidden {
-                    forbidden()
-                } else {
-                    bad()
-                }
+            .map_err(|r| {
+                r.error(|code| {
+                    if code == ErrorCode::AuthForbidden {
+                        forbidden()
+                    } else {
+                        bad()
+                    }
+                })
             })?;
         self.spend_nonce(
             device,
@@ -1536,12 +1541,14 @@ impl Grants {
         let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", "quota_group");
         // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
         self.owner_signed(device, &message, signature, now)
-            .map_err(|code| {
-                if code == ErrorCode::AuthForbidden {
-                    forbidden()
-                } else {
-                    bad()
-                }
+            .map_err(|r| {
+                r.error(|code| {
+                    if code == ErrorCode::AuthForbidden {
+                        forbidden()
+                    } else {
+                        bad()
+                    }
+                })
             })?;
         self.spend_nonce(device, nonce, signed_at_ms.saturating_add(WINDOW_MS), now)
             .map_err(|_| bad())
@@ -1583,28 +1590,29 @@ impl Grants {
             .is_ok()
     }
 
+    /// t-11955: a signature that verified on a machine that cannot read its revocations file whole is refused naming the file
+    /// ([`OwnerRefusal::TrustFileUnreadable`]); every other refusal is `auth.forbidden` or `approval.signature_invalid`, as before.
     pub(crate) fn owner_signed(
         &self,
         device: &str,
         message: &[u8],
         signature: &[u8],
         now: u64,
-    ) -> Result<(), ErrorCode> {
+    ) -> Result<(), OwnerRefusal> {
         let file = self
             .owner_file
             .as_deref()
-            .ok_or(ErrorCode::ApprovalSignatureInvalid)?;
+            .ok_or(OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid))?;
         crate::device_trust::DeviceTrust::new(&self.node_id, file)
             .verify_owner_action(device, message, signature, now)
-            .map_err(|code| {
-                if code == ErrorCode::AuthForbidden {
-                    code
-                } else {
-                    ErrorCode::ApprovalSignatureInvalid
+            .map_err(|r| match r {
+                OwnerRefusal::Code(code) if code != ErrorCode::AuthForbidden => {
+                    OwnerRefusal::Code(ErrorCode::ApprovalSignatureInvalid)
                 }
+                r => r,
             })?;
         if self.limits.is_limited(device) {
-            return Err(ErrorCode::AuthForbidden);
+            return Err(OwnerRefusal::Code(ErrorCode::AuthForbidden));
         }
         Ok(())
     }
@@ -1638,12 +1646,14 @@ impl Grants {
         let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", "team_grant");
         // The device is limited only after the signature, as for the other signed actions (`owner_signed`).
         self.owner_signed(device, &message_of(g), &g.signature, now)
-            .map_err(|code| {
-                if code == ErrorCode::AuthForbidden {
-                    forbidden()
-                } else {
-                    bad()
-                }
+            .map_err(|r| {
+                r.error(|code| {
+                    if code == ErrorCode::AuthForbidden {
+                        forbidden()
+                    } else {
+                        bad()
+                    }
+                })
             })?;
         Ok(())
     }
@@ -1672,7 +1682,7 @@ impl Grants {
             &g.signature,
             now,
         )
-        .map_err(|_| bad())?;
+        .map_err(|r| r.error(|_| bad()))?;
         Ok(())
     }
 
@@ -1691,19 +1701,27 @@ impl Grants {
     ) -> Result<agora_protocol::flow::Enables, Error> {
         self.flow_statement_shaped(s, now)?;
         let mut forbidden = false;
+        // t-11955: a signature that verified on a machine that cannot read its revocations file is answered naming the file.
+        let mut unreadable = None;
         let meaning = agora_protocol::flow::enables(s, |message| {
             match self.owner_signed(&s.signer_device_id, message, &s.signature, now) {
                 Ok(()) => true,
-                Err(code) => {
-                    forbidden |= code == ErrorCode::AuthForbidden;
+                Err(r) => {
+                    forbidden |= r.code() == ErrorCode::AuthForbidden;
+                    if let OwnerRefusal::TrustFileUnreadable(e) = r {
+                        unreadable = Some(e);
+                    }
                     false
                 }
             }
         });
-        match meaning {
-            Some(meaning) => Ok(meaning),
-            None if forbidden => Err(Error::new(ErrorCode::AuthForbidden).with("action", "flow")),
-            None => Err(flow_signature_invalid()),
+        match (meaning, unreadable) {
+            (Some(meaning), _) => Ok(meaning),
+            (None, Some(e)) => Err(e),
+            (None, None) if forbidden => {
+                Err(Error::new(ErrorCode::AuthForbidden).with("action", "flow"))
+            }
+            (None, None) => Err(flow_signature_invalid()),
         }
     }
 
@@ -1759,12 +1777,14 @@ impl Grants {
             FlowShape::Signature => flow_signature_invalid(),
         })?;
         self.owner_signed(&s.signer_device_id, &message, &s.signature, now)
-            .map_err(|code| {
-                if code == ErrorCode::AuthForbidden {
-                    Error::new(ErrorCode::AuthForbidden).with("action", "flow")
-                } else {
-                    flow_signature_invalid()
-                }
+            .map_err(|r| {
+                r.error(|code| {
+                    if code == ErrorCode::AuthForbidden {
+                        Error::new(ErrorCode::AuthForbidden).with("action", "flow")
+                    } else {
+                        flow_signature_invalid()
+                    }
+                })
             })
     }
 

@@ -1595,7 +1595,9 @@ node with no record, a refused record or no hub keeps its agents running.
   `agora status` and `agora doctor` say that this machine would not follow a takeover and how to trust the device. The offer refused for
   its signer is kept beside it (`<data>/hub-record-offered`, removed with it when a record is taken); while the node is linked it judges
   that offer again, as any offer, as soon as the trust files change (t-2416), so trusting the device takes the record without a restart
-  or a new offer.
+  or a new offer. A record whose signature verified but refused because this machine cannot read its `device-revocations` file whole
+  (`device.trust_file_unreadable`, t-11955) is kept and noted the same way, with its own code, and `agora status` and `agora doctor`
+  name the file to fix instead of the device to trust.
 - **Fencing.** `Hello.known_hub_epoch` (6): the highest epoch the sender accepted (0: none); `Welcome.hub_epoch` (6): the hub's own (0:
   none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}` (the node reads the code as the
   connection closes) and writes it to its log. It is that machine's claim, which the hub cannot check, so it is kept as one: the audit

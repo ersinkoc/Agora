@@ -806,7 +806,7 @@ fn keep_start_grant_of(
     e.node = None;
     mark_owner(e);
     let data = e.root.join("data");
-    let ok = |_: &v1::StartGrant, _: u64| Ok::<(), agora_protocol::ErrorCode>(());
+    let ok = |_: &v1::StartGrant, _: u64| Ok::<(), agora_node::device_trust::OwnerRefusal>(());
     let (mut kept, dropped) = agora_node::start_grants::StartGrants::load(NODE, &data, now, &ok);
     assert!(dropped.is_empty());
     kept.set(g, now, &ok, &|_, _| true).unwrap();

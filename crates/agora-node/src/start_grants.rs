@@ -139,7 +139,8 @@ impl Kept {
 
 /// Checks the owner's signature on a grant (`Grants::owner_signed` over `agora_protocol::start_grant::message_of`): `Err(AuthForbidden)` for a device the owner
 /// limited to some projects, any other code for a signature this machine does not take.
-pub type Verify<'a> = &'a dyn Fn(&v1::StartGrant, u64) -> Result<(), ErrorCode>;
+pub type Verify<'a> =
+    &'a dyn Fn(&v1::StartGrant, u64) -> Result<(), crate::device_trust::OwnerRefusal>;
 
 /// Spends a grant's id once (`Grants`' kept nonces, by its signer, until `issued_at_ms` + the issue window): false when it was spent.
 pub type Spend<'a> = &'a dyn Fn(&v1::StartGrant, u64) -> bool;
@@ -349,12 +350,15 @@ impl StartGrants {
         if g.node_id != self.node_id {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "node_id"));
         }
-        verify(&g, now_ms).map_err(|code| {
-            if code == ErrorCode::AuthForbidden {
-                Error::new(ErrorCode::AuthForbidden).with("action", "start_grant")
-            } else {
-                Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "start_grant")
-            }
+        verify(&g, now_ms).map_err(|r| {
+            r.error(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    Error::new(ErrorCode::AuthForbidden).with("action", "start_grant")
+                } else {
+                    Error::new(ErrorCode::ApprovalSignatureInvalid)
+                        .with("approval_id", "start_grant")
+                }
+            })
         })?;
         if !spend(&g, now_ms) {
             return Err(
@@ -741,7 +745,7 @@ mod tests {
         }
     }
 
-    fn ok(_: &v1::StartGrant, _: u64) -> Result<(), ErrorCode> {
+    fn ok(_: &v1::StartGrant, _: u64) -> Result<(), crate::device_trust::OwnerRefusal> {
         Ok(())
     }
 
@@ -818,12 +822,20 @@ mod tests {
             code(&s.set(g, NOW + HOUR_MS, &ok, &fresh).unwrap_err()),
             (ErrorCode::ApprovalSignatureInvalid, "start_grant".into())
         );
-        let limited = |_: &v1::StartGrant, _: u64| Err(ErrorCode::AuthForbidden);
+        let limited = |_: &v1::StartGrant, _: u64| {
+            Err(crate::device_trust::OwnerRefusal::Code(
+                ErrorCode::AuthForbidden,
+            ))
+        };
         assert_eq!(
             code(&s.set(grant("p-1", &d), NOW, &limited, &fresh).unwrap_err()),
             (ErrorCode::AuthForbidden, "start_grant".into())
         );
-        let untrusted = |_: &v1::StartGrant, _: u64| Err(ErrorCode::ApprovalSignatureInvalid);
+        let untrusted = |_: &v1::StartGrant, _: u64| {
+            Err(crate::device_trust::OwnerRefusal::Code(
+                ErrorCode::ApprovalSignatureInvalid,
+            ))
+        };
         assert_eq!(
             code(
                 &s.set(grant("p-1", &d), NOW, &untrusted, &fresh)
@@ -910,7 +922,11 @@ mod tests {
         let d = dir("revoke");
         let mut s = StartGrants::in_memory(NODE);
         s.set(grant("p-1", &d), NOW, &ok, &fresh).unwrap();
-        let revoked = |_: &v1::StartGrant, _: u64| Err(ErrorCode::ApprovalSignatureInvalid);
+        let revoked = |_: &v1::StartGrant, _: u64| {
+            Err(crate::device_trust::OwnerRefusal::Code(
+                ErrorCode::ApprovalSignatureInvalid,
+            ))
+        };
         let e = s
             .decide(
                 "p-1",
@@ -1146,7 +1162,9 @@ mod tests {
             if g.project_id == "p-1" {
                 Ok(())
             } else {
-                Err(ErrorCode::ApprovalSignatureInvalid)
+                Err(crate::device_trust::OwnerRefusal::Code(
+                    ErrorCode::ApprovalSignatureInvalid,
+                ))
             }
         };
         let (s, dropped) = StartGrants::load(NODE, &d, later, &only_p1);
