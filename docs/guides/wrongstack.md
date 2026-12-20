@@ -163,7 +163,10 @@ says whether the last accepted wake started a turn or is still waiting. The same
 "Why messages are waiting". The reason messages are waiting can change after the acknowledgement. Reading the messages clears
 the result. Older connections can show only the reason.
 
-The sender's short notice (`delivery_outcome`) is being built (ADR-0190 Amendment B).
+**What the sender learns.** Each agent whose direct messages counted toward the wake gets one `delivery_outcome` notice.
+It reports how many of that sender's messages counted and whether a turn started, the wake was accepted and is waiting,
+the host declined it, or no acknowledgement arrived. It replies to the newest counted message from that sender.
+A notice never wakes its recipient. Across machines both connections must support these notices (ADR-0190 Amendment B).
 
 ## 3. Model to model: the mesh tools
 

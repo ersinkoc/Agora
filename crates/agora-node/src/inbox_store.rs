@@ -48,6 +48,7 @@ fn kind(word: &str) -> Option<&'static str> {
         "delivery_failed",
         // ADR-0175 decision 6 (t-6332): the notice that a sender's items wait unread.
         "delivery_waiting",
+        "delivery_outcome",
         "presence",
         // ADR-0156 decision 8 (t-2155): the hub's plan-limit notice.
         "quota_changed",
@@ -499,6 +500,23 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_wake_outcome_preserves_the_next_message_across_restart() {
+        let mut bytes = MAGIC.to_vec();
+        let items = vec![
+            message(1, "before"),
+            Message {
+                kind: "delivery_outcome",
+                ..message(2, "notice=started count=1 route=host reason=ok")
+            },
+            message(3, "after"),
+        ];
+        for item in &items {
+            bytes.extend(encode(item));
+        }
+        assert_eq!(read_records(&bytes), (items, bytes.len()));
+    }
+
     /// Records read back as written; a short tail, a corrupt record and another header read as what came before them (no panic).
     #[test]
     fn a_file_reads_back_up_to_its_last_good_record() {
@@ -519,6 +537,7 @@ mod tests {
             "handoff",
             "delivery_failed",
             "delivery_waiting",
+            "delivery_outcome",
             "presence",
             "quota_changed",
             "flow",

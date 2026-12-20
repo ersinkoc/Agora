@@ -96,7 +96,7 @@ keeps it, and an agent that starts fresh begins at what its inbox holds then. A 
 mark: what it holds is taken as read.
 
 **Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
-`task_accepted`. A `presence`, `delivery_failed` or `delivery_waiting` (ADR-0175 decision 6) notice does not count, nor does anything
+`task_accepted`. A `presence`, `delivery_failed`, `delivery_waiting` or `delivery_outcome` notice does not count, nor does anything
 the agent sent itself.
 
 Once a second the node looks at its running agents, when the owner turned the notice on (`mesh.tell_idle`, below: off by default since
@@ -332,12 +332,14 @@ once the link carries notices again (a minute later when it could not be reached
 at most 256 such notices, the newest per sender, for a day, and a restart of the node loses them. A failed start takes the agent off
 the mesh (its kept inbox goes), and mail to it is refused from then on.
 
-- **The outcome notice (`delivery_outcome`, ADR-0190 Amendment B, schema step).** When the node records a host wake's outcome from
-  its acknowledgement, the senders of the direct items that wake counted get one words-only notice, kind `delivery_outcome`, body
+- **The outcome notice (`delivery_outcome`, ADR-0190 Amendment B).** When the node records a host wake’s outcome, each sender of direct
+  items counted in that wake gets a notice of kind `delivery_outcome` with body
   `notice=started|accepted_waiting|declined|unreached count=<n> route=host reason=<word>`, `reply_to` the newest item's id. It is
   never counted unread and never a wake. A sender on another machine is told through its machine using `MeshPost.node_notice` word
-  `outcome` under capability `mesh.wake_notice.v1`; the hub validates and carries it only on a link that agreed. Named in the schema
-  step; the node and hub steps build it.
+  `outcome` when both node links agree on `mesh.wake_notice.v1`. Each count covers only that sender's items.
+  An acknowledged wake uses `ok`, `busy`, `approval_pending`, `disabled` or `rate_limited`. An unreached wake uses `no_reader` or
+  `unanswered`. For each run, a repeat wake with the same newest item, count, outcome and reason for a sender does not
+  repeat its notice. The separate overdue reminder is unchanged.
 
 ## Safety rules
 

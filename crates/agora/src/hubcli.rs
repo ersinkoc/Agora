@@ -61,8 +61,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
     // ADR-0142 Amendment C: reserved and unused; the window's side is the requests' `tree` (windows send no Hello capabilities).
     agora_protocol::handshake::AGENT_INSTALL_TREE_V1,
-    // ADR-0190 Amendment B (t-11380): named by its schema step (498430680); the node step offers them and the hub step agrees.
-    agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -256,6 +254,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0175 decision 6 (t-6332 B3): carries a node's notice about its agent (`MeshPost.node_notice`) to the sender's machine, only
     // between two nodes that agreed on it; refused, never passed on as a message, for any other (`agora_hub::server::node_calls`).
     agora_protocol::handshake::MESH_NOTICE_V1,
+    agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
     // ADR-0161 (the hub step): a node's agents' activity lines (`AGENT_ACTIVITY` frames), kept in memory beside each agent's state and
     // sent to the windows that see it (`agora_hub::activity`); every window is offered it (`agora_hub::server::client::client_welcome`).
     agora_protocol::handshake::AGENT_ACTIVITY_V1,

@@ -36,7 +36,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// A direct message to `to` from a mesh agent this test registers.
-fn send(n: &Node, from: &str, to: &str, body: &str) {
+fn send(n: &Node, from: &str, to: &str, body: &str) -> impl FnMut(Value) -> Value {
     let sock = n
         .mesh
         .register(AgentInfo {
@@ -53,7 +53,7 @@ fn send(n: &Node, from: &str, to: &str, body: &str) {
     let r = w.try_clone().unwrap();
     r.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut r = BufReader::new(r);
-    let mut call = |v: Value| -> Value {
+    let mut call = move |v: Value| -> Value {
         w.write_all(format!("{v}\n").as_bytes()).unwrap();
         let mut line = String::new();
         r.read_line(&mut line).unwrap();
@@ -65,6 +65,7 @@ fn send(n: &Node, from: &str, to: &str, body: &str) {
     let a = call(json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
         "params":{"name":"send_message","arguments":{"to": to, "body": body}}}));
     assert_eq!(a["result"]["isError"], false, "{a}");
+    call
 }
 
 /// The fake host's log, once `done` says it holds what the test waits for.
@@ -188,7 +189,7 @@ fn a_host_is_woken_by_a_notice_it_acknowledges() {
     log_until(&log, "a turn and a connection", |l| {
         of(l, "report").len() >= 2 && of(l, "mesh").iter().any(|m| m["initialized"] == true)
     });
-    send(&n, "sender-1", agent.as_str(), "hello");
+    let mut call = send(&n, "sender-1", agent.as_str(), "hello");
     // The wake: counts and words only, acknowledged, recorded as accepted.
     let lines = log_until(&log, "the wake", |l| {
         of(l, "ack").iter().any(|a| a["sent"] == true)
@@ -218,6 +219,15 @@ fn a_host_is_woken_by_a_notice_it_acknowledges() {
             agent.as_str()
         )]
     );
+    let inbox = call(json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"inbox","arguments":{}}}));
+    let text = inbox["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(text.matches("delivery_outcome").count(), 1, "{text}");
+    assert!(
+        text.contains("notice=started count=1 route=host reason=ok"),
+        "{text}"
+    );
+    drop(call);
     drop(c);
     drop(n);
     let _ = std::fs::remove_dir_all(&dir);

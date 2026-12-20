@@ -2108,6 +2108,7 @@ pub struct MeshServer {
     /// ADR-0175 decision 6 (t-6332 B3): the hub agreed on `mesh.notice.v1` in its last `Welcome`: it carries this node's notices to a
     /// sender's machine, and other machines' to here.
     notice_link: Arc<AtomicBool>,
+    wake_notice_link: Arc<AtomicBool>,
     /// t-6452: the "gone" notices for senders on other machines not told yet ([`MeshServer::retell_gone`]).
     untold_gone: Arc<Mutex<UntoldGone>>,
     /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).

@@ -7211,6 +7211,82 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn wake_outcomes_use_their_own_link_and_only_the_counted_sender() {
+        use crate::host_notice::Reason;
+        use crate::mesh_notice::HostOutcome;
+        use agora_protocol::handshake::{MESH_NOTICE_V1, MESH_WAKE_NOTICE_V1};
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-wake-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = AgentId::new("a1");
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.register(notice_info("a1")).unwrap();
+        let link = Arc::new(NoticeLink::default());
+        server.set_remote(link.clone());
+        for (from, message_id) in [("lead", "m-41"), ("dev", "m-42"), ("lead", "m-43")] {
+            server
+                .deliver_remote_linked(
+                    "mac",
+                    from,
+                    &a,
+                    "ping",
+                    &[],
+                    &agora_mesh::broker::PostLink {
+                        message_id,
+                        ..Default::default()
+                    },
+                    "n",
+                )
+                .unwrap();
+        }
+        server.hub_welcomed(&[MESH_NOTICE_V1.into()]);
+        assert!(server.wake_senders(&a, u64::MAX, None).is_empty());
+        server.hub_welcomed(&[MESH_WAKE_NOTICE_V1.into()]);
+        let counted = server.wake_senders(&a, u64::MAX, Some(&("mac".into(), "lead".into())));
+        assert_eq!(counted.len(), 1);
+        for (outcome, word, reason) in [
+            (
+                HostOutcome::Accepted {
+                    turn_started: false,
+                    reason: Reason::Busy,
+                },
+                "accepted_waiting",
+                "busy",
+            ),
+            (
+                HostOutcome::Declined(Reason::Disabled),
+                "declined",
+                "disabled",
+            ),
+            (HostOutcome::NoReader, "unreached", "no_reader"),
+            (HostOutcome::Unanswered, "unreached", "unanswered"),
+        ] {
+            server.tell_wake_senders(&counted, outcome);
+            assert_eq!(
+                link.sent.lock().unwrap().pop().unwrap(),
+                (
+                    "a1".into(),
+                    "mac/lead".into(),
+                    "outcome".into(),
+                    format!("notice={word} count=2 route=host reason={reason}"),
+                    "m-43".into(),
+                    "mac".into()
+                )
+            );
+        }
+        server.tell_wake_senders(&counted, HostOutcome::Cleared);
+        server.set_remote_allowed(false);
+        server.tell_wake_senders(&counted, HostOutcome::Unanswered);
+        server.set_remote_allowed(true);
+        server.hub_disconnected();
+        server.tell_wake_senders(&counted, HostOutcome::Unanswered);
+        assert!(link.sent.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-6452: a sender on another machine of mail to a dormant agent the node did not resume is told it is gone once the hub link
     /// carries notices: kept untold while it does not, posted when it does (also after the agent was dropped), posted again a minute
     /// after the hub could not take it, once; one kept a day goes untold.
@@ -7466,6 +7542,27 @@ mod server_tests {
             [("win/w1".to_string(), format!("notice=unread {words}"))]
         );
         assert_eq!(unread_count(&server, &a), 1, "only the ping is unread");
+        // A waiting notice agreement alone cannot carry an outcome.
+        let outcome = notice(
+            "outcome",
+            "notice=started count=1 route=host reason=ok",
+            "win",
+        );
+        assert_eq!(
+            server
+                .deliver_remote_notice(&outcome, "n")
+                .unwrap_err()
+                .code
+                .as_str(),
+            "protocol.capability_missing"
+        );
+        server.hub_welcomed(&[agora_protocol::handshake::MESH_WAKE_NOTICE_V1.to_string()]);
+        server.deliver_remote_notice(&outcome, "n").unwrap();
+        let inbox = server.mesh.lock().unwrap().inbox(&a, None, 50).unwrap();
+        let receipt = inbox.iter().find(|m| m.kind == "delivery_outcome").unwrap();
+        assert_eq!(receipt.body, outcome.body);
+        assert_eq!(receipt.provenance.from.as_str(), "win/w1");
+        assert_eq!(unread_count(&server, &a), 1);
         // A hub that no longer carries notices: none is taken.
         server.hub_disconnected();
         assert_eq!(

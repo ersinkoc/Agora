@@ -58,6 +58,7 @@ impl MeshServer {
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
             stands_open: Arc::new(AtomicUsize::new(0)),
             notice_link: Arc::new(AtomicBool::new(false)),
+            wake_notice_link: Arc::new(AtomicBool::new(false)),
             untold_gone: Arc::default(),
             team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
             hub_leaders: Arc::default(),
@@ -627,6 +628,12 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::BOARD_SUBTASKS_V1),
             Ordering::Release,
         );
+        self.wake_notice_link.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::MESH_WAKE_NOTICE_V1),
+            Ordering::Release,
+        );
         self.notice_link.store(
             capabilities
                 .iter()
@@ -688,6 +695,7 @@ impl MeshServer {
         self.hub_teams.store(false, Ordering::Release);
         self.subtasks_agreed.store(false, Ordering::Release);
         self.notice_link.store(false, Ordering::Release);
+        self.wake_notice_link.store(false, Ordering::Release);
         self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
         self.take_next.agreed.store(false, Ordering::Release);
         self.fleet.hub.store(false, Ordering::Release);
@@ -1541,7 +1549,7 @@ impl MeshServer {
     /// ADR-0175 decision 6 (t-6332 B3): another machine's notice about its agent (`MeshPost.node_notice`), handed on by the hub with the
     /// `origin` it wrote. Taken only on a link whose hub agreed `mesh.notice.v1` while messages may cross nodes, never from the hub
     /// itself, with no refs, post id or person, and only in the exact words of a notice ([`agora_mesh::broker::WaitNotice::parse`]);
-    /// it is filed as a `delivery_waiting` notice, never as a message.
+    /// it is filed as a `delivery_waiting` or `delivery_outcome` notice, never as a message.
     pub fn deliver_remote_notice(
         &self,
         post: &agora_protocol::v1::MeshPost,
@@ -1555,9 +1563,18 @@ impl MeshServer {
                 .with("node_id", "")
                 .with("rule", "mesh.remote"));
         }
-        if !self.notice_link.load(Ordering::Acquire) {
-            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
-                .with("capability", agora_protocol::handshake::MESH_NOTICE_V1));
+        let (link, capability) = if post.node_notice == "outcome" {
+            (
+                &self.wake_notice_link,
+                agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
+            )
+        } else {
+            (&self.notice_link, agora_protocol::handshake::MESH_NOTICE_V1)
+        };
+        if !link.load(Ordering::Acquire) {
+            return Err(
+                Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", capability)
+            );
         }
         if post.origin == "hub" {
             return Err(invalid("origin"));
@@ -1920,8 +1937,72 @@ impl MeshServer {
     /// B3: the hub link, while it carries notices to other machines: messages may cross nodes (`mesh.remote`) and the hub agreed on
     /// `mesh.notice.v1`.
     fn notice_remote(&self) -> Option<Arc<dyn RemoteLink>> {
-        if !self.remote_allowed.load(Ordering::Acquire) || !self.notice_link.load(Ordering::Acquire)
-        {
+        self.notice_link_for(&self.notice_link)
+    }
+
+    pub(crate) fn wake_senders(
+        &self,
+        agent: &AgentId,
+        newest: u64,
+        leader: Option<&(String, String)>,
+    ) -> Vec<agora_mesh::broker::Overdue> {
+        let remote = self.notice_link_for(&self.wake_notice_link).is_some();
+        let mut senders = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .wake_senders(agent, newest, remote);
+        if let Some((node, id)) = leader {
+            let full = format!("{node}/{id}");
+            senders.retain(|o| {
+                o.sender_node == *node && (o.sender.as_str() == id || o.sender.as_str() == full)
+            });
+        }
+        senders
+    }
+
+    pub(crate) fn tell_wake_senders(
+        &self,
+        senders: &[agora_mesh::broker::Overdue],
+        outcome: crate::mesh_notice::HostOutcome,
+    ) {
+        use crate::mesh_notice::HostOutcome;
+        use agora_mesh::broker::{WaitNotice, WaitWord};
+        let (word, reason) = match outcome {
+            HostOutcome::Accepted {
+                turn_started,
+                reason,
+            } => (
+                if turn_started {
+                    WaitWord::Started
+                } else {
+                    WaitWord::AcceptedWaiting
+                },
+                reason.word(),
+            ),
+            HostOutcome::Declined(reason) => (WaitWord::Declined, reason.word()),
+            HostOutcome::NoReader => (WaitWord::Unreached, "no_reader"),
+            HostOutcome::Unanswered => (WaitWord::Unreached, "unanswered"),
+            HostOutcome::Cleared => return,
+        };
+        let link = self.notice_link_for(&self.wake_notice_link);
+        for o in senders {
+            let Some(notice) = WaitNotice::new(word, o.count, "host", reason) else {
+                continue;
+            };
+            if o.local {
+                self.mesh
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .notice_overdue(o, &notice, now_ms());
+            } else if let Some(link) = &link {
+                self.post_notice(link, o, &notice, None);
+            }
+        }
+    }
+
+    fn notice_link_for(&self, agreed: &AtomicBool) -> Option<Arc<dyn RemoteLink>> {
+        if !self.remote_allowed.load(Ordering::Acquire) || !agreed.load(Ordering::Acquire) {
             return None;
         }
         self.remote
@@ -1958,7 +2039,7 @@ impl MeshServer {
         link.post_notice(
             o.recipient.as_str(),
             &to,
-            notice.word().word(),
+            notice.word().post_word(),
             &notice.post_body(),
             &agora_mesh::broker::PostLink {
                 message_id: "",
@@ -1967,6 +2048,10 @@ impl MeshServer {
                 post_id: "",
             },
             Box::new(move |r| {
+                // A wake outcome never owns an overdue mark. A failed post cannot undo one.
+                if again.word().is_outcome() {
+                    return;
+                }
                 if let Err(code) = r {
                     // t-6571: a link whose open posts were full (`node.resource_limit`, the hub's 64 per machine) is tried again too.
                     if matches!(

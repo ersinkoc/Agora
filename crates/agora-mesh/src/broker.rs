@@ -177,7 +177,7 @@ pub struct Message {
     pub refs: Vec<String>,
     pub at_ms: u64,
     pub reply_to: Option<String>,
-    /// `message`, `ask`, `reply`, `handoff`, `delivery_failed`, `delivery_waiting` (ADR-0175 decision 6), `presence`, or
+    /// `message`, `ask`, `reply`, `handoff`, `delivery_failed`, `delivery_waiting` (ADR-0175 decision 6), `delivery_outcome`, `presence`, or
     /// `quota_changed` (the hub's plan-limit notice).
     pub kind: &'static str,
     pub task_acceptance: Option<Box<TaskAcceptance>>,
@@ -446,7 +446,7 @@ const READ_ALSO_MAX: usize = 64;
 
 /// ADR-0147: the inbox items that count as unread messages: direct messages, `#project` posts, asks and their replies, handoffs and
 /// the task notice. A `presence` notice (an agent joined or left), a `delivery_failed` notice about the agent's own message or a
-/// `delivery_waiting` one (ADR-0175 decision 6) does not.
+/// `delivery_waiting` or `delivery_outcome` one does not.
 /// ADR-0167 point 4: the words of [`Mesh::reach`].
 pub const REACH_WAITING: &str = "waiting";
 pub const REACH_WAKE: &str = "wake";
@@ -469,10 +469,15 @@ pub const UNREAD_NOTICE_AFTER_MS: u64 = 10 * 60 * 1000;
 
 /// ADR-0175 decision 6 (t-6332): what a `delivery_waiting` notice says of the recipient: its sender's direct items `unread` after
 /// [`UNREAD_NOTICE_AFTER_MS`], or its run `gone` (ended and not resumed, ADR-0167 Amendment B).
+/// ADR-0190 Amendment B adds four host outcomes under a separate link capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitWord {
     Unread,
     Gone,
+    Started,
+    AcceptedWaiting,
+    Declined,
+    Unreached,
 }
 
 impl WaitWord {
@@ -480,6 +485,22 @@ impl WaitWord {
         match self {
             Self::Unread => "unread",
             Self::Gone => "gone",
+            Self::Started => "started",
+            Self::AcceptedWaiting => "accepted_waiting",
+            Self::Declined => "declined",
+            Self::Unreached => "unreached",
+        }
+    }
+
+    pub fn is_outcome(self) -> bool {
+        !matches!(self, Self::Unread | Self::Gone)
+    }
+
+    pub fn post_word(self) -> &'static str {
+        if self.is_outcome() {
+            "outcome"
+        } else {
+            self.word()
         }
     }
 
@@ -511,6 +532,18 @@ pub struct WaitNotice {
 impl WaitNotice {
     /// `None` when `route` or `reason` is not a notice word ([`notice_word_ok`]).
     pub fn new(word: WaitWord, count: usize, route: &str, reason: &str) -> Option<Self> {
+        if word.is_outcome() {
+            let valid = match word {
+                WaitWord::Unreached => matches!(reason, "no_reader" | "unanswered"),
+                _ => matches!(
+                    reason,
+                    "ok" | "busy" | "approval_pending" | "disabled" | "rate_limited"
+                ),
+            };
+            if !valid || route != "host" || !(1..=999_999).contains(&count) {
+                return None;
+            }
+        }
         (notice_word_ok(route) && notice_word_ok(reason)).then(|| Self {
             word,
             count,
@@ -522,7 +555,19 @@ impl WaitNotice {
     /// The notice from `MeshPost.node_notice` and its `body` (`count=<n> route=<word> reason=<word>`, in that order); `None` for any
     /// other shape, which the receiving broker drops (T142).
     pub fn parse(node_notice: &str, body: &str) -> Option<Self> {
-        let word = WaitWord::parse(node_notice)?;
+        let (word, body) = if node_notice == "outcome" {
+            let (outcome, rest) = body.split_once(' ')?;
+            let word = match outcome {
+                "notice=started" => WaitWord::Started,
+                "notice=accepted_waiting" => WaitWord::AcceptedWaiting,
+                "notice=declined" => WaitWord::Declined,
+                "notice=unreached" => WaitWord::Unreached,
+                _ => return None,
+            };
+            (word, rest)
+        } else {
+            (WaitWord::parse(node_notice)?, body)
+        };
         let mut words = body.split(' ');
         let mut take = |key: &str| words.next()?.strip_prefix(key)?.strip_prefix('=');
         let count = take("count")?;
@@ -540,8 +585,16 @@ impl WaitNotice {
         self.word
     }
 
-    /// The words `MeshPost.body` carries with `node_notice` (`count=<n> route=<word> reason=<word>`).
+    /// Outcomes include their specific word in the body. Older notices carry it in `node_notice`.
     pub fn post_body(&self) -> String {
+        if self.word.is_outcome() {
+            self.body()
+        } else {
+            self.fields()
+        }
+    }
+
+    fn fields(&self) -> String {
         format!(
             "count={} route={} reason={}",
             self.count, self.route, self.reason
@@ -550,7 +603,7 @@ impl WaitNotice {
 
     /// The notice's body in the sender's inbox: `notice=<unread|gone>` and the post's words.
     pub fn body(&self) -> String {
-        format!("notice={} {}", self.word.word(), self.post_body())
+        format!("notice={} {}", self.word.word(), self.fields())
     }
 }
 
@@ -2589,7 +2642,7 @@ impl Mesh {
             .filter(|a| !self.agents.contains_key(*a));
         for recipient in self.agents.keys().chain(dormant) {
             let (due, senders) =
-                self.waiting_senders(recipient, now_ms, remote, UNREAD_NOTICE_AFTER_MS);
+                self.waiting_senders(recipient, now_ms, remote, UNREAD_NOTICE_AFTER_MS, None);
             found.extend(due);
             waiting.insert(recipient.clone(), senders);
         }
@@ -2608,10 +2661,23 @@ impl Mesh {
         if !self.dormant.contains_key(agent) {
             return Vec::new();
         }
-        let (found, senders) = self.waiting_senders(agent, now_ms, remote, 0);
+        let (found, senders) = self.waiting_senders(agent, now_ms, remote, 0, None);
         self.mark_noticed(&found);
         self.prune_noticed(&BTreeMap::from([(agent.clone(), senders)]));
         found
+    }
+
+    /// Snapshot the sender links before posting the wake. A host may read its mail before acknowledging.
+    /// This does not consume the separate ten-minute overdue marks.
+    pub fn wake_senders(&self, recipient: &AgentId, newest: u64, remote: bool) -> Vec<Overdue> {
+        self.waiting_senders(
+            recipient,
+            0,
+            remote,
+            0,
+            Some(newest.min(self.handed_ceiling(recipient))),
+        )
+        .0
     }
 
     /// [`Self::overdue`]'s look at one recipient: the senders with an item waiting at least `min_age_ms` past what they were told, and
@@ -2622,6 +2688,7 @@ impl Mesh {
         now_ms: u64,
         remote: bool,
         min_age_ms: u64,
+        wake_ceiling: Option<u64>,
     ) -> (Vec<Overdue>, BTreeSet<(String, AgentId)>) {
         let mut found = Vec::new();
         let mut senders = BTreeSet::new();
@@ -2649,6 +2716,7 @@ impl Mesh {
             let mut by_sender: BTreeMap<(String, AgentId), Seen> = BTreeMap::new();
             for (n, m, from_record) in ordinary.map(|(n, m)| (n, m, false)).chain(durable) {
                 if n <= upto
+                    || wake_ceiling.is_some_and(|last| n > last)
                     || mark.is_some_and(|k| k.also.contains(&n))
                     || !UNREAD_KINDS.contains(&m.kind)
                     || m.provenance.from == *recipient
@@ -2668,7 +2736,8 @@ impl Mesh {
                     e.2 = m.id.clone();
                     e.3 = m.remote.as_deref().cloned();
                 }
-                e.4 |= n > floor && n > told && now_ms.saturating_sub(m.at_ms) >= min_age_ms;
+                e.4 |= wake_ceiling.is_some()
+                    || (n > floor && n > told && now_ms.saturating_sub(m.at_ms) >= min_age_ms);
                 e.5 = told;
                 e.6 |= from_record && m.provenance.from.as_str().contains('/');
             }
@@ -2743,8 +2812,8 @@ impl Mesh {
     }
 
     /// ADR-0175 decision 6 (t-6332 B3): another machine's notice about its agent `from_agent`, carried by the hub
-    /// (`MeshPost.node_notice`, both links agreed `mesh.notice.v1`; the caller has checked that and parsed `notice` with
-    /// [`WaitNotice::parse`]): a `delivery_waiting` notice to `to` from `<origin>/<from_agent>`, answering the message `link`
+    /// (`MeshPost.node_notice`, both links agreed on the appropriate notice capability; the caller has checked that and parsed `notice` with
+    /// [`WaitNotice::parse`]): a `delivery_waiting` or `delivery_outcome` notice to `to` from `<origin>/<from_agent>`, answering the message `link`
     /// names as `to` sent it. Never from the hub itself. It takes its place in a full inbox and counts against the machine's rate
     /// like any post from it (F2530), so a machine's notices never push another sender's message out.
     #[allow(clippy::too_many_arguments)]
@@ -2796,7 +2865,7 @@ impl Mesh {
     }
 
     /// ADR-0175 decision 6 (t-6332): tells `o`'s sender, an agent of this broker, that its items wait unread for `o.recipient`:
-    /// a `delivery_waiting` notice from the recipient, answering the newest item. Nothing when either left. t-6322: a dormant
+    /// a waiting or outcome notice from the recipient, answering the newest item. Nothing when either left. t-6322: a dormant
     /// recipient is named as it was when its run ended.
     pub fn notice_overdue(&mut self, o: &Overdue, notice: &WaitNotice, now_ms: u64) {
         let dormant = self.dormant.get(&o.recipient).map(|(info, _)| info);
@@ -2813,7 +2882,7 @@ impl Mesh {
         self.delivery_waiting(&o.sender, about, notice, Some(o.newest_id.clone()), now_ms);
     }
 
-    /// ADR-0175 decision 6 (t-6332): a `delivery_waiting` notice to `to`, a registered agent of this broker, about the agent `about`
+    /// ADR-0175 decision 6 (t-6332): a `delivery_waiting` or `delivery_outcome` notice to `to`, a registered agent of this broker, about the agent `about`
     /// names (its own broker's, or one on another machine as the hub carried its node's notice). A notice: never counted unread
     /// ([`UNREAD_KINDS`]), so never a wake, a hook line or a Stop block, and never told of in turn. Nothing when `to` is not here.
     pub fn delivery_waiting(
@@ -2835,7 +2904,11 @@ impl Mesh {
             refs: Vec::new(),
             at_ms: now_ms,
             reply_to,
-            kind: "delivery_waiting",
+            kind: if notice.word.is_outcome() {
+                "delivery_outcome"
+            } else {
+                "delivery_waiting"
+            },
             task_acceptance: None,
             remote: None,
             post_id: None,
@@ -7324,6 +7397,42 @@ mod tests {
 
     /// ADR-0175 decision 6 (t-6332): a sender whose direct items wait unread ten minutes is told once, coalesced; a later item that
     /// waits as long tells it again; a channel post, a hub's copy of one (t-6382), a notice and an item read are never told of.
+    #[test]
+    fn wake_outcomes_use_only_counted_direct_links_and_do_not_wake_the_sender() {
+        let mut m = Mesh::new(Limits::default());
+        for who in ["a", "b", "c"] {
+            m.join(agent(who, "p", "n"), 0);
+        }
+        m.send_message(&id("b"), "a", "one", &[], None, 1).unwrap();
+        let reply = m.send_message(&id("b"), "a", "two", &[], None, 2).unwrap();
+        m.send_message(&id("c"), "#p", "channel", &[], None, 3)
+            .unwrap();
+        m.send_message(&id("c"), "a", "later", &[], None, 4)
+            .unwrap();
+        let senders = m.wake_senders(&id("a"), inbox_message_number(&reply).unwrap(), false);
+        assert_eq!(senders.len(), 1);
+        assert_eq!(senders[0].count, 2);
+        let body = "notice=accepted_waiting count=2 route=host reason=busy";
+        let notice = WaitNotice::parse("outcome", body).unwrap();
+        assert_eq!(notice.post_body(), body);
+        m.notice_overdue(&senders[0], &notice, 5);
+        let inbox = m.inbox(&id("b"), None, 100).unwrap();
+        let got = inbox.iter().find(|x| x.kind == "delivery_outcome").unwrap();
+        assert_eq!(got.reply_to.as_ref(), Some(&reply));
+        assert_eq!(got.body, body);
+        assert_eq!(m.unread_direct_from(&id("b"), |_| true).0, 0);
+        assert_eq!(m.overdue(11 * MIN, false).len(), 2);
+        for bad in [
+            "notice=other count=1 route=host reason=ok",
+            "notice=started count=0 route=host reason=ok",
+            "notice=started count=1 route=typed reason=ok",
+            "notice=declined count=1 route=host reason=free_text",
+            "notice=unreached count=1 route=host reason=no_reader more",
+        ] {
+            assert!(WaitNotice::parse("outcome", bad).is_none());
+        }
+    }
+
     #[test]
     fn a_sender_is_told_once_when_its_direct_items_wait_unread_ten_minutes() {
         let mut m = Mesh::new(Limits::default());

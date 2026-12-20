@@ -3571,6 +3571,8 @@ it went dormant, and an empty reach when that ends without a start.
   `mesh.notice.v1` (B3), in a notice's exact words with no refs, post id or person; any other is refused
   (`protocol.capability_missing`, `protocol.invalid_message` field `node_notice`), never passed on without its word, where it would
   be an ordinary message. A target not connected now is `node.offline`.
+  ADR-0190 Amendment B adds the separate word `outcome` under `mesh.wake_notice.v1`. Its `delivery_outcome` notice also never
+  counts as unread and never triggers a wake.
 
 Fixtures: `schema/fixtures/mesh-reach/` (`tests/mesh_reach.rs`). A sender on the recipient's own machine is told by its broker as
 `delivery_failed` is, with no schema.
@@ -3589,7 +3591,8 @@ recipient, `reply_to` that id and `reply_to_node` the sender's machine, so it an
 could not take now (`node.offline`, `node.timeout`) is told again at a later look (`Mesh::notice_unsent`); any other refusal ends
 it. The receiving node takes one only on a link that agreed, never from `hub`, with no refs or post id, in the exact words
 (`WaitNotice::parse`), and files it as `delivery_waiting` from `<origin>/<from_agent>` (`Mesh::deliver_remote_notice`), counted
-against that machine's rate and inbox room like its posts (F2530).
+against that machine's rate and inbox room like its posts (F2530). The same limits apply to `delivery_outcome` under its own
+capability. A refused outcome is not retried.
 - **States.** An item the inbox tool handed is `read` (the read mark, ADR-0147); one up to the newest the agent's hook gave the fixed
   mail line for is `delivered` (`Mesh::told`, a high mark: the line says "read your inbox", so it covers every older item, one
   `mesh.wake_terminal = leader` did not wake for too); any other unread one is `waiting`. Delivered is not read.

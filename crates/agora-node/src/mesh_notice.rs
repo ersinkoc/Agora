@@ -439,6 +439,8 @@ impl Default for Timing {
 /// What the rule remembers of one run.
 #[derive(Debug, Clone, Default)]
 struct PerRun {
+    // The newest inbox number uniquely identifies one sender's batch. Keep only the last wake's batches.
+    receipts: HashMap<u64, (usize, HostOutcome)>,
     run: Option<[u8; 16]>,
     /// ADR-0190 decision 3: a host's `busy`, `approval_pending`, `disabled` or `rate_limited`, or no answer at all: no try before
     /// this (the 5 minute gap), not the next idle moment.
@@ -1085,6 +1087,7 @@ impl Notices {
                     });
                 }
                 r.host_outcome = None;
+                r.receipts.clear();
                 r.unread_since = None;
                 r.newer_since = None;
                 r.told = None;
@@ -1317,6 +1320,32 @@ impl Notices {
             .filter(|(n, _)| *n == newest)
             .map(|(_, outcome)| outcome)
             .unwrap_or_default()
+    }
+
+    /// Repeating a failed wake must not fill a sender's inbox. A new item, a partial read
+    /// or a change to the acknowledgement gives that sender one more outcome.
+    fn changed_receipts(
+        &self,
+        attempt: &Attempt,
+        mut senders: Vec<agora_mesh::broker::Overdue>,
+        outcome: HostOutcome,
+    ) -> Vec<agora_mesh::broker::Overdue> {
+        let mut state = self.s();
+        let Some(run) = state
+            .runs
+            .get_mut(&attempt.agent)
+            .filter(|r| r.run == attempt.run)
+        else {
+            return Vec::new();
+        };
+        let mut next = HashMap::new();
+        senders.retain(|sender| {
+            let value = (sender.count, outcome);
+            next.insert(sender.newest, value);
+            run.receipts.get(&sender.newest) != Some(&value)
+        });
+        run.receipts = next;
+        senders
     }
 
     // Per-run enrollment has its own consent. The early exception always needs the leader.
@@ -1780,16 +1809,14 @@ pub fn deliver(
                     // Recheck the leader and unread item outside the supervisor lock. A hook or
                     // inbox_wait may already have taken it since the scheduler made this attempt.
                     let leader_checked = done.needs_leader(&attempt);
+                    let mut leader = None;
                     if leader_checked {
                         let still_waiting = mesh.upgrade().is_some_and(|mesh| {
                             let agent = &attempt.agent;
                             // ADR-0192: with no leader known, only the owner's message to every agent that asked to wake.
-                            let (count, newest, _) = match mesh
-                                .leaders_of(std::slice::from_ref(agent))
-                                .pop()
-                                .flatten()
-                            {
-                                Some(leader) => mesh.unread_from_leader(agent, &leader),
+                            leader = mesh.leaders_of(std::slice::from_ref(agent)).pop().flatten();
+                            let (count, newest, _) = match &leader {
+                                Some(leader) => mesh.unread_from_leader(agent, leader),
                                 None => mesh.unread_wake_broadcasts(agent),
                             };
                             count > 0
@@ -1810,6 +1837,7 @@ pub fn deliver(
                             &attempt,
                             &done,
                             leader_checked,
+                            leader.as_ref(),
                         ),
                     }
                 }))
@@ -1834,6 +1862,7 @@ fn host(
     attempt: &Attempt,
     notices: &Notices,
     leader_checked: bool,
+    leader: Option<&(String, String)>,
 ) -> Outcome {
     use crate::host_notice::{self, Waited};
     let Some(mesh) = mesh else {
@@ -1855,6 +1884,16 @@ fn host(
     if let Some(skip) = refused {
         return Outcome::Skipped(skip);
     }
+    // A leader-only wake with no known leader counted only a person’s broadcast.
+    let senders = if attempt.count > 0 && (!leader_checked || leader.is_some()) {
+        mesh.wake_senders(&attempt.agent, attempt.newest, leader)
+    } else {
+        Vec::new()
+    };
+    let tell = |outcome| {
+        let changed = notices.changed_receipts(attempt, senders, outcome);
+        mesh.tell_wake_senders(&changed, outcome);
+    };
     let notices = mesh.host_notices();
     let notice_id = host_notice::new_notice_id();
     if attempt.count == 0 {
@@ -1908,9 +1947,11 @@ fn host(
             Waited::Replaced => return Outcome::Skipped(Skip::Gone),
         };
         notices.clear(&attempt.agent, Some(generation));
+        tell(outcome);
         return Outcome::Host(outcome);
     }
     notices.clear(&attempt.agent, None);
+    tell(HostOutcome::Unanswered);
     Outcome::Host(HostOutcome::Unanswered)
 }
 
@@ -2373,6 +2414,43 @@ mod tests {
             Some((2, "?econd?word".to_string()))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_changed_host_receipt_reaches_the_sender_again() {
+        let n = on();
+        let now = Instant::now();
+        let mut agent = seen(AgentState::Idle, unread(2, 4, 0));
+        agent.route = Some(Route::Host);
+        n.tick(std::slice::from_ref(&agent), now, 0);
+        let got = n.tick(std::slice::from_ref(&agent), now + 30 * SEC, 30_000);
+        let attempt = &got[0];
+        let busy = HostOutcome::Declined(crate::host_notice::Reason::Busy);
+        let senders = |newest, count| {
+            vec![agora_mesh::broker::Overdue {
+                recipient: agent.id.clone(),
+                sender: AgentId::new("sender"),
+                sender_node: "n".into(),
+                local: true,
+                count,
+                newest,
+                newest_id: format!("m-{newest}"),
+                newest_remote: None,
+                told_before: 0,
+            }]
+        };
+        assert_eq!(n.changed_receipts(attempt, senders(4, 2), busy).len(), 1);
+        assert!(n.changed_receipts(attempt, senders(4, 2), busy).is_empty());
+        assert_eq!(n.changed_receipts(attempt, senders(5, 3), busy).len(), 1);
+        assert_eq!(n.changed_receipts(attempt, senders(5, 2), busy).len(), 1);
+        assert_eq!(
+            n.changed_receipts(attempt, senders(5, 2), HostOutcome::NoReader)
+                .len(),
+            1
+        );
+        assert!(n
+            .changed_receipts(attempt, senders(5, 2), HostOutcome::NoReader)
+            .is_empty());
     }
 
     #[test]

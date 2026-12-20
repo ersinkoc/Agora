@@ -1272,7 +1272,7 @@ fn mesh_post_answering(id: &str, to: &str, origin: &str, reply_to: &str) -> Fram
 }
 
 /// ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent `w1` for `to`, in `body`'s words.
-fn node_notice_post(id: &str, to: &str, body: &str) -> Frame {
+fn node_notice_post(word: &str, id: &str, to: &str, body: &str) -> Frame {
     let req = v1::CommandRequest {
         request_id: id.into(),
         command: Some(command_request::Command::MeshPost(v1::MeshPost {
@@ -1283,7 +1283,7 @@ fn node_notice_post(id: &str, to: &str, body: &str) -> Frame {
             from_agent: "w1".into(),
             reply_to: "m-5".into(),
             reply_to_node: "n2".into(),
-            node_notice: "unread".into(),
+            node_notice: word.into(),
             ..Default::default()
         })),
         ..Default::default()
@@ -1295,11 +1295,32 @@ fn node_notice_post(id: &str, to: &str, body: &str) -> Frame {
 /// exact words; otherwise it is refused, never passed on as an ordinary message, and a target not connected is `node.offline`.
 #[tokio::test]
 async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
-    let notices = agora_protocol::handshake::MESH_NOTICE_V1;
+    check_node_notice(
+        agora_protocol::handshake::MESH_NOTICE_V1,
+        "unread",
+        "count=2 route=typed reason=busy",
+    )
+    .await;
+    check_node_notice(
+        agora_protocol::handshake::MESH_WAKE_NOTICE_V1,
+        "outcome",
+        "notice=accepted_waiting count=2 route=host reason=busy",
+    )
+    .await;
+}
+
+async fn check_node_notice(notices: &str, word: &str, words: &str) {
     let st = Arc::new(ServerState {
         support: Support {
             generations: vec![1],
-            capabilities: vec![notices.to_string()],
+            capabilities: if word == "outcome" {
+                vec![
+                    notices.to_string(),
+                    agora_protocol::handshake::MESH_NOTICE_V1.to_string(),
+                ]
+            } else {
+                vec![notices.to_string()]
+            },
             required: vec![],
         },
         ..Arc::into_inner(state(None)).unwrap()
@@ -1308,7 +1329,13 @@ async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
     let mut conns = Vec::new();
     for (node, offers) in [("n1", true), ("n2", true), ("n3", false)] {
         let (mut c, t) = node_conn(&st, node).await;
-        let offered: &[&str] = if offers { &[notices] } else { &[] };
+        let offered: &[&str] = if offers {
+            &[notices]
+        } else if word == "outcome" {
+            &[agora_protocol::handshake::MESH_NOTICE_V1]
+        } else {
+            &[]
+        };
         handshake_offering(&mut c, offered).await;
         c.send(&f(
             STREAM_EVENTS,
@@ -1320,11 +1347,10 @@ async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
         next_ack(&mut c).await;
         conns.push((c, t));
     }
-    let words = "count=2 route=typed reason=busy";
     // Both agreed: it goes on with its word, from the node the hub saw, answering the message as written.
     conns[0]
         .0
-        .send(&node_notice_post("p1", "n2/b1", words))
+        .send(&node_notice_post(word, "p1", "n2/b1", words))
         .await
         .unwrap();
     let got = recv(&mut conns[1].0).await;
@@ -1340,7 +1366,7 @@ async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
             p.node_notice.as_str(),
             p.body.as_str()
         ),
-        ("b1", "n1", "w1", "unread", words)
+        ("b1", "n1", "w1", word, words)
     );
     assert_eq!(
         (p.reply_to.as_str(), p.reply_to_node.as_str()),
@@ -1354,7 +1380,7 @@ async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
     ] {
         conns[from]
             .0
-            .send(&node_notice_post(id, to, body))
+            .send(&node_notice_post(word, id, to, body))
             .await
             .unwrap();
         assert_eq!(err_code(&response(&mut conns[from].0).await), code, "{id}");
@@ -1370,7 +1396,7 @@ async fn a_nodes_notice_goes_on_only_between_two_nodes_that_agreed() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     conns[0]
         .0
-        .send(&node_notice_post("p5", "n3/c1", words))
+        .send(&node_notice_post(word, "p5", "n3/c1", words))
         .await
         .unwrap();
     assert_eq!(err_code(&response(&mut conns[0].0).await), "node.offline");

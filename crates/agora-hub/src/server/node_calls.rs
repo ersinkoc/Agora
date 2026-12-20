@@ -147,11 +147,15 @@ pub(super) fn post_for_node(
     if !hub.node_known(target) {
         return refuse(Error::new(ErrorCode::NodeUnknown).with("node_id", target));
     }
-    // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent goes on only between two nodes that agreed on `mesh.notice.v1`,
+    // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent goes on only between two nodes that agreed on its capability,
     // in a notice's exact words and nothing else; otherwise it is refused, never passed on without its word, where it would be an
-    // ordinary message (unread, a wake). A target not connected now is `node.offline`, so the sending node tells it again later.
+    // ordinary message (unread, a wake). A target not connected now is `node.offline`, so a waiting notice can be retried later.
     if !post.node_notice.is_empty() {
-        let notices = agora_protocol::handshake::MESH_NOTICE_V1;
+        let notices = if post.node_notice == "outcome" {
+            agora_protocol::handshake::MESH_WAKE_NOTICE_V1
+        } else {
+            agora_protocol::handshake::MESH_NOTICE_V1
+        };
         if !hub.router().has_capability(node_id, notices) {
             return refuse(
                 Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", notices),
@@ -202,7 +206,7 @@ pub(super) fn post_for_node(
             from_person_name: String::new(),
             // ADR-0147 Amendment B: likewise only the hub's own channel fan-out sets a post id, never one it passes on.
             post_id: String::new(),
-            // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent, checked above: both nodes agreed on `mesh.notice.v1`.
+            // ADR-0175 decision 6 (t-6332 B3): a node's notice about its agent, checked above: both nodes agreed on its capability.
             node_notice: post.node_notice.clone(),
             // ADR-0192: only the hub's own broadcast fan-out marks a copy, never a post it passes on.
             broadcast: None,
