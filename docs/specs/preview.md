@@ -42,7 +42,9 @@ it would hand the window that trust; that is why those ports are refused even fo
   A denied port is refused before the node contacts it at all. The hub cannot set either.
 - **The node's own suggestions (ADR-0088 Amendment B).** While agents run, the node looks every 5 s for the TCP ports a process
   in an agent's own process tree listens on, at `127.0.0.1`, `::1` or every address. A plain terminal (`shell`) counts as an agent.
-  A port newly held is raised as `PreviewSuggested { agent_id, port, note: "" }` for that agent. It goes through the same limits as
+  A port newly held is raised as `PreviewSuggested { agent_id, port, note: "" }` for that agent once it still listens, held by the
+  same process, at the next look (t-12092): a server that lives shorter than the wait between two looks, such as one a test starts
+  and stops, is neither connected to nor suggested, and a real server's card comes one look later. It goes through the same limits as
   `preview_suggest` and goes only after it passed the checks above (a refused port is never suggested, nor one already forwarded).
   Those checks connect to the port by themselves: a TCP connect and a TLS ClientHello, never an HTTP request. A listener whose process
   is in more than one agent's tree is not suggested. It is said once while it keeps listening, and what the node remembered goes

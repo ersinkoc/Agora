@@ -53,6 +53,23 @@ fn env(name: &str, port: u16, policy: &str) -> Env {
 
 /// [`env`], whose server closes its listening socket (the process goes on) once the file `stop` exists.
 fn env_until(name: &str, port: u16, policy: &str, stop: Option<&std::path::Path>) -> Env {
+    // With a stop file, the server closes its socket when the file appears and sleeps on, as a dev server that crashed its listener.
+    let tail = match stop {
+        Some(f) => format!(
+            "import os\nwhile not os.path.exists(\"{}\"):\n time.sleep(0.2)\ns.close()\ntime.sleep(120)",
+            f.display()
+        ),
+        None => "time.sleep(120)".to_string(),
+    };
+    env_python(
+        name,
+        policy,
+        &format!("import socket,time\ns=socket.socket()\ns.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ns.bind((\"127.0.0.1\",{port}))\ns.listen()\n{tail}"),
+    )
+}
+
+/// A node whose `srv` agent's shell runs the Python program `py` (no single quotes) as its child, with `policy` as the node's policy.
+fn env_python(name: &str, policy: &str, py: &str) -> Env {
     let root = std::env::temp_dir().join(format!("agora-pnotice-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("manifests")).unwrap();
@@ -82,17 +99,7 @@ fn env_until(name: &str, port: u16, policy: &str, stop: Option<&std::path::Path>
     }
     std::fs::write(root.join("data/policy"), policy).unwrap();
     // Inline: a confined agent's temp folder is its own, so a script file in the system's would not be seen.
-    // With a stop file, the server closes its socket when the file appears and sleeps on, as a dev server that crashed its listener.
-    let tail = match stop {
-        Some(f) => format!(
-            "import os\nwhile not os.path.exists(\"{}\"):\n time.sleep(0.2)\ns.close()\ntime.sleep(120)",
-            f.display()
-        ),
-        None => "time.sleep(120)".to_string(),
-    };
-    let script = format!(
-        "python3 -c 'import socket,time\ns=socket.socket()\ns.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ns.bind((\"127.0.0.1\",{port}))\ns.listen()\n{tail}' & wait"
-    );
+    let script = format!("python3 -c '{py}' & wait");
     let launch = serde_json::to_string(&["/bin/sh", "-c", &script]).unwrap();
     std::fs::write(
         root.join("manifests/srv.toml"),
@@ -256,6 +263,34 @@ fn a_denied_port_and_a_node_told_not_to_notice_suggest_nothing() {
     std::thread::sleep(ROUNDS);
     assert_eq!(denied.suggested(), []);
     assert_eq!(off.suggested(), []);
+}
+
+/// t-12092: servers that each listen for less than the wait between the node's rounds (a test's servers, as `cargo test` run in
+/// an agent's shell starts them) are neither suggested nor said gone. A new port every 3.5 s, each open for 3 s, over three rounds
+/// and more: every round may see one, never the same one twice.
+#[test]
+fn servers_shorter_than_a_round_are_never_suggested() {
+    if skip() {
+        return;
+    }
+    let ports = std::env::temp_dir().join(format!("agora-pnotice-short-{}", std::process::id()));
+    let _ = std::fs::remove_file(&ports);
+    let e = env_python(
+        "short",
+        "",
+        &format!(
+            "import socket,time\nf=open(\"{}\",\"a\")\nend=time.time()+40\nwhile time.time()<end:\n s=socket.socket()\n s.bind((\"127.0.0.1\",0))\n s.listen()\n f.write(str(s.getsockname()[1])+\"\\n\")\n f.flush()\n time.sleep(3)\n s.close()\n time.sleep(0.5)\ntime.sleep(120)",
+            ports.display()
+        ),
+    );
+    e.launch();
+    std::thread::sleep(ROUNDS);
+    let opened = std::fs::read_to_string(&ports).unwrap_or_default();
+    let _ = std::fs::remove_file(&ports);
+    // The agent's program ran: servers came and went while the node looked (about five in the wait).
+    assert!(opened.lines().count() >= 3, "servers opened: {opened:?}");
+    assert_eq!(e.suggested(), [], "servers opened: {opened:?}");
+    assert_eq!(e.gone(), []);
 }
 
 /// `preview.suggest_gone.v1`: when the port the node itself suggested stops listening while the agent runs, the node says so once, for

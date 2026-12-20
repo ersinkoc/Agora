@@ -4,6 +4,11 @@
 //! forward reaches ([`agora_platform::ListenerScan`]). A port newly held by a process in an agent's tree is suggested for that agent
 //! (`PreviewSuggested`, through the same limits as the mesh tool `preview_suggest`) once its port passes the checks an open runs
 //! ([`crate::preview::Previews::refusal`]). [`Notice`] is the plain part: which (agent, port) pairs are new.
+//!
+//! A listener is handed out only once it listened at two rounds in a row, held by the same process (t-12092): a server that lives
+//! shorter than the wait between rounds, such as one a test starts and stops, is never connected to nor suggested. A first sighting
+//! is only remembered, within [`PENDING_PER_AGENT`] and [`PENDING`]; the scan gives no socket identity on every system, so the same
+//! process opening the same port again between two rounds counts as one listener.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;
@@ -30,6 +35,11 @@ pub fn next_wait(wait: Duration, took: Duration) -> Duration {
     }
 }
 
+/// First sightings remembered for one agent at a time ([`Notice`]'s `pending`); more in one round are dropped, and wait for a later one.
+pub const PENDING_PER_AGENT: usize = 32;
+/// First sightings remembered in all.
+pub const PENDING: usize = 256;
+
 /// Which listening ports the node has already handled, and whose processes are whose.
 #[derive(Debug, Default)]
 pub struct Notice {
@@ -42,6 +52,9 @@ pub struct Notice {
     handled: BTreeSet<(AgentId, u16)>,
     /// The pairs handled at the round before that no longer listen (or whose agent is no longer running), for [`Notice::take_gone`].
     gone: Vec<(AgentId, u16)>,
+    /// Listeners first seen at the last round and not handled yet: (agent, port, the process that held it). One still held by the
+    /// same process at the next round is handed out; the others are dropped.
+    pending: BTreeSet<(AgentId, u16, u32)>,
 }
 
 impl Notice {
@@ -55,7 +68,8 @@ impl Notice {
     /// ([`agora_platform::ListenerScan::round`]), which asks `pids` for the agents' processes only when it found something new;
     /// `trees(roots)` is every process at or below each of `roots`, in their order, all from one reading of the process table
     /// (t-11228). The answer is the (agent, port) pairs that listen now and did not at the
-    /// last round. The trees are walked again when the running agents changed, and whenever `scan` asks.
+    /// last round. The trees are walked again when the running agents changed, and whenever `scan` asks. A pair is new only once it
+    /// listened at two rounds in a row, held by the same process; a failed scan forgets every first sighting.
     pub fn round(
         &mut self,
         roots: Vec<(AgentId, u32)>,
@@ -76,18 +90,47 @@ impl Notice {
             scan(&mut pids)
         };
         self.owners = owners;
-        let now: BTreeSet<(AgentId, u16)> = listening?
+        let listening = match listening {
+            Ok(l) => l,
+            Err(e) => {
+                self.pending.clear();
+                return Err(e);
+            }
+        };
+        let held: BTreeSet<(AgentId, u16, u32)> = listening
             .iter()
             .filter_map(|l| {
                 self.owners
                     .get(&l.pid)
                     .and_then(Option::as_ref)
-                    .map(|a| (a.clone(), l.port))
+                    .map(|a| (a.clone(), l.port, l.pid))
             })
             .collect();
+        let now: BTreeSet<(AgentId, u16)> =
+            held.iter().map(|(a, port, _)| (a.clone(), *port)).collect();
         self.gone = self.handled.difference(&now).cloned().collect();
         self.handled.retain(|k| now.contains(k));
-        let new: Vec<(AgentId, u16)> = now.difference(&self.handled).cloned().collect();
+        // Not handled yet: new when the last round saw it held by the same process, else a first sighting.
+        let mut new: Vec<(AgentId, u16)> = Vec::new();
+        let mut first: BTreeSet<(AgentId, u16, u32)> = BTreeSet::new();
+        let mut per_agent: HashMap<AgentId, usize> = HashMap::new();
+        for (agent, port, pid) in held {
+            let pair = (agent, port);
+            if self.handled.contains(&pair) || new.contains(&pair) {
+                continue;
+            }
+            let key = (pair.0, pair.1, pid);
+            if self.pending.contains(&key) {
+                new.push((key.0, key.1));
+                continue;
+            }
+            let count = per_agent.entry(key.0.clone()).or_insert(0);
+            if *count < PENDING_PER_AGENT && first.len() < PENDING {
+                *count += 1;
+                first.insert(key);
+            }
+        }
+        self.pending = first;
         self.handled.extend(new.iter().cloned());
         Ok(new)
     }
@@ -144,7 +187,8 @@ mod tests {
         vec![(a(1), 10), (a(2), 20)]
     }
 
-    /// A port is new once while it listens; another process's port is no agent's; a port that stops and listens again is new again.
+    /// A port is new once while it listens (at its second round); another process's port is no agent's; a port that stops and
+    /// listens again is new again.
     #[test]
     fn a_port_is_new_once_while_it_listens_and_again_after_it_stopped() {
         let mut n = Notice::default();
@@ -156,15 +200,17 @@ mod tests {
                 Ok(found)
             }
         };
-        assert_eq!(
-            n.round(
-                roots(),
-                scan(vec![l(11, 3000), l(99, 5432), l(21, 5173)]),
-                trees
-            )
-            .unwrap(),
-            [(a(1), 3000), (a(2), 5173)]
-        );
+        for want in [vec![], vec![(a(1), 3000), (a(2), 5173)]] {
+            assert_eq!(
+                n.round(
+                    roots(),
+                    scan(vec![l(11, 3000), l(99, 5432), l(21, 5173)]),
+                    trees
+                )
+                .unwrap(),
+                want
+            );
+        }
         assert_eq!(
             n.round(roots(), scan(vec![l(11, 3000), l(21, 5173)]), trees)
                 .unwrap(),
@@ -177,21 +223,25 @@ mod tests {
             []
         );
         assert_eq!(n.take_gone(), [(a(1), 3000)]);
-        assert_eq!(
-            n.round(roots(), scan(vec![l(12, 3000), l(21, 5173)]), trees)
-                .unwrap(),
-            [(a(1), 3000)]
-        );
+        for want in [vec![], vec![(a(1), 3000)]] {
+            assert_eq!(
+                n.round(roots(), scan(vec![l(12, 3000), l(21, 5173)]), trees)
+                    .unwrap(),
+                want
+            );
+        }
         // The same port on IPv4 and IPv6 is one.
-        assert_eq!(
-            n.round(
-                roots(),
-                scan(vec![l(12, 3000), l(12, 3000), l(21, 5173), l(21, 8080)]),
-                trees
-            )
-            .unwrap(),
-            [(a(2), 8080)]
-        );
+        for want in [vec![], vec![(a(2), 8080)]] {
+            assert_eq!(
+                n.round(
+                    roots(),
+                    scan(vec![l(12, 3000), l(12, 3000), l(21, 5173), l(21, 8080)]),
+                    trees
+                )
+                .unwrap(),
+                want
+            );
+        }
     }
 
     /// When an agent ends, its processes are no longer its: its server, still listening (an orphan), is not suggested, and what
@@ -205,11 +255,13 @@ mod tests {
             trees(roots)
         };
         let quiet = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
-        assert_eq!(
-            n.round(roots(), quiet(vec![l(11, 3000), l(21, 5173)]), counted)
-                .unwrap(),
-            [(a(1), 3000), (a(2), 5173)]
-        );
+        for want in [vec![], vec![(a(1), 3000), (a(2), 5173)]] {
+            assert_eq!(
+                n.round(roots(), quiet(vec![l(11, 3000), l(21, 5173)]), counted)
+                    .unwrap(),
+                want
+            );
+        }
         assert_eq!(
             walks.get(),
             1,
@@ -250,25 +302,132 @@ mod tests {
                 .collect()
         };
         let mut m = Notice::default();
-        assert_eq!(
-            m.round(roots(), quiet(vec![l(11, 3000), l(21, 5173)]), shared)
-                .unwrap(),
-            [(a(2), 5173)]
-        );
+        for want in [vec![], vec![(a(2), 5173)]] {
+            assert_eq!(
+                m.round(roots(), quiet(vec![l(11, 3000), l(21, 5173)]), shared)
+                    .unwrap(),
+                want
+            );
+        }
     }
 
-    /// A scan that fails leaves what was handled as it was.
+    /// A scan that fails leaves what was handled as it was, and forgets the first sightings: two rounds in a row means two that read.
     #[test]
-    fn a_failed_scan_changes_nothing() {
+    fn a_failed_scan_keeps_what_was_handled_and_forgets_first_sightings() {
         let mut n = Notice::default();
         let ok = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
-        assert_eq!(
-            n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(),
-            [(a(1), 3000)]
-        );
         let failed = |_: &mut dyn FnMut() -> Vec<u32>| Err(io::Error::other("no table"));
+        for want in [vec![], vec![(a(1), 3000)]] {
+            assert_eq!(
+                n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(),
+                want
+            );
+        }
         assert!(n.round(roots(), failed, trees).is_err());
         assert_eq!(n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(), []);
+        assert_eq!(n.take_gone(), []);
+        // 4000 is first seen, a scan fails, and it is seen again: a first sighting once more.
+        let both = || ok(vec![l(11, 3000), l(11, 4000)]);
+        assert_eq!(n.round(roots(), both(), trees).unwrap(), []);
+        assert!(n.round(roots(), failed, trees).is_err());
+        assert_eq!(n.round(roots(), both(), trees).unwrap(), []);
+        assert_eq!(n.round(roots(), both(), trees).unwrap(), [(a(1), 4000)]);
+    }
+
+    /// t-12092: a listener seen at one round only (a test's server, between two rounds) is never handed out, so it is neither
+    /// connected to nor suggested; nothing is said gone for it either.
+    #[test]
+    fn a_listener_seen_at_one_round_only_is_never_handed_out() {
+        let mut n = Notice::default();
+        let ok = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
+        for found in [
+            vec![l(11, 3000)],
+            vec![],
+            vec![l(11, 4000)],
+            vec![l(12, 4001)],
+            vec![],
+        ] {
+            assert_eq!(n.round(roots(), ok(found), trees).unwrap(), []);
+            assert_eq!(n.take_gone(), []);
+        }
+        assert!(n.handled.is_empty());
+        // Seen, gone, seen again: it starts over.
+        for (found, want) in [
+            (vec![l(11, 3000)], vec![]),
+            (vec![], vec![]),
+            (vec![l(11, 3000)], vec![]),
+            (vec![l(11, 3000)], vec![(a(1), 3000)]),
+        ] {
+            assert_eq!(n.round(roots(), ok(found), trees).unwrap(), want);
+        }
+    }
+
+    /// t-12092: two rounds in a row by the same process; another process of the agent on the same port starts over.
+    #[test]
+    fn another_process_on_the_same_port_starts_over() {
+        let mut n = Notice::default();
+        let ok = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
+        assert_eq!(n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(), []);
+        assert_eq!(n.round(roots(), ok(vec![l(12, 3000)]), trees).unwrap(), []);
+        assert_eq!(
+            n.round(roots(), ok(vec![l(12, 3000)]), trees).unwrap(),
+            [(a(1), 3000)]
+        );
+        // Once handled, the pair stays handled while the port listens, whichever of the agent's processes holds it.
+        assert_eq!(n.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(), []);
+        assert_eq!(n.take_gone(), []);
+    }
+
+    /// t-12092: first sightings are bounded per agent and in all; the ones left out wait for a later round, a handed-out pair is
+    /// never dropped for them, and an ended agent's first sightings go.
+    #[test]
+    fn first_sightings_are_bounded_and_an_ended_agents_go() {
+        // Nine agents, roots 100..=108, each its own only process, and 40 ports each.
+        let nine: Vec<(AgentId, u32)> = (1..=9).map(|i| (a(i), 99 + i)).collect();
+        let own = |roots: &[u32]| roots.iter().map(|r| vec![*r]).collect::<Vec<_>>();
+        let all: Vec<Listener> = (100..=108)
+            .flat_map(|pid| (0..40).map(move |i| l(pid, 10_000 + (pid as u16 - 100) * 100 + i)))
+            .collect();
+        let ok = |found: Vec<Listener>| move |_: &mut dyn FnMut() -> Vec<u32>| Ok(found);
+        let mut n = Notice::default();
+        assert_eq!(n.round(nine.clone(), ok(all.clone()), own).unwrap(), []);
+        assert_eq!(n.pending.len(), PENDING);
+        for (agent, _) in &nine {
+            let mine = n.pending.iter().filter(|(x, _, _)| x == agent).count();
+            assert!(mine <= PENDING_PER_AGENT, "{agent:?}: {mine}");
+        }
+        let second = n.round(nine.clone(), ok(all.clone()), own).unwrap();
+        assert_eq!(second.len(), PENDING);
+        assert_eq!(n.handled.len(), PENDING);
+        // What was left out is first seen now (8 of each of the first eight agents, 32 of the ninth), then handed out; the ninth's
+        // last 8 a round later.
+        assert_eq!(n.pending.len(), 96);
+        assert_eq!(
+            n.round(nine.clone(), ok(all.clone()), own).unwrap().len(),
+            96
+        );
+        assert_eq!(n.pending.len(), 8);
+        assert_eq!(
+            n.round(nine.clone(), ok(all.clone()), own).unwrap().len(),
+            8
+        );
+        assert_eq!(n.handled.len(), 9 * 40);
+        assert!(n.pending.is_empty());
+
+        // An agent that ends takes its first sightings with it; back again, its port starts over.
+        let mut m = Notice::default();
+        assert_eq!(m.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(), []);
+        assert_eq!(
+            m.round(vec![(a(2), 20)], ok(vec![l(11, 3000)]), trees)
+                .unwrap(),
+            []
+        );
+        assert!(m.pending.is_empty());
+        assert_eq!(m.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(), []);
+        assert_eq!(
+            m.round(roots(), ok(vec![l(11, 3000)]), trees).unwrap(),
+            [(a(1), 3000)]
+        );
     }
 
     #[test]

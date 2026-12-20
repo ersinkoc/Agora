@@ -35,14 +35,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
   leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:
   a move for the maintainer to decide, not built.
-- **A test that serves on a TCP port gets one connection more when it runs in an agent's shell** (t-12058, agent-62, 2026-12-20). The
-  node's port notice (ADR-0088 Amendment B) connects once, with a TLS ClientHello and a bare connect, to a port a process in a running
-  agent's tree starts listening on, and `cargo test` started by a coding agent is such a process. The notifier's webhook test counted it
-  as "a repeat was delivered" (35 of 504 runs failed under load; it now counts only posts to its hook). Other test servers that accept
-  a fixed number of connections (the `deliver` get/post tests, for one) can take the probe in place of their client. Fix where one
-  fails: accept in a loop and match the client's own request, not the first connection. What a person may see: the same rules make
-  such a port a Preview suggestion for the agent that ran the tests (within point 3's limits, 10 ports an hour per agent), a card
-  for a test server nobody will open; not checked in a window yet.
+- **The node's port notice tells listeners apart by process and port, not by socket** (t-12092, agent-62, 2026-12-20). A port is
+  suggested once it still listens at the node's next look, held by the same process, so a test's short-lived servers are neither
+  connected to nor suggested. `agora_platform::Listener` has no socket identity (Linux knows the inode inside the scan; Windows the
+  socket's creation time; the macOS walk neither), so one process that closes a port and opens the same port again between two looks
+  counts as one listener and is suggested. A test server that lives longer than a look (about 5 s) is still connected to once and
+  suggested, within the limit of 10 ports an hour per agent; a test that accepts a fixed number of connections there still needs to
+  match its client's request, as the notifier and `deliver` tests do. This row replaces t-12058's on purpose: its open question,
+  whether a person sees anything, had its answer in a window (yes, a "Started a server" notice that a test run's short-lived server
+  raised and the next look withdrew; 72 servers of 0.4 s, 11 connected to, 1 notice), and the rule above ends it for servers that
+  live less than one look.
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
