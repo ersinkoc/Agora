@@ -46,7 +46,8 @@ use serde::Deserialize;
 /// 44: `[accounts] credential_fd_env` may name two logins (t-6741): a start still passes one, the others are set nowhere.
 /// 45: `[[launch.option]] off_args`, what a resume adds for a permission-skipping option it does not restore (ADR-0060 Amendment B, t-11427).
 /// 46: optional `[host] features_path` for a host probe (ADR-0190 Amendment B).
-pub const ENGINE_VERSION: u32 = 46;
+/// 47: `[paste]`, how the kind takes an image the person pastes (ADR-0199).
+pub const ENGINE_VERSION: u32 = 47;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -1003,6 +1004,27 @@ pub struct Manifest {
     /// ADR-0168: the format of the session file the agent's Chat view is read from (`min_engine` 27). Older engines ignore it, and a
     /// kind without it shows no Chat view for a terminal agent.
     pub transcript: Option<TranscriptSpec>,
+    /// ADR-0199: how the kind takes an image the person pastes or drops (`[paste]`, `min_engine` 47). A kind without it says nothing, which a
+    /// window reads as `none`.
+    pub paste: Option<PasteSpec>,
+}
+
+/// The values of `[paste] image` (ADR-0199): `path` (the node writes the image to a file and the window types its path into the agent's
+/// prompt), `acp` (the image goes to the agent as ACP image content) and `none` (the kind takes no image: nothing is offered).
+pub const PASTE_IMAGE_VALUES: [&str; 3] = ["path", "acp", "none"];
+
+/// Longest `[paste] image_prefix`.
+pub const MAX_PASTE_PREFIX: usize = 8;
+
+/// ADR-0199 `[paste]`: what a window does with an image for a kind of agent. `image_prefix` is typed before the quoted path (`@` for a
+/// tool that reads `@path` as a file reference); it is at most [`MAX_PASTE_PREFIX`] characters of `[A-Za-z0-9@#/._-]`: nothing a shell or a
+/// prompt reads as more than a name (the window applies the same rule to what it receives).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasteSpec {
+    pub image: String,
+    #[serde(default)]
+    pub image_prefix: String,
 }
 
 /// ADR-0168 `[transcript]`: a terminal agent's conversation is read for its Chat view from the session file its `[usage.file]` binds to
@@ -1945,6 +1967,21 @@ impl Manifest {
                 || self.reply.is_none()
             {
                 return Err(invalid("transcript"));
+            }
+        }
+        // ADR-0199: `[paste]` names one of the three ways an image reaches the kind; the prefix is at most 8 characters of `[A-Za-z0-9@#/._-]`;
+        // an engine before 47 cannot name it.
+        if let Some(p) = &self.paste {
+            if self.min_engine < 47
+                || !PASTE_IMAGE_VALUES.contains(&p.image.as_str())
+                || p.image_prefix.len() > MAX_PASTE_PREFIX
+                || !p
+                    .image_prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"@#/._-".contains(&b))
+                || (p.image != "path" && !p.image_prefix.is_empty())
+            {
+                return Err(invalid("paste"));
             }
         }
         if let Some(u) = &self.update {
@@ -2898,6 +2935,44 @@ mod launch_tests {
 
     fn plain(tail: &str) -> String {
         format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n{tail}")
+    }
+
+    /// ADR-0199: `[paste] names `path`, `acp` or `none`, and a prefix (for `path` only, at most 8 of `[A-Za-z0-9@#/._-]`), from engine 47.
+    #[test]
+    fn paste_says_how_a_kind_takes_an_image() {
+        let at = |engine: u32, paste: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n{paste}"
+            ))
+        };
+        let m = at(47, "[paste]\nimage = \"path\"\nimage_prefix = \"@\"\n").unwrap();
+        assert_eq!(
+            m.paste,
+            Some(PasteSpec {
+                image: "path".into(),
+                image_prefix: "@".into()
+            })
+        );
+        assert!(at(47, "[paste]\nimage = \"acp\"\n").is_ok());
+        assert!(at(47, "[paste]\nimage = \"none\"\n").is_ok());
+        assert_eq!(at(47, "").unwrap().paste, None);
+        for bad in [
+            "[paste]\nimage = \"clipboard\"\n",
+            "[paste]\nimage = \"\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"a b\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"123456789\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"\\u001b[\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \";reboot;\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"`x`\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"$HOME\"\n",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"a|b\"\n",
+            "[paste]\nimage = \"acp\"\nimage_prefix = \"@\"\n",
+            "[paste]\nimage = \"path\"\nkey = \"alt+v\"\n",
+        ] {
+            assert!(at(47, bad).is_err(), "{bad}");
+        }
+        // An engine before 47 cannot name it.
+        assert!(at(46, "[paste]\nimage = \"path\"\n").is_err());
     }
 
     /// #1262: `install_dirs` names folders inside the user's home only (`~/` and plain components, at most four), needs engine 13,

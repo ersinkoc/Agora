@@ -116,6 +116,13 @@ only one that needs no file on disk. It does nothing for a terminal pane.
 - **A clipboard bridge (B).** See above; fragile, and it does nothing on a machine with no display.
 - **Base64 text typed into the pane.** Floods the TUI and is read as a paste of text by every kind.
 
+## Built notes
+
+- Schema step: `dd021e2e4`.
+- Manifest step (t-11671): `[paste]` (engine 47) with `image` = `path`, `acp` or `none` and `image_prefix`; `AgentKind.paste_image = 17` and
+  `paste_image_prefix = 18`; shipped values: Claude Code and Codex `path` (documented behaviour; the real-turn check is still to do), WrongStack
+  `none` (until its next release, which takes typed paths, is confirmed), Antigravity `none`, the ACP kinds `acp`.
+
 ## Build order (after the decision)
 
 **One rule for the node step:** `agent.attach` joins `grants::TERMINAL_INPUT` in the SAME commit as the handler that writes files, never after, and the node

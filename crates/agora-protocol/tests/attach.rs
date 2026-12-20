@@ -1,6 +1,6 @@
 //! ADR-0199 (t-11671, the schema step): golden fixtures for attach.proto in `schema/fixtures/attach/` as `agora.v1.<Message>.<case>.json`
 //! plus `.bin`: a chunk of an image (`CommandRequest.agent_attach` 238), its two answers (`CommandOk.agent_attach` 114) and a prompt that names
-//! two uploaded images (`AgentPrompt.attachment_ids` 3). A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
+//! two uploaded images (`AgentPrompt.attachment_ids` 3), and the kinds' `paste_image` (`AgentKind` 17, 18). A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
 //! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test attach`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
 
@@ -69,7 +69,7 @@ fn the_attach_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 4, "one fixture per case");
+    assert_eq!(seen, 5, "one fixture per case");
 }
 
 /// The arms carry what they say: a chunk's image id, place and size, the first answer (not complete, no file), the last answer (the file's
@@ -111,6 +111,39 @@ fn the_attach_messages_decode_to_their_arms() {
         prompt.command,
         Some(v1::command_request::Command::AgentPrompt(p)) if p.attachment_ids.len() == 2 && p.attachment_ids.iter().all(|i| i.len() == 16)
     ));
+}
+
+/// ADR-0199: a kind says how it takes an image, and the answer of a node that does not say reads as empty.
+#[test]
+fn a_kind_says_how_it_takes_an_image() {
+    let kinds = v1::CommandResponse::decode(
+        bin("agora.v1.CommandResponse.agent-kinds-paste.bin").as_slice(),
+    )
+    .expect("response");
+    let Some(v1::command_response::Result::Ok(v1::CommandOk {
+        result: Some(v1::command_ok::Result::AgentKinds(k)),
+    })) = kinds.result
+    else {
+        panic!("not AgentKinds");
+    };
+    let said: Vec<_> = k
+        .kinds
+        .iter()
+        .map(|k| {
+            (
+                k.kind.as_str(),
+                k.paste_image.as_str(),
+                k.paste_image_prefix.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [("claude-code", "path", ""), ("wrongstack-acp", "acp", "")]
+    );
+    // A kind that an older node sent (no fields 17 and 18) says nothing.
+    let old = v1::AgentKind::decode(&b"\x0a\x01x"[..]).expect("decode");
+    assert!(old.paste_image.is_empty() && old.paste_image_prefix.is_empty());
 }
 
 /// An old prompt (the published fixture) has no image ids: the field is additive.

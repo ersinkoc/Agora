@@ -442,6 +442,9 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                         // ADR-0166 Amendment A: the node would plan the kind's own update, and a check of it.
                         self_update: k.self_update,
                         update_check: k.update_check,
+                        // ADR-0199: how the kind takes an image, from its manifest's `[paste]`; empty when it says nothing.
+                        paste_image: k.paste_image,
+                        paste_image_prefix: k.paste_image_prefix,
                         provider: k.provider,
                         kind: k.kind,
                         display_name: k.display_name,

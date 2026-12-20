@@ -1208,6 +1208,9 @@ pub struct KindInfo {
     pub self_update: bool,
     /// ADR-0166 Amendment A: `self_update`, and its `[update] check` would not be refused for want of one.
     pub update_check: bool,
+    /// ADR-0199: the manifest's `[paste] image` (`path`, `acp` or `none`), and the prefix typed before a `path`; empty when it says nothing.
+    pub paste_image: String,
+    pub paste_image_prefix: String,
 }
 
 struct KindEntry {

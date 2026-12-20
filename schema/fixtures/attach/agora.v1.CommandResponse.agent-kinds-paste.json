@@ -1,0 +1,21 @@
+{
+  "requestId": "r-44",
+  "ok": {
+    "agentKinds": {
+      "kinds": [
+        {
+          "kind": "claude-code",
+          "displayName": "Claude Code",
+          "installed": true,
+          "pasteImage": "path"
+        },
+        {
+          "kind": "wrongstack-acp",
+          "displayName": "WrongStack",
+          "installed": true,
+          "pasteImage": "acp"
+        }
+      ]
+    }
+  }
+}

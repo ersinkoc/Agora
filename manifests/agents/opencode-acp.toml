@@ -1,7 +1,7 @@
 kind = "opencode-acp"
 display_name = "OpenCode"
-version = "2026.12.18.1"
-min_engine = 17
+version = "2026.12.20.1"
+min_engine = 47
 
 # L2: opencode as an Agent Client Protocol server over stdio (`opencode acp`, seen in opencode 1.1.59's `--help` on macOS). Not yet
 # run through `agora acp-bridge` against the real program: the macOS agent is asked to do that before this counts as verified.
@@ -61,3 +61,7 @@ contains = "ctrl+p commands"
 # No `[quota]` (ADR-0091, t-6707): opencode shows no plan windows. Checked against opencode's documentation (CLI and providers pages,
 # "V2", 2026-12-18; the program was not run): no usage, stats or quota command and no file with windows. Most providers are API keys,
 # where plan windows do not apply; its subscription sign-ins (ChatGPT, a Claude login, GitHub Copilot, Google AI Ultra) show none.
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. `opencode acp` 2.4.5 answers `initialize` with `promptCapabilities.image: true` (measured 2026-12-20, ADR-0199).
+[paste]
+image = "acp"

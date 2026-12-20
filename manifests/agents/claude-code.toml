@@ -2,9 +2,9 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.19.2"
+version = "2026.12.20.1"
 # Engine 41: `[resume] fork_args` (ADR-0118 Amendment D).
-min_engine = 44
+min_engine = 47
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{6,}(?:[^\n]*─)?\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 # t-3219: a text of more than 800 UTF-16 code units typed at once shows in the box as one `[Pasted text #N]` (no `+K lines` for a
@@ -427,3 +427,7 @@ not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { c
 [update]
 command = ["claude", "update"]
 version_regex = '(\d+\.\d+\.\d+)'
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. Claude Code reads an image file path typed into its prompt (its documented behaviour). The real-turn check on a person's machine is not done yet (ADR-0199).
+[paste]
+image = "path"

@@ -2,8 +2,8 @@ kind = "antigravity-acp"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.12.16.1"
-min_engine = 35
+version = "2026.12.20.1"
+min_engine = 47
 
 # L2: Antigravity's `agy` CLI as an Agent Client Protocol server over stdio (`agy acp`, agy 1.5.6 `--help` on Windows). Not yet run
 # through `agora acp-bridge` against the real program. The node runs it through the bridge, so there is no terminal. The flag
@@ -30,3 +30,7 @@ id = "skip-permissions"
 label = "option-skip-permissions"
 args = ["--dangerously-skip-permissions"]
 skips_permissions = true
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. ADR-0199: sent as ACP image content to an agent that advertises `promptCapabilities.image`; the node falls back to the file's path as text for one that does not.
+[paste]
+image = "acp"

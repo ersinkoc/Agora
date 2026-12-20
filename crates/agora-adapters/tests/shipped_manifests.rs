@@ -56,6 +56,29 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
     assert!(kinds >= 1);
 }
 
+#[test]
+fn the_shipped_kinds_say_how_they_take_an_image() {
+    // ADR-0199: what each kind says is a decision, not a default: it changes only with a measurement or the maintainer's word.
+    let says = |kind: &str| {
+        let src = std::fs::read_to_string(root().join(format!("{kind}.toml"))).unwrap();
+        let m = Manifest::parse(&src).unwrap();
+        let p = m.paste.unwrap_or_else(|| panic!("{kind} has no [paste]"));
+        (p.image, p.image_prefix)
+    };
+    for (kind, image) in [
+        ("claude-code", "path"),
+        ("codex", "path"),
+        // Its next release takes a typed path; `none` until that release is confirmed (the maintainer, 2026-12-20).
+        ("wrongstack", "none"),
+        ("antigravity", "none"),
+        ("opencode-acp", "acp"),
+        ("wrongstack-acp", "acp"),
+        ("antigravity-acp", "acp"),
+    ] {
+        assert_eq!(says(kind), (image.to_string(), String::new()), "{kind}");
+    }
+}
+
 /// ADR-0117 Amendment A (step 6, S3): the release's fixture replay. The detection-rule list, laid over each built-in manifest
 /// (`apply_for_replay`, the node's own `apply` over the manifest of the list's release), reads every captured screen as the screen
 /// expects. The list is the one assembled from the shipped manifests, or in the release step the payload it is about to sign

@@ -1082,6 +1082,12 @@ impl Supervisor {
                     transcript: transcript_of(m).is_some(),
                     self_update,
                     update_check,
+                    paste_image: paste_image_of(m, level),
+                    paste_image_prefix: m
+                        .paste
+                        .as_ref()
+                        .map(|p| p.image_prefix.clone())
+                        .unwrap_or_default(),
                 }
             })
             .collect()
@@ -1203,6 +1209,20 @@ impl Supervisor {
     /// Terminal size used for new agents (for callers that attach clients).
     pub fn terminal_size(&self) -> Size {
         self.cfg.terminal.size
+    }
+}
+
+/// ADR-0199: how a kind takes an image, as its node says it. The manifest's `[paste]` word when it has one; else `acp` for a kind
+/// with a structured launch (an ACP agent or an adapter, including every kind from the ACP registry), whose bridge sends image content
+/// to an agent that advertises it and the file's path as text to one that does not, which is safe by design; else empty for a terminal
+/// kind, which a window reads as `none`: typing a path into a TUI is never a guess.
+fn paste_image_of(m: &agora_adapters::Manifest, level: IntegrationLevel) -> String {
+    match &m.paste {
+        Some(p) => p.image.clone(),
+        None if matches!(level, IntegrationLevel::L2Acp | IntegrationLevel::L3Adapter) => {
+            "acp".to_string()
+        }
+        None => String::new(),
     }
 }
 

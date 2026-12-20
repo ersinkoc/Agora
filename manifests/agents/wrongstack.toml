@@ -1,8 +1,8 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.20.1"
+version = "2026.12.20.2"
 # Engine 46: [host] features_path (ADR-0190 Amendment B); 45: `[[launch.option]] off_args` (t-11427); 42: `[host]` (ADR-0190).
-min_engine = 46
+min_engine = 47
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -237,3 +237,7 @@ check = ["wstack", "update", "--check-only"]
 check_current = "You are on the latest version: v{version}"
 check_available = "Update available: v{version} → v{latest}"
 version_regex = '^(?:WrongStack )?v?([0-9]+\.[0-9]+\.[0-9]+)\s*$'
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. WrongStack takes an image by its own clipboard key (Alt+V) today, which Agora does not drive. Its developer says the next release attaches an image from a typed or pasted absolute path; this stays `none` until that release is confirmed (ADR-0199, the maintainer's answer 4).
+[paste]
+image = "none"

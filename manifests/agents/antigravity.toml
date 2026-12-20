@@ -2,8 +2,8 @@ kind = "antigravity"
 display_name = "Antigravity"
 # ADR-0123: who serves its models.
 provider = "google"
-version = "2026.12.12.1"
-min_engine = 35
+version = "2026.12.20.1"
+min_engine = 47
 
 # ADR-0057: before Enter, the input box between its two rules must hold the typed prompt (and only it).
 input_box = '^─{20,}\n>[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -144,3 +144,7 @@ resets = "reset_time"
 [update]
 command = ["agy", "update"]
 version_regex = '(\d+\.\d+\.\d+)'
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. Not measured (ADR-0199): `none` until a person has seen a typed path attached.
+[paste]
+image = "none"

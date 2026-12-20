@@ -1516,6 +1516,12 @@ message AgentKind {
   // set is not refused for want of one. Old nodes send false.
   bool update_check = 15;
   bool system_prompt = 16;
+  // ADR-0199 `[paste]`: how the kind takes an image the person pastes or drops: `path` (the node writes it to a file and the window types
+  // the quoted path into the agent's prompt, after `paste_image_prefix`), `acp` (as ACP image content), `none` (nothing is offered), or
+  // empty when the manifest says nothing or the node is older (read as `none`). Only `path` has a prefix, at most 8 characters of
+  // `[A-Za-z0-9@#/._-]`; a window drops one that fails that.
+  string paste_image = 17;
+  string paste_image_prefix = 18;
 }
 
 // ADR-0066: one `[[launch.setting]]` of a kind, as clients show it. The arguments it adds stay on the node.

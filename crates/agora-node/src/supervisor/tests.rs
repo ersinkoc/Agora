@@ -4610,6 +4610,82 @@ mod self_update_kind_tests {
 
     /// ADR-0166 Amendment A: the kinds list says which kinds this node would update and check, from their manifests alone, as the
     /// plan decides; never for a kind from the ACP registry.
+    /// ADR-0199: the kinds list carries each manifest's `[paste]`: how the kind takes an image, and the prefix typed before a path; a kind
+    /// that says nothing lists empty.
+    #[test]
+    fn the_kinds_list_says_how_each_kind_takes_an_image() {
+        let manifest = |kind: &str, paste: &str| {
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {}\n[process]\nlaunch = [\"{kind}\"]\n{paste}",
+                agora_adapters::manifest::ENGINE_VERSION
+            ))
+            .unwrap()
+        };
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(manifest("silent", ""));
+        sup.register(manifest(
+            "pathy",
+            "[paste]\nimage = \"path\"\nimage_prefix = \"@\"\n",
+        ));
+        sup.register(manifest("chatty", "[paste]\nimage = \"acp\"\n"));
+        sup.register(manifest("blind", "[paste]\nimage = \"none\"\n"));
+        let kinds = sup.kinds();
+        let says = |k: &str| {
+            kinds
+                .iter()
+                .find(|x| x.kind == k)
+                .map(|x| (x.paste_image.as_str(), x.paste_image_prefix.as_str()))
+        };
+        assert_eq!(says("silent"), Some(("", "")));
+        assert_eq!(says("pathy"), Some(("path", "@")));
+        assert_eq!(says("chatty"), Some(("acp", "")));
+        assert_eq!(says("blind"), Some(("none", "")));
+    }
+
+    /// ADR-0199: a kind that says nothing takes `acp` when it launches structured (an ACP agent, or one from the ACP registry), and
+    /// nothing (read as `none`) when it is a terminal kind; an explicit word always wins, `none` included.
+    #[test]
+    fn a_kind_without_paste_takes_acp_only_when_it_launches_structured() {
+        let manifest = |kind: &str, rest: &str| {
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"{kind}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {}\n[process]\nlaunch = [\"{kind}\"]\n{rest}",
+                agora_adapters::manifest::ENGINE_VERSION
+            ))
+            .unwrap()
+        };
+        let acp = "[structured]\nacp = { argv = [\"opencode\", \"acp\"] }\n";
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(manifest("tui", ""));
+        sup.register(manifest("structured", acp));
+        sup.register_from_registry(manifest("registry", acp));
+        sup.register(manifest(
+            "structured-none",
+            &format!("{acp}[paste]\nimage = \"none\"\n"),
+        ));
+        let kinds = sup.kinds();
+        let says = |k: &str| {
+            kinds
+                .iter()
+                .find(|x| x.kind == k)
+                .map(|x| x.paste_image.as_str())
+        };
+        assert_eq!(says("tui"), Some(""));
+        assert_eq!(says("structured"), Some("acp"));
+        // A registry kind the policy lists is `acp` too (one it withholds is not listed at all).
+        assert!(matches!(says("registry"), None | Some("acp")));
+        assert_eq!(says("structured-none"), Some("none"));
+    }
+
     #[test]
     fn the_kinds_list_says_which_kinds_update_themselves_and_which_can_check() {
         let manifest = |kind: &str, update: &str| {

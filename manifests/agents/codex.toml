@@ -2,8 +2,8 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.19.1"
-min_engine = 43
+version = "2026.12.20.1"
+min_engine = 47
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
 input_box = '^─{20,}\n›[^\S\n]+([^\n]*?(?:\n {2}\S[^\n]*)*)[^\S\n]*\n─{20,}$|^›[^\S\n]+(?P<agora_plain>[^\n]*?)[^\S\n]*$'
@@ -400,3 +400,7 @@ not = [{ contains = "esc to interrupt" }, { contains = "esc to cancel" }, { cont
 [update]
 command = ["codex", "update"]
 version_regex = '(\d+\.\d+\.\d+)'
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. Codex takes image files (`codex --image <FILE>` at launch, seen on 0.179.0); a path typed into its running prompt is its documented behaviour. The real-turn check on a person's machine is not done yet (ADR-0199).
+[paste]
+image = "path"

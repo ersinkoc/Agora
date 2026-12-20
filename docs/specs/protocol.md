@@ -3157,6 +3157,11 @@ The node offers `agent.attach.v1` (t-11700). The hub step follows. The messages 
   On startup the node removes folders of ended agents and counts files kept by surviving agents against their limit.
   Upload state lives in memory. The local `attachments.log` records time, outcome, agent id and byte count. It rotates at 1 MiB
   and retains one previous file. No prompt, path, image data or client MIME hint is logged.
+- How a kind takes an image (ADR-0199 decision 5, the manifest's `[paste]`, docs/specs/agent-manifest.md): `AgentKind.paste_image` (17:
+  `path`, `acp`, `none`, or empty when the manifest says nothing or the node is older) and `paste_image_prefix` (18: typed before a
+  `path`'s quoted path, at most 8 characters of `[A-Za-z0-9@#/._-]`). No capability: an empty answer means "not said", which a window reads
+  as `none` (a kind without `[paste]` reports `acp` when it launches structured, else nothing), and a window drops a prefix that fails that
+  rule. `path` applies only to a pane of a terminal agent of the kind, never to a shell.
 - The hub step adds the capability check and agent scope to routing, and returns the path only to the requesting window.
 
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)

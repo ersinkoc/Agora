@@ -1,7 +1,7 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack"
-version = "2026.12.18.1"
-min_engine = 24
+version = "2026.12.20.1"
+min_engine = 47
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -23,3 +23,7 @@ layout = "skills_folder"
 env = "WRONGSTACK_SKILLS_DIRS"
 
 # No `[quota]` (ADR-0091, t-6707): WrongStack prints no plan windows (WrongStack 1.8.16, checked 2026-12-18; see the `wrongstack` kind).
+
+# ADR-0199: how an image the person pastes or drops reaches this kind. `wstack acp serve` 1.8.17 answers `initialize` with `promptCapabilities.image: true` (measured 2026-12-20, ADR-0199).
+[paste]
+image = "acp"
