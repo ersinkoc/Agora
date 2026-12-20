@@ -4,6 +4,7 @@
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},
     {"id": "place.projects", "steps": [{"place": "Projects"}], "expect": "main[data-place=\"board\"]"},
+    {"id": "chat.opens-with-composer", "steps": [{"hash": "#/chat"}], "expect": ".chat-mailbox__compose textarea"},
     {"id": "place.chat", "steps": [{"place": "Team chat"}], "expect": "main[data-place=\"chat\"]"},
     {"id": "place.usage", "steps": [{"place": "Usage"}], "expect": "main[data-place=\"usage\"]"},
     {"id": "place.machines", "steps": [{"place": "Machines"}], "expect": "main[data-place=\"machines\"]"},
