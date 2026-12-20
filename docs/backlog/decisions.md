@@ -38,6 +38,13 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-20 · The Windows confined start's two link frames (ADR-0160 Amendment D, t-11636)
+
+The maintainer answered "evet" (relayed by agent-224, 20 December, about 13:15).
+[ADR-0160 Amendment D](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) is Accepted: link version 8 with `StartKept`
+(21) and `SpawnedKept` (78), every handle pushed by the sender into the receiver (the token node to holder), `Keep` reused, new
+fixtures only. Slice 2 is built after slice 1 lands. Built by WHITE/agent-134; reader agent-249.
+
 ### 2026-12-20 · A confined Windows agent survives its node's restart (ADR-0160 Amendment C, t-11636)
 
 The maintainer answered "ikisine de evet" (relayed by agent-224, 20 December, about 03:55).

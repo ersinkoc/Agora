@@ -535,9 +535,8 @@ Nothing beyond step 0 is built before step 0 passes (decision 8).
    - **The node makes the `Confinement` as today:** the preflight, the ledger written before each change, and the folder, `#wo`,
      socket and window-station entries. The token is the one exception: the node makes it from the **holder's** primary token, opened
      by the pid and start time the link already checked (T79).
-   - **A new link frame** carries the start (as `StartPassing`, no wider) and names the token's handle in the node. The holder takes
-     it with `DuplicateHandle` from the node, through the process handle it already holds to hand terminals to the node
-     (`winhold::OtherProcess`, opened with `PROCESS_DUP_HANDLE` and checked by its start time).
+   - **A new link frame** carries the start (as `StartPassing`, no wider) and names the token's handle. The node duplicates it into
+     the holder (Amendment D), through the holder's process opened by the pid and start time the link checked.
    - **The holder makes the job first:** kill-on-close, with no breakaway, under a name of 128 random bits that must be new (a name that
      already exists is refused, never joined).
    - **The process is born in that job.** The holder creates it with `CreateProcessAsUserW`, the pulled token,
@@ -586,7 +585,7 @@ Nothing beyond step 0 is built before step 0 passes (decision 8).
    - **The comparison is with what the node would make now,** not with what the ledger says. A record that does not check out counts
      as unconfined (Amendment A decision 5). The process keeps the token it has: Windows never widens a running token.
 6. **The window is told by `node.holder.confined.v1`,** for terminals and adapters together (decision 1). There is no new message and
-   no schema change. The holder link gets one new frame and a version, with golden fixtures.
+   no schema change. The holder link gets two new frames (Amendment D) and a version, with golden fixtures.
 7. **Decision 6 of Amendment A applies:** a kept agent runs under the confinement it started with.
 8. **When to build.**
    - **Step 0 is a probe on WHITE** before anything else: one confined console program, started from the holder path (the node's
@@ -665,11 +664,14 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
   step sets nice 19 and the idle I/O class after the session and the binding to the node, as the fork path does
   (`crates/agora/tests/start_step_piped.rs`).
 
-## Amendment D (Proposed 2026-12-20, t-11636): the Windows confined start takes two link frames, and every handle in them is pushed
+## Amendment D (Accepted 2026-12-20, t-11636): the Windows confined start takes two link frames, and every handle in them is pushed
 
 Proposed by WHITE/agent-134 while building Amendment C (its slice 1, the platform part, is
 `crates/agora-platform/src/winkeep.rs`). agent-249 read the question and asked for this amendment: it departs from Amendment C as
-accepted, and it adds holder link frames. Nothing of slice 2 (the frames) is built before the maintainer's word on it.
+accepted, and it adds holder link frames.
+
+Status: Accepted 2026-12-20 by the maintainer, about 13:15, relayed by agent-224: "evet". Slice 2 (the frames) is built after slice 1
+lands, and agent-249 reads each slice.
 
 **What departs from Amendment C.**
 
@@ -734,5 +736,5 @@ the link or of either process (Amendment C, threat model).
 
 ### Wording
 
-Amendment C decision 6 becomes "two new frames (Amendment D)", and decision 1's "the holder takes it with `DuplicateHandle` from the
-node" becomes "the node duplicates it into the holder (Amendment D)". Both are changed when this is accepted.
+Amendment C decision 6 now says "two new frames (Amendment D)", and decision 1 says "the node duplicates it into the holder
+(Amendment D)", changed in the commit that accepted this.
