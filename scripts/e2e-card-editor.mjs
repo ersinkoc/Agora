@@ -209,6 +209,19 @@ try {
   assert(await undo.isDisabled());
   assert.equal(await firstLine(), original);
   console.log('ok  move lines, per-design undo, redo, reset, grouped name and fresh branch');
+  // t-11470 step 1: the aura and ring frames and the agent-colour fill are offered, and the preview card draws them with the agent's own edge colour.
+  const frameBefore = await a.locator('[data-card-option=frame]').inputValue();
+  const fillBefore = await a.locator('[data-card-option=fill]').inputValue();
+  await a.locator('[data-card-option=frame]').selectOption('aura');
+  await a.locator('[data-card-option=fill]').selectOption('agent-colour');
+  const drawn = a.locator('.card-preview-area .card-preview[data-frame=aura][data-fill=agent-colour]').first();
+  await drawn.waitFor({ timeout: 5000 });
+  assert(/--agent-edge:/.test(await drawn.getAttribute('style') ?? ''), 'the preview card carries its agent edge colour');
+  await a.locator('[data-card-option=frame]').selectOption('ring');
+  await a.locator('.card-preview-area .card-preview[data-frame=ring]').first().waitFor({ timeout: 5000 });
+  await a.locator('[data-card-option=frame]').selectOption(frameBefore);
+  await a.locator('[data-card-option=fill]').selectOption(fillBefore);
+  console.log('ok  aura and ring frames and the agent fill are offered and drawn');
   await a.locator('[data-card-option=spacing]').selectOption('roomy');
   await a.locator('[data-card-option=featured]').selectOption('model');
   await a.locator('[data-design-name]').fill('Portable');

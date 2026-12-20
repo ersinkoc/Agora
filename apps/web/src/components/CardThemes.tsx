@@ -9,7 +9,7 @@ import { projectBoard, type ApprovalModel, type MachineModel } from '../net/view
 import { agentDoing } from '../office/model';
 import { askKind } from './ApprovalRequest';
 import { useAgentRoles } from './useAgentRole';
-import { CardBoards, CardFace, cardValue, useCardWork, type Facts } from './CardFace';
+import { CardBoards, CardFace, cardEdge, cardValue, useCardWork, type Facts } from './CardFace';
 import {
   cardFileBytes, cardLimit, cardStates, designFile, fields, fills, frames, logos, rails, maxLines, parseDesignFile, placeField,
   presets, saveCards, showsEnd, spacing, targetKey, targetKinds, targetMatch, useCards, withLines, type Field, type Layout, type Preferences, type StateDesigns, type TargetDesigns,
@@ -43,7 +43,7 @@ function example(): Facts {
 }
 
 function Preview({ layout, facts, live }: { layout: Layout; facts: Facts; live?: boolean }) {
-  return <span className="ide-row ide-card card-preview" data-frame={layout.frame} data-fill={layout.fill} data-logo={layout.logo} data-state={endedWithError(facts.agent) ? 'failed' : facts.agent.state}>
+  return <span className="ide-row ide-card card-preview" data-frame={layout.frame} data-fill={layout.fill} data-logo={layout.logo} data-state={endedWithError(facts.agent) ? 'failed' : facts.agent.state} style={cardEdge(facts.agent.accent)}>
     <CardFace layout={layout} facts={facts} preview={!live} />
   </span>;
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { agentKind, endedWithError, shownExitCode, type AgentTileModel } from '../model';
 import type { AgentNumberLabel } from '../net/agentNumber';
@@ -7,6 +7,11 @@ import { agoShort, agoWords, duration } from '../net/time';
 import { bytesLabel, kindWords, visible, type BoardModel, type MachineModel } from '../net/view';
 import { plain } from './boardColumns';
 import type { Field, Layout } from './cardLayouts';
+
+/** The colour a card's frame or fill takes from its agent. Amber is Needs you's and rose is the danger tone, so an agent of either colour keeps the neutral border
+ *  and shows its colour on the avatar only (docs/ux/agent-cards.md, the colour rule). */
+export const cardEdge = (accent: string | undefined): CSSProperties =>
+  ({ '--agent-edge': !accent || /--agent-(amber|rose)\b/.test(accent) ? 'var(--border)' : accent }) as CSSProperties;
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, StatusMark } from './kit';
 import { roleIcons, roleWords } from './kit/RoleBadge';

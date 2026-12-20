@@ -9,9 +9,9 @@ export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'con
   'exit', 'ended', 'memory', 'terminals', 'last-seen', 'files-age', 'commits-age',
   'remaining', 'activity-age', 'host', 'wake-reason', 'models', 'modes', 'commands', 'settings'] as const;
 export type Field = typeof fields[number];
-export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket'] as const;
+export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket', 'aura', 'ring'] as const;
 export const logos = ['none', 'small', 'large', 'end'] as const;
-export const fills = ['base', 'raised', 'tinted', 'status'] as const;
+export const fills = ['base', 'raised', 'tinted', 'status', 'agent-colour'] as const;
 export const rails = ['off', 'number', 'role', 'kind', 'state'] as const;
 export const spacing = ['normal', 'tight', 'roomy'] as const;
 export const maxLines = 6;
