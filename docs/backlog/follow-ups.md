@@ -890,11 +890,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   likely left: the supervisor giving up on the front door's handover (`supervise-handoff-lost` in `node.log`, 5 s `HANDOFF`) on a slow
   runner. Still: read `node.log` on the next sighting first.
 
-- `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state within the 40 s wait), once in a full
-  local `cargo test -p agora` run on blackview (2026-11-29, load average about 7, right after `npm run build` in `apps/web`), passing
-  alone after. (The same run's `plugin_kit.rs` scaffold mismatch is not the web build: `tsc -p plugins` has `noEmit` and Vite does not
-  touch `plugins/`, so a starter file was edited in the shared checkout between the build and the test; never seen elsewhere.)
-
 - `tests/self_report.rs:281` `a_question_on_screen_replaces_a_hook_working_at_once`: the screen said `Unknown` before `Blocked`
   (`seen` was `[(Unknown, false), (Blocked, false)]`), once in a full local `cargo test -p agora-node` run (2026-11-30, alongside
   other cargo work); passed five times alone after. Not a tick that read the screen before the question was drawn: while the hook's

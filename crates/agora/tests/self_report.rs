@@ -87,6 +87,13 @@ impl Rig {
             .to_string()
     }
 
+    fn finish_reports(&self) {
+        std::fs::write(self.repo.join("blocked.seen"), "").unwrap();
+        self.wait_state("working");
+        std::fs::write(self.repo.join("working.seen"), "").unwrap();
+        self.wait_state("idle");
+    }
+
     fn wait_state(&self, want: &str) {
         let end = Instant::now() + Duration::from_secs(40);
         let mut last = String::new();
@@ -386,18 +393,43 @@ fn primary_session_start_follows_clear_and_resume() {
     assert_eq!(std::fs::read_to_string(audit).unwrap().lines().count(), 2);
 }
 
-const SCRIPT: &str = "[[frame]]\ntext = \"Quiet screen\"\nreport = \"blocked\"\ndelay_ms = 3000\n\
-[[frame]]\ntext = \"Still quiet\"\nreport = \"working\"\ndelay_ms = 3000\n\
-[[frame]]\ntext = \"Quiet again\"\nreport = \"idle\"\ndelay_ms = 120000\n";
+const REPORTS: [&str; 3] = [
+    r#"report = "blocked""#,
+    r#"report = "working""#,
+    r#"report = "idle""#,
+];
+const HOOKS: [&str; 3] = [
+    "hook = \"Notification\"\nmatcher = \"permission_prompt\"",
+    r#"hook = "UserPromptSubmit""#,
+    r#"hook = "Stop""#,
+];
+
+/// A slow CLI poll can miss a whole frame. When checking each state, let the fake advance
+/// only after the test saw the previous report. Other callers run the original timed sequence.
+fn state_script([blocked, working, idle]: [&str; 3], observe_each: bool) -> String {
+    let (delay, first, second) = if observe_each {
+        (
+            "",
+            "wait_file = \"blocked.seen\"",
+            "wait_file = \"working.seen\"",
+        )
+    } else {
+        ("delay_ms = 3000", "", "")
+    };
+    format!(
+        "[[frame]]\ntext = \"Quiet screen\"\n{blocked}\n{delay}\n\
+         [[frame]]\ntext = \"Still quiet\"\n{first}\n{working}\n{delay}\n\
+         [[frame]]\ntext = \"Quiet again\"\n{second}\n{idle}\ndelay_ms = 120000\n"
+    )
+}
 
 #[test]
 fn a_hook_report_reaches_the_node_and_sets_the_state_the_screen_does_not_contradict() {
-    let Some(rig) = rig("on", true, SCRIPT) else {
+    let Some(rig) = rig("on", true, &state_script(REPORTS, true)) else {
         return;
     };
     rig.wait_state("blocked");
-    rig.wait_state("working");
-    rig.wait_state("idle");
+    rig.finish_reports();
 }
 
 /// ADR-0196 (B): a program the agent runs asks to open an address with the real `agora open-url`, with the socket and token the node
@@ -494,7 +526,7 @@ fn here_keeps_the_local_opener_and_installs_no_browser_helpers() {
         "links.open_in = here\n",
         fake_agent(),
         "",
-        SCRIPT,
+        &state_script(REPORTS, false),
         AGORA,
     ) else {
         return;
@@ -571,7 +603,7 @@ delay_ms = 120000
 
 #[test]
 fn a_kind_without_hooks_reports_nothing() {
-    let Some(rig) = rig("off", false, SCRIPT) else {
+    let Some(rig) = rig("off", false, &state_script(REPORTS, false)) else {
         return;
     };
     // The same script runs the same command, but an open-only token cannot report: its state stays what the screen says (nothing).
@@ -652,7 +684,7 @@ fn the_written_hooks_file_drives_the_reports_and_goes_with_the_agent() {
         eprintln!("skipped: no `sh` on PATH, or hooks files are not written on this system");
         return;
     }
-    let Some(rig) = rig_with("file", CLAUDE_LIKE_HOOKS, HOOK_SCRIPT) else {
+    let Some(rig) = rig_with("file", CLAUDE_LIKE_HOOKS, &state_script(HOOKS, true)) else {
         return;
     };
     drives_and_goes(&rig);
@@ -674,7 +706,7 @@ fn a_confined_agents_hooks_file_drives_its_reports_too() {
         if level == "worktree-offline" && !agora_platform::offline_supported() {
             continue;
         }
-        let rig = confined_rig(level, level, CLAUDE_LIKE_HOOKS, HOOK_SCRIPT);
+        let rig = confined_rig(level, level, CLAUDE_LIKE_HOOKS, &state_script(HOOKS, true));
         drives_and_goes(&rig);
     }
 }
@@ -703,7 +735,7 @@ fn a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read() {
             1
         ),
     );
-    let rig = confined_rig("winhook", "worktree", &hooks, HOOK_SCRIPT);
+    let rig = confined_rig("winhook", "worktree", &hooks, &state_script(HOOKS, false));
     let leaves: Vec<PathBuf> = std::fs::read_dir(rig.home.join("data").join("hooks"))
         .unwrap()
         .flatten()
@@ -743,10 +775,6 @@ fn a_confined_windows_agents_hooks_file_is_granted_by_handle_and_read() {
     }
 }
 
-const HOOK_SCRIPT: &str = "[[frame]]\ntext = \"Quiet screen\"\nhook = \"Notification\"\nmatcher = \"permission_prompt\"\ndelay_ms = 3000\n\
-    [[frame]]\ntext = \"Still quiet\"\nhook = \"UserPromptSubmit\"\ndelay_ms = 3000\n\
-    [[frame]]\ntext = \"Quiet again\"\nhook = \"Stop\"\ndelay_ms = 120000\n";
-
 /// The hooks file's reports set blocked, working and idle; the file is what the kind asked for and goes when the agent is stopped.
 fn drives_and_goes(rig: &Rig) {
     rig.wait_state("blocked");
@@ -758,8 +786,7 @@ fn drives_and_goes(rig: &Rig) {
         written["hooks"]["Notification"][0]["matcher"],
         "permission_prompt"
     );
-    rig.wait_state("working");
-    rig.wait_state("idle");
+    rig.finish_reports();
     let (code, _, err) = rig.cli(&["agent", "stop", "agent-1"]);
     assert_eq!(code, 0, "{err}");
     let end = Instant::now() + Duration::from_secs(10);
