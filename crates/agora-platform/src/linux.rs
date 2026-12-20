@@ -3776,7 +3776,7 @@ pub(crate) fn job_scope_ended_by_memory(unit: &str, settle: std::time::Duration)
 
 /// [`crate::own_scope_env`] on Linux: the variables `systemd-run --user` reads to find the user's manager, as the node has them.
 pub(crate) fn own_scope_env() -> Vec<(String, String)> {
-    ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+    crate::OWN_SCOPE_VARIABLES
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_string(), v)))
         .collect()

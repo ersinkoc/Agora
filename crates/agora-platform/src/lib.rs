@@ -719,6 +719,14 @@ pub fn job_scope_ended_by_memory(unit: &str, settle: std::time::Duration) -> boo
     }
 }
 
+/// The variables [`own_scope_env`] hands on (t-11894): a start whose own environment already sets one of them reaches the user's service
+/// manager, if at all, its own way, which the node's check of the scopes does not tell. Empty where there are no such scopes.
+pub const OWN_SCOPE_VARIABLES: &[&str] = if cfg!(target_os = "linux") {
+    &["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+} else {
+    &[]
+};
+
 /// t-11732: what a program started through [`in_own_scope`] needs of the node's own environment to reach the user's service manager
 /// (Linux: `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, those the node has), for a start that does not inherit the node's
 /// environment (an adapter's clean one). Neither is a secret: they name the user's own runtime folder and session bus, which any

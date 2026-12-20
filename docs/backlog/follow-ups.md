@@ -26,11 +26,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   its search, keyboard, chat and start-window checks it waits 10 s for `.phone section[aria-label="Theme"] select` (the second one) in
   Settings and times out (why not checked: the section may have changed shape). The script is in no CI step, so it went unseen;
   find what Settings draws there now and fix the script or the page.
-- **The scope check that decides an adapter's second start is not the start's own** (t-11854, agent-249's read, 2026-12-20). After a
-  scoped adapter start fails at once, the node runs `systemd-run --user --scope true` to tell a gone user manager from the adapter's
-  own failure; the real start also names its unit and passes properties. If one of those is what fails (a unit name refused, a
-  controller not delegated), the check says yes, and that start fails every time with no second try outside a scope, as before
-  t-11854. Check with the start's own unit name and properties, or tell systemd-run's own failure apart by its output.
+- **A terminal agent whose own environment names the user manager's way is still put in a scope** (t-11894, 2026-12-20). An adapter
+  that sets `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` in its own environment is no longer scoped (the node's check of the scopes
+  goes the node's way, so a start that fails the agent's way is taken for the agent's own failure). A terminal agent's start puts it
+  in a scope (`Supervisor::start`'s `in_own_scope`, `crates/agora-node/src/supervisor/lifecycle.rs:239`) before its environment is
+  made (`cfg.env`, from the kind's and the start's variables), so the same rule there means checking the variables first. No shipped
+  kind sets either.
 - **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
   message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
   and a message of images with no words would be an empty bubble (so Send waits for words). Needs the entry to name its attachments

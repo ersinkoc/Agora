@@ -2998,6 +2998,75 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-11894: an adapter whose own environment (here its manifest's) already names the way to the user's manager is not put in a
+    /// scope: the node's check of the scopes goes its own way and cannot tell whether the adapter's reaches the manager. With the bus
+    /// pointed at nothing, a scoped start would fail at every start while that check says yes; started as it is, it runs. Only where
+    /// this machine gives agents scopes of their own (else nothing is wrapped, and the test says it did not run).
+    #[test]
+    fn an_adapter_whose_own_environment_names_the_user_managers_way_is_not_put_in_a_scope() {
+        if !agora_platform::own_scopes_now() {
+            eprintln!("skipped: no scopes of their own for agents on this machine");
+            return;
+        }
+        let (root, repo, _sup) = rig("t11894-own-env");
+        let fake = crate::supervisor::fake_agent_bin::path();
+        let command = serde_json::to_string(&[fake, "--adapter".to_string()]).unwrap();
+        let parse = |env: &str| {
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n{env}"
+            ))
+            .unwrap()
+        };
+        let elsewhere = parse(
+            "env = { XDG_RUNTIME_DIR = \"/nonexistent-agora-t11894\", DBUS_SESSION_BUS_ADDRESS = \"unix:path=/nonexistent-agora-t11894/bus\" }\n",
+        );
+        let plain = parse("");
+        let agent = AgentId::new("agent-11894");
+        let config = |m: &agora_adapters::Manifest| {
+            crate::supervisor::launch::adapter_config(
+                m.adapter.as_ref().unwrap(),
+                &repo,
+                None,
+                None,
+                Vec::new(),
+                None,
+            )
+            .unwrap()
+        };
+        // The same adapter without those variables is put in a scope here: the check below is not one that never wraps.
+        let mut wrapped = config(&plain);
+        assert!(crate::supervisor::launch::in_own_scope(
+            &agent,
+            &mut wrapped
+        ));
+        let mut own = config(&elsewhere);
+        let before = own.clone();
+        assert!(!crate::supervisor::launch::in_own_scope(&agent, &mut own));
+        assert_eq!(own.program, before.program);
+        assert_eq!(own.args, before.args);
+        // And its start runs, where in a scope it would fail at every start.
+        let (adapter, session, ..) = crate::supervisor::launch::launch_adapter(
+            &agent,
+            None,
+            elsewhere.adapter.as_ref().unwrap(),
+            &repo,
+            &repo,
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+            false,
+            false,
+        )
+        .expect("an adapter with its own way to the manager starts");
+        assert!(!session.is_empty(), "the adapter's session opened");
+        crate::supervisor::launch::discard_adapter(adapter, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-5903: a start between its steps holds its place among the limits until it is dropped, also when the step without the lock
     /// panics: the place is let go without the lock, and the next start goes through.
     #[test]

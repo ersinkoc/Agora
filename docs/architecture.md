@@ -280,8 +280,9 @@ service (`systemctl --user stop`) does not reach it, and accounting by the servi
 off the start path and with a 2 s limit, whether scopes work; until the check answers, agents start as before. When a scoped start
 fails within 2 s, the node checks again, and the restart runs outside a scope unless the check says yes (`agora_platform::in_own_scope`;
 for an adapter, a start whose session could not open and whose process already failed; the node then checks at once, and only when
-scopes no longer work tries that start once more outside a scope in the same call, t-11854). A stop ends what is left in the agent's
-scope after two seconds (t-11702 for terminal agents, t-11732 for adapters).
+scopes no longer work tries that start once more outside a scope in the same call, t-11854; an adapter whose own environment sets
+`XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS` is never put in one, since that check goes the node's way to the manager, t-11894).
+A stop ends what is left in the agent's scope after two seconds (t-11702 for terminal agents, t-11732 for adapters).
 
 ## 10. Cross-cutting concerns
 

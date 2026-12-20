@@ -251,3 +251,9 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
   work is the start tried once more outside a scope in the same call (t-11854), so the person's start does not fail where a terminal
   agent's would have been restarted. When they work the failure was the adapter's own, and it is not started a second time (a
   second start may repeat what it did: a prompt, a file, a token's use); a start that was never in a scope is never tried twice.
+  The check runs the helper the node's way (t-11894): its own environment, no unit name. A start differs from it only where the
+  adapter's own environment (its manifest's, its secrets) sets `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`, which the node then
+  does not replace; the unit name is always valid and new (agent ids are `agent-N`, and the name carries the time, the node's pid and
+  a count), and an adapter's scope has no properties. So such an adapter is not put in a scope at all
+  (`agora_platform::OWN_SCOPE_VARIABLES`): whether its way reaches the manager is not known, and a check made the node's way would
+  take its failure for the adapter's own at every start. No shipped kind sets either variable.

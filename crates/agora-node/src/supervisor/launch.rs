@@ -287,9 +287,20 @@ pub(super) fn launch_adapter_with(
 
 /// t-11732: `cfg`'s program and arguments behind `systemd-run --user --scope` in a unit named for `agent`
 /// ([`agora_platform::in_own_scope`]), with what that helper needs of the node's environment to reach the user's manager (the adapter's
-/// own environment is a clean one: [`agora_platform::own_scope_env`]). Unchanged where there is no such scope, and for a program whose
-/// path is not UTF-8; whether it was put in one.
-fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) -> bool {
+/// own environment is a clean one: [`agora_platform::own_scope_env`]). Unchanged where there is no such scope, for a program whose path
+/// is not UTF-8, and for an adapter whose own environment sets one of [`agora_platform::OWN_SCOPE_VARIABLES`]; whether it was put in
+/// one.
+pub(super) fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) -> bool {
+    // t-11894: an adapter whose own environment (its manifest's, its secrets) already names the way to the user's manager is not put
+    // in a scope. Whether that way reaches the manager is not known: the node's check of the scopes uses its own, so a start that
+    // failed there would be taken for the adapter's own failure, and that agent would fail at every start.
+    if cfg
+        .env
+        .iter()
+        .any(|(k, _)| agora_platform::OWN_SCOPE_VARIABLES.contains(&k.as_str()))
+    {
+        return false;
+    }
     let Some(program) = cfg.program.to_str() else {
         return false;
     };
