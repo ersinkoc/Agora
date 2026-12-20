@@ -15,6 +15,7 @@ pub use crate::job_queue::{Class, JobId, WaitsFor};
 
 pub mod run;
 pub mod runner;
+pub mod store;
 
 /// At most this many jobs wait on one node in all, whatever the number of agents (`job.limit`, as an agent's own limit).
 pub const MAX_WAITING_NODE: usize = 64;
@@ -274,10 +275,10 @@ impl Runner {
         }
     }
 
-    /// One admission pass (the node's supervision tick, with its fresh machine reading).
+    /// The node's supervision tick: an admission pass with its fresh machine reading, and the logs swept once an hour.
     pub fn tick(&self) {
         if let Some(r) = &self.inner {
-            r.admit();
+            r.tick();
         }
     }
 

@@ -705,6 +705,20 @@ pub fn scope_usage(scope: &AgentScope) -> Option<ScopeUsage> {
     }
 }
 
+/// ADR-0197: at a node's start, ends what is left in the job scopes of a node that is gone (helpers of jobs that ran when it ended,
+/// still holding memory) and clears the failed ones' records; another live node's are never touched. How many were ended; 0 on other
+/// systems.
+pub fn end_orphan_job_scopes() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        linux::end_orphan_job_scopes()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
+}
+
 /// ADR-0197: after a job in its own scope ended, whether the system ended it at its memory cap, asked for up to `settle` (the manager
 /// records it a moment after the job's end); the system's record of a failed scope is cleared once read. `unit` is the one
 /// [`in_job_scope`] gave; any other name (one with a glob, which the system would read as a pattern) is `false`. Ask it only for a job

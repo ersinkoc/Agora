@@ -430,3 +430,21 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   a test gets a target folder of its agent's run, worktree and confinement (a confined agent never shares a target an unconfined one runs
   code from). Each class's memory cap defaults to 80 % of the machine's memory over the build and test slots, never under the class's start
   reserve.
+- **Section 5 step 3, the runner, slice (b3b): across a node's restart** (t-11275; `agora_node::jobs::store`). A node keeps
+  `<data>/jobs/queue.json` (`0600`, written new and renamed over, never through a link, never an older write over a newer one) with only
+  what lets an agent be told once that its job ended with the node: the job's id, its agent and that agent's run, its class, its note, and
+  when it was submitted and started. Never its command line or its variables: a job that waited or ran when the node ended, or ended without
+  its end told yet, does not run again (its command was never kept), and the next node tells it once as ended with the node (`NodeRestart`),
+  to each handler as it is added; once told, its record leaves the file, so a second restart tells nothing (tested over two restarts). An
+  ended job's record leaves the file once its end has been told to every handler. A record that cannot be read back whole is dropped, never
+  guessed. At start, what is left in the job scopes of a node that is gone (helpers of jobs that ran when it ended) is ended and the failed
+  ones' records cleared; a node counts as gone when no process has its number or the one that has it started after the scope's oldest
+  member, both read in one clock (ticks since boot in `/proc/<pid>/stat`, which a step of the wall clock never moves), and a scope with no
+  member is left to the second step; another live node's scopes, a test node's among them, are never touched. Logs older than 24 hours go,
+  then the oldest until all take at most 1 GiB, at start, at each job's start and once an hour; never a running job's log, and a link is
+  removed as a link. A change that waits 30 s for a first handler is said once in the node's log.
+- **The maintainer's decisions on the runner** (2026-12-20, relayed by the leader: "önerilerine evet", yes to the proposals). The runner
+  ships **off by default**: a node offers `job.v1` only when its owner turns jobs on in `[jobs]`. And **no link in checkouts**, a deviation
+  from section 2's `<checkout>/.agora/jobs/<id>.log`: nothing is written into an agent's checkout (no `.agora/` there, nothing in its git
+  status); a job's whole log stays in `<data>/jobs/<agent>/<id>.log`, its path is given in `job_status`, and a confined agent is granted
+  read of its own folder there.

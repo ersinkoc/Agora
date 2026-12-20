@@ -9,13 +9,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 
 use agora_core::AgentId;
 use agora_mesh::mcp::jobs as limits;
 
 use super::run::{self, Job, Outcome, Place};
+use super::store;
 use super::{
     By, CancelRefused, Class, Ended, JobId, JobRequest, JobView, OnChange, SubmitRefused,
     Submitted, Unknown, DEFAULT_TIMEOUT_S, ENDED_KEPT, MAX_NOTE, MAX_WAITING_NODE,
@@ -49,6 +50,8 @@ pub struct Config {
     pub caps: Caps,
     /// This node's process id, in each job's scope name.
     pub node_pid: u32,
+    /// At start, end the job scopes a node that is gone left behind (never in a test that shares the machine with a node).
+    pub sweep_orphans: bool,
 }
 
 /// The memory cap of each class.
@@ -139,6 +142,10 @@ struct State {
     queue: Queue,
     jobs: BTreeMap<JobId, Entry>,
     ended: VecDeque<JobId>,
+    /// Ended jobs whose end is not yet told to the handlers: they stay in the kept file until it is.
+    untold: BTreeSet<JobId>,
+    /// Counts each change of what the kept file holds, so an older write never lands over a newer one.
+    generation: u64,
     /// Running jobs stopped because their agent went: they end as [`Ended::AgentGone`], not as cancelled.
     gone: BTreeSet<JobId>,
 }
@@ -151,9 +158,30 @@ pub struct Inner {
     /// Woken on every end, for [`Inner::wait`].
     ended: Condvar,
     /// Each change, in the order it happened, to the dispatching thread.
-    tell: Mutex<mpsc::Sender<JobView>>,
+    tell: Mutex<mpsc::Sender<Tell>>,
     handlers: Arc<Handlers>,
+    /// The jobs that waited or ran when the node last ended, ended with it: told once to each handler as it is added.
+    recovered: Vec<JobView>,
+    /// Whether the first handler has been told the recovered jobs (they then leave the kept file).
+    recovered_told: AtomicBool,
+    /// The generation the kept file was last written at.
+    written: Mutex<u64>,
+    /// When the logs were last swept.
+    swept: Mutex<std::time::Instant>,
 }
+
+/// What the dispatching thread does next.
+enum Tell {
+    /// Tell every handler of this change.
+    Change(Box<JobView>),
+    /// Tell this one handler, just added, the jobs recovered at start.
+    Replay(Arc<OnChange>),
+}
+
+/// How long the first change waits for a handler before the node says so (once).
+const NO_HANDLER_SAY: Duration = Duration::from_secs(30);
+/// How often the logs are swept beyond each job's start.
+const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
 /// The handlers each change is told to; the dispatching thread waits for the first before it tells anything.
 #[derive(Default)]
@@ -164,52 +192,97 @@ struct Handlers {
 
 impl Inner {
     pub fn start(cfg: Config, sources: Sources) -> Arc<Self> {
-        let (tx, rx) = mpsc::channel::<JobView>();
+        let now = (sources.now_ms)();
+        // What the last node did not tell the end of: it ended with that node, never to run again (its command and variables were
+        // never kept), and is told once.
+        let recovered: Vec<JobView> = store::read(&cfg.data)
+            .iter()
+            .filter_map(|r| r.ended(now))
+            .collect();
+        let (tx, rx) = mpsc::channel::<Tell>();
         let handlers = Arc::new(Handlers::default());
         let dispatch = Arc::clone(&handlers);
-        // A start that fails leaves the changes untold, never the runner stuck: nothing waits on the channel's other end.
-        let _ = std::thread::Builder::new()
-            .name("agora-job-tell".into())
-            .spawn(move || {
-                for view in rx {
-                    let list = {
-                        let mut list = dispatch.list.lock().unwrap_or_else(|e| e.into_inner());
-                        while list.is_empty() {
-                            list = dispatch.added.wait(list).unwrap_or_else(|e| e.into_inner());
-                        }
-                        list.clone()
-                    };
-                    // A handler is other code: one that panics is told no more of this change, and the next handler and the next
-                    // change are told as ever (a panic here would end this thread and silence every change for the node's life).
-                    for (n, f) in list.iter().enumerate() {
-                        let told =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&view)));
-                        if told.is_err() {
-                            crate::log_line!("job change handler {n} panicked");
-                        }
-                    }
-                }
-            });
-        Arc::new(Self {
-            state: Mutex::new(State {
+        let inner = Arc::new_cyclic(|weak: &Weak<Self>| {
+            let weak = weak.clone();
+            // A start that fails leaves the changes untold, never the runner stuck: nothing waits on the channel's other end.
+            let _ = std::thread::Builder::new()
+                .name("agora-job-tell".into())
+                .spawn(move || tell_all(&rx, &dispatch, &weak));
+            let mut state = State {
                 queue: Queue::new(cfg.slots),
                 jobs: BTreeMap::new(),
                 ended: VecDeque::new(),
+                untold: BTreeSet::new(),
+                generation: 0,
                 gone: BTreeSet::new(),
-            }),
-            cfg,
-            sources,
-            ended: Condvar::new(),
-            tell: Mutex::new(tx),
-            handlers,
-        })
+            };
+            for v in &recovered {
+                state.jobs.insert(
+                    v.id,
+                    Entry {
+                        view: v.clone(),
+                        job: Job {
+                            argv: Vec::new(),
+                            dir: String::new(),
+                            class: v.class,
+                            timeout: Duration::ZERO,
+                            env: Vec::new(),
+                        },
+                        place: PlaceParts {
+                            checkout: PathBuf::new(),
+                            sandbox: None,
+                            target_dir: PathBuf::new(),
+                        },
+                        stop: Arc::new(AtomicBool::new(true)),
+                    },
+                );
+                keep_ended(&mut state, v.id);
+            }
+            Self {
+                state: Mutex::new(state),
+                cfg,
+                sources,
+                ended: Condvar::new(),
+                tell: Mutex::new(tx),
+                handlers,
+                recovered,
+                recovered_told: AtomicBool::new(false),
+                written: Mutex::new(0),
+                swept: Mutex::new(std::time::Instant::now()),
+            }
+        });
+        // The kept file now holds only what is recovered, until the first handler is told it.
+        inner.persist();
+        let (runner, sweep) = (Arc::downgrade(&inner), inner.cfg.sweep_orphans);
+        let _ = std::thread::Builder::new()
+            .name("agora-job-sweep".into())
+            .spawn(move || {
+                if sweep {
+                    agora_platform::end_orphan_job_scopes();
+                }
+                // Through the runner, which leaves the logs of jobs running by then alone.
+                if let Some(r) = runner.upgrade() {
+                    r.sweep_logs();
+                }
+            });
+        inner
     }
 
     /// Adds a handler every later change is told to.
     pub fn on_change(&self, f: OnChange) {
-        let mut list = self.handlers.list.lock().unwrap_or_else(|e| e.into_inner());
-        list.push(Arc::new(f));
-        self.handlers.added.notify_all();
+        let f = Arc::new(f);
+        {
+            let mut list = self.handlers.list.lock().unwrap_or_else(|e| e.into_inner());
+            list.push(Arc::clone(&f));
+            self.handlers.added.notify_all();
+        }
+        if !self.recovered.is_empty() {
+            let _ = self
+                .tell
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .send(Tell::Replay(f));
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -222,7 +295,61 @@ impl Inner {
             .tell
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .send(view.clone());
+            .send(Tell::Change(Box::new(view.clone())));
+    }
+
+    /// Writes the kept file: every job not yet ended, every ended one whose end is not yet told, and the recovered ones until the
+    /// first handler is told them. Records of the state are taken under its lock; the file is written outside it, never an older
+    /// generation over a newer one. A file that cannot be written loses its jobs' telling after a node restart, never a job.
+    fn persist(&self) {
+        let (generation, records) = {
+            let mut st = self.lock();
+            st.generation += 1;
+            let keep_recovered = !self.recovered_told.load(Ordering::SeqCst);
+            let records: Vec<store::Record> = st
+                .jobs
+                .values()
+                .filter(|e| {
+                    let recovered = self.recovered.iter().any(|v| v.id == e.view.id);
+                    if recovered {
+                        keep_recovered
+                    } else {
+                        e.view.ended.is_none() || st.untold.contains(&e.view.id)
+                    }
+                })
+                .filter_map(|e| store::Record::of(&e.view))
+                .collect();
+            (st.generation, records)
+        };
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        if generation > *written {
+            if store::write(&self.cfg.data, &records).is_err() {
+                crate::log_line!("jobs: the kept file could not be written");
+            }
+            *written = generation;
+        }
+    }
+
+    /// An ended job's end has been told to every handler: it leaves the kept file.
+    fn told_end(&self, id: &JobId) {
+        let removed = self.lock().untold.remove(id);
+        if removed {
+            self.persist();
+        }
+    }
+
+    /// Sweeps the logs (24 hours, 1 GiB in all), never a running job's.
+    fn sweep_logs(&self) {
+        let running: Vec<JobId> = {
+            let st = self.lock();
+            st.jobs
+                .values()
+                .filter(|e| e.view.started_ms.is_some() && e.view.ended.is_none())
+                .map(|e| e.view.id)
+                .collect()
+        };
+        *self.swept.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
+        store::sweep_logs(&self.cfg.data, &running, std::time::SystemTime::now());
     }
 
     pub fn submit(
@@ -314,6 +441,7 @@ impl Inner {
                 },
             );
         }
+        self.persist();
         self.admit();
         let st = self.lock();
         let view = &st
@@ -326,6 +454,20 @@ impl Inner {
             position: view.position,
             waits_for: view.waits_for,
         })
+    }
+
+    /// The node's supervision tick: an admission pass, and the logs swept once an hour.
+    pub fn tick(self: &Arc<Self>) {
+        let due = self
+            .swept
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+            >= SWEEP_EVERY;
+        if due {
+            self.sweep_logs();
+        }
+        self.admit();
     }
 
     /// One admission pass: decides under the lock, starts outside it. A start that cannot get its thread ends at once, its slot freed.
@@ -381,6 +523,10 @@ impl Inner {
             }
             starts
         };
+        // A job that runs is kept with its start, so one the node's end catches is told as having run.
+        if !starts.is_empty() {
+            self.persist();
+        }
         for (id, entry) in starts {
             let me = Arc::clone(self);
             let started = (self.sources.spawn)(Box::new(move || me.run_one(id, entry)));
@@ -394,6 +540,8 @@ impl Inner {
 
     /// A job's thread: its log, its run, its end.
     fn run_one(self: Arc<Self>, id: JobId, entry: Entry) {
+        // A burst of jobs never passes the logs' budget before the hourly sweep.
+        self.sweep_logs();
         let opened = run::open_log(&self.cfg.data, entry.view.agent.as_str(), &id);
         let (log, file) = match opened {
             Ok(opened) => opened,
@@ -457,8 +605,10 @@ impl Inner {
             e.job.env = Vec::new();
             let view = e.view.clone();
             self.told(&view);
+            st.untold.insert(*id);
             keep_ended(&mut st, *id);
         }
+        self.persist();
         self.ended.notify_all();
         self.admit();
     }
@@ -580,6 +730,56 @@ impl Inner {
     }
 }
 
+/// The dispatching thread: each change to every handler, in order, outside every lock, a handler's panic passed over; the jobs
+/// recovered at start to each handler as it is added; and, once an ended job's end has been told, its record out of the kept file.
+fn tell_all(rx: &mpsc::Receiver<Tell>, handlers: &Handlers, runner: &Weak<Inner>) {
+    let call = |n: usize, f: &OnChange, view: &JobView| {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(view))).is_err() {
+            crate::log_line!("job change handler {n} panicked");
+        }
+    };
+    let mut said = false;
+    for tell in rx {
+        match tell {
+            Tell::Replay(f) => {
+                if let Some(r) = runner.upgrade() {
+                    for v in &r.recovered {
+                        call(0, &f, v);
+                    }
+                    if !r.recovered_told.swap(true, Ordering::SeqCst) {
+                        r.persist();
+                    }
+                }
+            }
+            Tell::Change(view) => {
+                let list = {
+                    let mut list = handlers.list.lock().unwrap_or_else(|e| e.into_inner());
+                    while list.is_empty() {
+                        let (l, waited) = handlers
+                            .added
+                            .wait_timeout(list, NO_HANDLER_SAY)
+                            .unwrap_or_else(|e| e.into_inner());
+                        list = l;
+                        if waited.timed_out() && list.is_empty() && !said {
+                            crate::log_line!("job changes wait for a handler");
+                            said = true;
+                        }
+                    }
+                    list.clone()
+                };
+                for (n, f) in list.iter().enumerate() {
+                    call(n, f, &view);
+                }
+                if view.ended.is_some() {
+                    if let Some(r) = runner.upgrade() {
+                        r.told_end(&view.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A job's view is its agent's while that agent is on the run the job was submitted on; never without a run.
 fn mine(view: &JobView, agent: &AgentId, run: Option<[u8; 16]>) -> bool {
     &view.agent == agent && view.first_run.is_some() && view.first_run == run
@@ -605,6 +805,9 @@ fn keep_ended(st: &mut State, id: JobId) {
     while st.ended.len() > ENDED_KEPT {
         if let Some(old) = st.ended.pop_front() {
             st.jobs.remove(&old);
+            // Forgotten before its end was told (more ended than kept before the handlers caught up): it leaves the kept file with
+            // its view, and is told from the queue of changes all the same.
+            st.untold.remove(&old);
         }
     }
 }
@@ -813,6 +1016,7 @@ mod tests {
                 slots,
                 caps: Caps::default(),
                 node_pid: std::process::id(),
+                sweep_orphans: false,
             },
             sources,
         );
@@ -1147,6 +1351,7 @@ mod tests {
                     slots: slots(1, 1),
                     caps: Caps::default(),
                     node_pid: 1,
+                    sweep_orphans: false,
                 },
                 Sources {
                     agent: Box::new(move |_| {
@@ -1240,6 +1445,7 @@ mod tests {
                 slots: slots(1, 1),
                 caps: Caps::default(),
                 node_pid: 1,
+                sweep_orphans: false,
             },
             Sources {
                 agent: Box::new(move |_| {
@@ -1280,6 +1486,111 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!((*first.lock().unwrap(), *second.lock().unwrap()), (2, 2));
+    }
+
+    /// A runner on `dir`'s data, its agent-1 on run `[1; 16]`, telling `seen` (when given).
+    fn runner_at(
+        dir: &Dir,
+        release: &Arc<AtomicBool>,
+        seen: Option<Arc<Mutex<Vec<JobView>>>>,
+    ) -> Arc<Inner> {
+        let (spawn, _) = Sources::threads();
+        let checkout = dir.0.join("checkout");
+        let inner = Inner::start(
+            Config {
+                data: dir.0.join("data"),
+                target_root: dir.0.join("t"),
+                slots: slots(1, 1),
+                caps: Caps::default(),
+                node_pid: 1,
+                sweep_orphans: false,
+            },
+            Sources {
+                agent: Box::new(move |_| {
+                    Some(AgentPlace {
+                        checkout: checkout.clone(),
+                        sandbox: None,
+                        scrubbed: Vec::new(),
+                        env: Vec::new(),
+                        first_run: Some([1; 16]),
+                    })
+                }),
+                machine: Box::new(|| Machine::Unmeasured),
+                redact: Arc::new(|s: &str| s.to_owned()),
+                now_ms: Box::new(|| 50),
+                spawn,
+                run: fake_run(Arc::clone(release)),
+            },
+        );
+        if let Some(seen) = seen {
+            inner.on_change(Box::new(move |v| seen.lock().unwrap().push(v.clone())));
+        }
+        inner
+    }
+
+    /// The jobs that waited or ran when a node ended are told once, as ended with it, to the next node's handler, never run again,
+    /// and never told by the node after that; the kept file never holds a command or a variable.
+    #[test]
+    fn a_restart_tells_each_lost_job_once_and_runs_none_again() {
+        let dir = Dir::new("restart");
+        let release = Arc::new(AtomicBool::new(false));
+        let first = runner_at(&dir, &release, Some(Arc::new(Mutex::new(Vec::new()))));
+        let mut q = req("block");
+        q.env = vec![("TOKEN".into(), "s3cret-value".into())];
+        let running = first.submit(&a(1), q).unwrap();
+        let waiting = first.submit(&a(1), req("ok")).unwrap();
+        let kept = std::fs::read_to_string(dir.0.join("data/jobs").join(store::FILE)).unwrap();
+        assert!(
+            !kept.contains("s3cret") && !kept.contains("TOKEN") && !kept.contains("block"),
+            "{kept}"
+        );
+        // The node ends here: the next one starts on its data.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let second = runner_at(&dir, &release, Some(Arc::clone(&seen)));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let told: Vec<(JobId, Option<Ended>)> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|v| (v.id, v.ended.clone()))
+            .collect();
+        assert_eq!(told.len(), 2, "{told:?}");
+        for id in [running.job_id, waiting.job_id] {
+            assert!(told.contains(&(id, Some(Ended::NodeRestart))), "{told:?}");
+        }
+        assert_eq!(
+            second.status(&a(1), Some(waiting.job_id))[0].ended,
+            Some(Ended::NodeRestart)
+        );
+        // A handler added later is told them too, once.
+        let late = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&late);
+        second.on_change(Box::new(move |v| sink.lock().unwrap().push(v.id)));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while late.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(late.lock().unwrap().len(), 2);
+        // Out of the kept file once told (written just after the handler was called).
+        let id_hex: String = waiting.job_id.iter().map(|b| format!("{b:02x}")).collect();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while std::fs::read_to_string(dir.0.join("data/jobs").join(store::FILE))
+            .unwrap()
+            .contains(&id_hex)
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The node after that tells nothing of them.
+        let third_seen = Arc::new(Mutex::new(Vec::new()));
+        let third = runner_at(&dir, &release, Some(Arc::clone(&third_seen)));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(third_seen.lock().unwrap().is_empty());
+        assert!(third.status(&a(1), None).is_empty());
+        release.store(true, Ordering::SeqCst);
     }
 
     /// End to end with the real run: the agent's environment and the job's own variables, its folder, its log and its redacted tail.

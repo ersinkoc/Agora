@@ -3738,6 +3738,107 @@ pub(crate) fn scope_usage(scope: &crate::AgentScope) -> Option<crate::ScopeUsage
     Some(usage)
 }
 
+/// The node process a job scope's unit names (`agora-job-<agent>-<job>-<node pid>.scope`); `None` for a unit that is not a job's.
+fn job_unit_node(unit: &str) -> Option<u32> {
+    if !job_unit(unit) {
+        return None;
+    }
+    unit.strip_suffix(".scope")?
+        .rsplit('-')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Whether node process `pid` still holds a job scope whose members are `members`: it runs, and started no later than the oldest of
+/// them (a process number used again by a later process is not that node). Both starts are clock ticks since boot
+/// (`/proc/<pid>/stat`), one clock that a step of the wall clock never moves. `false` when no member's start can be read.
+fn node_holds(pid: u32, members: &[u32]) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
+    let Some(oldest) = members.iter().filter_map(|m| start_time(*m)).min() else {
+        return false;
+    };
+    start_time(pid).is_some_and(|node| node <= oldest)
+}
+
+/// [`crate::end_orphan_job_scopes`] on Linux: each running job scope whose node no longer holds it has what is left in it ended at
+/// once; then each failed job scope's record whose node is gone is cleared. Another live node's scopes (a second node of this user, a
+/// test's) are never touched. The look-up of failed units passes systemctl one fixed pattern, never a name from elsewhere.
+pub(crate) fn end_orphan_job_scopes() -> usize {
+    if !user_scopes() {
+        return 0;
+    }
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let app = std::path::PathBuf::from(format!(
+        "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+    ));
+    let mut ended = 0;
+    if let Ok(dir) = std::fs::read_dir(&app) {
+        // Job scopes only, then at most so many: an app slice holds every other scope of the user too, in no order.
+        let jobs = dir.filter_map(Result::ok).filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let node = job_unit_node(&name)?;
+            Some((e, name, node))
+        });
+        for (e, name, node) in jobs.take(MAX_SCOPES_COLLECTED) {
+            // A scope with nothing in it has nothing to end (its record, if it failed, is the second step's).
+            let members: Vec<u32> = std::fs::read_to_string(e.path().join("cgroup.procs"))
+                .map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect())
+                .unwrap_or_default();
+            if members.is_empty() || node_holds(node, &members) {
+                continue;
+            }
+            let scope = crate::AgentScope {
+                dir: e.path(),
+                unit: name,
+            };
+            if end_agent_scope(&scope, std::time::Duration::ZERO) > 0 {
+                ended += 1;
+            }
+        }
+    }
+    let failed = std::process::Command::new("systemctl")
+        .args([
+            "--user",
+            "list-units",
+            "--all",
+            "--state=failed",
+            "--plain",
+            "--no-legend",
+            "--",
+            "agora-job-*.scope",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    if let Ok(out) = failed {
+        for line in String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .take(MAX_SCOPES_COLLECTED)
+        {
+            let Some(unit) = line.split_whitespace().next() else {
+                continue;
+            };
+            // A failed unit has no cgroup left to date it by: its node is gone only when no process has its number.
+            match job_unit_node(unit) {
+                Some(node) if node != std::process::id() && start_time(node).is_none() => {
+                    let _ = std::process::Command::new("systemctl")
+                        .args(["--user", "reset-failed", "--", unit])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
+                _ => {}
+            }
+        }
+    }
+    ended
+}
+
 /// [`crate::job_scope_ended_by_memory`] on Linux: the job scope's result as the user manager keeps it (a scope that failed stays
 /// loaded, since a job's is made without `--collect`), cleared after it is read. Measured on gmktec (systemd 259, 2026-12-20): a
 /// scope over its `MemoryMax` stays `failed` with `Result=oom-kill` until `reset-failed`; one that ended well is gone at once.
@@ -4066,12 +4167,14 @@ mod scope_tests {
             return;
         }
         let name = |tag: &str| {
+            // The node's number last, as a node names its jobs' scopes (this test process stands for the node), so a sweep of a gone
+            // node's scopes running beside it never takes these for one.
             format!(
                 "agora-job-test/{tag} {}-{}",
-                std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_nanos())
+                    .map_or(0, |d| d.as_nanos()),
+                std::process::id()
             )
         };
         let (argv, unit) = in_job_scope(
@@ -4150,6 +4253,118 @@ mod scope_tests {
             !job_scope_ended_by_memory(&greedy, std::time::Duration::ZERO),
             "the record is cleared once read"
         );
+    }
+
+    /// ADR-0197: a node holds a job scope only when it started no later than the scope's oldest member, read in one clock (ticks
+    /// since boot): a number used again by a process that started after the member is not that node, and one with no member whose
+    /// start can be read holds nothing.
+    #[test]
+    fn a_node_holds_a_scope_only_when_it_started_before_its_members() {
+        let sleep = || {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap()
+        };
+        // A tick is 10 ms at the usual 100 Hz: 50 ms apart keeps the starts apart.
+        let mut first = sleep();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut member = sleep();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut later = sleep();
+        assert!(node_holds(first.id(), &[member.id()]));
+        assert!(!node_holds(later.id(), &[member.id()]));
+        assert!(!node_holds(4_194_399, &[member.id()]));
+        assert!(!node_holds(first.id(), &[]));
+        assert!(
+            node_holds(std::process::id(), &[]),
+            "this node always holds its own"
+        );
+        for c in [&mut first, &mut member, &mut later] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    /// ADR-0197: at a node's start, a job scope left by a node that is gone is ended, helpers and all, and a failed one's record is
+    /// cleared; this node's own scopes and another live node's are never touched.
+    #[test]
+    fn a_gone_nodes_job_scopes_are_ended_and_a_live_ones_kept() {
+        if !wait_for_probe() {
+            return;
+        }
+        // A node number no process can have (over the kernel's largest), and this process standing for a live node.
+        let gone = 4_194_399u32;
+        let unit =
+            |node: u32, tag: &str| format!("agora-job-agent-1-{tag}{}-{node}", std::process::id());
+        let start = |name: &str, script: &str| {
+            let (argv, unit) =
+                in_job_scope(vec!["sh".into(), "-c".into(), script.into()], name, None);
+            let child = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .spawn()
+                .unwrap();
+            (child, unit.unwrap())
+        };
+        let (mut orphan, orphan_unit) = start(&unit(gone, "orphan"), "sleep 60");
+        let (mut mine, mine_unit) = start(&unit(std::process::id(), "mine"), "sleep 60");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while (job_scope_named(orphan.id(), &orphan_unit).is_none()
+            || job_scope_named(mine.id(), &mine_unit).is_none())
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // A failed scope of the gone node: over a tiny cap at once.
+        let (argv, failed_unit) = in_job_scope(
+            vec![
+                "sh".into(),
+                "-c".into(),
+                "x=$(head -c 50000000 /dev/zero | tr '\\0' a)".into(),
+            ],
+            &unit(gone, "failed"),
+            Some(8 << 20),
+        );
+        let _ = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .status();
+        let failed_unit = failed_unit.unwrap();
+        let state = |u: &str| {
+            let out = std::process::Command::new("systemctl")
+                .args([
+                    "--user",
+                    "show",
+                    "--property=LoadState,ActiveState",
+                    "--",
+                    u,
+                ])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !state(&failed_unit).contains("ActiveState=failed")
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(end_orphan_job_scopes() >= 1);
+        assert!(
+            orphan.wait().unwrap().code().is_none(),
+            "the orphan's job was ended"
+        );
+        assert!(
+            mine.try_wait().unwrap().is_none(),
+            "this node's own job runs on"
+        );
+        assert!(
+            state(&failed_unit).contains("LoadState=not-found"),
+            "{}",
+            state(&failed_unit)
+        );
+        let _ = mine.kill();
+        let _ = mine.wait();
+        let _ = job_scope_ended_by_memory(&mine_unit, std::time::Duration::ZERO);
     }
 
     /// ADR-0197: a job's unit is always one the look-ups take: `agora-job-` put before a name without it, cut to 200 characters before
