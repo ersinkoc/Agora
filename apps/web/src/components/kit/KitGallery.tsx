@@ -64,10 +64,12 @@ const POPOVER_USE: AgentResourcesV = {
 };
 function Popovers() {
   const name = 'claude-code · amber on a machine with a long name';
-  // The control first and the panel under it, both at the start: where the real one opens.
-  return <div className="grid justify-items-start gap-1.5">
+  // The control first and the panel under it, both at the start: where the real one opens. Drawn in place, the panel is held to its
+  // column (a column that never grows past the gallery, and `max-w-full`), not to the window as the real, fixed one is: at 300 px the
+  // window's width minus its margins is wider than the column, and the page would scroll sideways (e2e-chat-touch).
+  return <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
     <AgentUseFigure name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} className="info-cell flex cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />
-    <div className="kit-popover" data-kit-popover=""><AgentUseBreakdown name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} /></div>
+    <div className="kit-popover max-w-full" data-kit-popover=""><AgentUseBreakdown name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} /></div>
   </div>;
 }
 
