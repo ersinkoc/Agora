@@ -188,6 +188,17 @@ describe('the banner keeps clear of a composer in its corner (F5)', () => {
     expect(clearOf({ top: 690, bottom: 790, right: 750 }, view)).toBe(0);
     expect(clearOf({ top: 690, bottom: 790, right: 750 }, view, 20)).toBe(118);
   });
+  it('stands above what is stacked over the composer too: the request pinned in an open chat (t-11614, 1440)', () => {
+    const view = { width: 1440, height: 900 };
+    const composer = { top: 790, bottom: 886, right: 1400 };
+    // A pinned request card right above the composer, reaching the banner's place: the banner stands 8 px above the card, not on it.
+    expect(clearOf(composer, view, 16, [{ top: 640, bottom: 782, right: 1400 }])).toBe(268);
+    // Without it, as before: 8 px above the composer.
+    expect(clearOf(composer, view)).toBe(118);
+    // A box above that ends left of the banner's place, or has no height, changes nothing; nor does anything when the composer is elsewhere.
+    expect(clearOf(composer, view, 16, [{ top: 640, bottom: 782, right: 900 }, { top: 500, bottom: 500, right: 1400 }])).toBe(118);
+    expect(clearOf({ top: 790, bottom: 886, right: 900 }, view, 16, [{ top: 640, bottom: 782, right: 1400 }])).toBe(0);
+  });
   it('sets one property on the page while such a composer is drawn, and takes it away after', () => {
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 600, bottom: 760, right: 1000, left: 300, width: 700, height: 160, x: 300, y: 600, toJSON: () => ({}) } as DOMRect);
     Object.assign(window, { innerWidth: 1024, innerHeight: 768 });

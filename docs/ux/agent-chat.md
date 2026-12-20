@@ -106,8 +106,9 @@ after, from agent-272's read, and he said yes to it too (2026-12-20, about 03:35
 ## 6. Slices, each pushed alone
 
 1. **Composer** (F1–F6, M1, M3, M4): `PromptBox.tsx`, SessionBar's `compact` (the one chip), en/tr; the banner keeps clear of a
-   composer in its corner through one custom property, `--composer-clear`, that the composer sets (F5). agent-272's t-11708 step 2
-   rebases onto it.
+   composer in its corner through one custom property, `--composer-clear`, that the composer sets (F5), and of what stands stacked
+   above it in its foot, the pinned request, the queue and the plan strip (t-11614 at 1440; e2e-banner-clear). agent-272's t-11708
+   step 2 rebases onto it.
 2. **Header** (F7, F15, M5, M6): the chat bar takes `usage={false}` from frames that draw their own (a pane); on the phone it goes
    (`bar={false}`). agent-272's answers: the phone's top bar says the state, and "85% context" after it in the risk tone from the meter's
    own mark (`CONTEXT_WARN_PERCENT`, 80); the usage dialog's first row says the conversation's context, tokens and running time in every

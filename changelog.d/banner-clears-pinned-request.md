@@ -1,0 +1,1 @@
+- The "N things need you" banner no longer lands on a request pinned above an open chat's composer: it stands above the request (and the queue or plan strip there), as it already stood above the composer.

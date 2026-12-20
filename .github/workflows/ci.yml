@@ -303,6 +303,9 @@ jobs:
       - name: A chat's controls keep a finger-sized hit area no other control covers, and no sideways scroll at 300 px (t-11614)
         run: node scripts/e2e-chat-touch.mjs
         timeout-minutes: 5
+      - name: The Needs you banner keeps clear of a request pinned above an open chat's composer, at 1440 and 1280 (t-11614)
+        run: node scripts/e2e-banner-clear.mjs
+        timeout-minutes: 5
       - name: Settings scopes, search and bookmarks on a desktop and a phone
         run: node scripts/e2e-settings-scope.mjs
         timeout-minutes: 5
