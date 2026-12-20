@@ -224,6 +224,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0199: show the image picker only for agents on a machine that takes uploads.
     agora_protocol::handshake::JOB_V1,
     agora_protocol::handshake::AGENT_ATTACH_V1,
+    // ADR-0199 Amendment B: a window lets Send go with images and no words only for an agent on a machine that takes such a prompt.
+    agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
 ];
 // ADR-0132: a node's published list is kept to 48 words (protocol.md). Raised from 16 with its 17th word (t-4606), and from 32 with its
 // 33rd (t-6584 step 8, the maintainer's word): nothing reads the number, the list is a `repeated string`, and dropping a word would

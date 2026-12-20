@@ -1179,6 +1179,20 @@ impl Router {
         if let Some(cap) = switch.filter(|cap| !link.capabilities.iter().any(|c| c == cap)) {
             return Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", cap));
         }
+        // ADR-0199 Amendment B: a prompt of images with no words also needs a node that takes one, on top of `agent.attach.v1` (checked
+        // above), so its images are never sent to a node that would drop them or refuse the empty text.
+        if matches!(
+            &request.command,
+            Some(command_request::Command::AgentPrompt(p))
+                if p.text.is_empty() && !p.attachment_ids.is_empty()
+        ) && !link
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::CHAT_IMAGES_ONLY_V1)
+        {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::CHAT_IMAGES_ONLY_V1));
+        }
         // A pinned enable needs both the board's normal flow capability and exact revision support on this same link.
         if matches!(
             request.command,

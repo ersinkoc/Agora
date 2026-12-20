@@ -8077,6 +8077,82 @@ async fn agent_images_require_negotiation_but_plain_prompts_still_work() {
     assert_eq!(response(&mut client).await.request_id, "plain");
 }
 
+/// ADR-0199 Amendment B: a prompt of images with no words goes only to a node that offers `chat.images_only.v1` and `agent.attach.v1`;
+/// to a node that lacks either it is refused before it is sent, naming the one missing, while a prompt with words and images still goes
+/// to a node that takes images.
+#[tokio::test]
+async fn agent_images_only_prompts_go_only_to_a_node_that_takes_them() {
+    use agora_protocol::handshake::{AGENT_ATTACH_V1, CHAT_IMAGES_ONLY_V1};
+    use command_request::Command as C;
+    let st = Arc::new(ServerState {
+        support: Support {
+            capabilities: vec![AGENT_ATTACH_V1.into(), CHAT_IMAGES_ONLY_V1.into()],
+            ..support()
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut older, _t1) = node_conn(&st, "n1").await;
+    handshake_offering(&mut older, &[AGENT_ATTACH_V1]).await;
+    let (mut newer, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut newer, &[AGENT_ATTACH_V1, CHAT_IMAGES_ONLY_V1]).await;
+    // Never a node's offer (the node step offers both together); the hub must not lean on that.
+    let (mut odd, _t3) = node_conn(&st, "n3").await;
+    handshake_offering(&mut odd, &[CHAT_IMAGES_ONLY_V1]).await;
+    for (node, name) in [(&mut older, "n1"), (&mut newer, "n2"), (&mut odd, "n3")] {
+        node.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event(name, 1, online(name)),
+        ))
+        .await
+        .unwrap();
+        next_ack(node).await;
+    }
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let prompt = |text: &str| {
+        C::AgentPrompt(v1::AgentPrompt {
+            agent_id: "a1".into(),
+            text: text.into(),
+            attachment_ids: vec![vec![42; 16]],
+        })
+    };
+    client
+        .send(&catalog_request("bare", "n1", prompt("")))
+        .await
+        .unwrap();
+    let reply = response(&mut client).await;
+    assert_eq!(err_code(&reply), "protocol.capability_missing");
+    assert!(format!("{reply:?}").contains(CHAT_IMAGES_ONLY_V1));
+    client
+        .send(&catalog_request("bare", "n3", prompt("")))
+        .await
+        .unwrap();
+    let reply = response(&mut client).await;
+    assert_eq!(err_code(&reply), "protocol.capability_missing");
+    assert!(format!("{reply:?}").contains(AGENT_ATTACH_V1));
+    client
+        .send(&catalog_request("worded", "n1", prompt("look")))
+        .await
+        .unwrap();
+    assert_eq!(
+        node_answers(&mut older, command_ok::Result::Empty(v1::Empty {})).await,
+        prompt("look")
+    );
+    assert_eq!(response(&mut client).await.request_id, "worded");
+    client
+        .send(&catalog_request("bare", "n2", prompt("")))
+        .await
+        .unwrap();
+    assert_eq!(
+        node_answers(&mut newer, command_ok::Result::Empty(v1::Empty {})).await,
+        prompt("")
+    );
+    assert_eq!(response(&mut client).await.request_id, "bare");
+}
+
 #[tokio::test]
 async fn agent_images_are_denied_to_viewers_and_never_queued_for_an_offline_node() {
     use agora_hub::users::Role;

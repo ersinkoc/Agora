@@ -378,6 +378,12 @@ pub const JOB_V1: &str = "job.v1";
 /// own. A window offers to paste, drop or pick an image only for an agent on a node that offers it. Offered by the node; published to windows.
 pub const AGENT_ATTACH_V1: &str = "agent.attach.v1";
 
+/// ADR-0199 Amendment B: this node takes an `AgentPrompt` with images and no text (`attachment_ids` set, `text` empty), and its person's
+/// chat entry for it has empty `text` and its `attachments`. A window lets Send go with images and no words only for an agent on a node
+/// that offers it and `agent.attach.v1`; the hub routes such a prompt only to a node that offers both. Offered by the node (with
+/// `agent.attach.v1`); published to windows.
+pub const CHAT_IMAGES_ONLY_V1: &str = "chat.images_only.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -481,6 +487,7 @@ pub const NAMED: &[&str] = &[
     AGENT_RESOURCES_V1,
     JOB_V1,
     AGENT_ATTACH_V1,
+    CHAT_IMAGES_ONLY_V1,
 ];
 
 /// What one side supports.

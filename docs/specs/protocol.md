@@ -3148,6 +3148,12 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   minutes when space is needed. A terminal upload whose path cannot be safely quoted returns `protocol.invalid_message` (field `path`).
 - `AgentPrompt.attachment_ids` (3, at most 6 of the 16-byte ids): the images that go with the prompt's text, for an agent that takes content
   blocks (ACP `promptCapabilities.image`) or, if it does not, as their paths in the text. A node without the capability ignores the field.
+- A message of images with no words (ADR-0199 Amendment B): a node that offers `chat.images_only.v1` (always with `agent.attach.v1`) takes an
+  `AgentPrompt` whose `text` is empty and whose `attachment_ids` name one image or more; its person's entry has empty `text` and its
+  `attachments`. The hub sends such a prompt only to a node that offers both (`protocol.capability_missing` naming the one it lacks otherwise), and a window
+  lets Send go with images and no words only for an agent on such a node. A prompt with neither text nor images is never valid. An
+  out-of-date client draws such an entry as an empty message until it is updated; the hub cannot hold it back (it relays the conversation's
+  frames without decoding them).
 - Faults, by the codes that exist: a chunk out of order, a repeated index with other facts, a changed `total`, `size` or `mime`, a bad
   `attachment_id` length, an index at or past `total`, or chunk lengths that do not add up to `size` is `protocol.invalid_message` (`field`);
   an agent that does not exist or has ended is `agent.not_found`. New codes: `attach.too_large` (`limit` in MiB), `attach.too_many`
@@ -3163,7 +3169,7 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   (22, `ChatAttachment`: `attachment_id` the 16-byte upload id, `mime` the node's sniffed type `image/png`, `image/jpeg`, `image/gif` or
   `image/webp`, `size` in bytes as the node stored it), on a `CHAT_ROLE_USER` text entry or its queued form only, at most 6, in the prompt's
   order, only once the prompt was given (the entry is replaced in place with them, ADR-0090), never for a prompt taken back. No path or file
-  name. No capability: an older node leaves it empty and an older client ignores it; the text is never empty because of it. The node keeps it with the entry (ring and transcript file) and, reading the file back, keeps at most 6 well-formed
+  name. No capability: an older node leaves it empty and an older client ignores it; the text is never empty because of it, except from a node that offers `chat.images_only.v1` (above). The node keeps it with the entry (ring and transcript file) and, reading the file back, keeps at most 6 well-formed
   ones on a user text entry. The hub relays it inside the conversation's frames without decoding them. A window draws its own copy of an image
   it uploaded (memory only, by id) and elsewhere a placeholder with the type and size; it applies the same bounds before drawing. No command
   reads an image by id, and an id in a conversation is already consumed (`attach.unknown` if named again); a viewer cannot prompt.
