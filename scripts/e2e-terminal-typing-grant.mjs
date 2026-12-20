@@ -103,7 +103,9 @@ try {
   // t-5452: the grant the bar's Allow signed is written down in this browser exactly as the machine then lists it: the same signer,
   // reach and end, and its typing commands as the machine spells them out (ADR-0041 Amendment A), so Extend and the restore card offer
   // it again; one this window ended is no longer written down.
-  const TYPING = ['terminal.input', 'agent.prompt', 'task.dispatch'];
+  // The typing class as a machine lists it: the node's TERMINAL_INPUT (grants.rs), mirrored by the window's TYPING_CLASS (typingGrant.ts);
+  // agent.attach joined it with ADR-0199 (an image sent to an agent is a file written for it).
+  const TYPING = ['terminal.input', 'agent.prompt', 'task.dispatch', 'agent.attach'];
   const records = () => page.evaluate(() => JSON.parse(localStorage.getItem('agora.typing.signed.v1') ?? '[]'));
   const listedAsSigned = async (reach) => {
     await until(() => grantLists.at(-1)?.some((g) => reach.test(g.scope)));
