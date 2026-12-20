@@ -511,13 +511,13 @@ for (const [name, code, budget] of stopCases) {
   await q.page.mouse.click(qb.x + qb.width / 2, qb.y + qb.height / 2);
   await q.page.waitForTimeout(400);
   const inFrame = await q.page.evaluate(() => document.activeElement?.tagName);
-  // Elsewhere: under the window shell the panes are narrower and this point may be a control, so a corner of the pane's own page is
-  // clicked instead. Usage is a place now (ADR-0024 Amendment C S5a), so a saved Usage pane draws "Usage moved" (`data-pane-moved`): a
-  // centered note in a padded page, whose top right corner is plain and takes no click (its left edge is the panes' resize handle). It
-  // was Usage's All plans (`data-usage-all`), and before that the old Usage panel's "Machines" heading (t-10475, 03522e902).
+  // Elsewhere: under the window shell the panes are narrower and this point may be a control, so a corner of the Usage pane's own page
+  // (All plans, `data-usage-all`: its first line is plain words, nothing there takes a click) is clicked instead, at its top right, as its
+  // left edge is the panes' resize handle. t-11609: a saved Usage pane draws Usage again (S5a's "Usage moved" note, c599e4f10, is gone);
+  // before All plans it was the old Usage panel's plain "Machines" heading (t-10475, 03522e902).
   const elsewhere = q.page.locator('[data-pane="p2"]');
-  const moved = elsewhere.locator('[data-pane-moved]').first();
-  if (await q.page.locator('nav.shell-bar').count()) await moved.click({ position: { x: (await moved.boundingBox()).width - 6, y: 6 } });
+  const plans = elsewhere.locator('[data-usage-all]').first();
+  if (await q.page.locator('nav.shell-bar').count()) await plans.click({ position: { x: (await plans.boundingBox()).width - 6, y: 3 } });
   else await elsewhere.click({ position: { x: 20, y: 200 } });
   await q.page.waitForTimeout(600);
   const after = await q.page.evaluate(() => ({ tag: document.activeElement?.tagName, inert: document.querySelector('iframe[data-plugin-frame]')?.inert }));

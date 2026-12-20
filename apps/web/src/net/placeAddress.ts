@@ -13,15 +13,6 @@ export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
 const decode = (s: string | undefined): string | undefined => { if (!s) return undefined; try { return decodeURIComponent(s) || undefined; } catch { return undefined; } };
 const target = (place: PlaceId, item?: string, section?: string): PlaceTarget => ({ place, ...(item === undefined ? {} : { item }), ...(section === undefined ? {} : { section }) });
 
-/** S5 (t-11053): the panes that left Tools for a place of their own, and the place a saved pane of each (browser storage) now points to.
- *  The window never offers them; S3, S4 and S5c each change a line here as their place moves (Map and Usage into Machines, Projects,
- *  Needs you into Home). */
-export const MOVED_PANES: Readonly<Record<string, PlaceId>> = Object.freeze({
-  fleet: 'home', approvals: 'home', tasks: 'board', messages: 'chat', usage: 'usage', map: 'office',
-});
-/** The place a pane of `panel` now points to; none for a panel that is still offered. */
-export const movedPane = (panel: string): PlaceId | undefined => (Object.hasOwn(MOVED_PANES, panel) ? MOVED_PANES[panel] : undefined);
-
 /** The new address of each old one, once its place has moved (S3 to S5); until then the shell writes `addressOfPlace`'s (the old ones keep landing). */
 export const NEW_ADDRESS: Readonly<Record<string, string>> = {
   '#/needs': '#/home', '#/approvals': '#/home/needs', '#/board': '#/projects', '#/changes': '#/projects', '#/messages': '#/chat',

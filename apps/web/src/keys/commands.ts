@@ -4,7 +4,7 @@
 // keybindings file names them.
 import type { PaletteGroup } from '../components/CommandPalette';
 import type { IconName } from '../components/Icon';
-import { GLOBAL_PANEL_COMMANDS, PHONE_SCREEN_PANELS, TOOL_PANELS } from '../layout/panels';
+import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS } from '../layout/panels';
 import { PRESETS } from '../layout/engine';
 import { type Binding, type Stroke, parseBinding, strokeText } from './strokes';
 
@@ -46,6 +46,8 @@ const TOOL_ICON: Record<(typeof TOOL_PANELS)[number], IconName> = { terminal: 't
 const n9 = Array.from({ length: 9 }, (_, i) => i + 1);
 const n6 = n9.slice(0, 6);
 
+// t-11609: each pane a panel command opens, with the icon its place has (Preview its own).
+const PANEL_ICON: Partial<Record<string, IconName>> = { fleet: 'home', approvals: 'bell', tasks: 'board', messages: 'chat', usage: 'gauge', preview: 'monitor', map: 'map', theme: 'palette' };
 export const COMMANDS: readonly CommandDef[] = [
   { id: 'palette.open', label: 'palette-title', group: 'actions', icon: 'search', context: 'anywhere', keys: ['ctrl+k', 'meta+k', 'ctrl+shift+k'], notInPalette: true },
   { id: 'attention.next', label: 'palette-next-attention', group: 'go', icon: 'bell', context: 'anywhere', keys: ['n'] },
@@ -56,9 +58,8 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'project.start-here', label: 'palette-project-start-here', group: 'actions', icon: 'plus', context: 'list', keys: ['a'], notInPalette: true },
   { id: 'helper.start', label: 'palette-start-helper', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   ...TOOL_PANELS.map((p): CommandDef => ({ id: `tool.${p}`, label: `palette-open-${p}`, group: 'actions', icon: TOOL_ICON[p], context: 'window', keys: [] })),
-  ...GLOBAL_PANEL_COMMANDS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: id === 'preview' ? 'monitor' : 'layout', context: 'anywhere', keys: [] })),
-  // S5 (t-11053): offered only on a phone, where they open its own screens (App), until S7.
-  ...PHONE_SCREEN_PANELS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: 'layout', context: 'anywhere', keys: [] })),
+  // A pane's row says it is a pane ("Projects pane"): the palette also lists the place of the same name (t-11609).
+  ...GLOBAL_PANEL_COMMANDS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label: 'panel-as-pane', args: { name: label }, group: 'actions', icon: PANEL_ICON[id] ?? 'layout', context: 'anywhere', keys: [] })),
   { id: 'clipboard.open', label: 'clipboard-window-title', group: 'actions', icon: 'copy', context: 'anywhere', keys: [] },
   { id: 'terminal.new', label: 'palette-new-terminal', group: 'actions', icon: 'terminal', context: 'window', keys: [] },
   { id: 'go.machines', label: 'palette-go-machines', group: 'go', icon: 'machine', context: 'anywhere', keys: [] },

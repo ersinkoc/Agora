@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// agora-ac's n1 on t-3703 S5: in the window shell Home is a place of its own, so a stored agents-overview (Home) pane is not drawn, but
-// it stays in the saved workspace.
+// agora-ac's n1 on t-3703 S5: in the window shell Home is a place of its own, so the agents-overview (Home) pane a window nobody arranged
+// opens on is not drawn, but it stays in the saved workspace. t-11609 (the maintainer, 2026-12-19): one the person put in their own layout
+// is drawn, beside the place.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,15 +43,27 @@ const draw = () => act(() => root.render(<Console agents={agents} machines={[]} 
   onOpen={() => {}} link="live" />));
 const storedPanels = () => panesOf(loadWorkspace().ws.layout.root).map((p) => p.panel).sort();
 
+const overviewBeside = (touched: boolean) => saveWorkspace({ ws: { ...workspaceOf({ version: LAYOUT_VERSION, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [
+  { type: 'pane', id: 'p1', panel: 'fleet' }, { type: 'pane', id: 'p2', panel: 'agent', bind: { agent: 'n1/a' } },
+] } }), focus: 'p1' }, touched });
+
 describe('a stored agents-overview pane under the window shell', () => {
-  it('is not drawn, and stays in the saved workspace', async () => {
-    saveWorkspace({ ws: { ...workspaceOf({ version: LAYOUT_VERSION, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [
-      { type: 'pane', id: 'p1', panel: 'fleet' }, { type: 'pane', id: 'p2', panel: 'agent', bind: { agent: 'n1/a' } },
-    ] } }), focus: 'p1' }, touched: true });
+  it('is drawn when the person arranged the layout', async () => {
+    overviewBeside(true);
+    draw();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(document.querySelector('main[data-place="agents"]')).not.toBeNull();
+    expect(document.querySelector('#pane-p1 .fleet-summary')).not.toBeNull();
+    expect(storedPanels()).toEqual(['agent', 'fleet']);
+  });
+
+  it('is not drawn in a layout nobody arranged, and stays in the saved workspace', async () => {
+    overviewBeside(false);
     draw();
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(document.querySelector('main[data-place="agents"]')).not.toBeNull();
     expect(document.querySelector('.fleet-summary')).toBeNull();
-    expect(storedPanels()).toEqual(['agent', 'fleet']);
+    // The window still opens the first agents beside it until the person arranges it.
+    expect(storedPanels()).toContain('fleet');
   });
 });

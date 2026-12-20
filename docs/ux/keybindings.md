@@ -46,8 +46,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `project.start-here` | On a focused project row in the left list: start its usual agent, as its + does (not in the palette, which lists "Start an agent in <project>" for each project instead; [`sidebar-projects.md`](sidebar-projects.md)) | A |
 | `helper.start` | Start Helper (ADR-0096; in the palette with the default ready agent's name, and one more entry per other ready agent; not offered to a viewer or without a usable preset) | none |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | Open the tool beside | none |
-| `panel.preview` | Open Preview beside or bring it forward | none |
-| `panel.tasks`, `panel.messages`, `panel.usage` | On a phone only: open its Projects, Team chat or Usage screen (until S7; the window reaches them as places, ADR-0024 Amendment C) | none |
+| `panel.fleet`, `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map`, `panel.theme` | Open the panel as a pane in Agents, beside, or bring it forward ("Overview pane", "Needs you pane", … "Theme pane": each also has its place, t-11609). On a phone, `panel.tasks`, `panel.messages` and `panel.usage` open its Projects, Team chat and Usage screens | none |
 | `machines.allow`, `window.lock`, `link.reconnect` | Allow a new machine to join, Lock, Reconnect | none |
 | `language.system`, `language.en`, `language.tr` | Language | none |
 | `theme.editor`, `plugins.open` | Edit theme, Plugins | none |

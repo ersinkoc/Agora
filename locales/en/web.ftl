@@ -1955,9 +1955,6 @@ layout-panel-agent = Agent
 layout-show-agent-itself = This agent
 layout-panel-empty = Empty pane
 layout-panel-unknown = Unknown panel “{ $id }”: this window cannot show it.
-layout-pane-moved-title = { $name } moved
-layout-pane-moved-line = It has its own place now: { $where }.
-layout-pane-moved-open = Open { $where }
 layout-panel-plugin = Plugin panel
 layout-panel-plugin-safe = Plugins are off in safe mode. Leave safe mode to see this panel.
 layout-panel-plugin-missing = This plugin is not added in this window. Add it in Plugins to see its panel here.
@@ -3419,6 +3416,8 @@ palette-open-terminal = Open the terminal beside
 palette-open-changes = Open Changes beside
 palette-open-files = Open Files beside
 palette-open-manager = Open the File manager beside
+# The palette's row for a pane of a subject that also has a place ("Projects pane"); $name is the pane's name.
+panel-as-pane = { $name } pane
 palette-new-terminal = Start a new terminal
 pane-new-terminal = New terminal
 # t-2935: an agent pane's header chips that have no room leave the row; one chip names how many and opens a menu of them.

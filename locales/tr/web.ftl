@@ -1873,9 +1873,6 @@ layout-show-agent-itself = Bu ajan
 layout-panel-agent = Ajan
 layout-panel-empty = Boş bölme
 layout-panel-unknown = Bilinmeyen panel “{ $id }”: bu pencere onu gösteremiyor.
-layout-pane-moved-title = { $name } taşındı
-layout-pane-moved-line = Artık kendi yeri var: { $where }.
-layout-pane-moved-open = Git: { $where }
 layout-panel-plugin = Eklenti paneli
 layout-panel-plugin-safe = Güvenli kipte eklentiler kapalı. Bu paneli görmek için güvenli kipten çıkın.
 layout-panel-plugin-missing = Bu eklenti bu pencerede eklenmemiş. Panelini burada görmek için Eklentiler'den ekleyin.
@@ -3253,6 +3250,8 @@ palette-open-terminal = Terminali yanında aç
 palette-open-changes = Değişiklikleri yanında aç
 palette-open-files = Dosyaları yanında aç
 palette-open-manager = Dosya yöneticisini yanında aç
+# Yeri de olan bir konunun bölmesi için paletteki satır ("Projeler bölmesi"); $name bölmenin adı.
+panel-as-pane = { $name } bölmesi
 palette-new-terminal = Yeni terminal başlat
 pane-new-terminal = Yeni terminal
 # t-2935: an agent pane's header chips that have no room leave the row; one chip names how many and opens a menu of them.

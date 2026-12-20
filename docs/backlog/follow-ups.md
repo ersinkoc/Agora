@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The dark theme's bright black is 4.06:1 on the terminal's background** (t-11609's axe run, 2026-12-20). `look.ts`'s dark ANSI
+  palette gives bright black `#71717a` on `#0b0b10`, under WCAG AA's 4.5:1 for 12 px text; axe flags it in the theme editor's terminal
+  sample (`themes/TerminalSample.tsx`), and a terminal draws it the same way (comments, dim prompts). e2e-place-panes leaves the sample
+  out of its check for now. Lift bright black (and check the light palette's) with the terminal's own contrast rule, and drop that exclusion.
 - **e2e-plugin-sandbox once missed a navigating plugin's start report** (t-11652, agent-279, blackview Chromium, 2026-12-20). In 1 of 7
   runs the check "a plugin frame navigating itself to the hub's /api/session…" failed only because the plugin's `started` report did
   not reach the window within `report`'s 6 s; the frame was empty as in every other run, so no sandbox rule broke. The line now prints

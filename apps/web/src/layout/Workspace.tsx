@@ -4,9 +4,7 @@ import { assignMachineColours, knownMachineIds, machineColourVar, useMachineColo
 import { t } from '../i18n';
 import { agentKind, endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
-import { AgentAvatar, Button, EmptyState, RoleBadge, StateRing, StatusMark, StatusPill } from '../components/kit';
-import type { PlaceId } from '../shell/place';
-import { movedPane } from '../net/placeAddress';
+import { AgentAvatar, RoleBadge, StateRing, StatusMark, StatusPill } from '../components/kit';
 import { ProjectFolder } from '../components/ProjectMark';
 import { folderNameOf } from '../net/fleet';
 import { useProjectColourOf } from '../net/projectColour';
@@ -114,12 +112,9 @@ export interface WorkspaceProps {
   welcome: ReactNode;
   /** What the + button of a tab group offers (start an agent, a terminal, the tools beside the agent in focus). */
   plusItems?: () => MenuItem[];
-  /** The window shell's places (ADR-0024 Amendment C, S5): a saved pane of a subject that has its own place now opens as the empty pane
-   *  with a way there. Without the shell (the old frame, until S6) such a pane still draws its panel. */
-  placeLinks?: { readonly name: (place: PlaceId) => string; readonly open: (place: PlaceId) => void };
 }
 
-export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state, sources, actions, terminalFor, welcome, plusItems, placeLinks }: WorkspaceProps) {
+export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state, sources, actions, terminalFor, welcome, plusItems }: WorkspaceProps) {
   const host = useRef<HTMLDivElement>(null);
   // t-3977 (the pane strip): what the agent's own row offered now sits in the pane's ⋯ (Close agent, its last reply, its sounds). Ending
   // an agent is offered only where the window's actions can (never because the app provides it around the workspace).
@@ -611,8 +606,6 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const def = panels.get(p.panel);
     const unknown = <Note>{missingNote(p.panel)}</Note>;
     if (!def) return unknown;
-    const away = placeLinks && !def.plugin ? movedPane(p.panel) : undefined;
-    if (away) return moved(away, panelLabel(p.panel));
     if (def.kind === 'chooser') return lone ? welcome : picker(p);
     if (def.binds === 'agent' && !a) {
       if (followed === 'attention') return <Note>{t('attention-empty')}</Note>;
@@ -624,18 +617,6 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     return def.streams && a && !narrow
       ? <TerminalPluginLinkContext.Provider value={openPluginLink(p.id, a.id)}>{body}</TerminalPluginLinkContext.Provider>
       : body;
-  };
-
-  // S5 (t-11053): a saved pane of a subject that left Tools for its own place says where it went, with one way there (the kit's
-  // EmptyState, agent-272's read). Closing the pane, or choosing another panel from its bar, is as for any pane.
-  const moved = (place: PlaceId, name: string) => {
-    const where = placeLinks?.name(place) ?? '';
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto p-4" data-pane-moved={place}>
-        <EmptyState icon="layout" title={t('layout-pane-moved-title', { name })} line={t('layout-pane-moved-line', { where })}
-          action={<Button variant="primary" onClick={() => placeLinks?.open(place)}>{t('layout-pane-moved-open', { where })}</Button>} />
-      </div>
-    );
   };
 
   const picker = (pane: Pane) => {

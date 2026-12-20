@@ -254,7 +254,7 @@ navigation (place → item; a tab is a section of the item, not a level), and al
 - C1: concept A.
 - C2: Projects / Projeler replaces Board / Pano.
 - C3: the right sidebar keeps only Needs you and Clipboard.
-- C4: the place panes leave Tools and the pane chooser.
+- C4: the place panes leave Tools and the pane chooser (reversed 2026-12-19, see Changed below).
 - C5: the phone's bottom bar becomes Home, Agents, Projects, Team chat, Machines.
 
 **Changed** (the maintainer, 2026-12-19 evening, relayed by agent-224, t-11613): "the right sidebar, you deleted everything; we said
@@ -273,3 +273,10 @@ polish and you deleted features and screens." So:
   Needs you group opens a page of every request as a full card, beside the one-at-a-time queue. Q5: Home's right sidebar starts open
   again. Q2, Q3, Q4 and Q6 stay as they are: Changes stays a tab, the raw channel rows and the phone's machine figures stay out, and
   the old frame stays gone. The record is `docs/reviews/2026-12-19-amendment-bc-before-now.md`, section 4.
+
+**Build notes.**
+
+- 2026-12-20, t-11609 (C4 reversed by the maintainer, 2026-12-19: places keep their own place and are also offered as panes). Every
+  global panel is a pane again: Overview, Needs you, Projects, Team chat, Usage, Preview, Map and Theme, in Show…, the pane chooser,
+  the + menu, Tools ▾ and the palette, where its row reads "<name> pane" so it stands apart from the place's own row. A saved layout that
+  holds one draws it, with no "moved" note. The Overview pane of a window nobody arranged stays hidden, since Home is its place.

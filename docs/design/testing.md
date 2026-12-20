@@ -45,6 +45,7 @@ machine-away views, the card design editor, task numbers (Board, details, Team c
 | Lock (the agents keep running; a reload stays signed out) | `e2e-live-controls` | shell | yes, and WebKit |
 | Board's Add task on a shared board | `e2e-live-controls` | shell | yes, and WebKit |
 | Moving a pane by pointer (Chromium and WebKit) | `e2e-pane-move` | default | yes |
+| Map, the theme editor and every place's subject as panes (a tab, a split, Tools ▾, +, the palette, after a reload) | `e2e-place-panes` | shell | yes |
 | A chat's message box in a crowded window | `e2e-pane-composer` | default | yes, and WebKit |
 | The Agents list, tabs and file rows without a bar on one side, in a narrow pane and on a touch screen | `e2e-explorer-no-bars` (built demo) | shell | WebKit only |
 | A pane's tabs with whole names, or behind **+N**, from 1100 to 1920 px | `e2e-tab-names` (demo) | shell | yes, and WebKit |

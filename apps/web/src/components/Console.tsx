@@ -91,7 +91,7 @@ import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type Shel
 const MAX_AUTO_PINNED = 4;
 // The tools' and panels' icons in the menus (t-3977), as the palette draws them (keys/commands.ts).
 const TOOL_MENU_ICON: Record<(typeof TOOL_PANELS)[number], IconName> = { terminal: 'terminal', changes: 'diff', files: 'files', manager: 'folder' };
-const PANEL_MENU_ICON: Partial<Record<string, IconName>> = { approvals: 'bell', tasks: 'board', messages: 'chat', usage: 'gauge', preview: 'monitor', map: 'map' };
+const PANEL_MENU_ICON: Partial<Record<string, IconName>> = { fleet: 'home', approvals: 'bell', tasks: 'board', messages: 'chat', usage: 'gauge', preview: 'monitor', map: 'map', theme: 'palette' };
 // The icon rail of the right panel (rem, so it grows with the text size like the rail itself, `w-11`), always there; the panel's own width comes on top when it is open.
 // The workspace without its agents-overview (Home) panes: what the shell draws of it.
 function withoutHomePanes(ws: WorkspaceState): WorkspaceState {
@@ -195,18 +195,22 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // t-4151: when the link last stopped being live, so the shell's offline card says how old the view is; back to live forgets it.
   const [offlineSince, setOfflineSince] = useState<number | undefined>(undefined);
   useEffect(() => { setOfflineSince((was) => (link === 'live' ? undefined : was ?? Date.now())); }, [link]);
-  // Home is a place. Keep saved workspaces intact while hiding their old overview panes.
-  const ws = useMemo(() => withoutHomePanes(stored.ws), [stored.ws]);
+  // Home is a place, so the Overview pane a window nobody arranged opens on (`homeWorkspace`) is hidden. t-11609: one the person put
+  // in their own layout (Show…, the + menu, the palette, or a layout they arranged before) is drawn, beside the place.
+  const ws = useMemo(() => (stored.touched ? stored.ws : withoutHomePanes(stored.ws)), [stored]);
   // Every layout change goes through the reducer. One the user makes (not focusing or switching tabs) marks the window as
   // arranged by them: agents stop opening on their own.
   // The panes a close takes are noted first, for Reopen closed tab (t-3729), from the workspace as it is now (never inside the updater,
   // which React may run twice).
   const wsNow = useRef(ws);
   wsNow.current = ws;
+  // A change acts on the workspace as drawn, so the hidden Overview pane of a window nobody arranged goes once anything changes.
   const dispatch = useCallback((a: Action, byUser = true) => { rememberClosed(wsNow.current, a); setStored((cur) => {
-    const next = reduce(cur.ws, a);
-    const touched = cur.touched || (byUser && next !== cur.ws && a.type !== 'focus' && a.type !== 'activate');
-    return next === cur.ws && touched === cur.touched ? cur : { ws: next, touched };
+    const base = cur.touched ? cur.ws : withoutHomePanes(cur.ws);
+    const next = reduce(base, a);
+    if (next === base) return cur;
+    const touched = cur.touched || (byUser && a.type !== 'focus' && a.type !== 'activate');
+    return { ws: next, touched };
   }); }, []);
   useEffect(() => { saveWorkspace(stored, undefined, 200); }, [stored]);
   const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string; section?: string }>(() =>
@@ -243,11 +247,6 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     // widening into the window: the phone's cut-off is the shell's narrow one, 699 px) is App's to open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // S5 (t-11053): where a saved pane of a subject that has its own place points (its place's name, and going there).
-  const movedPlaces = useMemo(() => ({
-    name: (place: PlaceId) => { const p = PLACES.find((x) => x.id === place); return p ? t(p.labelKey) : ''; },
-    open: (place: PlaceId) => goPlace(place),
-  }), [goPlace]);
   const [selection, setSelection] = useState<string | undefined>();
   const [localProject, setLocalProject] = useState('');
   const selectedProject = projectScope?.selected;
@@ -616,8 +615,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     showMachine: (a) => agentMenuRef.current.showMachine?.(a),
   }), [canRestart]);
   const workspaceView = (actions: HostActions) => <Workspace ws={ws} dispatch={dispatch} fleet={fleet} bindings={bindings} narrow={narrow} panels={panels}
-    state={panelState} sources={panelSources} actions={actions} terminalFor={terminalFor} plusItems={plusItems} welcome={welcome}
-    placeLinks={movedPlaces} />;
+    state={panelState} sources={panelSources} actions={actions} terminalFor={terminalFor} plusItems={plusItems} welcome={welcome} />;
   // t-3974 (2): the shell's top bar offers the layout menu too, as a button and inside its "More" menu, with one set of dialogs.
   const shellLayout = useLayoutMenu({ ws, dispatch, agents: presetAgents, onReset: resetLayout, narrow });
   const [themeAsked, setThemeAsked] = useState(0);
