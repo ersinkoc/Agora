@@ -5,7 +5,7 @@ import type { AgentTileModel } from '../model';
 import { openHubInBrowser } from '../net/desktopBrowser';
 import { closeMirror, openMirror } from '../net/desktopMirror';
 import { inDesktopApp } from '../net/desktopNotify';
-import { entryUrl, mirrorUrl, originUrl, previewErrorKey, type Forward } from '../net/preview';
+import { SUGGESTIONS_PER_MACHINE, entryUrl, mirrorUrl, newestPerMachine, originUrl, previewErrorKey, type Forward } from '../net/preview';
 import { PublicNames, viaWayIn } from '../net/wayIn';
 import type { MachineModel } from '../net/view';
 import { visible } from '../net/view';
@@ -80,6 +80,8 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   // was refused) sends previews to the person's browser as before (ADR-0048 Amendment B).
   const desktop = useMemo(() => inDesktopApp(), []);
   const [mirrorFailed, setMirrorFailed] = useState(false);
+  // The machines whose suggestions the person asked to see all of (the others show their newest few).
+  const [expandedMachines, setExpandedMachines] = useState<ReadonlySet<string>>(() => new Set());
 
   // Entering the forward in view (again when it changes): a fresh ticket, single use.
   const currentRef = useRef(current);
@@ -315,11 +317,14 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     </form>
   );
 
+  const { shown: shownSuggestions, hidden: hiddenSuggestions } = newestPerMachine(state.suggestions, SUGGESTIONS_PER_MACHINE, expandedMachines);
   const suggestions = state.suggestions.length > 0 && (
     <ul className="preview-suggestions" aria-label={t('preview-suggestions')}>
-      {[...state.suggestions].reverse().map((s) => {
+      {shownSuggestions.flatMap((s, at) => {
         const existing = matchingForward(s.node, s.port);
-        return (
+        const last = shownSuggestions[at + 1]?.node !== s.node;
+        const hiddenOfNode = last ? hiddenSuggestions.get(s.node) : undefined;
+        return [(
           <li key={`${s.node}:${s.port}`} className="preview-suggestion">
             <span className="preview-suggestion__text">
               {s.agentId && agentName(s.agentId)
@@ -337,7 +342,13 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
               {t('preview-suggestion-dismiss')}
             </Button>}
           </li>
-        );
+        ), ...(hiddenOfNode ? [(
+          <li key={`more:${s.node}`} className="preview-suggestion preview-suggestion--more">
+            <Button size="sm" variant="ghost" onClick={() => setExpandedMachines((m) => new Set(m).add(s.node))}>
+              {t('preview-suggestions-more', { count: hiddenOfNode, machine: machineName(s.node) })}
+            </Button>
+          </li>
+        )] : [])];
       })}
     </ul>
   );

@@ -553,6 +553,8 @@
   .preview-open > button { grid-column: 2; justify-self: start; }
   .preview-suggestions, .preview-others { @apply m-0 grid list-none gap-2 p-0; }
   .preview-suggestion, .preview-other { @apply flex flex-wrap items-center justify-between gap-2 rounded-s border border-line bg-surface-1 px-3 py-2; font-size: var(--text-caption); }
+  /* A machine's "N more": a list control, not a card of its own. */
+  .preview-suggestion--more { @apply border-0 bg-transparent p-0; }
   .preview-suggestion__text { @apply min-w-0 flex-1 break-words; }
   .fleet-group { @apply grid min-w-0 gap-2.5; content-visibility: auto; contain-intrinsic-size: auto 10rem; }
   .fleet-group__head { @apply flex flex-wrap items-center gap-x-2 gap-y-0.5; }

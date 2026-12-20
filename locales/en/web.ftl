@@ -1799,6 +1799,7 @@ preview-suggested-started = { $agent } started a server on port { $port } ({ $ma
 # ADR-0196 (B): a program of the agent asked to open an address on its machine's own loopback.
 preview-suggested-open = { $agent } wants to open port { $port } ({ $machine })
 preview-suggestion-dismiss = Dismiss
+preview-suggestions-more = { $count } more on { $machine }
 preview-suggestion-new = New suggestion
 preview-suggestion-dismiss-port = Dismiss the suggestion for port { $port } on { $machine }
 # t-10944: one line in the agent's own pane: a server it started, with Preview (opens the Preview pane, never the port itself).

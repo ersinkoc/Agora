@@ -40,6 +40,36 @@ export interface PreviewSuggestion {
   fromOpen?: boolean;
 }
 
+/** How many suggestions a machine shows before "N more" (t-11655: a machine whose agents ran many test servers showed a wall of them). */
+export const SUGGESTIONS_PER_MACHINE = 5;
+
+/**
+ * The suggestions of agents that still run: an agent that ended took its servers with it, so a card for one is a dead port. A card
+ * whose agent this window does not know (a machine's own notice names none, or the agent is not listed yet) stays.
+ */
+export function ofRunningAgents(list: readonly PreviewSuggestion[], running: (agentId: string) => boolean | undefined): PreviewSuggestion[] {
+  return list.filter((s) => !s.agentId || running(s.agentId) !== false);
+}
+
+/**
+ * Newest first, at most `per` for each machine (all of them for a machine in `expanded`), and how many each machine left out. A
+ * machine's cards stay together, the machine with the newest card first, so its "N more" can follow its last card.
+ */
+export function newestPerMachine(list: readonly PreviewSuggestion[], per: number, expanded: ReadonlySet<string>): { shown: PreviewSuggestion[]; hidden: Map<string, number> } {
+  const newest = [...list].sort((a, b) => b.atMs - a.atMs);
+  const taken = new Map<string, number>();
+  const hidden = new Map<string, number>();
+  const shown: PreviewSuggestion[] = [];
+  for (const s of newest) {
+    const n = taken.get(s.node) ?? 0;
+    if (n < per || expanded.has(s.node)) { shown.push(s); taken.set(s.node, n + 1); }
+    else hidden.set(s.node, (hidden.get(s.node) ?? 0) + 1);
+  }
+  const order = [...new Set(shown.map((s) => s.node))];
+  shown.sort((a, b) => order.indexOf(a.node) - order.indexOf(b.node));
+  return { shown, hidden };
+}
+
 type ForwardWire = { forwardId?: string | null; port?: number | null; openedAtMs?: unknown; expiresAtMs?: unknown; creator?: string | null; state?: number | null };
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0) || 0);
 

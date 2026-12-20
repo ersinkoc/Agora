@@ -159,6 +159,19 @@ describe('the Preview pane', () => {
 
   // ADR-0088 Amendment B: a suggestion without a note (the machine noticed the agent's server) says the agent started a server; one
   // with a note keeps the agent's words. Dismiss hides the card and never opens anything.
+  it('shows the newest five suggestions of a machine, and the rest after "N more" (t-11655)', async () => {
+    const list = Array.from({ length: 8 }, (_, i) => ({ node: 'mac', agentId: '', port: 4000 + i, note: '', atMs: i + 1 }));
+    await render(state({ suggestions: list }), actions());
+    const ports = () => [...host.querySelectorAll('.preview-suggestion__text')].map((el) => el.textContent ?? '');
+    expect(ports()).toHaveLength(5);
+    expect(ports()[0]).toContain('4007');
+    expect(ports().join(' ')).not.toContain('4002');
+    expect(button('3 more on mac')).toBeDefined();
+    await act(async () => { button('3 more on mac')?.click(); });
+    expect(ports()).toHaveLength(8);
+    expect(button('3 more on mac')).toBeUndefined();
+  });
+
   it("says an agent started a server when there is no note, and dismisses a card without opening", async () => {
     const dismiss = vi.fn();
     const seen = vi.fn();

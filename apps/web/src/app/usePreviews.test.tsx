@@ -171,3 +171,19 @@ it('keeps what the pane has shown per machine, since their clocks differ', async
   await act(async () => { root.render(<Probe api={api} live={live} nodes="fast,slow" />); });
   expect(got?.state.unseen).toBe(true);
 });
+
+it('does not list a suggested port of an agent that ended, and keeps those of agents it does not know (t-11655)', async () => {
+  const api = { command: vi.fn() } as unknown as Live;
+  const live = {
+    forwards: [],
+    agents: new Map([['laptop/agent-1', { running: true }], ['laptop/agent-2', { running: false }]]),
+    previewSuggestions: [
+      { node: 'laptop', agentId: 'laptop/agent-1', port: 3000, note: '', atMs: 1 },
+      { node: 'laptop', agentId: 'laptop/agent-2', port: 3001, note: '', atMs: 2 },
+      { node: 'laptop', agentId: 'laptop/agent-9', port: 3002, note: '', atMs: 3 },
+      { node: 'laptop', agentId: '', port: 3003, note: '', atMs: 4 },
+    ],
+  } as unknown as View;
+  await act(async () => { root.render(<Probe api={api} live={live} nodes="" />); });
+  expect(got?.state.suggestions.map((s) => s.port)).toEqual([3000, 3002, 3003]);
+});

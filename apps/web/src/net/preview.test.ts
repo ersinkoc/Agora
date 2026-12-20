@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { toHex } from './approval';
-import { applyForward, askEntry, entryUrl, forwardOf, originUrl, previewErrorKey, previewOpenMessage, signPreviewOpen } from './preview';
+import { applyForward, askEntry, entryUrl, forwardOf, newestPerMachine, ofRunningAgents, originUrl, previewErrorKey, previewOpenMessage, signPreviewOpen, type PreviewSuggestion } from './preview';
 
 type Vector = { name: string; node: string; port: number; expires_seconds: number; nonce: string; expires: number; hex: string };
 const doc = JSON.parse(readFileSync('../../schema/fixtures/signing/preview-action-v1.json', 'utf8')) as { cases: Vector[] };
@@ -52,5 +52,30 @@ describe('previews', () => {
     expect(previewErrorKey('preview.port_refused', 'not_loopback')).toBe('preview-error-not-listening');
     expect(previewErrorKey('preview.port_refused', 'denied')).toBe('preview-error-denied');
     expect(previewErrorKey('something.new')).toBe('preview-error-other');
+  });
+});
+
+describe('what the Preview pane lists as suggested apps (t-11655)', () => {
+  const s = (node: string, port: number, atMs: number, agentId = ''): PreviewSuggestion => ({ node, agentId, port, note: '', atMs });
+
+  it('drops the suggestions of an agent that ended, keeps those of a running or an unknown one and the machine\'s own', () => {
+    const list = [s('n', 3000, 1, 'n/agent-1'), s('n', 3001, 2, 'n/agent-2'), s('n', 3002, 3, 'n/agent-3'), s('n', 3003, 4)];
+    const running = (id: string) => ({ 'n/agent-1': true, 'n/agent-2': false })[id];
+    expect(ofRunningAgents(list, running).map((x) => x.port)).toEqual([3000, 3002, 3003]);
+  });
+
+  it('shows the newest five of a machine first, says how many it left out, and shows all of a machine that was asked for', () => {
+    const list = Array.from({ length: 8 }, (_, i) => s('a', 4000 + i, i + 1)).concat([s('b', 5000, 100), s('b', 5001, 50)]);
+    const cut = newestPerMachine(list, 5, new Set());
+    expect(cut.shown.map((x) => x.port)).toEqual([5000, 5001, 4007, 4006, 4005, 4004, 4003]);
+    expect([...cut.hidden]).toEqual([['a', 3]]);
+    const all = newestPerMachine(list, 5, new Set(['a']));
+    expect(all.shown).toHaveLength(10);
+    expect(all.hidden.size).toBe(0);
+  });
+
+  it('keeps a machine\'s cards together, so its "more" follows its last card', () => {
+    const list = [s('a', 1, 10), s('b', 2, 9), s('a', 3, 8), s('b', 4, 7)];
+    expect(newestPerMachine(list, 5, new Set()).shown.map((x) => x.port)).toEqual([1, 3, 2, 4]);
   });
 });

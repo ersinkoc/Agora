@@ -1723,6 +1723,7 @@ preview-suggested-machine = { $machine } üzerinde { $port } portu bildirildi
 preview-suggested-started = { $agent }, { $port } portunda bir sunucu başlattı ({ $machine })
 preview-suggested-open = { $agent }, { $port } portunu açmak istiyor ({ $machine })
 preview-suggestion-dismiss = Kapat
+preview-suggestions-more = { $machine } makinesinde { $count } tane daha
 preview-suggestion-new = Yeni öneri
 preview-suggestion-dismiss-port = { $machine } üzerindeki { $port } portu önerisini kapat
 preview-notice-started = { $port } portunda bir sunucu başlattı
