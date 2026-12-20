@@ -374,7 +374,11 @@ job-unknown = There is no such job on this machine, or it has already ended.
 job-not_yours = This job belongs to another agent.
 job-refused = This job cannot run here as asked ({ $reason }).
 attach-too_large = This image is too large: the most is { $limit } MB for one image, or for all the images an agent holds.
-attach-too_many = A message can carry at most { $limit } images.
+attach-too_many = { $limit ->
+        [16] This agent has { $limit } image uploads in progress. Wait for one to finish and try again.
+        [64] This agent already has { $limit } images. Start another agent to send more.
+       *[other] A message can carry at most { $limit } images.
+    }
 attach-type_unsupported = Only PNG, JPEG, GIF and WebP images can be attached.
 attach-unknown = An image of this message was not received whole or is no longer kept. Attach it again.
 flow-stale_version = The flow has changed since this was sent. Look at it again.

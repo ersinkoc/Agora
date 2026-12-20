@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **When can a chat agent release an image sent inline?** (decision, ADR-0199, t-11700, 2026-12-20). A consumed image still
+  counts toward the agent's 32 MiB and 64 files until the agent ends. Decide whether to reclaim space after the adapter confirms
+  delivery of the image bytes. A queued prompt still needs its file. Keep completed chunk retries idempotent and retain files
+  sent by path for the life of the agent.
 - **A project's Tasks on the phone stacks two underlined rows** (S7b, t-11055, agent-272's read N2, 2026-12-20; polish, no block). The project's tab
   row and, right under it, the board's column chips (Backlog 2, Doing 2…) are both underlined tab rows, so they read alike. The column chips
   could take the kit's filled chip so the two rows read differently.

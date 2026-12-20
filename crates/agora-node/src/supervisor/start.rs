@@ -294,6 +294,7 @@ impl Supervisor {
                     let skills =
                         self.adapter_skills(&id, &project, &kind, config::SharedLaunch::Fresh);
                     let (sandbox, git_config) = self.adapter_sandbox_with(
+                        Some(&id),
                         &project,
                         &kind,
                         &worktree,
@@ -934,6 +935,7 @@ impl Supervisor {
                         config::SharedLaunch::Fresh,
                     );
                     let (sandbox, git_config) = self.adapter_sandbox_with(
+                        Some(&id),
                         &project.to_string(),
                         &req.kind,
                         &worktree,

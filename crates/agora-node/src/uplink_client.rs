@@ -58,6 +58,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agent.set_model",
     // ADR-0090: chat entries that change in place (tool calls and plans, with status, output, thinking, permissions and queued
     // prompts), `AgentPromptResult`, `AgentSetConfig`, `AgentCancelTurn` and `AgentCommands`: each is handled by this node.
+    agora_protocol::handshake::AGENT_ATTACH_V1,
     "chat.rich",
     "agent.set_config",
     "agent.cancel_turn",

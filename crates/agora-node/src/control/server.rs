@@ -250,6 +250,7 @@ pub(super) fn handle_request(
     let before_idempotency = match &req.command {
         Some(
             cmd @ (Cmd::AgentDefaultLogin(_)
+            | Cmd::AgentAttach(_)
             | Cmd::AgentPromptBound(_)
             | Cmd::AgentPromptBoundStatus(_)
             | Cmd::AgentRestart(_)

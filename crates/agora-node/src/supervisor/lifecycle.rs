@@ -246,6 +246,7 @@ impl Supervisor {
             .first()
             .is_some_and(|p| agora_platform::is_scope_helper(p));
         if let Some(profile) = &mut cfg.sandbox {
+            self.grant_attachments(id, profile);
             profile.read.extend(extras.read.iter().cloned());
             // Only the node's executable and its own launcher files, never the home or bin directory.
             if let Some(browser) = self.browser.as_ref().filter(|_| extras.socket.is_some()) {

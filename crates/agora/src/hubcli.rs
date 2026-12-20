@@ -22,12 +22,15 @@ use crate::{home, Opts, Say};
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
-/// takes it out of here and adds it to `HUB_CAPABILITIES`. None now: ADR-0170's `agent.start_grant.v1` left with t-5861 step 3 (the
+/// takes it out of here and adds it to `HUB_CAPABILITIES`. ADR-0170's `agent.start_grant.v1` left with t-5861 step 3 (the
 /// hub's relay); earlier, ADR-0100 Amendment A's `terminal.repaint.v1` with its hub step (t-4606 step 3), t-3741's
 /// `team_chat.post.v1` with its hub step, ADR-0041 Amendment C's `node.typing.v1` with its hub step (t-3922 step 3), ADR-0161's
 /// `agent.activity.v1` with its hub step, ADR-0197's `agent.resources.v1` with its hub step (t-11275).
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[];
+const NOT_YET_ON_THE_HUB: &[&str] = &[
+    // ADR-0199 t-11700. The hub routing step will move this into HUB_CAPABILITIES.
+    agora_protocol::handshake::AGENT_ATTACH_V1,
+];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet: ADR-0086 Amendment E's `hub.auto_takeover.v1` (t-3558
 /// S3; it leaves with S6, the candidate).
@@ -56,8 +59,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
     // agrees from their hub steps.
     agora_protocol::handshake::JOB_V1,
-    // ADR-0199 (t-11671): named by its schema step; the node step offers it, the hub step agrees and routes `AgentAttach`.
-    agora_protocol::handshake::AGENT_ATTACH_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,

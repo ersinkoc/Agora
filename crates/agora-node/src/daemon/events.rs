@@ -134,6 +134,7 @@ impl EventSink {
             held_notice: std::sync::OnceLock::new(),
             github_receipts: std::sync::OnceLock::new(),
             hooks_dir: std::sync::OnceLock::new(),
+            attachments: std::sync::OnceLock::new(),
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             host_values: Mutex::default(),
             secrets: std::sync::OnceLock::new(),
@@ -1048,6 +1049,9 @@ impl EventSink {
                     );
                 if let (Some(shared), false) = (self.shared.get(), restarts) {
                     shared.agent_ended(agent.as_str());
+                }
+                if let (Some(store), false) = (self.attachments.get(), restarts) {
+                    store.ended(agent.as_str());
                 }
                 if let (Some(dir), false) = (self.hooks_dir.get(), restarts) {
                     crate::supervisor::remove_hooks_files(dir, agent.as_str());

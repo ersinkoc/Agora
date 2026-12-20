@@ -1263,6 +1263,7 @@ mod adapter_option_tests {
             e.settling = Some((
                 (
                     Queued {
+                        images: Vec::new(),
                         text: "next".into(),
                         tag,
                     },
@@ -1567,7 +1568,7 @@ mod adapter_option_tests {
     }
 
     fn queued(r: &mut AdapterRich, text: &str, tag: u64) -> Result<Route, SupervisorError> {
-        r.route(true, text, Instant::now(), |_| tag)
+        r.route(true, text, &[], Instant::now(), |_| tag)
     }
 
     /// The generation of the turn that is open.
@@ -1581,6 +1582,33 @@ mod adapter_option_tests {
 
     fn tag(n: Option<Next>) -> Option<u64> {
         n.map(|(q, _)| q.tag)
+    }
+
+    #[test]
+    fn queued_image_prompts_keep_their_own_files_and_order() {
+        let mut r = AdapterRich::default();
+        let now = Instant::now();
+        r.busy(now, true);
+        let image = |id| crate::attachments::Image {
+            path: PathBuf::from(format!("sample {id}.gif")),
+            size: 6,
+            mime: "image/gif".into(),
+            digest: [id; 32],
+        };
+        let images = vec![image(1), image(2)];
+        assert_eq!(
+            r.route(true, "look", &images, now, |_| 1),
+            Ok(Route::Queued(1))
+        );
+        assert_eq!(queued(&mut r, "next", 2), Ok(Route::Queued(2)));
+        let (first, _) = r.finish(now).unwrap();
+        assert_eq!(first.images, images);
+        assert_eq!(first.text, "look");
+        assert_eq!(
+            crate::attachments::with_paths("look", &first.images),
+            r#"look "sample 1.gif" "sample 2.gif""#
+        );
+        assert!(r.finish(now).unwrap().0.images.is_empty());
     }
 
     /// The first prompt goes at once; later ones wait in order, at most eight, each of at most 64 KiB; an adapter that does not
@@ -1613,7 +1641,7 @@ mod adapter_option_tests {
         let mut plain = AdapterRich::default();
         for _ in 0..20 {
             assert!(matches!(
-                plain.route(false, "x", Instant::now(), |_| 0),
+                plain.route(false, "x", &[], Instant::now(), |_| 0),
                 Ok(Route::Send(_))
             ));
         }
@@ -1942,10 +1970,12 @@ mod adapter_option_tests {
         };
         r.busy(Instant::now(), true);
         r.queue.push_back(Queued {
+            images: Vec::new(),
             text: "a".into(),
             tag: 7,
         });
         r.queue.push_back(Queued {
+            images: Vec::new(),
             text: "b".into(),
             tag: 9,
         });
@@ -1962,6 +1992,7 @@ mod adapter_option_tests {
         let mut r = AdapterRich::default();
         for (text, tag) in [("a", 7), ("b", 8), ("c", 9)] {
             r.queue.push_back(Queued {
+                images: Vec::new(),
                 text: text.into(),
                 tag,
             });
@@ -5382,4 +5413,29 @@ mod account_dir_tests {
         assert_eq!(sup.run_account_dir(&taken), Err(()));
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn attachment_read_grant_is_scoped_to_the_launched_agent() {
+    let data = std::env::temp_dir().join(format!("attachment-read-{}", std::process::id()));
+    std::fs::create_dir(&data).unwrap();
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("n"),
+        restart: RestartPolicy::default(),
+        terminal: TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    sup.attachments_data = Some(data.clone());
+    let mut profile = agora_platform::Sandbox::default();
+    sup.grant_attachments(&AgentId::new("agent-1"), &mut profile);
+    let own = crate::attachments::folder(&data, "agent-1")
+        .unwrap()
+        .real_path()
+        .unwrap();
+    assert_eq!(profile.read, vec![own]);
+    assert_eq!(profile.node_reads, profile.read);
+    assert!(profile.write.is_empty());
+    assert!(!data.join("attachments/agent-2").exists());
+    std::fs::remove_dir_all(data).unwrap();
 }

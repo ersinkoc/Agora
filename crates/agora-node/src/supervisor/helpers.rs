@@ -346,6 +346,7 @@ pub(super) fn begin_send(
         session: e.session_id.clone(),
         op: CallOp::Prompt {
             text: next.text.clone(),
+            images: next.images,
             from_mesh: false,
         },
         generation,

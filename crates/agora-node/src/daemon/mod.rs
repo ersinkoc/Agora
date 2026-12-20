@@ -240,6 +240,7 @@ pub struct EventSink {
     github_receipts: std::sync::OnceLock<Arc<crate::quota_routes::HubAgreement>>,
     /// ADR-0118 step 4: the folder of the agents' hooks files, each removed when its agent ends.
     hooks_dir: std::sync::OnceLock<PathBuf>,
+    pub(crate) attachments: std::sync::OnceLock<crate::attachments::Store>,
     /// Usage reports gathered before they are logged ([`crate::usage_merge`]). Never held with `log`.
     usage: Mutex<crate::usage_merge::UsageMerge>,
     /// ADR-0190 Amendment A: the provider, model and effort host-mode runs said, and what of them waits for its gap

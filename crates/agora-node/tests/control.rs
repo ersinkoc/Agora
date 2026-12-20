@@ -3681,3 +3681,91 @@ fn a_nodes_flow_checks_follow_its_policy_and_its_boards_flows() {
     assert_eq!(checks.running(), 0);
     drop(n);
 }
+
+#[test]
+fn image_chunks_belong_to_one_run_and_reach_a_text_adapter_once() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("attach");
+    std::fs::write(e.dir.join("manifests/fake.toml"),format!(
+        "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n",fake_agent_path()
+    )).unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let other = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let id = vec![42u8; 16];
+    let chunk = |index, data: &[u8]| {
+        Cmd::AgentAttach(v1::AgentAttach {
+            agent_id: agent.clone(),
+            attachment_id: id.clone(),
+            mime: "image/jpeg".into(),
+            index,
+            total: 2,
+            size: 6,
+            data: data.to_vec(),
+        })
+    };
+    let prompt = |target: &str, count| {
+        Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: target.into(),
+            text: "sample".into(),
+            attachment_ids: vec![id.clone(); count],
+        })
+    };
+    assert_eq!(
+        err_code(c.call(chunk(1, b"89a"))),
+        "protocol.invalid_message"
+    );
+    let partial = ok(c.call(chunk(0, b"GIF")));
+    assert!(
+        matches!(partial.result,Some(Ok_::AgentAttach(ref a)) if !a.complete && a.path.is_empty() && a.name.is_empty() && a.size==0)
+    );
+    assert_eq!(err_code(c.call(prompt(&agent, 1))), "attach.unknown");
+    let complete = ok(c.call(chunk(1, b"89a")));
+    assert_eq!(ok(c.call(chunk(1, b"89a"))), complete);
+    let Some(Ok_::AgentAttach(result)) = complete.result else {
+        panic!("no image result")
+    };
+    assert!(result.complete && result.size == 6 && result.name.ends_with(".gif"));
+    let path = PathBuf::from(&result.path);
+    assert!(path.is_absolute() && !path.starts_with(&e.repo));
+    assert!(path.ends_with(PathBuf::from("attachments").join(&agent).join(&result.name)));
+    assert_eq!(std::fs::read(&path).unwrap(), b"GIF89a");
+    assert_eq!(err_code(c.call(prompt(&other, 1))), "attach.unknown");
+    assert_eq!(err_code(c.call(prompt(&agent, 7))), "attach.too_many");
+    assert_eq!(err_code(c.call(prompt(&agent, 2))), "attach.unknown");
+    ok(c.call_on(
+        3,
+        Cmd::ChatSubscribe(v1::ChatSubscribe {
+            agent_id: agent.clone(),
+        }),
+    ));
+    wait_frame(&mut c, 3, |f| f.kind == KIND_CHAT_SNAPSHOT);
+    let mut sender = Client::connect(n.socket().unwrap()).unwrap();
+    ok(sender.call(prompt(&agent, 1)));
+    assert_eq!(err_code(sender.call(prompt(&agent, 1))), "attach.unknown");
+    let expected = format!("sample \"{}\"", result.path);
+    wait_frame(&mut c, 3, |f| {
+        if f.kind != KIND_CHAT_ENTRY {
+            return false;
+        }
+        let entry = <v1::ChatEntry as prost::Message>::decode(f.payload.as_slice()).unwrap();
+        if entry.role == v1::ChatRole::User as i32 {
+            assert_eq!(entry.text, "sample");
+        }
+        entry.role == v1::ChatRole::Agent as i32 && entry.text == expected
+    });
+    assert!(path.exists());
+    ok(sender.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: agent.clone(),
+        stop_helpers: false,
+    })));
+    assert!(!path.exists());
+    let audit = std::fs::read_to_string(e.dir.join("data/attachments.log")).unwrap();
+    assert!(audit.contains(&agent) && audit.contains("bytes=6"));
+    assert!(
+        !audit.contains("GIF89a") && !audit.contains("image/jpeg") && !audit.contains(&result.name)
+    );
+}

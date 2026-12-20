@@ -358,10 +358,8 @@ mod idempotency_tests {
         }
     }
 
-    /// ADR-0199: a node that has not built the image store answers the missing capability `agent.attach.v1`, for an attach and nothing
-    /// is written; the hub forwards commands it has no rule for, and a scoped member's window is refused before the node.
     #[test]
-    fn an_image_chunk_is_the_missing_capability_until_the_node_keeps_images() {
+    fn an_image_chunk_for_an_absent_agent_is_refused_before_any_file_is_written() {
         let dir = forget_dir("attach-missing");
         let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
         let n = Forgetting::new(
@@ -384,13 +382,7 @@ mod idempotency_tests {
             }),
         )
         .unwrap_err();
-        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
-        assert_eq!(
-            e.params.get("capability"),
-            Some(&agora_protocol::ParamValue::Str(
-                agora_protocol::handshake::AGENT_ATTACH_V1.into()
-            ))
-        );
+        assert_eq!(e.code, ErrorCode::AgentNotFound);
         assert!(!dir.join("data/attachments").exists());
     }
 

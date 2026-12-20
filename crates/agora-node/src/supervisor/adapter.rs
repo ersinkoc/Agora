@@ -443,6 +443,7 @@ impl Supervisor {
             let program = e.spec.command.first()?;
             Some(account.as_ref().map_err(Clone::clone).and_then(|a| {
                 self.adapter_sandbox_with(
+                    Some(id),
                     &e.agent.project.to_string(),
                     &e.agent.kind,
                     &e.worktree,
@@ -673,6 +674,10 @@ impl Supervisor {
         Ok(())
     }
 
+    pub(crate) fn check_adapter_prompt(&self, id: &AgentId) -> Result<(), SupervisorError> {
+        self.prompt_gate(self.adapter_of(id)?)
+    }
+
     /// A prompt to an adapter agent without the queue (mesh content uses `from_mesh`). The call is made by [`AdapterCall::run`],
     /// after the lock is let go.
     pub fn prepare_prompt(
@@ -681,12 +686,13 @@ impl Supervisor {
         text: &str,
         from_mesh: bool,
     ) -> Result<AdapterCall, SupervisorError> {
-        self.prompt_gate(self.adapter_of(id)?)?;
+        self.check_adapter_prompt(id)?;
         self.call_of(
             id,
             CallOp::Prompt {
                 text: text.to_string(),
                 from_mesh,
+                images: Vec::new(),
             },
         )
     }
@@ -710,15 +716,41 @@ impl Supervisor {
         text: &str,
         tag: impl FnOnce(usize) -> u64,
     ) -> Result<Submit, SupervisorError> {
+        self.adapter_submit_images(id, text, Vec::new(), tag)
+    }
+
+    pub(crate) fn adapter_submit_images(
+        &mut self,
+        id: &AgentId,
+        text: &str,
+        mut images: Vec<crate::attachments::Image>,
+        tag: impl FnOnce(usize) -> u64,
+    ) -> Result<Submit, SupervisorError> {
         // P2-16: nothing is sent or queued for an agent the policy refuses for what it has in use.
-        self.prompt_gate(self.adapter_of(id)?)?;
+        self.check_adapter_prompt(id)?;
         let Some(e) = self.adapters.get_mut(id) else {
             return Err(SupervisorError::NotFound(id.clone()));
         };
         let turns = e.capabilities.iter().any(|c| c == "turns");
-        match e.rich.route(turns, text, Instant::now(), tag)? {
+        // Keep the node's paths out of the conversation. Only the delivered prompt carries them.
+        let fallback;
+        let text = if !images.is_empty() && !e.capabilities.iter().any(|c| c == "prompt_images") {
+            fallback = crate::attachments::with_paths(text, &images);
+            images.clear();
+            &fallback
+        } else {
+            text
+        };
+        match e.rich.route(turns, text, &images, Instant::now(), tag)? {
             Route::Queued(queue_len) => Ok(Submit::Queued { queue_len }),
-            Route::Send(generation) => match self.prepare_prompt(id, text, false) {
+            Route::Send(generation) => match self.call_of(
+                id,
+                CallOp::Prompt {
+                    text: text.to_owned(),
+                    images,
+                    from_mesh: false,
+                },
+            ) {
                 Ok(call) => Ok(Submit::Send(call)),
                 Err(err) => {
                     // The prompt will not go out: the turn that was just marked busy never began.

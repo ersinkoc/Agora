@@ -189,6 +189,7 @@ impl Node {
         // in the project, whose package-manager configuration it would otherwise read.
         sup.set_runner_root(cfg.data_dir.join(crate::runner_folders::ROOT_NAME));
         sup.set_hooks_root(cfg.data_dir.join("hooks"));
+        sup.attachments_data = Some(cfg.data_dir.clone());
         // ADR-0050 Amendment D (t-10581 S3): before any agent starts, the hooks files' grants of runs an ended node left (Windows).
         let hooks_root = std::path::absolute(cfg.data_dir.join("hooks"))
             .unwrap_or_else(|_| cfg.data_dir.join("hooks"));
@@ -875,6 +876,10 @@ impl Node {
             // ADR-0133 decision 2: the holder's agents were taken up above; a binding kept on disk comes back only for the same run
             // (the supervisor's list is read and let go before the shared items' lock is taken).
             let agents = supervisor.lock().unwrap_or_else(|e| e.into_inner()).list();
+            // ADR-0199: only the agents taken up from the holder keep their image files.
+            let attachments = crate::attachments::Store::new(cfg.data_dir.clone());
+            attachments.sweep(|id| agents.iter().any(|a| a.running && a.id.as_str() == id));
+            let _ = events.attachments.set(attachments);
             // ADR-0122 Amendment B decision 6: a Codex plugin folder this node wrote for an agent it no longer has goes.
             shared.sweep_codex_plugins(&agents.iter().map(|v| v.id.as_str().to_string()).collect());
             let running: Vec<(String, [u8; 16], String, String)> = agents

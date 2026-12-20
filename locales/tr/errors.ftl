@@ -383,7 +383,11 @@ job-unknown = Bu makinede böyle bir iş yok ya da çoktan bitti.
 job-not_yours = Bu iş başka bir ajana ait.
 job-refused = Bu iş burada istendiği gibi çalışamaz ({ $reason }).
 attach-too_large = Bu görsel çok büyük: bir görsel için ya da bir ajanın tuttuğu tüm görseller için en çok { $limit } MB olabilir.
-attach-too_many = Bir mesaja en çok { $limit } görsel eklenebilir.
+attach-too_many = { $limit ->
+        [16] Bu ajana aynı anda { $limit } görsel yükleniyor. Birinin yüklenmesi bitince yeniden deneyin.
+        [64] Bu ajanda zaten { $limit } görsel var. Daha fazlasını göndermek için başka bir ajan başlatın.
+       *[other] Bir mesaja en çok { $limit } görsel eklenebilir.
+    }
 attach-type_unsupported = Yalnızca PNG, JPEG, GIF ve WebP görselleri eklenebilir.
 attach-unknown = Bu mesajın bir görseli eksiksiz alınmadı ya da artık saklanmıyor. Yeniden ekleyin.
 flow-stale_version = Akış, bu gönderildikten sonra değişti. Yeniden bakın.

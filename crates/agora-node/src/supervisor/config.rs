@@ -2280,12 +2280,14 @@ impl Supervisor {
         ),
         SupervisorError,
     > {
-        self.adapter_sandbox_with(project, kind, worktree, program, account, None)
+        self.adapter_sandbox_with(None, project, kind, worktree, program, account, None)
     }
 
     /// [`Self::adapter_sandbox`] for a launch that is given shared skills (M8.4): their folder is one more read, checked with the rest.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn adapter_sandbox_with(
         &self,
+        id: Option<&AgentId>,
         project: &str,
         kind: &str,
         worktree: &Path,
@@ -2304,6 +2306,9 @@ impl Supervisor {
         let mut file = None;
         if let Some(p) = &mut profile {
             grant_account(p, account);
+            if let Some(id) = id {
+                self.grant_attachments(id, p);
+            }
             // M8.4: the shared skills folder, read only, as a terminal agent's (the node's own choice, reopened below its closed
             // folders on macOS); checked with every other grant below.
             if let Some(s) = skills {
@@ -2388,6 +2393,19 @@ impl Supervisor {
             .clone()
             .map(crate::gitconfig::LaunchFile::new);
         CheckConfinement::Confined(Box::new(profile), file)
+    }
+
+    pub(super) fn grant_attachments(&self, id: &AgentId, profile: &mut agora_platform::Sandbox) {
+        let Some(data) = &self.attachments_data else {
+            return;
+        };
+        // ADR-0199: only the node-created folder for this agent. Keep ordinary starts working on a read-only disk.
+        if let Ok(dir) = crate::attachments::folder(data, id.as_str())
+            .and_then(|d| d.real_path().map_err(Into::into))
+        {
+            profile.read.push(dir.clone());
+            profile.node_reads.push(dir);
+        }
     }
 
     /// ADR-0082, decision 4: where the node requires its control token, the file must lie outside every folder the agent may read or

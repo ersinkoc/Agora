@@ -39,6 +39,7 @@ impl AdapterCall {
         let CallOp::Prompt {
             text,
             from_mesh: false,
+            ..
         } = self.op
         else {
             return Err(BoundAdapterError::NotWritten);

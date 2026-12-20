@@ -3304,7 +3304,7 @@ mod tests {
         // ADR-0041 Amendment A: `terminal.*` gates the typing class, which is spelled out.
         assert_eq!(
             s[0].detail,
-            "agent.start, terminal.*, agent.prompt, task.dispatch"
+            "agent.start, terminal.*, agent.prompt, task.dispatch, agent.attach"
         );
         let d = find(&c, "devices");
         assert_eq!(
@@ -3356,11 +3356,11 @@ mod tests {
                 "signed_commands = agent.start, terminal.input, files.write\n"
             )
             .as_deref(),
-            Some("agent.start, terminal.input, files.write, agent.prompt, task.dispatch")
+            Some("agent.start, terminal.input, files.write, agent.prompt, task.dispatch, agent.attach")
         );
         assert_eq!(
             shown("class-star", "signed_commands = agent.prompt, terminal.*\n").as_deref(),
-            Some("agent.prompt, terminal.*, task.dispatch")
+            Some("agent.prompt, terminal.*, task.dispatch, agent.attach")
         );
         assert_eq!(
             shown("class-none", "signed_commands = agent.start, files.write\n").as_deref(),
@@ -3480,7 +3480,9 @@ mod tests {
         assert_eq!(t.len(), 1, "{c:?}");
         assert_eq!(
             t[0].detail,
-            crate::grants::SignedCommands::team_default().0.join(", ")
+            crate::grants::SignedCommands::team_default()
+                .shown()
+                .join(", ")
         );
         let d = find(&c, "devices");
         assert_eq!(d[0].detail, "2");

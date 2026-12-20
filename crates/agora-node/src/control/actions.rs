@@ -23,7 +23,7 @@ pub(super) fn submit_to_adapter(
     text: &str,
     on_queued: impl FnOnce(u64),
 ) -> Result<(bool, usize), Error> {
-    submit_to_adapter_inner(ctx, sup, id, text, on_queued).1
+    submit_to_adapter_inner(ctx, sup, id, text, Vec::new(), on_queued).1
 }
 
 pub(super) fn submit_to_adapter_inner(
@@ -31,11 +31,12 @@ pub(super) fn submit_to_adapter_inner(
     mut sup: MutexGuard<'_, Supervisor>,
     id: &AgentId,
     text: &str,
+    images: Vec<crate::attachments::Image>,
     on_queued: impl FnOnce(u64),
 ) -> (bool, Result<(bool, usize), Error>) {
     let now = crate::daemon::now_ms();
     let submitted = sup
-        .adapter_submit(id, text, |_| {
+        .adapter_submit_images(id, text, images, |_| {
             let tag = ctx.chat.push_queued(id, text.to_string(), now);
             on_queued(tag);
             tag
@@ -305,7 +306,7 @@ pub(super) fn task_dispatch_claiming(
         if run_moved(&sup, &id, pinned_run) {
             (false, Err(unknown()))
         } else {
-            submit_to_adapter_inner(ctx, sup, &id, &claim.prompt, |tag| {
+            submit_to_adapter_inner(ctx, sup, &id, &claim.prompt, Vec::new(), |tag| {
                 dispatches.queued(tag, given.clone());
             })
         }

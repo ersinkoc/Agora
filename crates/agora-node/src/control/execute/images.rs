@@ -1,0 +1,219 @@
+//! ADR-0199. Resolve an upload only against the live run that received it.
+use super::*;
+use crate::attachments::{Chunk, Error as Failure, Image, Slot};
+
+fn failure(error: Failure) -> Error {
+    match error {
+        Failure::TooLarge(limit) => {
+            Error::new(ErrorCode::AttachTooLarge).with("limit", i64::from(limit))
+        }
+        Failure::TooMany(limit) => Error::new(ErrorCode::AttachTooMany).with("limit", limit as i64),
+        Failure::Unsupported => Error::new(ErrorCode::AttachTypeUnsupported),
+        Failure::Field(field) => invalid(field),
+        Failure::Invalid => Error::new(ErrorCode::AttachUnknown),
+        Failure::Io(_) => Error::new(ErrorCode::Internal).with("incident_id", "agent.attach"),
+    }
+}
+
+fn slot(ctx: &ControlContext, id: &AgentId) -> Result<(Arc<Slot>, bool), Error> {
+    let sup = ctx.sup();
+    let run = sup
+        .live_run_id(id)
+        .ok_or_else(|| Error::new(ErrorCode::AgentNotFound).with("agent_id", id.as_str()))?;
+    let adapter = sup.is_adapter_agent(id);
+    if adapter {
+        sup.check_adapter_prompt(id).map_err(sup_err)?;
+    }
+    let store = ctx
+        .events
+        .as_ref()
+        .and_then(|e| e.attachments.get())
+        .ok_or_else(|| capability_missing(agora_protocol::handshake::AGENT_ATTACH_V1))?;
+    Ok((store.slot(id.as_str(), run), !adapter))
+}
+
+fn key(raw: &[u8]) -> Result<[u8; 16], Error> {
+    raw.try_into().map_err(|_| failure(Failure::Invalid))
+}
+
+pub(super) fn upload(ctx: &ControlContext, a: &v1::AgentAttach) -> Result<v1::CommandOk, Error> {
+    let id = AgentId::new(a.agent_id.clone());
+    let (slot, terminal) = slot(ctx, &id)?;
+    let c = Chunk {
+        id: key(&a.attachment_id).map_err(|_| invalid("attachment_id"))?,
+        mime: &a.mime,
+        index: a.index,
+        total: a.total,
+        size: a.size,
+        data: &a.data,
+    };
+    let mut reply = v1::AgentAttachResult {
+        attachment_id: a.attachment_id.clone(),
+        ..Default::default()
+    };
+    let image = slot
+        .with(|s| {
+            if terminal {
+                s.check_terminal_path()?;
+            }
+            s.chunk(c)
+        })
+        .inspect_err(|_| slot.audit("refused", 0))
+        .map_err(failure)?;
+    if let Some(image) = image {
+        slot.audit("complete", image.size);
+        reply.complete = true;
+        reply.size = image.size;
+        reply.name = image
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| failure(Failure::Invalid))?
+            .to_owned();
+        reply.path = image
+            .path
+            .to_str()
+            .ok_or_else(|| failure(Failure::Invalid))?
+            .to_owned();
+    }
+    Ok(v1::CommandOk {
+        result: Some(v1::command_ok::Result::AgentAttach(reply)),
+    })
+}
+
+pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::CommandOk, Error> {
+    let id = AgentId::new(a.agent_id.clone());
+    let mut given = false;
+    if a.attachment_ids.is_empty() {
+        return deliver(ctx, &id, &a.text, Vec::new(), None, &mut given);
+    }
+    if a.attachment_ids.len() > crate::attachments::PER_MESSAGE {
+        return Err(failure(Failure::TooMany(crate::attachments::PER_MESSAGE)));
+    }
+    let ids = a
+        .attachment_ids
+        .iter()
+        .map(|raw| key(raw))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (slot, _) = slot(ctx, &id)?;
+    // Reserve all ids together. Never hold the slot or supervisor while waiting for an adapter.
+    let images = slot
+        .with(|s| {
+            let images = s.resolve(&ids)?;
+            s.consume(&ids, true);
+            Ok(images)
+        })
+        .map_err(failure)?;
+    let answer = deliver(ctx, &id, &a.text, images, Some(slot.run), &mut given);
+    if answer.is_err() && !given {
+        let _ = slot.with(|s| {
+            s.consume(&ids, false);
+            Ok(())
+        });
+    }
+    answer
+}
+
+fn deliver(
+    ctx: &ControlContext,
+    id: &AgentId,
+    text: &str,
+    images: Vec<Image>,
+    run: Option<[u8; 16]>,
+    given: &mut bool,
+) -> Result<v1::CommandOk, Error> {
+    let check = |sup: &Supervisor| {
+        if run_moved(sup, id, run) {
+            Err(failure(Failure::Invalid))
+        } else {
+            Ok(())
+        }
+    };
+    let mut sup = ctx.sup();
+    check(&sup)?;
+    if sup.terminal(id).is_none() {
+        drop(sup);
+        person_input(ctx, id);
+        let sup = ctx.sup();
+        check(&sup)?;
+        let (delivered, result) = submit_to_adapter_inner(ctx, sup, id, text, images, |_| {});
+        *given = delivered;
+        return result.map(|(queued, len)| prompt_result(queued, len));
+    }
+    if images
+        .iter()
+        .any(|i| !crate::attachments::terminal_path(&i.path))
+    {
+        return Err(failure(Failure::Invalid));
+    }
+    let expanded;
+    let text = if images.is_empty() {
+        text
+    } else {
+        expanded = crate::attachments::with_paths(text, &images);
+        &expanded
+    };
+    // ADR-0147 (review F3): while the node types a notice of waiting messages into it (half a second or so, from its first look
+    // to its Enter), the prompt waits for that to end, so the two never share the input box; still under way after
+    // `NOTICE_WAIT`, it is refused as one in the startup window is (`agent.blocked`, `reason = not_ready`), nothing typed.
+    // The lock it goes on with is the one under which no notice is typed, so none can begin before the prompt is counted below.
+    if sup.notice_typing(id) {
+        drop(sup);
+        let until = std::time::Instant::now() + NOTICE_WAIT;
+        sup = loop {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let now = ctx.sup();
+            if !now.notice_typing(id) {
+                break now;
+            }
+            if std::time::Instant::now() >= until {
+                return Err(crate::spawn::StartupRefusal::NotReady.error(id));
+            }
+        };
+    }
+    // ADR-0145: in a terminal agent's startup window the prompt waits for its ready screen: typed and entered by the startup
+    // rule now, or refused (`agent.blocked`, `reason`) with nothing entered. `person_input` only for a prompt that is typed.
+    check(&sup)?;
+    match sup.startup_gate(id) {
+        crate::supervisor::StartupGate::Open => {}
+        crate::supervisor::StartupGate::Busy => {
+            return Err(crate::spawn::StartupRefusal::NotReady.error(id));
+        }
+        crate::supervisor::StartupGate::Gated => {
+            drop(sup);
+            return crate::spawn::deliver_at_startup(&ctx.supervisor, id, text, || {
+                person_input(ctx, id)
+            })
+            .map(|()| ok_empty())
+            .map_err(|r| r.error(id));
+        }
+    }
+    let control = sup
+        .terminal(id)
+        .and_then(|h| h.input_handle().ok())
+        .ok_or_else(|| Error::new(ErrorCode::AgentNotFound).with("agent_id", id.as_str()))?;
+    // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes), and so
+    // does the word to the mesh that a person typed. It runs on the terminal's input line, after any prompt or paste before
+    // it: a program that is not reading would otherwise hold this call until it reads (macOS's input queue takes about
+    // 1 KiB). The call answers once it is queued; a program that ends first shows as ended. A line already full (a program
+    // that does not read, sent to again and again) refuses it at once with nothing queued.
+    // ADR-0147 (verification 3): counted, under the same lock as the check above, until its Enter was written, so no notice begins
+    // and lands after the person's Enter (or in the box with the text).
+    sup.prompt_typing_begin(id);
+    drop(sup);
+    let text = text.to_owned();
+    let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
+    control
+        .then(text.len(), move |c| {
+            let _end = typing;
+            let _ = crate::task_dispatch::type_prompt(c, &text);
+        })
+        .map_err(|e| match e {
+            crate::terminal::LineError::Full => line_full(),
+            crate::terminal::LineError::NoThread(_) => {
+                Error::new(ErrorCode::AgentNotFound).with("agent_id", id.as_str())
+            }
+        })?;
+    person_input(ctx, id);
+    Ok(ok_empty())
+}

@@ -136,7 +136,13 @@ impl SignedCommands {
 /// ADR-0041 Amendment A: the commands that type into a terminal agent, one effect however it is carried: `terminal.input` writes to its
 /// terminal, `agent.prompt` types its text and Enter there (to a terminal agent; one to an adapter agent goes through its adapter's
 /// protocol and is not in the class), and `task.dispatch` pastes its prompt there the same way.
-pub const TERMINAL_INPUT: [&str; 3] = ["terminal.input", "agent.prompt", "task.dispatch"];
+/// ADR-0199: `agent.attach` writes a file, so a typing grant also covers an upload for a chat agent.
+pub const TERMINAL_INPUT: [&str; 4] = [
+    "terminal.input",
+    "agent.prompt",
+    "task.dispatch",
+    "agent.attach",
+];
 const BOUND_PROMPT: &str = "agent.prompt_bound";
 
 /// Whether `pattern` (from a `signed_commands` line or a grant's commands) covers `name`: by its own name, or, when the command types
@@ -259,6 +265,7 @@ fn subject(c: &Cmd) -> Subject {
     match c {
         Cmd::AgentStart(a) => s.project = Some(a.project_id.clone()),
         Cmd::AgentStop(a) => s.agent = Some(a.agent_id.clone()),
+        Cmd::AgentAttach(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentPrompt(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentPromptBound(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentSetMode(a) => s.agent = Some(a.agent_id.clone()),
@@ -3672,6 +3679,64 @@ mod tests {
     }
 
     #[test]
+    fn attaching_uses_the_targets_prompt_grant() {
+        assert!(crate::uplink_client::CAPABILITIES
+            .contains(&agora_protocol::handshake::AGENT_ATTACH_V1));
+        let attach = |agent: &str| {
+            Cmd::AgentAttach(v1::AgentAttach {
+                agent_id: agent.into(),
+                ..Default::default()
+            })
+        };
+        let g = grants(&["agent.prompt"]);
+        g.set_adapter_check(Box::new(|id| id == "chat"));
+        assert!(refused(g.gate(&attach("chat"), NOW)));
+        assert!(refused(g.gate(&attach("terminal"), NOW)));
+        g.create(
+            &grant("g1", "agent:chat", &["agent.prompt"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&attach("chat"), NOW).is_ok());
+        assert!(refused(g.gate(&attach("terminal"), NOW)));
+        g.create(
+            &grant("g2", "agent:terminal", &["terminal.input"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&attach("terminal"), NOW).is_ok());
+        assert!(refused(g.gate(&attach("other"), NOW)));
+        // A terminal.input grant covers the file write. Sending it still needs the chat agent's prompt right.
+        let g = grants(&["agent.prompt", "terminal.input"]);
+        g.set_adapter_check(Box::new(|id| id == "chat"));
+        g.create(
+            &grant("g3", "agent:chat", &["terminal.input"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&attach("chat"), NOW).is_ok());
+        let chat = Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: "chat".into(),
+            attachment_ids: vec![vec![7; 16]],
+            ..Default::default()
+        });
+        assert!(refused(g.gate(&chat, NOW)));
+        g.create(
+            &grant("g4", "agent:chat", &["agent.prompt"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&chat, NOW).is_ok());
+        let g = grants(&["terminal.input"]);
+        g.set_adapter_check(Box::new(|id| id == "chat"));
+        assert!(refused(g.gate(&attach("chat"), NOW)));
+        assert!(refused(g.gate(&attach("terminal"), NOW)));
+        assert!(refused(
+            grants(&["agent.attach"]).gate(&attach("terminal"), NOW)
+        ));
+    }
+
+    #[test]
     fn a_bound_prompt_inherits_the_existing_grant_on_its_real_agent() {
         let bound = |agent: &str| {
             Cmd::AgentPromptBound(v1::AgentPromptBound {
@@ -3759,7 +3824,12 @@ mod tests {
         let listed = g.list(NOW);
         assert_eq!(
             listed[0].commands,
-            vec!["agent.prompt", "terminal.input", "task.dispatch"]
+            vec![
+                "agent.prompt",
+                "terminal.input",
+                "task.dispatch",
+                "agent.attach"
+            ]
         );
     }
 

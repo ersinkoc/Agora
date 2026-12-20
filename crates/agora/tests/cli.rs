@@ -2425,7 +2425,8 @@ fn typing_asks_or_never_asks_on_this_machine_with_no_restart() {
     );
     if node.is_some() {
         let end = Instant::now() + Duration::from_secs(30);
-        let gated = "gated now: [agent.start, terminal.input, agent.prompt, task.dispatch]";
+        let gated =
+            "gated now: [agent.start, terminal.input, agent.prompt, task.dispatch, agent.attach]";
         loop {
             let log = std::fs::read_to_string(&stderr).unwrap_or_default();
             if log.contains(gated) {

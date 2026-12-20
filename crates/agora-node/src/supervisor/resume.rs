@@ -168,6 +168,7 @@ impl Supervisor {
         // #933: the launch's Git file goes with a resume that fails (dropped with the plan), and stays with the adapter it starts.
         let prepared = match entry.spec.command.first() {
             Some(p) => self.adapter_sandbox_with(
+                Some(id),
                 &entry.agent.project.to_string(),
                 &entry.agent.kind,
                 &entry.worktree,

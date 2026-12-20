@@ -480,6 +480,7 @@ enum CallOp {
     Prompt {
         text: String,
         from_mesh: bool,
+        images: Vec<crate::attachments::Image>,
     },
     Cancel,
     SetConfig {
@@ -625,8 +626,17 @@ impl AdapterCall {
         };
         let session = self.session.as_str();
         match &self.op {
-            CallOp::Prompt { text, from_mesh } => {
-                given(self.caller.prompt(session, text, *from_mesh, wait)).map_err(|e| {
+            CallOp::Prompt {
+                text,
+                from_mesh,
+                images,
+            } => {
+                given(if images.is_empty() {
+                    self.caller.prompt(session, text, *from_mesh, wait)
+                } else {
+                    self.caller.prompt_images(session, text, images, wait)
+                })
+                .map_err(|e| {
                     // P2-16: the node stopped the agent for what it has in use while this prompt waited: said as that refusal.
                     match (&e, self.refusal.get()) {
                         (HostError::Exited | HostError::Io(_), Some(v)) => {
@@ -1282,6 +1292,7 @@ pub struct ScreenCheck {
 /// An agent driven through an L3 adapter process instead of a terminal.
 /// A prompt waiting behind a turn (ADR-0090). `tag` is the caller's, the id of its chat entry.
 struct Queued {
+    images: Vec<crate::attachments::Image>,
     text: String,
     tag: u64,
 }
@@ -1376,6 +1387,7 @@ impl AdapterRich {
         &mut self,
         turns: bool,
         text: &str,
+        images: &[crate::attachments::Image],
         now: Instant,
         tag: impl FnOnce(usize) -> u64,
     ) -> Result<Route, SupervisorError> {
@@ -1388,6 +1400,7 @@ impl AdapterRich {
             }
             let len = self.queue.len() + 1;
             self.queue.push_back(Queued {
+                images: images.to_vec(),
                 text: text.to_string(),
                 tag: tag(len),
             });
@@ -1907,6 +1920,7 @@ pub struct Supervisor {
     host_probes: Arc<crate::host_probe::Probes>,
     /// ADR-0118 step 4: the folder of the agents' hooks files (`<data>/hooks`); `None` writes none (tests).
     hooks_root: Option<PathBuf>,
+    pub(crate) attachments_data: Option<PathBuf>,
     /// ADR-0091 step 4: plan windows the agents' status line reporters said, with each agent's kind, waiting for the node's tick
     /// (at most [`MAX_QUOTA_REPORTS`]; the oldest go).
     quota_reports: Vec<QuotaReport>,
@@ -1986,6 +2000,7 @@ impl Supervisor {
             self_report_off: false,
             host_probes: Arc::default(),
             hooks_root: None,
+            attachments_data: None,
             quota_reports: Vec::new(),
         }
     }

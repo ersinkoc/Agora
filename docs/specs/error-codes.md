@@ -240,7 +240,7 @@ under ADR-0142 Amendment C, or `rules_list` (the detection-rule list: missing si
 | `job.not_yours` | | ADR-0197: the job is another agent's; only its own agent, or the owner from the window, ends it |
 | `job.refused` | `reason` | ADR-0197: the job cannot run here as asked: the agent's confinement cannot be enforced for it, its folder is outside the agent's checkout, or its arguments are refused |
 | `attach.too_large` | `limit` | ADR-0199: the image is over `limit` MiB (8), or the agent already holds as many images as it may (`limit` MiB, 32) |
-| `attach.too_many` | `limit` | ADR-0199: the message names more than `limit` (6) images |
+| `attach.too_many` | `limit` | ADR-0199: the message exceeds 6 images, or the agent exceeds 16 simultaneous partial uploads or 64 held files. `limit` names the count reached |
 | `attach.type_unsupported` | | ADR-0199: the bytes are not a PNG, JPEG, GIF or WebP image (the node decides by the leading bytes, never SVG) |
 | `attach.unknown` | | ADR-0199: an image id in `AgentPrompt.attachment_ids` that the node holds no finished upload for (never uploaded, ended by an error, or gone with its agent). A fault in an upload is `protocol.invalid_message` (`field`), an agent that is not there `agent.not_found` |
 | `flow.stale_version` | | ADR-0169 decision 5: the flow or team version the request names is not the one in force; read the project's flow again |

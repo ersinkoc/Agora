@@ -3133,7 +3133,7 @@ again writes nothing. `agora hub machines rename ID "Name"` sends the command to
 
 ### Images for agents (ADR-0199, t-11671)
 
-Schema step built (t-11671); no node or hub offers it yet. The messages are in `schema/agora/v1/attach.proto`.
+The node offers `agent.attach.v1` (t-11700). The hub step follows. The messages are in `schema/agora/v1/attach.proto`.
 - `AgentAttach` (CommandRequest 238: `agent_id`, `attachment_id` of 16 random bytes the window chose, `mime` as a hint only, `index` and `total`
   chunks (at most 16), the image's whole `size` (at most 8 MiB) and `data` of at most 512 KiB), one command per chunk in order, under
   `agent.attach.v1`; routed to the agent's node like `AgentPrompt`, and gated as typing (a `signed_commands` node needs the typing grant; a
@@ -3141,7 +3141,9 @@ Schema step built (t-11671); no node or hub offers it yet. The messages are in `
 - The answer, `CommandOk.agent_attach` (114, `AgentAttachResult`): `complete` false until the last chunk was taken and the image passed the
   node's checks; then `name`, `path` (on the agent's machine, for a terminal pane to type as quoted text) and `size`. The node decides by the
   leading bytes (PNG, JPEG, GIF or WebP, never SVG), the folder (`<data>/attachments/<agent>/`) and the name; at most 8 MiB an image,
-  6 images a message, 32 MiB held per agent.
+  6 images a message, 32 MiB held per agent. To bound tiny files and partial buffers the node also limits each agent to 64
+  completed files and 16 concurrent incomplete uploads (`attach.too_many` with that limit). Inactive uploads expire after five
+  minutes when space is needed. A terminal upload whose path cannot be safely quoted returns `protocol.invalid_message` (field `path`).
 - `AgentPrompt.attachment_ids` (3, at most 6 of the 16-byte ids): the images that go with the prompt's text, for an agent that takes content
   blocks (ACP `promptCapabilities.image`) or, if it does not, as their paths in the text. A node without the capability ignores the field.
 - Faults, by the codes that exist: a chunk out of order, a repeated index with other facts, a changed `total`, `size` or `mime`, a bad
@@ -3149,12 +3151,13 @@ Schema step built (t-11671); no node or hub offers it yet. The messages are in `
   an agent that does not exist or has ended is `agent.not_found`. New codes: `attach.too_large` (`limit` in MiB), `attach.too_many`
   (`limit`), `attach.type_unsupported`, and `attach.unknown` (an id in `AgentPrompt.attachment_ids` with no finished upload held), see
   error-codes.md. The node also checks `size <= 8 MiB`, `total <= 16` and that `total * 512 KiB >= size`.
-- Until a node offers `agent.attach.v1` it answers `protocol.capability_missing` (`capability` = `agent.attach.v1`): the hub has no rule for
-  the arm and forwards it, a scoped member's window is refused before the node (the scope's default is deny), and the node's explicit arm
-  answers; `an_image_chunk_is_the_missing_capability_until_the_node_keeps_images` pins it. The node step adds `agent.attach` to
-  `grants::TERMINAL_INPUT` (ADR-0041 Amendment A), so a `signed_commands` line that gates typing gates it too; the hub step adds the
-  capability check beside `AgentPrompt`'s and the scope arm (`C::AgentAttach` granted by agent, as `AgentPrompt`), and routes the answer to
-  the asking window only (the `path` is that window's alone: a terminal pane types it, the chat composer ignores it).
+- The node gates uploads as typing under ADR-0041 Amendment A. It replays the last accepted chunk's reply for an exact retry
+  and cancels an incomplete upload on an invalid continuation. Prompt ids belong to one live run and are consumed together on
+  submission. The files remain readable until the agent ends. A confined agent reads its own folder.
+  On startup the node removes folders of ended agents and counts files kept by surviving agents against their limit.
+  Upload state lives in memory. The local `attachments.log` records time, outcome, agent id and byte count. It rotates at 1 MiB
+  and retains one previous file. No prompt, path, image data or client MIME hint is logged.
+- The hub step adds the capability check and agent scope to routing, and returns the path only to the requesting window.
 
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 

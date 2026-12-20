@@ -1,6 +1,7 @@
 //! Executing one command: the big match, and forgetting, stopping and resuming agents, files and terminals it calls.
 
 use super::*;
+mod images;
 
 /// Run one command. Terminal subscription is handled by the connection (it needs the stream).
 ///
@@ -1153,83 +1154,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         Cmd::AgentPromptBound(_) | Cmd::AgentPromptBoundStatus(_) => {
             super::bound_prompt::execute(ctx, cmd)
         }
-        Cmd::AgentPrompt(a) => {
-            let id = AgentId::new(a.agent_id.clone());
-            let mut sup = ctx.sup();
-            if sup.terminal(&id).is_none() {
-                // A person's prompt ends the agent's `inbox_wait`, so its turn ends and the prompt is read (a mesh-typed prompt never
-                // comes this way: `task_dispatch` types it). Said to the mesh with the supervisor's lock let go, as before ADR-0145.
-                drop(sup);
-                person_input(ctx, &id);
-                // An adapter agent takes prompts through its adapter; the request is part of its conversation.
-                let (queued, queue_len) = submit_to_adapter(ctx, ctx.sup(), &id, &a.text, |_| {})?;
-                return Ok(prompt_result(queued, queue_len));
-            }
-            // ADR-0147 (review F3): while the node types a notice of waiting messages into it (half a second or so, from its first look
-            // to its Enter), the prompt waits for that to end, so the two never share the input box; still under way after
-            // `NOTICE_WAIT`, it is refused as one in the startup window is (`agent.blocked`, `reason = not_ready`), nothing typed.
-            // The lock it goes on with is the one under which no notice is typed, so none can begin before the prompt is counted below.
-            if sup.notice_typing(&id) {
-                drop(sup);
-                let until = std::time::Instant::now() + NOTICE_WAIT;
-                sup = loop {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    let now = ctx.sup();
-                    if !now.notice_typing(&id) {
-                        break now;
-                    }
-                    if std::time::Instant::now() >= until {
-                        return Err(crate::spawn::StartupRefusal::NotReady.error(&id));
-                    }
-                };
-            }
-            // ADR-0145: in a terminal agent's startup window the prompt waits for its ready screen: typed and entered by the startup
-            // rule now, or refused (`agent.blocked`, `reason`) with nothing entered. `person_input` only for a prompt that is typed.
-            match sup.startup_gate(&id) {
-                crate::supervisor::StartupGate::Open => {}
-                crate::supervisor::StartupGate::Busy => {
-                    return Err(crate::spawn::StartupRefusal::NotReady.error(&id));
-                }
-                crate::supervisor::StartupGate::Gated => {
-                    drop(sup);
-                    return crate::spawn::deliver_at_startup(&ctx.supervisor, &id, &a.text, || {
-                        person_input(ctx, &id)
-                    })
-                    .map(|()| ok_empty())
-                    .map_err(|r| r.error(&id));
-                }
-            }
-            let control = sup
-                .terminal(&id)
-                .and_then(|h| h.input_handle().ok())
-                .ok_or_else(|| {
-                    Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
-                })?;
-            // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes), and so
-            // does the word to the mesh that a person typed. It runs on the terminal's input line, after any prompt or paste before
-            // it: a program that is not reading would otherwise hold this call until it reads (macOS's input queue takes about
-            // 1 KiB). The call answers once it is queued; a program that ends first shows as ended. A line already full (a program
-            // that does not read, sent to again and again) refuses it at once with nothing queued.
-            // ADR-0147 (verification 3): counted, under the same lock as the check above, until its Enter was written, so no notice begins
-            // and lands after the person's Enter (or in the box with the text).
-            sup.prompt_typing_begin(&id);
-            drop(sup);
-            let text = a.text.clone();
-            let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
-            control
-                .then(text.len(), move |c| {
-                    let _end = typing;
-                    let _ = crate::task_dispatch::type_prompt(c, &text);
-                })
-                .map_err(|e| match e {
-                    crate::terminal::LineError::Full => line_full(),
-                    crate::terminal::LineError::NoThread(_) => {
-                        Error::new(ErrorCode::AgentNotFound).with("agent_id", a.agent_id.as_str())
-                    }
-                })?;
-            person_input(ctx, &id);
-            Ok(ok_empty())
-        }
+        Cmd::AgentAttach(a) => images::upload(ctx, a),
+        Cmd::AgentPrompt(a) => images::prompt(ctx, a),
         // ADR-0058: the user's own switch; the supervisor refuses a terminal agent, an adapter without the switch and an id the
         // agent did not offer.
         // The adapter's answer is waited for after the supervisor's lock is let go (`AdapterCall::run`).
@@ -1712,10 +1638,6 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         | Cmd::ShareItemList(_)
         | Cmd::ShareItemRemove(_)
         | Cmd::ShareItemGet(_) => Err(capability_missing(agora_protocol::handshake::SHARE_ITEMS)),
-        // ADR-0199: images for agents; not offered until the node step (then `agent.attach` joins `grants::TERMINAL_INPUT`).
-        Cmd::AgentAttach(_) => Err(capability_missing(
-            agora_protocol::handshake::AGENT_ATTACH_V1,
-        )),
         other => Err(capability_missing(command_name(other))),
     }
 }
