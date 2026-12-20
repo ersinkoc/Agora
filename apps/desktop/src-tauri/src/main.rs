@@ -103,9 +103,9 @@ struct PageZoom(Mutex<zoom::Level>);
 struct FrameGrants(Mutex<Vec<u16>>);
 
 /// The hub page's shell commands: notification, browser, zoom, app release, opening a separate local flow confirmation, and a preview's
-/// loopback mirror (ADR-0194).
+/// loopback mirror (ADR-0194), and an image from the latest native drop (ADR-0048 Amendment J).
 /// Each command checks the page is the current tunnel's.
-const HUB_PAGE_COMMANDS: [&str; 7] = [
+const HUB_PAGE_COMMANDS: [&str; 8] = [
     "allow-notify-agents",
     "allow-open-hub-in-browser",
     "allow-page-zoom",
@@ -113,6 +113,7 @@ const HUB_PAGE_COMMANDS: [&str; 7] = [
     "allow-open-flow-settings",
     "allow-preview-mirror-open",
     "allow-preview-mirror-close",
+    "allow-read-dropped-image",
 ];
 
 /// The grant of those commands to the page of the tunnel on `port`, made when the tunnel opens (t-4727; it was a capability file for
@@ -481,18 +482,24 @@ fn file_item(app: &tauri::AppHandle, entry: menu::Entry) {
     }
 }
 
-/// A file dropped on the window (`drop`, the maintainer's choice of 2026-12-04): its paths, the drop point and this machine's node id go
-/// to the hub's page, which pastes the quoted paths only into a pane of this machine. Nothing goes anywhere else: not on the connect
-/// screen, and the shell itself types nothing.
+/// A file dropped on the window: send the current hub page the paths, drop point, local node id and, for a small group of files, the
+/// id it can use to claim image bytes. The shell itself types nothing.
 fn dropped(
     window: &tauri::WebviewWindow,
     paths: &[PathBuf],
     position: tauri::PhysicalPosition<f64>,
 ) {
     let app = window.app_handle();
-    if !window.url().is_ok_and(|u| on_hub_page(app, &u)) {
+    let images = app.state::<drop::ImageDrops>();
+    let Some(port) = window
+        .url()
+        .ok()
+        .filter(|url| on_hub_page(app, url))
+        .and_then(|url| url.port())
+    else {
+        images.clear();
         return;
-    }
+    };
     let scale = window.scale_factor().unwrap_or(1.0);
     let windows = agora_platform::platform_key().is_some_and(|p| p.starts_with("windows-"));
     let point = drop::logical_point(position.x, position.y, scale, windows);
@@ -501,9 +508,42 @@ fn dropped(
         .map_or(0.0, |s| f64::from(s.width) / scale.max(f64::MIN_POSITIVE));
     let home = drop::agora_home(|k| std::env::var_os(k));
     let local = saved(app.clone()).and_then(|s| drop::local_node(&home, &s.ca_pem));
-    if let Some(js) = drop::Dropped::new(paths, point, width, local, windows).script() {
-        let _ = window.eval(js);
+    let mut event = drop::Dropped::new(paths, point, width, local, windows);
+    event.drop_id = images.register(port, paths, Instant::now());
+    if !event.script().is_some_and(|js| window.eval(js).is_ok()) {
+        images.clear();
     }
+}
+
+/// ADR-0048 Amendment J. The runtime grant is scoped to the tunnel's own page path in the main window (including checks on the
+/// calling frame). Also check which tunnel is current at both ends of the asynchronous read.
+#[tauri::command]
+async fn read_dropped_image<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    images: State<'_, drop::ImageDrops>,
+    drop_id: String,
+    index: usize,
+) -> Result<tauri::ipc::Response, &'static str> {
+    let port = |webview: &tauri::Webview<R>| {
+        webview
+            .url()
+            .ok()
+            .filter(|url| webview.label() == "main" && on_hub_page(&app, url))
+            .and_then(|url| url.port())
+    };
+    let caller = port(&webview).ok_or(drop::NOT_DROPPED)?;
+    let id = drop_id.parse().map_err(|_| drop::NOT_DROPPED)?;
+    let path = images
+        .claim(caller, id, index, Instant::now())
+        .ok_or(drop::NOT_DROPPED)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || drop::read_image(&path))
+        .await
+        .map_err(|_| drop::UNREADABLE)?;
+    if port(&webview) != Some(caller) || !images.is_current(caller, id, Instant::now()) {
+        return Err(drop::NOT_DROPPED);
+    }
+    bytes.map(tauri::ipc::Response::new)
 }
 
 /// The main window, brought forward: out of the Dock, shown and focused.
@@ -1627,6 +1667,7 @@ fn main() {
         .manage(flow_policy::FlowSettings::default())
         .manage(Notices::default())
         .manage(AppOrigin::default())
+        .manage(drop::ImageDrops::default())
         .manage(PageZoom::default())
         .manage(FrameGrants::default())
         .manage(winframe::Claim::default())
@@ -1723,31 +1764,32 @@ fn main() {
                         "window.addEventListener('contextmenu', event => event.preventDefault());",
                     );
                 if mac {
-                    builder = builder
-                        .initialization_script(titlebar::init())
-                        .on_page_load(|window, payload| {
-                            if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                                title_bar_values(&window);
-                            }
-                        });
-                } else if winframe::here() {
-                    // ADR-0048 Amendment E: the system's title bar stays until the page claims the frame, and comes back when a page loads
-                    // and does not claim it in time (`winframe`).
-                    builder = builder.on_page_load(|window, payload| {
+                    builder = builder.initialization_script(titlebar::init());
+                }
+                builder = builder.on_page_load(move |window, payload| {
+                    use tauri::webview::PageLoadEvent;
+                    if payload.event() == PageLoadEvent::Started {
+                        window.app_handle().state::<drop::ImageDrops>().clear();
+                    }
+                    if mac && payload.event() == PageLoadEvent::Finished {
+                        title_bar_values(&window);
+                    }
+                    // ADR-0048 Amendment E (Windows): give the system frame back when a new page does not claim it.
+                    if !mac && winframe::here() {
                         let claim = window.app_handle().state::<winframe::Claim>();
                         match payload.event() {
                             // A load that never finishes (it hangs, or its renderer is gone) gets it back too, after a longer wait.
-                            tauri::webview::PageLoadEvent::Started => {
+                            PageLoadEvent::Started => {
                                 let load = claim.loading();
                                 frame_back_unless_claimed(window, load, winframe::LOAD_WAIT);
                             }
-                            tauri::webview::PageLoadEvent::Finished => {
+                            PageLoadEvent::Finished => {
                                 let load = claim.load_now();
                                 frame_back_unless_claimed(window, load, winframe::CLAIM_WAIT);
                             }
                         }
-                    });
-                }
+                    }
+                });
                 builder
                     .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
                     .on_new_window(move |url, _features| {
@@ -1839,6 +1881,7 @@ fn main() {
             window_frame,
             preview_mirror_open,
             preview_mirror_close,
+            read_dropped_image,
             flow_policy::open_flow_settings,
             flow_policy::flow_settings_form,
             flow_policy::save_flow_settings
@@ -2270,7 +2313,8 @@ mod tests {
                 "allow-app-release",
                 "allow-open-flow-settings",
                 "allow-preview-mirror-open",
-                "allow-preview-mirror-close"
+                "allow-preview-mirror-close",
+                "allow-read-dropped-image"
             ]
         );
         let pattern =
@@ -2316,7 +2360,8 @@ mod tests {
                 || p == "allow-app-release"
                 || p == "allow-open-flow-settings"
                 || p == "allow-preview-mirror-open"
-                || p == "allow-preview-mirror-close"));
+                || p == "allow-preview-mirror-close"
+                || p == "allow-read-dropped-image"));
         let flow: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/flow-policy.json")).unwrap();
         assert_eq!(flow["windows"], serde_json::json!(["flow-policy"]));
@@ -2347,6 +2392,7 @@ mod tests {
         let app = tauri::test::mock_builder()
             .manage(super::Tunnels::default())
             .manage(super::Mirrors::default())
+            .manage(super::drop::ImageDrops::default())
             .manage(super::Notices::default())
             .manage(super::flow_policy::FlowSettings::default())
             .manage(super::Locale(std::sync::Mutex::new("en".to_string())))
@@ -2360,6 +2406,7 @@ mod tests {
                 super::app_release,
                 super::preview_mirror_open,
                 super::preview_mirror_close,
+                super::read_dropped_image,
                 super::flow_policy::open_flow_settings,
                 super::flow_policy::flow_settings_form,
                 super::flow_policy::save_flow_settings
@@ -2415,6 +2462,35 @@ mod tests {
             r.err()
                 .is_some_and(|e| e.to_string().contains("not allowed"))
         };
+        let image = serde_json::json!({ "dropId": "1", "index": 0 });
+        assert_eq!(
+            call(
+                &main,
+                "read_dropped_image",
+                "http://127.0.0.1:4100/",
+                image.clone()
+            )
+            .err(),
+            Some(serde_json::json!("drop.not_dropped"))
+        );
+        for source in [
+            "http://127.0.0.1:4100/plugin-frame.html",
+            "http://127.0.0.1:4101/",
+            main.url().unwrap().as_str(),
+        ] {
+            assert!(refused(call(
+                &main,
+                "read_dropped_image",
+                source,
+                image.clone()
+            )));
+        }
+        assert!(refused(call(
+            &other,
+            "read_dropped_image",
+            "http://127.0.0.1:4100/",
+            image
+        )));
         // The hub's page: the notification command, nothing else.
         assert!(call(
             &main,

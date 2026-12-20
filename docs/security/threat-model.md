@@ -214,6 +214,15 @@ reserved for a password change by the owner on loopback. Remote requests that ne
 slots are occupied. A burst from several sources can leave those slots busy while active checks finish. The sign-in limits,
 audit trail and failure delay in T17 apply to admitted attempts.
 
+### Desktop image drops (T55)
+
+The hub's page already receives paths for files dropped on it. [ADR-0048 Amendment J](../adr/0048-desktop-app-is-a-thin-tauri-shell.md#amendment-j-accepted-2026-12-20-t-11721--images-dropped-on-the-desktop-window)
+also makes supported image bytes available to that page. It controls pane hit testing, so a compromised hub can see a supported
+image dropped on its desktop page even if the pane shown to the person would normally paste the path. Only the current tunnel's
+main page can claim bytes, by a slot from an actual native drop. Each slot is single use and belongs to the latest drop for up to
+ten seconds. The shell sets the paths, opens the selected regular file without following links and limits both content type and
+size before it returns bytes. A different page, a plugin frame or a request naming another file gets no file.
+
 ## Kill switch
 
 Every client exposes "stop all agents" globally, per project, and per node. The node honors it even when

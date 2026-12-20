@@ -18,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "open_flow_settings",
     "preview_mirror_open",
     "preview_mirror_close",
+    "read_dropped_image",
     "flow_settings_form",
     "save_flow_settings",
 ];

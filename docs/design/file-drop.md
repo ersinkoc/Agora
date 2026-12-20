@@ -5,7 +5,21 @@ hands the page the paths, the point and this machine's node id (`apps/desktop/sr
 into a pane of this machine (`apps/web/src/net/desktopDrop.ts`; quoting and the note as below, [desktop README](../../apps/desktop/README.md)).
 How the app knows this machine, as built: the node in `$AGORA_HOME` (default `~/.agora`) whose `link/ca.pem` is the CA the app pinned
 names it in `link/node-id`. Reading those two files needs no socket and no control token, and it also checks the node is joined to the
-same hub (`node.sock` would say neither). Options (b) and (c) are not built.
+same hub (`node.sock` would say neither).
+
+## Images dropped on a remote pane
+
+[ADR-0048 Amendment J](../adr/0048-desktop-app-is-a-thin-tauri-shell.md#amendment-j-accepted-2026-12-20-t-11721--images-dropped-on-the-desktop-window)
+and [ADR-0199](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) add a narrow path for images. When the page
+supports attachments, a drop on another machine's pane can pass image bytes to that pane's attachment flow. A local pane still
+pastes the path.
+
+The current hub's main page can claim each of up to six slots once, within ten seconds of the latest native drop. The native
+command takes the drop id and the slot index, and a claim consumes the slot even when a read fails. A new drop or page load clears
+old slots. The shell opens the path from the native drop with no link traversal and reads the regular file from that handle.
+It returns PNG, JPEG, GIF, or WebP bytes, checked by
+signature and limited to 8 MiB per file. The hub's page decides which pane is under the pointer. As in a browser's drop event, its
+code can read a supported image the person dropped on that page ([T55](../security/threat-model.md#desktop-image-drops-t55)).
 
 ## The question
 
