@@ -486,3 +486,14 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   `job.v1` when the node runs jobs; no answer in time is taken as off, once. The sweeps of the logs and the target folders run on a thread
   of their own, one at a time, never on the supervision tick, and skip the walk when no job started since a walk that found the folders
   under their budget.
+- **Section 5 step 3, the runner, slice (b3d): end to end** (t-11275). `crates/agora/tests/job_runner.rs` runs a real node whose owner
+  turned jobs on, with an unconfined and a confined fake agent of one project, and speaks for each on its own mesh socket through the fake
+  agent's relay. Each agent's job prints its environment: every name in it is one its agent was started with (read from the agent's
+  `/proc/<pid>/environ`), the runner's own `CARGO_TARGET_DIR` aside, which is the node-made `<data>/jobs/target/<16 hex>`; none is
+  `AGORA_*`; PATH and HOME have the agent's own values. One job then writes in its checkout, in its target folder and outside both, each
+  step with its own exit: the unconfined agent's job does all three; the confined agent's job writes the first two and is refused the third.
+  A node whose owner left jobs off lists no job tool. Linux only. Not run end to end: the third state of the owner's switch (a machine that
+  cannot cap a job's memory, without `jobs.uncapped`), which the probe's and the policy's unit tests cover. One finding, kept as it is: the
+  platform's confined start drops `DBUS_SESSION_BUS_ADDRESS`, which the launch recipe does not record; a confined agent's jobs go through
+  the same confined start, so they do not get it either (the test checks the confined agent's job against the confined agent's own
+  environment).
