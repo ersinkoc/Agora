@@ -285,9 +285,48 @@ mod tests {
         assert!(render(&Catalog::turkish(), &off.0, &off.1).contains("laptop"));
     }
 
+    /// What one connection to the test's webhook asked: its head and as much body as it says it has, read for at most 300 ms (the
+    /// notifier writes its request at once), and answered 200 when it is a post to the hook.
+    fn hook_request(mut s: std::net::TcpStream) -> String {
+        use std::io::{Read, Write};
+        use std::time::{Duration, Instant};
+        s.set_nonblocking(false).unwrap();
+        let end = Instant::now() + Duration::from_millis(300);
+        let mut got = Vec::new();
+        let mut buf = [0u8; 2048];
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
+                .unwrap();
+            match s.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+            }
+            let text = String::from_utf8_lossy(&got);
+            if let Some(at) = text.find("\r\n\r\n") {
+                let length = text[..at]
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Content-Length: "))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if got.len() >= at + 4 + length {
+                    break;
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&got).to_string();
+        if text.starts_with("POST /hook") {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        }
+        text
+    }
+
+    /// t-12058: the webhook listens on an ephemeral port, and the node's port notice (ADR-0088 Amendment B) connects once, with a
+    /// TLS ClientHello and a bare connect, to a port a process in a running agent's tree listens on: `cargo test` started by a coding
+    /// agent is one. Counted as a connection, that failed this test now and then with "a repeat was delivered". So every connection is
+    /// read on a thread of its own (a silent one cannot hold up the others) and only posts to the hook are counted: exactly one,
+    /// carrying the notice. A second post, of any text, still fails it; so does one already waiting when the window closes.
     #[test]
     fn a_machine_going_offline_reaches_the_target_once() {
-        use std::io::{Read, Write};
         use std::time::{Duration, Instant};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -306,19 +345,59 @@ mod tests {
         // The same news twice inside the dedupe window is sent once.
         hub.node_disconnected("laptop", 1_000).unwrap();
         hub.node_disconnected("laptop", 1_001).unwrap();
-        let (mut s, _) = l.accept().unwrap();
-        let mut got = vec![0u8; 2048];
-        let n = s.read(&mut got).unwrap();
-        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-            .unwrap();
-        let text = String::from_utf8_lossy(&got[..n]).to_string();
-        assert!(
-            text.starts_with("POST /hook") && text.contains("laptop went offline."),
-            "{text}"
-        );
         l.set_nonblocking(true).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(l.accept().is_err(), "a repeat was delivered");
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let mut readers = Vec::new();
+        let accept = |readers: &mut Vec<std::thread::JoinHandle<()>>| -> bool {
+            match l.accept() {
+                Ok((s, _)) => {
+                    let tx = tx.clone();
+                    readers.push(std::thread::spawn(move || {
+                        let _ = tx.send(hook_request(s));
+                    }));
+                    true
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let (mut posts, mut others) = (Vec::new(), Vec::new());
+        let mut sort = |text: String, posts: &mut Vec<String>| {
+            if text.starts_with("POST /hook") {
+                posts.push(text);
+            } else {
+                others.push(text);
+            }
+        };
+        // Until the first post is read (10 s at most), then half a second more for a repeat.
+        let mut until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            if !accept(&mut readers) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            for text in rx.try_iter() {
+                if posts.is_empty() && text.starts_with("POST /hook") {
+                    until = Instant::now() + Duration::from_millis(500);
+                }
+                sort(text, &mut posts);
+            }
+        }
+        // Whatever is already waiting is judged too.
+        while accept(&mut readers) {}
+        drop(tx);
+        for r in readers {
+            r.join().unwrap();
+        }
+        for text in rx.try_iter() {
+            sort(text, &mut posts);
+        }
+        // Ends `sort`'s borrow of `others`, which the message below reads.
+        drop(sort);
+        assert!(
+            posts.len() == 1 && posts[0].contains("laptop went offline."),
+            "the notice reached the target {} times: {posts:?} (other connections: {others:?})",
+            posts.len()
+        );
     }
 
     /// ADR-0065 decision 1 (M7.5): the notice says how many requests wait and where to answer them, never a request's number,

@@ -18,12 +18,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
   leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:
   a move for the maintainer to decide, not built.
-- **`notifier::tests::a_machine_going_offline_reaches_the_target_once` failed once with "a repeat was delivered"** (agent-272, blackview,
-  2026-12-20, in a full `cargo test -p agora-hub` at 4 threads beside another cargo run, on a tree that does not touch the notifier). It
-  passed 8 runs of its own right after, and the whole lib again (1749/0) at a load of 38 an hour later; a 200-run loop in 8 parallel
-  copies was left out because the machine's swap was full. The two disconnects should collapse in `notify::Router` (same trigger and subject inside
-  `DEDUPE_MS`), and `deliver::send` does not retry, so a second connection under load is unexplained: check whether the event's
-  `at_ms` or the subscription's start position can let the first disconnect be seen twice.
+- **A test that serves on a TCP port gets one connection more when it runs in an agent's shell** (t-12058, agent-62, 2026-12-20). The
+  node's port notice (ADR-0088 Amendment B) connects once, with a TLS ClientHello and a bare connect, to a port a process in a running
+  agent's tree starts listening on, and `cargo test` started by a coding agent is such a process. The notifier's webhook test counted it
+  as "a repeat was delivered" (35 of 504 runs failed under load; it now counts only posts to its hook). Other test servers that accept
+  a fixed number of connections (the `deliver` get/post tests, for one) can take the probe in place of their client. Fix where one
+  fails: accept in a loop and match the client's own request, not the first connection. What a person may see: the same rules make
+  such a port a Preview suggestion for the agent that ran the tests (within point 3's limits, 10 ports an hour per agent), a card
+  for a test server nobody will open; not checked in a window yet.
 - **Which real ACP agents take a prompt of images alone** (ADR-0199 Amendment B, "Measurement the build owes"; agent-272, 2026-12-20).
   The node sends the image blocks with no text block, proved with `agora-fake-agent` only. A person's run per chat kind (claude-code,
   codex, gemini, opencode, ...) records whether each answers it or refuses it (`adapter.turn_failed`); the record goes into the ADR.
