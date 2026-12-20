@@ -3936,6 +3936,7 @@ kit-counts = Counts
 kit-notices = Notices and requests
 kit-empty = Empty states
 kit-copy = A command to copy
+kit-popover = A small panel beside its control
 kit-rtl = Right to left
 kit-sample-forget = Forget
 kit-sample-shared = Shared

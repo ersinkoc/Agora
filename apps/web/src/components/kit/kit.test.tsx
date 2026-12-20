@@ -270,6 +270,13 @@ describe('widget kit', () => {
       render(<KitGallery />);
       expect(host.textContent).not.toMatch(/\bkit-[a-z-]+|fleet-group-|state-[a-z]|Unknown variable/);
       expect(host.querySelectorAll('[role=radiogroup]').length).toBeGreaterThanOrEqual(3);
+      // t-11596 follow-up: the Popover is in the gallery, its panel drawn in place and its figure opening the real one.
+      expect(host.querySelector('[data-kit-popover] [data-agent-use-children]')).not.toBeNull();
+      const figure = host.querySelector<HTMLButtonElement>('[data-agent-use-figure]')!;
+      act(() => figure.click());
+      expect(document.querySelector('[role=dialog][data-agent-use-breakdown]')).not.toBeNull();
+      act(() => figure.click());
+      expect(document.querySelector('[data-agent-use-breakdown]')).toBeNull();
       for (const r of Array.from(host.querySelectorAll('[role=radiogroup], [role=switch]'))) {
         const named = r.getAttribute('aria-label') ?? document.getElementById(r.getAttribute('aria-labelledby') ?? '')?.textContent;
         expect(named, r.outerHTML.slice(0, 80)).toBeTruthy();

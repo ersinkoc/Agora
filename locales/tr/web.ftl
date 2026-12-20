@@ -3757,6 +3757,7 @@ kit-counts = Sayılar
 kit-notices = Bildirimler ve istekler
 kit-empty = Boş durumlar
 kit-copy = Kopyalanacak komut
+kit-popover = Denetimin yanında küçük bir panel
 kit-rtl = Sağdan sola
 kit-sample-forget = Unut
 kit-sample-shared = Paylaşılan

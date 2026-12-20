@@ -74,7 +74,7 @@ small popover, the same one from the Agents list figure:
 ```
 
 Names are untrusted text: rendered as text, `bdi`, cut at 32 characters with the whole name in the title. No arguments are ever sent,
-so none are shown. The popover is the kit's `Popover` (focus returns to the figure, Esc closes), reachable by keyboard.
+so none are shown. The popover is the kit's `Popover` (focus returns to the figure, Esc closes), reachable by keyboard. The kit gallery (`#/gallery`) shows it: the panel drawn in place with a long title and the children list, and the figure whose press opens the real one (reachable row `gallery.kit-popover`).
 
 ## 5. Machines: a per-agent table with the machine's totals
 

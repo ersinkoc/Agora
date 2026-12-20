@@ -6,6 +6,8 @@ import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
 import { AgentAvatar, AppliesTo, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
 import { MainHead } from '../../shell/mainHead';
+import { AgentUseBreakdown, AgentUseFigure } from '../AgentUse';
+import type { AgentResourcesV } from '../../net/agentResources';
 
 // The widget kit in every state, for the gallery (one per theme panel). Demo data only; nothing here is sent anywhere.
 const VARIANTS: ButtonVariant[] = ['primary', 'secondary', 'ghost', 'danger', 'danger-ghost'];
@@ -49,6 +51,23 @@ function ListsAndDetails() {
       <div className="max-w-[16rem]"><DetailTabs label={t('kit-sample-tabs')} tabs={tabs} current="settings" onSelect={setTab} /></div>
       <AppliesTo scope={t('kit-sample-this-machine')} wider={<a href="#/settings/agents">{t('kit-sample-every-machine')}</a>} />
     </div>
+  </div>;
+}
+
+// The Popover (t-11669 step 3): its panel drawn in place with a long title and the children list, and the figure whose press opens the real
+// one. A fixed clock keeps the words still. Demo data only.
+const POPOVER_NOW = 1_800_000_000_000;
+const POPOVER_USE: AgentResourcesV = {
+  cpuPermille: 124, memoryBytes: 1_288_490_188, memoryPeakBytes: 1_717_986_918, processes: 7, outliving: 1, atMs: POPOVER_NOW - 8_000,
+  children: [{ name: 'cargo test -p agora-node --all-features --no-fail-fast', ageS: 312, cpuPermille: 86 }, { name: 'rust-analyzer', ageS: 1840, cpuPermille: 21 }, { name: 'node', ageS: 95, cpuPermille: 4 }],
+  history: [20, 40, 80, 120, 90, 60, 110, 124],
+};
+function Popovers() {
+  const name = 'claude-code · amber on a machine with a long name';
+  // The control first and the panel under it, both at the start: where the real one opens.
+  return <div className="grid justify-items-start gap-1.5">
+    <AgentUseFigure name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} className="info-cell flex cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />
+    <div className="kit-popover" data-kit-popover=""><AgentUseBreakdown name={name} resources={POPOVER_USE} cpuCount={8} now={POPOVER_NOW} /></div>
   </div>;
 }
 
@@ -171,6 +190,7 @@ export function KitGallery() {
       <Section title={t('kit-copy')}>
         <div className="grid max-w-md gap-2"><CopyChip text="agora hub login" /></div>
       </Section>
+      <Section title={t('kit-popover')}><Popovers /></Section>
       <Section title={t('kit-lists')}><ListsAndDetails /></Section>
       <Section title={t('kit-rtl')}>
         <div dir="rtl" className="grid gap-2">

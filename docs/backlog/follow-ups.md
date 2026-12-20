@@ -23,9 +23,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
   leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:
   a move for the maintainer to decide, not built.
-- **The kit's Popover is not in the kit gallery** (agent-272's N3 on t-11669 step 3, 2026-12-20): `components/kit/Popover.tsx`
-  (the agent's breakdown behind its CPU/RAM figure) is exported from the kit but the gallery shows no state of it; add it open, in both
-  themes, with a long title and a list, beside Menu.
 - **The Docker visual's `plugin-desktop-dark` fails now and then by exactly 10,897 px** (agent-272, blackview, 2026-12-20, twice in four
   runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
   down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what
