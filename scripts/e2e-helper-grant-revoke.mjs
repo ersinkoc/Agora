@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
+import { goPlace } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -97,9 +98,14 @@ try {
   await shoot('view');
   await page.goto(`${origin}/#/`);
   await sleep(800);
-  // The agent's own row (its address), not its helper's; opened into the layout's agent pane.
-  const row = page.locator('aside button[aria-pressed]').filter({ hasText: /laptop\/agent-1(?!\d)/ });
-  await row.first().dblclick();
+  // The agent's own row in the Agents place's side list (keyed by its address), not its helper's: a press shows it in the layout's pane
+  // (it may already be open in a tab behind its helper's, so pressed is not enough; the row the pane shows is the current one).
+  const row = page.locator(`[data-agent-row="laptop/${parent}"]`);
+  const openRow = async () => {
+    await goPlace(page, 'Agents');
+    if (await row.first().getAttribute('aria-current') !== 'true') await row.first().click();
+  };
+  await openRow();
   check(await grants.waitFor({ timeout: 20000 }).then(() => true, () => false), 'opened from the side list, its pane shows it too');
   await shoot('pane');
 
@@ -118,7 +124,7 @@ try {
   if (desk) await page.setViewportSize(desk);
   await page.goto(`${origin}/#/`);
   await sleep(800);
-  await row.first().dblclick();
+  await openRow();
   await grants.waitFor({ timeout: 20000 });
 
   // Revoke ends it, and the next start asks again.
