@@ -668,6 +668,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `a_node_that_ran_before_it_was_enrolled_links_and_its_new_events_arrive` timed out after 20 s waiting for the new event
   after enrollment. Three isolated reruns passed. On recurrence, capture the hub's agent count and the node's acknowledged
   sequence to distinguish a late event from a later resource sample replacing it.
+  gmktec (agent-42, 2026-12-20): the whole hub_dial file failed 2 of 3 runs on 46067aa27 and 1 of 3 on 547cafa29, which is before
+  the hub agreed on `agent.resources.v1` (e398b4658), so not resource samples. The same test and
+  `a_node_enrolled_again_under_another_name_links_and_keeps_the_old_log` ("timed out waiting for a new event under the new name")
+  alternate; each passes alone.
 - `crates/agora/src/themecmd.rs` `tests::a_catalog_that_cannot_be_read_changes_nothing` (agora bin) failed in 3 full runs on gmktec while
   the machine was loaded (2026-12-20, t-11275's hub gate on 547cafa29), and passed alone and in 2 more full runs. Likely the catalog's
   time limit (967ec6845) under load; fix it with a proof.
