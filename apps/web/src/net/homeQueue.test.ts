@@ -2,7 +2,7 @@
 // conversations follow Team chat's count, and the main area opens on what runs out first.
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
-import { HOME_OVERVIEW, UNREAD_SHOWN, homeDefault, homeNeedsItem, homeReviewItem, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents } from './homeQueue';
+import { HOME_NEEDS_ALL, HOME_OVERVIEW, UNREAD_SHOWN, homeDefault, homeNeedsItem, homeReviewItem, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents } from './homeQueue';
 import type { PairCard } from './pairing';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from './view';
 
@@ -20,7 +20,9 @@ describe("Home's items", () => {
     for (const key of ['r-1', 'pair:abc', 'n1/approval/7', 'a%2Fb:c']) expect(parseHomeItem(homeNeedsItem(key))).toEqual({ kind: 'needs', key });
     for (const id of ['shop:t-1', 'github.com/acme/shop#main:t-9', 'x/y%z']) expect(parseHomeItem(homeReviewItem(id))).toEqual({ kind: 'review', id });
     expect(parseHomeItem(HOME_OVERVIEW)).toEqual({ kind: 'overview' });
-    for (const bad of [undefined, '', 'needs', 'needs/', '/x', 'later/x', 'overview/x']) expect(parseHomeItem(bad)).toBeUndefined();
+    // t-11691 (the maintainer's Q1): Needs you alone is every request as a card.
+    expect(parseHomeItem(HOME_NEEDS_ALL)).toEqual({ kind: 'needs-all' });
+    for (const bad of [undefined, '', 'needs/', '/x', 'later/x', 'overview/x']) expect(parseHomeItem(bad)).toBeUndefined();
   });
 });
 

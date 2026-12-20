@@ -6,7 +6,7 @@
 import { ALL_BOARDS, type PlaceId } from '../shell/place';
 import { machineAddressParts } from '../shell/machineItem';
 import { boardPageOf, projectPageSegment } from '../shell/projectPage';
-import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem } from './homeItem';
+import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem } from './homeItem';
 
 export interface PlaceTarget { place: PlaceId; item?: string; section?: string }
 
@@ -49,8 +49,10 @@ export function placeOfAddress(hash: string): PlaceTarget | undefined {
     case 'usage': return target('usage');
     case 'office': return target('office');
     case 'messages': return target('chat', decode(first));
-    // New: #/home[/needs/<approval or join>|/review/<task>|/overview], #/agents[/<agent>], #/projects[/<project>[/<tab>]], #/chat[/<room>].
-    case 'home': return first === 'needs' ? homeItem(decode(second), homeNeedsItem) : first === 'review' ? homeItem(decode(second), homeReviewItem)
+    // New: #/home[/needs[/<approval or join>]|/review/<task>|/overview], #/agents[/<agent>], #/projects[/<project>[/<tab>]], #/chat[/<room>].
+    // #/home/needs alone is every request as a card (t-11691).
+    case 'home': return first === 'needs' ? (second ? homeItem(decode(second), homeNeedsItem) : target('home', HOME_NEEDS_ALL))
+      : first === 'review' ? homeItem(decode(second), homeReviewItem)
       : first === HOME_OVERVIEW ? target('home', HOME_OVERVIEW) : target('home');
     case 'agents': return target('agents', decode(first));
     case 'projects': {
@@ -90,7 +92,8 @@ export function addressOfPlace(place: PlaceId, item?: string, section?: string):
     case 'settings': return withSegments('#/settings', item ? item.split('/') : []);
     case 'home': {
       const at = parseHomeItem(item);
-      return at?.kind === 'needs' ? withItem('#/home/needs', at.key) : at?.kind === 'review' ? withItem('#/home/review', at.id) : at ? `#/home/${HOME_OVERVIEW}` : '#/home';
+      return at?.kind === 'needs' ? withItem('#/home/needs', at.key) : at?.kind === 'needs-all' ? '#/home/needs'
+        : at?.kind === 'review' ? withItem('#/home/review', at.id) : at ? `#/home/${HOME_OVERVIEW}` : '#/home';
     }
     case 'agents': return withItem('#/agents', item);
     case 'board': {

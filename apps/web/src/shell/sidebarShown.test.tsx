@@ -79,28 +79,30 @@ describe('the window shell', () => {
   const go = (name: string) => act(() => { ([...document.querySelectorAll('nav.shell-bar button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(name)) as HTMLButtonElement).click(); });
   const sidebarSwitch = () => document.querySelector('[data-sidebar-switch]') as HTMLButtonElement;
 
-  // t-11053 (ADR-0024 Amendment C): Home shows the queue itself, so its sidebar stays folded there unless the person opens it.
-  it('stays folded on Home, and lists every request in another place', async () => {
+  // The maintainer's Q5 (2026-12-20, t-11691): Home's sidebar starts open again, without its Needs you (Home's list is the queue).
+  it('starts open on Home without Needs you, and lists every request in another place', async () => {
     localStorage.setItem('agora.shell.place', 'home');
     draw(two);
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(side().getAttribute('data-open')).toBe('false');
+    expect(side().getAttribute('data-open')).toBe('true');
+    expect(document.getElementById('rail-needs')).toBeNull();
+    expect(sideAsks()).toEqual([]);
     go('Agents');
     expect(side().getAttribute('data-open')).toBe('true');
     expect(sideAsks().some((x) => x.includes('r1.rs'))).toBe(true);
     expect(sideAsks().some((x) => x.includes('r2.rs'))).toBe(true);
   });
 
-  it('remembers it folded on Board and opened on Home, across places and a reload', async () => {
+  it('remembers it folded on Board and on Home, across places and a reload', async () => {
     localStorage.setItem('agora.shell.place', 'board');
     draw([]);
     expect(side().getAttribute('data-open')).toBe('true'); // the default: open
     act(() => sidebarSwitch().click());
     expect(side().getAttribute('data-open')).toBe('false');
     go('Home');
-    expect(side().getAttribute('data-open')).toBe('false'); // Home's default: folded
+    expect(side().getAttribute('data-open')).toBe('true'); // Home's default: open (Q5)
     act(() => sidebarSwitch().click());
-    expect(side().getAttribute('data-open')).toBe('true');
+    expect(side().getAttribute('data-open')).toBe('false');
     go('Projects');
     expect(side().getAttribute('data-open')).toBe('false');
     act(() => root.unmount());
@@ -108,11 +110,14 @@ describe('the window shell', () => {
     forgetLoaded();
     draw([]);
     expect(side().getAttribute('data-open')).toBe('false');
-    expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toEqual({ board: false, home: true });
+    expect(JSON.parse(localStorage.getItem('agora.shell.sidebar.v1') ?? '{}')).toEqual({ board: false, home: false });
+    go('Home');
+    expect(side().getAttribute('data-open')).toBe('false'); // the person's choice on Home wins over its default
   });
 
-  it('does not open on Home by itself when requests arrive or Home is entered again', async () => {
+  it('does not open on Home by itself when requests arrive or Home is entered again, once the person folded it there', async () => {
     localStorage.setItem('agora.shell.place', 'home');
+    localStorage.setItem('agora.shell.sidebar.v1', JSON.stringify({ home: false }));
     draw(two.slice(0, 1));
     expect(side().getAttribute('data-open')).toBe('false');
     draw(two);

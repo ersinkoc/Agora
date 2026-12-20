@@ -10,7 +10,7 @@ import type { AgentTileModel } from '../model';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import { BoardReviewContext } from '../components/BoardReview';
-import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from '../net/homeQueue';
+import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from '../net/homeQueue';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { PLACES } from './places';
 import { Shell } from './Shell';
@@ -133,5 +133,38 @@ describe("Home's queue", () => {
   it('opens on what runs out first again once the chosen request is gone', () => {
     const { go } = draw({ item: homeNeedsItem('gone'), approvals: [ask('r2', 'amber', 5000)] });
     expect(go).toHaveBeenCalledWith('home', homeNeedsItem('r2'), true);
+  });
+});
+
+// The maintainer's Q1 (2026-12-20, t-11691): Needs you's head opens every request as a full card on one page, beside the one-at-a-time queue.
+describe("Home's Needs you, every request at once", () => {
+  const two = [ask('r1', 'amber', 1000), ask('r2', 'sky', 5000)];
+  const cards = () => [...main().querySelectorAll('section.approval-req')];
+  it("is the head's All, which writes #/home/needs and marks itself current there", () => {
+    const { go } = draw({ item: homeNeedsItem('r1'), approvals: two });
+    const all = list().querySelector<HTMLButtonElement>('[data-home-needs-all]')!;
+    expect(all.textContent).toBe('All');
+    expect(all.getAttribute('aria-label')).toBe('Show every request as a card');
+    expect(all.hasAttribute('aria-current')).toBe(false);
+    act(() => all.click());
+    expect(go).toHaveBeenCalledWith('home', HOME_NEEDS_ALL);
+    draw({ item: HOME_NEEDS_ALL, approvals: two, go });
+    expect(list().querySelector('[data-home-needs-all]')?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('shows every request as a card with its answers, and stays there (no jump to the first request)', () => {
+    const { go } = draw({ item: HOME_NEEDS_ALL, approvals: two });
+    expect(main().querySelector('[data-home-needs-page]')).not.toBeNull();
+    expect(main().querySelector('h2')?.textContent).toBe('Needs you');
+    expect(cards()).toHaveLength(2);
+    expect(cards().every((c) => c.textContent?.includes('Allow'))).toBe(true);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('says all is calm when the last request is answered, and stays', () => {
+    const { go } = draw({ item: HOME_NEEDS_ALL, approvals: [] });
+    expect(cards()).toHaveLength(0);
+    expect(main().textContent).toContain('Nothing needs you');
+    expect(go).not.toHaveBeenCalled();
   });
 });

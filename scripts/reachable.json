@@ -11,6 +11,8 @@
     {"id": "place.settings", "steps": [{"place": "Settings"}], "expect": "main[data-place=\"settings\"]"},
     {"id": "home.overview", "steps": [{"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"]"},
     {"id": "home.needs-address", "steps": [{"hash": "#/needs"}], "expect": "main[data-place=\"home\"]"},
+    {"id": "home.needs-all", "steps": [{"hash": "#/home/needs"}], "expect": "[data-home-needs-page]"},
+    {"id": "home.sidebar-open", "steps": [{"place": "Home"}], "expect": ".shell-end[data-open=\"true\"]"},
     {"id": "project.overview", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"overview\"]"}], "expect": "main [data-project-view=\"overview\"][aria-current=\"page\"]"},
     {"id": "project.tasks", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"columns\"]"}], "expect": "main [data-project-view=\"columns\"][aria-current=\"page\"]"},
     {"id": "project.flow", "steps": [{"place": "Projects"}, {"click": "main [data-project-view=\"flow\"]"}], "expect": "main [data-project-view=\"flow\"][aria-current=\"page\"]"},

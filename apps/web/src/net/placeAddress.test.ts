@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlaceId } from '../shell/place';
 import { NEW_ADDRESS, addressOfPlace, placeOfAddress } from './placeAddress';
-import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from './homeQueue';
+import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from './homeQueue';
 
 describe('placeOfAddress', () => {
   it('names the place of each old address', () => {
@@ -24,7 +24,11 @@ describe('placeOfAddress', () => {
     expect(placeOfAddress('#/home')).toEqual({ place: 'home' });
     // t-11053 (S5c): Needs you is Home's queue; a request, a report in Review and the Overview are Home's items.
     expect(placeOfAddress('#/home/needs/node-1%2Fapp-9')).toEqual({ place: 'home', item: homeNeedsItem('node-1/app-9') });
-    expect(placeOfAddress('#/home/needs')).toEqual({ place: 'home' });
+    // t-11691 (the maintainer's Q1): Needs you alone is every request as a card, and writes itself back the same way.
+    expect(placeOfAddress('#/home/needs')).toEqual({ place: 'home', item: HOME_NEEDS_ALL });
+    expect(placeOfAddress('#/home/needs/')).toEqual({ place: 'home', item: HOME_NEEDS_ALL });
+    expect(placeOfAddress('#/home/needs/%E0%A4%A')).toEqual({ place: 'home' });
+    expect(addressOfPlace('home', HOME_NEEDS_ALL)).toBe('#/home/needs');
     expect(placeOfAddress('#/home/review/shop%3At-7')).toEqual({ place: 'home', item: homeReviewItem('shop:t-7') });
     expect(placeOfAddress('#/home/review/%E0%A4%A')).toEqual({ place: 'home' });
     expect(placeOfAddress('#/home/overview')).toEqual({ place: 'home', item: HOME_OVERVIEW });
@@ -81,7 +85,7 @@ describe('addressOfPlace (S2: the address the shell writes)', () => {
   it('writes the new form, and reading it back gives the same place and item', () => {
     const moves: [PlaceId, string | undefined][] = [['settings', undefined], ['settings', 'appearance/catalog'], ['settings', 'terminal/a b'], ['settings', 'a:1/b/c'],
       ['home', undefined], ['home', homeNeedsItem('ap-7')], ['home', homeNeedsItem('n1/ap 7?#')], ['home', homeReviewItem('github.com/a/b#main:t-1')],
-      ['home', HOME_OVERVIEW], ['agents', undefined], ['agents', 'laptop:a1'],
+      ['home', HOME_OVERVIEW], ['home', HOME_NEEDS_ALL], ['agents', undefined], ['agents', 'laptop:a1'],
       ['board', undefined], ['board', 'id:4f2c'], ['chat', undefined], ['chat', 'm-12'], ['board', 'a/b c?#d']];
     for (const [place, item] of moves) {
       const address = addressOfPlace(place, item);

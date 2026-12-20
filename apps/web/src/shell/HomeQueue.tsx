@@ -9,6 +9,7 @@ import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { BoardEditContext } from '../components/BoardTaskDetails';
 import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
+import { Details } from '../components/Inspector';
 import { FleetConsole } from '../components/FleetConsole';
 import { GiveRefusedCards } from '../components/GiveRefusedCard';
 import { Icon } from '../components/Icon';
@@ -18,7 +19,7 @@ import { peerText } from '../components/pairChoice';
 import { useAgentMenu } from '../components/agentMenu';
 import { teamUnread } from '../components/UnreadChip';
 import { agentKindOf } from '../net/fleet';
-import { HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
+import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
 import { visible } from '../net/view';
 import { chatLabel } from './ChatPlace';
 import { MainHead } from './mainHead';
@@ -35,6 +36,7 @@ export function homeItemLabel(s: PanelState, item: string): string | undefined {
   const at = parseHomeItem(item);
   if (!at) return undefined;
   if (at.kind === 'overview') return t('home-overview');
+  if (at.kind === 'needs-all') return t('attention-title');
   if (at.kind === 'review') { const r = reviewQueue(s.boards).find((x) => x.task.id === at.id); return r ? visible(r.task.title) : undefined; }
   const x = s.approvals.find((y) => y.id === at.key);
   return x ? askTitle(x) : undefined;
@@ -68,7 +70,11 @@ export function HomeSecond(p: PlaceProps) {
     <SideHead labelKey="home-title" />
     <div className="shell-list" data-home-queue="">
       {/* The icon's count (requests and agents that wait, an agent once), and the machines asking to join, which only this list shows. */}
-      {needs.length > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs" />}
+      {/* Its head's "All" opens every request as a full card on one page (the maintainer's Q1, 2026-12-20, t-11691). */}
+      {needs.length > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs"
+        action={<button type="button" className="kit-btn kit-btn--ghost kit-btn--sm kit-group__action" data-home-needs-all=""
+          aria-current={nav.item === HOME_NEEDS_ALL ? 'page' : undefined} aria-label={t('home-needs-all-label')} title={t('home-needs-all-label')}
+          onClick={() => choose(HOME_NEEDS_ALL)}>{t('home-needs-all')}</button>} />}
       {needs.map((it) => {
         if (it.kind === 'approval') {
           // The asking agent's avatar (the bell when the window does not know it); the second line names the machine first, so a narrow
@@ -144,7 +150,7 @@ export function HomeMain(p: PlaceProps) {
     const at = parseHomeItem(item);
     const ask = at?.kind === 'needs' ? needs.find((x) => x.key === at.key && x.kind !== 'agent') : undefined;
     const report = at?.kind === 'review' ? reviews.find((r) => r.task.id === at.id) : undefined;
-    return { ask, report, shown: at?.kind === 'overview' || !!ask || !!report };
+    return { ask, report, all: at?.kind === 'needs-all', shown: at?.kind === 'overview' || at?.kind === 'needs-all' || !!ask || !!report };
   };
   // With nothing chosen, or a choice that is gone (answered, decided), open on what runs out first, at once, and say so in the address
   // (replaced, not a step for Back: S2b). The overview the window falls back to is not written as a choice: the hub's lists come after the
@@ -154,13 +160,21 @@ export function HomeMain(p: PlaceProps) {
   // come before the ping's answer), so the address is kept until then.
   const chosen = pick(nav.item);
   const fallback = homeDefault(needs, reviews);
-  const { ask, report } = chosen.shown ? chosen : pick(fallback);
+  const { ask, report, all } = chosen.shown ? chosen : pick(fallback);
   const write = fallback === HOME_OVERVIEW ? undefined : fallback;
   const listed = state.link === 'live' || nav.item === undefined;
   useEffect(() => { if (listed && !chosen.shown && nav.item !== write) nav.go('home', write, true); }, [listed, chosen.shown, write, nav]);
   const notices = <div className="grid gap-2 empty:hidden" data-plugin-notice-needs="">
     {state.notice && <p role="alert" className="text-danger m-0">{state.notice}</p>}
     <GiveRefusedCards />
+  </div>;
+  // Every request, join and waiting agent at once as full cards, the side panel's Needs you list with its shared answer guard (T44); a
+  // card's Review opens that request alone. It stays when the last one is answered: then it says all is calm.
+  if (all) return <div className="shell-scroll" data-home-needs-page="">
+    <MainHead title={t('attention-title')} facts={t('home-needs-all-facts')} />
+    <Details tab="needs" fleet={state.fleet} machines={state.machines} now={state.now} pairing={actions.pairing} attention={state.attention} approvals={state.approvals}
+      notice={state.notice} changed={state.changed} boards={state.boards} messages={state.messages} usage={state.usage} projects={state.projects} onOpen={actions.openAgent}
+      onResolve={actions.resolve} stale={state.link !== 'live'} onRequest={(id) => nav.go('home', homeNeedsItem(id))} />
   </div>;
   if (ask?.kind === 'approval') {
     const agent = ask.agent;

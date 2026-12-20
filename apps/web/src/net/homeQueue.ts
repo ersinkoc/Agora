@@ -8,7 +8,7 @@ import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from './
 import { HOME_OVERVIEW, homeNeedsItem, homeReviewItem } from './homeItem';
 
 // Home's items (`needs/<key>`, `review/<task>`, `overview`) live in ./homeItem, which the address table reads without this module's imports.
-export { HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem, type HomeItem } from './homeItem';
+export { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem, type HomeItem } from './homeItem';
 
 /** What needs you, as Home's icon and the status bar count it: every request, and every agent that waits without one (an agent once). */
 export function needsCount(s: { approvals: readonly ApprovalModel[]; fleet: readonly AgentTileModel[] }): number {

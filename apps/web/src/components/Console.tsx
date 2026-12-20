@@ -310,9 +310,9 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // t-4267 (UI round 3, R3-6): in the shell whether the right sidebar is open is remembered per place once the person opens or folds it
   // there. Settings and Team chat start folded, and other places with no choice follow the window's sidebar default (t-3974).
   const [placeSidebar, setPlaceSidebar] = useState<SidebarChoices>(() => loadSidebarChoices());
-  // t-11053 (ADR-0024 Amendment C): Home's list is the queue, so with no choice of the person's there the sidebar stays folded on Home; its
-  // rail's counts still say what arrives.
-  const placeDefault = shellAt.place !== 'home' && shellAt.place !== 'settings' && shellAt.place !== 'chat';
+  // Home's sidebar starts open again (the maintainer's Q5, 2026-12-20, t-11691; t-11053 had folded it): it holds its six subjects, and
+  // its Needs you is left out there (Home's list is the queue). The person's own choice on Home still wins.
+  const placeDefault = shellAt.place !== 'settings' && shellAt.place !== 'chat';
   const showHere = placeSidebar[shellAt.place] ?? (placeDefault && showDetails);
   const detailsShown = showHere && (endRoom || overFloor);
   const foldedForRoom = showHere && !detailsShown;

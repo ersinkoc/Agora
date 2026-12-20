@@ -13,7 +13,7 @@ An older saved overview pane stays in the layout data. Home shows that overview 
 [Settings](settings.md) keeps the catalogs and activity log in their own sections.
 
 **Addresses** (ADR-0024 Amendment C, S2, S3, S4, S5c and S6) follow the chosen place and item.
-The window writes `#/home`, `#/home/needs/<request or join>`, `#/home/review/<task>`, `#/home/overview`, `#/agents[/<agent>]`,
+The window writes `#/home`, `#/home/needs` (every request as a card, t-11691), `#/home/needs/<request or join>`, `#/home/review/<task>`, `#/home/overview`, `#/agents[/<agent>]`,
 `#/projects[/<project>[/<tab>]]`, `#/chat[/<room or filter>]`, `#/machines[/<machine>[/<tab>]]` and `#/settings[/<section>[/<row>]]`.
 A project opens on Overview at `#/projects/<project>`. Its other tabs add a part such as `/tasks` or `/changes`.
 All projects has the address `#/projects/*`. The old `#/changes` link opens `#/projects/*/changes`.
@@ -82,8 +82,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
     closed.
   - **Phone:** has none.
   - **Needs you tab:** never repeats what the window shows (t-4267, UI round 3). On Home, whose list is the queue, the sidebar has no
-    Needs you tab and stays folded unless the person opens it (t-11053): it opens on the next subject, without changing the one this
-    browser saved (t-5470).
+    Needs you tab; it starts open there again (the maintainer's Q5, t-11691; t-11053 had folded it) and the person's own choice wins:
+    it opens on the next subject, without changing the one this browser saved (t-5470).
     Its cards follow Home's rule (t-4475): Allow only beside a request read whole there, else **Review**, which opens that request on
     Home, and **Deny** ([approvals.md](approvals.md)).
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button

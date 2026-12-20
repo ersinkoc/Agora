@@ -11,6 +11,10 @@ home-group-unread = Unread messages
 home-unread-count = { $count } unread
 home-open-chat = Open Team chat
 home-overview = Overview
+# t-11691 (the maintainer's Q1): the head of Home's Needs you opens every request as a card on one page.
+home-needs-all = All
+home-needs-all-label = Show every request as a card
+home-needs-all-facts = Every request at once
 gallery-title = Component gallery
 attention-title = Needs you
 attention-empty = All calm. Nothing needs you.

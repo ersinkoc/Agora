@@ -11,6 +11,10 @@ home-group-unread = Okunmamış mesajlar
 home-unread-count = { $count } okunmamış
 home-open-chat = Ekip sohbetini aç
 home-overview = Genel bakış
+# t-11691 (the maintainer's Q1): the head of Home's Needs you opens every request as a card on one page.
+home-needs-all = Tümü
+home-needs-all-label = Her isteği kart olarak göster
+home-needs-all-facts = Tüm istekler bir arada
 gallery-title = Bileşen galerisi
 attention-title = Sizi bekleyenler
 attention-empty = Her şey sakin. Sizi bekleyen yok.

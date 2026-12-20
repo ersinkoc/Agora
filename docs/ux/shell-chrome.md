@@ -121,6 +121,9 @@ follows in the card's column; the list's own Overview row is the way to the rest
 step for Back), else the Overview, written as plain `#/home` so the first request that comes still opens; the Overview the person chose
 (`#/home/overview`) stays while requests arrive. No row answers anything. The Needs you place is gone; its count is on Home's icon, and
 `#/needs`, `#/approvals/<id>` and `#/home/needs/<id>` land on Home (`#/home/review/<task>` and `#/home/overview` are its other items).
+The head of the Needs you group ends with **All** (the maintainer's Q1, 2026-12-20, t-11691): it opens `#/home/needs`, every request,
+machine asking to join and waiting agent at once as full cards (the side panel's Needs you list, one answer guard for all, T44); a
+card's Review opens that request alone. The page stays when the last one is answered, and then says all is calm.
 
 Home's request rows end with how long each request has waited and how long it has left, short (**4 min · 2 min left**): the wait from when
 the agent asked (`requestedAtMs`; left out when unknown), the rest until it expires (left out when it does not). In its last minute the
@@ -146,8 +149,8 @@ Usage**. Changes, Projects, Team chat and Usage are places too, and stay here be
   leaves its Needs you tab out, `Alt Shift 2` is still Changes and `Alt Shift 1` opens nothing.
 - Closed, it keeps a 44 px rail of the same icons with their counts; a click opens it on that tab. The tab is remembered per window;
   open or closed per place, once the person opens or folds it there (t-4267). A place with no choice keeps the default, open, except
-  Settings, Team chat and Home: Home shows the queue itself, so there the sidebar stays its rail unless the person opens it (ADR-0024
-  Amendment C, t-11053); it never opens by itself when a request arrives.
+  Settings and Team chat. Home starts open again (the maintainer's Q5, 2026-12-20, t-11691; t-11053 had folded it), without its Needs
+  you tab; once the person folds it there, it never opens by itself when a request arrives.
 - The top bar's sidebar switch opens and closes it. Needs you shows compact request cards with Deny and Allow; the full card is Home's.
   It never repeats what the window shows (t-4267): on Home, whose list is the queue, it has no Needs you tab: it opens on the next
   subject, and the subject this browser chose stays saved (t-5470). A saved subject the sidebar does not offer now (Usage with nothing

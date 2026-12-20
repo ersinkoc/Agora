@@ -1411,6 +1411,9 @@
   /* A group's head in a list (ListGroup): its name, then its count at the end. */
   .kit-group { @apply flex items-center gap-2 text-muted; padding: var(--space-3) var(--space-2) var(--space-1); font-size: var(--text-caption); font-weight: 600; }
   .kit-group__label { @apply min-w-0 flex-1 truncate; }
+  /* A group head's one action (Home's Needs you "All", t-11691): a ghost button that keeps the head's height; the page it opens is current. */
+  .kit-group__action { height: 1.375rem; margin-block: -0.25rem; padding-inline: var(--space-2); font-weight: 500; }
+  .kit-group__action[aria-current='page'] { @apply bg-surface-2 text-ink; }
   .kit-count { @apply inline-grid flex-none place-items-center rounded-full bg-surface-2 text-muted; min-width: 1.125rem; height: 1.125rem; padding-inline: 0.3125rem; font-size: 0.6875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
   .kit-count--needs { background: var(--state-needs-you); color: var(--on-accent); }
 
