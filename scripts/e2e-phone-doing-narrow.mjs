@@ -1,6 +1,7 @@
 // t-11904 (agent-272's N2 on t-11614 slice 3) in a real browser: on a narrow phone (300 px) a working agent's top bar says what it is
 // doing in words, not "b… · R…": while its activity line shows, the machine leaves the visible line (a screen reader still hears it).
-// At 390 px both stay. Only agora-fake-agent (its ACP mode's `slow` turn runs one command until it is stopped).
+// At 320 and at exactly 340 px the same holds, the activity cut only with a clean ellipsis and nothing over the buttons beside the title
+// (t-12056). At 390 px both stay. Only agora-fake-agent (its ACP mode's `slow` turn runs one command until it is stopped).
 import { dirname, join } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
 
@@ -52,6 +53,40 @@ try {
     }
     await page.emulateMedia({ colorScheme: null });
   }
+  // t-12056: at 320 px the activity still takes the rest of its line and ends in a clean ellipsis, nothing overlaps the buttons beside
+  // the title, and the machine is read out but not drawn; at exactly 340 px too (t-11904's rule was `< 340`, so at 340 the machine came
+  // back and cut both: "lap… · Runni…").
+  for (const w of [320, 340]) {
+    await page.setViewportSize({ width: w, height: 700 });
+    await page.waitForTimeout(600);
+    const at = await line();
+    const fit = await page.evaluate(() => {
+      const doing = document.querySelector('[data-phone-doing]');
+      const column = doing?.parentElement?.parentElement;
+      const next = column?.nextElementSibling;
+      const style = doing ? getComputedStyle(doing) : null;
+      return { clean: !!style && style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && style.overflow === 'hidden',
+        gap: (next?.getBoundingClientRect().left ?? innerWidth) - (column?.getBoundingClientRect().right ?? innerWidth),
+        page: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth };
+    });
+    check(at.doing >= 48 && at.room - at.doing <= 2, `at ${w} px the activity has the whole rest of its line (${Math.round(at.doing)} of ${Math.round(at.room)} px: "${at.doingText}")`);
+    check(!at.doingCut || fit.clean, `at ${w} px the activity fits or ends in a clean ellipsis (cut ${at.doingCut})`);
+    check(fit.gap >= 0 && fit.page === 0, `at ${w} px the title column overlaps no button (${Math.round(fit.gap)} px apart) and the page has no sideways scroll`);
+    check(!at.machineShown && at.machineText.length > 0, `at ${w} px the machine is read out but not drawn ("${at.machineText}")`);
+    if (shots) {
+      for (const theme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+        await page.screenshot({ path: join(shots, `phone-doing-narrow-${w}-${theme}.png`) });
+      }
+      await page.emulateMedia({ colorScheme: null });
+    }
+  }
+  // One pixel wider the machine is drawn again, so a later edit of the rule cannot widen or narrow it unnoticed.
+  await page.setViewportSize({ width: 341, height: 700 });
+  await page.waitForTimeout(600);
+  const above = await line();
+  check(above.machineShown, `at 341 px the machine is drawn again ("${above.machineText}", activity ${Math.round(above.doing)} px)`);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(600);
   const wide = await line();

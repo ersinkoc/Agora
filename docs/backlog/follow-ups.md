@@ -31,10 +31,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   outside the agent's scope. Before restoring cleanup, verify on Linux, Windows and macOS that stopping A leaves B served,
   new clients reuse the helper, the last client's exit ends it and A's exclusive processes are cleaned up.
 
-- **Under 340 px the phone top bar's activity still cuts** (agent-272's read of t-11904, 2026-12-20): with the machine gone from the
-  line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
-  leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:
-  a move for the maintainer to decide, not built.
+- **On a narrow phone the top bar's activity is still cut short** (agent-272's read of t-11904, measured in t-12056, 2026-12-21): at
+  320 px a working agent's subtitle reads "● Working · Running a…" (76 px, a clean ellipsis, nothing overlaps); from 341 px to about
+  375 px the machine comes back and both are cut ("● Working lap… · Runni…" at 360 px). Showing it whole needs a move: the machine rule
+  widened to about 375 px, the state pill as a dot only while an activity shows, or a two-line subtitle that makes the bar taller. The
+  leader puts these to the maintainer; none is built.
 - **The node's port notice tells listeners apart by process and port, not by socket** (t-12092, agent-62, 2026-12-20). A port is
   suggested once it still listens at the node's next look, held by the same process, so a test's short-lived servers are neither
   connected to nor suggested. `agora_platform::Listener` has no socket identity (Linux knows the inode inside the scan; Windows the

@@ -729,9 +729,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
           {/* t-11614 slice 2 (M6): the phone draws no chat bar, so every agent's state is said here, a chat agent's too; and a context
               nearly full (where the meter turns, CONTEXT_WARN_PERCENT) is said after it, since that is when it matters at a glance.
-              t-11904: under 340 px the line has room for one of the machine and the activity; the activity says more while it shows,
-              so the machine leaves the visible line (a screen reader still says it). */}
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />{!agent.closed && <ContextHigh session={agent.session} />}{role && <RoleBadge {...role} />}<span className={doing ? 'truncate max-[21.25rem]:sr-only' : 'truncate'}>{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+              t-11904: at 340 px and narrower the line has room for one of the machine and the activity; the activity says more while it
+              shows, so the machine leaves the visible line (a screen reader still says it). `max-[21.3125rem]` is under 341 px, so a
+              340 px phone is in it (t-12056: at exactly 340 both were cut). */}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />{!agent.closed && <ContextHigh session={agent.session} />}{role && <RoleBadge {...role} />}<span className={doing ? 'truncate max-[21.3125rem]:sr-only' : 'truncate'}>{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}

@@ -1,0 +1,1 @@
+- On a 340 px phone a working agent's top bar gives its activity the machine's room, as it already did on narrower phones (the machine is still read out).
