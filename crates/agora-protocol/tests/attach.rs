@@ -1,6 +1,7 @@
 //! ADR-0199 (t-11671, the schema step): golden fixtures for attach.proto in `schema/fixtures/attach/` as `agora.v1.<Message>.<case>.json`
 //! plus `.bin`: a chunk of an image (`CommandRequest.agent_attach` 238), its two answers (`CommandOk.agent_attach` 114) and a prompt that names
-//! two uploaded images (`AgentPrompt.attachment_ids` 3), and the kinds' `paste_image` (`AgentKind` 17, 18). A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
+//! two uploaded images (`AgentPrompt.attachment_ids` 3), and the kinds' `paste_image` (`AgentKind` 17, 18). Amendment A adds a person's chat entry
+//! that names the two images sent with it (`ChatEntry.attachments` 22). A fixture is never edited, only added. To create the `.bin` of a new JSON fixture:
 //! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test attach`.
 #![allow(clippy::expect_used)] // expect is allowed in tests
 
@@ -26,6 +27,7 @@ fn typed_reencode(message: &str, bin: &[u8]) -> Vec<u8> {
         "agora.v1.Event" => re::<v1::Event>(bin),
         "agora.v1.CommandRequest" => re::<v1::CommandRequest>(bin),
         "agora.v1.CommandResponse" => re::<v1::CommandResponse>(bin),
+        "agora.v1.ChatEntry" => re::<v1::ChatEntry>(bin),
         other => panic!("no typed decoder for {other}"),
     }
 }
@@ -69,7 +71,7 @@ fn the_attach_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 5, "one fixture per case");
+    assert_eq!(seen, 6, "one fixture per case");
 }
 
 /// The arms carry what they say: a chunk's image id, place and size, the first answer (not complete, no file), the last answer (the file's
@@ -157,4 +159,40 @@ fn an_old_prompt_decodes_with_no_images() {
     let p = v1::AgentPrompt::decode(old.as_slice()).expect("decode");
     assert!(p.attachment_ids.is_empty());
     assert_eq!(p.encode_to_vec(), old);
+}
+
+/// ADR-0199 Amendment A: a person's entry names the images sent with it, by the id the window uploaded each under, the node's type and the size;
+/// no path and no file name ride in it.
+#[test]
+fn a_persons_chat_entry_names_the_images_sent_with_it() {
+    let e = v1::ChatEntry::decode(bin("agora.v1.ChatEntry.user-with-images.bin").as_slice())
+        .expect("decode");
+    assert_eq!(e.role, v1::ChatRole::User as i32);
+    assert_eq!(e.text, "What is wrong in this screenshot?");
+    let got: Vec<_> = e
+        .attachments
+        .iter()
+        .map(|a| (a.attachment_id.clone(), a.mime.as_str(), a.size))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ((0u8..16).collect::<Vec<_>>(), "image/png", 245_760),
+            ((16u8..32).collect::<Vec<_>>(), "image/jpeg", 1_048_576),
+        ]
+    );
+    assert!(e.path.is_empty());
+}
+
+/// The published entry (an agent's, before Amendment A) decodes with no attachments and re-encodes to the same bytes: the field is additive.
+#[test]
+fn an_old_chat_entry_decodes_with_no_attachments() {
+    let old = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/v1/agora.v1.ChatEntry.bin"),
+    )
+    .expect("read");
+    let e = v1::ChatEntry::decode(old.as_slice()).expect("decode");
+    assert!(e.attachments.is_empty());
+    assert_eq!(e.encode_to_vec(), old);
 }

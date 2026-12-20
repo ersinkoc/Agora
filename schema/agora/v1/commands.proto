@@ -1295,6 +1295,22 @@ message ChatEntry {
   PermissionOutcome permission_outcome = 20;
   // ADR-0101: the approved decision was "always" (the agent remembers it for its session).
   bool permission_always = 21;
+  // ADR-0199 Amendment A: on a `CHAT_ROLE_USER` text entry (and its queued form), the images the node sent with that prompt, in the prompt's
+  // order, at most 6 (`AgentPrompt.attachment_ids`), set only once the prompt was given (the node replaces the entry in place, ADR-0090), never
+  // for a prompt taken back. Empty from an older node, and on any other entry. The text is never empty because of it (a prompt with images still
+  // has words). An older client ignores the field.
+  repeated ChatAttachment attachments = 22;
+}
+
+// ADR-0199 Amendment A: one image sent with a person's prompt, as the conversation names it. No path and no file name: those stay with
+// the window that uploaded it. An id a prompt has used names nothing a later prompt can send again, and no command reads an image by it.
+message ChatAttachment {
+  // The 16-byte id the window uploaded it under (`AgentAttach.attachment_id`), so that window can draw its own copy.
+  bytes attachment_id = 1;
+  // The type the node decided by the leading bytes: `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+  string mime = 2;
+  // Its size in bytes, as the node stored it.
+  uint64 size = 3;
 }
 
 message ChatSnapshot {

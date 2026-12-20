@@ -677,6 +677,8 @@ pub fn entry_from_json(v: &Value) -> Option<ChatEntry> {
         approval_id: get_str(v, "approval_id"),
         permission_outcome: get_i32(v, "permission_outcome"),
         permission_always: get_bool(v, "permission_always"),
+        // ADR-0199 Amendment A: the node step writes and reads them back (bounded); until then a file names none.
+        attachments: Vec::new(),
     })
 }
 
@@ -2111,6 +2113,8 @@ mod tests {
             approval_id: "ap".into(),
             permission_outcome: 3,
             permission_always: true,
+            // ADR-0199 Amendment A: the node step writes them to the file and sets one here.
+            attachments: Vec::new(),
         }
     }
 

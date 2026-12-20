@@ -34,8 +34,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   kind sets either.
 - **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
   message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
-  and a message of images with no words would be an empty bubble (so Send waits for words). Needs the entry to name its attachments
-  (a schema addition, the maintainer's OK), then the bubble's thumbnails from this window's copy and the words elsewhere.
+  and a message of images with no words would be an empty bubble (so Send waits for words). The entry names its attachments from ADR-0199
+  Amendment A (the maintainer's yes, 2026-12-20; schema step built); its node step and window step follow, and remove this row. A message of
+  images without words stays out of that amendment: it needs a capability, since older clients draw an empty user entry.
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps

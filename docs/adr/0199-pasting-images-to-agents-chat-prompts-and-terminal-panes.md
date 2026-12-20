@@ -154,3 +154,56 @@ and the `[paste]` manifest field. The exact numbers, checked free on `main` (083
 The answer always carries `path` to the window that sent the chunk (a terminal pane types it, the chat composer ignores it); it never goes to another client
 (the hub step routes the result to the asker only). A fault in an upload is `protocol.invalid_message` and a missing agent `agent.not_found`; the new
 codes are only for the byte and image bounds, the type, and an unknown image id in a prompt. The node step adds `agent.attach` to `grants::TERMINAL_INPUT`.
+
+## Amendment A: a chat entry names the images sent with it (t-11708 follow-up, 2026-12-20)
+
+Status: Accepted. The maintainer, 2026-12-20, answering his morning queue ("önerilerine evet", relayed by agent-224): "Bubble thumbnails for
+sent images (a small schema field on the chat entry): yes, schema approved". What follows is agent-272's design under that yes (the field's
+shape, the new message, the rules below); agent-249 reads the schema step.
+
+**The gap.** The composer sends images with a message (decision 4), but the node's `ChatEntry` for the person's prompt holds its text only, so
+the person's bubble shows no thumbnails and another window cannot say that images went with it.
+
+**The change (additive; nothing published changes; no new capability).**
+
+1. `ChatEntry` gains `repeated ChatAttachment attachments = 22`: on a `CHAT_ROLE_USER` text entry (and its queued form), the images the node
+   sent with that prompt, in the prompt's order, at most 6 (decision 2). A new `message ChatAttachment { bytes attachment_id = 1; string mime = 2;
+   uint64 size = 3; }`: the 16-byte id the window uploaded it under (decision 1: random bytes the window made as the upload's retry key, never
+   a hash of the content, so it confirms nothing about a file anywhere else), the type the node decided by the leading bytes (`image/png`,
+   `image/jpeg`, `image/gif`, `image/webp`; never the declared mime), and its size in bytes. No path and no file name: those stay with the
+   window that uploaded the image (decision 3).
+2. **No capability.** A window draws what an entry carries; an older node fills nothing, and the bubble is the text alone, as today. An older
+   window and the TUI ignore field 22. A person's message still needs words (the composer's Send waits for them, as today), so no entry with
+   attachments has empty text and no client ever draws an empty bubble because of this. Sending images without words is left for later
+   (follow-ups.md, "A chat message's images are not shown"); it would need a capability, since older clients draw an empty user entry.
+3. **What a window draws.** The window that uploaded an image keeps its own small copy (a thumbnail, in memory, for that session only) keyed by
+   the id, and draws it in the bubble. Any other window, and the same window after a reload, draws a quiet placeholder per image with its type
+   and size ("PNG image · 240 KB"): the bytes never go to other windows by this amendment. A later step may let a window ask the node for a
+   thumbnail; that is a new command and its own decision.
+4. **Kept history.** The node fills the field only from the images of a prompt that was given to the agent (`AgentPrompt.attachment_ids`,
+   resolved and consumed for good): the person's entry goes into the conversation before the agent is called (so the answer never comes ahead of
+   it) without attachments, and the node replaces it in place (same entry id, ADR-0090; a client without `chat.rich` keeps the first version,
+   so it shows no images) with them once the call succeeded or the agent may hold
+   the prompt (`NoAnswer` with `given`); a queued prompt's entry gets them when it is sent. A prompt that failed and was taken back never named
+   its ids in the conversation, and the node releases them so the window can retry with them. The node keeps the field with the entry wherever it
+   keeps the entry (the ring and the transcript file), so a restart and a later subscriber see the same list. The entry never depends on the
+   image file: the node removes the files when the agent ends (decision 3), and a bubble drawn from the entry (the placeholder) is the same before and after; the uploading window's copy lives only in
+   its memory.
+5. **Bounds** (an entry is untrusted data). The hub relays a conversation's frames without decoding them and keeps none (ADR-0038; nothing in
+   `crates/agora-hub/src` names `ChatEntry`, `ChatSnapshot` or `ChatHistoryResult`), so there is no hub step. The node, reading its transcript
+   file back (`seeded_entry`), keeps at most 6 attachments of a user text entry, each with a 16-byte id and one of the four types, and drops the
+   rest and any on another kind of entry. A window applies the same rule before it draws and never shows `mime` as anything but one of its
+   own four words.
+
+**Threat model.** The ids now reach every window that may read the agent's conversation, viewers included. A viewer cannot use one: naming an
+id in a prompt (`AgentPrompt.attachment_ids`) needs the right to prompt that agent (protocol.md, "Images for agents"), and a later command that
+reads an image by id must keep that rule. Today no command reads an image by id, so an id lets nobody see an image. An id appears in the
+conversation only after its prompt was given (item 4), when the node has consumed it for good: naming it again is `attach.unknown`. `mime`
+comes from the node's sniffing and `size` from the bytes the node stored (never the window's declared size); neither is text a model wrote. New
+row in the build: "an attachment id seen in a conversation reads nothing and names nothing a prompt can send again".
+
+**Build order.** (1) Schema: `ChatEntry.attachments = 22`, `ChatAttachment`, golden fixtures (the generated one, a named entry with
+attachments, and a check that the published `ChatEntry` fixture re-encodes byte-identical), `docs/specs/protocol.md`; agent-249 reads it.
+(2) Node: fill the field as item 4 says (a test that a failed prompt's entry, if kept, names no ids and that the retry carries them), keep it in
+the transcript file and bound it on reading (a test for each bound of item 5), the threat-model row, a node test with the fake ACP agent.
+(3) Window: the bubble's thumbnails from the composer's copies and the placeholder elsewhere (words in `locales/`); e2e on the fake agent, Docker visual in both themes, `reachable.json`.

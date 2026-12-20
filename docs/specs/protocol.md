@@ -3157,6 +3157,14 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   On startup the node removes folders of ended agents and counts files kept by surviving agents against their limit.
   Upload state lives in memory. The local `attachments.log` records time, outcome, agent id and byte count. It rotates at 1 MiB
   and retains one previous file. No prompt, path, image data or client MIME hint is logged.
+- A person's chat entry names the images sent with it (ADR-0199 Amendment A; schema step built, no node fills it yet): `ChatEntry.attachments`
+  (22, `ChatAttachment`: `attachment_id` the 16-byte upload id, `mime` the node's sniffed type `image/png`, `image/jpeg`, `image/gif` or
+  `image/webp`, `size` in bytes as the node stored it), on a `CHAT_ROLE_USER` text entry or its queued form only, at most 6, in the prompt's
+  order, only once the prompt was given (the entry is replaced in place with them, ADR-0090), never for a prompt taken back. No path or file
+  name. No capability: an older node leaves it empty and an older client ignores it; the text is never empty because of it. The node keeps it with the entry (ring and transcript file) and, reading the file back, keeps at most 6 well-formed
+  ones on a user text entry. The hub relays it inside the conversation's frames without decoding them. A window draws its own copy of an image
+  it uploaded (memory only, by id) and elsewhere a placeholder with the type and size; it applies the same bounds before drawing. No command
+  reads an image by id, and an id in a conversation is already consumed (`attach.unknown` if named again); a viewer cannot prompt.
 - How a kind takes an image (ADR-0199 decision 5, the manifest's `[paste]`, docs/specs/agent-manifest.md): `AgentKind.paste_image` (17:
   `path`, `acp`, `none`, or empty when the manifest says nothing or the node is older) and `paste_image_prefix` (18: typed before a
   `path`'s quoted path, at most 8 characters of `[A-Za-z0-9@#/._-]`). No capability: an empty answer means "not said", which a window reads

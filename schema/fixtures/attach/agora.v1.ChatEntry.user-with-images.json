@@ -1,0 +1,19 @@
+{
+  "entryId": "12",
+  "atMs": "1797700000000",
+  "role": "CHAT_ROLE_USER",
+  "kind": "CHAT_KIND_TEXT",
+  "text": "What is wrong in this screenshot?",
+  "attachments": [
+    {
+      "attachmentId": "AAECAwQFBgcICQoLDA0ODw==",
+      "mime": "image/png",
+      "size": "245760"
+    },
+    {
+      "attachmentId": "EBESExQVFhcYGRobHB0eHw==",
+      "mime": "image/jpeg",
+      "size": "1048576"
+    }
+  ]
+}
