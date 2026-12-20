@@ -3867,3 +3867,113 @@ mod table_tests {
         end(trees, &roots);
     }
 }
+
+// ADR-0197 (a job, t-11275 b1): the Darwin I/O policy calls. `libc` has no binding for them; the numbers are `<sys/resource.h>`'s.
+extern "C" {
+    fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
+    #[cfg(test)]
+    fn getiopolicy_np(iotype: libc::c_int, scope: libc::c_int) -> libc::c_int;
+}
+extern "C" {
+    fn proc_pid_rusage(
+        pid: libc::c_int,
+        flavor: libc::c_int,
+        buffer: *mut libc::c_void,
+    ) -> libc::c_int;
+}
+const IOPOL_TYPE_DISK: libc::c_int = 0;
+const IOPOL_SCOPE_PROCESS: libc::c_int = 0;
+const IOPOL_THROTTLE: libc::c_int = 3;
+
+/// A job's priority (`PipedStart::background`): CPU nice 19 and the throttled disk I/O policy, which the program and all it starts
+/// inherit (fork keeps both; measured in `a_job_and_what_it_starts_keep_the_lowest_priority`). The I/O policy's failure is tolerated
+/// as on Linux: the nice value is what is promised, and [`io_throttled`] reads the policy back.
+///
+/// # Safety
+/// Only in a process about to `exec`: `setpriority` and `setiopolicy_np` are system calls on integers and touch no memory.
+pub(crate) unsafe fn lower_priority() -> io::Result<()> {
+    // SAFETY: the caller's contract; who 0 is this process.
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the caller's contract; three integers.
+    let _ = unsafe { setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE) };
+    Ok(())
+}
+
+/// ADR-0197: the memory footprint of process `pid`, as the system's own accounting and Activity Monitor read it (`ri_phys_footprint`):
+/// it counts pages the system compressed or swapped, which a resident size drops under memory pressure.
+pub(crate) fn footprint(pid: u32) -> io::Result<u64> {
+    // SAFETY: an all-zero rusage_info_v2 is a valid buffer for the kernel to fill.
+    let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    // SAFETY: the buffer is a live rusage_info_v2, which is what flavor 2 fills.
+    let r = unsafe {
+        proc_pid_rusage(
+            pid as i32,
+            libc::RUSAGE_INFO_V2,
+            (&mut info as *mut libc::rusage_info_v2).cast(),
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.ri_phys_footprint)
+}
+
+/// Whether this process's disk I/O policy is the throttled one (macOS can read only its own).
+#[cfg(test)]
+pub(crate) fn own_io_throttled() -> bool {
+    // SAFETY: two integers in, one out.
+    unsafe { getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS) == IOPOL_THROTTLE }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod job_priority_tests {
+    use super::*;
+
+    #[test]
+    fn a_process_has_a_footprint_and_a_gone_one_has_none() {
+        let own = footprint(std::process::id()).expect("own footprint");
+        assert!(own > 1 << 20, "{own}");
+        assert!(footprint(u32::MAX - 1).is_err());
+    }
+
+    /// A job's priority is set in the child between fork and exec: here a fork of the test process, which reads both back from inside
+    /// and says so by its exit code, so this process's own priority is never touched. What the child's own child sees is the
+    /// integration test's (`job_background_macos`).
+    #[test]
+    fn the_lowest_priority_is_set_and_read_back_in_the_child() {
+        // SAFETY: a read of this process's own nice value.
+        let before = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        // SAFETY: the child calls only async-signal-safe functions (the priority calls, getpriority, `_exit`) before it ends.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0);
+        if pid == 0 {
+            // SAFETY: as above.
+            let code = unsafe {
+                let set = lower_priority().is_ok();
+                // `getpriority` returns the value itself; -1 is also a value, and not one a nice of 19 can be.
+                let nice = libc::getpriority(libc::PRIO_PROCESS, 0);
+                if set && nice == 19 && own_io_throttled() {
+                    0
+                } else {
+                    1
+                }
+            };
+            // SAFETY: ends the child at once, running no handler of the test harness.
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        // SAFETY: waits for the child just made.
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "status {status}"
+        );
+        // This process kept its own.
+        // SAFETY: a read of this process's own nice value.
+        assert_eq!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }, before);
+        assert!(!own_io_throttled());
+    }
+}

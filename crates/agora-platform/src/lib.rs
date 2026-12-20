@@ -4623,6 +4623,35 @@ pub fn process_stats(pid: u32) -> io::Result<ProcessStats> {
     }
 }
 
+/// ADR-0197: the memory of process `root` and all it started, in bytes, summed over its tree as one reading of the process table finds
+/// it: the resident size, and on macOS the physical footprint (`ri_phys_footprint`, the system's own accounting, which keeps counting
+/// pages it compressed or swapped under memory pressure, where a resident size falls). Where no cgroup or job object holds a job's
+/// memory (macOS), this is the number a job's runner compares with the job's limit, ending the tree when it is over
+/// ([`kill_process_tree`]): a bound by monitoring, not one the system enforces, so a program that grows faster than the runner reads
+/// can pass it for a moment (`RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_RSS` are refused with `EINVAL` on macOS 27.2 and a 1 GiB allocation
+/// went through: measured 2026-12-20). A member that ended between the table and its reading counts for nothing; a tree that is gone
+/// entirely is `NotFound`.
+pub fn tree_memory_bytes(root: u32) -> io::Result<u64> {
+    let tree = process_tree(root)?;
+    let mut total = 0u64;
+    let mut read_any = false;
+    for p in &tree {
+        #[cfg(target_os = "macos")]
+        let one = macos::footprint(p.pid).or_else(|_| process_stats(p.pid).map(|s| s.rss_bytes));
+        #[cfg(not(target_os = "macos"))]
+        let one = process_stats(p.pid).map(|s| s.rss_bytes);
+        if let Ok(bytes) = one {
+            total = total.saturating_add(bytes);
+            read_any = true;
+        }
+    }
+    if read_any {
+        Ok(total)
+    } else {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+}
+
 /// Direct children of a process.
 pub fn process_children(pid: u32) -> io::Result<Vec<u32>> {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -6878,7 +6907,8 @@ pub struct PipedStart {
     /// the holder outlives this process.
     pub end_with_parent: bool,
     /// ADR-0197 (a job, t-11275): the program runs at the lowest CPU priority (nice 19) and in the idle I/O class, which all it starts
-    /// inherits; on Linux, by either start path. Not yet on macOS or Windows, where it starts as before (docs/backlog/follow-ups.md).
+    /// inherits; on Linux, by either start path; on macOS, nice 19 and the throttled disk policy, on the fork path (the only one
+    /// there). Not yet on Windows, where it starts as before (docs/backlog/follow-ups.md).
     pub background: bool,
 }
 
@@ -8367,5 +8397,47 @@ mod limit_unsent_tests {
                 .unwrap();
             assert_eq!(read, super::LINK_UNSENT_BYTES);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tree_memory_tests {
+    use super::*;
+
+    /// ADR-0197: a job's tree is read as the sum of its members' resident memory (what a runner compares with the job's limit where no
+    /// cgroup does), and a tree that is gone is `NotFound`, never zero.
+    #[test]
+    fn a_tree_is_the_sum_of_what_its_members_hold() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & sleep 30; wait"])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn");
+        let root = child.id();
+        // The shell and both sleeps, once the shell has forked.
+        let mut members = 0;
+        for _ in 0..100 {
+            members = process_tree(root).map(|t| t.len()).unwrap_or(0);
+            if members >= 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(members >= 3, "{members}");
+        let total = tree_memory_bytes(root).expect("tree");
+        let own = process_stats(root).expect("root").rss_bytes;
+        assert!(total > own, "{total} {own}");
+        assert!(total < 4 << 30, "{total}");
+        crate::kill_process_tree(&mut child);
+        let _ = child.wait();
+        let err = tree_memory_bytes(root).expect_err("gone");
+        assert!(
+            matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+            ),
+            "{err:?}"
+        );
     }
 }

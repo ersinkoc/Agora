@@ -1027,6 +1027,12 @@ pub(crate) fn start_piped(
         if s.end_with_parent {
             crate::end_with_parent(&mut cmd);
         }
+        // ADR-0197 (t-11275 b1): a job's priority, inherited by all it starts. Last, so the confinement's own steps keep the node's.
+        #[cfg(target_os = "macos")]
+        if s.background {
+            // SAFETY: runs between fork and exec; two system calls on integers.
+            unsafe { cmd.pre_exec(|| crate::macos::lower_priority()) };
+        }
         git_config
     };
     cmd.stdin(Stdio::piped())

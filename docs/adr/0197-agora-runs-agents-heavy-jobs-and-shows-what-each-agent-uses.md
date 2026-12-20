@@ -126,10 +126,13 @@ names its own programs) and are shown as text.
 - **Fairness**: the next job is taken from the agent whose last job started longest ago (round robin over agents), so one agent's
   ten queued jobs do not hold everyone else back. At most 4 jobs per agent wait at once (`job.limit`); a fifth is refused.
 - **What the runner sets on every job**, so no agent has to remember it:
-  - a lower priority (Linux and macOS `nice 19`; Linux `ioprio` idle class; macOS the background QoS; Windows
-    `BELOW_NORMAL_PRIORITY_CLASS`);
+  - a lower priority (Linux and macOS `nice 19`; Linux `ioprio` idle class; macOS the throttled disk I/O policy, `IOPOL_THROTTLE`,
+    no QoS class; Windows `BELOW_NORMAL_PRIORITY_CLASS`);
   - a memory cap (Linux: a `systemd-run --user --scope -p MemoryMax=` scope where the agent's own scope is made; Windows: the job
-    object's limit; macOS: none, the class reserve only);
+    object's limit; macOS: no system limit exists, so the runner reads the job's tree memory (the macOS physical footprint, which counts compressed and swapped pages)
+    (`agora_platform::tree_memory_bytes`) each round and ends the tree when it is over the limit, a bound by monitoring that a fast
+    grower can pass for a moment; `RLIMIT_AS`/`DATA`/`RSS` are refused with `EINVAL` on macOS 27.2 and a 1 GiB allocation went through,
+    measured 2026-12-20; the class reserve stays; the runner says "monitored", never "capped", for it: no `memory_cap_bytes` is set on macOS);
   - for `build` and `test`, a target directory of the agent's own (`CARGO_TARGET_DIR` under the node's cache, one per agent and
     worktree), unless the agent's `env` names one;
   - a time limit (`timeout_s`, at most 2 hours, default 1 hour), after which the whole tree is ended.
