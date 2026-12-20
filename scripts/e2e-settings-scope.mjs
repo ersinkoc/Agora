@@ -74,7 +74,9 @@ try {
       await page.locator('.settings-find-results').getByRole('button', { name: label, exact: true }).click();
       if (width === 390 || place === 'machines') await page.waitForURL(`**/#/${path}`);
       else await page.locator(`main[data-place="${place}"]`).waitFor();
-      if (place === 'machines') await page.locator('main .machines').waitFor();
+      // All machines in the shell draws its machines view as lines only, each there when it applies (a release to offer, the steps
+      // of a join, no release kept once the hub has answered), so it can have no height yet: drawn is enough (CI 50613528688).
+      if (place === 'machines') await page.locator('main .machines').waitFor({ state: 'attached' });
       if (place === 'board') await page.locator('[data-flow-page]').first().waitFor();
       console.log('ok search', width, query, place);
     }
