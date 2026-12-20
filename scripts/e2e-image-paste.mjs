@@ -14,6 +14,7 @@
 //       block. The thumbnail goes once the message went.
 //   I9  (step 4, Chromium off a Mac) Alt+V with an image on the clipboard types its path, as a paste does; with text there the program
 //       gets Alt+V itself (ESC v, which the terminal echoes as ^[v).
+//   I10 (local Linux, t-11900) a scripted fake reads the quoted path. Check permissions, bytes, the 32 MiB cap and cleanup on exit.
 // No real agent and no account: the agent is `sh` under a kind of its own whose manifest's `[paste]` says `path`, as Claude Code's and
 // Codex's do, so the window's lookup reads it from the node's `agent.kinds` answer. Needs a node that offers agent.attach.v1 (t-11700):
 // I1–I4 say so when it does not.
@@ -21,7 +22,8 @@
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-image-paste.mjs   (E2E_ENGINE=webkit runs it in WebKit;
 //   E2E_SHOTS=<dir> saves the pane with its note in both themes)
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
@@ -39,16 +41,18 @@ const screen = (page) => page.evaluate(() => [...document.querySelectorAll('.ter
 const pathIn = (text) => text.match(/"?(\/[^\s"]*\/attachments\/[^\s"]+)"?/)?.[1];
 // What the browser gives the page for Ctrl/Cmd+V of an image, or for a drop of a file: a DataTransfer with the file and no text.
 // `name` may be a list: one file each, all in one paste or drop.
-const give = (page, kind, b64, name, type) => page.evaluate(({ kind, b64, names, type }) => {
+const give = (page, kind, b64, name, type, paddedSize = 0) => page.evaluate(({ kind, b64, names, type, paddedSize }) => {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const dt = new DataTransfer();
-  for (const name of names) dt.items.add(new File([bytes], name, { type }));
+  // Pad GIF fixtures in the browser so the test driver never serializes a multi-MiB string.
+  const parts = paddedSize > bytes.length ? [bytes, new Uint8Array(paddedSize - bytes.length)] : [bytes];
+  for (const name of names) dt.items.add(new File(parts, name, { type }));
   const target = document.querySelector('.xterm-helper-textarea');
   if (kind === 'paste') { target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return; }
   const host = document.querySelector('.terminal-host');
   host.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
   host.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-}, { kind, b64, names: [name].flat(), type });
+}, { kind, b64, names: [name].flat(), type, paddedSize });
 const note = (page) => page.locator('.terminal-frame').getByText(/[Ii]mages? sent to|Only PNG|Sending the image/).first().innerText().catch(() => '');
 
 // I8's chat agent: the fake ACP agent, started through a shell that sets its switch (the bridge clears the environment), beside the agora the
@@ -60,6 +64,81 @@ const imagingArgv = process.platform === 'win32'
   : ['/bin/sh', '-c', `AGORA_FAKE_ACP_IMAGE=1 exec '${fakeAgent}' --acp`];
 // The bytes the fake checks for: a GIF's six-byte signature (base64 "R0lGODlh"), which no browser can draw.
 const GIF = Buffer.from('GIF89a');
+
+// I10 (Linux, local only): the path has a space, so the fake agent must receive both quotes.
+// Keep the hub and node alive until the agent has exited and its own folder has disappeared.
+async function terminalLifetime() {
+  const parent = mkdtempSync(join(tmpdir(), 'img '));
+  const previous = process.env.TMPDIR;
+  let local;
+  try {
+    const script = join(parent, 'read.toml');
+    writeFileSync(script, '[[frame]]\ntext = "PASTE-HERE"\ninput = true\n[[frame]]\ntext = "NEXT"\nclear = false\ninput = true\n');
+    // startStack puts its private node home under tmpdir().
+    process.env.TMPDIR = parent;
+    local = await startStack({ hostname: 'laptop', viewport: { width: 1920, height: 900 }, manifests: {
+      'reader.toml': `kind = "image-reader"
+display_name = "Image reader"
+version = "1"
+min_engine = 47
+[process]
+launch = ${JSON.stringify([fakeAgent, '--script', script])}
+[paste]
+image = "path"
+`,
+    } });
+    const { page, start, home, proj } = local;
+    await start('Image reader');
+    const agent = decodeURIComponent(page.url().split('#/agent/')[1]).split('/').pop();
+    const folder = join(home, 'data', 'attachments', agent);
+    const terminal = page.locator('.xterm-rows');
+    await terminal.getByText('PASTE-HERE').waitFor();
+    await page.focus('.xterm-helper-textarea');
+    const size = 8 * 1024 * 1024;
+    const paste = (count) => give(page, 'paste', GIF.toString('base64'),
+      Array.from({ length: count }, (_, i) => `shot-${i}.gif`), 'image/gif', size);
+    const status = (text) => page.locator('.terminal-frame').getByText(text).first().waitFor({ timeout: 90000 });
+    await paste(1);
+    await status('Image sent to');
+    const names = readdirSync(folder);
+    if (names.length !== 1) throw new Error(`I10 expected one file in the agent folder, got ${names.length}`);
+    const path = join(folder, names[0]);
+    check(path.endsWith('.gif') && !path.startsWith(proj + '/'), 'I10 one GIF outside the worktree in the agent folder');
+    check((statSync(folder).mode & 0o777) === 0o700 && (statSync(path).mode & 0o777) === 0o600, 'I10 private folder 0700 and file 0600');
+    const expected = Buffer.alloc(size);
+    GIF.copy(expected);
+    check(readFileSync(path).equals(expected), 'I10 all 8 MiB arrive in order');
+    await terminal.getByText(`"${path}"`).first().waitFor();
+    // The marker must reach the fake on the same line. An automatic Enter would submit only the path.
+    await page.keyboard.type('after-paste');
+    await page.keyboard.press('Enter');
+    await terminal.getByText('NEXT').waitFor();
+    check((await screen(page)).includes(`SUBMITTED: "${path}" after-paste`), 'I10 the fake reads the quoted path and following text on one line');
+
+    await paste(3);
+    await status('3 images sent to');
+    const full = readdirSync(folder).sort();
+    check(full.length === 4 && full.every(name => statSync(join(folder, name)).size === size), 'I10 the agent can hold exactly 32 MiB');
+    await give(page, 'paste', GIF.toString('base64'), 'extra.gif', 'image/gif');
+    await status(words('image-refused-agent-full'));
+    const remaining = readdirSync(folder).sort();
+    check(remaining.length === full.length && full.every((name, i) => name === remaining[i]), 'I10 the next small image is refused without a partial file');
+    await page.keyboard.press('Enter');
+    const until = Date.now() + 20000;
+    while (existsSync(folder) && Date.now() < until) await page.waitForTimeout(100);
+    check(!existsSync(folder) && existsSync(home), 'I10 ending the fake removes its folder before node shutdown');
+    check(!local.errors.length, 'I10 no page errors');
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await local?.close();
+    rmSync(parent, { recursive: true, force: true });
+  }
+}
+
+if (process.platform === 'linux' && !process.env.AGORA_REMOTE_ORIGIN) {
+  try { await terminalLifetime(); } catch (e) { check(false, `I10 terminal lifetime: ${e.message}`); }
+}
 
 let stack;
 try {
