@@ -102,6 +102,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::TEAM_CHAT_POST_V1.to_owned());
+        // ADR-0199: the window must also check the agent's node.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::AGENT_ATTACH_V1.to_owned());
     }
     if access.role == Role::Owner && access.projects.is_none() {
         welcome

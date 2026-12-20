@@ -219,6 +219,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // ADR-0088 Amendment B (t-11655): a window knows which machines withdraw a suggestion when its port stops listening, and keeps the
     // card of one that does not until its agent ends or the person dismisses it.
     agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1,
+    // ADR-0199: show the image picker only for agents on a machine that takes uploads.
+    agora_protocol::handshake::AGENT_ATTACH_V1,
 ];
 // ADR-0132: a node's published list is kept to 48 words (protocol.md). Raised from 16 with its 17th word (t-4606), and from 32 with its
 // 33rd (t-6584 step 8, the maintainer's word): nothing reads the number, the list is a `repeated string`, and dropping a word would
@@ -4980,9 +4982,23 @@ pub(crate) mod tests {
         v.apply(&ev(
             RESERVED_HUB_ID,
             2,
-            caps(1, &["x.unpublished", "task.dispatch", "task.dispatch"]),
+            caps(
+                1,
+                &[
+                    "x.unpublished",
+                    "task.dispatch",
+                    "task.dispatch",
+                    agora_protocol::handshake::AGENT_ATTACH_V1,
+                ],
+            ),
         ));
-        assert_eq!(shown(&v), Some(vec!["task.dispatch".to_string()]));
+        assert_eq!(
+            shown(&v),
+            Some(vec![
+                agora_protocol::handshake::AGENT_ATTACH_V1.to_string(),
+                "task.dispatch".to_string()
+            ])
+        );
         // A node cannot say it for itself.
         let mut forged = View::default();
         forged.apply(&ev(

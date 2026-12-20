@@ -2756,6 +2756,7 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
     // t-3741: the owner and members write in Team chat; a viewer does not.
     if w.person_role() != v1::PersonRole::Viewer {
         capabilities.push(agora_protocol::handshake::TEAM_CHAT_POST_V1);
+        capabilities.push(agora_protocol::handshake::AGENT_ATTACH_V1);
     }
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::TEAM_SPECIALISTS_V1);
@@ -7909,4 +7910,245 @@ async fn a_windows_release_keep_is_answered_when_kept_and_audited_both_times() {
         "{rows:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn agent_images_follow_project_scope_and_only_the_asking_window_gets_the_path() {
+    use agora_protocol::handshake::AGENT_ATTACH_V1;
+    use command_request::Command as C;
+    let st = Arc::new(ServerState {
+        support: Support {
+            capabilities: vec![AGENT_ATTACH_V1.into()],
+            ..support()
+        },
+        auth: Box::new(OwnerAndMember),
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[AGENT_ATTACH_V1]).await;
+    for (i, body) in [online("n1"), started("a1", "mine"), started("a2", "theirs")]
+        .into_iter()
+        .enumerate()
+    {
+        node.send(&f(
+            STREAM_EVENTS,
+            kinds::EVENT,
+            event("n1", i as u64 + 1, body),
+        ))
+        .await
+        .unwrap();
+        next_ack(&mut node).await;
+    }
+    let mut member = dial(addr, Some("good-token")).await;
+    let mut owner = dial(addr, Some("owner-token")).await;
+    for c in [&mut member, &mut owner] {
+        subscribe(c, v1::Subscribe::default().encode_to_vec()).await;
+        assert_eq!(recv(c).await.kind, kinds::SNAPSHOT);
+    }
+    let id = vec![42; 16];
+    let chunk = |agent: &str| {
+        C::AgentAttach(v1::AgentAttach {
+            agent_id: agent.into(),
+            attachment_id: id.clone(),
+            mime: "image/gif".into(),
+            index: 0,
+            total: 1,
+            size: 6,
+            data: b"GIF89a".to_vec(),
+        })
+    };
+    member
+        .send(&catalog_request("other", "n1", chunk("a2")))
+        .await
+        .unwrap();
+    assert_eq!(err_code(&response(&mut member).await), "auth.forbidden");
+    let result = command_ok::Result::AgentAttach(v1::AgentAttachResult {
+        attachment_id: id.clone(),
+        complete: true,
+        name: "secret.gif".into(),
+        path: "/private/secret.gif".into(),
+        size: 6,
+    });
+    member
+        .send(&catalog_request("same", "n1", chunk("a1")))
+        .await
+        .unwrap();
+    assert_eq!(node_answers(&mut node, result.clone()).await, chunk("a1"));
+    let reply = response(&mut member).await;
+    assert_eq!(reply.request_id, "same");
+    assert_eq!(
+        reply.result,
+        Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(result)
+        }))
+    );
+    // A second window with the same local request id sees only its own reply.
+    owner.send(&routed("same", "n1")).await.unwrap();
+    assert!(matches!(
+        node_answers(&mut node, command_ok::Result::Empty(v1::Empty {})).await,
+        C::AgentList(_)
+    ));
+    assert!(matches!(
+        response(&mut owner).await.result,
+        Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::Empty(_))
+        }))
+    ));
+    let prompt = C::AgentPrompt(v1::AgentPrompt {
+        agent_id: "a1".into(),
+        text: "private-caption".into(),
+        attachment_ids: vec![id, vec![7; 16]],
+    });
+    member
+        .send(&catalog_request("prompt", "n1", prompt.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        node_answers(&mut node, command_ok::Result::Empty(v1::Empty {})).await,
+        prompt
+    );
+    assert_eq!(response(&mut member).await.request_id, "prompt");
+    let rows = agora_hub::audit::Audit::new(st.hub.store())
+        .list(0, Some("eda"), 100)
+        .unwrap();
+    for action in ["AgentAttach[bytes=6]", "AgentPrompt[images=2]"] {
+        assert!(
+            rows.iter().any(|r| r.action == action
+                && r.agent_id == "a1"
+                && r.node == "n1"
+                && r.outcome == "ok"),
+            "{rows:?}"
+        );
+    }
+    for private in ["secret.gif", "GIF89a", "image/gif", "private-caption"] {
+        assert!(!format!("{rows:?}").contains(private));
+    }
+}
+
+#[tokio::test]
+async fn agent_images_require_negotiation_but_plain_prompts_still_work() {
+    use command_request::Command as C;
+    let st = state(None);
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake(&mut node).await;
+    node.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("n1", 1, online("n1")),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut node).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let prompt = |attachment_ids| {
+        C::AgentPrompt(v1::AgentPrompt {
+            agent_id: "a1".into(),
+            text: "message".into(),
+            attachment_ids,
+        })
+    };
+    for cmd in [
+        C::AgentAttach(v1::AgentAttach {
+            agent_id: "a1".into(),
+            ..Default::default()
+        }),
+        prompt(vec![vec![42; 16]]),
+    ] {
+        client
+            .send(&catalog_request("image", "n1", cmd))
+            .await
+            .unwrap();
+        let reply = response(&mut client).await;
+        assert_eq!(err_code(&reply), "protocol.capability_missing");
+        assert!(format!("{reply:?}").contains(agora_protocol::handshake::AGENT_ATTACH_V1));
+    }
+    client
+        .send(&catalog_request("plain", "n1", prompt(vec![])))
+        .await
+        .unwrap();
+    assert_eq!(
+        node_answers(&mut node, command_ok::Result::Empty(v1::Empty {})).await,
+        prompt(vec![])
+    );
+    assert_eq!(response(&mut client).await.request_id, "plain");
+}
+
+#[tokio::test]
+async fn agent_images_are_denied_to_viewers_and_never_queued_for_an_offline_node() {
+    use agora_hub::users::Role;
+    use agora_protocol::handshake::AGENT_ATTACH_V1;
+    use command_request::Command as C;
+    let role = Arc::new(std::sync::Mutex::new(Role::Viewer));
+    let st = Arc::new(ServerState {
+        support: Support {
+            capabilities: vec![AGENT_ATTACH_V1.into()],
+            ..support()
+        },
+        auth: Box::new(InOneProject(Arc::clone(&role))),
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, task) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[AGENT_ATTACH_V1]).await;
+    for (seq, body) in [(1, online("n1")), (2, started("a1", "mine"))] {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut node).await;
+    }
+    let mut viewer = dial(addr, Some("good-token")).await;
+    subscribe(&mut viewer, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut viewer).await.kind, kinds::SNAPSHOT);
+    let chunk = catalog_request(
+        "upload",
+        "n1",
+        C::AgentAttach(v1::AgentAttach {
+            agent_id: "a1".into(),
+            attachment_id: vec![1; 16],
+            mime: "image/gif".into(),
+            size: 6,
+            index: 0,
+            total: 1,
+            data: b"GIF89a".to_vec(),
+        }),
+    );
+    let prompt = catalog_request(
+        "prompt",
+        "n1",
+        C::AgentPrompt(v1::AgentPrompt {
+            agent_id: "a1".into(),
+            text: "look".into(),
+            attachment_ids: vec![vec![1; 16]],
+        }),
+    );
+    for request in [&chunk, &prompt] {
+        viewer.send(request).await.unwrap();
+        assert_eq!(err_code(&response(&mut viewer).await), "auth.forbidden");
+    }
+    assert_eq!(st.hub.router().node_load(), (0, 0));
+    drop(viewer);
+    *role.lock().unwrap() = Role::Member;
+    let mut member = dial(addr, Some("good-token")).await;
+    subscribe(&mut member, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut member).await.kind, kinds::SNAPSHOT);
+    drop(node);
+    let _ = task.await;
+    member.send(&chunk).await.unwrap();
+    assert_eq!(
+        err_code(&answer_to(&mut member, "upload").await),
+        "node.offline"
+    );
+    assert_eq!(st.hub.router().node_load(), (0, 0));
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[AGENT_ATTACH_V1]).await;
+    // The first forwarded command on reconnect is a fresh request, not the failed upload.
+    member.send(&prompt).await.unwrap();
+    assert!(matches!(
+        node_command(&mut node).await.command,
+        Some(C::AgentPrompt(_))
+    ));
 }

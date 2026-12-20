@@ -203,6 +203,7 @@ impl<'a> Target<'a> {
             C::AgentResume(c) => Agent(&c.agent_id),
             C::AgentStop(c) => Agent(&c.agent_id),
             C::AgentPrompt(c) => Agent(&c.agent_id),
+            C::AgentAttach(c) => Agent(&c.agent_id),
             C::AgentPromptBound(c) => Agent(&c.agent_id),
             C::AgentPromptBoundStatus(c) => Agent(&c.agent_id),
             C::AgentSetMode(c) => Agent(&c.agent_id),

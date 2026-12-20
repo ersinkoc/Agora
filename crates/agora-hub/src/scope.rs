@@ -1246,6 +1246,7 @@ impl Scope {
             // ADR-0053: named by the hub-wide key, so it is not qualified again.
             C::AgentForget(c) => self.granted(self.agents.get(&c.agent_id)),
             C::AgentPrompt(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            C::AgentAttach(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::AgentSetMode(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::AgentSetModel(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             // ADR-0090
@@ -3912,6 +3913,17 @@ mod tests {
             })
         };
         assert!(s.command_allowed("n1", &stop("a1")));
+        let attach = |id: &str| {
+            Command::AgentAttach(v1::AgentAttach {
+                agent_id: id.into(),
+                ..Default::default()
+            })
+        };
+        for scope in [&s, &rebuilt] {
+            assert!(scope.command_allowed("n1", &attach("a1")));
+            assert!(!scope.command_allowed("n1", &attach("a2")));
+            assert!(!scope.command_allowed("n2", &attach("a1")));
+        }
         assert!(!s.command_allowed("n1", &stop("a2")));
         assert!(
             !s.command_allowed("n2", &stop("a1")),

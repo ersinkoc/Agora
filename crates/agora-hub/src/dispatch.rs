@@ -113,6 +113,9 @@ pub fn command_name(req: &CommandRequest) -> String {
         Some(C::AgentPromptBound(_)) => return "AgentPromptBound".into(),
         Some(C::AgentPromptBoundStatus(_)) => return "AgentPromptBoundStatus".into(),
         Some(C::Clipboard(_)) => return "Clipboard".into(),
+        // Never expand image bytes or prompt content into a debug string.
+        Some(C::AgentAttach(_)) => return "AgentAttach".into(),
+        Some(C::AgentPrompt(_)) => return "AgentPrompt".into(),
         _ => {}
     }
     let dbg = format!("{:?}", req.command);

@@ -3133,7 +3133,7 @@ again writes nothing. `agora hub machines rename ID "Name"` sends the command to
 
 ### Images for agents (ADR-0199, t-11671)
 
-The node offers `agent.attach.v1` (t-11700). The hub step follows. The messages are in `schema/agora/v1/attach.proto`.
+The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages are in `schema/agora/v1/attach.proto`.
 - `AgentAttach` (CommandRequest 238: `agent_id`, `attachment_id` of 16 random bytes the window chose, `mime` as a hint only, `index` and `total`
   chunks (at most 16), the image's whole `size` (at most 8 MiB) and `data` of at most 512 KiB), one command per chunk in order, under
   `agent.attach.v1`; routed to the agent's node like `AgentPrompt`, and gated as typing (a `signed_commands` node needs the typing grant; a
@@ -3162,7 +3162,12 @@ The node offers `agent.attach.v1` (t-11700). The hub step follows. The messages 
   `path`'s quoted path, at most 8 characters of `[A-Za-z0-9@#/._-]`). No capability: an empty answer means "not said", which a window reads
   as `none` (a kind without `[paste]` reports `acp` when it launches structured, else nothing), and a window drops a prefix that fails that
   rule. `path` applies only to a pane of a terminal agent of the kind, never to a shell.
-- The hub step adds the capability check and agent scope to routing, and returns the path only to the requesting window.
+- The hub advertises the capability in the owner's and members' `Welcome` and publishes it for each machine whose current link
+  negotiated it. A window checks both. The hub checks the same project and machine as for a prompt. Viewers cannot send either
+  command. On a link without the capability, the hub refuses both a chunk and a prompt with image ids with
+  `protocol.capability_missing`. A plain prompt still works. The hub forwards the ids in order and returns the path only to the
+  asking window. An offline machine gets no queued upload. The audit action adds only the chunk byte count
+  (`AgentAttach[bytes=N]`) or the number of images in a prompt (`AgentPrompt[images=N]`).
 
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 

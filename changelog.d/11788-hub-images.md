@@ -1,0 +1,1 @@
+- Only the window that sends an image receives its file path. If a machine lacks image support, the hub now rejects the message before its images can be lost (ADR-0199).

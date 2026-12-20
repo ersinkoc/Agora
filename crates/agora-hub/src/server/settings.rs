@@ -1027,6 +1027,16 @@ pub(super) fn audit_command(
 
 /// The audit row's action: the command's schema name, with the launch options a start chose (ADR-0059: `AgentLaunch[skip-permissions]`).
 pub(super) fn audit_action(req: &v1::CommandRequest) -> String {
+    // Count only what crossed this link. The node checks the declared image size and chunk count.
+    match &req.command {
+        Some(command_request::Command::AgentAttach(c)) => {
+            return format!("AgentAttach[bytes={}]", c.data.len())
+        }
+        Some(command_request::Command::AgentPrompt(p)) if !p.attachment_ids.is_empty() => {
+            return format!("AgentPrompt[images={}]", p.attachment_ids.len());
+        }
+        _ => {}
+    }
     let options = match &req.command {
         Some(command_request::Command::AgentLaunch(a)) => a.launch_options.as_slice(),
         Some(command_request::Command::AgentStart(a)) => a.launch_options.as_slice(),

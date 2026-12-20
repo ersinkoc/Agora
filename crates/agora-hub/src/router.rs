@@ -1022,6 +1022,13 @@ impl Router {
             Some(command_request::Command::AgentResume(_)) => Some("agent.resume"),
             // ADR-0090: a node that cannot set an option or cancel a turn is never sent the command.
             Some(command_request::Command::AgentSetConfig(_)) => Some("agent.set_config"),
+            // ADR-0199: an older node would silently drop a prompt's image ids.
+            Some(command_request::Command::AgentAttach(_)) => {
+                Some(agora_protocol::handshake::AGENT_ATTACH_V1)
+            }
+            Some(command_request::Command::AgentPrompt(p)) if !p.attachment_ids.is_empty() => {
+                Some(agora_protocol::handshake::AGENT_ATTACH_V1)
+            }
             Some(command_request::Command::AgentCancelTurn(_)) => Some("agent.cancel_turn"),
             // ADR-0169 Amendment A decision 3 (t-6269 S3d-3b): a flow's give goes only to a node that checks it, which an older one,
             // reading it as a person's dispatch, does not.
