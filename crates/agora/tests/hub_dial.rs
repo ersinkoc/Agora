@@ -515,6 +515,7 @@ fn the_terminal_console_answers_an_approval_with_its_own_key_through_the_hub() {
     };
     local
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id,
             text: "ask".into(),
         }))
@@ -641,6 +642,7 @@ fn a_machine_that_requires_signed_detail_takes_the_consoles_v2_answer_and_refuse
     };
     local
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id,
             text: "ask".into(),
         }))
@@ -4041,6 +4043,7 @@ fn a_command_the_policy_lists_needs_a_grant_signed_by_a_trusted_device_and_the_l
     };
     let prompt = || {
         cr::Command::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: "no-such-agent".into(),
             text: "hi".into(),
         })
@@ -8584,6 +8587,7 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let r = local.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent.clone(),
             text: "slow".into(),
         }));
@@ -9297,6 +9301,7 @@ fn a_give_bound_to_a_local_review_board_is_compensated_there_and_refused_once_th
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let r = local.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent.clone(),
             text: "slow".into(),
         }));
@@ -11005,6 +11010,7 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         match desk_local.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: b.clone(),
             text: "slow".into(),
         })) {

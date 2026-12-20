@@ -324,6 +324,14 @@ pub enum ErrorCode {
     /// ADR-0197: the job cannot run here as asked (`reason`: the agent's confinement cannot be enforced for it, its folder is outside the
     /// agent's checkout, or its arguments are refused).
     JobRefused,
+    /// ADR-0199: the image is over the bound (`limit`, in MiB: 8), or the agent already holds as much as it may (`limit`, in MiB: 32).
+    AttachTooLarge,
+    /// ADR-0199: the message names more images than it may carry (`limit`, 6).
+    AttachTooMany,
+    /// ADR-0199: the bytes are not a PNG, JPEG, GIF or WebP image.
+    AttachTypeUnsupported,
+    /// ADR-0199: an image id a prompt names, for which the node holds no finished upload (never uploaded, ended by an error, or gone).
+    AttachUnknown,
     /// ADR-0169 decision 5: the flow or team version the request names is not the one in force.
     FlowStaleVersion,
     /// ADR-0169 Amendment D (t-11088): a new flow's `take` step (`step`) could take the cards of a flow in force (`flow`, its name).
@@ -600,6 +608,10 @@ impl ErrorCode {
         ErrorCode::JobUnknown,
         ErrorCode::JobNotYours,
         ErrorCode::JobRefused,
+        ErrorCode::AttachTooLarge,
+        ErrorCode::AttachTooMany,
+        ErrorCode::AttachTypeUnsupported,
+        ErrorCode::AttachUnknown,
         ErrorCode::FlowStaleVersion,
         ErrorCode::FlowOverlap,
         ErrorCode::FlowTooMany,
@@ -854,6 +866,10 @@ impl ErrorCode {
             ErrorCode::JobUnknown => "job.unknown",
             ErrorCode::JobNotYours => "job.not_yours",
             ErrorCode::JobRefused => "job.refused",
+            ErrorCode::AttachTooLarge => "attach.too_large",
+            ErrorCode::AttachTooMany => "attach.too_many",
+            ErrorCode::AttachTypeUnsupported => "attach.type_unsupported",
+            ErrorCode::AttachUnknown => "attach.unknown",
             ErrorCode::FlowStaleVersion => "flow.stale_version",
             ErrorCode::FlowOverlap => "flow.overlap",
             ErrorCode::FlowTooMany => "flow.too_many",
@@ -1121,6 +1137,10 @@ impl ErrorCode {
             ErrorCode::JobUnknown => &[],
             ErrorCode::JobNotYours => &[],
             ErrorCode::JobRefused => &["reason"],
+            ErrorCode::AttachTooLarge => &["limit"],
+            ErrorCode::AttachTooMany => &["limit"],
+            ErrorCode::AttachTypeUnsupported => &[],
+            ErrorCode::AttachUnknown => &[],
             ErrorCode::FlowStaleVersion => &[],
             ErrorCode::FlowOverlap => &["flow", "step"],
             ErrorCode::FlowTooMany => &["limit"],

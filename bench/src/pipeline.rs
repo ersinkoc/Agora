@@ -431,6 +431,7 @@ fn measure(
                     std::thread::sleep(Duration::from_millis(200));
                     if prompt {
                         let typed = sc.call(Cmd::AgentPrompt(v1::AgentPrompt {
+                            attachment_ids: Vec::new(),
                             agent_id: agent.clone(),
                             text: "hello from the startup bench".into(),
                         }));

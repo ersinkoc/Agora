@@ -3131,6 +3131,31 @@ again writes nothing. `agora hub machines rename ID "Name"` sends the command to
 - A window shows a machine by its display name, else its host name, else its id, with the host name and id beside it wherever a machine
   is chosen or acted on.
 
+### Images for agents (ADR-0199, t-11671)
+
+Schema step built (t-11671); no node or hub offers it yet. The messages are in `schema/agora/v1/attach.proto`.
+- `AgentAttach` (CommandRequest 238: `agent_id`, `attachment_id` of 16 random bytes the window chose, `mime` as a hint only, `index` and `total`
+  chunks (at most 16), the image's whole `size` (at most 8 MiB) and `data` of at most 512 KiB), one command per chunk in order, under
+  `agent.attach.v1`; routed to the agent's node like `AgentPrompt`, and gated as typing (a `signed_commands` node needs the typing grant; a
+  device limited to projects may send it for its own projects' agents). An exact retry of a chunk is safe.
+- The answer, `CommandOk.agent_attach` (114, `AgentAttachResult`): `complete` false until the last chunk was taken and the image passed the
+  node's checks; then `name`, `path` (on the agent's machine, for a terminal pane to type as quoted text) and `size`. The node decides by the
+  leading bytes (PNG, JPEG, GIF or WebP, never SVG), the folder (`<data>/attachments/<agent>/`) and the name; at most 8 MiB an image,
+  6 images a message, 32 MiB held per agent.
+- `AgentPrompt.attachment_ids` (3, at most 6 of the 16-byte ids): the images that go with the prompt's text, for an agent that takes content
+  blocks (ACP `promptCapabilities.image`) or, if it does not, as their paths in the text. A node without the capability ignores the field.
+- Faults, by the codes that exist: a chunk out of order, a repeated index with other facts, a changed `total`, `size` or `mime`, a bad
+  `attachment_id` length, an index at or past `total`, or chunk lengths that do not add up to `size` is `protocol.invalid_message` (`field`);
+  an agent that does not exist or has ended is `agent.not_found`. New codes: `attach.too_large` (`limit` in MiB), `attach.too_many`
+  (`limit`), `attach.type_unsupported`, and `attach.unknown` (an id in `AgentPrompt.attachment_ids` with no finished upload held), see
+  error-codes.md. The node also checks `size <= 8 MiB`, `total <= 16` and that `total * 512 KiB >= size`.
+- Until a node offers `agent.attach.v1` it answers `protocol.capability_missing` (`capability` = `agent.attach.v1`): the hub has no rule for
+  the arm and forwards it, a scoped member's window is refused before the node (the scope's default is deny), and the node's explicit arm
+  answers; `an_image_chunk_is_the_missing_capability_until_the_node_keeps_images` pins it. The node step adds `agent.attach` to
+  `grants::TERMINAL_INPUT` (ADR-0041 Amendment A), so a `signed_commands` line that gates typing gates it too; the hub step adds the
+  capability check beside `AgentPrompt`'s and the scope arm (`C::AgentAttach` granted by agent, as `AgentPrompt`), and routes the answer to
+  the asking window only (the `path` is that window's alone: a terminal pane types it, the chat composer ignores it).
+
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 
 Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s, says what moved (and each agent at least once a minute) only to a hub that agreed, and says every agent again when a link starts agreeing; its `machine_load` mesh tool answers from the same readings; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), and the hub agrees from its hub step on: it keeps a running agent's last reading in `AgentSnapshot.resources` (a CPU share over all the machine's CPUs is refused whole; more than 3 children, a child's name over 64 bytes or not plain, or a child's share over 1000 drop the children and keep the figures), clears it with the agent's process, and scopes it as the agent (a window that does not see the agent gets none of it); nobody offers `job.v1` yet. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).

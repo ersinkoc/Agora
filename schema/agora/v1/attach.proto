@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0199 (t-11671): an image the person pastes, drops or picks for an agent, sent to the agent's node in chunks.
+//
+// Carriage: `AgentAttach` is a `CommandRequest` arm (238), answered by `CommandOk.agent_attach` (114); the capability is
+// `agent.attach.v1` (a node that takes images). A chat prompt names the images by id in `AgentPrompt.attachment_ids` (3); a terminal
+// pane gets the answer's `path` typed into it as quoted text (typing, so gated as typing). The node decides the file, its name and
+// folder (`<data>/attachments/<agent>/`), never the window or the hub. Everything here is new; nothing published changed.
+//
+// What the node must check (a proto cannot say it): `attachment_id` is exactly 16 bytes; `total` is 1..=16; `index < total`; `size` is
+// 1..=8 MiB and `total * 512 KiB >= size`; every chunk is at most 512 KiB; the chunk lengths add up to `size`; and `attachment_id`, `total`,
+// `size` and `mime` are the same on every chunk. A fault is `protocol.invalid_message` (`field`: `attachment_id`, `index`, `total`, `size`,
+// `mime` or `data`), an agent that does not exist or has ended `agent.not_found`, a byte or image bound `attach.too_large`, other bytes than
+// PNG, JPEG, GIF or WebP `attach.type_unsupported`. A window sends it only to a node that offers `agent.attach.v1`.
+
+// One chunk of one image. A chunk is at most 512 KiB so that it fits a frame; chunks go in order, one command each.
+message AgentAttach {
+  // The node's own agent id (`agent-7`) the image is for.
+  string agent_id = 1;
+  // 16 random bytes chosen by the window, the same for every chunk of one image; an exact retry of a chunk is safe.
+  bytes attachment_id = 2;
+  // What the window says it is (`image/png`, `image/jpeg`, `image/gif`, `image/webp`). Only a hint: the node decides by the leading bytes.
+  string mime = 3;
+  // This chunk's number from 0, and how many chunks the image has (at most 16).
+  uint32 index = 4;
+  uint32 total = 5;
+  // The image's whole size in bytes (at most 8 MiB), the same on every chunk.
+  uint64 size = 6;
+  // At most 512 KiB.
+  bytes data = 7;
+}
+
+// The answer to one chunk. Only the last one has the file.
+message AgentAttachResult {
+  bytes attachment_id = 1;
+  // False until the last chunk was taken and the image passed the node's checks.
+  bool complete = 2;
+  // Set with `complete`: the file's name (no folder) and its full path on the agent's machine, for a terminal pane to type.
+  string name = 3;
+  string path = 4;
+  // Set with `complete`: the image's size in bytes.
+  uint64 size = 5;
+}

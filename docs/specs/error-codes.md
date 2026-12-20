@@ -239,6 +239,10 @@ under ADR-0142 Amendment C, or `rules_list` (the detection-rule list: missing si
 | `job.unknown` | | ADR-0197: no such job on this machine, or it already ended |
 | `job.not_yours` | | ADR-0197: the job is another agent's; only its own agent, or the owner from the window, ends it |
 | `job.refused` | `reason` | ADR-0197: the job cannot run here as asked: the agent's confinement cannot be enforced for it, its folder is outside the agent's checkout, or its arguments are refused |
+| `attach.too_large` | `limit` | ADR-0199: the image is over `limit` MiB (8), or the agent already holds as many images as it may (`limit` MiB, 32) |
+| `attach.too_many` | `limit` | ADR-0199: the message names more than `limit` (6) images |
+| `attach.type_unsupported` | | ADR-0199: the bytes are not a PNG, JPEG, GIF or WebP image (the node decides by the leading bytes, never SVG) |
+| `attach.unknown` | | ADR-0199: an image id in `AgentPrompt.attachment_ids` that the node holds no finished upload for (never uploaded, ended by an error, or gone with its agent). A fault in an upload is `protocol.invalid_message` (`field`), an agent that is not there `agent.not_found` |
 | `flow.stale_version` | | ADR-0169 decision 5: the flow or team version the request names is not the one in force; read the project's flow again |
 | `flow.overlap` | `flow`, `step` | ADR-0169 Amendment D: the new flow could take the same cards as a flow in force: one of its `take` steps (`step`, its id) reads the same column as a `take` step of `flow` (the name of the flow in force) with the same `label`, or either without a label. A flow it replaces is not compared. Refused by the writer and by each node before anything changes; give the flows distinct labels |
 | `flow.too_many` | `limit` | ADR-0169 Amendment D: the project already keeps `limit` (8) flows in force, so a flow added beside them is refused; stop one, or replace one with the new flow |

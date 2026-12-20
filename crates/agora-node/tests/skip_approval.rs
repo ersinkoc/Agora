@@ -770,6 +770,7 @@ fn a_crash_of_the_adapter_withdraws_its_card() {
         "agent.approval_needed"
     );
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "crash".into(),
     })));
@@ -849,6 +850,7 @@ fn an_adapter_that_names_a_node_action_is_denied_without_a_card() {
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
     let (id, worktree) = agent(&n, &mut c);
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "ask-reserved".into(),
     })));
@@ -1073,6 +1075,7 @@ fn a_forbidding_policy_refuses_the_start_of_an_agent_that_starts_in_a_mode_that_
         let mut c2 = Client::connect(&sock).unwrap();
         while !flag.load(std::sync::atomic::Ordering::Acquire) {
             let r = c2.call(Cmd::AgentPrompt(v1::AgentPrompt {
+                attachment_ids: Vec::new(),
                 agent_id: "agent-1".into(),
                 text: "hang".into(),
             }));
@@ -1159,6 +1162,7 @@ fn a_forbidding_policy_takes_no_prompt_before_a_late_first_report_and_then_stops
     let id = start_of(&mut c, "slowskip");
     let worktree = view(&n, &id).unwrap().worktree;
     let err = error(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "hang".into(),
     })));
@@ -1187,6 +1191,7 @@ fn a_forbidding_policy_keeps_a_normal_agent_and_stops_one_that_switches_itself()
     assert!(view(&n, &id).is_some_and(|v| v.running));
     assert!(skip_refusals(&n, &id).is_empty());
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "mode:bypassPermissions".into(),
     })));
@@ -1199,6 +1204,7 @@ fn a_forbidding_policy_keeps_a_normal_agent_and_stops_one_that_switches_itself()
         "it was started again"
     );
     let refused = error(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "hello".into(),
     })));
@@ -1245,10 +1251,12 @@ fn queued_prompt_waits_for_the_mode_report(first: &str, name: &str) {
             std::thread::sleep(Duration::from_millis(50));
         }
         ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: id.clone(),
             text: first.into(),
         })));
         let queued = ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: id.clone(),
             text: "hang".into(),
         })));
@@ -1324,6 +1332,7 @@ fn a_restart_after_a_crash_into_a_mode_that_skips_stops_the_agent() {
     }
     // It crashes under `allow`; the policy is `forbid` by the time it is started again (a restart waits a second).
     let _ = c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "crash".into(),
     }));
@@ -1397,6 +1406,7 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     }
     let asked = Instant::now();
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: other.clone(),
         text: "still here".into(),
     })));
@@ -1424,6 +1434,7 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     assert!(answered < Duration::from_millis(1500), "{answered:?}");
     // Still being judged: no prompt reaches it.
     let err = error(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.clone(),
         text: "hang".into(),
     })));

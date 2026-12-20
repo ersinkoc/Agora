@@ -374,6 +374,10 @@ pub const AGENT_RESOURCES_V1: &str = "agent.resources.v1";
 /// node; published to windows.
 pub const JOB_V1: &str = "job.v1";
 
+/// ADR-0199: this node takes images for its agents (`AgentAttach` in chunks, `AgentPrompt.attachment_ids`) and keeps them in a folder of its
+/// own. A window offers to paste, drop or pick an image only for an agent on a node that offers it. Offered by the node; published to windows.
+pub const AGENT_ATTACH_V1: &str = "agent.attach.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -476,6 +480,7 @@ pub const NAMED: &[&str] = &[
     PREVIEW_SUGGEST_GONE_V1,
     AGENT_RESOURCES_V1,
     JOB_V1,
+    AGENT_ATTACH_V1,
 ];
 
 /// What one side supports.

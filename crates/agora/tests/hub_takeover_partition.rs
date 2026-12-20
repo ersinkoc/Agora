@@ -393,6 +393,7 @@ fn prompt(m: &Machine, agent: &str) -> bool {
     Client::connect(&m.socket)
         .unwrap()
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent.into(),
             text: "still there".into(),
         }))

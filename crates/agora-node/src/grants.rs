@@ -3433,6 +3433,7 @@ mod tests {
 
     fn prompt(agent: &str) -> Cmd {
         Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent.into(),
             text: "hi".into(),
         })

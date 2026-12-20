@@ -1440,6 +1440,7 @@ fn an_adapter_approval_waits_for_a_signed_decision_and_is_relayed() {
 
     // The adapter asks: the node announces a request under its own random id and waits.
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: "ask".into(),
     })));
@@ -1491,6 +1492,7 @@ fn an_adapter_approval_waits_for_a_signed_decision_and_is_relayed() {
     );
     // Usage and session reports from the adapter reached the event log too.
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: "hello".into(),
     })));
@@ -1541,6 +1543,7 @@ fn an_adapters_usage_names_the_catalog_model_from_the_model_map() {
         let mut c = Client::connect(n.socket().unwrap()).unwrap();
         let s = started(ok(c.call(start_cmd("adapted"))));
         ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id.clone(),
             text: "hello".into(),
         })));
@@ -1581,6 +1584,7 @@ fn with_no_trusted_device_every_decision_is_refused() {
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
     let s = started(ok(c.call(start_cmd("adapted"))));
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id,
         text: "ask".into(),
     })));
@@ -2047,6 +2051,7 @@ fn a_chat_agents_conversation_streams_to_whoever_subscribes() {
     let s = started(ok(c.call(start_cmd("fake-adapter"))));
     let prompt = |c: &mut Client, text: &str| {
         ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id.clone(),
             text: text.into(),
         })));
@@ -2357,6 +2362,7 @@ fn a_permission_shows_in_the_conversation_and_follows_only_the_nodes_approval_st
     let agent = agora_core::AgentId::new(s.agent_id.clone());
     let ask = |c: &mut Client| {
         ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id.clone(),
             text: "ask".into(),
         })));
@@ -2504,6 +2510,7 @@ fn a_prompt_refused_because_the_agent_exited_reaches_the_client_with_its_reason(
     let s = started(ok(c.call(start_cmd("adapted"))));
     let info = c
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id.clone(),
             text: "prompt-exited".into(),
         }))
@@ -2574,6 +2581,7 @@ fn asked_over_control(
     let s = started(ok(c.call(start_cmd("adapted"))));
     let agent = agora_core::AgentId::new(s.agent_id.clone());
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: prompt.into(),
     })));
@@ -2948,6 +2956,7 @@ fn a_prompt_never_given_to_a_full_adapter_input_is_taken_back() {
     fill_adapter_input(&n, &agent);
     let info = c
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent.as_str().to_string(),
             text: "never given".into(),
         }))
@@ -2983,6 +2992,7 @@ fn a_prompt_the_adapter_does_not_answer_in_time_stays_marked_not_confirmed() {
     let s = started(ok(c.call(start_cmd("adapted"))));
     let info = c
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id.clone(),
             text: "hang".into(),
         }))
@@ -3025,6 +3035,7 @@ fn a_queued_prompt_the_adapter_does_not_answer_in_time_stays_marked_not_confirme
     let agent = agora_core::AgentId::new(s.agent_id.clone());
     let prompt = |c: &mut Client, text: &str| {
         ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: s.agent_id.clone(),
             text: text.into(),
         })))
@@ -3090,6 +3101,7 @@ fn a_decision_the_adapter_cannot_take_does_not_leave_the_permission_entry_pendin
     let s = started(ok(c.call(start_cmd("adapted"))));
     let agent = agora_core::AgentId::new(s.agent_id.clone());
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: "ask-error".into(),
     })));
@@ -3275,6 +3287,7 @@ fn the_users_prompt_comes_before_the_agents_answer() {
     std::thread::sleep(Duration::from_millis(800)); // the adapter finishes its handshake
                                                     // The agent speaks BEFORE the node has its answer to the prompt: the user's entry must already be in the conversation.
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: "first:hello".into(),
     })));
@@ -3403,6 +3416,7 @@ fn a_secret_in_an_approvals_action_and_detail_never_reaches_the_hub_event() {
     // The title holds the whole value; the arguments hold it whole and, cut where the bridge cut them, its first 20 bytes.
     let detail = format!("{{\"cmd\":\"curl -H {value}\",\"tail\":\"{}…", &value[..20]);
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: format!("ask:login with {value}|{detail}"),
     })));
@@ -3479,6 +3493,7 @@ fn an_agents_long_approval_words_are_bounded_on_the_card_after_redaction() {
         "t".repeat(3 * MAX_AGENT_DETAIL_BYTES)
     );
     ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: s.agent_id.clone(),
         text: format!("ask:{action}|{detail}"),
     })));

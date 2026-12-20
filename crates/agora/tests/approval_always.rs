@@ -183,6 +183,7 @@ impl Env {
 
     fn ask(&self, agent: &str, kinds: &str) {
         self.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent.into(),
             text: format!("ask-kinds {kinds}"),
         }))

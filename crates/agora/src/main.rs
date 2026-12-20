@@ -1924,6 +1924,7 @@ fn first_prompt(say: &Say, c: &mut Client, agent_id: &str, text: String) -> bool
     let mut said_waiting = false;
     loop {
         let sent = c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: agent_id.to_string(),
             text: text.clone(),
         }));

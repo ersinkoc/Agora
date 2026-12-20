@@ -1622,6 +1622,7 @@ fn agent_says(e: &Env, agent: &str, prompt: &str, done: impl Fn(&str) -> bool) -
     .unwrap()
     .unwrap();
     c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: agent.into(),
         text: prompt.into(),
     }))

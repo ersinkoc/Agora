@@ -3462,6 +3462,7 @@ mod tests {
             assert!(!sc.command_allowed(
                 "n2",
                 &C::AgentPrompt(v1::AgentPrompt {
+                    attachment_ids: Vec::new(),
                     agent_id: "a".into(),
                     ..Default::default()
                 })

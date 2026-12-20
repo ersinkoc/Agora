@@ -6,6 +6,7 @@ import "agora/v1/board_join.proto";
 import "agora/v1/clipboard.proto";
 import "agora/v1/common.proto";
 import "agora/v1/github.proto";
+import "agora/v1/attach.proto";
 import "agora/v1/jobs.proto";
 import "agora/v1/open_url.proto";
 import "agora/v1/devices.proto";
@@ -335,6 +336,8 @@ message CommandRequest {
     JobCancel job_cancel = 236;
     // ADR-0197: a person reads a job's output tail (`CommandOk.job_tail`).
     JobTailRead job_tail_read = 237;
+    // ADR-0199 (attach.proto), capability `agent.attach.v1` (a node that offers it): one chunk of an image for an agent; routed to its node, gated as typing.
+    AgentAttach agent_attach = 238;
   }
 }
 
@@ -477,6 +480,7 @@ message CommandOk {
     BroadcastPosted broadcast_posted = 111; // ADR-0192.
     OpenUrlTaken open_url_taken = 112; // ADR-0196: the full address of an agent's offer.
     JobTailReadResult job_tail = 113; // ADR-0197: the tail of a job's output.
+    AgentAttachResult agent_attach = 114; // ADR-0199: an image chunk taken; the last one carries the file.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }
@@ -515,6 +519,9 @@ message AgentStop {
 message AgentPrompt {
   string agent_id = 1;
   string text = 2;
+  // ADR-0199, capability `agent.attach.v1`: images uploaded with `AgentAttach` (their 16-byte ids, at most 6), sent with the text. A node
+  // that does not offer it ignores the field, so its images would be lost without a word: a window never sets it for such a node.
+  repeated bytes attachment_ids = 3;
 }
 
 // ADR-0090: what a node with the capability `chat.rich` answers to `AgentPrompt` instead of `empty`: whether the prompt was

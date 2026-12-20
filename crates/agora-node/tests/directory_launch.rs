@@ -470,6 +470,7 @@ fn adapter_sessions_and_resume_keep_the_selected_non_git_directory() {
     let mut answers = Vec::new();
     for expected in 1..=2 {
         c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: a.agent_id.clone(),
             text: "cwd".into(),
         }))
@@ -943,6 +944,7 @@ fn a_resync_announces_the_nodes_present() {
         |b| matches!(b, Body::AgentSessionReported(s) if s.agent_id == talker.agent_id),
     );
     c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: talker.agent_id.clone(),
         text: "ask".into(),
     }))

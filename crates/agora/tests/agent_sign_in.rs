@@ -453,6 +453,7 @@ fn a_terminal_sign_in_takes_no_prompt_and_a_failed_login_fails() {
     env.sign_in(&agent, login, hash(login)).unwrap();
     let pseudo = format!("signin-{agent}");
     let prompt = env.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: pseudo.clone(),
         text: "hello".into(),
     }));

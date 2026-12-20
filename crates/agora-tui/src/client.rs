@@ -1799,6 +1799,7 @@ impl Session {
         self.command_info(
             node,
             command_request::Command::AgentPrompt(agora_protocol::v1::AgentPrompt {
+                attachment_ids: Vec::new(),
                 agent_id: agent_id.to_string(),
                 text: text.to_string(),
             }),

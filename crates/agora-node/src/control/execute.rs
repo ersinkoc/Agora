@@ -1712,6 +1712,10 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         | Cmd::ShareItemList(_)
         | Cmd::ShareItemRemove(_)
         | Cmd::ShareItemGet(_) => Err(capability_missing(agora_protocol::handshake::SHARE_ITEMS)),
+        // ADR-0199: images for agents; not offered until the node step (then `agent.attach` joins `grants::TERMINAL_INPUT`).
+        Cmd::AgentAttach(_) => Err(capability_missing(
+            agora_protocol::handshake::AGENT_ATTACH_V1,
+        )),
         other => Err(capability_missing(command_name(other))),
     }
 }

@@ -670,6 +670,7 @@ type Reply = Result<v1::AgentPromptResult, v1::ErrorInfo>;
 fn prompt(home: &Path, agent: &str, text: &str) -> Reply {
     let mut c = Client::connect(&home.join("node.sock")).unwrap();
     c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: agent.into(),
         text: text.into(),
     }))
@@ -1745,6 +1746,7 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
     // The line blocks on this write: the program never reads.
     let prompted = c
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: dying.clone(),
             text: format!("{}\n", "x".repeat(99)).repeat(2000),
         }))

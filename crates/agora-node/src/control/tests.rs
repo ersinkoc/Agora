@@ -358,6 +358,42 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0199: a node that has not built the image store answers the missing capability `agent.attach.v1`, for an attach and nothing
+    /// is written; the hub forwards commands it has no rule for, and a scoped member's window is refused before the node.
+    #[test]
+    fn an_image_chunk_is_the_missing_capability_until_the_node_keeps_images() {
+        let dir = forget_dir("attach-missing");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(
+            "attach-missing",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir.clone(),
+        );
+        let e = execute(
+            &n.ctx,
+            &Cmd::AgentAttach(v1::AgentAttach {
+                agent_id: "a1".into(),
+                attachment_id: vec![7; 16],
+                mime: "image/png".into(),
+                index: 0,
+                total: 1,
+                size: 8,
+                data: b"\x89PNG\r\n\x1a\n".to_vec(),
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(
+            e.params.get("capability"),
+            Some(&agora_protocol::ParamValue::Str(
+                agora_protocol::handshake::AGENT_ATTACH_V1.into()
+            ))
+        );
+        assert!(!dir.join("data/attachments").exists());
+    }
+
     /// ADR-0196 (B): a take answers an offer's full address for its own agent alone, while the machine's policy sends opens to the
     /// window; without the offer table, or with `links.open_in = here`, it is the missing capability `open_url.v1`.
     #[test]
@@ -1750,6 +1786,7 @@ mod prompt_line_tests {
         let id = agent_of(started);
         let prompt = |text: String| {
             let Ok((took, answer)) = call(Cmd::AgentPrompt(v1::AgentPrompt {
+                attachment_ids: Vec::new(),
                 agent_id: id.clone(),
                 text,
             })) else {

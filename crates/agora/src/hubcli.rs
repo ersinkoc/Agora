@@ -56,6 +56,8 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
     // agrees from their hub steps.
     agora_protocol::handshake::JOB_V1,
+    // ADR-0199 (t-11671): named by its schema step; the node step offers it, the hub step agrees and routes `AgentAttach`.
+    agora_protocol::handshake::AGENT_ATTACH_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,

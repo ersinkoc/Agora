@@ -1,0 +1,12 @@
+{
+  "requestId": "r-42",
+  "ok": {
+    "agentAttach": {
+      "attachmentId": "AAECAwQFBgcICQoLDA0ODw==",
+      "complete": true,
+      "name": "k3x9q2.png",
+      "path": "/home/user/.agora/data/attachments/agent-7/k3x9q2.png",
+      "size": "786432"
+    }
+  }
+}

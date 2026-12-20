@@ -118,6 +118,10 @@ only one that needs no file on disk. It does nothing for a terminal pane.
 
 ## Build order (after the decision)
 
+**One rule for the node step:** `agent.attach` joins `grants::TERMINAL_INPUT` in the SAME commit as the handler that writes files, never after, and the node
+offers `agent.attach.v1` only together with that gate (a node that offered it earlier would let a `signed_commands` node take an image without the typing
+grant); that commit adds a node test for it.
+
 1. The `initialize` rows are measured (above). Teach `agora-fake-agent` ACP mode to advertise `image`; one person runs the real-turn check per kind; write the manifest values.
 2. Schema (`agent.attach`, `AgentPrompt.attachment_ids`, capability), golden fixtures, `docs/specs/protocol.md`, the threat-model rows. Risky:
    independent review.
@@ -137,4 +141,9 @@ only one that needs no file on disk. It does nothing for a terminal pane.
    is `path` only once a person has seen a typed path attached; until then it is `none`.
 
 **The schema is approved by these answers:** the `agent.attach` command with its chunks (capability `agent.attach.v1`), `AgentPrompt.attachment_ids = 3`,
-and the `[paste]` manifest field. The exact numbers are checked free on `main` right before the schema step and recorded here.
+and the `[paste]` manifest field. The exact numbers, checked free on `main` (083b32aca) right before the schema step: `CommandRequest.agent_attach = 238`, `CommandOk.agent_attach = 114`,
+`AgentPrompt.attachment_ids = 3`, messages `AgentAttach` and `AgentAttachResult` in `schema/agora/v1/attach.proto`, error codes `attach.too_large`,
+`attach.too_many`, `attach.type_unsupported` and `attach.unknown`. Frame limit: a chunk is at most 512 KiB (decision 1; a protocol constant, a smaller chunk is allowed, no negotiation; 16 chunks make exactly the 8 MiB bound).
+The answer always carries `path` to the window that sent the chunk (a terminal pane types it, the chat composer ignores it); it never goes to another client
+(the hub step routes the result to the asker only). A fault in an upload is `protocol.invalid_message` and a missing agent `agent.not_found`; the new
+codes are only for the byte and image bounds, the type, and an unknown image id in a prompt. The node step adds `agent.attach` to `grants::TERMINAL_INPUT`.

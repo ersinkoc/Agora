@@ -1354,6 +1354,7 @@ audit-action-openurltake = Opened an address an agent offered
 audit-action-browserclose = Closed a browser an agent started
 audit-action-jobcancel = Cancelled an agent's job
 audit-action-jobtailread = Read the end of an agent's job output
+audit-action-agentattach = Attached an image to an agent
 audit-action-projectgithubconnectplan = Checked a machine's GitHub login for a project
 audit-action-projectgithubconnect = Connected a project's GitHub through a machine's login
 audit-action-projectgithubdisconnect = Disconnected a project's GitHub from a machine's login

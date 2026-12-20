@@ -310,6 +310,7 @@ pub(crate) fn agent_prompt(say: &Say, o: &Opts) -> ExitCode {
         say,
         &mut c,
         Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
             agent_id: id.clone(),
             text,
         }),

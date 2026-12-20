@@ -1,0 +1,8 @@
+{
+  "requestId": "r-43",
+  "agentPrompt": {
+    "agentId": "agent-7",
+    "text": "What is wrong in this screenshot?",
+    "attachmentIds": ["AAECAwQFBgcICQoLDA0ODw==", "EBESExQVFhcYGRobHB0eHw=="]
+  }
+}

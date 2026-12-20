@@ -1968,6 +1968,7 @@ fn command(socket: &Path, cmd: Cmd) -> std::io::Result<Result<v1::CommandOk, v1:
 
 fn prompt_command(id: &str, text: &str) -> Cmd {
     Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
         agent_id: id.to_string(),
         text: text.to_string(),
     })

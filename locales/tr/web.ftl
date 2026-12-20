@@ -1286,6 +1286,7 @@ audit-action-openurltake = Bir ajanın önerdiği adresi açtı
 audit-action-browserclose = Bir ajanın başlattığı tarayıcıyı kapattı
 audit-action-jobcancel = Bir ajanın işini iptal etti
 audit-action-jobtailread = Bir ajanın iş çıktısının sonunu okudu
+audit-action-agentattach = Bir ajana görsel ekledi
 audit-action-projectgithubconnectplan = Bir proje için bir makinenin GitHub girişini denetledi
 audit-action-projectgithubconnect = Bir projenin GitHub'ını bir makinenin girişiyle bağladı
 audit-action-projectgithubdisconnect = Bir projenin GitHub'ını bir makinenin girişinden ayırdı
