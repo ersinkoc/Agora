@@ -38,6 +38,16 @@ const row = (menu: HTMLElement, label: string) => [...menu.querySelectorAll<HTML
 const key = (el: Element, k: string) => act(() => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
 
 describe('the one menu\'s rows (t-3977)', () => {
+  // t-11872 (t-11453, agent-272's read): a name written right to left (an agent's, a machine's) takes its own direction in its row and
+  // cannot reorder what is around it: the label, the hint, the reason and the heading are each isolated, kit-wide.
+  it('isolates a row\'s label, hint, reason and heading in their own <bdi>', () => {
+    const menu = open([{ label: 'מכונה (2)', hint: 'example.com', heading: 'סוכנים' }, { label: 'Off', disabled: true, why: 'אין חיבור' }]);
+    const first = row(menu, 'מכונה (2)');
+    expect([...first.querySelectorAll('bdi')].map((b) => b.textContent)).toEqual(['מכונה (2)', 'example.com']);
+    expect(menu.querySelector('[data-menu-heading] bdi')?.textContent).toBe('סוכנים');
+    expect(row(menu, 'Off').querySelector('[id$="-why"] bdi')?.textContent).toBe('אין חיבור');
+  });
+
   it('draws a row\'s icon in a first column that rows without one keep empty, so the labels line up', () => {
     const menu = open([{ label: 'Terminal', icon: 'terminal' }, { label: 'Plain' }]);
     const cols = [...menu.querySelectorAll('[data-menu-icon]')];

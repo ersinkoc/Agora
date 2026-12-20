@@ -204,8 +204,10 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         )
       ) : (
         // min-w-0: a long label is cut at the list's width (its row truncates) instead of widening the list past it.
+        // t-11872: the label, reason, hint and heading are each in a <bdi>, so a name written right to left takes its own direction and
+        // cannot reorder the words around it.
         <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 min-w-0 border-t border-line pt-1' : 'min-w-0'}>
-          {item.heading && <div data-menu-heading role="presentation" className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{item.headingLead}<span className="min-w-0 truncate">{visible(item.heading)}</span></div>}
+          {item.heading && <div data-menu-heading role="presentation" className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{item.headingLead}<span className="min-w-0 truncate"><bdi>{visible(item.heading)}</bdi></span></div>}
           <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
             aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={item.disabled && item.why ? `${ids}-${i}-why` : undefined}
             data-index={i} data-label={visible(item.label)} data-danger={item.danger || undefined} disabled={item.disabled}
@@ -215,12 +217,12 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
               {iconColumn && <span data-menu-icon aria-hidden className="grid size-4 flex-none place-items-center">{item.checked ? <Icon name="check" /> : item.icon && <Icon name={item.icon} />}</span>}
               {item.lead}
               <span className="min-w-0">
-                <span className="block truncate">{visible(item.label)}</span>
-                {item.disabled && item.why && <span id={`${ids}-${i}-why`} className="block text-xs text-muted">{visible(item.why)}</span>}
+                <span className="block truncate"><bdi>{visible(item.label)}</bdi></span>
+                {item.disabled && item.why && <span id={`${ids}-${i}-why`} className="block text-xs text-muted"><bdi>{visible(item.why)}</bdi></span>}
               </span>
             </span>
             {(item.hint || item.command || item.items) && <span className={`flex items-center gap-1.5${item.hintFirst ? ' min-w-0' : ' flex-none'}`}>
-              {item.hint && <span className={`text-xs text-muted${item.hintFirst ? ' min-w-0 truncate' : ''}`}>{visible(item.hint)}</span>}
+              {item.hint && <span className={`text-xs text-muted${item.hintFirst ? ' min-w-0 truncate' : ''}`}><bdi>{visible(item.hint)}</bdi></span>}
               {item.command && shownKey(keymap, item.command) && <kbd className="menu-row__key">{shownKey(keymap, item.command)}</kbd>}
               {item.items && <Icon name="chevron" className="size-3 rtl:rotate-180" />}
             </span>}

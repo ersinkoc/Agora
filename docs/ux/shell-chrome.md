@@ -188,6 +188,8 @@ interface MenuItem {
 ```
 
 - A row is 28 px: icon column, label, then at the right a count or `hint`, the shortcut, or the submenu chevron.
+- A row's label, `hint` and `why`, and a heading, are each set in a `<bdi>` (t-11872): an agent's or a machine's name written right to
+  left takes its own direction and cannot reorder the words around it. A label that is a sentence isolates its names itself.
 - Inside a dialog (a project's board, for one) a menu works as it does elsewhere (t-6385): it takes the pointer and the focus, a choice in
   it leaves the dialog open, a press outside it closes only the menu, and Escape closes only the menu (in a submenu, back one level).
   Focus goes back to what had it, inside what opened the menu (a card's button). It is a layer of its own above the dialog
