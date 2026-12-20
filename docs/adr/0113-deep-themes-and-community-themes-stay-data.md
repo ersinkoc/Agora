@@ -357,10 +357,10 @@ for the precedence and the colour rule's fallback; (3) one starter theme with a 
 **Built.** Step 1, the format: `look.ts` `CARD` (the lists `cardLayouts.ts` now reads), read and written by `themes/file.ts`, kept by a
 copy, the store and sync; the terminal client reads the block alike (`theme/file.rs`) and lists "the agent cards' look" as not used.
 
-## Amendment: Nightfall's ground, brand and canvas are theme values (Proposed 2026-12-20, t-12053)
+## Amendment: Nightfall's ground, brand and canvas are theme values (Accepted 2026-12-20, t-12053)
 
-Status: Proposed, with [ADR-0024 Amendment D](0024-simplicity-and-visual-quality.md#amendment-d-2026-12-20-t-12053-nightfall-a-modern-window-told-apart-by-colour-instead-of-lines),
-for the maintainer's OK. He said "evet" to the Nightfall direction on 2026-12-20 (about 21:55), and told us not to forget the theme system and
+Status: Accepted with [ADR-0024 Amendment D](0024-simplicity-and-visual-quality.md#amendment-d-2026-12-20-t-12053-nightfall-a-modern-window-told-apart-by-colour-instead-of-lines)
+(the maintainer, 2026-12-20, about 22:15, relayed by agent-224: "evet" to both as pushed in e598853e5). He said "evet" to the Nightfall direction on 2026-12-20 (about 21:55), and told us not to forget the theme system and
 not to change only colours. Drafted by agent-272. No schema change: a theme is the window's data, and the hub keeps it opaque.
 
 **Why.** Nightfall is the built-in look, so it is built through themes and not beside them. Every theme, built-in, starter, a person's own

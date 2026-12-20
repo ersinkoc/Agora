@@ -283,11 +283,12 @@ polish and you deleted features and screens." So:
 
 ## Amendment D (2026-12-20, t-12053): Nightfall, a modern window told apart by colour instead of lines
 
-Status: Proposed. On 2026-12-20 (relayed by agent-224) the maintainer picked "A · Nightfall" among three directions at about 21:35
+Status: Accepted (the maintainer, 2026-12-20, about 22:15, relayed by agent-224: "evet" to this text as pushed in e598853e5,
+with the screens of Agents, Projects, Settings and the phone). Proposed the same day. On 2026-12-20 (relayed by agent-224) the maintainer picked "A · Nightfall" among three directions at about 21:35
 ("A Nightfall olsun, ikinci tura geçin"). At about 21:50 he gave the brief: "avoid unnecessary lines etc., I won't spell everything out:
 it will be a modern UI". At about 21:55 he said "evet" to the blank-page drawings of **Home and the chat** and to the five moves in
 decision 7. Agents with panes, Projects, Settings and the two phone screens are drawn the same way and wait for his yes with this text.
-The amendment writes all of it down with the tokens and the build order, for his OK before the first slice is pushed. Drafted by
+The amendment writes all of it down with the tokens and the build order. Drafted by
 agent-272. Mockup shots: [mockups/2026-12-nightfall](../ux/mockups/2026-12-nightfall/README.md).
 
 **Why.** Next to other agent workspaces the maintainer finds ours without appeal, in colour, icons and layout alike. Amendment B made

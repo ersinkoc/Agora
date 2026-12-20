@@ -10,7 +10,8 @@ from 2026-12-03 to 2026-12-07 (K1 to K23, D1 to D14, "1-5 evet", "1 a kabul", "A
 fc1a06026; each is written in its ADR or item since, and the page's history keeps the list. Decided since then and built: ADR-0048
 Amendment F (0db734784) and the typing chip's move (t-4403). On 2026-12-08 the maintainer accepted ADR-0100 Amendment A option (b)
 and the macOS shutdown decision. On 2026-12-19 the maintainer accepted ADR-0194 as proposed (previews inside the desktop app, loopback mirrors; "önerilerine evet", about 10:30, relayed by agent-224; its open questions 1 to 3 answered yes). On 2026-12-19 the maintainer approved the web window's first-load budget at 776,000 bytes gzip and the session's at 987,000 ("web bütçesine onayımı aldın say, evet onaylıyorum"), built in the same commit and recorded in [performance.md](../design/performance.md#the-web-bundles-size-t-6516-2026-12-12). The [macOS measurements and shutdown ordering fix](../design/macos-shutdown-notice.md)
-(t-4623 and t-4639) confirmed that the tested checkpoint works without a GUI hook. On 2026-12-19 the maintainer also took option B of
+(t-4623 and t-4639) confirmed that the tested checkpoint works without a GUI hook. On 2026-12-20 (about 22:15, "evet", relayed by agent-224) the maintainer accepted
+[ADR-0024 Amendment D](../adr/0024-simplicity-and-visual-quality.md) and its ADR-0113 amendment (Nightfall, t-12053), recorded in both ADRs. On 2026-12-19 the maintainer also took option B of
 [ADR-0022 Amendment C](../adr/0022-performance-budgets.md#amendment-c-the-entry-packages-level-reaches-the-whole-program-linux-0387-is-over-again)
 ("önerilerine evet"): the entry package stays at `s` and the Linux binary limit is 42,000,000 bytes, recorded in the ADR and
 [performance.md](../design/performance.md) in the same commit; code cuts stay a card (t-10993).
@@ -28,11 +29,6 @@ this page's history at 3284eebb2).
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
 For t-6658 the name and domain are settled. The logo and trademark checks still need evidence (see [Q1](../open-questions.md)).
-
-**Nightfall (t-12053, 2026-12-20).** [ADR-0024 Amendment D](../adr/0024-simplicity-and-visual-quality.md#amendment-d-2026-12-20-t-12053-nightfall-a-modern-window-told-apart-by-colour-instead-of-lines)
-(the tokens; the five moves he said yes to with Home and the chat; Agents, Projects, Settings and the phone drawn the same way; the slices N1–N8) and its [ADR-0113 amendment](../adr/0113-deep-themes-and-community-themes-stay-data.md#amendment-nightfalls-ground-brand-and-canvas-are-theme-values-proposed-2026-12-20-t-12053)
-(six derived colours, the `layout` and `glow` words, the Classic starter theme). They block slice N1. Recommendation (agent-272):
-accept both as written.
 
 ### Seventh round (2026-12-13): the decisions the plan-1212 sweep found
 
