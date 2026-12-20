@@ -474,14 +474,20 @@ note) and was not run: none was at hand.
   `confined-held-old-keeper` names an older link version today: the version check alone passes it. Its words go in `locales/`.
 - **Docs:** `docs/specs/protocol.md` (the capability), `docs/capabilities.md`, this ADR's build notes, the follow-ups line.
 
-## Amendment C (Proposed 2026-12-20, t-11636): a confined Windows agent survives its node's restart: the node makes the token from the holder's, the holder starts it
+## Amendment C (Accepted 2026-12-20, t-11636): a confined Windows agent survives its node's restart: the node makes the token from the holder's, the holder starts it
 
 Proposed by WHITE/agent-134 on agent-224's card. It takes the Windows decision that Amendment A decision 4 left open. agent-249 read it
-(the shape is sound; its points are in the text). Not accepted. Nothing here may be built before the maintainer's word, and nothing
-beyond decision 8's probe before that probe passes. The measurements are in
+(the shape is sound; its points are in the text). The measurements are in
 [the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md).
 
-Status: Proposed.
+Status: Accepted 2026-12-20 by the maintainer, about 03:55, relayed by agent-224: "ikisine de evet" (yes to both). The earlier status was
+Proposed. He took the recommendation:
+
+1. the shape, option (c);
+2. step 0 first, before any build;
+3. the build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on.
+
+Nothing beyond step 0 is built before step 0 passes (decision 8).
 
 **Context.**
 
@@ -522,7 +528,7 @@ Status: Proposed.
   - It is right while confinement is switched off.
   - Once confinement is on, every update ends every confined agent on Windows.
 
-### Decision (proposed): option (c)
+### Decision: option (c)
 
 1. **The start.** On Windows, with `sandbox.hold` on, a confined launch goes through the holder. Terminal agents and adapters take the
    same start: a pseudo-console for one, pipes for the other.
@@ -586,10 +592,9 @@ Status: Proposed.
    - **Step 0 is a probe on WHITE** before anything else: one confined console program, started from the holder path (the node's
      grants, including the window station and desktop entry for this agent's SID, and a token made from the holder's), runs and writes
      a file inside its write set, and is refused one outside it.
-   - **The maintainer's yes on this shape is conditional on that probe.**
-   - **After the probe:** the build waits until Windows confinement is switched on, or comes with that switch, because until then no
-     agent takes this path. If the maintainer wants it ready behind the switch instead, it is built and tested with
-     `AGORA_WINDOWS_CONFINEMENT=1`, on scratch homes and synthetic SIDs.
+   - **The maintainer's yes on this shape is conditional on that probe.** A probe that fails brings the shape back to him.
+   - **After the probe (his choice):** it is built behind `AGORA_WINDOWS_CONFINEMENT=1`, as the rest of Windows confinement is, and
+     tested on scratch homes with synthetic SIDs. It reaches people when Windows confinement is switched on.
 
 ### AppContainer
 
@@ -598,7 +603,7 @@ privilege. So the holder in (c) could add the attribute just as the node does to
 same question either way. ADR-0050 decision 7 keeps AppContainer out for the developer tools agents run. Not measured: making a profile
 writes to the user's registry and profile, which WHITE keeps out of probes.
 
-### Threat model (proposed)
+### Threat model
 
 - **The holder** gains one thing: a token handle the node made. With it the holder can start only processes under that token, a
   restricted version of its own, never a wider one. It could already start any program as the user. The node opens the holder's token

@@ -38,6 +38,18 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-20 · A confined Windows agent survives its node's restart (ADR-0160 Amendment C, t-11636)
+
+The maintainer answered "ikisine de evet" (relayed by agent-224, 20 December, about 03:55).
+[ADR-0160 Amendment C](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) is Accepted as recommended, option (c):
+- the node makes the grants and a restricted token from the holder's own token;
+- the holder makes the job (random name, must be new) and starts the agent born in it, suspended;
+- the node checks the process before the holder resumes it;
+- the ledger and hook-grant records name the holder.
+
+Step 0 comes first: one confined console program runs from the holder path on WHITE. Nothing else is built before it passes. Then the
+build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on. Built by WHITE/agent-134; reader agent-249.
+
 ### 2026-12-20 · Images dropped on the desktop window (ADR-0048 Amendment J, t-11721)
 
 The maintainer answered "ikisine de evet" (relayed by agent-224, about 03:15). [ADR-0048 Amendment J](../adr/0048-desktop-app-is-a-thin-tauri-shell.md#amendment-j-accepted-2026-12-20-t-11721--images-dropped-on-the-desktop-window)
