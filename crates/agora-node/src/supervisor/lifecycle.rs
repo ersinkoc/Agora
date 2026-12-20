@@ -1427,6 +1427,9 @@ impl Supervisor {
             if e.running {
                 // A stop ends the adapter process too (`shutdown`, then kill), as it ends a terminal agent's process.
                 if let Some(adapter) = e.adapter.take() {
+                    // t-11732: the adapter's own scope, read now while its process lives, as a terminal agent's (t-11702).
+                    let scope = agora_platform::agent_scope_named(adapter.pid(), id.as_str())
+                        .map(|s| (id.clone(), s));
                     // #933: this launch's Git file goes once its process is ended and collected: it goes with the ending. F2590: what
                     // the adapter started is read by the ending too, before its session is asked to stop (see `end_adapter`).
                     ending = Ending::adapter(
@@ -1434,6 +1437,7 @@ impl Supervisor {
                         adapter,
                         e.session_id.clone(),
                         e.git_config.take(),
+                        scope,
                     );
                 }
                 e.running = false;
@@ -1739,7 +1743,7 @@ mod shell_launch_tests {
 /// user manager's units, or systemd-run refuses the start ("already loaded") and the agent ends at once. The time alone is not: two
 /// supervisors in one process (the tests' fixtures, each with its own `agent-1`) or two nodes of one user can start an agent of one
 /// id in the same nanosecond (t-3936). The prefix stays `agora-agent-…` for the platform's sweep of empty agent scopes.
-fn own_scope_name(agent: &str, nanos: u128) -> String {
+pub(super) fn own_scope_name(agent: &str, nanos: u128) -> String {
     static STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("agora-{agent}-{nanos}-{}-{n}", std::process::id())
@@ -1919,10 +1923,12 @@ pub struct Ending {
 
 enum EndingWhat {
     Nothing,
+    /// t-11732: with the agent's own scope on Linux too, as a terminal's.
     Adapter {
         adapter: Adapter,
         session: String,
         git: Option<crate::gitconfig::LaunchFile>,
+        scope: Option<(AgentId, agora_platform::AgentScope)>,
     },
     /// t-11702: with the agent's own scope on Linux (found before the kill), whose leftovers end after [`SCOPE_GRACE`].
     Terminal(
@@ -1934,6 +1940,38 @@ enum EndingWhat {
 /// t-11702: how long a stopped agent's own scope gets to empty by itself (helpers that end on the hangup) before what is left in it is
 /// ended.
 const SCOPE_GRACE: Duration = Duration::from_secs(2);
+
+/// t-11702, t-11732: ends what is left in a stopped agent's own scope after [`SCOPE_GRACE`], on a thread of its own (see the ending of a
+/// terminal agent in [`Ending`]'s drop).
+fn end_scope_later(scope: Option<(AgentId, agora_platform::AgentScope)>) {
+    if let Some((agent, scope)) = scope {
+        let end = move || {
+            let left = agora_platform::end_agent_scope(&scope, SCOPE_GRACE);
+            if left > 0 {
+                crate::log_line!(
+                    "agent stop: {} ended {left} processes left in its own scope",
+                    agent.as_str()
+                );
+            }
+        };
+        // Shared, so a thread that cannot be had leaves it here to be done at once.
+        let slot = Arc::new(Mutex::new(Some(end)));
+        let take = |slot: &Mutex<Option<_>>| slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let theirs = Arc::clone(&slot);
+        let spawned = std::thread::Builder::new()
+            .name("agora-scope-end".into())
+            .spawn(move || {
+                if let Some(end) = take(&theirs) {
+                    end();
+                }
+            });
+        if spawned.is_err() {
+            if let Some(end) = take(&slot) {
+                end();
+            }
+        }
+    }
+}
 
 /// One open ending: counted in the supervisor's endings, and its agent marked as still ending, until the ending ran.
 struct OpenEnding {
@@ -1984,12 +2022,14 @@ impl Ending {
         adapter: Adapter,
         session: String,
         git: Option<crate::gitconfig::LaunchFile>,
+        scope: Option<(AgentId, agora_platform::AgentScope)>,
     ) -> Self {
         Self {
             what: EndingWhat::Adapter {
                 adapter,
                 session,
                 git,
+                scope,
             },
             _open: Some(open),
         }
@@ -2025,6 +2065,7 @@ impl Drop for Ending {
                 adapter,
                 session,
                 git,
+                scope,
             } => {
                 // F2590: what it started, read before its session is asked to stop (an adapter that ends meanwhile leaves its
                 // children out of its tree).
@@ -2033,6 +2074,8 @@ impl Drop for Ending {
                 end_adapter(adapter, before, Duration::from_secs(1));
                 // #933: the launch's Git file once its process is ended and collected.
                 drop(git);
+                // t-11732: what left the adapter's process group is still in its own scope, as for a terminal agent.
+                end_scope_later(scope);
             }
             EndingWhat::Terminal(t, scope) => {
                 drop(t);
@@ -2043,35 +2086,7 @@ impl Drop for Ending {
                 // agent's kill is asked of its holder and may not have ended the agent's own process yet: that process is then among
                 // what is left, and the scope's end ends it too. The node's shutdown takes no part here: it detaches its held agents
                 // and ends the others through their handles, never through an `Ending` with a scope.
-                if let Some((agent, scope)) = scope {
-                    let end = move || {
-                        let left = agora_platform::end_agent_scope(&scope, SCOPE_GRACE);
-                        if left > 0 {
-                            crate::log_line!(
-                                "agent stop: {} ended {left} processes left in its own scope",
-                                agent.as_str()
-                            );
-                        }
-                    };
-                    // Shared, so a thread that cannot be had leaves it here to be done at once.
-                    let slot = Arc::new(Mutex::new(Some(end)));
-                    let take = |slot: &Mutex<Option<_>>| {
-                        slot.lock().unwrap_or_else(|e| e.into_inner()).take()
-                    };
-                    let theirs = Arc::clone(&slot);
-                    let spawned = std::thread::Builder::new()
-                        .name("agora-scope-end".into())
-                        .spawn(move || {
-                            if let Some(end) = take(&theirs) {
-                                end();
-                            }
-                        });
-                    if spawned.is_err() {
-                        if let Some(end) = take(&slot) {
-                            end();
-                        }
-                    }
-                }
+                end_scope_later(scope);
             }
         }
     }

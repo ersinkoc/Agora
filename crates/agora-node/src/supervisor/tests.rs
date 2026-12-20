@@ -2879,6 +2879,64 @@ state = "idle"
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-11732: an adapter (a structured agent) runs in a scope of its own too, so a stop also ends the helpers it started that left its
+    /// process group: the fake adapter starts two such helpers, then serves; after the stop and its grace the scope holds nothing. Linux
+    /// with a user manager only (where agents get a scope of their own); skipped elsewhere.
+    #[test]
+    fn a_stop_ends_what_left_an_adapters_group_in_its_own_scope() {
+        if !std::path::Path::new("/proc/self/cgroup").exists() {
+            return;
+        }
+        let end = Instant::now() + Duration::from_secs(4);
+        while !agora_platform::own_scopes() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !agora_platform::own_scopes() {
+            eprintln!("t-11732: no scopes of their own here, skipped");
+            return;
+        }
+        let (root, repo, mut sup) = rig("t11732-helpers");
+        adapter_kind(
+            &mut sup,
+            "helpers",
+            &["--detached-helpers".into(), "2".into()],
+        );
+        let id = sup
+            .start(&req(&repo, &root, "helpers", "h"), Instant::now())
+            .unwrap();
+        let pid = sup
+            .adapters
+            .get(&id)
+            .unwrap()
+            .adapter
+            .as_ref()
+            .unwrap()
+            .pid();
+        // The adapter's own scope, with the adapter and its two helpers in it.
+        let until = Instant::now() + Duration::from_secs(20);
+        let scope = loop {
+            let scope = agora_platform::agent_scope_named(pid, id.as_str());
+            let held = scope.as_ref().map_or(0, |s| {
+                std::fs::read_to_string(s.dir.join("cgroup.procs")).map_or(0, |t| t.lines().count())
+            });
+            if held >= 3 || Instant::now() > until {
+                break scope.expect("the adapter runs in a scope named for its agent");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let procs = || {
+            std::fs::read_to_string(scope.dir.join("cgroup.procs")).map_or(0, |t| t.lines().count())
+        };
+        assert!(procs() >= 3, "the adapter and its two helpers: {}", procs());
+        sup.stop(&id).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while procs() > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(procs(), 0, "nothing is left in the stopped adapter's scope");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// t-5903: a start between its steps holds its place among the limits until it is dropped, also when the step without the lock
     /// panics: the place is let go without the lock, and the next start goes through.
     #[test]

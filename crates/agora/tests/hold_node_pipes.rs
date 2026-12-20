@@ -454,6 +454,63 @@ fn stopping_a_held_adapter_ends_its_process_and_the_holder() {
     }
 }
 
+/// t-11732: an adapter started through the holder runs in a scope of its own too, and the process the holder reports is the one in that
+/// scope (`systemd-run --scope` runs the adapter in place), so a stop finds the scope and ends what left the adapter's group: the fake
+/// adapter starts two helpers in sessions of their own, and after the stop and its grace the scope holds nothing. Linux with a user
+/// manager only (where agents get a scope of their own); skipped elsewhere.
+#[test]
+fn stopping_a_held_adapter_ends_what_left_its_group_in_its_own_scope() {
+    if !holder_here() || !Path::new("/proc/self/cgroup").exists() {
+        return;
+    }
+    agora_platform::prepare_own_scopes();
+    let end = Instant::now() + Duration::from_secs(4);
+    while !agora_platform::own_scopes() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !agora_platform::own_scopes() {
+        eprintln!("t-11732: no scopes of their own here, skipped");
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("scope", &["--detached-helpers", "2"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let pid = pid_of(&node, &id);
+    let count = |scope: &agora_platform::AgentScope| {
+        std::fs::read_to_string(scope.dir.join("cgroup.procs")).map_or(0, |t| t.lines().count())
+    };
+    // The held adapter's own scope, found from the pid the holder reported, with the adapter and its two helpers in it.
+    let until = Instant::now() + Duration::from_secs(20);
+    let scope = loop {
+        let scope = agora_platform::agent_scope_named(pid, &id);
+        if scope.as_ref().is_some_and(|s| count(s) >= 3) || Instant::now() > until {
+            break scope.expect("the held adapter runs in a scope named for its agent");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(
+        count(&scope) >= 3,
+        "the adapter and its two helpers: {}",
+        count(&scope)
+    );
+    node.supervisor
+        .lock()
+        .unwrap()
+        .stop(&AgentId::new(id.clone()))
+        .expect("stop");
+    wait_for("the process to end", || !alive(pid));
+    let until = Instant::now() + Duration::from_secs(10);
+    while count(&scope) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        count(&scope),
+        0,
+        "nothing is left in the stopped held adapter's scope"
+    );
+}
+
 /// ADR-0158 step 2: the fake adapter's relay socket for the agent's mesh socket `socket` (`--relay-session`, the same file name in `r`
 /// beside the socket's folder). Only the adapter's own tree speaks on the agent's socket, so the test speaks through it; the relay
 /// lives as long as the adapter's process and opens a new connection to `socket` for each of the test's, so a connection through it

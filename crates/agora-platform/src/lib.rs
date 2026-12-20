@@ -642,6 +642,21 @@ pub fn in_own_scope(argv: Vec<String>, name: &str) -> Vec<String> {
     }
 }
 
+/// t-11732: what a program started through [`in_own_scope`] needs of the node's own environment to reach the user's service manager
+/// (Linux: `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`, those the node has), for a start that does not inherit the node's
+/// environment (an adapter's clean one). Neither is a secret: they name the user's own runtime folder and session bus, which any
+/// process of the user reaches at their usual paths. Empty where there are no such scopes.
+pub fn own_scope_env() -> Vec<(String, String)> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::own_scope_env()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
 /// Starts checking, off the caller's thread, whether [`in_own_scope`] can give agents scopes of their own here, so the first agent a
 /// node starts already gets one. Nothing where there are no such scopes.
 pub fn prepare_own_scopes() {

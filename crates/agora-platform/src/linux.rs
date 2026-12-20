@@ -3616,6 +3616,14 @@ pub(crate) fn in_own_scope(argv: Vec<String>, name: &str) -> Vec<String> {
     scoped(argv, name, found && user_scopes())
 }
 
+/// [`crate::own_scope_env`] on Linux: the variables `systemd-run --user` reads to find the user's manager, as the node has them.
+pub(crate) fn own_scope_env() -> Vec<(String, String)> {
+    ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_string(), v)))
+        .collect()
+}
+
 /// Whether `program` names an executable file: a path as it is, a bare name in a `PATH` directory (the lookup `execvp` does).
 fn runnable(program: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;

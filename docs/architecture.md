@@ -272,12 +272,15 @@ request that follows. A sleep is not held back. Where no logind answers (a conta
 and `agora doctor` says so (`shutdown-notice-missing`, a probe of at most a second). Not built: a macOS power-off notice; under the systemd service the node is stopped
 before its agents are (`KillMode=process`).
 
-On Linux with a user systemd manager, each terminal agent the node does not confine runs in a scope of its own
-(`systemd-run --user --scope`, executed in place, so its process id and start time are its own): when memory runs out, the system ends
+On Linux with a user systemd manager, each terminal agent and each adapter (a structured agent's process, t-11732) the node does not
+confine runs in a scope of its own (`systemd-run --user --scope`, executed in place, so its process id and start time are its own; an
+adapter's clean environment gets only `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` for it, `agora_platform::own_scope_env`): when memory runs out, the system ends
 that agent, not the node with all its agents. Such an agent is therefore no longer in the node service's control group. Stopping the
 service (`systemctl --user stop`) does not reach it, and accounting by the service's group does not count it. The node checks once,
 off the start path and with a 2 s limit, whether scopes work; until the check answers, agents start as before. When a scoped start
-fails within 2 s, the node checks again, and the restart runs outside a scope unless the check says yes (`agora_platform::in_own_scope`).
+fails within 2 s, the node checks again, and the restart runs outside a scope unless the check says yes (`agora_platform::in_own_scope`;
+for an adapter, a start whose session could not open and whose process already failed). A stop ends what is left in the agent's
+scope after two seconds (t-11702 for terminal agents, t-11732 for adapters).
 
 ## 10. Cross-cutting concerns
 

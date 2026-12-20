@@ -99,7 +99,16 @@ pub(super) fn launch_adapter(
     enforceable: bool,
     hold: bool,
 ) -> Result<Launched, SupervisorError> {
-    let config = adapter_config(spec, worktree, sandbox, mesh, credentials, runner)?;
+    let mut config = adapter_config(spec, worktree, sandbox, mesh, credentials, runner)?;
+    // t-11732: an adapter the node does not confine runs in a scope of its own, as a terminal agent does (`Supervisor::start`'s
+    // `in_own_scope`): memory pressure then ends that agent alone, and a stop ends what is left in its scope (t-11702's ending).
+    if config.sandbox.is_none() {
+        in_own_scope(agent, &mut config);
+    }
+    let scoped = config
+        .program
+        .to_str()
+        .is_some_and(agora_platform::is_scope_helper);
     let moved = || folder.is_some_and(|f| !f.in_place());
     // Codex review of F1023: checked last before the start, with everything for it made.
     if moved() {
@@ -107,7 +116,7 @@ pub(super) fn launch_adapter(
     }
     // ADR-0093: an adapter the node does not confine is run by the holder when this node has one (so it outlives the node), and by the
     // node itself when it cannot be: exactly as before.
-    let (adapter, confinement) = match launch_held_adapter(agent, &config, holder) {
+    let (mut adapter, confinement) = match launch_held_adapter(agent, &config, holder) {
         // The holder takes only an adapter without a sandbox.
         Some(started) => (started?, Confinement::Unconfined),
         None => {
@@ -145,6 +154,22 @@ pub(super) fn launch_adapter(
             replayed,
         )),
         Err(e) => {
+            // t-11732: a start through systemd-run that already ended in failure may be systemd-run failing before it ran the adapter
+            // (the user manager went away since the node checked): the scopes are checked again, and later starts run as before until
+            // the check says yes, as for a terminal agent. Unlike a terminal agent's, this start is not tried again outside a scope (see
+            // follow-ups). Read without waiting: a helper that fails a few ms later is missed here, and the next start that fails at once
+            // checks again.
+            if scoped
+                && adapter
+                    .exit_status(Duration::ZERO)
+                    .is_some_and(|status| !status.success())
+                && agora_platform::recheck_own_scopes()
+            {
+                crate::log_line!(
+                    "agent {} ended at once in its own scope; checking the user manager again",
+                    agent.as_str()
+                );
+            }
             // t-606: an agent nobody signed in; what the bridge said of its sign-in methods (`auth/required`) came before the refusal.
             let e = match e {
                 SupervisorError::Adapter {
@@ -181,6 +206,41 @@ pub(super) fn launch_adapter(
             };
             discard_adapter(adapter, git_config);
             Err(e)
+        }
+    }
+}
+
+/// t-11732: `cfg`'s program and arguments behind `systemd-run --user --scope` in a unit named for `agent`
+/// ([`agora_platform::in_own_scope`]), with what that helper needs of the node's environment to reach the user's manager (the adapter's
+/// own environment is a clean one: [`agora_platform::own_scope_env`]). Unchanged where there is no such scope, and for a program whose
+/// path is not UTF-8.
+fn in_own_scope(agent: &AgentId, cfg: &mut AdapterConfig) {
+    let Some(program) = cfg.program.to_str() else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut argv = vec![program.to_string()];
+    argv.extend(cfg.args.iter().cloned());
+    let argv = agora_platform::in_own_scope(
+        argv,
+        &super::lifecycle::own_scope_name(agent.as_str(), nanos),
+    );
+    if !argv
+        .first()
+        .is_some_and(|p| agora_platform::is_scope_helper(p))
+    {
+        return;
+    }
+    let mut argv = argv.into_iter();
+    if let Some(helper) = argv.next() {
+        cfg.program = helper.into();
+    }
+    cfg.args = argv.collect();
+    for (name, value) in agora_platform::own_scope_env() {
+        if !cfg.env.iter().any(|(k, _)| *k == name) {
+            cfg.env.push((name, value));
         }
     }
 }

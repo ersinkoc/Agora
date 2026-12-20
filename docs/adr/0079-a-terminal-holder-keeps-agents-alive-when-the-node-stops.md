@@ -238,3 +238,11 @@ Corrections to text above, found by the ADR sweep 0001-0099 (`docs/reviews/2026-
   `agora-<that agent>-…` under the user's own manager is touched, and only on a stop: a node that detaches its held agents, and an agent
   that ended by itself, are not. Windows already ends the agent's whole job; macOS has no scope, so a helper that left the tree there
   is still not found. Whether a scope ends its agent when the holder dies with no node attached stays open.
+- The same for structured agents (t-11732, 2026-12-20): an adapter the node does not confine now starts in a scope of its own too
+  (`agora-<agent>-…`, by the node or its holder), so memory pressure ends that agent alone and a stop ends what is left in its scope
+  after the same grace. Its clean environment gets the two variables `systemd-run --user` needs to reach the user's manager
+  (`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`). Decided: an unconfined adapter's own environment, and its tools', now carries these
+  two names, since `systemd-run --scope` runs the adapter in place with its own environment. Neither is a secret, and it is no new
+  power: an unconfined process of the user reaches the same runtime folder and bus at their usual paths, and a terminal agent already
+  had both. A confined adapter stays outside a scope and gets neither, as a confined terminal agent does. Checked with an adapter
+  started through the holder too (`hold_node_pipes`): the pid the holder reports is the one in the scope, so the stop finds it.
