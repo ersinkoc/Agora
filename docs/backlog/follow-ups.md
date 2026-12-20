@@ -28,9 +28,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
   and a message of images with no words would be an empty bubble (so Send waits for words). Needs the entry to name its attachments
   (a schema addition, the maintainer's OK), then the bubble's thumbnails from this window's copy and the words elsewhere.
-- **A desktop-app drop of images on a chat of another machine is not taken** (t-11708 step 2b, 2026-12-20). The composer takes a
-  browser drop and a paste; inside the desktop app a drop on a chat of this machine still puts paths in the box, and one on a chat of
-  another machine gets today's note. Wire the composer's `takeImages` to `registerDropPane` as the terminal pane does (t-11721).
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps

@@ -1,0 +1,1 @@
+- In the desktop app, images dropped on the chat of an agent on another machine now wait in its message box, ready to send with your message.

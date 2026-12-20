@@ -98,11 +98,13 @@ export function useComposerImages(agentKey: string) {
   }, []);
 
   /** Checks and adds images, up to [`COMPOSER_MAX_IMAGES`] in all; a file refused says why and the others are still added. */
-  const add = useCallback(async (files: readonly Blob[]) => {
-    if (files.length === 0) return;
+  /** `earlier`: files refused before they got here (a desktop drop's file the shell would not hand over), said as the others are. */
+  const add = useCallback(async (files: readonly Blob[], earlier: readonly AttachRefusal[] = []) => {
+    if (files.length === 0 && earlier.length === 0) return;
+    let refused: ComposerImagesNote | undefined = earlier[0];
+    if (files.length === 0) { setNote(refused); return; }
     const mine = gen.current;
     const { prepareImage } = await load();
-    let refused: ComposerImagesNote | undefined;
     for (const file of files) {
       if (gen.current !== mine) return;
       if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; break; }

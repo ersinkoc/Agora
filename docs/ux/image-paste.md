@@ -146,7 +146,10 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   file says why under the box (the words of section 3); the others are still added. At most 6 wait at once.
 - **Paste and drop:** a paste into the text box with an image adds it, and any text in the same paste is still pasted. Files dropped on
   the composer in a browser are added. Inside the desktop app a drop is the app's own (`net/desktopDrop.ts`): on a chat of this
-  machine it still puts the files' paths in the box, as before; images dropped on a chat of another machine are not taken yet.
+  machine it still puts the files' paths in the box, as before. On a chat of another machine whose composer takes images, the app hands
+  over each dropped image's bytes (`read_dropped_image`, as for a pane, section 4) and they wait with the others; a dropped file that is
+  no image, or too large, is said in the same words, and the others are still added. A composer that takes no images keeps today's
+  "another machine" note, and so does a drop of more than 6 files.
 - **Send:** images go with words. Send stays off while there are images and no text, and the line under the box says **Add a message to
   send with the images.** (an images-only message would show as an empty bubble: the node records the text alone). At Send:
   - the line reads **Sending 2 images…**; each image is uploaded to the agent shown at Send, then `agentPrompt { agentId, text,

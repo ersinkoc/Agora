@@ -31,7 +31,7 @@ import { draftBusy, registerReloadDraft, takeReloadDraft } from '../net/reloadDr
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
 import { useLinkHint } from './LinkHint';
-import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
+import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote, type DropRefusal } from '../net/desktopDrop';
 import { isolated } from './pairChoice';
 import { ComposerImagesContext } from '../terminal/paneImages';
 import { COMPOSER_MAX_IMAGES, composerNoteKey, useComposerImages, type ComposerImage } from './composerImages';
@@ -285,13 +285,19 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   }, [reloadKey, agent.closed, send]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
-  // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts).
+  // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts). On the chat of another machine's agent whose composer
+  // takes images, the shell hands over each dropped image's bytes and they wait with the others (t-11708, t-11721).
   const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
   const dropMachine = send && !agent.closed ? machineKey(agent) : undefined;
+  const dropImages = imageTarget !== undefined;
+  const addImages = images.add;
   useEffect(() => {
     const el = pane.current;
     if (!el || dropMachine === undefined) return;
     let timer: number | undefined;
+    // A drop's images are read after it (the app hands them over one by one): one that ends after this chat showed another agent is
+    // dropped, never put in that agent's box (agent-249's M1).
+    let live = true;
     const off = registerDropPane(el, {
       machine: dropMachine,
       take: (ins) => {
@@ -303,10 +309,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         setText(next); setCaret(at + ins.length);
         box?.focus();
       },
+      ...(dropImages ? { takeImages: (files: File[], refused: readonly DropRefusal[]) => { if (!live) return; void addImages(files, refused); field.current?.focus(); } } : {}),
       note: (n) => { setDropNote(n); window.clearTimeout(timer); timer = window.setTimeout(() => setDropNote(undefined), DROP_NOTE_MS); },
     });
-    return () => { off(); window.clearTimeout(timer); setDropNote(undefined); };
-  }, [dropMachine, agent.id]);
+    return () => { live = false; off(); window.clearTimeout(timer); setDropNote(undefined); };
+  }, [dropMachine, agent.id, dropImages, addImages]);
   useEffect(() => {
     if (!send || agent.closed) return;
     const pick = () => {
