@@ -19,6 +19,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   are unchanged, so only the comment is stale. It waits for the next schema edit with the maintainer's OK. Also left from t-12073:
   one recent WrongStack session file on blackview names two models in its `llm_response` lines. Whether that is a switch or a helper
   writing into the same file was not checked (content was not read). If it is a helper, the chip would show its model while it works.
+- **The window names a launch `model` only for an agent this browser started** (t-12073, 2026-12-21). Its session bar's "Started
+  with" reads the browser's own launch memory (`launchMemory.ts` `startedWith`), so an agent started from another browser, the
+  terminal client or another agent shows only the model it runs on, even though `AgentSnapshot.launch_settings` (the window's
+  `launchSettings`) carries what it was started with. The terminal client already lists it (ADR-0123 Amendment A, point 3). Reading
+  `launchSettings` there is a small window change with a design read.
 
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
