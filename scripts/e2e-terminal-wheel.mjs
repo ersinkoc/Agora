@@ -5,6 +5,8 @@
 //       where it covers 17 rows (xterm.js sends at most one report per event and the terminal passed it one event per line);
 //   W2  a wheel notch with mouse reporting on is still one report;
 //   W3  on the alternate screen without mouse reporting (less, man) the same swipes are one arrow key per row height, as before;
+//   W4  a window that opens after the program set its mouse modes (a reload) still hands the wheel to it, on the main screen and on
+//       the alternate one (t-12031: a TUI asks for mouse reporting once, at its start);
 //   and no event ever sends more reports or arrows than the terminal has rows.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
@@ -154,6 +156,26 @@ try {
     }
   }
   await alt.quit();
+  // W4: a window that opens after the program set its modes (a reload, a second window, a reconnect) must still hand the wheel to it:
+  // a TUI such as WrongStack's asks for mouse reporting once, at its start, and never again (t-12031).
+  for (const [label, args] of [['alternate screen', '--alt --modes 1000,1002,1006'], ['main screen', '--modes 1000,1002,1006']]) {
+    const late = await probe(args);
+    await page.reload();
+    await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 30000 });
+    await until('the terminal to show the probe again', async () => (await visible(page)).includes('PROBE READY'));
+    await page.focus('.xterm-helper-textarea');
+    await page.evaluate(() => { window.__wheel = []; addEventListener('wheel', (e) => { if (e.isTrusted) window.__wheel.push(e.deltaY); }, { capture: true, passive: true }); });
+    const g2 = await until('the terminal to be laid out again', () => page.evaluate(() => {
+      const t = [...document.querySelectorAll('[data-cols]')].find((e) => e.getBoundingClientRect().width > 0);
+      const s = t?.querySelector('.xterm-screen')?.getBoundingClientRect();
+      return s && s.height > 0 ? { x: s.x, y: s.y, cw: s.width / Number(t.dataset.cols), ch: s.height / Number(t.dataset.rows) } : null;
+    }));
+    const at = { x: g2.x + 10.5 * g2.cw, y: g2.y + 6.5 * g2.ch };
+    const got = await late.measure(async () => { await page.mouse.move(at.x, at.y); await sleep(300); await page.mouse.wheel(0, -100); });
+    assert.match(got.bytes, /^\x1b\[<64;11;7M$/, `W4 ${label}, window opened after the modes were set: one wheel report, got ${JSON.stringify(got.bytes)}`);
+    console.log(`ok   W4 ${label}: a window opened after the modes were set still gets the wheel as a report`);
+    await late.quit();
+  }
   console.log(`PASS: in ${engine}, a trackpad swipe reaches a program with the mouse on as one report per row it covers, and the alternate screen still gets arrows.`);
 } finally {
   await stack?.close();
