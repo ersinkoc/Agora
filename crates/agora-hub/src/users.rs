@@ -512,6 +512,7 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
             | C::ChatEarlierHistory(_)
             // ADR-0150: the text the agent's terminal already shows.
             | C::AgentLastReply(_)
+            | C::JobTailRead(_)
             | C::TaskRead(_)
             // ADR-0156 slice 2: reads of the project's plan limits and route advice.
             | C::ProjectQuotaViewGet(_)

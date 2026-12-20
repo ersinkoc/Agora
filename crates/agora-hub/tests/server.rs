@@ -8152,3 +8152,215 @@ async fn agent_images_are_denied_to_viewers_and_never_queued_for_an_offline_node
         Some(C::AgentPrompt(_))
     ));
 }
+
+mod jobs {
+    use super::*;
+    use agora_hub::users::Role;
+    use agora_protocol::handshake::JOB_V1;
+    use command_request::Command as C;
+
+    fn change(id: u8, agent: &str) -> Body {
+        Body::JobChanged(v1::JobChanged {
+            job_id: vec![id; 16],
+            agent_id: agent.into(),
+            job_class: v1::JobClass::Test as i32,
+            state: v1::JobState::Running as i32,
+            note: "unit tests".into(),
+            ..Default::default()
+        })
+    }
+    fn read(id: u8) -> C {
+        C::JobTailRead(v1::JobTailRead {
+            node_id: "n1".into(),
+            job_id: vec![id; 16],
+        })
+    }
+    fn cancel() -> C {
+        C::JobCancel(v1::JobCancel {
+            node_id: "n1".into(),
+            job_id: vec![1; 16],
+        })
+    }
+    fn tail() -> command_ok::Result {
+        command_ok::Result::JobTail(v1::JobTailReadResult {
+            tail: format!("{}x", "ü".repeat(2500)),
+            cut: false,
+        })
+    }
+    async fn publish(node: &mut Conn<TcpStream>, seq: u64, body: Body) {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(node).await;
+    }
+    async fn send(client: &mut Conn<TcpStream>, cmd: C) {
+        client
+            .send(&catalog_request("job", "n1", cmd))
+            .await
+            .unwrap();
+    }
+    async fn submit_answer(node: &mut Conn<TcpStream>, request_id: String) {
+        let response = v1::CommandResponse {
+            request_id,
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(tail()),
+            })),
+        };
+        node.send(&f(STREAM_COMMANDS, 1, response.encode_to_vec()))
+            .await
+            .unwrap();
+    }
+    #[tokio::test]
+    async fn jobs_scoped_snapshots_reads_and_cancel_use_the_agents_project() {
+        for role in [Role::Viewer, Role::Member] {
+            let st = Arc::new(ServerState {
+                auth: Box::new(InOneProject(Arc::new(std::sync::Mutex::new(role)))),
+                support: Support {
+                    capabilities: vec![JOB_V1.into()],
+                    ..support()
+                },
+                ..Arc::into_inner(state(None)).unwrap()
+            });
+            let addr = start(Arc::clone(&st)).await;
+            let (mut node, _t) = node_conn(&st, "n1").await;
+            handshake_offering(&mut node, &[JOB_V1]).await;
+            for (i, b) in [
+                online("n1"),
+                started("a1", "mine"),
+                started("a2", "other"),
+                change(1, "a1"),
+                change(2, "a2"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                publish(&mut node, i as u64 + 1, b).await;
+            }
+            let mut c = dial(addr, Some("good-token")).await;
+            subscribe(&mut c, vec![]).await;
+            let snap = v1::Snapshot::decode(recv(&mut c).await.payload.as_slice()).unwrap();
+            let n = &snap.nodes[0];
+            assert!(n
+                .capabilities
+                .as_ref()
+                .unwrap()
+                .names
+                .iter()
+                .any(|v| v == JOB_V1));
+            assert_eq!(n.jobs.len(), 1);
+            assert_eq!(n.jobs[0].agent_id, "a1");
+            for cmd in [read(2), read(3), cancel()] {
+                send(&mut c, cmd).await;
+                assert_eq!(err_code(&response(&mut c).await), "auth.forbidden");
+            }
+            assert_eq!(st.hub.router().node_load(), (0, 0));
+            send(&mut c, read(1)).await;
+            assert_eq!(node_answers(&mut node, tail()).await, read(1));
+            let Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::JobTail(t)),
+            })) = response(&mut c).await.result
+            else {
+                panic!("missing tail")
+            };
+            assert!(t.cut);
+            assert_eq!(t.tail, format!("{}x", "ü".repeat(2047)));
+            // Losing the agent between request and reply invalidates the pending read.
+            send(&mut c, read(1)).await;
+            let pending = command_to_node(&mut node, Duration::from_secs(10))
+                .await
+                .unwrap();
+            let moved = if role == Role::Viewer {
+                started("a1", "other")
+            } else {
+                Body::AgentExited(v1::AgentExited {
+                    agent_id: "a1".into(),
+                    ..Default::default()
+                })
+            };
+            publish(&mut node, 6, moved).await;
+            submit_answer(&mut node, pending.request_id).await;
+            assert_eq!(err_code(&answer_to(&mut c, "job").await), "auth.forbidden");
+            let rows = agora_hub::audit::Audit::new(st.hub.store())
+                .list(0, None, 100)
+                .unwrap();
+            assert!(!format!("{rows:?}").contains('ü'));
+            // The unknown job is still audited on the machine, without guessing an agent or project.
+            assert!(rows.iter().any(|r| r.action == "JobTailRead"
+                && r.node == "n1"
+                && r.outcome == "auth.forbidden"
+                && r.agent_id.is_empty()
+                && r.project_id.is_empty()));
+            assert!(rows.iter().any(|r| r.action == "JobTailRead"
+                && r.outcome == "ok"
+                && r.agent_id == "a1"
+                && r.project_id == "mine"));
+        }
+    }
+
+    #[tokio::test]
+    async fn jobs_owner_cancel_and_read_require_a_negotiated_matching_node() {
+        for offered in [false, true] {
+            let st = Arc::new(ServerState {
+                support: Support {
+                    capabilities: vec![JOB_V1.into()],
+                    ..support()
+                },
+                ..Arc::into_inner(state(None)).unwrap()
+            });
+            let addr = start(Arc::clone(&st)).await;
+            let (mut node, _t) = node_conn(&st, "n1").await;
+            handshake_offering(&mut node, if offered { &[JOB_V1] } else { &[] }).await;
+            for (i, b) in [online("n1"), started("a1", "mine"), change(1, "a1")]
+                .into_iter()
+                .enumerate()
+            {
+                publish(&mut node, i as u64 + 1, b).await;
+            }
+            let mut c = dial(addr, Some("good-token")).await;
+            subscribe(&mut c, vec![]).await;
+            let snap = v1::Snapshot::decode(recv(&mut c).await.payload.as_slice()).unwrap();
+            let n = &snap.nodes[0];
+            assert_eq!(
+                n.capabilities
+                    .as_ref()
+                    .is_some_and(|c| c.names.iter().any(|v| v == JOB_V1)),
+                offered
+            );
+            assert_eq!(n.jobs.len(), usize::from(offered));
+            for bad in [
+                C::JobCancel(v1::JobCancel {
+                    node_id: "n2".into(),
+                    job_id: vec![1; 16],
+                }),
+                C::JobTailRead(v1::JobTailRead {
+                    node_id: "n1".into(),
+                    job_id: vec![1; 15],
+                }),
+            ] {
+                send(&mut c, bad).await;
+                assert_eq!(
+                    err_code(&response(&mut c).await),
+                    "protocol.invalid_message"
+                );
+            }
+            for (cmd, answer) in [
+                (read(1), tail()),
+                (cancel(), command_ok::Result::Empty(v1::Empty {})),
+            ] {
+                send(&mut c, cmd.clone()).await;
+                if offered {
+                    assert_eq!(node_answers(&mut node, answer).await, cmd);
+                    assert!(matches!(
+                        response(&mut c).await.result,
+                        Some(command_response::Result::Ok(_))
+                    ));
+                } else {
+                    assert_eq!(
+                        err_code(&response(&mut c).await),
+                        "protocol.capability_missing"
+                    );
+                }
+            }
+        }
+    }
+}

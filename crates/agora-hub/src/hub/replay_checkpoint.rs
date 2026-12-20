@@ -26,7 +26,7 @@ use crate::projection::View;
 use crate::store::{EventStore, SqliteStore, StoreError};
 
 const MAGIC: &[u8] = b"agora-checkpoint\0";
-const FORMAT: u32 = 7;
+const FORMAT: u32 = 8;
 /// How many events of the log a checkpoint is tied to: the ones at an eighth, two eighths ... of its position (the last is at it). A log
 /// that was replaced (an import, a restore) and happens to hold the same event at the position is still refused by the others.
 const ANCHORS: u64 = 8;
@@ -615,6 +615,28 @@ mod tests {
         assert!(open(&memory).unwrap().view == whole.view);
     }
 
+    #[test]
+    fn a_format_seven_checkpoint_falls_back_to_replay() {
+        let events = mixed_log();
+        let dir = Dir::new("open-seven");
+        let db = dir.db();
+        let store = SqliteStore::open(&db).unwrap();
+        append_all(&store, &events);
+        let whole = open(&store).unwrap();
+        write(&store, &db, &whole.view, &whole.history, whole.pos, &plain).unwrap();
+        let path = SLOTS
+            .iter()
+            .map(|slot| slot_path(&db, slot))
+            .find(|p| p.exists())
+            .unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[MAGIC.len()..MAGIC.len() + 4].copy_from_slice(&7u32.to_le_bytes());
+        std::fs::write(path, bytes).unwrap();
+        assert!(read(&store, &db).unwrap().is_none());
+        let replayed = open(&store).unwrap();
+        assert!(replayed.view == whole.view && replayed.history == whole.history);
+    }
+
     /// On a copy of a real log (`AGORA_MEASURE_DB`, never the live file): a start from a checkpoint taken `back` events before the end
     /// equals a start from the whole log, and how long each takes. Run alone, in a quiet window.
     #[test]
@@ -682,7 +704,17 @@ mod tests {
     /// old checkpoint of the same version string is never read as the new layout.
     #[test]
     fn the_layout_of_a_filled_view_is_the_one_format_names() {
-        let (_, view) = log(3);
+        let (_, mut view) = log(3);
+        // Include NodeView in the layout guard, even when the small test log starts with an agent.
+        view.apply(&ev(
+            "n1",
+            4,
+            agora_protocol::v1::event::Body::NodeOnline(agora_protocol::v1::NodeOnline {
+                node_id: "n1".into(),
+                ..Default::default()
+            }),
+        ));
+        assert!(!view.nodes.is_empty());
         assert!(!view.agents.is_empty(), "the view holds an agent");
         let mut body = Vec::new();
         view.put(&mut body);
@@ -691,8 +723,8 @@ mod tests {
         assert_eq!(
             (FORMAT, sum.as_str()),
             (
-                7,
-                "78b7e49e92dcb84fca6ee122db53faaf08a9613f4e5cdb4eb6b56ba0677d5aa4"
+                8,
+                "6a5f128a98733cba616958a5eae91e652badf6f3a9ecc7e4480199b8f63858c3"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"
         );

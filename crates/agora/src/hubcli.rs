@@ -53,9 +53,6 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
-    // agrees from their hub steps.
-    agora_protocol::handshake::JOB_V1,
     // ADR-0086 Amendment E (t-3558 S3): the hub and a standby state it together from S6 (the candidate; S4 the lease and S5a the
     // voter are built inert before it).
     agora_protocol::handshake::HUB_AUTO_TAKEOVER_V1,
@@ -246,6 +243,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // `agora_hub::projection::resources_kept` allows (CPU within all the machine's CPUs, at most 3 children with short visible names) and
     // cleared with its process; scoped as the agent. A node offers it from its measurement step on (09edde646).
     agora_protocol::handshake::AGENT_RESOURCES_V1,
+    // ADR-0197: the hub publishes jobs only for a link whose node offers its runner.
+    agora_protocol::handshake::JOB_V1,
     // ADR-0199: relay chunks and prompts with images only to a node that can receive both.
     agora_protocol::handshake::AGENT_ATTACH_V1,
     // ADR-0176 (t-6467, the hub step): a board's writer's count of its flow's use, kept in `FlowInForce.use` only for the flow in force

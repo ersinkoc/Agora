@@ -3171,7 +3171,7 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
 
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 
-Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s, says what moved (and each agent at least once a minute) only to a hub that agreed, and says every agent again when a link starts agreeing; its `machine_load` mesh tool answers from the same readings; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), and the hub agrees from its hub step on: it keeps a running agent's last reading in `AgentSnapshot.resources` (a CPU share over all the machine's CPUs is refused whole; more than 3 children, a child's name over 64 bytes or not plain, or a child's share over 1000 drop the children and keep the figures), clears it with the agent's process, and scopes it as the agent (a window that does not see the agent gets none of it); nobody offers `job.v1` yet. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).
+Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s, says what moved (and each agent at least once a minute) only to a hub that agreed, and says every agent again when a link starts agreeing; its `machine_load` mesh tool answers from the same readings; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), and the hub agrees from its hub step on: it keeps a running agent's last reading in `AgentSnapshot.resources` (a CPU share over all the machine's CPUs is refused whole; more than 3 children, a child's name over 64 bytes or not plain, or a child's share over 1000 drop the children and keep the figures), clears it with the agent's process, and scopes it as the agent (a window that does not see the agent gets none of it); the hub accepts `job.v1` (t-11805) and publishes it only for machines that negotiate it. The node runner step follows. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).
 - `AgentResources` (Event 146: `agent_id`, `cpu_permille` of all the machine's CPU, `memory_bytes`, `memory_peak_bytes`, `processes`,
   `outliving`, at most 3 `children` with the program's `name`, `age_s` and `cpu_permille`, and `at_ms`), a node's own for its running
   agents, under `agent.resources.v1`, sent when a figure moves (at most once every 10 s per agent) and at least once a minute while it runs.
@@ -3180,13 +3180,20 @@ Schema step built (t-11275); a node offers `agent.resources.v1` from the measure
 - `JobChanged` (Event 147: `job_id` of 16 bytes, `agent_id`, `job_class`, `exclusive`, `state`, while waiting its `position` and
   `waits_for`, the `submitted_ms`, `started_ms` and `ended_ms`, a finished job's `exit`, `memory_peak_bytes` and `cpu_ms`, and the agent's
   `note`), under `job.v1`, each time a job changes state; never its command line or output. `NodeSnapshot.jobs` (36) holds every
-  waiting and running job and the last 20 that ended. Scoped as each job's agent.
+  waiting and running job and the last 20 that ended on that machine, scoped as each job's agent. The hub takes an unnegotiated
+  or malformed report as a blank event. It checks the id lengths, the local agent id, enum values and a visible note of at most
+  200 bytes. The view keeps at most 64 waiting jobs per machine, four per agent and 1,024 active jobs per machine in total.
+  A job id stays with one agent. A new `NodeOnline` clears the machine's jobs for the runner to announce the recovered queue
+  again. Merely reconnecting the link keeps them. The hub checkpoint format is 8. An older checkpoint triggers a full replay.
 - `JobCancel` (CommandRequest 236: `node_id`, `job_id`), the owner's, routed by the hub to that node only where it offers `job.v1`
   (`protocol.capability_missing` otherwise), answered `empty`. Not signed: it only narrows, as `AgentStop`. `job.unknown` for a job the
   node does not have or that already ended.
 - `JobTailRead` (CommandRequest 237: `node_id`, `job_id`) answered by `CommandOk.job_tail` (113): `JobTailReadResult` with the last
   4 KiB of the job's output (`tail`, the node's secret values replaced, untrusted text) and whether older output was dropped (`cut`). The
-  owner, or a person whose grant holds the job's project on that machine.
+  unrestricted owner, or a person whose grant holds the job's project on that machine, including a viewer. The hub rechecks
+  the project, agent run and job on a scoped answer and refuses it if the binding changed. It cuts a long tail to its last
+  4 KiB on a UTF-8 boundary. Both job commands must name their target machine and a 16-byte id, and require `job.v1` there.
+  The audit row names the machine and, when known, the job's agent and project. The tail stays out of the audit and event log.
 - Error codes `job.limit`, `job.unknown`, `job.not_yours`, `job.refused` (error-codes.md). The agents' own side is mesh tools
   (`job_submit`, `job_status`, `job_wait`, `job_cancel`; mesh-tools.md once the runner is built).
 

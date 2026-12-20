@@ -1214,6 +1214,15 @@ impl Hub {
         (target, g.view.nodes.contains_key(&req.target_node))
     }
 
+    /// The agent and project of this machine's job, as held now. The requester never supplies either.
+    pub(crate) fn job_reader(
+        &self,
+        node: &str,
+        id: &[u8],
+    ) -> Option<crate::projection::jobs::JobReader> {
+        self.lock().view.job_reader(node, id)
+    }
+
     pub(crate) fn has_agent(&self, node: &str, agent: &str) -> bool {
         self.lock()
             .view

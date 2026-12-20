@@ -620,6 +620,7 @@ impl Scope {
         for (k, n) in &view.nodes {
             if self.node_visible(k) {
                 let mut n = n.clone();
+                n.jobs.retain(|j| self.agent_visible(k, &j.agent_id));
                 n.binary = short_binary(&n.binary);
                 // ADR-0157 Amendment A (agora-ac F1): the owner's full window only, never a scoped one, an owner's included.
                 n.missing_projects.clear();
@@ -1114,7 +1115,11 @@ impl Scope {
     pub fn answers_confined(command: &C) -> bool {
         matches!(
             command,
-            C::DirectoryList(_) | C::DirectoryInspect(_) | C::GrantList(_) | C::TaskRead(_)
+            C::DirectoryList(_)
+                | C::DirectoryInspect(_)
+                | C::GrantList(_)
+                | C::TaskRead(_)
+                | C::JobTailRead(_)
         )
     }
 
@@ -1247,6 +1252,9 @@ impl Scope {
             C::AgentForget(c) => self.granted(self.agents.get(&c.agent_id)),
             C::AgentPrompt(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::AgentAttach(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            // The wire carries no project. The hub resolves the job from its current view and
+            // checks its project before sending and again on reply (server/commands.rs).
+            C::JobTailRead(c) => c.node_id == node && self.node_visible(node),
             C::AgentSetMode(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::AgentSetModel(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             // ADR-0090

@@ -48,6 +48,7 @@ pub(super) struct Confined {
     /// t-6622: a card read's project on the machine it was sent to. Its answer names no project, so it reaches the member only while
     /// they still hold this one there (a grant revoked while the read was in flight rebuilds the scope without it).
     pub(super) read_project: Option<String>,
+    job: Option<crate::projection::jobs::JobReader>,
 }
 
 impl Confined {
@@ -56,6 +57,7 @@ impl Confined {
         Self {
             action: action.into(),
             read_project: Some(project.into()),
+            job: None,
         }
     }
 
@@ -1196,6 +1198,20 @@ where
     let outcome = (|| {
         let mut grant_check: Option<Box<GrantCheck>> = None;
         let node = crate::router::forwardable(&req)?.to_string();
+        // The job id is local to this machine. Only the authoritative view knows the project.
+        let job = if let (Some(s), Some(command_request::Command::JobTailRead(read))) =
+            (scope, &req.command)
+        {
+            Some(
+                hub.job_reader(&node, &read.job_id)
+                    .filter(|j| s.holds_project_on(&node, &j.project))
+                    .ok_or_else(|| {
+                        Error::new(ErrorCode::AuthForbidden).with("action", "JobTailRead")
+                    })?,
+            )
+        } else {
+            None
+        };
         if !known {
             return Err(Error::new(ErrorCode::NodeUnknown).with("node_id", node.as_str()));
         }
@@ -1290,6 +1306,7 @@ where
                 .flatten()
                 .filter(|c| crate::scope::Scope::answers_confined(c))
                 .map(|c| Confined {
+                    job,
                     action: command_name(&req),
                     read_project: match c {
                         command_request::Command::TaskRead(read) => Some(read.project_id.clone()),
@@ -1513,10 +1530,35 @@ fn settle(
             {
                 hub.quota_word_taken(&item.node, word.clone(), now_ms());
             }
+            // The tail is untrusted program output. Keep the last 4 KiB, starting at a UTF-8 boundary.
+            if let Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::JobTail(t)),
+            })) = &mut r.result
+            {
+                if t.tail.len() > 4096 {
+                    let mut start = t.tail.len() - 4096;
+                    while !t.tail.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    t.tail.drain(..start);
+                    t.cut = true;
+                }
+            }
             // A member's folder answer: only a folder inside their projects (a scope is always there when this is set).
             if let Some(confined) = &item.confined {
                 let signers = item.grant_check.as_ref().map(|c| &c.signers);
                 if !scope.is_some_and(|s| {
+                    if let Some(job) = &confined.job {
+                        return s.holds_project_on(&item.node, &job.project)
+                            && hub.job_reader(&item.node, &job.id).as_ref() == Some(job)
+                            && matches!(
+                                &r.result,
+                                Some(command_response::Result::Err(_))
+                                    | Some(command_response::Result::Ok(v1::CommandOk {
+                                        result: Some(command_ok::Result::JobTail(_))
+                                    }))
+                            );
+                    }
                     confined.still_held(s, &item.node)
                         && s.confine_answer(&item.node, &mut r, signers)
                 }) {

@@ -115,6 +115,8 @@ pub fn command_name(req: &CommandRequest) -> String {
         Some(C::Clipboard(_)) => return "Clipboard".into(),
         // Never expand image bytes or prompt content into a debug string.
         Some(C::AgentAttach(_)) => return "AgentAttach".into(),
+        Some(C::JobCancel(_)) => return "JobCancel".into(),
+        Some(C::JobTailRead(_)) => return "JobTailRead".into(),
         Some(C::AgentPrompt(_)) => return "AgentPrompt".into(),
         _ => {}
     }
@@ -132,6 +134,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0109: only the hub can issue a durable handoff delivery.
         !matches!(c, C::DeliverTaskHandoff(_) | C::DeliverTaskAcceptanceNotice(_) | C::GithubPollNow(_) | C::BoardJoinV2(_) | C::BoardJoinCommit(_))
             && (!matches!(c, C::AcknowledgeTaskHandoff(_)) || unscoped_owner)
+            && (!matches!(c, C::JobCancel(_)) || unscoped_owner)
+            && (!matches!(c, C::JobTailRead(_)) || unscoped_owner || scope.is_some())
             // ADR-0153: only the unscoped owner may submit or look up reviewed feedback.
             && (!matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_)) || unscoped_owner)
             // ADR-0155: setting a project role is reserved for the owner.
@@ -1836,6 +1840,27 @@ mod tests {
                 Route::Forbidden { .. }
             ));
         }
+    }
+
+    #[test]
+    fn a_job_tail_needs_an_owner_or_an_actual_project_scope() {
+        let read = req(
+            "n1",
+            C::JobTailRead(v1::JobTailRead {
+                node_id: "n1".into(),
+                job_id: vec![1; 16],
+            }),
+        );
+        for role in [Role::Member, Role::Viewer] {
+            assert!(matches!(
+                route(&who(role), None, &read),
+                Route::Forbidden { .. }
+            ));
+        }
+        assert!(matches!(
+            route(&who(Role::Owner), None, &read),
+            Route::Forward
+        ));
     }
 
     /// ADR-0150: the last reply is what the agent's terminal already shows: a viewer may read it as the owner and a member may.

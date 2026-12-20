@@ -604,7 +604,7 @@ fn fitted_window_snapshot(
                 // t-6183 (M7.3): from the hub's own certificate rows ([`with_live_facts`]), to every window that sees the machine.
                 cert_ends_at_ms: n.cert_ends_at_ms,
                 // ADR-0197 (schema step): kept from the hub step on.
-                jobs: Vec::new(),
+                jobs: n.jobs.clone(),
             })
             .collect(),
         checkouts: view

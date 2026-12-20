@@ -1022,6 +1022,9 @@ impl Router {
             Some(command_request::Command::AgentResume(_)) => Some("agent.resume"),
             // ADR-0090: a node that cannot set an option or cancel a turn is never sent the command.
             Some(command_request::Command::AgentSetConfig(_)) => Some("agent.set_config"),
+            Some(
+                command_request::Command::JobCancel(_) | command_request::Command::JobTailRead(_),
+            ) => Some(agora_protocol::handshake::JOB_V1),
             // ADR-0199: an older node would silently drop a prompt's image ids.
             Some(command_request::Command::AgentAttach(_)) => {
                 Some(agora_protocol::handshake::AGENT_ATTACH_V1)
@@ -1585,6 +1588,19 @@ fn viewers(
 /// What a client may ask the hub to forward: everything except enrollment, which only an unauthenticated peer may do
 /// and which the hub answers itself.
 pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
+    let job = match &req.command {
+        Some(command_request::Command::JobCancel(c)) => Some((&c.node_id, &c.job_id)),
+        Some(command_request::Command::JobTailRead(c)) => Some((&c.node_id, &c.job_id)),
+        _ => None,
+    };
+    if let Some((node, id)) = job {
+        if node.is_empty() || *node != req.target_node {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "node_id"));
+        }
+        if id.len() != 16 {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "job_id"));
+        }
+    }
     match &req.command {
         None => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command")),
         // `MeshPost` and `BoardCall` are what a node sends the hub (the hub writes `origin` from the certificate); a client

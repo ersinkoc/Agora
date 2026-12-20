@@ -22,6 +22,7 @@ use prost::Message;
 use crate::ca::RESERVED_HUB_ID;
 use crate::store::{EventStore, StoreError};
 
+pub(crate) mod jobs;
 mod local_boards;
 mod process_runs;
 pub(crate) mod quota_routes;
@@ -82,6 +83,7 @@ pub struct NodeView {
     /// t-6183 (M7.3): when the machine's newest unrevoked certificate ends (milliseconds), from the hub's own device rows; 0: not known.
     /// No event says it: the projection leaves it 0, and a window's snapshot is given it as it is sent (`server::client`).
     pub cert_ends_at_ms: u64,
+    pub jobs: Vec<agora_protocol::v1::JobChanged>,
 }
 
 /// ADR-0041 Amendment C (t-3922): whether a typing report's `reason` may be kept as it is: empty, or a code-shaped one (at most 64 bytes
@@ -220,6 +222,7 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // card of one that does not until its agent ends or the person dismisses it.
     agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1,
     // ADR-0199: show the image picker only for agents on a machine that takes uploads.
+    agora_protocol::handshake::JOB_V1,
     agora_protocol::handshake::AGENT_ATTACH_V1,
 ];
 // ADR-0132: a node's published list is kept to 48 words (protocol.md). Raised from 16 with its 17th word (t-4606), and from 32 with its
@@ -309,6 +312,7 @@ impl NodeView {
             agent_namespaces: Default::default(),
             typing: None,
             cert_ends_at_ms: 0,
+            jobs: Vec::new(),
         }
     }
 }
@@ -2020,6 +2024,8 @@ impl View {
                     .entry(producer.to_string())
                     .or_insert_with(|| NodeView::unknown(true));
                 n.hostname = e.hostname.clone();
+                // ADR-0197: the runner reannounces its own recovered queue after NodeOnline.
+                n.jobs.clear();
                 n.os = e.os.clone();
                 n.build = e.build.clone();
                 n.binary = e.binary.clone();
@@ -2132,6 +2138,7 @@ impl View {
                 }
                 if let Some(n) = self.nodes.get_mut(&e.node_id) {
                     n.forgotten = true;
+                    n.jobs.clear();
                     // ADR-0073 Amendment A: a machine forgotten and back again has no name until it is given one again.
                     n.display_name.clear();
                 }
@@ -2212,6 +2219,9 @@ impl View {
             // F2452 (t-2866): ingest keeps such a start blank; one stored before that is not shown either.
             Body::AgentStarted(e) if !plain_agent_id(&e.agent_id) => {}
             Body::AgentStarted(e) => {
+                if self.agents.get(&q(&e.agent_id)).is_some_and(|a| a.project_id != e.project_id) {
+                    if let Some(n) = self.nodes.get_mut(producer) {n.jobs.retain(|j| j.agent_id != e.agent_id);}
+                }
                 if !e.worktree_id.is_empty() {
                     self.agent_workspaces.remove(&q(&e.agent_id));
                 }
@@ -2520,6 +2530,9 @@ impl View {
             // ADR-0053: the id is the hub-wide key (the hub made this event); history and usage stay. Written by the hub only: one that
             // claims to come from a node is ignored (the session refuses it too), as `NodeForgotten` is.
             Body::AgentForgotten(e) if producer == RESERVED_HUB_ID => {
+                if let Some((node, local))=split_key(&e.agent_id) {
+                    if let Some(n)=self.nodes.get_mut(node) {n.jobs.retain(|j| j.agent_id != local);}
+                }
                 if let Some(a) = self.agents.get_mut(&e.agent_id) {
                     a.forgotten = true;
                     a.carried_since = None;
@@ -2834,9 +2847,8 @@ impl View {
             Body::BroadcastPosted(_) => {}
             // ADR-0155 Amendment B (t-10723): a notice for the owner's open windows; the view keeps nothing of it.
             Body::TeamGiveRefused(_) => {}
-            // ADR-0197 (schema step): nothing is kept of an agent's resources or a node's jobs in the view until the hub step.
             // ADR-0197 step 3 (t-11275): what a running agent of the producer's own machine uses, kept as [`resources_kept`] allows;
-            // a stopped agent or another machine's takes none. Jobs come with the runner's step.
+            // a stopped agent or another machine's takes none.
             Body::AgentResources(e) => {
                 if let Some(a) = self
                     .agents
@@ -2848,7 +2860,7 @@ impl View {
                     }
                 }
             }
-            Body::JobChanged(_) => {}
+            Body::JobChanged(j) => self.job_changed(producer,j),
             // ADR-0157 Amendment B: the owner forgot a machine's folder: its checkouts at exactly that path (their worktrees with them)
             // and its workspaces there go, until the machine announces the folder again. Only the hub's word counts.
             Body::KnownFolderForgotten(e) if producer == RESERVED_HUB_ID => self.forget_folder(&e.node_id, &e.path),

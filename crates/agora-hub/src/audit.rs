@@ -115,6 +115,7 @@ enum Resource<'a> {
     Machine,
     Project(&'a str),
     Agent(&'a str),
+    Job(&'a [u8]),
     Approval(&'a str),
     Terminal(&'a str),
     Workspace(&'a str),
@@ -204,6 +205,8 @@ impl<'a> Target<'a> {
             C::AgentStop(c) => Agent(&c.agent_id),
             C::AgentPrompt(c) => Agent(&c.agent_id),
             C::AgentAttach(c) => Agent(&c.agent_id),
+            C::JobCancel(c) => Job(&c.job_id),
+            C::JobTailRead(c) => Job(&c.job_id),
             C::AgentPromptBound(c) => Agent(&c.agent_id),
             C::AgentPromptBoundStatus(c) => Agent(&c.agent_id),
             C::AgentSetMode(c) => Agent(&c.agent_id),
@@ -250,6 +253,16 @@ impl<'a> Target<'a> {
         let checkout_project = |key: &str| view.checkouts.get(key).map(|c| c.1.as_str());
         let project = match resource {
             Machine => None,
+            Job(id) => {
+                if let Some(job) = view
+                    .nodes
+                    .get(node)
+                    .and_then(|n| n.jobs.iter().find(|j| j.job_id == id))
+                {
+                    target.agent_id = bounded_id(&job.agent_id);
+                }
+                None
+            }
             Project(id) => Some(id),
             Agent(id) => {
                 target.agent_id = bounded_id(id);

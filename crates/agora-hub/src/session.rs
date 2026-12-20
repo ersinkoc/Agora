@@ -88,6 +88,7 @@ pub struct NodeSession<S> {
     teams: bool,
     /// ADR-0041 Amendment C (t-3922): this link agreed on `node.typing.v1`, so a typing report is kept with its body.
     node_typing: bool,
+    jobs: bool,
     /// ADR-0147 Amendment B (t-3966): this link agreed on `mesh.unread_keys.v1`, so an unread count is kept with its keys.
     unread_keys: bool,
     unread_wake: bool,
@@ -107,6 +108,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             quota_routes: false,
             teams: false,
             node_typing: false,
+            jobs: false,
             unread_keys: false,
             unread_wake: false,
             unread_outcome: false,
@@ -133,6 +135,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::TEAM_V1);
+        self.jobs = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::JOB_V1);
         self.node_typing = welcome
             .capabilities
             .iter()
@@ -248,6 +254,8 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
                     Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
                 ))
             // ADR-0041 Amendment C (t-3922): so is a typing report on a link that did not agree on `node.typing.v1`.
+            || matches!(&ev.body,Some(agora_protocol::v1::event::Body::JobChanged(j))
+                if !self.jobs || !crate::projection::jobs::valid(j))
             || (!self.node_typing
                 && matches!(
                     &ev.body,

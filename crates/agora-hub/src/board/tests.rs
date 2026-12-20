@@ -512,6 +512,7 @@ mod board_tests {
                     agent_namespaces: Default::default(),
                     typing: None,
                     cert_ends_at_ms: 0,
+                    jobs: Vec::new(),
                 },
             );
             v.checkouts

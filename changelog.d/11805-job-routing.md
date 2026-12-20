@@ -1,0 +1,1 @@
+- The hub now keeps job status for machines with a job runner. The first start after this update replays the event log to rebuild the checkpoint and can take longer on a large log (ADR-0197).
