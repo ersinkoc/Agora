@@ -1771,12 +1771,20 @@ pub struct Held {
 
 /// ADR-0160 Amendment D (t-11636 slice 4a): a kept start the holder made and the node has not kept yet: the suspended agent's pid, its
 /// process and job (checked by kind, for decision 2's check, and closed when this is dropped), the kept job's name, and its terminal.
-#[derive(Debug)]
 pub struct KeptSpawn {
     pub pid: u32,
     pub copies: agora_platform::KeptCopies,
     pub job_name: String,
     pub terminal: TerminalHandle,
+}
+
+impl std::fmt::Debug for KeptSpawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the kept job's name (agent-249's M3 of the 4b B+C read).
+        f.debug_struct("KeptSpawn")
+            .field("pid", &self.pid)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How long the node waits for the holder's answer to begin.
@@ -2255,7 +2263,7 @@ impl Client {
     ///   `Malformed` too: the verified copies are closed and the start is ended with `Stop` before the link closes. One whose job name
     ///   is not a kept job's does not decode (`Malformed` before any value is read, so nothing is closed).
     ///
-    /// Not called outside its tests yet (slice 4b records the start and grants the hook settings; slice 5 takes it up).
+    /// Called by the kept start (slice 4b, dormant: it records the start and grants the hook settings; slice 5 takes it up).
     pub fn start_kept(
         &mut self,
         request: &StartRequest,

@@ -183,6 +183,9 @@ pub struct Entry {
     /// t-6584 step 5: that run's generated Git file (ADR-0078), which the node that takes it up removes when it ends there; empty: none.
     /// Only a path in a node's `git-config` folder named as the node names them is kept on read.
     pub git_config: String,
+    /// t-11636 slice 4b: a kept start's job (`confined_by` is [`agora_platform::CONFINED_BY_TOKEN`]), for the node that takes it up
+    /// (slice 5). Never printed ([`crate::kept::KeptJobName`]); empty: none.
+    pub kept_job: crate::kept::KeptJobName,
     /// ADR-0154: it was started on an earlier conversation the person picked, so a resume that fails at once is never replaced by a new
     /// conversation (`[resume] fresh_argv`), after a restart of the node too. Absent in an older entry: false.
     pub picked: bool,
@@ -746,6 +749,9 @@ impl Entry {
             if !self.git_config.is_empty() {
                 o.insert("git_config".into(), json!(self.git_config));
             }
+            if !self.kept_job.is_empty() {
+                o.insert("kept_job".into(), json!(self.kept_job.as_str()));
+            }
         }
         // t-9709: only for a kept adapter session, for the same reason. One that did not read stays one that does not read.
         if let Some(o) = v.as_object_mut() {
@@ -964,12 +970,20 @@ impl Entry {
             confined_by: v
                 .get("confined_by")
                 .and_then(Value::as_str)
-                .filter(|w| matches!(*w, CONFINED_BY_STEP | CONFINED_BY_SEATBELT))
+                .filter(|w| {
+                    matches!(*w, CONFINED_BY_STEP | CONFINED_BY_SEATBELT)
+                        || *w == agora_platform::CONFINED_BY_TOKEN
+                })
                 .map(str::to_string)
                 .unwrap_or_default(),
             namespaced: flag(v, "namespaced"),
             git_config: Some(field(v, "git_config"))
                 .filter(|p| git_config_named(p))
+                .unwrap_or_default(),
+            kept_job: v
+                .get("kept_job")
+                .and_then(Value::as_str)
+                .and_then(crate::kept::KeptJobName::new)
                 .unwrap_or_default(),
             picked: flag(v, "picked"),
             session_mismatch: flag(v, "session_mismatch"),
@@ -1663,7 +1677,7 @@ impl Ledger {
         held: Option<(bool, Option<&Path>)>,
         now_ms: u64,
     ) -> bool {
-        self.set_held_confinement_in(agent_id, None, held, now_ms)
+        self.set_held_confinement_in(agent_id, None, held, None, now_ms)
     }
 
     /// t-9709: [`Self::set_held_confinement`] for the run `run` only, as [`Self::set_holder_in`].
@@ -1672,6 +1686,7 @@ impl Ledger {
         agent_id: &str,
         run: Option<[u8; 16]>,
         held: Option<(bool, Option<&Path>)>,
+        kept: Option<&crate::kept::KeptJobName>,
         now_ms: u64,
     ) -> bool {
         let mut st = self.st();
@@ -1684,13 +1699,25 @@ impl Ledger {
         if held.is_some() && e.confinement.is_none() {
             return false;
         }
-        let (by, namespaced, git) = held_record(held);
-        if (e.confined_by.as_str(), e.namespaced, e.git_config.as_str())
-            == (by.as_str(), namespaced, git.as_str())
+        let (mut by, namespaced, git) = held_record(held);
+        // t-11636 slice 4b: a kept start (Windows) is recorded with its own word and its job's name.
+        let kept = match kept.filter(|_| held.is_some()) {
+            Some(job) => {
+                by = agora_platform::CONFINED_BY_TOKEN.to_string();
+                job.clone()
+            }
+            None => crate::kept::KeptJobName::default(),
+        };
+        if (
+            e.confined_by.as_str(),
+            e.namespaced,
+            e.git_config.as_str(),
+            &e.kept_job,
+        ) == (by.as_str(), namespaced, git.as_str(), &kept)
         {
             return true;
         }
-        (e.confined_by, e.namespaced, e.git_config) = (by, namespaced, git);
+        (e.confined_by, e.namespaced, e.git_config, e.kept_job) = (by, namespaced, git, kept);
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -1708,6 +1735,7 @@ impl Ledger {
         };
         e.confinement = Some("off".to_string());
         (e.confined_by, e.namespaced, e.git_config) = (String::new(), false, String::new());
+        e.kept_job = crate::kept::KeptJobName::default();
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -1806,6 +1834,7 @@ impl Ledger {
         }
         e.confinement_next = Some(r.next_level.to_string());
         (e.confined_by, e.namespaced, e.git_config) = (by, namespaced, git);
+        e.kept_job = crate::kept::KeptJobName::default();
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -2869,6 +2898,51 @@ mod tests {
             (e.confinement.as_deref(), e.confinement_next),
             (Some("off"), None)
         );
+    }
+
+    /// t-11636 slice 4b (agent-249's M3 of the B+C plan): a kept start is recorded with its own word and its job's name, which is kept
+    /// through a restart, read back only when it is a kept job's name, cleared with the record, and never printed (`Debug`).
+    #[test]
+    fn a_kept_start_is_recorded_with_its_job_and_the_name_is_never_printed() {
+        let name = "Local\\agora-keep-0123456789abcdef0123456789abcdef";
+        let job = crate::kept::KeptJobName::new(name).unwrap();
+        let dir = temp("kept-job");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        assert!(l.set_confinement("agent-1", Some("worktree"), "worktree", 2));
+        // No record of the holder's confinement: no job either.
+        assert!(l.set_held_confinement_in("agent-1", None, None, Some(&job), 3));
+        assert!(l.get("agent-1").unwrap().kept_job.is_empty());
+        assert!(l.set_held_confinement_in("agent-1", None, Some((false, None)), Some(&job), 4));
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        let e = l.get("agent-1").unwrap();
+        assert_eq!(
+            (e.confined_by.as_str(), e.kept_job.as_str()),
+            (agora_platform::CONFINED_BY_TOKEN, name)
+        );
+        assert!(
+            !format!("{e:?}").contains("0123456789abcdef"),
+            "the entry's Debug printed the job's name"
+        );
+        // Written in the ledger's file, and only there.
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("0123456789abcdef0123456789abcdef"));
+        // A name that is not a kept job's is not read back; the word stays (the take-up then finds no job: slice 5).
+        drop(l);
+        std::fs::write(
+            &file,
+            text.replace("0123456789abcdef0123456789abcdef", "notakeptjob"),
+        )
+        .unwrap();
+        let l = Ledger::open(&dir, 30).unwrap();
+        assert!(l.get("agent-1").unwrap().kept_job.is_empty());
+        // Cleared with the record.
+        assert!(l.set_held_confinement_in("agent-1", None, Some((false, None)), Some(&job), 31));
+        assert!(l.set_unconfined("agent-1", 32));
+        let e = l.get("agent-1").unwrap();
+        assert!(e.kept_job.is_empty() && e.confined_by.is_empty());
     }
 
     /// t-6584 step 5: how the holder confined a run is kept through a restart; an entry from before (none of the keys) reads as
@@ -4920,7 +4994,7 @@ mod carry_on_tests {
         // A tick or a record of the earlier run, late.
         assert!(l.set_adapter_state("a1", [1; 16], "s-1", &caps, 1_300));
         assert!(l.set_holder_in("a1", Some([1; 16]), Some((5, 5)), 1_300));
-        assert!(l.set_held_confinement_in("a1", Some([1; 16]), Some((false, None)), 1_300));
+        assert!(l.set_held_confinement_in("a1", Some([1; 16]), Some((false, None)), None, 1_300));
         assert!(!l.record_held_adapter("a1", &held_record(1, "s-1", &caps), 1_300));
         let e = l.get("a1").unwrap();
         assert!(e.adapter_session.is_empty());

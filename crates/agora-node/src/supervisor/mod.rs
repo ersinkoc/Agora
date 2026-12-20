@@ -33,6 +33,7 @@ mod bound_input;
 mod config;
 mod helpers;
 mod host_launch;
+mod kept;
 use host_launch::{HostLaunch, HostPlan};
 pub use host_launch::{AGENT_BIN_ENV, HOST_ENV, HOST_PROTOCOL_ENV};
 mod launch;
@@ -989,6 +990,8 @@ pub struct AgentView {
     /// t-6584 step 5 (ADR-0160 Amendment A): the holder runs it confined, as this node checked when it started it or took it up:
     /// whether its own namespaces were planned, and its Git file. `None`: not confined through the holder (or not running).
     pub held_confined: Option<(bool, Option<PathBuf>)>,
+    /// t-11636 slice 4b: the kept job's name of a kept start (Windows), recorded with `held_confined`. Never printed.
+    pub kept_job: Option<crate::kept::KeptJobName>,
     /// ADR-0154: it runs a conversation the person picked (kept in the session ledger for a later resume).
     pub picked: bool,
     /// ADR-0118 Amendment D: its session is one the node forked, `(session, from)` (kept in the session ledger for a later resume).

@@ -619,6 +619,9 @@ pub struct TerminalHandle {
     /// t-6584 step 5 (ADR-0160 Amendment A): the holder started this process confined (Linux), checked by the node that started it or
     /// took it up: whether its own namespaces were planned. `None`: not confined through the holder.
     held_confined: Option<bool>,
+    /// t-11636 slice 4b (ADR-0160 Amendments C and D): the holder keeps this process under the node's token (Windows); its grants wait
+    /// for its job's end when this handle goes ([`crate::kept::KeptAgent`]). `None`: not a kept start.
+    kept: Option<Box<crate::kept::KeptAgent>>,
     /// When the process was started through `systemd-run` in a scope of its own (`agora_platform::in_own_scope`); `None` otherwise.
     scoped_at: Option<Instant>,
     /// ADR-0117: how many writes of input reached the process (a person's keys, a paste, a typed prompt), so detection can tell that
@@ -1020,6 +1023,7 @@ impl TerminalHandle {
             held: false,
             launch_file: None,
             held_confined: None,
+            kept: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
@@ -1045,6 +1049,19 @@ impl TerminalHandle {
     pub(crate) fn confined_in_holder(mut self, namespaced: bool) -> Self {
         self.held_confined = Some(namespaced);
         self
+    }
+
+    /// t-11636 slice 4b: marks this held process as a kept start ([`crate::supervisor`]'s kept start checked it), recorded with its
+    /// kept job's name for the node that takes it up next.
+    pub(crate) fn kept_by(mut self, kept: crate::kept::KeptAgent) -> Self {
+        self.held_confined = Some(false);
+        self.kept = Some(Box::new(kept));
+        self
+    }
+
+    /// t-11636 slice 4b: the kept job's name of a kept start, for the session ledger. `None`: not a kept start.
+    pub(crate) fn kept_job(&self) -> Option<&crate::kept::KeptJobName> {
+        self.kept.as_deref().map(crate::kept::KeptAgent::job)
     }
 
     /// t-6584 step 5: how the holder confined this process (`Some((namespaced, its Git file))`), or `None` when it did not.
@@ -2329,6 +2346,7 @@ mod tests {
             held: false,
             launch_file: None,
             held_confined: None,
+            kept: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),
@@ -2377,6 +2395,7 @@ mod tests {
             held: false,
             launch_file: None,
             held_confined: None,
+            kept: None,
             scoped_at: None,
             inputs: Arc::default(),
             line: Arc::default(),

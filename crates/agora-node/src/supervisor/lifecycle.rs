@@ -632,6 +632,40 @@ impl Supervisor {
         }
     }
 
+    /// The request a held start of `cfg` sends: the node's environment without `env_remove`, then `cfg.env`, then `extra` (t-11636
+    /// slice 4b: a kept start's Git file variables, as the node's own confined start adds them last). `None` when it cannot travel: no
+    /// working folder as text, or a variable that is not UTF-8 (leaving it out would start the agent with a smaller environment than
+    /// the node's own start gives it: such an agent is run by the node).
+    pub(super) fn held_request(
+        id: &AgentId,
+        cfg: &PtyConfig,
+        extra: &[(String, String)],
+    ) -> Option<crate::holder::StartRequest> {
+        let cwd = cfg.cwd.as_ref()?.to_str()?.to_string();
+        let mut env: Vec<(String, String)> = Vec::new();
+        for (k, v) in std::env::vars_os() {
+            if agora_platform::env_removed(&k, &cfg.env_remove) {
+                continue;
+            }
+            env.push((k.into_string().ok()?, v.into_string().ok()?));
+        }
+        for (k, v) in cfg.env.iter().chain(extra) {
+            env.retain(|(a, _)| a != k);
+            env.push((k.clone(), v.clone()));
+        }
+        Some(crate::holder::StartRequest {
+            agent: id.as_str().to_string(),
+            argv: cfg.argv.clone(),
+            cwd: Some(cwd),
+            env,
+            env_remove: Vec::new(),
+            cols: cfg.cols,
+            rows: cfg.rows,
+            cpu_seconds: cfg.limits.cpu_seconds,
+            memory_bytes: cfg.limits.memory_bytes,
+        })
+    }
+
     /// Starts `cfg` through the holder (ADR-0079). `None` means "not through the holder": the caller runs it itself. The environment is
     /// complete (the holder passes nothing of its own); a selected folder is checked to be in place right before and right after the
     /// start (the holder changes into the path, not into the handle the node holds: weaker than the node's own start, see
@@ -649,35 +683,11 @@ impl Supervisor {
         if !crate::holder_link::agent_id_fits(id.as_str()) {
             return None;
         }
-        let cwd = cfg.cwd.as_ref()?.to_str()?.to_string();
         // A folder that moved is the node path's to report (`FolderMoved`).
         if folder.is_some_and(|f| !f.in_place()) {
             return None;
         }
-        // The link carries text. A variable that is not UTF-8 cannot travel, and leaving it out would start the agent with a smaller
-        // environment than the node's own start gives it: such an agent is run by the node (`None`).
-        let mut env: Vec<(String, String)> = Vec::new();
-        for (k, v) in std::env::vars_os() {
-            if agora_platform::env_removed(&k, &cfg.env_remove) {
-                continue;
-            }
-            env.push((k.into_string().ok()?, v.into_string().ok()?));
-        }
-        for (k, v) in &cfg.env {
-            env.retain(|(a, _)| a != k);
-            env.push((k.clone(), v.clone()));
-        }
-        let request = crate::holder::StartRequest {
-            agent: id.as_str().to_string(),
-            argv: cfg.argv.clone(),
-            cwd: Some(cwd),
-            env,
-            env_remove: Vec::new(),
-            cols: cfg.cols,
-            rows: cfg.rows,
-            cpu_seconds: cfg.limits.cpu_seconds,
-            memory_bytes: cfg.limits.memory_bytes,
-        };
+        let request = Self::held_request(id, cfg, &[])?;
         // ADR-0162 (b): a login on a descriptor. The holder is sent a copy; the node's own stays until the agent runs, so a start the
         // holder refuses can still pass it on the node's own start.
         let pass = cfg.pass.as_ref();
@@ -781,6 +791,14 @@ impl Supervisor {
             self.tick_agent(&id, now, &mut events);
         }
         self.poll_adapters(now, &mut events, false);
+        // t-11636 slice 4b: kept agents that ended have their grants taken back once their jobs are over (an empty list costs a lock).
+        if let Some(hub) = &self.holder {
+            let (left, gone) = hub.kept_ends().settle();
+            for kind in left {
+                super::kept::log_kept_left_once(kind);
+            }
+            super::kept::drop_away(gone);
+        }
         for event in &events {
             if let SupervisorEvent::Exited { agent, .. }
             | SupervisorEvent::Restarting { agent, .. } = event

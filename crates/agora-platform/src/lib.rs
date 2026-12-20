@@ -133,8 +133,8 @@ pub use nohold::{
 };
 #[cfg(not(windows))]
 pub use nokeep::{
-    handle_is_open_for_tests, token_for_tests, ExportedKept, HolderToken, KeptConfinement,
-    KeptCopies, KeptToken, PushedToken, Resumed, SuspendedStart,
+    handle_is_open_for_tests, holder_keeps_start, token_for_tests, ExportedKept, HolderToken,
+    KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken, Resumed, SuspendedStart,
 };
 #[cfg(unix)]
 pub use unixhold::{
@@ -143,8 +143,8 @@ pub use unixhold::{
 };
 #[cfg(windows)]
 pub use winkeep::{
-    handle_is_open_for_tests, token_for_tests, ExportedKept, HolderToken, KeptConfinement,
-    KeptCopies, KeptToken, PushedToken, Resumed, SuspendedStart,
+    handle_is_open_for_tests, holder_keeps_start, token_for_tests, ExportedKept, HolderToken,
+    KeptConfinement, KeptCopies, KeptGrant, KeptToken, PushedToken, Resumed, SuspendedStart,
 };
 
 /// ADR-0160 Amendment A (t-6584 step 2): whether the descriptors of a `StartStep` are what they must be before anything runs. In
@@ -319,6 +319,10 @@ pub const HOLDER_RUNS_STEP: bool = cfg!(target_os = "linux");
 /// through the step (`StartStep`), macOS itself from the node's argv (`StartConfined`). Confined adapters go only where
 /// [`HOLDER_RUNS_STEP`] is true. Every other system's holder answers `NotHere`.
 pub const CONFINED_START_THROUGH_HOLDER: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
+/// t-11636 slice 4b: the word a node's ledger records for a kept confined start (Windows: the holder started it under the node's
+/// token). Not [`CONFINED_BY`]: until slice 5, a take-up does not count such a record as confined.
+pub const CONFINED_BY_TOKEN: &str = "token";
 
 /// t-6584 step 7: the word a node's ledger records for how a held agent was confined, on this system: the start step (`step`,
 /// Linux) or Seatbelt (`seatbelt`, macOS). A record of the other kind is never taken up as confined.
@@ -3613,6 +3617,13 @@ pub struct HookSettings {
     pub names: Vec<String>,
     /// The owner-only folder of the grant journal, in the node's home and apart from `root`; made owner-only when missing.
     pub journal: PathBuf,
+}
+
+/// t-11636 slice 4b: `e`, a hook settings grant that failed, as the error [`hook_grant_refused`] recognises: the node's own start
+/// (conpty) and the kept start (`KeptConfinement::grant_hook_settings`) both answer it, so a start whose grant was refused is made once
+/// more without its hooks file in either case.
+pub fn hook_grant_refusal(e: io::Error) -> io::Error {
+    io::Error::other(HookGrantRefused(e))
 }
 
 /// Whether a start failed because its [`HookSettings`] grant could not be made (Windows): nothing of the program ran, and the caller

@@ -580,7 +580,7 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
                     unsafe { TerminateProcess(process.0, 1) };
                     // SAFETY: the console was created above and is closed once (no `Inner` owns it yet).
                     unsafe { ClosePseudoConsole(hpc) };
-                    return Err(io::Error::other(crate::HookGrantRefused(e)));
+                    return Err(crate::hook_grant_refusal(e));
                 }
             }
         }

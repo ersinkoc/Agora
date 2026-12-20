@@ -119,6 +119,11 @@ fn to_io(e: LinkError) -> io::Error {
 
 impl HolderSession {
     /// Whether the holder is gone (its process ended or the link failed): nothing more can be asked of it (decision 8).
+    /// The holder's process, pinned by its start time (t-11636 slice 4b: the kept start opens the holder's token through it).
+    pub(crate) fn watch(&self) -> &ProcessWatch {
+        &self.watch
+    }
+
     pub fn gone(&self) -> bool {
         self.broken.load(Ordering::Acquire) || self.watch.ended()
     }
@@ -201,8 +206,7 @@ impl HolderSession {
 
     /// ADR-0160 Amendments C and D (t-11636 slice 4a, Windows): pushes `token` into the holder through the handle this session pinned
     /// by the holder's start time, then [`Client::start_kept`]. A token that cannot be pushed (the holder ended) is `NotSent`: nothing
-    /// was asked. Not called outside its tests yet.
-    #[allow(dead_code)] // slice 4b's start calls it
+    /// was asked. Called by the kept start (slice 4b), dormant.
     pub(crate) fn start_kept(
         &self,
         request: &StartRequest,
@@ -217,8 +221,7 @@ impl HolderSession {
         })
     }
 
-    /// ADR-0160 Amendment D (t-11636 slice 4a): see [`Client::keep_kept`]. Not called outside its tests yet.
-    #[allow(dead_code)] // slice 4b's start calls it
+    /// ADR-0160 Amendment D (t-11636 slice 4a): see [`Client::keep_kept`]. Called by the kept start (slice 4b), dormant.
     pub(crate) fn keep_kept(&self, agent: &str) -> Result<(), LinkError> {
         self.lose_keep_reply(self.call(|c| c.keep_kept(agent)))
     }
@@ -852,6 +855,8 @@ pub struct HolderHub {
     lose_reply: Arc<AtomicBool>,
     /// Test hook ([`HolderHub::speak_below_passing`]): connect as a node of link version 3 at most.
     below_passing: AtomicBool,
+    /// t-11636 slice 4b: kept agents' grants waiting for their job to end (the supervision tick asks, [`Self::kept_ends`]).
+    kept_ends: crate::kept::KeptEnds,
 }
 
 impl HolderHub {
@@ -862,7 +867,13 @@ impl HolderHub {
             current: Mutex::new(None),
             lose_reply: Arc::new(AtomicBool::new(false)),
             below_passing: AtomicBool::new(false),
+            kept_ends: crate::kept::KeptEnds::default(),
         }
+    }
+
+    /// t-11636 slice 4b: the kept agents' grants this node takes back once their jobs are over.
+    pub fn kept_ends(&self) -> &crate::kept::KeptEnds {
+        &self.kept_ends
     }
 
     /// Test hook: the next connections speak link version 3 at most, as a holder from before ADR-0162 (b) would make them.

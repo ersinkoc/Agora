@@ -1636,6 +1636,7 @@ impl Node {
                                     v.held_confined
                                         .as_ref()
                                         .map(|(ns, git)| (*ns, git.as_deref())),
+                                    v.kept_job.as_ref(),
                                     now_ms(),
                                 );
                             }

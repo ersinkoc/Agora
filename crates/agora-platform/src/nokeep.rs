@@ -171,4 +171,36 @@ impl KeptConfinement {
     pub fn end(&mut self, _job_name: &str) -> io::Result<()> {
         Err(unsupported())
     }
+    pub fn git_config_env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    pub fn grant_hook_settings(
+        &self,
+        _request: &crate::HookSettings,
+        _copies: &KeptCopies,
+        _holder: (u32, u64),
+        _job_name: &str,
+    ) -> io::Result<KeptGrant> {
+        Err(unsupported())
+    }
+}
+
+/// The hook settings grant of a kept start (Windows only).
+#[derive(Debug)]
+pub struct KeptGrant(());
+
+// Mirror the Windows type: the node drops it explicitly.
+impl Drop for KeptGrant {
+    fn drop(&mut self) {}
+}
+
+impl KeptGrant {
+    pub fn take_back(&self) -> io::Result<()> {
+        Err(unsupported())
+    }
+}
+
+/// Whether this node may ask its holder for a kept confined start: never here ([`crate::HOLDER_KEEPS_START`] is false).
+pub fn holder_keeps_start() -> bool {
+    crate::HOLDER_KEEPS_START
 }

@@ -1119,7 +1119,6 @@ fn finish_record(
 /// holder's alone once the node closed its copy) has ended with it. A node from before record version 2 cannot read it and keeps it
 /// too. It keeps no job handle (agent-249's S1 N4) and its drop changes nothing: a node that stops leaves the grant to the agent it
 /// keeps. [`Self::take_back`] is the node's own take-back once the agent ended, proven through the job's recorded name.
-#[allow(dead_code)] // slice 4b's start calls it
 pub(crate) struct KeptStartGrant {
     journal_dir: PathBuf,
     record: crate::hook_grant_record::Record,
@@ -1131,7 +1130,6 @@ pub(crate) struct KeptStartGrant {
 /// agent and its job (`check_hook_job` needs no more), checked by kind already; `holder` is the terminal holder (the link's pinned pid
 /// and start time); `job_name` the kept job's name from `SpawnedKept`. The caller keeps the agent suspended until this succeeded, and
 /// on an error ends the start through the holder (`Stop`), never through the job: its copy cannot end it.
-#[allow(dead_code)] // slice 4b's start calls it
 pub(crate) fn grant_hook_settings_kept(
     sid_text: &str,
     request: &crate::HookSettings,
@@ -1158,7 +1156,6 @@ pub(crate) fn grant_hook_settings_kept(
     })
 }
 
-#[allow(dead_code)] // slice 4b's start calls it
 impl KeptStartGrant {
     /// The node's take-back once the kept agent ended while it runs (agent-249's S4b point 4): only when the job is proven over by
     /// [`kept_job_state`]; `WouldBlock` while a process is left in it (a child that outlived the agent: asked again later), and the
@@ -6101,6 +6098,57 @@ mod tests {
         std::fs::read_dir(dir).map_or(0, |d| d.count())
     }
 
+    /// t-11636 slice 4b (agent-249's S1 of the B+C read): what a kept start's confinement costs beside the node's own start's, on the
+    /// folder `AGORA_MEASURE_TREE` names (a scratch copy of a large worktree: its permissions get a synthetic agent's entry, taken back
+    /// at the drop). Run by hand: `cargo test -p agora-platform --lib -- --ignored measure_kept_confinement --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn measure_kept_confinement_beside_the_node_s_own() {
+        let Some(source) = std::env::var_os("AGORA_MEASURE_TREE").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
+        let root = scratch("kept-measure");
+        let ledgers = root.join("ledgers");
+        // Copied into the scratch folder first: a folder whose user lacks WRITE_OWNER (WHITE's D:\Codebox) cannot take the label.
+        fn copy(from: &Path, to: &Path) -> usize {
+            std::fs::create_dir_all(to).unwrap();
+            let mut n = 0;
+            for e in std::fs::read_dir(from).unwrap().flatten() {
+                let (f, t) = (e.path(), to.join(e.file_name()));
+                if e.file_type().unwrap().is_dir() {
+                    n += copy(&f, &t);
+                } else {
+                    std::fs::copy(&f, &t).unwrap();
+                    n += 1;
+                }
+            }
+            n
+        }
+        let tree = root.join("tree");
+        let files = copy(&source, &tree);
+        eprintln!("MEASURE files {files}");
+        let sandbox = Sandbox::new(vec![], vec![tree]);
+        let (holder, start) = this_holder();
+        let mut own = Vec::new();
+        let mut kept = Vec::new();
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            drop(Confinement::in_ledger_dir(&sandbox, &ledgers, None).unwrap());
+            own.push(t.elapsed());
+            let t = std::time::Instant::now();
+            drop(
+                crate::winkeep::KeptConfinement::in_ledger_dir(
+                    &sandbox, &ledgers, None, &holder, start,
+                )
+                .unwrap(),
+            );
+            kept.push(t.elapsed());
+        }
+        eprintln!("MEASURE own (make + drop) {own:?}");
+        eprintln!("MEASURE kept (make + drop) {kept:?}");
+    }
+
     /// Part A: the grants and the ledger are the node's own start's, the token is made from the holder's (its restricting list is what
     /// decision 2 expects), a holder whose start time does not match is refused before anything is made, and dropped before `keep` it
     /// takes everything back, leaving as many ledgers as before (the fallback's count, agent-249's plan point A2).
@@ -7379,5 +7427,59 @@ mod program_readers_tests {
             "{files} files: run's own grant start {:?} end {:?}; kept, first start {:?} end {:?}; later start {:?} end {:?}; forget {forget:?}",
             own.0, own.1, first.0, first.1, later.0, later.1
         );
+    }
+}
+
+/// t-11636 slice 4b (agent-249's M3 of the B+C plan): the node's ledger, which records a kept agent's job name, is written by
+/// [`crate::write_private`] (an owner-only file): a confined agent's token, whose restricting SIDs never include the user, cannot read
+/// it, so the name of its own job never reaches the agent.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod kept_job_name_tests {
+    #[test]
+    fn a_confined_agent_cannot_read_a_file_the_node_wrote_private() {
+        let dir = std::env::temp_dir().join(format!("agora-kept-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ledger.json");
+        crate::write_private(&file, b"Local\\agora-keep-0123456789abcdef0123456789abcdef").unwrap();
+        // The node itself reads it.
+        assert!(std::fs::read(&file).is_ok());
+        let path = file.clone();
+        let read = super::as_confined(move || std::fs::read(&path).map(|_| ())).unwrap();
+        assert_eq!(
+            read.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::PermissionDenied),
+            "a confined token read the node's private file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The advisor's read of 4b B+C: a kept start's hook grant that fails is answered as the node's own start answers it, so the
+    /// caller's fallback (start once more without the hooks file) reads it the same way. A real failure: the hooks folder is missing.
+    #[test]
+    fn a_kept_start_s_refused_hook_grant_is_the_refusal_the_fallback_reads() {
+        let dir = std::env::temp_dir().join(format!("agora-kept-refused-{}", std::process::id()));
+        let request = crate::HookSettings {
+            root: dir.join("missing"),
+            names: vec!["agent-1.json".into()],
+            journal: dir.join("journal"),
+        };
+        let failed = super::grant_hook_settings_kept(
+            "S-1-5-21-1-2-3-4",
+            &request,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            (1, 1),
+            "Local\\agora-keep-0123456789abcdef0123456789abcdef",
+        );
+        let Err(e) = failed else {
+            panic!("a grant under a missing folder was made");
+        };
+        assert!(
+            !crate::hook_grant_refused(&e),
+            "bare, as the platform makes it"
+        );
+        assert!(crate::hook_grant_refused(&crate::hook_grant_refusal(e)));
     }
 }

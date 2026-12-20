@@ -207,8 +207,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     2026-12-20): the node makes the token from the holder's own token, and the holder starts the agent and holds its pseudo-console and
     job. Step 0 passed on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20)).
     The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050). Built so far, none of it
-    called by a node's start yet: the platform part (slice 1), the link frames (2), the holder's start (3), and the node's request
-    and check (4a). Left: the records and the hook grant (4b), the take-up (5), the docs and a real restart run (6).
+    called by a node's start yet: the platform part (slice 1), the link frames (2), the holder's start (3), the node's request
+    and check (4a), and the node's kept start with its records and hook grant (4b, behind a node switch `KEPT_START` that is off).
+    Left: the take-up (5), which must land before the switch flips, the docs and a real restart run (6).
+  - **What the kept start leaves to slice 5** (t-11636 slice 4b, 2026-12-21, agent-249's read):
+    - A node takes up a kept agent's record (`confined_by: token`, the job's name) as unconfined today: `confined_take_up` reads only
+      the start step's and Seatbelt's words. Slice 5 checks it as decision 2 does, and revokes a ledger the live holder owns for an
+      agent it no longer lists (M3: a node that died between naming the holder and `Keep`).
+    - A node that dies between `Keep` and its ledger record: the next session ends the agent it does not track
+      (`end_unadopted_all`), and its grants wait for the sweep at the holder's end.
+    - The node's list of kept agents' grants waiting for their job's end is memory only (64 at most; a full list refuses new kept
+      starts): after a node restart they wait for the sweep at the holder's end, and an agent no node tracks is ended by the next
+      session, never orphaned.
+    - A login on a descriptor (ADR-0162 (b)) is not carried by a kept start: such an agent starts on the node, as today.
+    - The link's `Reply` derives `Debug`, and its `SpawnedKept` carries the kept job's name: only test assertions print a `Reply`
+      today, but a later `{reply:?}` in a log would print the name (agent-249's S1 of the 4b read). A redacting type in that variant
+      changes the holder's ten constructions of it, some in Unix-only tests: its own small commit.
   - **A confined adapter on Windows is not kept either, and the kept start does not change that** (t-11636 slice 4a, 2026-12-20): a
     confined start on pipes is refused on Windows today (`confine_command` has no Windows arm), so the node asks the holder for kept
     terminal agents only. The holder answers mode 1 (pipes) already; the node's side waits until a confined adapter runs on Windows
@@ -1007,3 +1021,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`Hub::step_down` checks the epoch outside the lock it then writes under** (t-6961 14b, 2026-12-14; suspected, no deterministic proof). `step_down` reads `superseded()` for "already down for this epoch or a higher one", then verifies the record and writes `SUPERSEDED_KEY` and the cache as separate steps, so two step-downs for different epochs running together could leave the lower epoch stored last. Sequential calls are guarded (`a_hub_steps_down_only_on_the_owners_record_of_a_higher_epoch`); a concurrent one needs a hook between the check and the write to show, which the code has not got. If it ever shows (a hub that stepped down for epoch 2 after epoch 3), take the cache lock across the check and both writes and add a test with that hook; remove this line then.
 - **A browser's DevTools View is by design for `--remote-allow-origins=*` only; View opens the browser's own page** (ADR-0196 D3, t-11594, the leader, 2026-12-20; not built, not planned): the `Origin` a forward carries is the preview's, with a port assigned when the person opens it (or the app's loopback mirror), so no program can list it when it starts its browser, and an exact origin never matches in practice. A port the node found for `--remote-debugging-port=0` is the one listener of the browser's own process; if it were a wrong service, View opens that service's page, which the person sees. Reopen only if a real case shows otherwise.
 - **Fix the `allow_origins` comment in `schema/agora/v1/open_url.proto`** (ADR-0196 D3, t-11594): it says a window offers View "for `*` or its own origin"; View is for `*` only now. A comment only, but the schema directory needs the maintainer's OK: do it with the next schema step.
+- **Windows confinement fails under a folder whose ACLs give the user no WRITE_OWNER** (t-11636, found on WHITE, 2026-12-21). The
+  confinement labels the agent's folders Low, which needs WRITE_OWNER on each. WHITE's `D:\Codebox` tree carries explicit ACLs (a
+  `CodexSandboxUsers` group, the user reaching it only through `Authenticated Users:(M)`), so `Confinement::new` fails there with
+  `LabelFailed` (PermissionDenied), for the node's own start and the kept one alike; the same tree copied to `%TEMP%` confines fine.
+  Wanted: `agora doctor` names the missing right and the folder, and the refusal the window shows says which folder. No change to
+  WHITE's ACLs (the leader).

@@ -1039,6 +1039,13 @@ pub struct KeptConfinement {
     token: HolderToken,
 }
 
+// SAFETY: as conpty's `Inner`, which holds the node's own start's `Confinement`: the SIDs, ACLs and handles inside are owned by this
+// value and are process-wide (no thread affinity); it is moved between threads, never shared, and has no interior mutability. Its drop
+// (agent-249's M3, read in `Confinement::drop`), which the node runs on a thread of its own ("kept-end"), uses no thread token, no
+// impersonation, no thread-local and no COM: it takes the ledger's named mutex and releases it within the same call (a mutex is owned
+// by the thread that took it), changes security on paths and on window station and desktop handles, and frees its SIDs and token.
+unsafe impl Send for KeptConfinement {}
+
 impl std::fmt::Debug for KeptConfinement {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("KeptConfinement")
@@ -1128,6 +1135,66 @@ impl KeptConfinement {
             crate::winconfine::KeptJobState::Unknown(kind) => Err(io::Error::new(kind, "kept job")),
         }
     }
+
+    /// The Git file variables the node's own confined start adds to the agent's environment (conpty's start, from the confinement's
+    /// Git file): a kept start's request carries them too, so the agent the holder makes gets the same environment. Empty without one.
+    pub fn git_config_env(&self) -> Vec<(String, String)> {
+        self.confinement
+            .git_config()
+            .map(|file| crate::git_config_env(file).to_vec())
+            .unwrap_or_default()
+    }
+
+    /// ADR-0050 Amendment D for a kept start (agent-249's 4b plan): the hook settings grant of this agent, on the node's checked copies
+    /// of the suspended agent and its job (`copies`), recorded for `holder` (the link's pinned pid and start time) and the kept job
+    /// `job_name`. The caller keeps the agent suspended until this succeeded; a refusal is told by [`crate::hook_grant_refused`], as for
+    /// the node's own start.
+    pub fn grant_hook_settings(
+        &self,
+        request: &crate::HookSettings,
+        copies: &KeptCopies,
+        holder: (u32, u64),
+        job_name: &str,
+    ) -> io::Result<KeptGrant> {
+        crate::winconfine::grant_hook_settings_kept(
+            self.sid(),
+            request,
+            copies.process.0,
+            copies.job.0,
+            holder,
+            job_name,
+        )
+        .map(KeptGrant)
+        .map_err(crate::hook_grant_refusal)
+    }
+}
+
+/// The hook settings grant of a kept start ([`KeptConfinement::grant_hook_settings`]). Dropping it changes nothing: the grant is the kept
+/// agent's until [`Self::take_back`] proves its job over, or the sweep at the holder's end takes it back.
+pub struct KeptGrant(crate::winconfine::KeptStartGrant);
+
+// SAFETY: as `KeptConfinement`: owned, process-wide handles and paths, moved between threads, never shared. `KeptStartGrant` has no
+// drop of its own: its fields close their handles and free their paths, with no thread token, thread-local or COM (agent-249's M3).
+unsafe impl Send for KeptGrant {}
+
+impl std::fmt::Debug for KeptGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the job's name or the journal's path (agent-249's 4b B+C read, M3).
+        f.write_str("KeptGrant")
+    }
+}
+
+impl KeptGrant {
+    /// The node's take-back once the kept agent ended while it runs: `WouldBlock` while a process is left in its job (ask again), any
+    /// other error when it cannot be told (the grant stays, for the sweep at the holder's end).
+    pub fn take_back(&self) -> io::Result<()> {
+        self.0.take_back()
+    }
+}
+
+/// Whether this node may ask its holder for a kept confined start (ADR-0160 Amendments C and D): Windows, with its confinement on.
+pub fn holder_keeps_start() -> bool {
+    crate::HOLDER_KEEPS_START && crate::winconfine::enabled()
 }
 
 /// `NotFound` unless `holder` (the link's pinned holder) still runs and started at `holder_start`, read through its own handle: a holder

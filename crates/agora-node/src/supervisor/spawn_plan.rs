@@ -405,9 +405,27 @@ fn spawn_planned(
     // ADR-0160 Amendment A: a confined terminal agent asks the holder to run its step first; the holder keeps it (it outlives the
     // node), or it cannot (`NotHere`) and the node started it itself in the same start, or the start failed.
     let mut here = None;
+    // ADR-0160 Amendments C and D (t-11636 slice 4b, dormant behind `kept::KEPT_START`): on Windows the holder keeps a confined agent
+    // it started under the node's token. `NotTried` (not asked, or confirmed gone) goes on as before.
     if let Some(hub) = confined_holder
         .as_ref()
         .filter(|_| kind != crate::manifests::SHELL_KIND)
+    {
+        match Supervisor::launch_kept_confined(hub, terminal, &id, &cfg, folder) {
+            super::lifecycle::HeldConfined::Kept(t) => {
+                return Ok((*t)
+                    .with_launch_file(launch_file)
+                    .scoped(scoped)
+                    .with_run_tokens(report_token, open_only)
+                    .with_host_protocol(host_protocol));
+            }
+            super::lifecycle::HeldConfined::Here(started) => here = Some(started),
+            super::lifecycle::HeldConfined::NotTried => {}
+        }
+    }
+    if let Some(hub) = confined_holder
+        .as_ref()
+        .filter(|_| here.is_none() && kind != crate::manifests::SHELL_KIND)
     {
         match Supervisor::launch_held_confined(hub, terminal, &id, &cfg, folder) {
             super::lifecycle::HeldConfined::Kept(t) => {
