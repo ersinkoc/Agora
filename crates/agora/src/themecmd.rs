@@ -264,6 +264,8 @@ mod tests {
         Body(u16, String, Vec<u8>),
         /// A byte every 50 ms, for ever (a server that never finishes).
         Drip,
+        /// The inner answer after a pause: a server that is slow to start, as a loaded test machine is.
+        After(Duration, Box<Answer>),
     }
 
     fn ok(body: &str) -> Answer {
@@ -287,7 +289,13 @@ mod tests {
                     let req = String::from_utf8_lossy(&got[..n]).to_string();
                     let path = req.split(' ').nth(1).unwrap_or("").to_string();
                     seen.lock().unwrap().push(path.clone());
-                    match answers.get(&path).cloned() {
+                    let mut answer = answers.get(&path).cloned();
+                    while let Some(Answer::After(pause, inner)) = answer {
+                        std::thread::sleep(pause);
+                        answer = Some(*inner);
+                    }
+                    match answer {
+                        Some(Answer::After(..)) => {}
                         Some(Answer::Body(status, headers, body)) => {
                             let _ = s.write_all(
                                 format!(
@@ -340,12 +348,17 @@ mod tests {
         }
     }
 
+    /// For the cases that end on a limit: a step that a slow start on a loaded machine (the index of `/slowtheme`, which the test
+    /// delays by `LATE`) does not use up, so the limit that ends the case is the one under test (the theme's), never the index's.
     fn quick() -> Limits {
         Limits {
-            step: Duration::from_millis(300),
-            deadline: Duration::from_millis(900),
+            step: Duration::from_secs(2),
+            deadline: Duration::from_secs(3),
         }
     }
+
+    /// How long the index of the slow-theme case is held before it answers (about a loaded machine's worst start).
+    const LATE: Duration = Duration::from_millis(700);
 
     fn say() -> Say {
         Say(Catalog::english())
@@ -487,7 +500,7 @@ mod tests {
         a.insert("/slow/index.json".to_string(), Answer::Drip);
         a.insert(
             "/slowtheme/index.json".to_string(),
-            ok(&index(vec![entry("night", 3, NIGHT)])),
+            Answer::After(LATE, Box::new(ok(&index(vec![entry("night", 3, NIGHT)])))),
         );
         a.insert("/slowtheme/themes/night.json".to_string(), Answer::Drip);
         a.insert(
@@ -559,7 +572,17 @@ mod tests {
             );
         }
         // The redirect's target was never asked.
-        assert!(other_asked.lock().unwrap().is_empty());
+        // What the redirect pointed at: its index. Anything else that reaches that port is not the update's (a stray client of this
+        // machine, which on a desktop probes the ports a test has just opened, sent a TLS hello there in 4 of 4 runs of 6 s).
+        assert!(
+            !other_asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == "/index.json"),
+            "{:?}",
+            other_asked.lock().unwrap()
+        );
         // Plain http to another machine is refused before anything is fetched.
         assert_eq!(
             theme_catalog::update(&store, "http://example.com/index.json", roomy(), check, 30)
