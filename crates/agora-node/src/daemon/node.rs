@@ -647,6 +647,9 @@ impl Node {
         // ADR-0089, ADR-0104 C1: the chat history of structured agents on this node's disk; the agents taken up from the holder get
         // theirs back before anything they wrote meanwhile is read (that happens in the supervision tick, which starts below).
         let chat = Arc::new(crate::chat::ChatBoard::saving(transcripts));
+        // ADR-0197. The runner is local even when no hub is connected.
+        let runner = Arc::new(crate::jobs::Runner::new());
+        mesh.set_jobs(runner, Arc::clone(&chat), &events);
         events.set_activity(Arc::new(crate::activity::Activity::new(Arc::clone(&chat))));
         for (id, _) in &taken_up {
             chat.seed_from_disk(id, now_ms());

@@ -5622,6 +5622,26 @@ mod server_tests {
         }
         struct Fixture(AtomicBool);
         impl jobs::Service for Fixture {
+            fn snapshot(&self) -> Vec<agora_protocol::v1::JobChanged> {
+                vec![]
+            }
+
+            fn cancel_owner(&self, id: crate::jobs::JobId) -> Result<(), Error> {
+                if id != [1; 16] {
+                    return Err(Error::new(ErrorCode::JobUnknown));
+                }
+                self.0.store(true, Ordering::Release);
+                Ok(())
+            }
+            fn tail(
+                &self,
+                _: crate::jobs::JobId,
+            ) -> Result<agora_protocol::v1::JobTailReadResult, Error> {
+                Ok(agora_protocol::v1::JobTailReadResult {
+                    tail: "fixture".into(),
+                    cut: true,
+                })
+            }
             fn enabled(&self) -> bool {
                 true
             }
@@ -5735,6 +5755,9 @@ mod server_tests {
             agora_mesh::mcp::tool_result_value(&v["result"]).unwrap()["state"],
             "cancelled"
         );
+        assert_eq!(server.job_tail([1; 16]).unwrap().tail, "fixture");
+        assert!(server.cancel_job([2; 16]).is_err());
+        assert!(server.cancel_job([1; 16]).is_ok());
         drop((a, other, server));
         let _ = std::fs::remove_dir_all(dir);
     }

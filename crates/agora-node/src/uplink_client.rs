@@ -1752,19 +1752,19 @@ fn flow_many_capability(mesh: bool) -> Option<&'static str> {
     mesh.then_some(agora_protocol::handshake::FLOW_MANY_V1)
 }
 
-/// ADR-0191 (t-11005): the refusal of a writer's `FlowCheckEnd` on a link whose Welcome did not agree `flow.check_end.v1`
-/// (`protocol.capability_missing`); `None` for any other request, or once the link agreed it. A refused end never reaches the mesh.
-fn check_end_not_agreed(req: &CommandRequest, agreed: &[String]) -> Option<CommandResponse> {
-    let check_end = agora_protocol::handshake::FLOW_CHECK_END_V1;
-    if !matches!(
-        &req.command,
-        Some(command_request::Command::FlowCheckEnd(_))
-    ) || agreed.iter().any(|c| c == check_end)
-    {
+/// Refuse commands before local dispatch on a link that did not agree their capability.
+fn command_not_agreed(req: &CommandRequest, agreed: &[String]) -> Option<CommandResponse> {
+    use command_request::Command;
+    let needed = match req.command.as_ref()? {
+        Command::FlowCheckEnd(_) => agora_protocol::handshake::FLOW_CHECK_END_V1,
+        Command::JobCancel(_) | Command::JobTailRead(_) => agora_protocol::handshake::JOB_V1,
+        _ => return None,
+    };
+    if agreed.iter().any(|c| c == needed) {
         return None;
     }
     let error = agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolCapabilityMissing)
-        .with("capability", check_end);
+        .with("capability", needed);
     Some(CommandResponse {
         request_id: req.request_id.clone(),
         result: Some(command_response::Result::Err(error.to_info())),
@@ -1860,6 +1860,10 @@ where
     };
     let mut posts = Posts::default();
     let mut capabilities = CAPABILITIES.to_vec();
+    let jobs_enabled = mesh.as_ref().is_some_and(|m| m.jobs_enabled());
+    if jobs_enabled {
+        capabilities.push(agora_protocol::handshake::JOB_V1);
+    }
     let has_handoffs = mesh.as_ref().is_some_and(|mesh| mesh.has_handoffs());
     if has_handoffs {
         capabilities.push(agora_protocol::handshake::TASK_HANDOFF_V1);
@@ -2155,6 +2159,15 @@ where
     }
     if let Some(m) = &mesh {
         m.hub_welcomed(&welcome.capabilities);
+        if jobs_enabled
+            && welcome
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::JOB_V1)
+        {
+            let (mesh, events) = (Arc::clone(m), Arc::clone(sink));
+            tokio::task::spawn_blocking(move || mesh.restate_jobs(&events));
+        }
     }
     // ADR-0161: the agents' activity lines go only to a hub that agreed. This link's pacer starts with nothing sent, so its first look
     // sends every line there is (the resend at each welcome). The look (the chat board's lock, the redaction) runs off this loop, every
@@ -2675,7 +2688,7 @@ where
                     }
                     // ADR-0191 (t-11005): the writer's end of a check is taken only on a link that agreed `flow.check_end.v1` (the hub
                     // sends it to no other); below, with the shared project's flow, it ends exactly that check.
-                    if let Some(refused) = check_end_not_agreed(&req, &welcome.capabilities) {
+                    if let Some(refused) = command_not_agreed(&req, &welcome.capabilities) {
                         let _ = answers_tx.send(refused);
                         continue;
                     }
@@ -5205,7 +5218,7 @@ mod tests {
         let Some(CommandResponse {
             request_id,
             result: Some(command_response::Result::Err(info)),
-        }) = check_end_not_agreed(&end, &[FLOW_SHARED_V1.to_string()])
+        }) = command_not_agreed(&end, &[FLOW_SHARED_V1.to_string()])
         else {
             panic!("expected a refusal");
         };
@@ -5217,7 +5230,7 @@ mod tests {
                 FLOW_CHECK_END_V1.into()
             ))
         );
-        assert!(check_end_not_agreed(
+        assert!(command_not_agreed(
             &end,
             &[FLOW_SHARED_V1.to_string(), FLOW_CHECK_END_V1.to_string()]
         )
@@ -5226,7 +5239,21 @@ mod tests {
             command: Some(command_request::Command::FlowCheckRun(Default::default())),
             ..Default::default()
         };
-        assert!(check_end_not_agreed(&other, &[]).is_none());
+        assert!(command_not_agreed(&other, &[]).is_none());
+        for cmd in [
+            command_request::Command::JobCancel(agora_protocol::v1::JobCancel::default()),
+            command_request::Command::JobTailRead(agora_protocol::v1::JobTailRead::default()),
+        ] {
+            let req = CommandRequest {
+                command: Some(cmd),
+                ..Default::default()
+            };
+            assert!(command_not_agreed(&req, &[]).is_some());
+            assert!(
+                command_not_agreed(&req, &[agora_protocol::handshake::JOB_V1.to_string()])
+                    .is_none()
+            );
+        }
     }
 
     #[test]

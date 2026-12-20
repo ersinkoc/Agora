@@ -1268,3 +1268,22 @@ JSON-RPC batch is invalid. Cancelling the request or disconnecting drops the wai
 Only `job_cancel` requests cancellation of the job. A wait for an unknown job or another agent's job returns
 `job.unknown`.
 The connection checks pending waits without blocking on each pass through its loop. Its idle read timeout is 100 ms.
+
+The runner answers status with `job_id` and `state` (`waiting`, `running`, `done`, `ended` or `cancelled`).
+A waiting job includes its position and, when known, `waits_for` (`slot`, `cpu`, `memory` or `exclusive`).
+The answer includes `started_ms`, `exit`, `duration_ms`, `memory_peak_bytes`, `cpu_ms`, `tail` and `log` when
+available. A status query for another agent's job returns an empty list. Cancellation is limited to the submitting
+agent. Errors use `job.unknown`, `job.not_yours`, `job.limit` or `job.refused` with a fixed reason code.
+
+A completion enters only its agent's local inbox as `job_done`. Its body is JSON with status fields excluding the
+log path. A tail is an untrusted JSON string marked `tail_untrusted: true`. The runner replaces known secret values
+before taking the last 4 KiB on a character boundary. The node applies a second redaction pass before sending
+or saving the tail. This is best effort. A token unknown to the node may still appear.
+The notice follows the existing wake policy for idle agents. It cannot itself resume
+a dormant agent, cause an overdue notice, or send output into the hub event stream.
+
+An active inbox keeps at most 20 completions within its ordinary ring. It uses the same private per-run files and
+read marks as other local inbox items. The node holds unread completions between runs in memory for the same
+ledger identity (node, agent and first run), up to 20 per identity and 256 total. On overflow the oldest item in
+a largest queue goes first. Forgetting the agent drops its held mail. After a node restart a surviving run gets
+its saved inbox, and jobs interrupted by the restart are reported by the runner.

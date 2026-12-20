@@ -755,6 +755,13 @@ impl EventSink {
         }
     }
 
+    /// Job events contain only the public view. As for task titles, redact the
+    /// free-form note before the event enters the durable log.
+    pub(crate) fn report_job(&self, mut job: v1::JobChanged) {
+        self.redact_task_text(&mut job.note, crate::jobs::MAX_NOTE);
+        self.record(Body::JobChanged(job));
+    }
+
     pub(super) fn record(&self, body: Body) {
         self.record_as(body, true);
     }

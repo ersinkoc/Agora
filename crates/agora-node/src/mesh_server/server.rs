@@ -3222,6 +3222,9 @@ impl MeshServer {
         {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             mesh.join(info, now_ms());
+            if let Some(owner) = self.job_identity(&id) {
+                mesh.bind_job_inbox(owner);
+            }
             // t-6454: a card it held that the board set aside at start is its no longer.
             let mut claims = self.aside_claims.lock().unwrap_or_else(|e| e.into_inner());
             claims.retain(|(holder, task)| {

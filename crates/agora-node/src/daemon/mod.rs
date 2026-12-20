@@ -110,6 +110,7 @@ fn node_announcer(
         if let Some(mesh) = mesh.as_ref().and_then(std::sync::Weak::upgrade) {
             restate_unread(ev, &mesh, &views);
             restate_reach(ev, &mesh, &views);
+            mesh.restate_jobs(ev);
         }
         approvals.announce_waiting(|p| ev.approval_requested(p));
         for (e, resumable) in &interrupted {

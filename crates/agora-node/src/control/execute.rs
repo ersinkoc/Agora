@@ -13,6 +13,23 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
     answer
 }
 
+fn job_target<'a>(
+    ctx: &'a ControlContext,
+    node: &str,
+    job: &[u8],
+) -> Result<(&'a crate::mesh_server::MeshServer, crate::jobs::JobId), Error> {
+    if node.is_empty() || node != ctx.node_id {
+        return Err(invalid("node_id"));
+    }
+    let id = job.try_into().map_err(|_| invalid("job_id"))?;
+    let mesh = ctx
+        .mesh
+        .as_deref()
+        .filter(|m| m.jobs_enabled())
+        .ok_or_else(|| capability_missing(agora_protocol::handshake::JOB_V1))?;
+    Ok((mesh, id))
+}
+
 fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
     use v1::command_ok::Result as Ok_;
     // ADR-0104 O2: a node that is stopping runs nothing more; it is going offline.
@@ -1035,6 +1052,19 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 })),
             })
         }
+        Cmd::JobCancel(q) => {
+            let (mesh, id) = job_target(ctx, &q.node_id, &q.job_id)?;
+            mesh.cancel_job(id)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::Empty(v1::Empty {})),
+            })
+        }
+        Cmd::JobTailRead(q) => {
+            let (mesh, id) = job_target(ctx, &q.node_id, &q.job_id)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::JobTail(mesh.job_tail(id)?)),
+            })
+        }
         Cmd::AgentStop(a) => {
             let id = AgentId::new(a.agent_id.clone());
             // ADR-0057: its helpers (and theirs) first, when asked; found before the parent stops.
@@ -1739,6 +1769,7 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
     // t-6322 (ADR-0167 Amendment B): a forgotten agent is never resumed for mail: what was kept for it goes.
     if let Some(mesh) = &ctx.mesh {
         mesh.forget_dormant(&id);
+        mesh.forget_job_inbox(&id);
     }
     // Written, and the files removed, after the lock is let go (no disk work under the supervisor's lock). No take-up comes meanwhile
     // (that happens only as the node starts) and no resume (the ledger no longer offers the agent).
