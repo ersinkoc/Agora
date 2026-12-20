@@ -85,6 +85,14 @@ export function flowRefusal(error: unknown): string {
   return (code && refusalKey(code)) || 'flow-setup-failed';
 }
 
+/** What a refused FlowEnable or FlowStop rejects with: its words key, or for a code the window has no words of its own for, the refusal
+ *  itself, so the dialog can say it in the shared error words with its parameters (t-11979: a machine that cannot read a trust file
+ *  names itself and the file). */
+export function flowRefused(error: unknown): unknown {
+  const key = flowRefusal(error);
+  return key === 'flow-setup-failed' && typeof error === 'object' && error !== null ? error : key;
+}
+
 export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string }> {
   changes?: ReadonlyMap<string, FlowChangedV>;
   boards: readonly { projectId: string; project?: string; writer?: { id: string }; teamWriter?: string | null; folders: readonly { nodeId: string }[];
@@ -213,7 +221,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     ...(send && o.owner ? {
       stop: async (key: string, sha: string, taskId?: string) => {
         const { projectId, writer } = flowKeyParts(key);
-        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw flowRefusal(e); }
+        try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw flowRefused(e); }
       },
     } : {}),
     ...(send && o.owner && sign ? {
@@ -246,12 +254,12 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
           }
           const enable = await signSpecialist({ ...request, pins: r.specialists.pins });
           if (!enable) throw 'flow-setup-failed';
-          try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw flowRefusal(e); }
+          try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw flowRefused(e); }
           return;
         }
         const enable = await sign(request);
         if (!enable) throw 'flow-setup-failed';
-        try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw flowRefusal(e); }
+        try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw flowRefused(e); }
       },
     } : {}),
   };

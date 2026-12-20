@@ -5,6 +5,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import type { Device } from './approval';
+import { refusalWords } from './errorText';
 import type { CommandBody } from './live';
 import { signProjectSettings } from './quotaShare';
 import { num } from './view';
@@ -34,6 +35,13 @@ export function projectQuotaFailureKey(error: unknown): string {
     default: return 'project-quota-failed';
   }
 }
+
+/** A refused read or change as the dialog keeps it: its key, and what the hub answered (t-11979). */
+export interface ProjectQuotaRefused { key: string; refusal?: unknown }
+export const projectQuotaRefused = (error: unknown): ProjectQuotaRefused => ({ key: projectQuotaFailureKey(error), refusal: error });
+/** Its words: the key's, or for a code with none of its own here the shared error words with its parameters (a machine that cannot read
+ *  a trust file names itself and the file). */
+export const projectQuotaRefusedWords = (r: ProjectQuotaRefused): string => refusalWords(r.key, 'project-quota-failed', r.refusal);
 
 /** Read and change; each resolves to the settings now in force, or rejects with the refusal's code (`{ code }`). */
 export interface ProjectQuotaAccess {

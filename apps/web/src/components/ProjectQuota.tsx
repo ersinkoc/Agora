@@ -8,14 +8,15 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import { projectQuotaFailureKey, typedRoutes, type ProjectQuota, type ProjectQuotaAccess } from '../net/projectQuota';
+import { projectQuotaRefused, typedRoutes, type ProjectQuota, type ProjectQuotaAccess, type ProjectQuotaRefused } from '../net/projectQuota';
 import type { QuotaViewAccess } from '../net/quotaView';
 import { ProjectQuotaViewSection } from './ProjectQuotaView';
 import { isRoute, MAX_ROUTES } from '../net/quotaShare';
 import { Icon } from './Icon';
 import { Button, Callout, Toggle } from './kit';
+import { sharedRefusal } from '../net/errorText';
 
-type Phase = { kind: 'loading' } | { kind: 'ready'; kept: ProjectQuota } | { kind: 'failed'; key: string };
+type Phase = { kind: 'loading' } | { kind: 'ready'; kept: ProjectQuota } | { kind: 'failed'; refused: ProjectQuotaRefused };
 
 // ADR-0156 slice 2 (t-2155): with the hub's view (`view`), what the project sees now is shown under the settings in force while sharing is on.
 export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: { access: ProjectQuotaAccess; view?: QuotaViewAccess; projectId: string; name: string; onClose: () => void }) {
@@ -23,7 +24,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
   const [share, setShare] = useState(false);
   const [routes, setRoutes] = useState('');
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string>();
+  const [refused, setRefused] = useState<ProjectQuotaRefused>();
   const [saved, setSaved] = useState(false);
   const gen = useRef(0);
   const savingRef = useRef(false);
@@ -41,7 +42,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
       setPhase({ kind: 'ready', kept });
       setShare(kept.share);
       setRoutes(kept.routes.join(' '));
-    }, (e: unknown) => { if (gen.current === mine) setPhase({ kind: 'failed', key: projectQuotaFailureKey(e) }); });
+    }, (e: unknown) => { if (gen.current === mine) setPhase({ kind: 'failed', refused: projectQuotaRefused(e) }); });
     return () => { gen.current++; savingRef.current = false; };
   }, [access, projectId]);
 
@@ -64,7 +65,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
         setShare(fresh.share);
         setRoutes(fresh.routes.join(' '));
         setSaved(false);
-        setRefused('project-quota-failed-changed');
+        setRefused({ key: 'project-quota-failed-changed' });
         return;
       }
       const now = await access.set(projectId, share, typed);
@@ -74,7 +75,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
       setRoutes(now.routes.join(' '));
       setSaved(true);
     } catch (e) {
-      if (gen.current === mine) setRefused(projectQuotaFailureKey(e));
+      if (gen.current === mine) setRefused(projectQuotaRefused(e));
     } finally {
       if (gen.current === mine) { savingRef.current = false; setBusy(false); }
     }
@@ -92,7 +93,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
         </div>
         <div className="grid min-h-0 gap-4 overflow-y-auto px-5 py-4">
           {phase.kind === 'loading' && <p className="muted m-0" role="status">{t('project-quota-loading')}</p>}
-          {phase.kind === 'failed' && <Callout tone="danger" icon="warn" title={t(phase.key)} alert />}
+          {phase.kind === 'failed' && <QuotaRefused refused={phase.refused} />}
           {kept && <>
             <div className="flex items-start gap-3">
               <div className="grid min-w-0 flex-1 gap-0.5">
@@ -113,7 +114,7 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
                   ? <p id={routesNoteId} role="alert" className="m-0 text-caption text-danger">{t('project-quota-routes-too-many', { max: MAX_ROUTES })}</p>
                   : <p id={routesNoteId} className="m-0 text-caption text-muted">{t('project-quota-routes-note')}</p>}
             </div>
-            {refused && <Callout tone="danger" icon="warn" title={t(refused)} alert />}
+            {refused && <QuotaRefused refused={refused} />}
             {saved && !refused && <p role="status" className="m-0 text-caption text-muted">{t('project-quota-saved')}</p>}
             {view && kept.share && <div className="grid gap-2 border-t border-line pt-4">
               <span className="font-medium">{t('quota-view-title')}</span>
@@ -128,4 +129,12 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
+}
+
+/** A refused load or save: the window's own sentence as the callout's title, or for a code it has no words for, a short title over the
+ *  shared error words (t-11979). */
+function QuotaRefused({ refused }: { refused: ProjectQuotaRefused }) {
+  const shared = sharedRefusal(refused.key, 'project-quota-failed', refused.refusal);
+  if (shared) return <Callout tone="danger" icon="warn" title={t('project-quota-failed-title')} alert>{shared}</Callout>;
+  return <Callout tone="danger" icon="warn" title={t(refused.key)} alert />;
 }

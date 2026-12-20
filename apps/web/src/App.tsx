@@ -63,7 +63,7 @@ import { signUpdate, type UpdateActions } from './net/nodeUpdate';
 import { HUB_RESTART_PLAIN_CAPABILITY, signRestart } from './net/nodeRestart';
 import { signRemoteAccess } from './net/remoteAccess';
 import { demoEverything, demoEverythingActions, demoHubRelease, demoRelease, demoUpdate, demoUpdateActions, withDemoUpdates } from './demoUpdate';
-import { approvalFailureKey, indexedDbStore, isUntrustedRefusal, remoteStartFailureKey, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type RemoteGrantChoice } from './net/approval';
+import { approvalNotice, indexedDbStore, isUntrustedRefusal, noticeWords, NO_REMOTE_GRANT, signApproval, signRemoteStart, signStart, thisDevice, newDevice, toHex, type Device, type Notice, type RemoteGrantChoice } from './net/approval';
 import { answerFields, answerPlan } from './net/always';
 import type { StartChoice } from './components/StartApproval';
 import { forgetSkipAnswer, forgetSkipCapable, isSkipCapable, recordSkipAnswer, signSkip, SKIP_ACTION } from './net/skipApproval';
@@ -370,7 +370,9 @@ export function App() {
   const [recordLater, setRecordLater] = useState<Set<string>>(new Set());
   const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
-  const [notice, setNotice] = useState<string | undefined>();
+  // The notice under the request (its key, and for a refused answer what the machine answered: t-11979).
+  const [notice, setNotice] = useState<Notice | undefined>();
+  const noticeShown = notice ? noticeWords(notice) : undefined;
   // t-6194: approvals whose answer was refused as untrusted (`approval.signature_invalid`), keyed by approval id -> node id.
   const [untrustedApprovals, setUntrustedApprovals] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [deviceFingerprint, setDeviceFingerprint] = useState<string | undefined>();
@@ -765,9 +767,9 @@ export function App() {
   // `always` (ADR-0101): the person pressed "Allow always"; sent so only for a request that offers it (`answerPlan`), never otherwise.
   // It says whether the answer went (Home's request cards re-arm at once after a failed one).
   const resolve = useCallback(async (a: ApprovalModel, approved: boolean, choice?: StartChoice, always = false): Promise<boolean> => {
-    if (!api || !device) { setNotice('approval-failed'); return false; }
+    if (!api || !device) { setNotice({ key: 'approval-failed' }); return false; }
     setNotice(undefined);
-    if (answerPlan(a, approved, always).scope === 'none') { setNotice('approval-scope-unavailable'); return false; }
+    if (answerPlan(a, approved, always).scope === 'none') { setNotice({ key: 'approval-scope-unavailable' }); return false; }
     // ADR-0119: a standing grant with a time ends on the window's clock; a machine whose clock is ahead past that end refuses the
     // answer as it refuses a bad signature, so that refusal is explained as the likely clock difference.
     const timed = !!(a.start?.remote && approved && (choice?.grant ?? 0) > 0 && (choice?.remote?.hours ?? 0) > 0);
@@ -777,8 +779,8 @@ export function App() {
       const helpersMayStart = !!(a.start && approved && choice?.nested);
       // ADR-0090 Amendment A: a switch to a mode that skips permission questions is signed over its own domain, only for a machine heard
       // to offer it and only in the shape the window expects; any other shape is never signed.
-      if (a.skipUnknown || (a.action === SKIP_ACTION && !a.skip)) { setNotice('skip-approval-unknown'); return false; }
-      if (a.skip && !isSkipCapable(a.node)) { setNotice('skip-approval-other-window'); return false; }
+      if (a.skipUnknown || (a.action === SKIP_ACTION && !a.skip)) { setNotice({ key: 'skip-approval-unknown' }); return false; }
+      if (a.skip && !isSkipCapable(a.node)) { setNotice({ key: 'skip-approval-other-window' }); return false; }
       // ADR-0101: an "always" answer over its own bytes with scope ALWAYS; any other over its own message, with no scope.
       // ADR-0119: a start another machine asked for is decided over v4; "more like this" is a standing grant (its N, and whether the
       // helpers may ask too), signed field by field. The local grant fields stay 0 there.
@@ -797,7 +799,7 @@ export function App() {
           : a.start
             ? signStart(device, a.node, a.localId, approved, helperGrant, helpersMayStart, a.detail)
             : signApproval(device, a.node, a.localId, approved, a.signedDetail ? { action: a.action, detail: a.detail } : undefined)));
-      if (!fields) { setNotice('approval-scope-unavailable'); return false; }
+      if (!fields) { setNotice({ key: 'approval-scope-unavailable' }); return false; }
       const { signature } = fields;
       // What this window answered, kept before the answer goes so a switch applied at once is still known as approved here.
       if (a.skip) recordSkipAnswer(a.id, { approved, agent: `${a.node}/${a.skip.agent}`, option: a.skip.option, value: a.skip.value });
@@ -812,7 +814,7 @@ export function App() {
       forgetSkipAnswer(a.id);
       const code = refusalCode(e, 'ApprovalResolve');
       if (isUntrustedRefusal(code, timed)) setUntrustedApprovals((m) => new Map(m).set(a.id, a.node));
-      else setNotice(remoteStartFailureKey(code, timed));
+      else setNotice(approvalNotice(e, timed));
       return false;
     }
   }, [api, device]);
@@ -1777,7 +1779,7 @@ export function App() {
       if (palette) { paletteOrigin.current = undefined; setPalette(false); } else openPalette();
     } },
     'clipboard.open': hub ? { run: () => {
-      if (!clipboard) { setNotice('clipboard-window-local-only'); return; }
+      if (!clipboard) { setNotice({ key: 'clipboard-window-local-only' }); return; }
       clipboardTarget.current = palette ? paletteOrigin.current : focusedClipboardTarget();
       paletteOrigin.current = undefined;
       setClipboardDenied(false);
@@ -2086,28 +2088,28 @@ export function App() {
           bottom={phoneDetails === 'board' || (phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined) ? <PhoneBar current={phoneDetails === 'board' ? 'projects' : 'chat'} needs={phoneNeeds} /> : undefined} />
         : phoneOffice ? <PhoneOffice onBack={() => go(backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
           fleet: agents, machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], approvals: approvalsNow, boards: boardList,
-          messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: notice ? t(notice) : undefined,
+          messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
         }} />
         : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} agents={agents} preferredNode={previewFrom.current.node} />
         : current !== undefined && phone
-        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
+        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
           source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           {...(previews ? { previews, onPreview: openPhonePreview } : {})}
           onClipboard={() => { clipboardFrom.current = hash; go(PHONE_DETAILS.clipboard); }} />
         : current !== undefined
-        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
+        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} onResolve={answerRequest} notice={noticeShown} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
           cpuCount={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.machine?.cpuCount ?? 0 : 0} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')}
           {...(previews ? { previews, machines: live ? machines(live) : hub ? [] : demo?.demoMachines ?? [], onPreview: () => { toWindow(); requestPanel('preview'); } } : {})} />
         : phone
-        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
+        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
           link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
         : <Console agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
-          onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
+          onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={noticeShown} link={hub ? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}

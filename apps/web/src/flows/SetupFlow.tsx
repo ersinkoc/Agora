@@ -7,14 +7,14 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ReviewConfirm, reviewRefusal } from '../components/BoardReviewSwitch';
 import { restoreDialogFocus, type DialogReturnFocus } from '../components/kit/dialogFocus';
 import { Icon } from '../components/Icon';
-import { Button, SegmentedControl } from '../components/kit';
+import { Button, Callout, SegmentedControl } from '../components/kit';
 import { t } from '../i18n';
 import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import { hubNow } from '../net/hubClock';
 import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { commandLine, flowOverlap, slotWord, type Flow, type FlowBinding } from './flow';
-import { errorText } from '../net/errorText';
+import { errorText, sharedRefusal } from '../net/errorText';
 import { checksByHolder } from './flowCheckHolders';
 import { edgeAt, edgeKeysOf, type EdgePath } from './flowEdit';
 import { readFlow, type FlowError } from './flowRead';
@@ -303,7 +303,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const turningReviewRef = useRef(false);
   const reviewGen = useRef(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  // Why the flow was not started: a words key, and for a refusal with no words of its own here what the machine answered (t-11979).
+  const [error, setError] = useState<{ key: string; refusal?: unknown }>();
   const locked = busy || !!pendingSign;
   const clearPending = () => { signSeq.current++; setPendingSign(undefined); };
   useEffect(() => {
@@ -453,7 +454,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     sha256Hex(bytes).then((sha) => {
       if (signSeq.current !== seq) return;
       setPendingSign((cur) => (cur === snap ? { ...cur, sha8: sha.slice(0, 8) } : cur));
-    }, () => { if (signSeq.current === seq) { clearPending(); setError('flow-setup-failed'); } });
+    }, () => { if (signSeq.current === seq) { clearPending(); setError({ key: 'flow-setup-failed' }); } });
   };
   const signAndStart = () => {
     if (!pendingSign || !pendingSign.sha8 || !source.enable || busy || signingRef.current) return;
@@ -464,7 +465,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       || snap.specialists.pins.some(p => !confirmedSpecialist(p, snap.bindings, latest, specialties?.names))));
     if (changed || nowMs - snap.issuedAtMs > CONFIRM_MAX_AGE_MS) {
       clearPending();
-      setError(changed ? 'flow-refused-team-changed' : 'flow-sign-stale');
+      setError({ key: changed ? 'flow-refused-team-changed' : 'flow-sign-stale' });
       return;
     }
     signingRef.current = true;
@@ -479,7 +480,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       () => { if (mountedRef.current && enableGen.current === mine) onClose(); },
       (e: unknown) => {
         if (!mountedRef.current || enableGen.current !== mine) return;
-        signingRef.current = false; setBusy(false); clearPending(); setError(typeof e === 'string' ? e : 'flow-setup-failed');
+        signingRef.current = false; setBusy(false); clearPending(); setError(typeof e === 'string' ? { key: e } : { key: 'flow-setup-failed', refusal: e });
       },
     );
   };
@@ -626,7 +627,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               </label>
             </div>
           </div>
-          {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
+          {error && <SetupRefused error={error} />}
           <div className="flow-setup__foot">
             {moreBelow && (
               <button type="button" className="flow-setup__scroll-cue" data-flow-scroll-cue=""
@@ -849,4 +850,12 @@ function Limit({ label, value, values, disabled, onChange, data, word }: {
     <select id={id} className="min-h-9 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm pointer-coarse:min-h-11" value={value} disabled={disabled} data-flow-limit={data}
       onChange={(e) => onChange(Number(e.target.value))}>{all.map((v) => <option key={v} value={v}>{word ? word(v) : v}</option>)}</select>
   </label>;
+}
+
+/** A refused start: the window's own short sentence, or for a code it has no words for, the shared error words (t-11979) in a danger
+ *  callout under a short title, so a long sentence reads as body text. */
+function SetupRefused({ error }: { error: { key: string; refusal?: unknown } }) {
+  const shared = sharedRefusal(error.key, 'flow-setup-failed', error.refusal);
+  if (shared) return <Callout tone="danger" icon="warn" title={t('flow-setup-failed-title')} alert>{shared}</Callout>;
+  return <p role="alert" className="m-0 text-sm text-danger">{t(error.key)}</p>;
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it } from 'vitest';
-import { languageReady, setLanguage } from '../i18n';
-import { errorText } from './errorText';
+import { languageReady, setLanguage, t } from '../i18n';
+import { errorText, refusalWords } from './errorText';
 
 // The Rust parity test ties this table to ErrorCode::ALL. Exercise the window's actual Fluent path too.
 const table = readFileSync('../../docs/specs/error-codes.md', 'utf8');
@@ -33,4 +33,17 @@ it('declines incomplete sentences, including a missing value in the middle', () 
   expect(errorText('adapter.permission_unanswerable')).toBeUndefined();
   expect(errorText('workspace.unknown')).toBeUndefined();
   expect(errorText('pair.limit', { seconds: 12 })).toContain('12 seconds');
+});
+
+it('says a refusal the window has no words of its own for in the shared words, its parameters made visible (t-11979)', () => {
+  setLanguage('en');
+  const refusal = { code: 'device.trust_file_unreadable', params: { node_id: 'lap\u202etop', file: 'device-revocations' } };
+  const words = refusalWords('approval-failed', 'approval-failed', refusal);
+  expect(words).toContain('device-revocations');
+  expect(words).not.toContain('\u202e');
+  expect(words).toContain('lap\\u{202e}top');
+  // Its own words win; and a code the shared words cannot say whole (a missing parameter) stays the general failure.
+  expect(refusalWords('approval-ran-out', 'approval-failed', refusal)).toBe(t('approval-ran-out'));
+  expect(refusalWords('approval-failed', 'approval-failed', { code: 'device.trust_file_unreadable', params: { file: 'device-revocations' } })).toBe(t('approval-failed'));
+  expect(refusalWords('approval-failed', 'approval-failed', 'gone')).toBe(t('approval-failed'));
 });

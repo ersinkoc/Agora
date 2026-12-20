@@ -1,7 +1,8 @@
 // Approvals are answered with a signature from this device's own key (ADR-0020, ADR-0028): ECDSA P-256 over the exact
 // message the node rebuilds (crates/agora-node/src/approvals.rs `signed_message`). The private key never leaves the
 // browser (non-extractable); the node only accepts it after its owner ran `agora node trust` with the public key.
-import { ROLE_REFUSAL } from './startRefusal';
+import { refusalWords } from './errorText';
+import { refusalCode, ROLE_REFUSAL } from './startRefusal';
 
 export function signedMessage(nodeId: string, approvalId: string, approved: boolean): Uint8Array {
   const enc = new TextEncoder();
@@ -176,6 +177,17 @@ export function approvalFailureKey(code: string | undefined): string {
     default: return 'approval-failed';
   }
 }
+
+/** The window's notice about an answer: its key, and for a refused answer what the machine answered (t-11979). */
+export interface Notice { key: string; refusal?: unknown }
+
+/** The notice for a refused answer (`ApprovalResolve`): `timed` as for `remoteStartFailureKey`. */
+export const approvalNotice = (error: unknown, timed: boolean): Notice =>
+  ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error });
+
+/** A notice in words: its key's, or for a refusal with no words of its own here the shared error words with its parameters (a machine
+ *  that cannot read a trust file names itself and the file). */
+export const noticeWords = (n: Notice): string => refusalWords(n.key, 'approval-failed', n.refusal);
 
 export function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
 import { visible } from '../../../net/hidden';
-import { projectQuotaFailureKey, useProjectQuotaAccess, type ProjectQuota } from '../../../net/projectQuota';
+import { projectQuotaRefused, projectQuotaRefusedWords, useProjectQuotaAccess, type ProjectQuota, type ProjectQuotaRefused } from '../../../net/projectQuota';
 import { toolName } from '../../../net/quota';
 import { isRoute, MAX_ROUTES } from '../../../net/quotaShare';
 import type { AllowedRoute } from '../../../net/quotaView';
@@ -31,8 +31,10 @@ export function PlanChips({ projectId, plans, allowed }: { projectId: string | u
   const access = useProjectQuotaAccess();
   const [kept, setKept] = useState<ProjectQuota | undefined>();
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string>();
-  const tooMany = refused === 'shell-usage-too-many';
+  // The refusal's key, and what the hub answered (t-11979: a code with no words of its own here is said in the shared error words).
+  const [refused, setRefused] = useState<ProjectQuotaRefused>();
+  const tooMany = refused?.key === 'shell-usage-too-many';
+  const said = (r: ProjectQuotaRefused) => tooMany ? t(r.key, { max: MAX_ROUTES }) : projectQuotaRefusedWords(r);
   const gen = useRef(0);
   // Set at once by a press, before the re-render disables the chips: two clicks in one tick start one press.
   const inFlight = useRef(false);
@@ -44,7 +46,7 @@ export function PlanChips({ projectId, plans, allowed }: { projectId: string | u
     setRefused(undefined);
     if (!access || !projectId) return undefined;
     const g = ++gen.current;
-    access.get(projectId).then((k) => { if (gen.current === g) setKept(k); }, (e: unknown) => { if (gen.current === g) setRefused(projectQuotaFailureKey(e)); });
+    access.get(projectId).then((k) => { if (gen.current === g) setKept(k); }, (e: unknown) => { if (gen.current === g) setRefused(projectQuotaRefused(e)); });
     return () => { gen.current++; };
   }, [access, projectId]);
 
@@ -53,14 +55,14 @@ export function PlanChips({ projectId, plans, allowed }: { projectId: string | u
     return <>
       {allowed.length === 0 ? <p className="shell-meta">{t('shell-usage-may-use-none')}</p>
         : <ul className="shell-usage__chips">{allowed.map((r) => <li key={`${r.route}\u0000${r.kind}`} aria-checked="true"><Icon name="check" className="size-3.5" />{visible(r.route)} · {toolName(r.kind)}</li>)}</ul>}
-      {refused && <p role="alert" className="shell-usage__refused">{t(refused)}</p>}
+      {refused && <p role="alert" className="shell-usage__refused">{said(refused)}</p>}
     </>;
   }
   const press = async (route: string) => {
     if (busy || inFlight.current) return;
     const g = gen.current;
     const before = kept;
-    if (!before.routes.includes(route) && new Set(before.routes).size >= MAX_ROUTES) { setRefused('shell-usage-too-many'); return; }
+    if (!before.routes.includes(route) && new Set(before.routes).size >= MAX_ROUTES) { setRefused({ key: 'shell-usage-too-many' }); return; }
     inFlight.current = true;
     setBusy(true);
     setRefused(undefined);
@@ -68,11 +70,11 @@ export function PlanChips({ projectId, plans, allowed }: { projectId: string | u
     try {
       const fresh = await access.get(projectId);
       if (gen.current !== g) return;
-      if (fresh.signedAt !== before.signedAt) { setKept(fresh); setRefused('project-quota-failed-changed'); return; }
+      if (fresh.signedAt !== before.signedAt) { setKept(fresh); setRefused({ key: 'project-quota-failed-changed' }); return; }
       const now = await access.set(projectId, fresh.share, toggled(fresh.routes, route));
       if (gen.current === g) setKept(now);
     } catch (e) {
-      if (gen.current === g) { setKept(before); setRefused(projectQuotaFailureKey(e)); }
+      if (gen.current === g) { setKept(before); setRefused(projectQuotaRefused(e)); }
     } finally {
       if (gen.current === g) { setBusy(false); inFlight.current = false; }
     }
@@ -86,6 +88,6 @@ export function PlanChips({ projectId, plans, allowed }: { projectId: string | u
         </button>;
       })}
     </div>
-    {refused && <p role="alert" className="shell-usage__refused">{tooMany ? t(refused, { max: MAX_ROUTES }) : t(refused)}</p>}
+    {refused && <p role="alert" className="shell-usage__refused">{said(refused)}</p>}
   </>;
 }

@@ -8,17 +8,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A team change, a start permission or a flow stop still says only "failed" for an unreadable trust file** (t-11979, 2026-12-20).
+  t-11979 says `device.trust_file_unreadable` {node_id, file} with the machine and the file for an answer to a request, a project's plan
+  limits and starting a flow (`refusalWords` in `net/errorText.ts`). Three surfaces still lose its parameters before their words:
+  `teamRefusal` (net/teamActions.ts) reaches ProjectTeam, PartRoleStart and LeaderMenu as a bare key their dialogs pass to `t()`;
+  `StartGrantAccess.set/end/stopStarted` (net/startGrant.ts) resolve to the code alone, so StartGrants' `failureText` calls `errorText`
+  without the parameters and falls back to its general sentence; FlowBoard's stop drops the refusal (`flow-stop-failed`). Keep the
+  refusal to render time there too, as the three above do.
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
   Both skip the final scope cleanup to preserve helpers serving other clients. Give shared helpers independent ownership
   outside the agent's scope. Before restoring cleanup, verify on Linux, Windows and macOS that stopping A leaves B served,
   new clients reuse the helper, the last client's exit ends it and A's exclusive processes are cleaned up.
 
-- **The window says only "failed" when a machine cannot read its revocations file** (agent-249's N2 on t-11955, 2026-12-20): an
-  owner-signed start, team, flow, quota or local-review change refused as `device.trust_file_unreadable` (t-11955) reaches the web's
-  own code switches (`approvalFailureKey` in `net/approval.ts`, `projectQuotaFailureKey` in `net/projectQuota.ts`, `flowRefusal` in
-  `net/flowLive.ts`), which know no such code and fall back to the action's general failure. Fall back to `errorText(code, params)`
-  (errors.ftl, which names the machine and the file and says not to delete the whole file) before the general sentence.
 - **Under 340 px the phone top bar's activity still cuts** (agent-272's read of t-11904, 2026-12-20): with the machine gone from the
   line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
   leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:

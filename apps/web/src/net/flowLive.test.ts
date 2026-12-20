@@ -207,6 +207,12 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(flowRefusal({ code: 'protocol.invalid_message', params: { field: 'expected_team_version' } })).toBe('flow-refused-team-changed');
     expect(flowRefusal({ code: 'flow.not_enabled' })).toBe('flow-refused-not-enabled');
     expect(flowRefusal({ code: 'something.else' })).toBe('flow-setup-failed');
+    // t-11979: a refusal the window has no words of its own for goes back as itself, so the dialog can say it with its parameters.
+    const trust = { code: 'device.trust_file_unreadable', params: { node_id: 'alpha', file: 'device-revocations' } };
+    const refused = liveFlowSource(inputs({ send: async () => { throw trust; }, sign: (r) => signFlowEnable(d, r) }));
+    await expect(refused.enable?.(alpha, { ...base, bindings: [] })).rejects.toBe(trust);
+    await expect(refused.stop?.(alpha, HEX)).rejects.toBe(trust);
+    await expect(refused.stop?.(alpha, HEX, 't-9')).rejects.toBe(trust);
   });
 
   it('stops a flow, or one task\'s run, by its version at the board\'s writer; only the owner may', async () => {

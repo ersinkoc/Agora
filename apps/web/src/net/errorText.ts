@@ -5,7 +5,8 @@
 import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
 import errorsEn from '../../../../locales/en/errors.ftl?raw';
 import errorsTr from '../../../../locales/tr/errors.ftl?raw';
-import { getLanguage } from '../i18n';
+import { getLanguage, t } from '../i18n';
+import { visible } from './hidden';
 
 const SOURCES: Record<string, string> = { en: errorsEn, tr: errorsTr };
 const bundles = new Map<string, FluentBundle>();
@@ -51,4 +52,26 @@ export function errorText(code: string, params: Record<string, FluentVariable> =
     return text;
   }
   return undefined;
+}
+
+/** t-11979: a refused action in words. `key` is the window's own words for it; when that is only the action's general failure
+ *  (`general`), the shared error words say the refusal instead if they have a sentence for its code with the parameters it came with
+ *  (a machine that cannot read one of its trust files names itself and the file). Its parameters are the machine's own text, shown
+ *  with hidden characters made visible. */
+/** The shared error words (errors.ftl) for a refusal the window has only its general failure for (`key === general`), with the refusal's
+ *  string parameters made visible; undefined when the window has words of its own or errors.ftl cannot say the code whole (t-11979). */
+export function sharedRefusal(key: string, general: string, refusal: unknown): string | undefined {
+  if (key !== general || typeof refusal !== 'object' || refusal === null) return undefined;
+  const { code, params } = refusal as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string') return undefined;
+  const shown: Record<string, string> = {};
+  if (typeof params === 'object' && params !== null) {
+    for (const [k, v] of Object.entries(params)) if (typeof v === 'string') shown[k] = visible(v);
+  }
+  return errorText(code, shown);
+}
+
+/** A refusal's words: the shared sentence when `sharedRefusal` has one, else the window's own key. */
+export function refusalWords(key: string, general: string, refusal: unknown): string {
+  return sharedRefusal(key, general, refusal) ?? t(key);
 }
