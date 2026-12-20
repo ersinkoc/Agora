@@ -52,6 +52,8 @@ pub const GATED: &[(u32, &str)] = &[
     // ADR-0197 (t-11275): `AgentResources` and `JobChanged`, sent only to a hub that agreed on their words.
     (146, handshake::AGENT_RESOURCES_V1),
     (147, handshake::JOB_V1),
+    // ADR-0088 Amendment B (t-11655): `PreviewSuggestionGone`, sent only to a hub that agreed (named by the schema step).
+    (148, handshake::PREVIEW_SUGGEST_GONE_V1),
 ];
 
 /// `Event.body`'s `AgentStarted` arm, whose items not given go only on a link that agreed on [`handshake::SHARE_ITEMS_NOT_GIVEN`].
@@ -302,6 +304,13 @@ mod tests {
                 }),
                 handshake::JOB_V1,
             ),
+            (
+                Body::PreviewSuggestionGone(v1::PreviewSuggestionGone {
+                    agent_id: "agent-1".into(),
+                    port: 3000,
+                }),
+                handshake::PREVIEW_SUGGEST_GONE_V1,
+            ),
         ];
         assert_eq!(arms.len(), GATED.len());
         for (body, cap) in arms {
@@ -343,6 +352,14 @@ mod tests {
                 }),
                 handshake::WORKSPACE_HELD_NOTICE_V1,
             ),
+            // ADR-0088 Amendment B (t-11655): a hub that did not agree gets the numbered event without its body.
+            (
+                Body::PreviewSuggestionGone(v1::PreviewSuggestionGone {
+                    agent_id: "agent-3".into(),
+                    port: 5173,
+                }),
+                handshake::PREVIEW_SUGGEST_GONE_V1,
+            ),
         ] {
             let full = event(Some(body)).encode_to_vec();
             let other = [
@@ -351,6 +368,7 @@ mod tests {
                 handshake::QUOTA_ROUTES_V1,
                 handshake::NODE_TYPING_V1,
                 handshake::WORKSPACE_HELD_NOTICE_V1,
+                handshake::PREVIEW_SUGGEST_GONE_V1,
             ]
             .into_iter()
             .filter(|c| *c != cap)

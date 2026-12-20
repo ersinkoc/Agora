@@ -1655,6 +1655,14 @@ impl EventSink {
         }));
     }
 
+    /// ADR-0088 Amendment B (`preview.suggest_gone.v1`): a port the node itself suggested for an agent stopped listening.
+    pub fn preview_suggestion_gone(&self, agent_id: &str, port: u32) {
+        self.record(Body::PreviewSuggestionGone(v1::PreviewSuggestionGone {
+            agent_id: agent_id.to_string(),
+            port,
+        }));
+    }
+
     /// ADR-0196 (B): an agent asked to open an address, offered in the window (its parts, never the full address).
     pub fn open_url_offered(&self, o: &crate::open_url::Offered) {
         self.record(Body::OpenUrlOffered(v1::OpenUrlOffered {

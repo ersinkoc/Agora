@@ -48,6 +48,11 @@ fn quiet_port() -> u16 {
 
 /// A node whose `srv` agent's shell starts a Python child listening on `port` (on `127.0.0.1`), with `policy` as the node's policy.
 fn env(name: &str, port: u16, policy: &str) -> Env {
+    env_until(name, port, policy, None)
+}
+
+/// [`env`], whose server closes its listening socket (the process goes on) once the file `stop` exists.
+fn env_until(name: &str, port: u16, policy: &str, stop: Option<&std::path::Path>) -> Env {
     let root = std::env::temp_dir().join(format!("agora-pnotice-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("manifests")).unwrap();
@@ -77,8 +82,16 @@ fn env(name: &str, port: u16, policy: &str) -> Env {
     }
     std::fs::write(root.join("data/policy"), policy).unwrap();
     // Inline: a confined agent's temp folder is its own, so a script file in the system's would not be seen.
+    // With a stop file, the server closes its socket when the file appears and sleeps on, as a dev server that crashed its listener.
+    let tail = match stop {
+        Some(f) => format!(
+            "import os\nwhile not os.path.exists(\"{}\"):\n time.sleep(0.2)\ns.close()\ntime.sleep(120)",
+            f.display()
+        ),
+        None => "time.sleep(120)".to_string(),
+    };
     let script = format!(
-        "python3 -c 'import socket,time\ns=socket.socket()\ns.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ns.bind((\"127.0.0.1\",{port}))\ns.listen()\ntime.sleep(120)' & wait"
+        "python3 -c 'import socket,time\ns=socket.socket()\ns.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)\ns.bind((\"127.0.0.1\",{port}))\ns.listen()\n{tail}' & wait"
     );
     let launch = serde_json::to_string(&["/bin/sh", "-c", &script]).unwrap();
     std::fs::write(
@@ -137,6 +150,18 @@ impl Env {
             Some(Ok_::AgentLaunch(l)) => Ok(l.agent_id),
             other => Err(format!("{other:?}")),
         }
+    }
+
+    fn gone(&self) -> Vec<v1::PreviewSuggestionGone> {
+        self.node
+            .events
+            .events_after(0)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(Body::PreviewSuggestionGone(s)) => Some(s),
+                _ => None,
+            })
+            .collect()
     }
 
     fn suggested(&self) -> Vec<v1::PreviewSuggested> {
@@ -231,6 +256,40 @@ fn a_denied_port_and_a_node_told_not_to_notice_suggest_nothing() {
     std::thread::sleep(ROUNDS);
     assert_eq!(denied.suggested(), []);
     assert_eq!(off.suggested(), []);
+}
+
+/// `preview.suggest_gone.v1`: when the port the node itself suggested stops listening while the agent runs, the node says so once, for
+/// that agent and port; before that it said nothing.
+#[test]
+fn a_suggested_port_that_stops_listening_is_withdrawn_once() {
+    if skip() {
+        return;
+    }
+    let port = quiet_port();
+    let stop = std::env::temp_dir().join(format!("agora-pnotice-stop-{}", std::process::id()));
+    let _ = std::fs::remove_file(&stop);
+    let e = env_until("gone", port, "", Some(&stop));
+    let agent = e.launch();
+    assert!(up(port), "the agent's server did not start");
+    let s = wait_for(&e, |s| !s.is_empty());
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(e.gone(), [], "nothing is withdrawn while the port listens");
+    std::fs::write(&stop, b"").unwrap();
+    let end = Instant::now() + ROUNDS;
+    while e.gone().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // More rounds: still once. A fixed 8 s is several rounds (5 s apart, doubling only after a slow one), so a second event would show;
+    // do not shorten it to one round.
+    std::thread::sleep(Duration::from_secs(8));
+    let _ = std::fs::remove_file(&stop);
+    assert_eq!(
+        e.gone(),
+        [v1::PreviewSuggestionGone {
+            agent_id: agent,
+            port: u32::from(port),
+        }]
+    );
 }
 
 /// A confined agent (`sandbox = worktree`; on Linux its program runs below the start step, in a user namespace of its own where the

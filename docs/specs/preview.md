@@ -46,7 +46,10 @@ it would hand the window that trust; that is why those ports are refused even fo
   `preview_suggest` and goes only after it passed the checks above (a refused port is never suggested, nor one already forwarded).
   Those checks connect to the port by themselves: a TCP connect and a TLS ClientHello, never an HTTP request. A listener whose process
   is in more than one agent's tree is not suggested. It is said once while it keeps listening, and what the node remembered goes
-  with the agent. A round that found nothing new and took over 5 ms doubles the wait, up to 60 s. `preview.notice_ports = off` in
+  with the agent. When a port the node itself suggested stops listening while its agent still runs, the node says
+  `PreviewSuggestionGone { agent_id, port }` once (capability `preview.suggest_gone.v1`; never for a port an agent raised with
+  `preview_suggest`, and not when the agent ends, whose cards a window drops itself; a port that stops, listens again and stops again
+  is withdrawn each time, bounded by the suggestion limits). A round that found nothing new and took over 5 ms doubles the wait, up to 60 s. `preview.notice_ports = off` in
   the policy turns it off (default `on`; read when the node starts, like the other preview keys); `preview_suggest` still works. Linux reads the kernel's socket diagnostics
   (`/proc/net/tcp{,6}` as the fallback); macOS walks the agents' processes' descriptors every round (`proc_pidinfo`, `proc_pidfdinfo`: about 0.05 ms for eight processes of 150 open files each); Windows reads the system's TCP listener table once a round (`GetExtendedTcpTable`, each socket's owner and creation time, IPv4 and IPv6), and a new (pid, port) pair is an agent's only when its pid is in the agents' trees read that round and the process started no later than the socket was made (about 0.3 ms a round on Windows 11 with 101 listening sockets).
 - At most 8 open forwards per node (`preview.limit`). Expiry default 28800 s, cap 86400 s. A forward ends at expiry, when closed, or

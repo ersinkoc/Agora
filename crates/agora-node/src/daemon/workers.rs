@@ -880,6 +880,7 @@ pub(super) fn notice_ports(
     sup: &Mutex<Supervisor>,
     previews: &crate::preview::Previews,
     suggestions: &crate::preview::Suggestions,
+    events: &EventSink,
     stop: &AtomicBool,
 ) {
     use crate::mesh_server::PreviewSuggest as _;
@@ -889,6 +890,9 @@ pub(super) fn notice_ports(
     // The agents of the last round: when they change, the sockets no agent held are looked at again (an agent's process can listen
     // before the supervisor has put it in its place, t-6088).
     let mut agents: Vec<(agora_core::AgentId, u32)> = Vec::new();
+    // The (agent, port) pairs this node itself suggested and has not withdrawn (never one an agent raised with `preview_suggest`).
+    let mut said: std::collections::BTreeSet<(agora_core::AgentId, u16)> =
+        std::collections::BTreeSet::new();
     let mut wait = EVERY;
     loop {
         let waited = Instant::now();
@@ -903,6 +907,7 @@ pub(super) fn notice_ports(
         };
         if roots.is_empty() {
             // Nothing runs: nothing is remembered, and the next agent starts from a fresh table.
+            said.clear();
             notice = Notice::default();
             scan = agora_platform::ListenerScan::new();
             agents.clear();
@@ -928,7 +933,7 @@ pub(super) fn notice_ports(
                 })
                 .collect()
         };
-        let new = notice.round(roots, |pids| scan.round(pids), trees);
+        let new = notice.round(roots.clone(), |pids| scan.round(pids), trees);
         // A round that looked for a new socket's owner reads the agents' processes' descriptors, rarely and in proportion to them;
         // the wait follows the rounds that did not.
         if !scan.looked() {
@@ -936,11 +941,22 @@ pub(super) fn notice_ports(
         }
         match new {
             Ok(new) => {
+                // A suggested port that stopped listening is withdrawn once, while its agent still runs (an ended agent's cards are
+                // dropped by the window itself).
+                for (agent, port) in notice.take_gone() {
+                    if said.remove(&(agent.clone(), port)) && roots.iter().any(|(a, _)| *a == agent)
+                    {
+                        events.preview_suggestion_gone(agent.as_str(), u32::from(port));
+                    }
+                }
                 for (agent, port) in new {
                     // A port already forwarded is dropped first, so it is never probed; then the checks of an open (they may connect
                     // to the port, for up to a second): a refused port is not suggested.
-                    if !previews.forwards(port) && previews.refusal(u32::from(port)).is_ok() {
-                        let _ = suggestions.suggest(&agent, u32::from(port), "");
+                    if !previews.forwards(port)
+                        && previews.refusal(u32::from(port)).is_ok()
+                        && suggestions.suggest(&agent, u32::from(port), "").is_ok()
+                    {
+                        said.insert((agent, port));
                     }
                 }
             }

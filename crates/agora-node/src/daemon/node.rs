@@ -1043,16 +1043,17 @@ impl Node {
         previews.set_port_policy(policy.preview_ports.clone());
         // ADR-0088 Amendment B: the ports agents start listening on, suggested by the node itself while the owner leaves it on.
         let preview_notice = if previews.notices_ports() {
-            let (sup, previews, suggestions, stop) = (
+            let (sup, previews, suggestions, events, stop) = (
                 Arc::clone(&supervisor),
                 Arc::clone(&previews),
                 Arc::clone(&suggestions),
+                Arc::clone(&events),
                 Arc::clone(&stop),
             );
             Some(
                 std::thread::Builder::new()
                     .name("agora-preview-notice".into())
-                    .spawn(move || notice_ports(&sup, &previews, &suggestions, &stop))?,
+                    .spawn(move || notice_ports(&sup, &previews, &suggestions, &events, &stop))?,
             )
         } else {
             None

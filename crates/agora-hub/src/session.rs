@@ -1414,7 +1414,8 @@ pub(crate) mod tests {
         use agora_protocol::v1::{
             AgentReachChanged, AgentResources, AgentUnreadChanged, BrowserGone, BrowserSeen,
             FlowPersonMessage, FlowUse, FlowUseChanged, JobChanged, NodeResources, NodeTyping,
-            NodeTypingMode, OpenUrlOffered, QuotaRouteObserved, TeamChanged, WorkspaceHeldChanged,
+            NodeTypingMode, OpenUrlOffered, PreviewSuggestionGone, QuotaRouteObserved, TeamChanged,
+            WorkspaceHeldChanged,
         };
         let at = |seq: u64, at_ms: u64, body: Option<Body>| {
             Event {
@@ -1494,6 +1495,10 @@ pub(crate) mod tests {
                 job_id: vec![1; 16],
                 agent_id: "agent-44".into(),
                 ..Default::default()
+            }),
+            Body::PreviewSuggestionGone(PreviewSuggestionGone {
+                agent_id: "agent-44".into(),
+                port: 3000,
             }),
         ];
         assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());

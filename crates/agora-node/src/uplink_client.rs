@@ -1926,6 +1926,9 @@ where
     if agora_platform::BROWSERS_SUPPORTED {
         capabilities.push(agora_protocol::handshake::BROWSER_SEEN_V1);
     }
+    // ADR-0088 Amendment B (t-11655): this node withdraws a suggestion it made when the port stops listening (`PreviewSuggestionGone`);
+    // it says none while the owner has `preview.notice_ports = off`, as it suggests none.
+    capabilities.push(agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1);
     // ADR-0160 Amendment A decision 7 (t-6584 step 8): offered only while this node keeps its confined agents through a restart, so the
     // window's restart and update dialogs count them as kept on this machine only then.
     capabilities.extend(holder_confined_capability(&offers));

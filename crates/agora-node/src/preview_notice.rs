@@ -40,9 +40,17 @@ pub struct Notice {
     owners: HashMap<u32, Option<AgentId>>,
     /// The (agent, port) pairs listening at the last round, each handled once (suggested, or refused by the port checks).
     handled: BTreeSet<(AgentId, u16)>,
+    /// The pairs handled at the round before that no longer listen (or whose agent is no longer running), for [`Notice::take_gone`].
+    gone: Vec<(AgentId, u16)>,
 }
 
 impl Notice {
+    /// The pairs the last successful [`round`](Self::round) found no longer listening, once (a failed scan leaves the last answer, and
+    /// a later round replaces it, so call this after each round).
+    pub fn take_gone(&mut self) -> Vec<(AgentId, u16)> {
+        std::mem::take(&mut self.gone)
+    }
+
     /// One round. `roots` are the running agents' own processes; `scan(pids)` is the system's answer
     /// ([`agora_platform::ListenerScan::round`]), which asks `pids` for the agents' processes only when it found something new;
     /// `trees(roots)` is every process at or below each of `roots`, in their order, all from one reading of the process table
@@ -77,6 +85,7 @@ impl Notice {
                     .map(|a| (a.clone(), l.port))
             })
             .collect();
+        self.gone = self.handled.difference(&now).cloned().collect();
         self.handled.retain(|k| now.contains(k));
         let new: Vec<(AgentId, u16)> = now.difference(&self.handled).cloned().collect();
         self.handled.extend(new.iter().cloned());
@@ -161,11 +170,13 @@ mod tests {
                 .unwrap(),
             []
         );
+        assert_eq!(n.take_gone(), []);
         // 3000 stopped, then listens again.
         assert_eq!(
             n.round(roots(), scan(vec![l(21, 5173)]), trees).unwrap(),
             []
         );
+        assert_eq!(n.take_gone(), [(a(1), 3000)]);
         assert_eq!(
             n.round(roots(), scan(vec![l(12, 3000), l(21, 5173)]), trees)
                 .unwrap(),
@@ -222,6 +233,9 @@ mod tests {
         );
         assert_eq!(walks.get(), 2);
         assert!(!n.handled.contains(&(a(1), 3000)));
+        // What the ended agent's port was is said gone once (the node's caller drops it for an agent no longer running).
+        assert_eq!(n.take_gone(), [(a(1), 3000)]);
+        assert_eq!(n.take_gone(), []);
         // A process in two agents' trees: whose its port is, is not clear, so it is never suggested; the other agent's still is.
         let shared = |roots: &[u32]| {
             roots
