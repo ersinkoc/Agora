@@ -130,6 +130,12 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-sheet .ide-card-back { border: 0; padding: 0; background: transparent; animation: none; }
 .phone-sheet .ide-chip, .phone-sheet .ide-iconbtn { min-height: var(--tap); }
 .phone-sheet .ide-card-back-head .ide-iconbtn { width: var(--tap); }
+/* t-11990: a swipe down from the grab or the head closes the sheet. Those two take the finger (the list below still scrolls), and the
+   grab's reach is a finger high (36 px), not its 4 px bar. A short drag springs back. */
+.phone-sheet [data-sheet-drag] { touch-action: none; }
+.phone-sheet .menu-sheet__grab { position: relative; cursor: grab; }
+.phone-sheet .menu-sheet__grab::before { content: ''; position: absolute; inset: -8px -48px -24px; } /* the sheet's 8 px top padding; it scrolls, so no further up */
+@media (prefers-reduced-motion: no-preference) { .phone-sheet { transition: transform 150ms ease-out; } }
 .phone-board { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 0; overflow: hidden; padding: var(--space-3); }
 /* t-5499: the phone's Board fills the screen between its bars: the picker, filter and column tabs stay, the chosen column scrolls. */
 .phone-board > * { flex: none; }

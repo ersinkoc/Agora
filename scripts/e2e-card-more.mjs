@@ -1,6 +1,7 @@
 // With apps/web's dependencies installed: PW_DIR=<dir containing node_modules/playwright-core> node scripts/e2e-card-more.mjs
 // The back of an agent's card (docs/ux/agent-cards.md section 3), keyboard only: More opens it, focus lands on its first action, one card is
-// open at a time, Escape (or Less) closes it and gives focus back to More of the same card; the row's own menus are still there.
+// open at a time, Escape (or Less) closes it and gives focus back to More of the same card; the row's own menus are still there. On the
+// phone the sheet also closes on a swipe down from its grab and on Back, and leaves no history entry behind (t-11990).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -111,6 +112,47 @@ try {
   await sheet.waitFor({ state: 'hidden' });
   await small.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-more'));
   console.log('ok  the phone: More opens the actions as a bottom sheet; Escape closes it and focus returns to More');
+
+  // t-11990: a closed sheet leaves no history entry behind, so Back after it leaves the page as before.
+  const sheetEntry = () => small.evaluate(() => !!history.state?.agoraSheet);
+  await small.waitForTimeout(50);
+  assert.equal(await sheetEntry(), false, 'a sheet closed by Escape takes its history entry back off');
+  const here = await small.evaluate(() => location.hash);
+  // A swipe down from the grab: a short one springs back, a long one closes the sheet; focus returns to More.
+  const swipe = async (dy) => {
+    const grab = await sheet.locator('.menu-sheet__grab').boundingBox();
+    assert.ok(grab, 'the sheet has its grab');
+    const x = grab.x + grab.width / 2, y = grab.y + grab.height / 2;
+    await small.mouse.move(x, y);
+    await small.mouse.down();
+    for (let i = 1; i <= 6; i++) await small.mouse.move(x, y + (dy * i) / 6);
+    await small.mouse.up();
+  };
+  await more.click();
+  await sheet.locator('[data-back-action]').first().waitFor();
+  await small.waitForTimeout(300);
+  await swipe(20);
+  await small.waitForTimeout(300);
+  assert.equal(await sheet.isVisible(), true, 'a short drag down springs back and keeps the sheet');
+  const rest = await sheet.boundingBox();
+  assert.ok(rest && Math.abs(rest.y + rest.height - 844) < 2, 'the sheet is back at the screen foot after a short drag');
+  await swipe(160);
+  await sheet.waitFor({ state: 'hidden' });
+  await small.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-more'));
+  await small.waitForTimeout(50);
+  assert.equal(await sheetEntry(), false, 'a sheet closed by a swipe takes its history entry back off');
+  assert.equal(await small.evaluate(() => location.hash), here, 'a swipe keeps the address');
+  console.log('ok  the phone: a swipe down from the grab closes the sheet (a short one springs back), and focus returns to More');
+  // The phone's Back closes the sheet and stays on the page; the next Back goes where it went before the sheet.
+  await more.click();
+  await sheet.locator('[data-back-action]').first().waitFor();
+  assert.equal(await sheetEntry(), true, 'an open sheet stands on a history entry of its own');
+  await small.goBack();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.equal(await small.evaluate(() => location.hash), here, 'Back closing the sheet keeps the address');
+  await small.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-more'));
+  assert.equal(await small.locator('.phone-agents [data-agent-more]').first().isVisible(), true, 'Back closing the sheet stays on Agents');
+  console.log('ok  the phone: Back closes the sheet, keeps the page and its address, and focus returns to More');
 } finally {
   await browser.close();
   await server.close();

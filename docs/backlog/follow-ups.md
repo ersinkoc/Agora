@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Forward never gets past the entry a phone agent sheet left behind** (agent-272's note 2 on t-11990, 2026-12-20). If an action in
+  the sheet opens another page, the sheet's history entry stays under the new one. Back onto it, with no sheet open, steps over it
+  (`stepOverStale` in `components/AgentSheet.tsx`), but so does Forward, which is sent back and never reaches the page again. Rare on a
+  phone. Fix by stepping over only when the popstate came from a newer entry, e.g. a sequence number kept in the sheet's state.
+
 - **A team change, a start permission or a flow stop still says only "failed" for an unreadable trust file** (t-11979, 2026-12-20).
   t-11979 says `device.trust_file_unreadable` {node_id, file} with the machine and the file for an answer to a request, a project's plan
   limits and starting a flow (`refusalWords` in `net/errorText.ts`). Three surfaces still lose its parameters before their words:

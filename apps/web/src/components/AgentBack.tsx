@@ -72,7 +72,7 @@ export function AgentBack({ agent, items, id, request, give, sheet, onLess, onGo
     {item.icon ? <Icon name={item.icon} className="size-3.5" /> : <span aria-hidden className="size-3.5 flex-none" />}<span className="min-w-0 truncate">{item.label}</span></button>;
   return <div ref={box} id={id} role="group" aria-label={t('agent-more-for', { name: visible(agent.name) })} data-agent-back={agent.id} className="ide-card-back"
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onLess(); } }}>
-    <div className="ide-card-back-head">
+    <div className="ide-card-back-head" {...(sheet ? { 'data-sheet-drag': '' } : {})}>
       <span className="min-w-0 flex-1 truncate font-semibold">{visible(agent.name)}</span>
       {/* On the card, Less turns it back (chevron up); in the phone's bottom sheet, up points away from where it goes: the phone's usual close. */}
       {sheet
