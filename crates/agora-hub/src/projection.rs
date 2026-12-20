@@ -188,6 +188,10 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::FLOW_V1,
     agora_protocol::handshake::FLOW_GIVE_V1,
     agora_protocol::handshake::FLOW_CHECK_V1,
+    // ADR-0169 Amendment D (t-11088 c3): the window offers adding a flow beside the others, or putting one in the place of another, only
+    // where the board's writer runs several (and on the shared board every machine running the project's agents; each enable is still
+    // checked by the writer itself). A node with a mesh offers it from b4c.
+    agora_protocol::handshake::FLOW_MANY_V1,
     // ADR-0170 (t-6280): the owner's window offers "Let agents start agents…" on a machine card only where that machine keeps start
     // grants (t-5861 step 2); without it here the window never saw the word and never offered the permission.
     agora_protocol::handshake::AGENT_START_GRANT_V1,

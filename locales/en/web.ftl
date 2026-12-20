@@ -5896,6 +5896,19 @@ flow-setup-title = Set up a flow
 flow-setup-signed = Signed with this device’s key
 flow-setup-replaces = This replaces { $name }. Tasks it already gave stay with their agents.
 flow-setup-replaces-keep = Tasks it already gave stay with their agents.
+flow-setup-place = With the flows in force
+flow-setup-place-add = { $count ->
+    [one] Add it beside the flow in force
+   *[other] Add it beside the { $count } flows in force
+}
+flow-setup-place-replace = Replace { $name }
+flow-setup-replaces-all = This replaces every flow in force: { $names }. Tasks they already gave stay with their agents.
+flow-sign-beside = Runs beside { $names }.
+flow-sign-replaces-all = Replaces every flow in force: { $names }.
+flow-refused-overlap = This flow could take the same tasks as a flow already running. Give the two flows different labels.
+flow-refused-too-many = This project already runs as many flows as it can. Stop one, or replace one with this flow.
+flow-refused-one-flow = This board takes one flow at a time now. Set it up again to replace the flows in force.
+flow-add-open = Add a flow…
 flow-setup-from = Start from
 flow-setup-from-template = A template
 flow-setup-from-paste = Paste

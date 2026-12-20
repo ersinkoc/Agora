@@ -4599,6 +4599,21 @@ mod release_list_tests {
         ] {
             assert!(!specialists(&w), "{:?}", w.role);
         }
+        // ADR-0169 Amendment D (t-11088 c3): and several flows on the shared board; nobody else is.
+        let many = |access: &Access| {
+            super::client::client_welcome(access, 0)
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::FLOW_MANY_V1)
+        };
+        assert!(many(&who(Role::Owner, None)));
+        for w in [
+            who(Role::Owner, Some(["n/p".to_string()].into())),
+            who(Role::Member, None),
+            who(Role::Viewer, None),
+        ] {
+            assert!(!many(&w), "{:?}", w.role);
+        }
         for w in [
             who(Role::Owner, Some(["n/p".to_string()].into())),
             who(Role::Member, None),

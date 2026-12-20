@@ -586,7 +586,10 @@ flow back to it until the owner's next statement; both need a hostile hub as wel
 order enabled. Another flow enabled or paused while the last is in force puts that one beside; the last one's end brings the newest beside
 in its place, and a change of a flow beside, judged against its own version, moves that one only. A card's run line and Flow section
 find the run's flow by hash among them. The Flow page (c2): with several flows in force, a list over the page with each one's state, use
-and Stop; choosing one shows its page; the board's line names each flow and opens the page. Set up's Add or Replace (c3) follows.
+and Stop; choosing one shows its page; the board's line names each flow and opens the page. Set up (c3): where the writer (on the
+shared board the hub and every machine online that runs one of the project's agents) offers `flow.many.v1`, the owner adds the flow beside the
+ones in force or replaces one, signed under v2 with that flow's hash or none; the window says an overlap with a flow it would run
+beside, and the limit of 8, before signing, with the writer's own checks behind it. A specialist enable keeps v1's meaning.
 
 **Questions for the maintainer.**
 1. Up to 8 flows per project?

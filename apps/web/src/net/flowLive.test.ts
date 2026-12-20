@@ -166,6 +166,38 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, d.keys.publicKey, s.signature as BufferSource, bytes as BufferSource)).toBe(true);
   });
 
+  it('offers adding beside where the writer, and on the shared board every machine online running the project\'s agents, agreed flow.many.v1 (t-11088 c3)', async () => {
+    const many = ['flow.v1', 'flow.many.v1'];
+    const m = (id: string, caps: string[], online = true) => ({ id, name: id, online, capabilities: caps });
+    // A machine's own board: that machine.
+    expect(liveFlowSource(inputs()).manyOffered?.(alpha)).toBe(false);
+    expect(liveFlowSource(inputs({ machines: [m('alpha', many)] })).manyOffered?.(alpha)).toBe(true);
+    expect(liveFlowSource(inputs({ machines: [m('alpha', many, false)] })).manyOffered?.(alpha)).toBe(false);
+    // The shared board p2: the hub, and every machine online that runs one of p2's agents (not one closed, nor another project's), one
+    // at least, as the hub's own check (`many_flows_agreed`).
+    const a = (id: string, projectId: string, closed = false) => ({ id, name: id, machine: id.split('/')[0]!, projectId, ...(closed ? { closed } : {}) });
+    const runs = [a('alpha/x', 'p2'), a('beta/y', 'p2')];
+    const shared = (hub: string[], machines: ReturnType<typeof m>[], agents = runs) => liveFlowSource(inputs({ hubCapabilities: hub, machines, agents })).manyOffered?.('p2');
+    expect(shared(many, [m('alpha', many), m('beta', many)])).toBe(true);
+    expect(shared(['flow.v1'], [m('alpha', many), m('beta', many)])).toBe(false);
+    expect(shared(many, [m('alpha', many), m('beta', ['flow.v1'])])).toBe(false);
+    expect(shared(many, [m('alpha', many), m('beta', ['flow.v1'], false)])).toBe(true);
+    expect(shared(many, [m('alpha', many), m('beta', ['flow.v1'])], [a('alpha/x', 'p2'), a('beta/y', 'p2', true), a('beta/z', P)])).toBe(true);
+    expect(shared(many, [m('alpha', many), m('beta', many)], [])).toBe(false);
+    expect(shared(many, [m('alpha', many, false), m('beta', many, false)])).toBe(false);
+    // A choice where it is not offered is refused before it is signed; where it is, it goes into the signature.
+    const signed: FlowEnableRequestFields[] = [];
+    const r = { text: TEXT, name: 'lead-dev-review', limits: { tasks: 3, stepsPerTask: 50, checksPerHour: 20 }, hours: 2, includeSkipPermissions: false,
+      bindings: [{ slot: 'developer', role: 'developer' as const }], replaces: '' };
+    const src = (machines: ReturnType<typeof m>[]) => liveFlowSource(inputs({ machines, send: async () => ({}), sign: async (f: FlowEnableRequestFields) => { signed.push(f); return {}; } }));
+    await expect(src([m('alpha', ['flow.v1'])]).enable!(alpha, r)).rejects.toBe('flow-refused-one-flow');
+    expect(signed).toHaveLength(0);
+    await src([m('alpha', many)]).enable!(alpha, { ...r, replaces: 'cd'.repeat(32) });
+    expect(signed[0]?.replaces).toBe('cd'.repeat(32));
+    await src([m('alpha', many)]).enable!(alpha, { ...r, replaces: undefined });
+    expect(signed[1]).not.toHaveProperty('replaces');
+  });
+
   it('refuses a part given to an agent without its first run, and words the writer\'s refusals', async () => {
     const d = await device();
     const src = liveFlowSource(inputs({ send: async () => { throw { code: 'flow.stale_version' }; }, sign: (r) => signFlowEnable(d, r) }));

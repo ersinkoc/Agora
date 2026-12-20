@@ -21,6 +21,8 @@ export const FLOW_GIVE_CAPABILITY = 'flow.give.v1';
 export const FLOW_CHECK_CAPABILITY = 'flow.check.v1';
 /** ADR-0169 Amendment D: a writer that keeps several flows per project and reads `agora-flow-enable-v2`. */
 export const FLOW_MANY_CAPABILITY = 'flow.many.v1';
+/** ADR-0169 Amendment D: the most flows a project keeps in force at once (`agora_core::team::MAX_FLOWS`). */
+export const MAX_FLOWS = 8;
 /** The budget's defaults (a zero signs as its default) and caps (docs/specs/protocol.md "Flows"). */
 export const FLOW_BUDGET_DEFAULT = { tasks: 10, stepsPerTask: 50, checksPerHour: 20 } as const;
 export const FLOW_BUDGET_MAX = { tasks: 100, stepsPerTask: 500, checksPerHour: 120 } as const;
@@ -111,6 +113,9 @@ export interface FlowEnableRequestFields {
   includeSkipPermissions: boolean;
   /** The team version held now: the statement makes the next one. */
   heldVersion: bigint | number | string;
+  /** ADR-0169 Amendment D (t-11088 c3): signed under `agora-flow-enable-v2` with it: `''` adds the flow beside the flows in force, a hash
+   *  (lowercase hex) replaces that one. Absent: today's `agora-flow-enable-v1`, which replaces every flow in force. */
+  replaces?: string;
 }
 
 export interface SpecialistPin {
@@ -184,13 +189,15 @@ async function signStatement(device: Device, r: FlowEnableRequestFields, nowMs: 
   let held: bigint;
   try { held = BigInt(r.heldVersion); } catch { return undefined; }
   if (held < 0n || held >= 0xffff_ffff_ffff_ffffn) return undefined;
+  // A replaced hash is 32 bytes of hex; a pinned enable keeps v1's meaning (it replaces every flow in its own domain).
+  if (r.replaces !== undefined && (pins || (r.replaces !== '' && !/^[0-9a-f]{64}$/.test(r.replaces)))) return undefined;
   const sha = new Uint8Array(await subtle.digest('SHA-256', r.flow as BufferSource));
   const fields: FlowEnableFields = {
     projectId: r.projectId, name: r.name, flowSha256: hexOf(sha), bindings, budget: b, includeSkipPermissions: r.includeSkipPermissions,
     teamVersion: held + 1n, issuedAtMs: nowMs, expiresAtMs: nowMs + r.hours * HOUR_MS, nonce, signerDeviceId: device.id,
   };
   const signature = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey,
-    (pins ? specialistFlowMessage(fields, pins) : flowEnableMessage(fields)) as BufferSource));
+    (pins ? specialistFlowMessage(fields, pins) : r.replaces !== undefined ? flowEnableMessageV2(fields, r.replaces) : flowEnableMessage(fields)) as BufferSource));
   return {
     expectedTeamVersion: uint64(held.toString()),
     statement: {
@@ -209,6 +216,7 @@ async function signStatement(device: Device, r: FlowEnableRequestFields, nowMs: 
       nonce,
       signerDeviceId: device.id,
       signature,
+      ...(r.replaces ? { replacesFlowSha256: bytesOf(r.replaces) } : {}),
     },
   };
 }

@@ -126,7 +126,8 @@ const manyFlows = (() => {
   const bugs = { ...first, name: 'bugs', sha: 'cd'.repeat(32), state: 'budget_spent' as const, used: { tasks: 3, checksThisHour: 2 }, limits: { ...first.limits, tasks: 3 } };
   const docs = { ...first, name: 'docs-review', sha: 'ef'.repeat(32), used: { tasks: 1, checksThisHour: 0 } };
   const flows = [first, bugs, docs];
-  return { ...galleryFlows, flow: () => docs, flows: () => flows };
+  // t-11088 c3: and a board that takes several, so its page offers Add a flow….
+  return { ...galleryFlows, flow: () => docs, flows: () => flows, manyOffered: () => true };
 })();
 const boardEditing: BoardEditApi = {
   read: async (_projectId, taskId) => ({

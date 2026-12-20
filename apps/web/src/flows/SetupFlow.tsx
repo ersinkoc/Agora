@@ -13,7 +13,8 @@ import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import { hubNow } from '../net/hubClock';
 import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
-import { commandLine, slotWord, type Flow, type FlowBinding } from './flow';
+import { commandLine, flowOverlap, slotWord, type Flow, type FlowBinding } from './flow';
+import { errorText } from '../net/errorText';
 import { checksByHolder } from './flowCheckHolders';
 import { edgeAt, edgeKeysOf, type EdgePath } from './flowEdit';
 import { readFlow, type FlowError } from './flowRead';
@@ -21,7 +22,7 @@ import { machineFlowPermissionLabel } from '../components/MachineFlow';
 import { FlowSetupMachines, type FlowMachineWarning } from './FlowSetupMachines';
 import { FlowEditor } from './FlowEditor';
 import { confirmedSpecialist } from './SpecialistFlow';
-import type { SpecialistPin } from '../net/flowEnable';
+import { MAX_FLOWS, type SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
 import { FLOW_TEMPLATES, LEAD_DEV_REVIEW_TOML, templateOf, type FlowTemplate } from './flowTemplate';
 import { FlowTemplates } from './FlowTemplates';
@@ -247,6 +248,11 @@ interface PendingSign {
   expiresAtMs: number;
   includeSkipPermissions: boolean;
   replacing?: { name: string; state: FlowState; expiresAtMs?: number };
+  /** ADR-0169 Amendment D (t-11088 c3): signed under v2, `''` added beside `beside`, a hash replacing that flow; absent, v1. */
+  replaces?: string;
+  beside?: string[];
+  /** v1 where several flows are in force: every one of them ends. */
+  replacesAll?: string[];
 }
 
 const bindingValue = (b: FlowBinding | undefined): string => (!b ? '' : 'role' in b ? `role:${b.role}` : agentChoice(b.agent));
@@ -283,6 +289,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [limits, setLimits] = useState<FlowLimits>(current?.limits ?? SETUP_DEFAULT_LIMITS);
   const [hours, setHours] = useState(DEFAULT_FLOW_HOURS);
   const [skip, setSkip] = useState(current?.includeSkipPermissions ?? false);
+  // ADR-0169 Amendment D (t-11088 c3): where the board takes several flows, this one is added beside the flows in force ('add') or
+  // replaces the one named by its hash; changing a flow in force starts on replacing it.
+  const inForce = (source.flows?.(flowKey) ?? []).filter((f) => f.state === 'enabled' || f.state === 'budget_spent');
+  const [placement, setPlacement] = useState<string>(() => (current && (current.state === 'enabled' || current.state === 'budget_spent') ? current.sha : 'add'));
   const [pendingSign, setPendingSign] = useState<PendingSign>();
   const signSeq = useRef(0);
   const signingRef = useRef(false);
@@ -371,10 +381,21 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const idleReason = idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
   const pins = [...pinned.values()].filter(p => slots.includes(p.slot));
   const invalid = pins.find(p => !supportsSpecialists || !team?.version || !confirmedSpecialist(p, bindings, team, specialties?.names));
+  // A pinned enable keeps v1's meaning (ADR-0185: it replaces every flow), so the choice is offered for the others only.
+  const manyChoice = !!source.manyOffered?.(flowKey) && inForce.length > 0 && pins.length === 0;
+  const replaced = manyChoice ? inForce.find((f) => f.sha === placement) : undefined;
+  const beside = manyChoice ? inForce.filter((f) => f !== replaced) : [];
+  const overlapped = manyChoice && flow ? flowOverlap(flow, beside.flatMap((f) => (f.flow ? [{ name: f.name, flow: f.flow }] : []))) : undefined;
+  const tooMany = manyChoice && !replaced && inForce.length >= MAX_FLOWS;
+  const placeReason = overlapped ? errorText('flow.overlap', { flow: visible(overlapped.flow), step: overlapped.step }) ?? t('flow-refused-overlap')
+    : tooMany ? errorText('flow.too_many', { limit: MAX_FLOWS }) ?? t('flow-refused-too-many') : undefined;
+  const replacing = manyChoice ? replaced : current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
+  // Today's statement where the board cannot take several: it ends every flow in force, so each is named.
+  const replacesAll = !manyChoice && inForce.length > 1 ? inForce.map((f) => f.name) : undefined;
   const reason = invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
+    : placeReason ? placeReason
     : reviewOff ? (idleReason ? `${t('flow-setup-review-off')} · ${idleReason}` : t('flow-setup-review-off'))
     : idleReason;
-  const replacing = current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
   const openSignConfirm = () => {
     if (!flow || reason || !source.enable || busy) return;
     // Freeze the exact UTF-8 bytes and parse them fresh so the summary and the signed payload cannot diverge.
@@ -425,6 +446,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       machines: snapMachines, machineWarnings: snapWarnings, limits: snapLimits, hours: snapHours,
       issuedAtMs, expiresAtMs: issuedAtMs + snapHours * HOUR_MS, includeSkipPermissions: snapSkip,
       replacing: snapReplacing,
+      ...(manyChoice ? { replaces: replaced?.sha ?? '', ...(replaced ? {} : { beside: beside.map((f) => f.name) }) } : {}),
+      ...(replacesAll ? { replacesAll } : {}),
     };
     setPendingSign(snap);
     sha256Hex(bytes).then((sha) => {
@@ -451,6 +474,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       ...(snap.specialists ? { specialists: snap.specialists } : {}),
       text: snap.bytes, name: snap.flow.name, bindings: snap.bindings, limits: snap.limits, hours: snap.hours,
       issuedAtMs: snap.issuedAtMs, includeSkipPermissions: snap.includeSkipPermissions,
+      ...(snap.replaces !== undefined ? { replaces: snap.replaces } : {}),
     }).then(
       () => { if (mountedRef.current && enableGen.current === mine) onClose(); },
       (e: unknown) => {
@@ -494,7 +518,15 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               <span className="text-caption text-muted">{t('flow-setup-signed')}</span>
             </div>
           </div>
+          {manyChoice && <fieldset className="flow-place m-0 grid gap-1 border-0 p-0" data-flow-place="">
+            <legend className="mb-1 text-xs font-medium text-muted">{t('flow-setup-place')}</legend>
+            <label className="flow-place__option"><input type="radio" name="flow-place" value="add" checked={!replaced} onChange={() => { clearPending(); setPlacement('add'); }} />
+              <span>{t('flow-setup-place-add', { count: inForce.length })}</span></label>
+            {inForce.map((f) => <label key={f.sha} className="flow-place__option"><input type="radio" name="flow-place" value={f.sha} checked={replaced?.sha === f.sha}
+              onChange={() => { clearPending(); setPlacement(f.sha); }} /><span>{t('flow-setup-place-replace', { name: visible(f.name) })}</span></label>)}
+          </fieldset>}
           {replacing && <p className="flow-replace m-0" data-flow-replace=""><Icon name="warn" className="size-4 flex-none text-needs-you" />{t('flow-setup-replaces', { name: replacing.name })}</p>}
+          {replacesAll && <p className="flow-replace m-0" data-flow-replace="all"><Icon name="warn" className="size-4 flex-none text-needs-you" />{t('flow-setup-replaces-all', { names: replacesAll.map(visible).join(', ') })}</p>}
           <div className="flow-setup__cols">
             <div className="grid min-w-0 content-start gap-2">
               <span className="text-xs font-medium text-muted">{t('flow-setup-from')}</span>
@@ -654,7 +686,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
   onCancel: () => void;
   onConfirm: () => void;
 } & DialogReturnFocus) {
-  const { flow, sha8, takes, parts, checks, messages, edgeNotes, machines, machineWarnings, limits, issuedAtMs, expiresAtMs, includeSkipPermissions, replacing } = pending;
+  const { flow, sha8, takes, parts, checks, messages, edgeNotes, machines, machineWarnings, limits, issuedAtMs, expiresAtMs, includeSkipPermissions, replacing, beside, replacesAll } = pending;
   const endTime = resetShortText(expiresAtMs, issuedAtMs);
   const stateKey = replacing ? `flow-state-${replacing.state.replace('_', '-')}` : undefined;
   const replacingLeft = replacing?.expiresAtMs && replacing.expiresAtMs > issuedAtMs ? (() => {
@@ -688,6 +720,10 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
                 {t('flow-setup-replaces-keep')}
               </p>
             )}
+            {beside && beside.length > 0 && <p className="flow-replace m-0" data-flow-sign-beside="">
+              <Icon name="flow" className="size-4 flex-none text-muted" />{t('flow-sign-beside', { names: beside.map(visible).join(', ') })}</p>}
+            {replacesAll && <p className="flow-replace m-0" data-flow-sign-replaces="all">
+              <Icon name="warn" className="size-4 flex-none text-danger" />{t('flow-sign-replaces-all', { names: replacesAll.map(visible).join(', ') })}{' '}{t('flow-setup-replaces-keep')}</p>}
             <dl className="flow-kv">
               {takes.length > 0 && <>
                 <dt>{t('flow-sign-take')}</dt>

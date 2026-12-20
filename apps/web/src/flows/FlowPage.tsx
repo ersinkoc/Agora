@@ -16,6 +16,7 @@ import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, f
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
 import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
+import { MAX_FLOWS } from '../net/flowEnable';
 import './flows.css';
 
 /** The tasks of the board in a run of this flow version, not ended. */
@@ -106,6 +107,9 @@ export function FlowPage({ board, phone }: { board: BoardModel; phone?: boolean 
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
           <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className="truncate text-title">{flow.name}</b><FlowStatePill state={flow.state} /></span>
           {source.enable && !phone && <SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' ? 'flow-setup-change-open' : 'flow-setup-again')} />}
+          {/* ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. */}
+          {source.enable && !phone && inForce.length > 0 && inForce.length < MAX_FLOWS && source.manyOffered?.(key) &&
+            <SetupFlowButton source={source} flowKey={key} fallbackFocus={fallbackFocus} label={t('flow-add-open')} />}
           {!phone && <StopFlowButton source={source} flow={flow} fallbackFocus={fallbackFocus} />}
         </div>
         <p className="m-0 text-caption text-muted">

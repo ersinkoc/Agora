@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
-import { commandLine, edgePhrase, isBackEdge, loopPhrase, runPhrase, slotWord, stepSentence, type Flow } from './flow';
+import { commandLine, edgePhrase, flowOverlap, isBackEdge, loopPhrase, runPhrase, slotWord, stepSentence, type Flow } from './flow';
 import { readFlow } from './flowRead';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
 import { LEAD_DEV_REVIEW as F, LEAD_DEV_REVIEW_BINDINGS as B } from './flowDemo';
@@ -84,5 +84,30 @@ describe('a card’s run line (t-6005)', () => {
     expect(run('tests', { state: 'paused' }).text).toBe('The flow is paused');
     expect(run('tests-passed', { state: 'ended', loopCount: 3 }).text).toBe('Went back 3 times; the flow stopped for it');
     expect(runPhrase(undefined, { name: 'old', sha: 'cd', stepId: 'x', loopCount: 0, state: 'waiting' })).toMatchObject({ text: 'In the flow old', title: 'Flow old' });
+  });
+});
+
+describe('flows that could take the same card (ADR-0169 Amendment D, t-11088 c3; as agora_core::flow::overlap)', () => {
+  const takes = (name: string, list: [('todo' | 'blocked'), string | undefined][]): Flow => ({ name, slots: [],
+    steps: list.map(([column, label], i) => ({ id: `take-${i}`, kind: 'take' as const, column, ...(label ? { label } : {}), next: { to: 0 } })) });
+  const bug = takes('bugs', [['todo', 'bug']]);
+  const any = takes('any', [['todo', undefined]]);
+  const feature = takes('features', [['todo', 'feature']]);
+  const blockedBug = takes('unblock', [['blocked', 'bug']]);
+  const late = takes('late', [['blocked', 'x'], ['todo', 'bug']]);
+  const clash = (next: Flow, other: Flow) => flowOverlap(next, [{ name: other.name, flow: other }]);
+
+  it('names the first take step that clashes and the flow it clashes with, as the writer does', () => {
+    expect(clash(bug, bug)).toEqual({ flow: 'bugs', step: 'take-0' });
+    expect(clash(bug, any)).toBeDefined();
+    expect(clash(any, bug)).toBeDefined();
+    expect(clash(any, any)).toBeDefined();
+    expect(clash(bug, feature)).toBeUndefined();
+    expect(clash(bug, blockedBug)).toBeUndefined();
+    expect(clash(late, bug)).toEqual({ flow: 'bugs', step: 'take-1' });
+    expect(clash(bug, late)).toEqual({ flow: 'late', step: 'take-0' });
+    expect(flowOverlap(any, [{ name: 'features', flow: feature }, { name: 'bugs', flow: bug }])).toEqual({ flow: 'features', step: 'take-0' });
+    expect(flowOverlap(bug, [{ name: 'features', flow: feature }, { name: 'unblock', flow: blockedBug }])).toBeUndefined();
+    expect(flowOverlap(bug, [])).toBeUndefined();
   });
 });

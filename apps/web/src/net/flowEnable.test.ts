@@ -110,6 +110,42 @@ describe('several flows per project: the v2 bytes (ADR-0169 Amendment D, t-11088
   });
 });
 
+describe('several flows per project: the signed choice (ADR-0169 Amendment D, t-11088 c3)', () => {
+  const base = { projectId: 'p', name: 'f', flow: TEXT, hours: 4, includeSkipPermissions: false, heldVersion: 6,
+    budget: { tasks: 10, stepsPerTask: 50, checksPerHour: 20 }, bindings: [] as FlowBindingFields[] };
+  const verifies = async (d: Device, s: agora.v1.FlowStatement, bytes: Uint8Array) =>
+    crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, d.keys.publicKey, s.signature as BufferSource, bytes as BufferSource);
+  const fieldsOf = (s: agora.v1.FlowStatement, d: Device) => ({ projectId: s.projectId, name: s.name, flowSha256: toHex(s.flowSha256), bindings: [],
+    budget: base.budget, includeSkipPermissions: false, teamVersion: 7n, issuedAtMs: 1000, expiresAtMs: 1000 + 4 * 3_600_000, nonce: s.nonce, signerDeviceId: d.id });
+
+  it('signs an addition and a replacement under v2, the replaced hash on the wire; none of it under v1', async () => {
+    const d = await device();
+    const add = agora.v1.FlowEnable.decode(agora.v1.FlowEnable.encode((await signFlowEnable(d, { ...base, replaces: '' }, 1000, 'a'.repeat(32)))!).finish());
+    const s = add.statement as agora.v1.FlowStatement;
+    expect(s.replacesFlowSha256).toHaveLength(0);
+    expect(await verifies(d, s, flowEnableMessageV2(fieldsOf(s, d), ''))).toBe(true);
+    expect(await verifies(d, s, flowEnableMessage(fieldsOf(s, d)))).toBe(false);
+    const sha = 'cd'.repeat(32);
+    const put = agora.v1.FlowEnable.decode(agora.v1.FlowEnable.encode((await signFlowEnable(d, { ...base, replaces: sha }, 1000, 'a'.repeat(32)))!).finish());
+    const r = put.statement as agora.v1.FlowStatement;
+    expect(toHex(r.replacesFlowSha256)).toBe(sha);
+    expect(await verifies(d, r, flowEnableMessageV2(fieldsOf(r, d), sha))).toBe(true);
+    expect(await verifies(d, r, flowEnableMessageV2(fieldsOf(r, d), ''))).toBe(false);
+    // Without the choice, today's statement: v1, which replaces every flow.
+    const all = (await signFlowEnable(d, base, 1000, 'a'.repeat(32)))!.statement as agora.v1.FlowStatement;
+    expect(await verifies(d, all, flowEnableMessage(fieldsOf(all, d)))).toBe(true);
+  });
+
+  it('is no statement for a malformed replaced hash, nor for a pinned enable with a choice', async () => {
+    const d = await device();
+    for (const bad of ['CD'.repeat(32), 'cd'.repeat(31), 'zz'.repeat(32)]) expect(await signFlowEnable(d, { ...base, replaces: bad })).toBeUndefined();
+    const agent = { node: 'n', agent: 'a', firstRun: '01'.repeat(16) };
+    const pinned = { ...base, bindings: [{ slot: 'design', agent }], pins: [{ slot: 'design', id: '2', revision: '4', run: '03'.repeat(16) }] };
+    expect(await signSpecialistFlowEnable(d, { ...pinned, replaces: '' }, 1000, 'a'.repeat(32))).toBeUndefined();
+    expect(await signSpecialistFlowEnable(d, pinned, 1000, 'a'.repeat(32))).toBeDefined();
+  });
+});
+
 describe('a specialist flow (ADR-0185)', () => {
   const agent = { node: 'n', agent: 'a', firstRun: '01'.repeat(16) };
   const pin = { slot: 'design', id: '2', revision: '4', run: '03'.repeat(16) };

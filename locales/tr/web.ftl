@@ -5550,6 +5550,19 @@ flow-setup-title = Akış kur
 flow-setup-signed = Bu cihazın anahtarıyla imzalanır
 flow-setup-replaces = Bu, { $name } akışının yerini alır. Verdiği görevler ajanlarında kalır.
 flow-setup-replaces-keep = Verdiği görevler ajanlarında kalır.
+flow-setup-place = Yürürlükteki akışlarla
+flow-setup-place-add = { $count ->
+    [one] Yürürlükteki akışın yanına ekle
+   *[other] Yürürlükteki { $count } akışın yanına ekle
+}
+flow-setup-place-replace = { $name } yerine geçsin
+flow-setup-replaces-all = Bu, yürürlükteki her akışın yerine geçer: { $names }. Verdikleri görevler ajanlarında kalır.
+flow-sign-beside = { $names } ile yan yana çalışır.
+flow-sign-replaces-all = Yürürlükteki her akışın yerine geçer: { $names }.
+flow-refused-overlap = Bu akış, çalışan bir akışla aynı görevleri alabilir. İki akışa farklı etiketler verin.
+flow-refused-too-many = Bu proje zaten alabileceği kadar akış çalıştırıyor. Birini durdurun ya da birinin yerine bu akışı koyun.
+flow-refused-one-flow = Bu pano şu anda bir seferde tek akış alıyor. Yürürlükteki akışların yerine geçmesi için yeniden kurun.
+flow-add-open = Akış ekle…
 flow-setup-from = Başlangıç
 flow-setup-from-template = Şablon
 flow-setup-from-paste = Yapıştır

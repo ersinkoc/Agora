@@ -4534,7 +4534,9 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   bytes. Vectors: `schema/fixtures/signing/flow-enable-v1.json` (written by a separate implementation).
 - **Several flows** ([ADR-0169 Amendment D](../adr/0169-flows-how-a-projects-work-moves.md#amendment-d-several-flows-per-project-t-11088),
   capability `flow.many.v1`; the schema step, t-11088: named; the hub agrees on it from its window step (b3c), a node with a mesh offers
-  it from its node step, b4c).
+  it from its node step, b4c; from t-11088 c3 the hub publishes a machine's word to windows (`NodeSnapshot.capabilities`) and offers its
+  own in the unscoped owner's `Welcome` beside `flow.v1`, which only lets a window offer the choice: each enable is still checked by its
+  writer as below).
   A project keeps up to 8 flows in force (`agora_protocol::flow::MAX_FLOWS_IN_FORCE`). `FlowStatement.replaces_flow_sha256` (14) is
   read only under the domain `agora-flow-enable-v2`, whose bytes are `agora-flow-enable-v2`, one NUL byte, the v1 fields above, then
   `F(hex replaces_flow_sha256)` (`flow::message_v2_of`; vectors `schema/fixtures/signing/flow-enable-v2.json`, written by a separate

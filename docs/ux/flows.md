@@ -117,9 +117,18 @@ Owner only, with this device's key; a wide dialog.
 - **Limits:** **Tasks** (10), **Steps a task** (50), **Checks an hour** (20), **For** (4 hours, 1 to 24). **Also give tasks to agents
   that act without asking** is off unless ticked.
 - **When a flow is in force**, a needs-you line says this replaces it and that tasks it gave stay with their agents.
+- **With the flows in force** (ADR-0169 Amendment D), where the board takes several (the writer, and on a shared board the hub and every
+  machine online that runs one of the project's agents, offer `flow.many.v1`): a choice, **Add it beside the flow in force** or **Replace** *name* for each
+  flow in force. **Change…** starts on replacing that flow, **Add a flow…** (on the Flow page, while fewer than 8 are in force) on
+  adding. Before signing, Set up says when the new flow could take the same tasks as one it would run beside (a take step on the same
+  column where either has no label or both have the same one, as the writer's `flow.overlap`), and that a project runs at most 8
+  flows (`flow.too_many`); **Start flow** stays off with that reason, and replacing one stays open. The confirmation says "Runs beside
+  *names*." for an addition. Where the board takes one flow and several are in force, the line and the confirmation name every flow
+  the statement ends. A flow with specialist parts is set up as before: it replaces every flow.
 - The footer: "Only these steps run. If the flow's file changes, it is set up again." **Cancel**, **Start flow**. **Start flow** stays
   off while a part has no running agent or the text is refused, with the reason beside it. **Start flow** signs
-  the exact text that the steps were drawn from (`agora-flow-enable-v1`) and sends `FlowEnable` at the team version the window holds; a
+  the exact text that the steps were drawn from (`agora-flow-enable-v1`; with the choice above, `agora-flow-enable-v2` and the hash of
+  the flow replaced, empty for an addition) and sends `FlowEnable` at the team version the window holds; a
   writer's refusal is shown in the dialog, by its code.
 
 ## Stop (frame 5)

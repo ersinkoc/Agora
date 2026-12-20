@@ -40,7 +40,6 @@ const FROM_WELCOME = new Set([
 const NOT_OFFERED_YET = new Set([
   // ADR-0095 Amendment A (t-2315): a local card's Give bound to its writer; no node offers it yet.
   'task.dispatch.local_writer.v1',
-  'flow.many.v1', // ADR-0169 Amendment D (t-11088): named in the schema step; the writers' and the nodes' build steps offer it.
 ]);
 
 // Every protocol or published word quoted in the window's own code (tests and generated code left out).

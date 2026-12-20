@@ -78,6 +78,9 @@ export interface FlowEnableRequest {
   /** The issue clock time shown in the confirmation step so signed `expires_at_ms` matches the displayed clock time. */
   issuedAtMs?: number;
   includeSkipPermissions: boolean;
+  /** ADR-0169 Amendment D (t-11088 c3): `''` adds the flow beside the flows in force, a flow's hash replaces that one; absent, it replaces
+   *  every flow in force, as before (only that where `manyOffered` says no). */
+  replaces?: string;
 }
 
 export interface FlowSource {
@@ -87,6 +90,9 @@ export interface FlowSource {
   flow: (key: string) => ProjectFlow | undefined;
   /** ADR-0169 Amendment D (t-11088): every flow in force on the board, in the order enabled, the one `flow` gives at the end. */
   flows?: (key: string) => readonly ProjectFlow[];
+  /** ADR-0169 Amendment D (t-11088 c3): a flow may be added beside the others or replace one of them: the board's writer, and on the shared
+   *  board the hub and every machine online that runs one of the project's agents (one at least), agreed `flow.many.v1`. */
+  manyOffered?: (key: string) => boolean;
   /** Each machine of the project with its own choice. */
   machines: (key: string) => readonly FlowMachine[];
   /** This window may set up and stop the project's flow (the owner, with a device key). */

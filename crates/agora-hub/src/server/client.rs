@@ -153,6 +153,12 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::FLOW_V1.to_owned());
+        // ADR-0169 Amendment D (t-11088 c3): and takes a flow added beside the others or put in the place of one (`agora-flow-enable-v2`),
+        // so the window offers that choice; the word widens nothing: each enable is still checked against the machines running the
+        // project's agents (`many_flows_agreed`) and its signature verified as before.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::FLOW_MANY_V1.to_owned());
         // ADR-0125 Amendment C (t-6479): a shared board's Review on or off (`Route::TaskReviewSet`, the unscoped owner's only).
         welcome
             .capabilities

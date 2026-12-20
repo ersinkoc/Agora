@@ -9,10 +9,11 @@ import type { Flow, FlowBinding, TaskFlowRun } from '../flows/flow';
 import { readFlow } from '../flows/flowRead';
 import { DEFAULT_LIMITS, flowKey, flowKeyParts, type FlowEnableRequest, type FlowSource, type FlowTeam, type MachineFlowChoice, type ProjectFlow } from '../flows/flowSource';
 import type { FlowChangedV } from './flowRun';
-import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, FLOW_SPECIALISTS_CAPABILITY, flowStop, type SpecialistEnableRequest, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
+import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, FLOW_MANY_CAPABILITY, FLOW_SPECIALISTS_CAPABILITY, flowStop, type SpecialistEnableRequest, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
 import { actsFreely } from '../components/sessionChoice';
 import type { SessionModel } from '../model';
 import { refusalKey } from './refusal';
+import { sameProject } from '../terminal/typingGrant';
 import { teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
 
 // The steps read from a statement's text, once per text: every card's run line asks for its flow on each render, and the view keeps the
@@ -74,6 +75,8 @@ export function flowRefusal(error: unknown): string {
   if (code === 'flow.stale_version') return 'flow-refused-team-changed';
   if (code === 'flow.not_enabled') return 'flow-refused-not-enabled';
   if (code === 'flow.budget_spent') return 'flow-refused-budget';
+  if (code === 'flow.overlap') return 'flow-refused-overlap';
+  if (code === 'flow.too_many') return 'flow-refused-too-many';
   if (code === 'approval.signature_invalid') return 'flow-refused-signature';
   if (code === 'auth.forbidden') return 'flow-refused-forbidden';
   if (code === 'protocol.capability_missing') return 'flow-refused-not-offered';
@@ -82,7 +85,7 @@ export function flowRefusal(error: unknown): string {
   return (code && refusalKey(code)) || 'flow-setup-failed';
 }
 
-export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel }> {
+export interface LiveFlowInputs<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string }> {
   changes?: ReadonlyMap<string, FlowChangedV>;
   boards: readonly { projectId: string; project?: string; writer?: { id: string }; teamWriter?: string | null; folders: readonly { nodeId: string }[];
     reviewEnabled?: boolean;
@@ -119,7 +122,7 @@ export const machineFlowChoice = (caps: readonly string[] | undefined): MachineF
 /** ADR-0059 / ADR-0058: started with a launch option that skips permissions, or its current mode is one that does (the same test as the Give window). */
 const actsFreelyNow = (a: { skipsPermissions?: boolean; session?: SessionModel }): boolean => !!a.skipsPermissions || actsFreely(a.session);
 
-export function liveFlowSource<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel }>(o: LiveFlowInputs<A>): FlowSource {
+export function liveFlowSource<A extends TeamAgentLike & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string }>(o: LiveFlowInputs<A>): FlowSource {
   const boardOf = (key: string) => o.boards.find((b) => flowKey(b) === key);
   const writerOf = (key: string) => flowKeyParts(key).writer;
   const online = new Set(o.machines.filter((m) => m.online).map((m) => m.id));
@@ -134,6 +137,18 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
     return !!(o.owner && signSpecialist && o.hubCapabilities.includes(FLOW_SPECIALISTS_CAPABILITY)
       && caps?.includes(FLOW_CAPABILITY) && caps.includes(FLOW_SPECIALISTS_CAPABILITY));
   };
+  // ADR-0169 Amendment D (t-11088 c3): as the writer takes an addition or a replacement. The hub's own rule for a shared board
+  // (`many_flows_agreed`): every machine online that runs one of the project's agents agreed, one at least; the hub checks it again.
+  const manyOffered = (key: string): boolean => {
+    const writer = writerOf(key);
+    if (writer) return !!o.machines.find((m) => m.id === writer && m.online)?.capabilities?.includes(FLOW_MANY_CAPABILITY);
+    const project = boardOf(key)?.projectId;
+    if (!project || !o.hubCapabilities.includes(FLOW_MANY_CAPABILITY)) return false;
+    const ids = new Set(o.agents.filter((a) => !a.closed && a.projectId !== undefined && sameProject(a.projectId, project))
+      .map((a) => a.machineId ?? a.id.slice(0, a.id.indexOf('/'))));
+    const there = o.machines.filter((m) => ids.has(m.id) && m.online);
+    return there.length > 0 && there.every((m) => m.capabilities?.includes(FLOW_MANY_CAPABILITY));
+  };
   return {
     version: o.version,
     specialistsOffered,
@@ -146,6 +161,7 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
       return f && f.state !== 'enabled' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
     },
     flows: (key) => flowsOf(key, o.changes, o.device),
+    manyOffered,
     ...(o.dismiss ? { dismiss: (key: string) => {
       const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
       if (f && f.state !== 'enabled') o.dismiss?.(key, `${f.sha}:${f.changedAtMs}`);
@@ -211,7 +227,9 @@ export function liveFlowSource<A extends TeamAgentLike & { name: string; machine
           else if (b.agent.firstRun) bindings.push({ slot: b.slot, agent: { node: b.agent.node, agent: b.agent.agent, firstRun: b.agent.firstRun } });
           else throw 'flow-refused-agent';
         }
+        if (r.replaces !== undefined && (r.specialists || !manyOffered(key))) throw 'flow-refused-one-flow';
         const request: FlowEnableRequestFields = { projectId: held?.projectId ?? projectId, name: r.name, flow: r.text, bindings, hours: r.hours,
+          ...(r.replaces !== undefined ? { replaces: r.replaces } : {}),
           ...(r.issuedAtMs !== undefined ? { issuedAtMs: r.issuedAtMs } : {}),
           includeSkipPermissions: r.includeSkipPermissions, heldVersion: held?.version ?? '0',
           budget: { tasks: r.limits.tasks, stepsPerTask: r.limits.stepsPerTask, checksPerHour: r.limits.checksPerHour } };

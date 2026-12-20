@@ -83,6 +83,9 @@
 .flow-list__choose:hover { background: var(--surface-2); }
 .flow-list__choose[aria-pressed="true"] { border-color: var(--accent); background: var(--tint-accent); }
 .flow-list__choose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* t-11088 c3: Set up's choice, beside the flows in force or in the place of one. */
+.flow-place__option { display: flex; align-items: center; gap: 0.5rem; min-width: 0; font-size: var(--text-body); }
+.flow-place__option > input { flex: none; accent-color: var(--accent); }
 
 /* Set up a flow. */
 .flow-setup__cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
