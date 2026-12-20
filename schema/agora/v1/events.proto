@@ -170,6 +170,9 @@ message Event {
     AgentResources agent_resources = 146;
     // ADR-0197 (jobs.proto), capability `job.v1`: a job the node runs for one of its agents changed state. Scoped as the agent.
     JobChanged job_changed = 147;
+    // ADR-0088 Amendment B (preview.proto), capability `preview.suggest_gone.v1`: the node withdraws a suggestion it made (the port stopped
+    // listening). Scoped and relayed as `PreviewSuggested`.
+    PreviewSuggestionGone preview_suggestion_gone = 148;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).

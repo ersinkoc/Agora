@@ -127,6 +127,17 @@ message PreviewSuggested {
   // A short optional note from the agent, at most 200 bytes of text. Untrusted; shown as text only.
   string note = 3;
 }
+// ADR-0088 Amendment B (t-11655): a suggestion the node made is withdrawn because the port it named stopped listening. Capability
+// `preview.suggest_gone.v1`; `Event` arm 148. The node says it once, for a port it suggested itself, and never for one an agent raised
+// with `preview_suggest` (the node cannot tell that the agent's app is gone). An agent that ends is not said here: a window already
+// drops that agent's cards. It is an event, not a command, and carries no authority. A window removes the card for the machine that
+// produced the event and that port (the key is (producer, port), never the port alone) and ignores it from any other producer; one
+// that names no card changes nothing.
+message PreviewSuggestionGone {
+  // The node's own agent id (`agent-7`) the suggestion named; empty when the node itself noticed the port.
+  string agent_id = 1;
+  uint32 port = 2;
+}
 // A forward opened or ended, for the indicator and the audit trail (the port, never the content). `Event` arm 81.
 message PreviewChanged {
   PreviewForward forward = 1;

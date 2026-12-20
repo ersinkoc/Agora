@@ -1124,6 +1124,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::TaskDispatched(_)
         | Body::AgentStartRefused(_)
         | Body::PreviewSuggested(_)
+        | Body::PreviewSuggestionGone(_)
         | Body::PreviewChanged(_)
         // ADR-0196: an agent of the producer's own.
         | Body::OpenUrlOffered(_)
@@ -3089,6 +3090,7 @@ impl View {
             | Body::FilesChanged(_)
             // ADR-0088: the preview events change no view yet (schema only).
             | Body::PreviewSuggested(_)
+            | Body::PreviewSuggestionGone(_)
             | Body::PreviewChanged(_)
             // ADR-0196: an offer and a browser change no view of the hub's (schema step).
             | Body::OpenUrlOffered(_)

@@ -53,6 +53,8 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// slice 2's `usage.quota_view.v1` with t-2155's build step, ADR-0155 slice 2's `team.leader_give.v1` with t-2128 S5a.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    // ADR-0088 Amendment B (t-11655): named by its schema step; the node step offers it and the hub step agrees.
+    agora_protocol::handshake::PREVIEW_SUGGEST_GONE_V1,
     // ADR-0197 (t-11275): named by its schema step; a node offers them from the measurement's and the runner's node steps, the hub
     // agrees from their hub steps.
     agora_protocol::handshake::JOB_V1,
