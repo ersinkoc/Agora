@@ -16,6 +16,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   resources design and the default card's figure are built (`docs/ux/agent-resources.md` section 3), but `rich`'s strip still draws
   activity only. Keep the last 60 s of `cpu_permille` per agent in the per-card store (`cardActivity.tsx`, one point per reading, no list
   re-render) and draw it in the strip, with the 100-card benchmark.
+- **Under 340 px the phone top bar's activity still cuts** (agent-272's read of t-11904, 2026-12-20): with the machine gone from the
+  line (t-11904), a working agent's subtitle reads "● Working · Runni…" at 300 px, its activity given the 56 px the stats and ⋯ buttons
+  leave. A two-line subtitle there would show it whole, but it makes the bar taller and moves the conversation on every narrow phone:
+  a move for the maintainer to decide, not built.
 - **The kit's Popover is not in the kit gallery** (agent-272's N3 on t-11669 step 3, 2026-12-20): `components/kit/Popover.tsx`
   (the agent's breakdown behind its CPU/RAM figure) is exported from the kit but the gallery shows no state of it; add it open, in both
   themes, with a long title and a list, beside Menu.
@@ -23,9 +27,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   runs, each time green on a plain rerun; changes that touch no UI). The diff is the Agents list grouped by project: from the third group
   down every row sits a few pixels lower, as if one row above had not finished drawing (a late font, a sparkline or a badge). Find what
   arrives late in that baseline and wait for it, or keep its height fixed.
-- **At 300 px the phone's top bar cuts both the machine and the activity to a letter** (agent-272's N2 on t-11614 slice 3, 2026-12-20):
-  a working agent's subtitle reads "Working b.. · R...", its machine and its activity line (ADR-0161) each truncated. It predates slice 3
-  (the subtitle's machine and activity are older). Below about 340 px, drop the machine before the activity truncates.
 - **A chat message's images are not shown in the conversation** (t-11708 step 2b, 2026-12-20). The composer sends the images with the
   message, but the node's chat entry holds the text only: the person's bubble shows no thumbnails, another window cannot say "2 images",
   and a message of images with no words would be an empty bubble (so Send waits for words). The entry names its attachments from ADR-0199

@@ -356,6 +356,9 @@ jobs:
       - name: A chat agent's unsent words and images stay when the window crosses the phone width, per agent (t-11898)
         run: node scripts/e2e-chat-draft-width.mjs
         timeout-minutes: 10
+      - name: On a narrow phone a working agent's top bar says its activity, not two truncated letters (t-11904)
+        run: node scripts/e2e-phone-doing-narrow.mjs
+        timeout-minutes: 10
       - name: The owner moves and adds cards on a machine's own board from the window (ADR-0163, t-6186)
         run: node scripts/e2e-machine-board-edit.mjs
         timeout-minutes: 10
@@ -454,6 +457,9 @@ jobs:
         run: node scripts/e2e-phone-frame.mjs
         env:
           E2E_ENGINE: webkit
+        timeout-minutes: 5
+      - name: The phone's controls fit and are easy to tap at 360 and 390 px (t-9692; fixed for the settings shell in 088497705)
+        run: node scripts/e2e-phone-controls.mjs
         timeout-minutes: 5
       - name: A click or key in a plugin's frame gives the window activation and a timer gives none (ADR-0114 Amendment B, B3)
         run: |

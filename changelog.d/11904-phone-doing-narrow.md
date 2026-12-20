@@ -1,0 +1,1 @@
+- On a narrow phone, a working agent's top bar says what it is doing instead of cutting both its machine and its activity to a letter (t-11904).
