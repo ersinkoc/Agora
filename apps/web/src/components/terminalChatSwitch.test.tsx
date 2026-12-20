@@ -43,14 +43,16 @@ describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
     expect(host.querySelector('textarea')).toBeNull();
   });
 
-  it('switches on the phone, and the title bar leaves the state to the session row', async () => {
+  // t-11614 slice 2 (M6): the phone draws no chat bar, so the top bar says the state in either view (before, t-5434 left a conversation's to that bar).
+  it('switches on the phone, and the title bar says the state in either view', async () => {
     const title = () => host.querySelector('.phone-title')?.parentElement?.querySelector('.kit-pill');
     await act(async () => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[]} chatSource={chat} sendPrompt={send} onOpen={() => {}} onBack={() => {}} />));
     expect(pressed()).toBe('terminal');
     expect(title()).not.toBeNull();
     choose('chat');
     expect(host.querySelector('.phone-pane textarea')).not.toBeNull();
-    expect(title()).toBeNull();
+    expect(title()).not.toBeNull();
+    expect(host.querySelector('[data-chat-header]')).toBeNull();
   });
 
   it('keeps the phone\'s tools to one row beside the switch: changes and files as labelled icon buttons', async () => {
@@ -104,7 +106,11 @@ it.each([
     : <Focus {...props} stale={offline} />));
   await show(false);
   if (terminal) choose('chat');
-  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t('chat-browse')}"]`)!.click());
+  // The phone opens History from the agent's ⋯ menu (M6); the other frames from the chat bar's button.
+  if (phone) {
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-haspopup=menu][aria-label^="Actions for"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((e) => e.textContent === t('chat-browse'))!.click());
+  } else await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t('chat-browse')}"]`)!.click());
   const dialog = () => document.querySelector('[role=dialog]')?.textContent;
   expect(dialog()).toContain(t('chat-md-download'));
   await show(true);

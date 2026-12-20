@@ -21,6 +21,7 @@ import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import type { UsageSummary } from '../net/usage';
 import { Icon, type IconName } from '../components/Icon';
 import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
+import { ContextHigh } from '../components/SessionBar';
 import { useCloseAsk } from '../net/closeAgent';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { noMailWhy, showsNoMail, showsWakesOnMail } from '../components/NoMailChip';
@@ -670,15 +671,15 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <div className="min-w-0 flex-1">
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
-          {/* t-5434: a live chat agent's state is its session row's, above the log (main-window.md); a terminal agent and a closed chat
-              agent keep it here. */}
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{((agent.terminal !== false && !(asChat && chatSource)) || agent.closed) && <StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />}{role && <RoleBadge {...role} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
+          {/* t-11614 slice 2 (M6): the phone draws no chat bar, so every agent's state is said here, a chat agent's too; and a context
+              nearly full (where the meter turns, CONTEXT_WARN_PERCENT) is said after it, since that is when it matters at a glance. */}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent, awayMachine).state} label={shownState(agent, awayMachine).short} failed={endedWithError(agent)} />{!agent.closed && <ContextHigh session={agent.session} />}{role && <RoleBadge {...role} />}<span className="truncate">{visible(agent.machine)}</span>{doing && <span className="phone-doing min-w-0 truncate text-ink" data-phone-doing><bdi>{visible(doing)}</bdi></span>}</span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}
         {agent && <AsksLessChip agent={agent} />}
         {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
-        {agent && <CloseAgentMenu agent={agent} />}
+        {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))} />}
         {next && <Button className="phone-next" onClick={() => onOpen(next)}>{t('phone-next', { count: elsewhere.length })}</Button>}
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
@@ -717,8 +718,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary agent={agent} now={now} source={agent.terminal === false ? chatSource : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
-          {agent.terminal === false ? <PromptBox stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
-              : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} away={awayMachine?.online === false ? agent.machine : undefined} /> : asChat ? <PromptBox stale={stale} machineAway={awayMachine?.online === false} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
+          {agent.terminal === false ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
+              : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} away={awayMachine?.online === false ? agent.machine : undefined} /> : asChat ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
               <PartBoundary><Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
                 <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} agent={visible(agent.name)} places={typingPlaces(agent)} away={awayMachine?.online === false ? agent.machine : undefined} imageAgent={source ? agent : undefined} />
               </Suspense></PartBoundary>

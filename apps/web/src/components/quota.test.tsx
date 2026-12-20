@@ -108,6 +108,29 @@ describe('plan limits in the window', () => {
     expect(draw(readings.slice(1), details)).toBe('<p class="m-0 text-xs text-muted">No reading yet</p>');
   });
 
+  // t-11614 slice 2 (M6): the phone has no chat bar, so the usage dialog says first what that bar said of the conversation.
+  it('says first what the chat bar says of the conversation: context, tokens and how long it runs', () => {
+    const session = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 31_000, contextWindow: 100_000 };
+    const busy = agent({ session, tokens: 78_300, startedMs: Date.now() - 12 * MIN });
+    const html = draw([obs({ usedPercent: 71 })], <AgentQuotaDetails agent={busy} />);
+    expect(html).toMatch(/data-conversation-line="">.*This conversation:.*Context 31% · 78\.3K tokens used · running 12 min/);
+    expect(html.indexOf('This conversation:')).toBeLessThan(html.indexOf('Shared plan reading'));
+    // With no reading of the plan the row still says it, above "No reading yet".
+    expect(draw([], <AgentQuotaDetails agent={busy} />)).toMatch(/This conversation:.*No reading yet/);
+    // An agent that reports none of it gets no row; a closed one says no running time.
+    expect(draw([obs({})], <AgentQuotaDetails agent={agent({})} />)).not.toContain('This conversation');
+    expect(draw([obs({})], <AgentQuotaDetails agent={{ ...busy, closed: true }} />)).not.toContain('running');
+  });
+
+  // agent-272's N1: a context at the meter's own mark (80%) reads in the risk tone, as the meter and the phone's subtitle do.
+  it('gives a context of 80% or more the risk tone, and below it none', () => {
+    const at = (contextTokens: number) => draw([obs({})], <AgentQuotaDetails agent={agent({ session: { modes: [], models: [], currentMode: '', currentModel: '', contextTokens, contextWindow: 100_000 }, tokens: 21_000 })} />);
+    expect(at(86_000)).toMatch(/<span class="text-risk" data-context-high="">Context 86%<\/span> · 21K tokens used/);
+    expect(at(80_000)).toContain('<span class="text-risk" data-context-high="">Context 80%</span>');
+    expect(at(79_000)).not.toContain('text-risk');
+    expect(at(79_000)).toContain('Context 79% · 21K tokens used');
+  });
+
   it('sits in the sidebar\'s Usage tab as a plan card, including when nothing else is there to show (t-10475)', () => {
     const html = draw([obs({ usedPercent: 70 })], <SideUsage fleet={[agent({})]} machines={[]} />);
     expect(html).toContain('data-usage-all="side"');

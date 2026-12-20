@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
+import { CONTEXT_WARN_PERCENT, contextLabel, elapsedShort, shortCount } from './sessionChoice';
 import { chipFor, machineKeyOf, quotaView, resetsText, resetShortText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
 import { agentKindOf } from '../net/fleet';
 import { Icon } from './Icon';
@@ -227,11 +228,34 @@ function useAgentWindows(agent: AgentTileModel) {
   return { windows, now, machines, node };
 }
 
+/** t-11614 slice 2 (M6): what the chat bar says of the conversation (context, tokens, how long it runs), first in the usage dialog, so a
+ *  frame without the bar (the phone) still has it. Nothing when the agent reports none of it. */
+// The row's parts; the context is marked high at the meter's own mark, so it reads in the risk tone as the meter and the phone's
+// subtitle do (agent-272's N1, t-11614 slice 2).
+function conversationParts(agent: AgentTileModel, now: number): { text: string; high?: boolean }[] {
+  const context = contextLabel(agent.session);
+  const time = !agent.closed && agent.startedMs !== undefined ? elapsedShort(Math.max(0, now - agent.startedMs)) : undefined;
+  const parts: { text: string; high?: boolean }[] = [];
+  if (context) parts.push({ text: t(context.key, { percent: context.percent }), high: context.percent >= CONTEXT_WARN_PERCENT });
+  if (agent.tokens) parts.push({ text: t('usage-total-tokens', { count: agent.tokens, short: shortCount(agent.tokens) }) });
+  if (time) parts.push({ text: t('usage-conversation-running', { time }) });
+  return parts;
+}
+
+export function ConversationLine({ agent, now }: { agent: AgentTileModel; now: number }) {
+  const parts = conversationParts(agent, now);
+  if (parts.length === 0) return null;
+  return <p className="m-0 text-sm" data-conversation-line=""><span className="font-medium">{t('usage-this-conversation')}</span>{' '}
+    <span className="text-muted tabular-nums">{parts.map((part, i) => <Fragment key={i}>{i > 0 && ' · '}{part.high ? <span className="text-risk" data-context-high="">{part.text}</span> : part.text}</Fragment>)}</span></p>;
+}
+
 export function AgentQuotaDetails({ agent }: { agent: AgentTileModel }) {
   const { windows, now, machines, node } = useAgentWindows(agent);
   const others = windows.filter((b) => !RING_WINDOWS.some((window) => window === b.window));
-  if (windows.length === 0) return <p className="m-0 text-xs text-muted">{t('quota-no-reading')}</p>;
+  const none = <p className="m-0 text-xs text-muted">{t('quota-no-reading')}</p>;
+  if (windows.length === 0) return conversationParts(agent, now).length === 0 ? none : <div className="grid gap-3"><ConversationLine agent={agent} now={now} />{none}</div>;
   return <div className="grid gap-3">
+    <ConversationLine agent={agent} now={now} />
     <p className="m-0 text-xs text-muted">{t('quota-agent-shared', { machine: visible(machines.get(node ?? '') ?? agent.machine) })}</p>
     <QuotaRingDetails windows={windows} now={now} />
     {others.length > 0 && <ul className="m-0 list-none divide-y divide-line border-t border-line p-0">

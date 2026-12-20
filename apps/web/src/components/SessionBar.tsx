@@ -13,7 +13,7 @@ import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { SessionModel, SessionOptionModel, UiState } from '../model';
 import type { ConfigOptionModel } from '../model';
-import { actsFreely, skippingNow, choices, choiceState, configChoices, configGroups, contextFill, contextLabel, contextPercent, isChange, needsPlaceholder, shortCount, type OptionKind } from './sessionChoice';
+import { actsFreely, skippingNow, choices, choiceState, configChoices, configGroups, CONTEXT_WARN_PERCENT, contextFill, contextLabel, elapsedShort, contextPercent, isChange, needsPlaceholder, shortCount, type OptionKind } from './sessionChoice';
 
 // ADR-0090: the word a setting is called in the window. The three the window knows get its own words (the agent's name for them is its
 // own and untrusted); any other keeps the agent's name.
@@ -38,6 +38,13 @@ const refusedKey = (control: string, value: string) => `${control}|${value}`;
 /** Whether ContextBar draws anything for this session: a row that holds it draws no empty box without it (t-6626). */
 export const hasContextBar = (session?: SessionModel): session is SessionModel =>
   !!session && contextPercent(session) !== undefined && !!contextLabel(session);
+
+/** A context nearly full, in words ("85% context"), where no meter is drawn (the phone's top bar, t-11614 slice 2); nothing below the mark. */
+export function ContextHigh({ session }: { session?: SessionModel }) {
+  const pct = contextPercent(session);
+  if (pct === undefined || pct < CONTEXT_WARN_PERCENT) return null;
+  return <span className="flex-none text-risk tabular-nums" data-context-high="">{t('context-high', { percent: pct })}</span>;
+}
 
 export function ContextBar({ session, compact }: { session?: SessionModel; compact?: boolean }) {
   const pct = contextPercent(session);
@@ -271,7 +278,7 @@ export function SessionBar({ agentKey, session, choose, setConfig, disabled, sta
     {state && (
       <span className="inline-flex" title={elapsed !== undefined ? t('session-elapsed-hint') : undefined} data-state-pill={state}>
         <Pill tone={stateTone(state)} icon={<Mark state={state} />}>
-          {elapsed !== undefined && elapsed >= 60000 ? t('chat-state-since', { state: word, time: elapsed < 3_600_000 ? `${Math.floor(elapsed / 60000)} min` : duration(Math.floor(elapsed / 60000) * 60000) }) : word}
+          {elapsed !== undefined && elapsedShort(elapsed) ? t('chat-state-since', { state: word, time: elapsedShort(elapsed) ?? '' }) : word}
         </Pill>
       </span>
     )}

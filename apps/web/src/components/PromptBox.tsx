@@ -79,12 +79,16 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 // in this connection, never a prepared plugin message or a submission in flight.
 const terminalDrafts = new WeakMap<ChatSource, { agent: string; text: string }>();
 
-export function PromptBox({ agent, send, source, choose, approvals, onReview, stale, machineAway = false }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
+export function PromptBox({ agent, send, source, choose, approvals, onReview, stale, machineAway = false, usage = true, bar = true }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
   /** t-5483: the window's link is not live, so the agent's state is as last known: its pill says no "· N min". */
   stale?: boolean;
   /** t-10673: the agent's machine is not connected (after a restart, until its Agora connects again): a prompt would not go through,
    *  so the box keeps what is typed and sends nothing until the machine is back. */
-  machineAway?: boolean }) {
+  machineAway?: boolean;
+  /** t-11614 slice 2 (M5): the frame draws the agent's usage button itself (a pane's meta row), so the chat bar does not repeat it. */
+  usage?: boolean;
+  /** M6: no chat bar (the phone): the frame's top bar says the state and has usage, and History opens from the agent's ⋯ menu. */
+  bar?: boolean }) {
   const actions = useContext(ChatActionsContext);
   const canClose = !!useContext(CloseAgentContext);
   const [text, setText] = useState('');
@@ -598,15 +602,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   return (
     <div ref={pane} className="flex h-full min-h-0 flex-col bg-surface-0">
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
-      <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
+      {bar ? <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
         <div className="min-w-0 flex-auto">
         <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={stale || machineAway ? undefined : agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : away.state} stateWord={away.short} tokens={agent.tokens} />
         </div>
         <div className="ms-auto flex items-center gap-1.5">
-          <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />
+          {usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
           <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} />
         </div>
-      </div>
+      </div> : <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} agentId={agent.id} trigger={false} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>

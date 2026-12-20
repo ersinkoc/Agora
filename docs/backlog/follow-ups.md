@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`scripts/e2e-phone-controls.mjs` stops on main** (agent-279, blackview Chromium, 2026-12-20, a0ccb32c9 and b8df5156f alike): after
+  its search, keyboard, chat and start-window checks it waits 10 s for `.phone section[aria-label="Theme"] select` (the second one) in
+  Settings and times out (why not checked: the section may have changed shape). The script is in no CI step, so it went unseen;
+  find what Settings draws there now and fix the script or the page.
 - **The scope check that decides an adapter's second start is not the start's own** (t-11854, agent-249's read, 2026-12-20). After a
   scoped adapter start fails at once, the node runs `systemd-run --user --scope true` to tell a gone user manager from the adapter's
   own failure; the real start also names its unit and passes properties. If one of those is what fails (a unit name refused, a
@@ -698,7 +702,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   before widening the wait.
 - On gmktec (2026-12-19, t-10930), `apps/web` `src/shell/shellTopBar.test.tsx` (`keeps Tools and the theme after the centred search`)
   once found More holding only Layout, in a cold four-file `vitest run`. It passed in 3 runs of the file alone and in the same
-  four-file set again. The demo's previews load lazily (`useDemo`), so the menu may open before they arrive; not checked.
+  four-file set again. The demo's previews load lazily (`useDemo`), so the menu may open before they arrive; not checked. Again on
+  blackview (2026-12-20, a full vitest with 2 workers under load, b8df5156f + t-11614 slice 2, which touches no top bar code), and
+  agent-272's t-11708 gate the same hour: 3/3 alone both times. Wait for the Preview item instead of the test's one `wait(0)`.
 - `agora-node` `git::checkpoint_fetch` tests: one failure the fix did not explain (gmktec, 2026-12-19, t-10871 / a25f1f87f). In the
   load proof, 24 copies of the module ran on one CPU with 16 busy loops. After the loaded-deadline seam and the deadline test's
   retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have

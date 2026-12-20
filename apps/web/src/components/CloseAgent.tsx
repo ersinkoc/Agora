@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
+import { historyAsk } from '../net/historyAsk';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
@@ -41,7 +42,8 @@ export const RestartAgentContext = createContext<RestartAgent | undefined>(undef
 // agent). While sounds are on in this browser it also mutes this agent's sounds (remembered here; net/sounds.ts).
 export const LeaderActionContext = createContext<((agent: AgentTileModel) => (MenuItem & { roles?: MenuItem }) | undefined) | undefined>(undefined);
 
-export function CloseAgentMenu({ agent, where = 'pane', session, onDesign }: { agent: AgentTileModel; session?: MenuItem; onDesign?: (id: string) => void; where?: CloseAsk['where'] }) {
+export function CloseAgentMenu({ agent, where = 'pane', session, onDesign, history }: { agent: AgentTileModel; session?: MenuItem; onDesign?: (id: string) => void; where?: CloseAsk['where'];
+  /** t-11614 slice 2 (M6): the frame draws the conversation with no chat bar (the phone), so its History opens from here. */ history?: boolean }) {
   const can = useCanClose(agent);
   const sounds = useSoundPrefs().on && canPlaySounds() && !agent.closed;
   const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(agent.id), () => false);
@@ -50,12 +52,13 @@ export function CloseAgentMenu({ agent, where = 'pane', session, onDesign }: { a
   const leader = useContext(LeaderActionContext)?.(agent);
   const items: MenuItem[] = [
     ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(agent.id) }] : []),
+    ...(history ? [{ label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(agent.id) }] : []),
     ...(leader ? [leader] : []),
     ...(leader?.roles ? [leader.roles] : []),
     ...(session ? [session] : []),
     ...(onDesign && !agent.closed ? [{ label: t('cards-row-design'), icon: 'idCard' as const, run: () => onDesign(agent.id) }] : []),
-    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
-    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply, run: () => closeAsk.ask(agent.id, where) }] : []),
+    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply || !!history, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
+    ...(can ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: sounds || reply || !!history, run: () => closeAsk.ask(agent.id, where) }] : []),
   ];
   if (items.length === 0) return null;
   return <Menu label={t('agent-actions', { name: visible(agent.name) })} items={items}><Icon name="more" /></Menu>;

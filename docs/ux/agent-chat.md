@@ -1,6 +1,6 @@
 # Proposal: the agent chat view, a polish pass (t-11614)
 
-Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slice 1 (the composer) is built.
+Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slices 1 (the composer) and 2 (the header) are built.
 Was: **Proposed**, design first. The request (the maintainer, 2026-12-19): "our ACP client chat screen is bad,
 the input area etc., when will it be polished?" Readers: the design reader (agent-272) and the leader (agent-224), then the maintainer for
 the before → now list in section 5. It covers the chat of an ACP agent (`PromptBox.tsx`, `ChatEntry.tsx`) and the same view for a
@@ -108,7 +108,10 @@ after, from agent-272's read, and he said yes to it too (2026-12-20, about 03:35
 1. **Composer** (F1–F6, M1, M3, M4): `PromptBox.tsx`, SessionBar's `compact` (the one chip), en/tr; the banner keeps clear of a
    composer in its corner through one custom property, `--composer-clear`, that the composer sets (F5). agent-272's t-11708 step 2
    rebases onto it.
-2. **Header** (F7, F15, M5, M6): the chat bar takes `usage={false}` from frames that draw their own; on the phone it goes.
+2. **Header** (F7, F15, M5, M6): the chat bar takes `usage={false}` from frames that draw their own (a pane); on the phone it goes
+   (`bar={false}`). agent-272's answers: the phone's top bar says the state, and "85% context" after it in the risk tone from the meter's
+   own mark (`CONTEXT_WARN_PERCENT`, 80); the usage dialog's first row says the conversation's context, tokens and running time in every
+   frame; History is in the agent's ⋯ menu right after "Copy last reply" (`historyAsk`), Close staying last.
 3. **Log** (F8, F9, F11, F13): `ChatEntry.tsx` bubble foot, running words, the working line, touch Copy in the reply's last row.
 4. **Plan strip and empty state** (F10, F12): added only.
 

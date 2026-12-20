@@ -1,0 +1,1 @@
+- An agent's chat says things once: in a pane, the plan limits button is only the pane's own; on a phone, the bar above the conversation goes, its state shows in the top bar (with "85% context" when the context is nearly full), History is in the agent's ⋯ menu, and the usage dialog starts with the conversation's context, tokens and running time (t-11614).

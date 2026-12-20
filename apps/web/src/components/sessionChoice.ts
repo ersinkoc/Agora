@@ -1,5 +1,6 @@
 import { getLanguage } from '../i18n';
 import type { ConfigOptionModel, SessionModel, SessionOptionModel } from '../model';
+import { duration } from '../net/time';
 
 // ADR-0058: what the session bar of a chat agent shows and asks. Pure, so it is tested without a page.
 
@@ -19,7 +20,16 @@ export function contextLabel(s: SessionModel | undefined): { key: 'session-conte
 }
 
 // The fill's design token: the accent while there is room, the needs-you color once the context is nearly full.
-export const contextFill = (pct: number): 'bg-accent' | 'bg-needs-you' => (pct >= 80 ? 'bg-needs-you' : 'bg-accent');
+/** Where a context counts as nearly full: the meter turns there, and the phone's top bar says it (t-11614 slice 2). */
+export const CONTEXT_WARN_PERCENT = 80;
+export const contextFill = (pct: number): 'bg-accent' | 'bg-needs-you' => (pct >= CONTEXT_WARN_PERCENT ? 'bg-needs-you' : 'bg-accent');
+
+/** How long an agent has run, as its state pill says it: whole minutes under an hour ("12 min"), else hours and minutes; nothing
+ *  under a minute. The usage dialog's conversation row says the same (t-11614 slice 2). */
+export function elapsedShort(ms: number): string | undefined {
+  if (ms < 60_000) return undefined;
+  return ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min` : duration(Math.floor(ms / 60_000) * 60_000);
+}
 
 // "12.3k", "1.2M": a token count short enough for a chip.
 export function shortCount(n: number, locale = getLanguage()): string {

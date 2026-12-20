@@ -47,7 +47,8 @@ try {
     await readable('keyboard', '.keys-row .set-item__name');
     await go('agents');
     await page.getByRole('button', { name: /fake-adapter/ }).first().click();
-    await check('chat', '[data-chat-header] .ide-chip', 2);
+    // t-11614 slice 2 (M6): no chat bar on a phone; its usage and History are the top bar's usage button and ⋯ menu.
+    await check('chat', 'button[aria-label="Plan limits"], button[aria-label^="Actions for"]', 2);
     await go('agents');
     await page.getByRole('button', { name: 'Start an agent', exact: true }).click();
     await check('folders', '.start-tabs [role="tab"]:visible', 3);

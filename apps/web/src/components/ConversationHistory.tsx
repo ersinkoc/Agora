@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { getLanguage, t } from '../i18n';
 import type { TranscriptItem } from '../net/transcript';
@@ -7,13 +7,16 @@ import { Icon } from './Icon';
 import { ChatDownload } from './ChatDownload';
 import type { ChatSource } from '../net/chat';
 import { Item } from './ChatEntry';
+import { historyAsk } from '../net/historyAsk';
 
 type Message = Extract<TranscriptItem, { kind: 'user' | 'reply' }>;
 const body = (item: Message) => item.kind === 'user' ? item.line.text : item.text;
 
 // Freeze the loaded messages on opening. Live output and paging cannot move the reader's cursor.
-export function ConversationHistory({ items, name, older }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string }) {
+export function ConversationHistory({ items, name, older, agentId, trigger = true }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string;
+  /** With `trigger` false, the dialog has no button and opens when the agent's menu asks for `agentId` (historyAsk). */ agentId?: string; trigger?: boolean }) {
   const [snapshot, setSnapshot] = useState<Message[]>();
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const hits = useMemo(() => {
@@ -23,14 +26,22 @@ export function ConversationHistory({ items, name, older }: { older?: ChatSource
   const pos = hits.length - 1 - offset;
   const item = hits[pos];
   const time = item && (item.kind === 'user' ? item.line.atMs : item.atMs);
-  return <Dialog.Root onOpenChange={open => {
+  const change = (now: boolean) => {
+    setOpen(now);
     setQuery('');
     setOffset(0);
-    setSnapshot(open ? items.filter((i): i is Message => i.kind === 'reply' || (i.kind === 'user' && !i.line.queued)) : undefined);
-  }}>
-    <Dialog.Trigger type="button" className="ide-chip h-7 gap-1.5 hover:border-accent pointer-coarse:min-h-11" title={t('chat-browse')} aria-label={t('chat-browse')}>
+    setSnapshot(now ? items.filter((i): i is Message => i.kind === 'reply' || (i.kind === 'user' && !i.line.queued)) : undefined);
+  };
+  const asked = useSyncExternalStore(historyAsk.subscribe, historyAsk.get, historyAsk.get);
+  useEffect(() => {
+    if (trigger || agentId === undefined || asked !== agentId) return;
+    historyAsk.done();
+    change(true);
+  });
+  return <Dialog.Root open={open} onOpenChange={change}>
+    {trigger && <Dialog.Trigger type="button" className="ide-chip h-7 gap-1.5 hover:border-accent pointer-coarse:min-h-11" title={t('chat-browse')} aria-label={t('chat-browse')}>
       <Icon name="history" className="size-4" /><span className="hidden @lg:inline">{t('chat-browse')}</span>
-    </Dialog.Trigger>
+    </Dialog.Trigger>}
     <Dialog.Portal>
       <Dialog.Overlay className="kit-overlay" />
       <Dialog.Content className="kit-dialog w-[min(48rem,calc(100vw-1rem))] grid-cols-1 gap-3">
