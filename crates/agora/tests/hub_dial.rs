@@ -6046,6 +6046,32 @@ fn the_terminal_console_keeps_a_forget_refusals_permission_details() {
     assert!(!hub.state.hub.view().0.agents["laptop/agent-1"].forgotten);
 }
 
+/// The running node can publish its own resource count before a poll sees ours in the view.
+/// The hub's live stream proves it processed the event. Check the node's acknowledgement through that same sequence.
+fn check_enrolled_event(hub: &Hub, events: &EventSink, id: &str, count: u32) {
+    use agora_protocol::v1::event::Body;
+
+    let live = hub.subscribe(None).unwrap().live;
+    events.node_resources(id, count, count, 0);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let seq = loop {
+        let event = live
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("the enrolled node's resource event")
+            .event;
+        if event.producer_id == id
+            && matches!(&event.body, Some(Body::NodeResources(r))
+                if r.node_id == id && r.agents_running == count && r.terminals_open == count)
+        {
+            break event.seq;
+        }
+    };
+    wait(
+        "the enrolled node's resource event to be acknowledged",
+        || events.acked() >= seq,
+    );
+}
+
 /// Found on macOS: a machine whose node ran once before it was enrolled has events recorded as `local` in its buffer. After
 /// `agora node enroll` the node used to replay them, the hub ended the connection because they name another node than the
 /// certificate, and the node saw only "connection reset", forever. Now the node sets the unlinked log aside at start (renamed, never
@@ -6094,13 +6120,7 @@ fn a_node_that_ran_before_it_was_enrolled_links_and_its_new_events_arrive() {
             .get("mac-tm3")
             .is_some_and(|n| n.online)
     });
-    node.events.node_resources("mac-tm3", 4, 4, 0);
-    wait("a new event to arrive", || {
-        hub.state.hub.view().0.nodes["mac-tm3"].agents_running == 4
-    });
-    wait("everything to be acknowledged", || {
-        node.events.acked() == node.events.next_seq() - 1
-    });
+    check_enrolled_event(&hub.state.hub, &node.events, "mac-tm3", 4);
     assert!(!hub.state.hub.view().0.nodes.contains_key("local"));
     // The old events are kept beside the new log, never deleted.
     let kept: Vec<String> = std::fs::read_dir(dir.join("data").join("events"))
@@ -6190,13 +6210,7 @@ fn a_node_enrolled_again_under_another_name_links_and_keeps_the_old_log() {
             .get("mac-tm4b")
             .is_some_and(|n| n.online)
     });
-    node.events.node_resources("mac-tm4b", 5, 5, 0);
-    wait("a new event under the new name", || {
-        hub.state.hub.view().0.nodes["mac-tm4b"].agents_running == 5
-    });
-    wait("everything to be acknowledged", || {
-        node.events.acked() == node.events.next_seq() - 1
-    });
+    check_enrolled_event(&hub.state.hub, &node.events, "mac-tm4b", 5);
     let names: Vec<String> = std::fs::read_dir(dir.join("data").join("events"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
