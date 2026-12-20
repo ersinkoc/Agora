@@ -1074,6 +1074,173 @@ mod tests {
         assert_eq!(r.board.snapshot(&r.agent).len(), 2);
     }
 
+    /// t-12000: Claude Code's todo list is the agent's plan, numbered by its place in the file after its line's parts (not the next
+    /// free id), with each step's status as the window shows it and its text cleaned as an ACP plan's is. A later list is a plan of
+    /// its own at its place (the window folds the earlier one), so every read of the file gives the same entries wherever it began;
+    /// the call itself is a step its result ends.
+    #[test]
+    fn a_todo_list_in_the_file_is_the_plan_at_its_place() {
+        let r = rig("todo");
+        let todo = |id: &str, second: &str, third: &str| {
+            format!(
+                r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{{"type":"text","text":"Planning."}},{{"type":"tool_use","id":"{id}","name":"TodoWrite","input":{{"todos":[{{"content":"Read the parser","status":"completed","activeForm":"Reading"}},{{"content":"Fix it","status":"{second}","activeForm":"Fixing"}},{{"content":"Ship\u001b[31m it\u0007\u0000","status":"{third}","activeForm":"Shipping"}}]}}}}]}}}}"#
+            )
+        };
+        let lines = [
+            person("Fix the parser"),
+            todo("toolu_1", "in_progress", "blocked"),
+            result("toolu_1", "Todos have been modified"),
+            agent_text("Fixing."),
+        ];
+        append(&r, &(lines.join("\n") + "\n"));
+        open(&r);
+        let at = |n: usize| lines[..n].iter().map(|l| l.len() as u64 + 1).sum::<u64>();
+        let shown = r.board.snapshot(&r.agent);
+        let plan = shown
+            .iter()
+            .find(|e| e.kind == ChatKind::Plan as i32)
+            .expect("a plan");
+        // The line's text is its part 0 and the call its part 1; the plan comes after both parts, at 2 + 1.
+        assert_eq!(
+            plan.entry_id,
+            position(1, at(1)).unwrap() + 3,
+            "after its line's parts"
+        );
+        let steps = |e: &ChatEntry| {
+            e.plan_steps
+                .iter()
+                .map(|s| (s.text.clone(), s.status))
+                .collect::<Vec<_>>()
+        };
+        // A status Claude Code does not name is no status; the escape and control characters are gone, as from an ACP plan.
+        assert_eq!(
+            steps(plan),
+            [
+                ("Read the parser".to_string(), ToolStatus::Completed as i32),
+                ("Fix it".to_string(), ToolStatus::InProgress as i32),
+                ("Ship it".to_string(), ToolStatus::Unspecified as i32),
+            ]
+        );
+        let step = shown
+            .iter()
+            .find(|e| e.kind == ChatKind::ToolCall as i32)
+            .expect("its step");
+        assert_eq!(step.entry_id, position(1, at(1)).unwrap() + 1);
+        assert_eq!(step.status, ToolStatus::Completed as i32);
+        let ids: Vec<u64> = shown.iter().map(|e| e.entry_id).collect();
+        assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+        // A later list is a plan of its own at its place, and the earlier one stays as it was.
+        let (_snapshot, sub) = r.board.follow(&r.agent);
+        let next = todo("toolu_2", "completed", "pending");
+        append(&r, &(next + "\n"));
+        r.chats.tick(2);
+        let shown = r.board.snapshot(&r.agent);
+        let plans: Vec<&ChatEntry> = shown
+            .iter()
+            .filter(|e| e.kind == ChatKind::Plan as i32)
+            .collect();
+        assert_eq!(plans.len(), 2, "{plans:?}");
+        assert_eq!(plans[0].entry_id, plan.entry_id);
+        assert_eq!(plans[0].plan_steps[1].status, ToolStatus::InProgress as i32);
+        assert_eq!(plans[1].entry_id, position(1, at(4)).unwrap() + 3);
+        assert_eq!(plans[1].plan_steps[1].status, ToolStatus::Completed as i32);
+        assert_eq!(plans[1].plan_steps[2].status, ToolStatus::Pending as i32);
+        drop(sub);
+        // Read again from the file alone, the same plans have the same ids.
+        let again = rig("todo-again");
+        std::fs::copy(&r.file, &again.file).unwrap();
+        open(&again);
+        let ids = |r: &Rig| {
+            r.board
+                .snapshot(&r.agent)
+                .into_iter()
+                .filter(|e| e.kind == ChatKind::Plan as i32)
+                .map(|e| e.entry_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&again), ids(&r));
+    }
+
+    /// t-12000, agent-249's measure: a Claude Code that writes its whole todo list after nearly every step leaves one plan entry per
+    /// list. With 150 lists of 8 steps of about 60 bytes between 150 turns of text, the ring still holds the last 50 turns' text, and
+    /// what the plans take is printed (the numbers are in the commit).
+    #[test]
+    fn many_todo_lists_leave_the_recent_conversation_in_the_ring() {
+        use crate::chat::MAX_BYTES;
+        let r = rig("todo-many");
+        let todo = |i: usize| {
+            let steps: Vec<String> = (0..8)
+                .map(|k| {
+                    let status = match k.cmp(&(i % 8)) {
+                        std::cmp::Ordering::Less => "completed",
+                        std::cmp::Ordering::Equal => "in_progress",
+                        std::cmp::Ordering::Greater => "pending",
+                    };
+                    format!(
+                        r#"{{"content":"Step {k} of list {i:03}: update the parser's error positions here","status":"{status}","activeForm":"Updating step {k}"}}"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_{i}","name":"TodoWrite","input":{{"todos":[{}]}}}}]}}}}"#,
+                steps.join(",")
+            )
+        };
+        let mut all = String::new();
+        for i in 0..150 {
+            for line in [
+                todo(i),
+                result(&format!("toolu_{i}"), "Todos have been modified"),
+                agent_text(&format!(
+                    "Turn {i:03}: the parser's error positions now count from one."
+                )),
+            ] {
+                all.push_str(&line);
+                all.push('\n');
+            }
+        }
+        append(&r, &all);
+        open(&r);
+        let shown = r.board.snapshot(&r.agent);
+        let size = |e: &ChatEntry| {
+            e.text.len()
+                + e.call_id.len()
+                + e.output.len()
+                + e.plan_steps.iter().map(|s| s.text.len()).sum::<usize>()
+        };
+        let of = |kind: ChatKind| {
+            let e: Vec<&ChatEntry> = shown.iter().filter(|e| e.kind == kind as i32).collect();
+            (e.len(), e.iter().map(|e| size(e)).sum::<usize>())
+        };
+        let (plans, plan_bytes) = of(ChatKind::Plan);
+        let (calls, call_bytes) = of(ChatKind::ToolCall);
+        let (texts, text_bytes) = of(ChatKind::Text);
+        println!(
+            "{} entries: {plans} plans {plan_bytes} B, {calls} calls {call_bytes} B, {texts} texts {text_bytes} B (ring {MAX_BYTES} B)",
+            shown.len()
+        );
+        let kept: Vec<&str> = shown
+            .iter()
+            .filter(|e| e.kind == ChatKind::Text as i32)
+            .map(|e| e.text.as_str())
+            .collect();
+        for i in 100..150 {
+            let turn = format!("Turn {i:03}:");
+            assert!(
+                kept.iter().any(|t| t.starts_with(&turn)),
+                "{turn} left the ring"
+            );
+        }
+        // The newest plan is the last list, whole.
+        let newest = shown
+            .iter()
+            .rev()
+            .find(|e| e.kind == ChatKind::Plan as i32)
+            .unwrap();
+        assert_eq!(newest.plan_steps.len(), 8);
+        assert!(newest.plan_steps[0].text.contains("list 149"));
+    }
+
     #[test]
     fn appended_lines_are_read_only_while_someone_follows() {
         let r = rig("follow");

@@ -16,7 +16,7 @@
 
 use serde_json::Value;
 
-use crate::host::{ChatItem, ToolItem};
+use crate::host::{ChatItem, PlanItem, ToolItem};
 use crate::manifest::ReplySpec;
 use crate::reply::{person_message, selected_record};
 use crate::usage::parse_rfc3339_ms;
@@ -47,7 +47,8 @@ pub fn place(id: u64) -> (u64, u64) {
 /// A session file format this engine reads (`[transcript] format`, [`crate::manifest::TRANSCRIPT_FORMATS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    /// Claude Code's JSON lines (`~/.claude/projects/<folder>/<session>.jsonl`; keys checked on 2.1.341, keys only).
+    /// Claude Code's JSON lines (`~/.claude/projects/<folder>/<session>.jsonl`; keys checked on 2.1.341, keys only; its `TodoWrite`
+    /// input's from the published Agent SDK reference).
     ClaudeCodeJsonlV1,
     /// Codex's rollout files (`~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl`; keys checked on 0.164 to 0.175, keys only).
     CodexRolloutV1,
@@ -128,6 +129,9 @@ fn text_of(v: &Value, key: &str) -> Option<String> {
 ///   holding only a signature gives nothing) and `tool_use {id, name, input}`, a call that starts `pending`.
 ///
 /// A helper's own conversation (`isSidechain`) and every other record (the API's copies, modes, titles, file history) give nothing.
+///
+/// A `TodoWrite` call is a step like any call (its result ends it) and also gives its list as the agent's plan ([`todo_plan`]), after the
+/// line's own parts.
 fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
     if record.get("isSidechain") == Some(&Value::Bool(true)) {
         return Vec::new();
@@ -155,7 +159,49 @@ fn claude_code(record: &Value, spec: &ReplySpec) -> Vec<(u64, Said)> {
     if role != spec.agent {
         return Vec::new();
     }
-    agent_blocks(content, tool_kind)
+    let mut said = agent_blocks(content, tool_kind);
+    let count = parts(content).count() as u64;
+    said.extend(
+        parts(content)
+            .filter(|(_, p)| {
+                p.get("type").and_then(Value::as_str) == Some("tool_use")
+                    && p.get("name").and_then(Value::as_str) == Some("TodoWrite")
+            })
+            .filter_map(|(i, p)| Some((count + i, Said::Agent(todo_plan(p.get("input")?)?)))),
+    );
+    said
+}
+
+/// The most steps a todo list gives; the node keeps 64 of a plan.
+const MAX_TODOS: usize = 64;
+
+/// Claude Code's todo list, as its `TodoWrite` call states it whole (`input.todos: [{content, status: pending | in_progress |
+/// completed, activeForm}]`; keys from Anthropic's published Agent SDK reference, `TodoWriteInput`, as no session on the project's
+/// machines holds one), as the agent's plan with each step's status: a step's text is its `content`, and a status the reference does
+/// not name is left out. A list that is not one, an empty one or a step without its text gives no plan, and the call stays a step
+/// alone. Claude Code's Task tools (`TaskCreate`, `TaskUpdate`) change one task per call and give none.
+fn todo_plan(input: &Value) -> Option<ChatItem> {
+    let todos = input.get("todos")?.as_array()?;
+    if todos.is_empty() {
+        return None;
+    }
+    let steps = todos
+        .iter()
+        .take(MAX_TODOS)
+        .map(|todo| {
+            let status = todo
+                .get("status")
+                .and_then(Value::as_str)
+                .filter(|s| matches!(*s, "pending" | "in_progress" | "completed"))
+                .unwrap_or_default();
+            Some(PlanItem {
+                text: text_of(todo, "content")?,
+                status: status.into(),
+                priority: String::new(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(ChatItem::PlanSteps(steps))
 }
 
 /// Claude Code's own record of an edit, beside the one result in its record: `toolUseResult {filePath, structuredPatch: [{oldStart,
@@ -650,6 +696,7 @@ fn tool_kind(name: &str) -> &'static str {
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit",
         "Grep" | "Glob" | "LS" => "search",
         "WebFetch" | "WebSearch" => "fetch",
+        "TodoWrite" => "think",
         _ => "other",
     }
 }
@@ -727,6 +774,78 @@ mod tests {
         ] {
             assert!(read(notice).is_empty(), "{notice}");
         }
+    }
+
+    /// t-12000: a `TodoWrite` call is its step (a `think`, its result ends it) and its whole list the agent's plan, numbered after the
+    /// line's parts; a list that is not one gives the step alone (keys: the Agent SDK's published `TodoWriteInput`, synthetic here).
+    #[test]
+    fn a_todo_list_is_the_agents_plan_beside_its_step() {
+        let todo = |todos: &str| {
+            format!(
+                r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"toolu_9","name":"TodoWrite","input":{{"todos":{todos}}}}}]}}}}"#
+            )
+        };
+        let line = todo(
+            r#"[{"content":"Read the parser","status":"completed","activeForm":"Reading the parser"},{"content":"Fix the off-by-one","status":"in_progress","activeForm":"Fixing it"},{"content":"Run the tests","status":"pending","activeForm":"Running the tests"},{"content":"Ship it","status":"blocked","activeForm":"Shipping"}]"#,
+        );
+        let got = read(&line);
+        assert_eq!(got.len(), 2, "{got:?}");
+        let Said::Agent(ChatItem::Tool(t)) = &got[0].said else {
+            panic!("the step first: {got:?}");
+        };
+        assert_eq!((t.call_id.as_str(), t.kind.as_str()), ("toolu_9", "think"));
+        let step = |text: &str, status: &str| PlanItem {
+            text: text.into(),
+            status: status.into(),
+            priority: String::new(),
+        };
+        assert_eq!(
+            got[1].said,
+            Said::Agent(ChatItem::PlanSteps(vec![
+                step("Read the parser", "completed"),
+                step("Fix the off-by-one", "in_progress"),
+                step("Run the tests", "pending"),
+                step("Ship it", ""),
+            ]))
+        );
+        assert_eq!(got[1].id, got[0].id + 1, "after the line's one part");
+        // Its result ends the step, as any call's does.
+        let result = r#"{"type":"user","userType":"external","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Todos have been modified"}]}}"#;
+        let Said::Agent(ChatItem::Tool(t)) = &read(result)[0].said else {
+            panic!("a result");
+        };
+        assert_eq!(
+            (t.call_id.as_str(), t.status.as_str()),
+            ("toolu_9", "completed")
+        );
+        // A list that is not one, an empty one or a step with no text gives the step alone.
+        for todos in [
+            r#""Read the parser""#,
+            "[]",
+            r#"[{"content":"Read it","status":"pending"},{"status":"pending"}]"#,
+            r#"[{"content":"  ","status":"pending"}]"#,
+            r#"[{"content":7}]"#,
+        ] {
+            let got = read(&todo(todos));
+            assert_eq!(got.len(), 1, "{todos}: {got:?}");
+            assert!(
+                matches!(got[0].said, Said::Agent(ChatItem::Tool(_))),
+                "{todos}"
+            );
+        }
+        // A list longer than a plan keeps its first 64 steps.
+        let long = (0..100)
+            .map(|i| format!(r#"{{"content":"step {i}","status":"pending"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let Said::Agent(ChatItem::PlanSteps(steps)) = &read(&todo(&format!("[{long}]")))[1].said
+        else {
+            panic!("a plan");
+        };
+        assert_eq!(steps.len(), 64);
+        // Another tool's list (a helper's own todo, a Task tool) is no plan.
+        let task = r#"{"type":"assistant","userType":"external","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_8","name":"TaskCreate","input":{"subject":"Run the tests","description":"all of them"}}]}}"#;
+        assert_eq!(read(task).len(), 1);
     }
 
     #[test]

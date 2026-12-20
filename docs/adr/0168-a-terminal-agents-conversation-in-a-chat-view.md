@@ -161,8 +161,17 @@ its own permissions and never writes it.
   for **Copy last reply** too. A message holding tool results is read for them alone.
 - Claude Code's edit hunks (t-5520): a result's `toolUseResult.structuredPatch` gives the file's diff after the call's end, shown
   under the Edit's row as an ACP agent's diff is. A Write that made a file reads "Wrote <file> · N lines" from its own `content`. No
-  session on gmktec uses a todo tool (Claude Code 2.1.345 offers none outside team mode), so todos stay plain calls until one
-  is captured (`docs/backlog/follow-ups.md`).
+  session on gmktec uses a todo tool (Claude Code 2.1.345 offers none outside team mode).
+- Claude Code's todo list (t-12000): a `TodoWrite` call states its whole list, so it is read as the agent's plan (`CHAT_KIND_PLAN`, each
+  step's `content` and status) beside its call's step, numbered after the line's parts. Each list is a plan entry of its own at its
+  place, never replacing an earlier one as an ACP agent's plan does: which list a read sees first depends on where the read began, so
+  only this gives the same entries on every read. The window shows the newest plan and folds earlier copies; a long session leaves one
+  folded entry per list, which the ring's own caps (500 entries or 256 KiB) bound. Measured with 150 lists of 8 steps between 150 turns
+  of text: turns 26 to 149 and the newest list stay whole, and a plan entry (about 967 bytes) costs less than the `TodoWrite` step
+  beside it (about 1,087 bytes). Its keys are not seen in a real session: they are taken from Anthropic's published Agent SDK reference
+  (`TodoWriteInput`), as no session on the project's machines holds one, and the fixtures are synthetic. Claude Code's Task tools
+  (`TaskCreate`, `TaskUpdate`), its default where its todo tools are offered at all, change one task per call and stay steps
+  (`docs/backlog/follow-ups.md`).
 
 ## Amendment A: the first piece is numbered from the file's start (2026-12-11, t-5520)
 

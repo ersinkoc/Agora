@@ -194,10 +194,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     2026-12-20): the node makes the token from the holder's own token, and the holder starts the agent and holds its pseudo-console and
     job. Step 0 passed on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20)).
     The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050).
-- **Claude Code's todo tool is not yet a plan in its Chat view** (t-5520, ADR-0168, 2026-12-11). Its edit hunks are read (from
-  `toolUseResult.structuredPatch`), but no session on gmktec uses a todo tool: Claude Code 2.1.345 offers none outside team mode, so
-  its keys are unknown and a todo call shows as a plain step. When a Claude Code writes one again, capture one session's keys only (as
-  ADR-0150 did), then make it the PLAN row (`plan_steps`) in `claude_code` (`crates/agora-adapters/src/transcript.rs`). Kept here until a real todo capture exists (agent-1 checked the Mac on 2026-12-18: Claude Code 2.1.346 offers no todo tool, no session of either Claude Code or Codex there holds one).
+- **Claude Code's Task tools are not a plan in its Chat view** (t-12000, 2026-12-20). A `TodoWrite` list is the agent's plan
+  (ADR-0168), but where Claude Code offers task tools at all (v2.1.268 and later, older models only) it gives `TaskCreate` and
+  `TaskUpdate` unless `CLAUDE_CODE_ENABLE_TASKS=0`. Each call changes one task, and the reader keeps nothing between lines, so they stay
+  steps. A plan from them needs the task list kept per run, or `TaskList`'s result (its keys are published as `TaskListOutput`, not seen
+  in a file). Take it when a Claude Code that uses them is run here, from a synthetic fixture in the published shape.
+- **The real-turn check of Claude Code's todo plan is owed** (ADR-0168, t-12000, 2026-12-20): the reader takes a `TodoWrite` call's
+  keys (`todos`, `content`, `status`) from Anthropic's published Agent SDK reference (`TodoWriteInput`), not from a session (t-11616:
+  no real session files), so nobody has seen a real Claude Code turn's todo list become the plan in the Chat view. One person with a
+  login, once: start Claude Code in Agora on a model that offers its todo tools, with `CLAUDE_CODE_ENABLE_TASKS=0`, ask for a task of
+  three or more steps, and look for the plan card in the agent's Chat view. If the call shows only as a step, the record's keys differ
+  from `todo_plan` in `crates/agora-adapters/src/transcript.rs`.
 - **A shared skill's header lines that only a lenient reader takes as keys** (t-5148, 2026-12-09). `skill_header_ok` gives a header
   that holds, after a key, an indented line shaped like `allowed-tools: Bash`, or `description:b`. PyYAML cannot parse such a header, so
   a strict reader sees no key. Claude Code retries a header that fails to parse ("changed its line endings and quoted values"), and

@@ -628,7 +628,7 @@ impl ChatBoard {
                 );
             }
             ChatItem::Tool(tool) => self.upsert_tool(agent, tool, cuts, at_ms, pin),
-            ChatItem::PlanSteps(steps) => self.upsert_plan(agent, steps, cuts, at_ms),
+            ChatItem::PlanSteps(steps) => self.upsert_plan(agent, steps, cuts, at_ms, pin),
             other => {
                 let (kind, mut text, path) = describe(other);
                 // Audit F1660: a diff's path is untrusted like a tool call's: cleaned and cut before the entry exists (each place the
@@ -863,13 +863,15 @@ impl ChatBoard {
     }
 
     /// ADR-0090: the plan with each step's status. A plan replaces the earlier one in the same entry while that is still in the ring;
-    /// at most 64 steps of 512 bytes; `text` stays the step lines joined for old clients.
+    /// at most 64 steps of 512 bytes; `text` stays the step lines joined for old clients. A plan from a session file (`pin`, ADR-0168)
+    /// is an entry of its own at its place instead, so every read of the file gives the same entries; the window folds earlier ones.
     pub(super) fn upsert_plan(
         &self,
         agent: &AgentId,
         steps: &[PlanItem],
         cuts: &[ReportedCut],
         now_ms: u64,
+        pin: Option<u64>,
     ) {
         let mut step_cuts = Vec::new();
         let steps: Vec<PlanStep> = steps
@@ -895,7 +897,9 @@ impl ChatBoard {
         let mut g = self.lock();
         let t = slot(&mut g, agent, self.wake.as_ref());
         t.plan_turn = Some(t.turns);
-        if let Some(id) = t.plan.filter(|id| t.index(*id).is_some()) {
+        // An agent is either an ACP agent or a terminal one whose file is read, so `t.plan` is only ever the one kind's plan. A plan
+        // from the file never replaces one: which list the ring saw first differs with where a read began (t-12000).
+        if let Some(id) = t.plan.filter(|id| pin.is_none() && t.index(*id).is_some()) {
             let (text, steps) = (text.clone(), steps.clone());
             if t.modify(id, now_ms, true, move |e| {
                 e.text = text;
@@ -907,6 +911,9 @@ impl ChatBoard {
         }
         let mut e = entry(ChatRole::Agent, ChatKind::Plan, text, now_ms);
         e.plan_steps = steps;
+        // t-12000: a plan from a session file is numbered by its place there, as every other piece is (ADR-0168); it is the newest plan,
+        // which the activity line reads.
+        t.pin = pin;
         let id = t.add(e, now_ms);
         t.note_cuts(id, |c| c.steps = step_cuts);
         t.plan = Some(id);
