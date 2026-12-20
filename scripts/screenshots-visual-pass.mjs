@@ -1,19 +1,20 @@
 // The visual pass (roadmap M1.4, ADR-0024; docs/reviews/2026-11-26-visual-pass.md): every main screen of the web window in both themes,
-// at a phone width (390 × 844, a touch screen) and a desktop width (1440 × 900), written to docs/screenshots/visual-pass-2026-11/.
+// at a phone width (390 × 844, a touch screen) and a desktop width (1440 × 900, or `--width`), written to docs/screenshots/visual-pass-2026-11/.
 // Beside each shot it measures what docs/ux/visual-language.md asks of the screen and prints it (and writes audit.json with --audit):
 // controls under 44 px on the phone, text cut off without an ellipsis, a page that scrolls sideways, internal words in visible text or
 // in a control's name, and text below 4.5:1 (3:1 when large) on its own background. The measurements are leads for a person who looks
 // at the pictures, not verdicts: a cut-off line can be on purpose and a contrast read can miss a gradient.
 //
 // Two sources:
-// - static: the built web app served as the hub serves it (scripts/hub-headers.mjs) with no hub behind it: the demo window (#/demo), the
-//   Settings page on demo data (#/gallery/settings), My machines, the gallery's machines-with-a-request and the sign-in page. The clock is
+// - static: the built web app served as the hub serves it (scripts/hub-headers.mjs) with no hub behind it: the demo window (#/demo) and
+//   each of its places by address (#/home, #/projects/*/changes, #/machines/map, ...), the Settings page on demo data (#/gallery/settings),
+//   My machines, the gallery's machines-with-a-request and the sign-in page. The clock is
 //   pinned (CLOCK), and so are the zone and the language (en-US unless `--locale` says another), so these shots are the same on every run on the same fonts.
 // - live: a throw-away hub and node (scripts/browser-harness.mjs) with only a shell and agora-fake-agent: the first run, a terminal, a
 //   chat agent's conversation, the shared board and Team chat. Their times and folder names come from the run, so they move a little.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
-//   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-visual-pass.mjs [--out <dir>] [--only a,b] [--part static|live] [--audit] [--locale tr-TR]
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-visual-pass.mjs [--out <dir>] [--only a,b] [--part static|live] [--audit] [--locale tr-TR] [--width 1280]
 //
 // Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). The live part uses AGORA_TEST_PORT (default: a free port) and
 // a temporary AGORA_HOME; it changes nothing else.
@@ -23,7 +24,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { hubHeaders } from './hub-headers.mjs';
 import { pack } from './pack-plugin.mjs';
@@ -42,7 +43,9 @@ const wantAudit = process.argv.includes('--audit');
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const CLOCK = new Date('2026-11-20T10:00:00Z');
-const WIDTHS = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
+// `--width 1280`: the desktop's width (1440 when not given), its height in the same 16:10 proportion.
+const DESKTOP = Number(arg('--width') ?? 1440);
+const WIDTHS = { desktop: { width: DESKTOP, height: Math.round(DESKTOP * 0.625) }, phone: { width: 390, height: 844 } };
 const SCHEMES = ['dark', 'light'];
 mkdirSync(out, { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), 'vp-'));
@@ -150,7 +153,22 @@ async function settle(page, limit = 12_000) {
   }
 }
 
-async function shoot(page, name, width, scheme, { element } = {}) {
+// VP_LANGS=en,tr (agent-272): each screen in each language, switched live just before its shot (as e2e-language-choice does), named
+// `<name>-<lang>-...`. The setups keep their English selectors: the window changes language only once a screen is set up.
+async function shoot(page, name, width, scheme, opts = {}) {
+  const langs = process.env.VP_LANGS?.split(',');
+  if (!langs) return shootOne(page, name, width, scheme, opts);
+  for (const lang of langs) {
+    await page.evaluate((l) => { localStorage.setItem('ui.language', l); window.dispatchEvent(new StorageEvent('storage', { key: 'ui.language' })); }, lang);
+    await page.waitForFunction((l) => document.documentElement.lang === l, lang, { timeout: 5000 }).catch(() => console.log(`   lang ${lang} not applied`));
+    await page.waitForTimeout(250);
+    await shootOne(page, `${name}-${lang}`, width, scheme, opts);
+  }
+  await page.evaluate(() => { localStorage.setItem('ui.language', 'en'); window.dispatchEvent(new StorageEvent('storage', { key: 'ui.language' })); });
+  await page.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 5000 }).catch(() => {});
+}
+
+async function shootOne(page, name, width, scheme, { element } = {}) {
   await settle(page);
   const file = join(out, `${name}-${width}-${scheme}.png`);
   await page.addStyleTag({ content: '*, *::before, *::after { caret-color: transparent !important; }' });
@@ -173,7 +191,10 @@ const pane = (id, panel, agent) => ({ type: 'pane', id, panel, ...(agent ? { bin
 const split = (ratios, ...children) => ({ type: 'split', direction: 'row', ratios, children });
 const layout = (rootNode, focus = 'p1') => JSON.stringify({ version: 1, layout: { version: 1, root: rootNode }, focus, touched: true });
 const samplePlugin = () => pack(join(root, 'apps/web/plugins/sample'));
+// The window tiles panes in its Agents place only (the shell's other places have no panes).
+const inAgents = { 'agora.shell.place': 'agents' };
 const pluginStorage = () => ({
+  ...inAgents,
   'agora.plugins.dev.v1': JSON.stringify([{ text: samplePlugin() }]),
   'agora.plugins.grants.v1': JSON.stringify({ 'sample-agents': { version: '0.1.0', seen: ['agents.read', 'theme.read'], granted: ['agents.read', 'theme.read'] } }),
   'agora.workspace.v1': layout(split([0.6, 0.4], pane('p1', 'plugin.sample-agents.list'), pane('p2', 'usage'))),
@@ -184,29 +205,28 @@ const openPalette = async (page, width, words) => {
 };
 
 const STATIC = [
-  { name: 'place-home', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'home' } },
-  { name: 'place-needs', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'needs' } },
-  { name: 'place-agents', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'agents' } },
-  { name: 'place-board', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'board' } },
-  { name: 'place-chat', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'chat' } },
-  { name: 'place-changes', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'changes' } },
-  { name: 'place-usage', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'usage' } },
-  { name: 'place-machines', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'machines' } },
-  { name: 'place-office', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'office' } },
-  { name: 'place-settings', path: '/#/demo', widths: ['desktop'], ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'settings' } },
+  // The window's six places by today's addresses (net/placeAddress.ts; ADR-0024 Amendment C): Needs you is Home's queue, the board and
+  // Changes are Projects' tabs; Usage and the Map keep their own places in the bar. The development page has the demo data on every address,
+  // and the address chooses the place.
+  ...[
+    ['place-home', '#/home'], ['place-needs', '#/home/needs'], ['place-agents', '#/agents'], ['place-board', '#/projects'],
+    ['place-tasks', '#/projects/*/tasks'], ['place-changes', '#/projects/*/changes'], ['place-chat', '#/chat'], ['place-machines', '#/machines'],
+    ['place-usage', '#/usage'], ['place-office', '#/office'], ['place-settings', '#/settings'],
+  ].map(([name, hash]) => ({ name, path: `/${hash}`, widths: ['desktop'], ready: 'nav.shell-bar' })),
   { name: 'signin', server: 'dist', path: '/', ready: 'form' },
   { name: 'home', path: '/#/demo', ready: 'nav.shell-bar, .phone' },
-  // The "Needs you" card that covers the window when an agent asks (attention.mode left on); on a phone, the request at the bottom.
-  { name: 'needs-you-card', path: '/#/demo', loud: true, ready: 'nav.shell-bar, .phone', setup: async (page) => { await page.waitForTimeout(600); } },
-  { name: 'start-agent', widths: ['desktop'], path: '/#/demo', ready: 'nav.shell-bar', storage: { 'agora.shell': 'on', 'agora.shell.place': 'agents' }, setup: async (page) => {
+  // The request at the bottom of a phone when an agent asks (attention.mode left on). A phone only: on a larger screen Home shows the
+  // request itself (t-11053) and the shot was the same picture as home.
+  { name: 'needs-you-card', widths: ['phone'], path: '/#/demo', loud: true, ready: 'nav.shell-bar, .phone', setup: async (page) => { await page.waitForTimeout(600); } },
+  { name: 'start-agent', widths: ['desktop'], path: '/#/agents', ready: 'nav.shell-bar', setup: async (page) => {
     await page.locator('button[title="Start an agent"]').first().click();
     await page.waitForSelector('[role=dialog]');
   } },
-  // An agent that needs you with its request beside it, and the Needs you list.
-  { name: 'approval', path: '/#/demo', phonePath: '/#/agent/a1', ready: 'nav.shell-bar, .phone', storage: { 'agora.workspace.v1': layout(split([0.6, 0.4], pane('p1', 'agent', 'a1'), pane('p2', 'approvals'))) } },
-  { name: 'changes', widths: ['phone'], path: '/#/demo', phonePath: '/#/agent/a1', ready: 'nav.shell-bar, .phone', storage: { 'agora.workspace.v1': layout(split([0.4, 0.6], pane('p1', 'agent', 'a1'), pane('p2', 'changes', 'a1')), 'p2') },
+  // An agent that needs you with its request beside it, and the Needs you list: panes, which the window tiles in its Agents place.
+  { name: 'approval', path: '/#/demo', phonePath: '/#/agent/a1', ready: 'nav.shell-bar, .phone', storage: { ...inAgents, 'agora.workspace.v1': layout(split([0.6, 0.4], pane('p1', 'agent', 'a1'), pane('p2', 'approvals'))) } },
+  { name: 'changes', widths: ['phone'], path: '/#/demo', phonePath: '/#/agent/a1', ready: 'nav.shell-bar, .phone', storage: { ...inAgents, 'agora.workspace.v1': layout(split([0.4, 0.6], pane('p1', 'agent', 'a1'), pane('p2', 'changes', 'a1')), 'p2') },
     setup: async (page, width) => { if (width === 'phone') { await page.getByRole('button', { name: /files? changed/ }).first().click(); await page.waitForSelector('[role=dialog]'); } else await page.waitForSelector('[data-pane="p2"] button, [data-pane="p2"] [role=tree], [data-pane="p2"] pre'); } },
-  { name: 'files', path: '/#/demo', phonePath: '/#/agent/a1', ready: 'nav.shell-bar, .phone', storage: { 'agora.workspace.v1': layout(split([0.5, 0.5], pane('p1', 'files', 'a1'), pane('p2', 'manager', 'a1'))) },
+  { name: 'files', path: '/#/demo', phonePath: '/#/agent/a1', ready: 'nav.shell-bar, .phone', storage: { ...inAgents, 'agora.workspace.v1': layout(split([0.5, 0.5], pane('p1', 'files', 'a1'), pane('p2', 'manager', 'a1'))) },
     setup: async (page, width) => {
       if (width === 'phone') { await page.getByRole('button', { name: 'Files', exact: true }).first().click(); await page.waitForSelector('[role=dialog]'); return; }
       // Open one file so the viewer shows code.
@@ -220,9 +240,10 @@ const STATIC = [
   { name: 'usage', widths: ['phone'], path: '/#/usage', ready: '.phone h1' },
   { name: 'palette', path: '/#/demo', ready: 'nav.shell-bar, .phone', setup: async (page, width) => { await openPalette(page, width); await page.waitForTimeout(300); } },
   { name: 'settings', path: '/#/gallery/settings', ready: '[data-settings]', context: { permissions: ['notifications'] } },
-  { name: 'machines', path: '/#/machines', ready: '.page, main' },
-  { name: 'theme-editor', path: '/#/theme', phonePath: '/#/theme', ready: 'section[aria-label="Theme"]', storage: { 'agora.workspace.v1': layout(split([0.5, 0.5], pane('p1', 'fleet'), pane('p2', 'theme')), 'p2') } },
-  { name: 'theme-import', path: '/#/theme', phonePath: '/#/theme', ready: 'section[aria-label="Theme"]', storage: { 'agora.workspace.v1': layout(split([0.5, 0.5], pane('p1', 'fleet'), pane('p2', 'theme')), 'p2') },
+  // The phone's Machines page; on a larger screen it is the Machines place, place-machines above.
+  { name: 'machines', widths: ['phone'], path: '/#/machines', ready: '.page, main' },
+  { name: 'theme-editor', path: '/#/settings/appearance/editor', ready: 'section[aria-label="Theme"]' },
+  { name: 'theme-import', path: '/#/settings/appearance/editor', ready: 'section[aria-label="Theme"]',
     setup: async (page) => {
       await page.locator('[data-import-other]').setInputFiles({ name: 'harbour-color-theme.json', mimeType: 'application/octet-stream', buffer: readFileSync(join(root, 'apps/web/src/themes/import/fixtures/harbour-color-theme.json')) });
       await page.waitForSelector('[data-theme-import]');
@@ -302,12 +323,14 @@ function mesh(bin, env, socket) {
 async function livePart() {
   process.env.AGORA_TEST_PORT ??= String(await freePort());
   const { relaySocket, startStack } = await import('./browser-harness.mjs');
-  const fake = join(root, 'target/debug/agora-fake-agent');
   // ADR-0158: the board's and Team chat's agents speak through the fake agent's relay (`meshRelay`, `relaySocket`), so the Shell kind is
   // the fake agent there; the terminal shot is of a real shell, a kind of this script's own (`sh`).
   const stack = await startStack({ meshRelay: true, viewport: WIDTHS.desktop, hostname: 'laptop' });
   const clients = [];
   const { page, run, bin, env, home, proj, origin, errors } = stack;
+  // The fake agent beside the `agora` the stack runs (AGORA_TEST_BINARY, as browser-harness.mjs takes it), so an export with a target of
+  // its own never runs another tree's build.
+  const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
   page.setDefaultTimeout(30000);
   const cdp = await page.context().newCDPSession(page);
   const want = (name) => !only || only.includes(name);
@@ -372,18 +395,28 @@ async function livePart() {
     await a.tool('task_complete', { task_id: done, summary: 'fixed' });
     await a.tool('send_message', { to: helper, body: 'I am taking src/auth.rs. Please stay out of it until I push.' });
     await b.tool('send_message', { to: writer, body: 'Fine. The parser port touches src/parser.rs only; I will run the whole suite before I mark it done.' });
-    const panes = (p1, p2) => page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split([0.55, 0.45], p1, p2), 'p2'));
-    // On a desktop the board and Team chat are panes beside Home; on a phone each is a screen of its own, reached from Tools in the
-    // bottom bar (finding 15), shot here at its own address.
+    // The board is a project's Tasks tab and Team chat the Team chat place (ADR-0024 Amendment C). Projects opens on a project of its own
+    // choosing (e2e-place-addresses.mjs), whose address then gains the tab; a phone opens it on Tasks. A phone keeps Team chat at #/messages
+    // (phone/nav.ts), its rooms first. The window writes the place it last showed into the address, so one set before that write lands is
+    // set again.
+    const at = async (hash) => {
+      await page.goto(`${origin}/${hash}`); await page.reload();
+      for (let i = 0; i < 3; i++) {
+        if (await page.waitForFunction((h) => window.location.hash.startsWith(h), hash, { timeout: 3000 }).then(() => true, () => false)) return;
+        await page.evaluate((h) => { window.location.hash = h; }, hash);
+      }
+    };
     await each('board', async (width) => {
-      await panes(pane('p1', 'fleet'), pane('p2', 'tasks'));
-      await page.goto(`${origin}/#/${width === 'phone' ? 'board' : ''}`); await page.reload();
-      await page.locator('button[data-project-id]:visible').first().click();
-      await page.getByRole('dialog').getByText('Port the parser to the new token API').waitFor();
+      await at('#/projects');
+      if (width === 'desktop') {
+        await page.waitForFunction(() => /^#\/projects\/[^/]+$/.test(window.location.hash), null, { timeout: 15000 });
+        await at(`${await page.evaluate(() => window.location.hash)}/tasks`);
+      }
+      await page.getByText('Write the release notes for 0.4', { exact: false }).first().waitFor();
     });
     await each('team-chat', async (width) => {
-      await panes(pane('p1', 'fleet'), pane('p2', 'messages'));
-      await page.goto(`${origin}/#/${width === 'phone' ? 'messages' : ''}`); await page.reload();
+      await at(width === 'phone' ? '#/messages' : '#/chat');
+      if (width === 'phone') await page.getByText('All messages', { exact: true }).first().click();
       await page.getByText('I am taking src/auth.rs', { exact: false }).first().waitFor({ timeout: 15000 });
     });
     // A machine asking to join (ADR-0065): the owner allows new machines from My machines, `agora join` runs on the new machine (here a
