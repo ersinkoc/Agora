@@ -31,8 +31,9 @@ import { nextNeedingMe, type AgentTileModel, type ResumeAction } from './model';
 import { diffSource, type DiffSource } from './net/diff';
 import { usePairing } from './net/usePairing';
 import { mayChange, ownsMachines, type PersonRole } from './net/role';
-import { JobActionsContext, type JobActions } from './components/MachineJobs';
-import { jobIdBytes } from './net/jobs';
+import { JobActionsContext, type JobActions } from './components/jobActions';
+import { preloadMachineJobs } from './components/DeferredMachineJobs';
+import { JOB_CAPABILITY, jobIdBytes } from './net/jobs';
 import { PairRequest } from './components/PairRequest';
 import { CommandError, connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
@@ -678,6 +679,9 @@ export function App() {
   // runs; the owner's window only, as the list), and once the agent is seen closed it opens the start window with what it ran with.
   const promptNodes = live ? machines(live).filter(m => m.online && m.capabilities?.includes('agent.prompt_review.v1')).map(m => m.id).join('\n') : '';
   const restartNodes = live ? machines(live).filter(m => m.online && m.capabilities?.includes('agent.restart.v1')).map(m => m.id).join('\n') : '';
+  // ADR-0197 (t-12050): a machine's Jobs view is a chunk of its own, loaded once a node offers jobs, before a page draws them.
+  const jobsOffered = !!live && machines(live).some((m) => m.online && m.capabilities?.includes(JOB_CAPABILITY));
+  useEffect(() => { if (jobsOffered) preloadMachineJobs(); }, [jobsOffered]);
   const restartAgent = useMemo<RestartAgent | undefined>(() => (hub && api && changes ? {
     ...(device && ownsMachines(role) ? { prompts: {
       available: node => promptNodes.split('\n').includes(node),

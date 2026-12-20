@@ -9,12 +9,28 @@ async function fresh(navigatorLanguage = 'en-US') {
 }
 
 afterEach(() => {
-  vi.doUnmock('../../../locales/tr/web.ftl?raw');
+  vi.doUnmock('./localeTr');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('a language other than English', () => {
+  it('says a shared error in English until the language chunk is in, then in it (t-12050: errors.ftl comes with it)', async () => {
+    // The chunk comes only when the test lets it, so the words before it are read while it is on its way.
+    const actual = await vi.importActual<typeof import('./localeTr')>('./localeTr');
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+    vi.doMock('./localeTr', async () => { await arrived; return actual; });
+    const i18n = await fresh('tr-TR');
+    const { errorText } = await import('./net/errorText');
+    expect(i18n.getLanguage()).toBe('en');
+    expect(errorText('job.unknown')).toBe('There is no such job on this machine, or it has already ended.');
+    arrive();
+    await i18n.languageReady();
+    expect(i18n.getLanguage()).toBe('tr');
+    expect(errorText('job.unknown')).toBe('Bu makinede böyle bir iş yok ya da çoktan bitti.');
+  });
+
   it('shows English, never message ids, until its messages are in, then switches once', async () => {
     const i18n = await fresh('tr-TR');
     expect(i18n.getLanguage()).toBe('en');
@@ -41,14 +57,14 @@ describe('a language other than English', () => {
   });
 
   it('stays in English when its messages cannot be loaded, and tries again at the next choice', async () => {
-    vi.doMock('../../../locales/tr/web.ftl?raw', () => { throw new Error('offline'); });
+    vi.doMock('./localeTr', () => { throw new Error('offline'); });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const i18n = await fresh('tr-TR');
     await i18n.languageReady();
     expect(i18n.getLanguage()).toBe('en');
     expect(i18n.t('state-needs-you')).toBe('Needs you');
     expect(errors).toHaveBeenCalled();
-    vi.doUnmock('../../../locales/tr/web.ftl?raw');
+    vi.doUnmock('./localeTr');
     i18n.setLanguage('tr');
     await i18n.languageReady();
     expect(i18n.getLanguage()).toBe('tr');

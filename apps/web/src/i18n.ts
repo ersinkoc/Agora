@@ -7,10 +7,16 @@ import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundl
 import webEn from '../../../locales/en/web.ftl?raw';
 import { warmFontFor } from './design/fontWarm';
 
-const LOADERS: Record<string, () => Promise<string>> = {
-  tr: () => import('../../../locales/tr/web.ftl?raw').then((m) => m.default),
+// A language's chunk brings its window words and its shared error words (errors.ftl, read by net/errorText.ts), so neither is in the
+// window of a person who reads another language (t-12050).
+const LOADERS: Record<string, () => Promise<{ web: string; errors: string }>> = {
+  tr: () => import('./localeTr').then((m) => m.tr),
 };
 const SOURCES: Record<string, string> = { en: webEn };
+const ERROR_SOURCES: Record<string, string> = {};
+
+/** A loaded language's shared error words (errors.ftl); undefined for English (net/errorText.ts has it) or one not loaded yet. */
+export const errorSource = (lang: string): string | undefined => ERROR_SOURCES[lang];
 const loading = new Map<string, Promise<void>>();
 
 /** Loads a language's messages once. A chunk that cannot be loaded (the page is offline, or a new version replaced it) leaves that
@@ -20,7 +26,7 @@ export function loadLanguage(lang: string): Promise<void> {
   if (lang in SOURCES || !load) return Promise.resolve();
   let pending = loading.get(lang);
   if (!pending) {
-    pending = load().then((text) => { SOURCES[lang] = text; }, (error: unknown) => {
+    pending = load().then(({ web, errors }) => { ERROR_SOURCES[lang] = errors; SOURCES[lang] = web; }, (error: unknown) => {
       console.error('could not load the language', lang, error);
       loading.delete(lang);
     });

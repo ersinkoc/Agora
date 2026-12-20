@@ -189,7 +189,7 @@ describe('the window draws panels from the registry', () => {
 
   // t-11609: a saved layout (browser storage) holding a pane of a subject that also has a place draws that pane again, in the shell too:
   // no "moved" note.
-  it('draws a saved pane of a subject that also has a place as that pane', () => {
+  it('draws a saved pane of a subject that also has a place as that pane', async () => {
     // Drawn as the window's shell drew it under S5a, which handed the workspace its places (`placeLinks`), now gone.
     const places = { placeLinks: { name: () => 'Map', open: () => {} } } as object;
     act(() => root.render(<div style={{ position: 'relative', width: 800, height: 600 }}>
@@ -199,6 +199,8 @@ describe('the window draws panels from the registry', () => {
     </div>));
     expect(host.querySelector('[data-pane-moved]')).toBeNull();
     expect(host.querySelector('#pane-p1 [role=group][aria-label="Map"]')).not.toBeNull();
+    // The theme editor is a chunk of its own (t-12050): the pane draws it once it is in.
+    for (let i = 0; i < 50 && !host.querySelector('#pane-p2 section[aria-label="Theme"]'); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(host.querySelector('#pane-p2 section[aria-label="Theme"]')).not.toBeNull();
   });
 

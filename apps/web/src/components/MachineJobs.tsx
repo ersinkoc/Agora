@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { sharedRefusal } from '../net/errorText';
 import { visible } from '../net/hidden';
@@ -9,6 +9,9 @@ import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button, ListRow, Popover, StatusMark, Tag } from './kit';
 import { elapsedShort } from './sessionChoice';
+import { JobActionsContext, type JobActions, type JobAgent } from './jobActions';
+
+export { JobActionsContext, type JobActions, type JobAgent };
 
 // ADR-0197 section 3 (t-12005, docs/ux/machine-jobs.md): the heavy jobs a machine runs for its agents, below "Agents on this machine". Only a
 // machine whose node offers job.v1 (the owner turned jobs on) draws it. Running first, then waiting by place in line, then the ended ones folded.
@@ -16,15 +19,6 @@ import { elapsedShort } from './sessionChoice';
 // ended, so a running job offers none); the owner may cancel a waiting or running job
 // (JobCancel, not signed: it only narrows). The row changes when the machine says so, never ahead of it.
 
-/** What the window may do with a job: read its output (anyone who sees it; the hub decides), cancel it (the owner's window only). */
-export interface JobActions {
-  tail?: (node: string, jobId: string) => Promise<{ tail: string; cut: boolean }>;
-  cancel?: (node: string, jobId: string) => Promise<void>;
-}
-export const JobActionsContext = createContext<JobActions>({});
-
-/** The agent a job is of, as the window names it, and where its link goes; undefined once it has left the fleet. */
-export type JobAgent = (agentId: string) => { name: string; href?: string; open?: () => void } | undefined;
 
 const ELAPSED = (ms: number) => elapsedShort(ms) ?? duration(ms);
 /** The signals whose meaning the window says in a stopped job's title (agent-272's N3). */

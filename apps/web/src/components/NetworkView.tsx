@@ -40,7 +40,7 @@ import { AgentNamespacesNotice } from './AgentNamespaces';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
 import { MachineAgentUse, hasUseRow } from './MachineAgentUse';
-import { MachineJobs } from './MachineJobs';
+import { MachineJobs } from './DeferredMachineJobs';
 import { isolated } from './pairChoice';
 import { MachineKeptTeams } from './KeptTeam';
 import { projectNames } from '../net/chatRooms';

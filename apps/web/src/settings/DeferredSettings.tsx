@@ -16,3 +16,14 @@ const LazyAuditPage = lazyPart(() => import('../pages/AuditPage').then(m => ({ d
 export function AuditPage(props: ComponentProps<typeof LazyAuditPage>) {
   return <Detail><LazyAuditPage {...props} /></Detail>;
 }
+
+// The theme editor and the catalog open from Settings → Appearance or Plugins and from the Theme panel (t-12050).
+const LazyThemeEditor = lazyPart(() => import('../themes/ThemeEditor').then(m => ({ default: m.ThemeEditor })));
+export function ThemeEditor() {
+  return <Detail><LazyThemeEditor /></Detail>;
+}
+
+const LazyCatalogGallery = lazyPart(() => import('../gallery/CatalogGallery').then(m => ({ default: m.CatalogGallery })));
+export function CatalogGallery(props: ComponentProps<typeof LazyCatalogGallery>) {
+  return <Detail><LazyCatalogGallery {...props} /></Detail>;
+}

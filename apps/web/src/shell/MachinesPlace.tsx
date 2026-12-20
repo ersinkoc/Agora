@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
 import { MachineAgentUse } from '../components/MachineAgentUse';
-import { MachineJobs } from '../components/MachineJobs';
+import { MachineJobs } from '../components/DeferredMachineJobs';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineKeptTeams } from '../components/KeptTeam';
 import { projectNames } from '../net/chatRooms';

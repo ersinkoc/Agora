@@ -56,7 +56,8 @@ import type { ApprovalModel, MachineModel, MessageModel } from './net/view';
 import { ScreenPasswordSettings } from './components/Locks';
 import type { IdleMinutes } from './net/idle';
 import { GALLERY_NOW as MACHINES_NOW, loadedDemo, useDemo } from './demoData';
-import { JobActionsContext, MachineJobs, type JobActions } from './components/MachineJobs';
+import { JobActionsContext, type JobActions } from './components/jobActions';
+import { MachineJobs } from './components/DeferredMachineJobs';
 
 /** ADR-0197 (t-12005): the gallery's job actions: its own tail, and a cancel that sends nothing. */
 const GALLERY_JOB_ACTIONS: JobActions = { tail: async () => ({ tail: loadedDemo().galleryJobTail, cut: true }), cancel: async () => {} };

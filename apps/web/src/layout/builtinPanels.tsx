@@ -41,7 +41,7 @@ import { Details, type DetailsTab } from '../components/Inspector';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { PromptBox } from '../components/PromptBox';
 import { ChangesPane, FilesPane, ManagerPane, TerminalPane, ToolChooser } from '../components/ToolPanes';
-import { ThemeEditor } from '../themes/ThemeEditor';
+import { ThemeEditor } from '../settings/DeferredSettings';
 import { ChipStrip } from './ChipStrip';
 import { Note } from './Note';
 import { PreviewPane } from '../components/PreviewPane';

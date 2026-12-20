@@ -1226,6 +1226,27 @@ on demand. The window's own figure fell 12.6 kB, but the bundler moved the modul
 keyboard code, about 17 kB by source map) into the sign-in entry, which grew 9.2 kB, so a window opened with a session fell only
 3.4 kB and the whole app grew 12 kB. A part split off the window must not share much with it.
 
+### Three rarely first parts on demand (t-12050, 2026-12-20)
+
+The Jobs view (848cfdf54) left the window at 768,973 of 776,000 gzip. Measured with `vite build` on 848cfdf54, a clean export, one
+part at a time (a window opened with a session, gzip; it was 956,127):
+- **The Turkish error words** (`locales/tr/errors.ftl`): they were in every window, though only a Turkish one reads them. Now they come in
+  one chunk with Turkish's `web.ftl` (`localeTr.ts`), so they are in before a Turkish window first draws, and `net/errorText.ts` says an
+  error in English until then. −10,820.
+- **The theme editor and the catalog** (`ThemeEditor`, `ThemeCatalog`, `CatalogGallery`): loaded when Settings → Appearance's editor or
+  catalog, or the Theme panel, opens, with the loading shape of `settings/DeferredSettings.tsx`. The theme dialogs and the keyboard code
+  stay in the window, since Appearance's sync row uses them. −8,593.
+- **A machine's Jobs** (`MachineJobs`): loaded once a node offers `job.v1` (`preloadMachineJobs`, from App), and once in, drawn at its
+  first render. A page that draws jobs before that keeps their place (the head and the rows' height). −1,889.
+
+Together 956,127 → 934,825 (−21,302). The size check's window figure fell 30,119, but about 9 kB of that moved, not left: the
+layout and keys chunk the sign-in entry already loaded is now inside the entry's own file, so the entry's figure rose 8,817 for bytes it
+downloaded before as well. The whole app as embedded grew 3,961, to 1,775,829.
+
+Tried and not taken: the Map (`FleetMap`) on demand. It made a window opened with a session 2,552 heavier and the whole app 12.5 kB,
+because the bundler split the code the Map shares with the window into chunks of their own. As the earlier attempt found, a part split
+off the window must not share much with it, and that is measured per part.
+
 ### Shared locale ids and unused decoders (t-11867, 2026-12-20)
 
 The 61 production files on 0e6fe03ef had no byte-identical copies or source maps. The demo and

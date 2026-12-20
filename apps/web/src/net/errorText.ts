@@ -4,18 +4,21 @@
 // a localized fallback. Activity knows only the machine and agent, so an optional parenthesis can be dropped as a whole.
 import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
 import errorsEn from '../../../../locales/en/errors.ftl?raw';
-import errorsTr from '../../../../locales/tr/errors.ftl?raw';
-import { getLanguage, t } from '../i18n';
+import { errorSource, getLanguage, t } from '../i18n';
 import { visible } from './hidden';
 
-const SOURCES: Record<string, string> = { en: errorsEn, tr: errorsTr };
+// English is here; another language's words come with that language's chunk (i18n.ts, t-12050), which is in before the window
+// shows that language.
 const bundles = new Map<string, FluentBundle>();
 
-function bundleOf(lang: string): FluentBundle {
+/** The bundle of a language whose words are in, else undefined. */
+function bundleOf(lang: string): FluentBundle | undefined {
   let b = bundles.get(lang);
   if (!b) {
+    const source = lang === 'en' ? errorsEn : errorSource(lang);
+    if (source === undefined) return undefined;
     b = new FluentBundle(lang, { useIsolating: false });
-    b.addResource(new FluentResource(SOURCES[lang] ?? SOURCES.en ?? ''));
+    b.addResource(new FluentResource(source));
     bundles.set(lang, b);
   }
   return b;
@@ -32,6 +35,7 @@ export function errorText(code: string, params: Record<string, FluentVariable> =
   const lang = getLanguage();
   for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
     const b = bundleOf(l);
+    if (!b) continue;
     const pattern = b.getMessage(errorKey(code))?.value;
     if (!pattern) continue;
     const args: Record<string, FluentVariable> = { ...params };
