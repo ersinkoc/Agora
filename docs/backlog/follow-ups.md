@@ -177,7 +177,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **The macOS start-step tests:** six of `node_start_step`'s tests (the adapter ones, the mesh one and the replaced-program one)
     need `START_STEP_SUPPORTED`, which only Linux has. They used to return early and report `ok` on macOS; they are `ignored` there
     now, with the reason. A runtime skip in another test file (`skipped:` on stderr) still reads as `ok`.
-  - **Left:** Windows (not decided).
+  - **Left:** Windows. [ADR-0160 Amendment C](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) is Accepted (t-11636,
+    2026-12-20): the node makes the token from the holder's own token, and the holder starts the agent and holds its pseudo-console and
+    job. Step 0 passed on WHITE ([the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20)).
+    The build goes behind `AGORA_WINDOWS_CONFINEMENT=1` until Windows confinement is switched on (ADR-0050).
 - **A shared flow's give carries no step note** (t-6269 S3d-3b, ADR-0169 Amendment A, 2026-12-12). On a machine's own board the node
   puts the give step's `note` (and a check's tail when the edge keeps it) into the agent's prompt; `TaskDispatch` has no field for it,
   so the hub's give of a shared card goes without it. The build uses the approved fields in ADR-0169 Amendment C (t-6624).

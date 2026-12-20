@@ -628,8 +628,9 @@ writes to the user's registry and profile, which WHITE keeps out of probes.
 
 ### Not proved yet
 
-- **No confined process ran from a holder in the probe.** Each one created ended at its first DLL load (`0xC0000142`), for want of the
-  window-station entry the real start adds. Decision 8's step 0 shows one running.
+- ~~No confined process ran from a holder in the probe.~~ **Step 0 passed on 2026-12-20** (WHITE, with the person's yes for the
+  window-station and desktop entries): a confined `cmd` started this way ran, wrote inside its write set and was refused outside it.
+  Every check of decision 2 passed first. Details are in [the review](../reviews/2026-12-20-windows-confined-agent-across-a-node-restart.md#step-0-2026-12-20).
 - **The holder was started by the probe's node**, not by an earlier node. A real holder's token is expected to open the same way.
 - **Not run yet:** the node's hook grant for a process and job the holder made, and `PROC_THREAD_ATTRIBUTE_JOB_LIST` together with the
   pseudo-console attribute.

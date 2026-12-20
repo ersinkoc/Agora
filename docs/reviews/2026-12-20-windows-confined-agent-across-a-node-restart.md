@@ -53,3 +53,47 @@ a folder's ACL: no grant was made at all. Every process the probe started was en
 - **Windows confinement is switched off** (`winconfine::ENABLED = false`, `AGORA_WINDOWS_CONFINEMENT=1` for one run), because the
   real-agent review of 2026-12-01 found that it does not hold yet for Claude Code, Codex and WrongStack (ADR-0050's status line). Today
   no Windows agent is confined unless that variable is set.
+
+## Step 0 (2026-12-20)
+
+ADR-0160 Amendment C's decision 8, run after the maintainer accepted the amendment. It was run on WHITE with the person's yes for the
+window-station and desktop entries: Agora's real confined start adds the same entries, and they were removed afterwards.
+
+**Method.** A scratch probe outside the repository, started through `Win32_Process.Create`, played two roles.
+
+- **As the node:**
+  - granted a scratch write set to a synthetic SID: a self-grant of `WRITE_OWNER` (the ledger's `#wo`), an inherited Low label, and the
+    SID's entry;
+  - added the SID's entries on its window station (`WinSta0`, `0x20060`) and desktop (`Default`, `0x83`);
+  - started the holder;
+  - made the restricted token from the holder's own token and handed it over.
+- **As the holder:**
+  - made a kill-on-close job under a random name that had to be new, and a pseudo-console of its own;
+  - created `cmd` in that job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) and suspended, with the pulled token and the write set as its folder;
+  - duplicated the process and job handles into the node.
+- **The node checked the suspended process** through those handles, then wrote `Keep`. The holder resumed the process on it.
+- **Cleanup**, a separate step that runs whatever happens, revoked the window-station, desktop and write-set entries.
+
+**Results.**
+
+| Check (decision 2) | Result |
+|---|---|
+| Restricting SIDs exactly the planned ones | ok |
+| Integrity Low | ok |
+| User, logon session and session id are the node's | ok |
+| Normal groups are the node's (the integrity entry aside: `S-1-16-*` is Low here by design) | ok |
+| In the job the holder handed over; kill-on-close, no breakaway; one process in it | ok |
+
+- **The program ran.** After `Keep` it ran and exited with its own code (7).
+- **Inside its write set** it wrote `ok.txt` ("inside").
+- **Outside it** the write was refused: no `bad.txt`, and the program's error was "Access is denied.".
+- **Cleanup** revoked everything: window station 0, desktop 0, write set 0. No process was left.
+
+**The fail-closed path was seen on the way.** A first run compared the normal groups with the integrity entry included, so that check
+failed. The node sent no `Keep`, the holder ended the suspended process when its wait ran out, and cleanup took every entry back. The
+same first run's Low label was refused (access denied) until the self-grant came first, as `winconfine` does it.
+
+**Still not proved** (Amendment C, "Not proved yet"):
+- a holder started by an earlier node, not by the probe's node;
+- the node's hook grant for a process and job the holder made;
+- a node restart with the agent kept. That is the build's real run.
