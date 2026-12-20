@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, boardEditError, machineBoardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { BOARD_EDIT_CAPABILITY, BOARD_FINISH_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, boardEditError, machineBoardEditApi, waitsForReview, type BoardEditApi } from '../net/boardEdit';
 import { boardFinishMessage } from '../net/boardFinish';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
@@ -342,6 +342,24 @@ it('reads a card of a machine\'s own board from that machine, for whoever the hu
   expect(Object.keys(machine('n2') ?? {}).sort()).toEqual(['read']);
   await expect(machine('n2')?.read?.('p', 't-4')).resolves.toEqual({ detail: 'Read it on the machine' });
   expect(command).toHaveBeenLastCalledWith('n2', { taskRead: { projectId: 'p', taskId: 't-4' } });
+});
+
+// ADR-0195 (t-12065): a machine that offers `board.review_deps.v1` keeps the hub's rule on its own board, so Accept waits there too.
+it('tells a card of a machine\'s own board that the machine keeps the review-dependency rule (t-12065)', () => {
+  const command = vi.fn(async () => ({}));
+  const machine = machineBoardEditApi(command, new Set(['n1']), new Set(), new Set(['n1', 'n2']), undefined, new Set(['n1']));
+  expect(machine('n1')?.reviewDeps).toBe(true);
+  expect(machine('n2')?.reviewDeps).toBeUndefined();
+  expect(machineBoardEditApi(command, new Set(['n1']))('n1')?.reviewDeps).toBeUndefined();
+});
+
+it('waits for a review where the task says so, or where it waits and its keeper keeps the rule (t-12065)', () => {
+  expect(waitsForReview({ waitsOnReview: true }, undefined)).toBe(true);
+  expect(waitsForReview({ waits: true }, { reviewDeps: true })).toBe(true);
+  expect(waitsForReview({ waits: true }, {})).toBe(false);
+  expect(waitsForReview({ waits: true }, undefined)).toBe(false);
+  expect(waitsForReview(undefined, { reviewDeps: true })).toBe(false);
+  expect(waitsForReview({}, { reviewDeps: true })).toBe(false);
 });
 
 it('opens a card of a machine\'s own board read-only: its detail from that machine, and none of the hub board\'s actions (ADR-0163, t-6381)', async () => {

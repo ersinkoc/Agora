@@ -94,6 +94,7 @@ export function machineBoardEditApi(
   finishNodes: ReadonlySet<string> = new Set(),
   readNodes: ReadonlySet<string> = new Set(),
   signer?: FinishSigner,
+  reviewDepsNodes: ReadonlySet<string> = new Set(),
 ): (nodeId: string) => BoardEditApi | undefined {
   const apis = new Map<string, BoardEditApi>();
   return (nodeId) => {
@@ -104,6 +105,8 @@ export function machineBoardEditApi(
     let api = apis.get(nodeId);
     if (!api) {
       api = {
+        // ADR-0195 (t-12065): the machine keeps the hub's review-dependency rule on its own board (`board.review_deps.v1`).
+        ...(reviewDepsNodes.has(nodeId) ? { reviewDeps: true } : {}),
         ...(canStage ? { stage: true, edit: async (projectId: string, edit: Edit) => { await command(nodeId, { boardEdit: { ...edit, projectId } }); } } : {}),
         ...(canFinish ? { finish: finishCaller(command, nodeId, signer) } : {}),
         ...(canRead ? {
@@ -118,6 +121,12 @@ export function machineBoardEditApi(
     }
     return api;
   };
+}
+
+/** ADR-0195: whether a report in Review waits for another to be accepted first: its keeper says so (`waitsOnReview`), or the task
+ *  waits (`waits`: a dependency open again) and its keeper keeps the rule, so Accept is refused there (`board.review_deps.v1`). */
+export function waitsForReview(fields: { waitsOnReview?: boolean | null; waits?: boolean | null } | undefined, api: { reviewDeps?: boolean } | undefined): boolean {
+  return !!fields?.waitsOnReview || (!!fields?.waits && !!api?.reviewDeps);
 }
 
 export function boardEditApi(command: Live['command'], caps: readonly string[], role: 'owner' | 'member'): BoardEditApi {

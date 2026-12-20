@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { BoardEditContext } from '../components/BoardTaskDetails';
+import { waitsForReview } from '../net/boardEdit';
 import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
 import { Details } from '../components/Inspector';
 import { FleetConsole } from '../components/FleetConsole';
@@ -131,7 +132,7 @@ function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
   const writer = board.writer?.id;
   const cardApi = writer ? editing?.machine?.(writer) : editing;
   // ADR-0195: a report on a task that builds on one not accepted yet waits; which one is read from the task's details, as the Board does.
-  const waits = !!task.fields?.waitsOnReview || (!writer && !!task.fields?.waits && !!cardApi?.reviewDeps);
+  const waits = waitsForReview(task.fields, cardApi);
   const read = cardApi?.read;
   // A dependency this board does not show (archived, or on another board) is not named: it may be done there.
   const statusOf = (id: string) => board.tasks.find((x) => x.taskId === id)?.status;

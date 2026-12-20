@@ -133,7 +133,7 @@ import { BoardReviewSwitchContext, type BoardReviewSwitchApi } from './component
 import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
-import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
+import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_REVIEW_DEPS_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, boardEditApi, machineBoardEditApi } from './net/boardEdit';
 import { BoardNoticeContext, BoardRecoverContext } from './components/BoardRecover';
 import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -1376,6 +1376,8 @@ export function App() {
   const finishNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_FINISH_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   // t-6381 (#1279): and the machines that read a card on their own board for a window, so its details open there (the owner's and a member's).
   const readNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(TASK_READ_LOCAL_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
+  // ADR-0195 (t-12065): and the machines that keep the review-dependency rule on their own board, so Accept waits there as on the hub's.
+  const reviewDepsNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_REVIEW_DEPS_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   const boardEditing = useMemo(() => {
     if (!api || link !== 'live' || (role !== 'owner' && role !== 'member')) return undefined;
     const nodes = (key: string) => new Set(key ? key.split('\n') : []);
@@ -1384,8 +1386,8 @@ export function App() {
     // ADR-0163 Amendment B: a finish on a machine's own board is signed by this window's device; without one it offers none there.
     const signer = device ? { device, hubSigned: hubCapabilities.includes(BOARD_FINISH_SIGNED_CAPABILITY) } : undefined;
     return { ...boardEditApi(api.command, hubCapabilities, role),
-      ...(stage || finish || readNodesKey ? { machine: machineBoardEditApi(api.command, nodes(stage), nodes(finish), nodes(readNodesKey), signer) } : {}) };
-  }, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey, readNodesKey, device]);
+      ...(stage || finish || readNodesKey ? { machine: machineBoardEditApi(api.command, nodes(stage), nodes(finish), nodes(readNodesKey), signer, nodes(reviewDepsNodesKey)) } : {}) };
+  }, [api, link, role, hubCapabilities, stageNodesKey, finishNodesKey, readNodesKey, reviewDepsNodesKey, device]);
   // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
   const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
     ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);

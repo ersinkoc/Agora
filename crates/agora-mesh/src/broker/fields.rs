@@ -2396,6 +2396,54 @@ mod tests {
         ));
     }
 
+    /// ADR-0195 (t-12065): a person's Accept of a report in Review whose dependency was returned (open again) is refused as
+    /// `task.blocked`, naming it, and nothing moves: the rule the window shows on a machine's own board as a waiting Accept. Returned
+    /// reports of the dependency leave the dependent's Accept waiting; once the dependency is accepted the Accept goes.
+    #[test]
+    fn accept_of_a_report_waits_while_its_dependency_was_returned() {
+        use agora_protocol::v1::TaskFinishTarget::Review;
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let first = mesh
+            .edit_board("p", "owner", new_task("first", &[]), 0)
+            .unwrap();
+        let second = mesh
+            .edit_board("p", "owner", new_task("second", &[first.as_str()]), 0)
+            .unwrap();
+        mesh.edit_board("p", "owner", finish(&first, Review, "check it"), 1)
+            .unwrap();
+        mesh.edit_board("p", "owner", finish(&second, Review, "builds on it"), 2)
+            .unwrap();
+        // The dependency's report is returned: it is open again, and the dependent's report is still in Review.
+        mesh.review_decide("p", first.as_str(), 1, "owner", false, 3)
+            .unwrap();
+        assert!(matches!(mesh.tasks[&first].task.state(), TaskState::Open));
+        mesh.take_events();
+        let e = mesh
+            .review_decide("p", second.as_str(), 1, "owner", true, 4)
+            .unwrap_err();
+        assert!(
+            matches!(&e, crate::broker::MeshError::TaskBlocked { depends_on, .. } if depends_on == first.as_str()),
+            "{e:?}"
+        );
+        assert!(mesh.take_events().is_empty());
+        assert!(!matches!(
+            mesh.tasks[&second].task.state(),
+            TaskState::Done(_)
+        ));
+        // Reported again and accepted, the dependent's Accept goes.
+        mesh.edit_board("p", "owner", finish(&first, Review, "again"), 5)
+            .unwrap();
+        mesh.review_decide("p", first.as_str(), 2, "owner", true, 6)
+            .unwrap();
+        mesh.review_decide("p", second.as_str(), 1, "owner", true, 7)
+            .unwrap();
+        assert!(matches!(
+            mesh.tasks[&second].task.state(),
+            TaskState::Done(_)
+        ));
+    }
+
     /// ADR-0163 Amendment A: Send to review records a review by the person, with their note as its report, decided as any review.
     /// A board without Review has nowhere for it to wait; from Review, Done stays Accept.
     #[test]

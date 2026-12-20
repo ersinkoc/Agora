@@ -1,0 +1,1 @@
+- On a machine's own board, a report in Review whose task builds on one that was returned now shows Accept waiting and names the task to accept first, as the hub's board does, instead of letting you press it and be refused (t-12065).

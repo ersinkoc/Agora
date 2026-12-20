@@ -34,7 +34,7 @@ import { FlowPage } from '../flows/FlowPage';
 import { flowKey as flowKeyOf, useProjectFlow } from '../flows/flowSource';
 import { hubNow } from '../net/hubClock';
 import { ArchiveDone, archivableDone } from './ArchiveDone';
-import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../net/boardEdit';
+import { boardEditError, PRIORITIES, priorityKey, waitsForReview, type BoardEditApi } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
@@ -200,7 +200,7 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
   // (`waitsOnReview`; or `waits` from a hub that keeps the rule). Which one it waits for is read from the task's details.
   const editing = useContext(BoardEditContext);
   const cardApi = writer ? editing?.machine?.(writer) : editing;
-  const reviewWaits = task.status === 'review' && (!!task.fields?.waitsOnReview || (!writer && !!task.fields?.waits && !!cardApi?.reviewDeps));
+  const reviewWaits = task.status === 'review' && waitsForReview(task.fields, cardApi);
   const readTask = cardApi?.read;
   const taskId = task.taskId;
   const blockedBy = reviewWaits && readTask && taskId
