@@ -988,63 +988,20 @@ impl HookSettingsGrant {
         process: std::os::windows::io::BorrowedHandle<'_>,
         job: std::sync::Arc<std::os::windows::io::OwnedHandle>,
     ) -> io::Result<Self> {
-        use crate::hook_grant_record::{valid_sid, Record};
         use std::os::windows::io::AsRawHandle;
-        if !valid_sid(sid_text) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        check_hook_job(job.as_raw_handle(), process.as_raw_handle())?;
-        let sid = Sid::from_string(sid_text)?;
-        let journal = HookGrantJournal::lock(journal_dir)?;
-        if let Some(previous) = journal.read(sid_text)? {
-            // A missing process or closed job handle is not proof of job end.
-            if !previous.job_ended {
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
-            let objects = hold_recorded_hook_settings(root, &previous.names)?;
-            cleanup_hook_settings(&previous, &sid, &objects)?;
-        }
-
-        let objects = hold_recorded_hook_settings(root, &names)?;
-        let launch = random_numbers()?
-            .into_iter()
-            .fold(0u128, |value, part| (value << 32) | u128::from(part));
         // t-10581 S2: this process holds the job; once it is gone, so is the job (the sweep's proof).
         // SAFETY: the pseudo handle of this process.
         let holder_start =
             start_time(unsafe { GetCurrentProcess() }).ok_or(io::ErrorKind::InvalidData)?;
-        let record = Record {
-            sid: sid_text.to_owned(),
-            launch,
-            job_ended: false,
-            holder: Some((std::process::id(), holder_start)),
+        let (record, objects) = install_record(
+            root,
+            journal_dir,
             names,
-            objects: hook_object_ids(&objects),
-        };
-        for (object, directory) in hook_objects(&objects) {
-            change_hook_acl(object, &sid, directory, HookAclOp::CheckGrant)?;
-        }
-        // Keep the journal locked across preflight, durable intent and DACL
-        // writes. Another node process updating an ancestor uses this lock too.
-        journal.write(&record)?;
-        let applied =
-            crate::hook_acl::apply(hook_objects(&objects), |(object, directory), grant| {
-                let operation = if grant {
-                    HookAclOp::Grant
-                } else {
-                    HookAclOp::Cleanup
-                };
-                change_hook_acl(object, &sid, directory, operation)
-            });
-        if let Err(failure) = applied {
-            if failure.rollback_complete {
-                for (object, directory) in hook_objects(&objects) {
-                    change_hook_acl(object, &sid, directory, HookAclOp::CheckGrant)?;
-                }
-                journal.clear(sid_text)?;
-            }
-            return Err(failure.error);
-        }
+            sid_text,
+            process.as_raw_handle(),
+            job.as_raw_handle(),
+            (std::process::id(), holder_start),
+        )?;
         Ok(Self {
             journal_dir: journal_dir.to_owned(),
             record,
@@ -1055,23 +1012,238 @@ impl HookSettingsGrant {
 
     fn finish(&mut self) -> io::Result<()> {
         use std::os::windows::io::AsRawHandle;
-        let journal = HookGrantJournal::lock(&self.journal_dir)?;
-        let mut current = journal
-            .read(&self.record.sid)?
-            .ok_or(io::ErrorKind::NotFound)?;
-        if current.launch != self.record.launch || current.objects != self.record.objects {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        if hook_job_active_processes(self.job.as_raw_handle())? != 0 {
+        let job = self.job.as_raw_handle();
+        finish_record(&self.journal_dir, &self.record, &self.objects, || {
+            Ok(hook_job_active_processes(job)? == 0)
+        })
+    }
+}
+
+/// The grant of `names` for `sid_text` (the body of [`HookSettingsGrant::install`]): `job` must hold exactly the still suspended
+/// `process` (`check_hook_job`), and the record names `holder` (pid, creation time) as the process that holds the job: the node itself
+/// for its own start, the terminal holder for a kept one (t-11636 slice 4b), whose end the startup sweep takes as the job's end.
+fn install_record(
+    root: &crate::windows::HookSettingsRoot,
+    journal_dir: &Path,
+    names: Vec<String>,
+    sid_text: &str,
+    process: HANDLE,
+    job: HANDLE,
+    holder: (u32, u64),
+) -> io::Result<(
+    crate::hook_grant_record::Record,
+    crate::windows::HookSettingsHandles,
+)> {
+    use crate::hook_grant_record::{valid_sid, Record};
+    if !valid_sid(sid_text) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    check_hook_job(job, process)?;
+    let sid = Sid::from_string(sid_text)?;
+    let journal = HookGrantJournal::lock(journal_dir)?;
+    if let Some(previous) = journal.read(sid_text)? {
+        // A missing process or closed job handle is not proof of job end.
+        if !previous.job_ended {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        current.job_ended = true;
-        // An interruption after this point can safely retry cleanup, provided
-        // all of the recorded object identities still match.
-        journal.write(&current)?;
-        let sid = Sid::from_string(&current.sid)?;
-        cleanup_hook_settings(&current, &sid, &self.objects)?;
-        journal.clear(&current.sid)
+        let objects = hold_recorded_hook_settings(root, &previous.names)?;
+        cleanup_hook_settings(&previous, &sid, &objects)?;
+    }
+
+    let objects = hold_recorded_hook_settings(root, &names)?;
+    let launch = random_numbers()?
+        .into_iter()
+        .fold(0u128, |value, part| (value << 32) | u128::from(part));
+    let record = Record {
+        sid: sid_text.to_owned(),
+        launch,
+        job_ended: false,
+        holder: Some(holder),
+        names,
+        objects: hook_object_ids(&objects),
+    };
+    for (object, directory) in hook_objects(&objects) {
+        change_hook_acl(object, &sid, directory, HookAclOp::CheckGrant)?;
+    }
+    // Keep the journal locked across preflight, durable intent and DACL
+    // writes. Another node process updating an ancestor uses this lock too.
+    journal.write(&record)?;
+    let applied = crate::hook_acl::apply(hook_objects(&objects), |(object, directory), grant| {
+        let operation = if grant {
+            HookAclOp::Grant
+        } else {
+            HookAclOp::Cleanup
+        };
+        change_hook_acl(object, &sid, directory, operation)
+    });
+    if let Err(failure) = applied {
+        if failure.rollback_complete {
+            for (object, directory) in hook_objects(&objects) {
+                change_hook_acl(object, &sid, directory, HookAclOp::CheckGrant)?;
+            }
+            journal.clear(sid_text)?;
+        }
+        return Err(failure.error);
+    }
+    Ok((record, objects))
+}
+
+/// The take-back of a grant (the body of [`HookSettingsGrant::finish`]): only the same launch's record over the same objects, and only
+/// once `over` proves its job has no process left (`WouldBlock` while it has). The mark is written before anything changes.
+fn finish_record(
+    journal_dir: &Path,
+    record: &crate::hook_grant_record::Record,
+    objects: &crate::windows::HookSettingsHandles,
+    over: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<()> {
+    let journal = HookGrantJournal::lock(journal_dir)?;
+    let mut current = journal.read(&record.sid)?.ok_or(io::ErrorKind::NotFound)?;
+    if current.launch != record.launch || current.objects != record.objects {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !over()? {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    current.job_ended = true;
+    // An interruption after this point can safely retry cleanup, provided
+    // all of the recorded object identities still match.
+    journal.write(&current)?;
+    let sid = Sid::from_string(&current.sid)?;
+    cleanup_hook_settings(&current, &sid, objects)?;
+    journal.clear(&current.sid)
+}
+
+/// t-11636 slice 4b (ADR-0160 Amendment C decision 4, ADR-0050 Amendment D): the hook settings grant of a kept start, whose job the
+/// terminal holder made and holds. Its journal record is version 2 with the holder (pid, creation time) as the job's holder, so every
+/// node's startup sweep keeps it while the holder runs and takes it back once the holder is gone, when the job (kill-on-close, the
+/// holder's alone once the node closed its copy) has ended with it. A node from before record version 2 cannot read it and keeps it
+/// too. It keeps no job handle (agent-249's S1 N4) and its drop changes nothing: a node that stops leaves the grant to the agent it
+/// keeps. [`Self::take_back`] is the node's own take-back once the agent ended, proven through the job's recorded name.
+#[allow(dead_code)] // slice 4b's start calls it
+pub(crate) struct KeptStartGrant {
+    journal_dir: PathBuf,
+    record: crate::hook_grant_record::Record,
+    objects: crate::windows::HookSettingsHandles,
+    job_name: String,
+}
+
+/// t-11636 slice 4b: [`grant_hook_settings`] for a kept start. `process` and `job` are the node's query-only copies of the suspended
+/// agent and its job (`check_hook_job` needs no more), checked by kind already; `holder` is the terminal holder (the link's pinned pid
+/// and start time); `job_name` the kept job's name from `SpawnedKept`. The caller keeps the agent suspended until this succeeded, and
+/// on an error ends the start through the holder (`Stop`), never through the job: its copy cannot end it.
+#[allow(dead_code)] // slice 4b's start calls it
+pub(crate) fn grant_hook_settings_kept(
+    sid_text: &str,
+    request: &crate::HookSettings,
+    process: HANDLE,
+    job: HANDLE,
+    holder: (u32, u64),
+    job_name: &str,
+) -> io::Result<KeptStartGrant> {
+    let (_parent, root) = hook_settings_root(request)?;
+    let (record, objects) = install_record(
+        &root,
+        &request.journal,
+        request.names.clone(),
+        sid_text,
+        process,
+        job,
+        holder,
+    )?;
+    Ok(KeptStartGrant {
+        journal_dir: request.journal.clone(),
+        record,
+        objects,
+        job_name: job_name.to_owned(),
+    })
+}
+
+#[allow(dead_code)] // slice 4b's start calls it
+impl KeptStartGrant {
+    /// The node's take-back once the kept agent ended while it runs (agent-249's S4b point 4): only when the job is proven over by
+    /// [`kept_job_state`]; `WouldBlock` while a process is left in it (a child that outlived the agent: asked again later), and the
+    /// kind that stopped the reading when it cannot be told (`PermissionDenied`, `InvalidData` for a job that is not a kept one): the
+    /// grant stays then, for the sweep at the holder's end. Only `WouldBlock` is worth asking again: every other kind, `PermissionDenied`
+    /// included (which also answers a record that no longer matches), means the node gives up and leaves the grant to the sweep.
+    pub(crate) fn take_back(&self) -> io::Result<()> {
+        finish_record(
+            &self.journal_dir,
+            &self.record,
+            &self.objects,
+            || match kept_job_state(&self.job_name) {
+                KeptJobState::Ended => Ok(true),
+                KeptJobState::Running => Ok(false),
+                KeptJobState::Unknown(kind) => Err(io::Error::new(kind, "kept job")),
+            },
+        )
+    }
+}
+
+/// What the node can tell of a kept job by its recorded name ([`kept_job_state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum KeptJobState {
+    /// No object has the name (the holder let the job go, so it ended), or ours has no process left.
+    Ended,
+    /// Ours, with a process in it.
+    Running,
+    /// Cannot be told: the open failed otherwise than "not found" (denied, for one), or the object under the name is not a kept job.
+    Unknown(io::ErrorKind),
+}
+
+/// t-11636 slice 4b (agent-249's read of the 4b plan): whether the kept job named `name` is over, opened by that name with
+/// `JOB_OBJECT_QUERY` (the node holds no handle to it). The proof is in two parts:
+/// - **The name is gone** (`ERROR_FILE_NOT_FOUND` or `ERROR_PATH_NOT_FOUND`): a named job exists while any handle to it is open, and
+///   the holder holds ours until it lets the job go, which a kill-on-close job does not survive. Any other failure (denied, for one,
+///   which a squatter's job under the name could give) tells nothing: `Unknown`, and the grant stays.
+/// - **The object under the name is plausibly ours** (kill-on-close, no breakaway, as decision 2 and decision 5 read it) **and has no
+///   process left**. Different limits: `Unknown`. A job made under the name after ours ended is the only other way to read 0 here, and
+///   taking the grant back then is harmless: it names a random SID no running token holds (ADR-0050 decision 5).
+#[allow(dead_code)]
+pub(crate) fn kept_job_state(name: &str) -> KeptJobState {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+    use windows_sys::Win32::System::JobObjects::{
+        JobObjectExtendedLimitInformation, OpenJobObjectW, QueryInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+    };
+    /// `JOB_OBJECT_QUERY` (winnt.h).
+    const JOB_OBJECT_QUERY: u32 = 0x0004;
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: a NUL-terminated name; the handle is owned below.
+    let job = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide.as_ptr()) };
+    if job.is_null() {
+        let e = last_error();
+        return match e.raw_os_error().map(|c| c as u32) {
+            Some(ERROR_FILE_NOT_FOUND) | Some(ERROR_PATH_NOT_FOUND) => KeptJobState::Ended,
+            _ => KeptJobState::Unknown(e.kind()),
+        };
+    }
+    let job = crate::conpty::Handle(job);
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // SAFETY: a live job handle with JOB_OBJECT_QUERY and the structure of this information class.
+    if unsafe {
+        QueryInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&info) as u32,
+            null_mut(),
+        )
+    } == 0
+    {
+        return KeptJobState::Unknown(last_error().kind());
+    }
+    let flags = info.BasicLimitInformation.LimitFlags;
+    if flags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0
+        || flags & (JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) != 0
+    {
+        return KeptJobState::Unknown(io::ErrorKind::InvalidData);
+    }
+    match hook_job_active_processes(job.0) {
+        Ok(0) => KeptJobState::Ended,
+        Ok(_) => KeptJobState::Running,
+        Err(e) => KeptJobState::Unknown(e.kind()),
     }
 }
 
@@ -1262,6 +1434,23 @@ pub(crate) fn sweep_hook_grants(root: &Path, journal_dir: &Path) -> io::Result<c
     Ok(sweep)
 }
 
+/// The hooks folder a grant of `request` is made in, opened from its parent held by handle, and the grant journal's folder, made
+/// owner-only when missing: the one prologue of [`grant_hook_settings`] and [`grant_hook_settings_kept`]. The parent is returned so it
+/// stays held while the grant is made.
+fn hook_settings_root(
+    request: &crate::HookSettings,
+) -> io::Result<(std::fs::File, crate::windows::HookSettingsRoot)> {
+    let (Some(parent), Some(name)) = (request.root.parent(), request.root.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let parent = crate::windows::open_dir_held(parent)?;
+    let root = crate::windows::open_hook_settings_root(&parent, name)?;
+    if !request.journal.exists() {
+        crate::windows::create_dir_owner_only(&request.journal)?;
+    }
+    Ok((parent, root))
+}
+
 /// ADR-0050 Amendment D (t-10581): grants `confinement`'s run the settings file `request` names, for the still suspended `process`
 /// alone in its new `job` (`check_hook_job`). The caller resumes the process only after this succeeded, and on an error ends the
 /// process and its job before anything ran.
@@ -1274,14 +1463,7 @@ pub(crate) fn grant_hook_settings(
     use std::os::windows::io::{BorrowedHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    let (Some(parent), Some(name)) = (request.root.parent(), request.root.file_name()) else {
-        return Err(io::ErrorKind::InvalidInput.into());
-    };
-    let parent = crate::windows::open_dir_held(parent)?;
-    let root = crate::windows::open_hook_settings_root(&parent, name)?;
-    if !request.journal.exists() {
-        crate::windows::create_dir_owner_only(&request.journal)?;
-    }
+    let (_parent, root) = hook_settings_root(request)?;
     let mut own: HANDLE = null_mut();
     // SAFETY: duplicates a live job handle into this process, not inheritable; `own` receives it.
     if unsafe {

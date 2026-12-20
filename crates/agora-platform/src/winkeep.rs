@@ -1731,4 +1731,411 @@ mod tests {
         drop(KeptCopies::import(1, s.pid, p, j).unwrap());
         assert!(!handle_is_open_for_tests(p) && !handle_is_open_for_tests(j));
     }
+
+    // ----- t-11636 slice 4b step 1 (agent-249's WHITE run, before any wiring): the hook settings grant of a kept start -----
+
+    /// Whether a thread wearing `token` (the agent's primary token, as an impersonation copy) may open `path` for reading: the access
+    /// check the agent's own open meets, without starting a process (a Low restricted program may not start at all without a window
+    /// station entry, which WHITE's tests do not make).
+    fn reads_as(token: HANDLE, path: &std::path::Path) -> bool {
+        use windows_sys::Win32::Security::{
+            DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TokenImpersonation,
+            TOKEN_IMPERSONATE,
+        };
+        use windows_sys::Win32::System::Threading::SetThreadToken;
+        let mut imp: HANDLE = null_mut();
+        // SAFETY: a live token with TOKEN_DUPLICATE and an out pointer.
+        let ok = unsafe {
+            DuplicateTokenEx(
+                token,
+                TOKEN_IMPERSONATE | TOKEN_QUERY,
+                null(),
+                SecurityImpersonation,
+                TokenImpersonation,
+                &mut imp,
+            )
+        };
+        assert_ne!(ok, 0);
+        let imp = Handle(imp);
+        let raw = imp.0 as usize;
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            // SAFETY: an impersonation token that outlives this thread (joined below), on this thread only.
+            assert_ne!(unsafe { SetThreadToken(null(), raw as HANDLE) }, 0);
+            let read = std::fs::read(&path).is_ok();
+            // SAFETY: undoes this thread's impersonation.
+            unsafe { RevertToSelf() };
+            read
+        })
+        .join()
+        .unwrap()
+    }
+
+    /// A scratch hooks folder with `settings.json`, and a journal folder, both owner-only.
+    fn hook_scratch(tag: &str) -> (std::path::PathBuf, crate::HookSettings) {
+        let root =
+            std::env::temp_dir().join(format!("agora-kept-grant-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let hooks = root.join("hooks");
+        crate::windows::create_dir_owner_only(&hooks).unwrap();
+        crate::write_private(&hooks.join("settings.json"), b"{}").unwrap();
+        let request = crate::HookSettings {
+            root: hooks,
+            names: vec!["settings.json".into()],
+            journal: root.join("journal"),
+        };
+        (root, request)
+    }
+
+    /// The node's copies of a kept start, as `export_to` makes them (query and wait; query).
+    fn node_copies(s: &Suspended, job: &KeptJob) -> (Handle, Handle) {
+        use windows_sys::Win32::Foundation::DuplicateHandle;
+        use windows_sys::Win32::System::Threading::{
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        };
+        let copy = |h: HANDLE, access: u32| {
+            let mut d: HANDLE = null_mut();
+            // SAFETY: duplicates a live handle within this process with less access; `d` receives it.
+            let ok = unsafe {
+                DuplicateHandle(
+                    GetCurrentProcess(),
+                    h,
+                    GetCurrentProcess(),
+                    &mut d,
+                    access,
+                    0,
+                    0,
+                )
+            };
+            assert_ne!(ok, 0);
+            Handle(d)
+        };
+        (
+            copy(
+                s.process.0,
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            ),
+            copy(job.handle.0, JOB_OBJECT_QUERY),
+        )
+    }
+
+    fn this_process() -> (u32, u64) {
+        // SAFETY: the pseudo handle of this process.
+        let start = crate::conpty::created_of(unsafe { GetCurrentProcess() }).unwrap();
+        (std::process::id(), start)
+    }
+
+    fn wait_exit(process: &Handle) {
+        // SAFETY: a live handle.
+        assert_eq!(
+            unsafe {
+                windows_sys::Win32::System::Threading::WaitForSingleObject(process.0, 30_000)
+            },
+            0
+        );
+    }
+
+    /// Step 1: a kept start's grant, made on the node's query-only copies, names the holder (here this process, which holds the job)
+    /// in a version 2 record; the agent's token reads the settings file only while it is granted; a second node's sweep keeps it while
+    /// the holder runs; while a process is in the job the node's take-back waits; once the agent ended (the holder still holding the
+    /// job), the job is proven over by its name and the grant is taken back.
+    #[test]
+    fn a_kept_starts_grant_names_its_holder_and_is_taken_back_once_its_job_is_over() {
+        let (root, request) = hook_scratch("over");
+        let settings = request.root.join("settings.json");
+        let (token, plan) = token_and_plan();
+        assert!(
+            !reads_as(token.0, &settings),
+            "not readable before the grant"
+        );
+        let job = new_kept_job().unwrap();
+        let (s, _i, _o) = start(token.0, &job);
+        let (process, job_copy) = node_copies(&s, &job);
+        let grant = crate::winconfine::grant_hook_settings_kept(
+            &plan[0],
+            &request,
+            process.0,
+            job_copy.0,
+            this_process(),
+            &job.name,
+        )
+        .unwrap();
+        drop((process, job_copy));
+        assert!(reads_as(token.0, &settings), "readable once granted");
+        let kept: Vec<_> = crate::winconfine::hook_grants_kept(&request.journal)
+            .into_iter()
+            .map(|k| (k.sid, k.holder, k.reason))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![(plan[0].clone(), Some(std::process::id()), "holder-running")]
+        );
+        assert_eq!(
+            crate::winconfine::sweep_hook_grants(&request.root, &request.journal).unwrap(),
+            crate::HookSweep {
+                cleaned: 0,
+                kept: 1
+            },
+            "a second node's sweep keeps it while the holder runs"
+        );
+        assert_eq!(
+            crate::winconfine::kept_job_state(&job.name),
+            crate::winconfine::KeptJobState::Running
+        );
+        assert_eq!(
+            grant.take_back().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "a process is still in the job"
+        );
+        let ran = s.resume().unwrap();
+        wait_exit(&ran);
+        // The agent ended; the holder (this process) still holds the job, so the name is there and the job has no process left.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while crate::winconfine::kept_job_state(&job.name) != crate::winconfine::KeptJobState::Ended
+        {
+            assert!(std::time::Instant::now() < deadline, "the job empties");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        grant.take_back().unwrap();
+        assert!(!reads_as(token.0, &settings), "taken back");
+        assert!(crate::winconfine::hook_grants_kept(&request.journal).is_empty());
+        drop(job);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Step 1 (agent-249's addition): an agent whose child outlives it keeps its grant until the child has ended.
+    #[test]
+    fn a_kept_starts_grant_stays_while_a_child_outlives_the_agent() {
+        let (root, request) = hook_scratch("child");
+        let settings = request.root.join("settings.json");
+        let (token, plan) = token_and_plan();
+        let job = new_kept_job().unwrap();
+        let (in_r, _in_w) = pipes();
+        let (_out_r, out_w) = pipes();
+        // The agent leaves a child that runs about 3 s, and ends at once.
+        let mut cmd = wide("cmd.exe /d /c start \"\" /b ping -n 4 127.0.0.1 & exit 0");
+        let s = start_suspended(
+            token.0,
+            &job,
+            &mut cmd,
+            &env_block(),
+            None,
+            KeptStdio::Pipes {
+                input: in_r.0,
+                output: out_w.0,
+                error: out_w.0,
+            },
+        )
+        .unwrap();
+        let (process, job_copy) = node_copies(&s, &job);
+        let grant = crate::winconfine::grant_hook_settings_kept(
+            &plan[0],
+            &request,
+            process.0,
+            job_copy.0,
+            this_process(),
+            &job.name,
+        )
+        .unwrap();
+        drop((process, job_copy));
+        let ran = s.resume().unwrap();
+        wait_exit(&ran);
+        // The child is in the job (kill-on-close, no breakaway), so the job is not over while it runs and the grant stays.
+        let mut waited = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            match grant.take_back() {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    waited = true;
+                    assert!(reads_as(token.0, &settings), "kept while the child runs");
+                }
+                Err(e) => panic!("{e}"),
+            }
+            assert!(std::time::Instant::now() < deadline, "the child ends");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(!reads_as(token.0, &settings));
+        assert!(
+            waited,
+            "the child outlived the agent, and the grant waited for it"
+        );
+        drop(job);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Step 1: the holder's end takes the grant back through every node's startup sweep, with no take-back by the node (a node that
+    /// stopped meanwhile). The holder here is a separate process, ended by the test.
+    #[test]
+    fn a_kept_starts_grant_is_swept_once_its_holder_is_gone() {
+        let (root, request) = hook_scratch("swept");
+        let settings = request.root.join("settings.json");
+        let (token, plan) = token_and_plan();
+        let job = new_kept_job().unwrap();
+        let (s, _i, _o) = start(token.0, &job);
+        let (process, job_copy) = node_copies(&s, &job);
+        let mut holder = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let holder_start = {
+            use std::os::windows::io::AsRawHandle;
+            crate::conpty::created_of(holder.as_raw_handle() as HANDLE).unwrap()
+        };
+        let grant = crate::winconfine::grant_hook_settings_kept(
+            &plan[0],
+            &request,
+            process.0,
+            job_copy.0,
+            (holder.id(), holder_start),
+            &job.name,
+        )
+        .unwrap();
+        drop((process, job_copy, grant));
+        assert!(
+            reads_as(token.0, &settings),
+            "a dropped grant changes nothing"
+        );
+        assert_eq!(
+            crate::winconfine::sweep_hook_grants(&request.root, &request.journal)
+                .unwrap()
+                .kept,
+            1
+        );
+        let _ = holder.kill();
+        holder.wait().unwrap();
+        drop(s);
+        drop(job);
+        assert_eq!(
+            crate::winconfine::sweep_hook_grants(&request.root, &request.journal).unwrap(),
+            crate::HookSweep {
+                cleaned: 1,
+                kept: 0
+            }
+        );
+        assert!(!reads_as(token.0, &settings));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Step 1 (agent-249's point 1 and 2): what a name tells. Not found: over. A job under the name that the node may not open (a deny
+    /// DACL, as a squatter could make one): unknown, kept. One with other limits and no process: unknown, kept. Ours with a process:
+    /// running; ours empty: over.
+    #[test]
+    fn a_kept_jobs_name_tells_over_only_when_it_is_gone_or_ours_and_empty() {
+        use crate::winconfine::{kept_job_state, KeptJobState};
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+        use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
+        let name = |tag: &str| format!("Local\\agora-keep-test-{tag}-{}", std::process::id());
+        assert_eq!(kept_job_state(&name("none")), KeptJobState::Ended);
+        // Denied: a protected, empty DACL.
+        let denied = name("denied");
+        let mut sd: *mut c_void = null_mut();
+        let sddl = wide("D:P");
+        // SAFETY: a NUL-terminated SDDL string and an out pointer; freed with LocalFree below.
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    null_mut(),
+                )
+            },
+            0
+        );
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        let wname = wide(&denied);
+        // SAFETY: valid attributes and a NUL-terminated name.
+        let squat = Handle(unsafe { CreateJobObjectW(&attrs, wname.as_ptr()) });
+        // SAFETY: the descriptor LocalAlloc gave above.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
+        assert!(!squat.0.is_null());
+        assert_eq!(
+            kept_job_state(&denied),
+            KeptJobState::Unknown(io::ErrorKind::PermissionDenied)
+        );
+        drop(squat);
+        // Other limits (none), no process: not ours.
+        let other = name("other");
+        let wname = wide(&other);
+        // SAFETY: no attributes and a NUL-terminated name.
+        let plain = Handle(unsafe { CreateJobObjectW(null(), wname.as_ptr()) });
+        assert!(!plain.0.is_null());
+        assert_eq!(
+            kept_job_state(&other),
+            KeptJobState::Unknown(io::ErrorKind::InvalidData)
+        );
+        drop(plain);
+        // Ours: running with its suspended process, over once it ended.
+        let (token, _) = token_and_plan();
+        let job = new_kept_job().unwrap();
+        let (s, _i, _o) = start(token.0, &job);
+        assert_eq!(kept_job_state(&job.name), KeptJobState::Running);
+        drop(s);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while kept_job_state(&job.name) != KeptJobState::Ended {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(job);
+        assert_eq!(kept_job_state(&name("none")), KeptJobState::Ended);
+    }
+
+    /// Step 1 (agent-249's read of the result, point 2): an install refused by the preflight, after the first object was checked, leaves
+    /// nothing: here the grant covers a folder and the file in it, and the file lets `Everyone` write. No journal
+    /// record is left, and neither object has an entry for the agent's SID. (A failure while the entries are written rolls back in
+    /// reverse through the same code as the node's own start: `hook_acl::apply`, tested by
+    /// `rollback_continues_in_reverse_after_a_cleanup_failure`.)
+    #[test]
+    fn a_kept_starts_grant_refused_by_the_preflight_leaves_nothing() {
+        let (root, mut request) = hook_scratch("partway");
+        let folder = request.root.join("sub");
+        crate::windows::create_dir_owner_only(&folder).unwrap();
+        let settings = folder.join("settings.json");
+        crate::write_private(&settings, b"{}").unwrap();
+        let status = std::process::Command::new("icacls.exe")
+            .arg(&settings)
+            .args(["/grant", "*S-1-1-0:(M)"])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        request.names = vec!["sub".into(), "settings.json".into()];
+        let (token, plan) = token_and_plan();
+        let job = new_kept_job().unwrap();
+        let (s, _i, _o) = start(token.0, &job);
+        let (process, job_copy) = node_copies(&s, &job);
+        let refused = crate::winconfine::grant_hook_settings_kept(
+            &plan[0],
+            &request,
+            process.0,
+            job_copy.0,
+            this_process(),
+            &job.name,
+        );
+        assert!(refused.is_err());
+        assert!(crate::winconfine::hook_grants_kept(&request.journal).is_empty());
+        for object in [&folder, &settings] {
+            let acl = std::process::Command::new("icacls.exe")
+                .arg(object)
+                .output()
+                .unwrap();
+            let acl = String::from_utf8_lossy(&acl.stdout);
+            assert!(
+                !acl.contains(plan[0].as_str()),
+                "no entry for the agent: {acl}"
+            );
+        }
+        drop((process, job_copy, s, job));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
