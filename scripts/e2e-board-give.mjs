@@ -165,6 +165,8 @@ try {
   const offered = await tasksMenu.getByRole('menuitem').allInnerTexts();
   assert.ok(offered.some(x => x.includes('Port the parser to the new API')), `the back offers the open task: ${offered.join(' | ')}`);
   assert.ok(!offered.some(x => x.includes('Already being done')), 'a claimed task is not offered');
+  const longTitle = await tasksMenu.getByRole('menuitem', { name: /^Write a very long task title/ }).getAttribute('title');
+  assert.ok(longTitle?.endsWith('in any theme'), `a cut title is whole in its tooltip: ${longTitle}`);
   await shoot('from-agent-menu');
   await page.keyboard.press('Escape');
   await back.waitFor();

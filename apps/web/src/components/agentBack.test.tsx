@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { agentMenuItems } from './agentMenu';
-import { AgentBack, backFacts, spans } from './AgentBack';
+import { AgentBack, backFacts, giveMenu, spans } from './AgentBack';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n/a', name: 'claude · amber', accent: 'var(--agent-teal)', machine: 'Laptop', machineId: 'laptop', workspace: 'proj', project: 'proj', state: 'working', preview: '', ...over });
@@ -93,5 +93,15 @@ describe('the back of a card', () => {
     expect(trigger?.getAttribute('aria-haspopup')).toBe('menu');
     expect(trigger?.getAttribute('aria-label')).toBe('Give a task');
     some.unmount();
+  });
+
+  it('cuts a long task title in the Give a task row and keeps it whole in the tooltip', () => {
+    const long = 'Write a very long task title that must not stretch the menu, wrap badly or push the card wider than its list allows';
+    const rows = giveMenu([{ key: 'p/1', projectId: 'p', taskId: '1', project: 'shop', title: long }, { key: 'p/2', projectId: 'p', taskId: '2', project: 'shop', title: 'Short' }], vi.fn());
+    expect(rows[0]!.label.length).toBeLessThan(long.length);
+    expect(rows[0]!.label.endsWith('…')).toBe(true);
+    expect(rows[0]!.title).toBe(long);
+    expect(rows[1]).toMatchObject({ label: 'Short' });
+    expect(rows[1]).not.toHaveProperty('title');
   });
 });

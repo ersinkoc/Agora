@@ -6,6 +6,8 @@ import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import type { MenuItem } from '../layout/Menu';
 import { Icon } from './Icon';
+import { plain } from './boardColumns';
+import type { GiveTask } from '../net/give';
 import { contextLabel, shortCount } from './sessionChoice';
 
 // The back of an agent's card (docs/ux/agent-cards.md section 3): the card's actions as buttons and the facts that decide whether to act.
@@ -35,6 +37,16 @@ export const spans = (items: readonly Pick<MenuItem, 'label'>[]): boolean[] => {
     return whole;
   });
 };
+
+
+/** The "Give a task" menu's rows: a task's title is cut in the row, and a cut one is whole in its tooltip and accessible description. */
+export function giveMenu(tasks: readonly GiveTask[], pick: (task: GiveTask) => void): MenuItem[] {
+  return tasks.map(task => {
+    const whole = plain(task.title, 256) || t('board-task-untitled');
+    const label = plain(task.title, 60) || t('board-task-untitled');
+    return { label, ...(label !== whole ? { title: whole } : {}), run: () => pick(task) };
+  });
+}
 
 export function AgentBack({ agent, items, id, request, give, onLess, onGone, onDone }: { agent: AgentTileModel; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; onLess: () => void; onGone: () => void; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null);

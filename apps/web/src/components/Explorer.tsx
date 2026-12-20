@@ -2,7 +2,7 @@ import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
-import { AgentBack } from './AgentBack';
+import { AgentBack, giveMenu } from './AgentBack';
 import { GiveContext } from './GiveTask';
 import { giveAsk, useGiveSupport } from '../net/give';
 import type { MenuItem } from '../layout/Menu';
@@ -199,7 +199,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const giveItems = (a: AgentTileModel, place: CardPlace): MenuItem[] | undefined => {
     if (a.closed || !giveApi?.tasksFor) return undefined;
     const tasks = giveApi.tasksFor(a);
-    return tasks.length ? tasks.map(task => ({ label: plain(task.title, 60) || t('board-task-untitled'), run: () => { lessOf(a, place, false); giveAsk.ask(task); } })) : undefined;
+    return tasks.length ? giveMenu(tasks, task => { lessOf(a, place, false); giveAsk.ask(task); }) : undefined;
   };
   const isMore = (id: string, place: CardPlace) => more?.id === id && more.place === place;
   const lessOf = (a: AgentTileModel, place: CardPlace, focus: boolean) => {
