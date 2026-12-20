@@ -304,7 +304,11 @@ pub fn run(
         Err(e) if piped.sandbox.is_some() && e.kind() == std::io::ErrorKind::Unsupported => {
             return done(Ended::Refused("confinement"), String::new())
         }
-        Err(_) => return done(Ended::Refused("start"), String::new()),
+        Err(e) => {
+            // The kind of error only, for whoever reads the node's log: never a path, never the job's words.
+            crate::log_line!("job start failed: {:?}", e.kind());
+            return done(Ended::Refused("start"), String::new());
+        }
     };
     // The tree's cap read back from the system: a cap asked for and not in force never runs on uncapped.
     if tree_cap.is_some() && tree.memory_cap() != tree_cap {
@@ -490,6 +494,25 @@ pub fn open_log(
     let name = format!("{hex}.log");
     let file = folder.create_new(std::ffi::OsStr::new(&name), 0o600)?;
     Ok((folder.real_path()?.join(name), file))
+}
+
+/// `data`'s `jobs/target/<key>`, a build's or a test's target folder: made by the node and kept to its owner (`0700`, never through a
+/// link), and marked as lately used (its time set to now) for the budget's sweep. `key` is the node's own name for it (16 hex
+/// characters, never one a request gives); any other is refused.
+pub(crate) fn target_folder(data: &Path, key: &str) -> std::io::Result<PathBuf> {
+    let hex = key.len() == 16
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    if !hex {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let jobs = private_folder(&agora_platform::ConfinedDir::open_root(data)?, "jobs")?;
+    let dir = private_folder(&private_folder(&jobs, "target")?, key)?.real_path()?;
+    if let Ok(f) = std::fs::File::open(&dir) {
+        let _ = f.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()));
+    }
+    Ok(dir)
 }
 
 /// `data`'s `jobs/<agent>/`, made by the node and kept to its owner (`0700`), never through a link; the folder a confined agent is

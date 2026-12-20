@@ -18,6 +18,12 @@ pub(super) trait Service: Send + Sync {
     fn tail(&self, id: JobId) -> Result<agora_protocol::v1::JobTailReadResult, Error>;
 
     fn enabled(&self) -> bool;
+    /// Whether it is known yet if this node runs jobs (ADR-0197: its machine check may answer after the node's start).
+    fn decided(&self) -> bool {
+        true
+    }
+    /// No answer came in time: taken as decided (off unless it is on), so no later connection waits for it.
+    fn stop_waiting(&self) {}
     /// Only a still-open wait returns None. Even that check must be nonblocking.
     fn call(&self, agent: &AgentId, call: Call) -> Result<Option<Value>, Error>;
 }
@@ -258,6 +264,14 @@ impl Service for Local {
         self.runner.enabled()
     }
 
+    fn decided(&self) -> bool {
+        self.runner.decided()
+    }
+
+    fn stop_waiting(&self) {
+        self.runner.stop_waiting();
+    }
+
     fn call(&self, agent: &AgentId, call: Call) -> Result<Option<Value>, Error> {
         if !self.enabled() {
             return Err(refused("off"));
@@ -353,6 +367,18 @@ impl MeshServer {
         self.jobs.enabled()
     }
 
+    /// Whether this node knows yet if it runs jobs; `false` until the runner is set (`set_jobs`, at the node's start).
+    pub(crate) fn jobs_decided(&self) -> bool {
+        self.jobs.runner.get().is_some_and(|s| s.decided())
+    }
+
+    /// After a wait for that answer: whatever it is now stands, and no later dial waits again.
+    pub(crate) fn jobs_stop_waiting(&self) {
+        if let Some(s) = self.jobs.runner.get() {
+            s.stop_waiting();
+        }
+    }
+
     pub(crate) fn restate_jobs(&self, events: &crate::daemon::EventSink) {
         if let Some(service) = self.jobs.runner.get().filter(|s| s.enabled()) {
             let _order = self.jobs.publish.lock().unwrap_or_else(|e| e.into_inner());
@@ -435,6 +461,27 @@ mod tests {
             submit_error(SubmitRefused::Limit(4)).code,
             ErrorCode::JobLimit
         );
+    }
+
+    /// ADR-0197 (agent-249's M1): the node's answer on jobs is unknown while no runner is set, and known once its runner decides.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn the_nodes_answer_on_jobs_is_known_only_once_its_runner_decides() {
+        let dir = std::env::temp_dir().join(format!("agora-job-decided-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        assert!(!server.jobs_decided(), "no runner yet");
+        let runner = Arc::new(Runner::new());
+        let local: Arc<dyn Service> = Arc::new(Local {
+            runner: Arc::clone(&runner),
+            identities: Arc::default(),
+            chat: Arc::default(),
+        });
+        assert!(server.jobs.runner.set(local).is_ok());
+        assert!(!server.jobs_decided(), "a runner not decided yet");
+        runner.decide_off();
+        assert!(server.jobs_decided() && !server.jobs_enabled());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

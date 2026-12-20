@@ -149,6 +149,35 @@ veya görevi task_release ile bırakması istenebilir. Bu hatırlatma yerel hizm
 Tur uzun sürse bile sonraki Stop işlemi hatırlatma kontrolünden geçer. Her çalışmada tüm görevler için beş dakikada en fazla bir hatırlatma yapılır.
 Yazma veya kesme işlemi önceliklidir. Yerel hizmet o çalışma sırasında gördüğü bilgilere dayanır. Başka makinedeki değişikliğin ulaşması biraz sürebilir.
 
+## Ağır işler: makine sahibinin anahtarı
+
+Bir makinenin sahibi, ajanların derleme, test, tarayıcı ve ölçüm koşularını Agora'ya bırakmasına izin verebilir. Agora bunları her
+sınıftan sırayla, en düşük öncelikte ve makine sunuyorsa her birini bellek sınırı olan kendi kapsamında koşturur; her iş bitince
+ajana haber verir (`job_submit`, `job_status`, `job_wait`, `job_cancel`). Sahip açmadıkça kapalıdır; yerel hizmetin politika dosyasında
+(`<data>/policy`) açılır ve dosya yerel hizmet başlarken okunur (değişiklik için yeniden başlatmak gerekir):
+
+```
+jobs = on
+# İsteğe bağlı: her sınıftan aynı anda kaç tane (0 o sınıfı kapatır), her sınıfın bellek sınırı, hedef klasörlerin bütçesi.
+jobs.build = 2
+jobs.test = 2
+jobs.memory.build = 8G
+jobs.target_budget = 50G
+# Yalnızca bir işin belleğini sınırlayamayan makine için (kullanıcı servis yöneticisi yok, macOS): işler yine de sınırsız koşar.
+jobs.uncapped = on
+```
+
+- Bir iş, ajanın kendi komutudur; ajanın kullanıcısıyla, ajanın kendi kısıtlaması altında koşar: ajan programının her komut için
+  sorduğu onaydan **geçmez**. İşleri açmak bu makinenin sahibinin politikasıdır, ajan programının bir ayarı değildir.
+- Dosya sahibin anahtarıdır, kısıtlanmamış bir ajana karşı bir duvar değildir: öyle bir ajan sahibin kullanıcısıyla koşar ve dosyayı
+  değiştirebilir.
+- Agora'nın anlamadığı bir değer varsayılanında kalır (işler kapalı kalır) ve anlaşılmamış bir satır sayılır; her böyle satır gibi,
+  ajanları onayları atlanmış olarak başlatmayı da kapatır.
+- Bir işin belleğini sınırlayamayan makinede işler, `jobs.uncapped = on` olmadıkça kapalı kalır; açıksa her iş sınırı olmadığını
+  söyler. Bir ölçüm koşusunun sınırı hiç olmaz: tek başına koşar.
+- Bir işin tüm günlüğü `<data>/jobs/<ajan>/` altında bir gün (hepsi için 1 GiB) tutulur, yolu `job_status`'ta verilir. Ajanın
+  çalışma kopyasına hiçbir şey yazılmaz.
+
 ## Sınırlar
 
 - Mesaj gövdesi en fazla 16 KiB olabilir. Bir mesaj en fazla 20 `refs` girdisi içerebilir. Görev ayrıntısı ve özeti de ayrı ayrı en fazla 16 KiB olabilir.

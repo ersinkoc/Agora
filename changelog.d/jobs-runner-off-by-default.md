@@ -1,0 +1,1 @@
+- A machine's owner can let agents hand their builds, test runs, browser runs and benchmarks to Agora (`jobs = on` in the node's policy): they run one class at a time at the lowest priority, capped in memory where the machine allows it, and the agent is told when each ends. Off by default.

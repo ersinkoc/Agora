@@ -1589,8 +1589,6 @@ impl Supervisor {
     }
 
     /// ADR-0197 (t-11275): the recipe of `id`'s current launch; `None` for an agent this node has not launched.
-    // Read by the job runner's wiring (ADR-0197 b3c ii), which lands next.
-    #[allow(dead_code)]
     pub(crate) fn job_env(&self, id: &AgentId) -> Option<crate::jobs::env::Recipe> {
         self.job_env
             .lock()

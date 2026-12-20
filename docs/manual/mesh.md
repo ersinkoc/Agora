@@ -139,6 +139,35 @@ The next Stop passes the reminder check even after a long turn. Each run gets at
 five minutes across all its tasks. Typing or interrupting takes priority. The node uses what it has seen
 during this run, so a change made on another machine may take a moment to reach it.
 
+## Heavy jobs: the owner's switch
+
+A machine's owner can let agents hand their builds, test runs, browser runs and benchmarks to Agora, which runs them one class at a
+time at the lowest priority, each in a memory-capped scope of its own where the machine offers one, and tells the agent when each
+ends (`job_submit`, `job_status`, `job_wait`, `job_cancel`). It is off unless the owner turns it on, in the node's policy file
+(`<data>/policy`), read when the node starts (a change needs a restart):
+
+```
+jobs = on
+# Optional: how many of each run at once (0 switches a class off), each class's memory cap, the target folders' budget.
+jobs.build = 2
+jobs.test = 2
+jobs.memory.build = 8G
+jobs.target_budget = 50G
+# Only for a machine that cannot cap a job's memory (no user service manager, macOS): run jobs anyway, with no cap.
+jobs.uncapped = on
+```
+
+- A job is the agent's own command, run as its own user under the agent's own confinement: it does **not** pass the agent program's
+  own prompt for each command. Turning jobs on is the owner's policy for this machine, not a setting of the agent program.
+- The file is the owner's switch, not a wall against an agent that is not confined: such an agent runs as the owner's user and could
+  edit it.
+- A value Agora does not understand keeps its default (jobs stay off) and is a line not understood; like any such line, it also
+  turns off starting agents with their prompts skipped.
+- A machine that cannot cap a job's memory keeps jobs off unless `jobs.uncapped = on`, and then each job says it has no cap. A
+  benchmark never has a cap: it runs alone.
+- A job's whole log stays in `<data>/jobs/<agent>/` for a day (1 GiB for all), its path given by `job_status`. Nothing is written into
+  the agent's checkout.
+
 ## Limits
 
 - A message body is at most 16 KiB; a message has at most 20 `refs`. A task's detail and summary also have a 16 KiB limit.

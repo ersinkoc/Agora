@@ -14,6 +14,7 @@ use agora_protocol::v1;
 pub use crate::job_queue::{Class, JobId, WaitsFor};
 
 pub mod env;
+pub mod probe;
 pub mod run;
 pub mod runner;
 pub mod store;
@@ -198,10 +199,15 @@ impl From<&JobView> for v1::JobChanged {
 /// happened.
 pub type OnChange = Box<dyn Fn(&JobView) + Send + Sync>;
 
-/// One node's job runner: off ([`Runner::new`]) or running jobs ([`Runner::start`]).
+/// One node's job runner: off ([`Runner::new`]) until it is turned on ([`Runner::turn_on`], once the node knows it may run jobs), or
+/// running jobs from the start ([`Runner::start`]).
 #[derive(Default)]
 pub struct Runner {
-    inner: Option<Arc<runner::Inner>>,
+    inner: std::sync::OnceLock<Arc<runner::Inner>>,
+    /// Handlers added while the runner was off, given to it when it is turned on.
+    waiting: std::sync::Mutex<Vec<OnChange>>,
+    /// Whether it is known yet whether this node runs jobs: turned on, or left off for good ([`Runner::decide_off`]).
+    decided: std::sync::atomic::AtomicBool,
 }
 
 impl Runner {
@@ -212,19 +218,62 @@ impl Runner {
 
     /// A runner that runs jobs.
     pub fn start(cfg: runner::Config, sources: runner::Sources) -> Self {
-        Self {
-            inner: Some(runner::Inner::start(cfg, sources)),
+        let r = Self::new();
+        r.turn_on(cfg, sources);
+        r
+    }
+
+    /// Turns an off runner on (once; a second call does nothing), handing it the handlers added meanwhile.
+    pub fn turn_on(&self, cfg: runner::Config, sources: runner::Sources) {
+        if self.inner.get().is_some() {
+            return;
+        }
+        let inner = runner::Inner::start(cfg, sources);
+        if self.inner.set(Arc::clone(&inner)).is_err() {
+            return;
+        }
+        self.decided
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let waiting = std::mem::take(
+            &mut *self
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for f in waiting {
+            inner.on_change(f);
         }
     }
 
     /// Whether this node runs jobs (and so offers `job.v1`).
     pub fn enabled(&self) -> bool {
-        self.inner.is_some()
+        self.inner.get().is_some()
+    }
+
+    /// Says this runner stays off (the policy says so, or the machine cannot cap a job): waiting for its decision ends.
+    pub fn decide_off(&self) {
+        self.decided
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether it is known yet if this node runs jobs (turned on, or left off for good).
+    pub fn decided(&self) -> bool {
+        self.decided.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// No answer came in time (the check could not even start): taken as decided from now on, so only one wait is ever paid; a late
+    /// `turn_on` still turns the runner on.
+    pub fn stop_waiting(&self) {
+        if !self.decided.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            crate::log_line!(
+                "jobs: no answer on whether this machine runs jobs; taken as off for now"
+            );
+        }
     }
 
     /// Takes `req` into the queue for `agent`: the published limits, the variables it may set and its folder checked here, whoever calls.
     pub fn submit(&self, agent: &AgentId, req: JobRequest) -> Result<Submitted, SubmitRefused> {
-        match &self.inner {
+        match self.inner.get() {
             Some(r) => r.submit(agent, req),
             None => Err(SubmitRefused::Off),
         }
@@ -233,7 +282,7 @@ impl Runner {
     /// `agent`'s jobs on its current run, or the one asked for; never another agent's or an earlier run's.
     pub fn status(&self, agent: &AgentId, job: Option<JobId>) -> Vec<JobView> {
         self.inner
-            .as_ref()
+            .get()
             .map_or_else(Vec::new, |r| r.status(agent, job))
     }
 
@@ -245,7 +294,7 @@ impl Runner {
         job: JobId,
         timeout: Duration,
     ) -> Result<Option<JobView>, Unknown> {
-        match &self.inner {
+        match self.inner.get() {
             Some(r) => r.wait(agent, job, timeout),
             None => Err(Unknown),
         }
@@ -253,7 +302,7 @@ impl Runner {
 
     /// Ends a waiting or running job.
     pub fn cancel(&self, by: By, job: JobId) -> Result<(), CancelRefused> {
-        match &self.inner {
+        match self.inner.get() {
             Some(r) => r.cancel(by, job),
             None => Err(CancelRefused::Unknown),
         }
@@ -261,31 +310,39 @@ impl Runner {
 
     /// The job's output tail (at most 4 KiB, redacted) and whether more came before it (`JobTailRead`); once it ended.
     pub fn tail(&self, job: JobId) -> Option<(String, bool)> {
-        self.inner.as_ref().and_then(|r| r.tail(job))
+        self.inner.get().and_then(|r| r.tail(job))
     }
 
     /// Every waiting and running job and the last [`ENDED_KEPT`] ended ones (`NodeSnapshot.jobs`), of agents on their current run.
     pub fn snapshot(&self) -> Vec<v1::JobChanged> {
-        self.inner.as_ref().map_or_else(Vec::new, |r| r.snapshot())
+        self.inner.get().map_or_else(Vec::new, |r| r.snapshot())
     }
 
     /// Adds a handler every later change is told to, in order. Changes made before the first handler wait for it.
     pub fn on_change(&self, f: OnChange) {
-        if let Some(r) = &self.inner {
-            r.on_change(f);
+        let mut waiting = self
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self.inner.get() {
+            Some(r) => {
+                drop(waiting);
+                r.on_change(f);
+            }
+            None => waiting.push(f),
         }
     }
 
     /// The node's supervision tick: an admission pass with its fresh machine reading, and the logs swept once an hour.
     pub fn tick(&self) {
-        if let Some(r) = &self.inner {
+        if let Some(r) = self.inner.get() {
             r.tick();
         }
     }
 
     /// An agent that stopped: its waiting jobs end, its running ones are ended.
     pub fn forget_agent(&self, agent: &AgentId) {
-        if let Some(r) = &self.inner {
+        if let Some(r) = self.inner.get() {
             r.forget_agent(agent);
         }
     }

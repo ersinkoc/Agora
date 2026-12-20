@@ -47,6 +47,9 @@ pub struct Policy {
     /// also runs its checks here. A value it does not understand, and an unreadable file, are `off`: the hub can never widen it, and a
     /// typo never does.
     pub flow: FlowPolicy,
+    /// ADR-0197 (t-11275): the owner's job runner (`jobs = on | off`, off by default: the maintainer's word, 2026-12-20). Only the owner
+    /// writes this file; no hub command and no window setting does.
+    pub jobs: JobsPolicy,
     /// ADR-0028 Amendment A: a single approval decision must be signed over `agora-approval-v2`, which binds the action and the detail
     /// the person read (`approvals.signed_detail = required`; `optional`, the default, also takes `agora-approval-v1`). Any other value,
     /// and an unreadable file, require it: a typo never widens.
@@ -255,6 +258,7 @@ impl Default for Policy {
             manifest_updates: false,
             leader_give: LeaderGive::SameMachine,
             flow: FlowPolicy::Off,
+            jobs: JobsPolicy::default(),
             signed_detail_required: false,
             // ADR-0147 Amendment C point 1: off unless the owner turns it on.
             tell_idle: crate::mesh_notice::TellIdle::Off,
@@ -928,6 +932,60 @@ pub fn policy_of(text: &str) -> Policy {
                         .map(str::to_string)
                         .collect();
                 }
+                // ADR-0197: a value not understood keeps the default (jobs stay off, a slot, a cap or the budget its default) and is a
+                // line not understood: a typo never widens.
+                "jobs" => match unquote(v) {
+                    "on" => p.jobs.on = true,
+                    "off" => p.jobs.on = false,
+                    _ => {
+                        p.jobs.on = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "jobs.uncapped" => match unquote(v) {
+                    "on" => p.jobs.uncapped = true,
+                    "off" => p.jobs.uncapped = false,
+                    _ => {
+                        p.jobs.uncapped = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                "jobs.build" | "jobs.test" | "jobs.browser" | "jobs.bench" => {
+                    match unquote(v)
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| *n <= MAX_JOB_SLOTS)
+                    {
+                        Some(n) => {
+                            let i = ["jobs.build", "jobs.test", "jobs.browser", "jobs.bench"]
+                                .iter()
+                                .position(|name| *name == k.trim())
+                                .unwrap_or(0);
+                            p.jobs.slots[i] = Some(n);
+                        }
+                        None => p.problems.push(line.chars().take(80).collect()),
+                    }
+                }
+                "jobs.memory.build" | "jobs.memory.test" | "jobs.memory.browser" => {
+                    match size(unquote(v)).filter(|n| *n >= MIN_JOB_MEMORY) {
+                        Some(n) => {
+                            let i = [
+                                "jobs.memory.build",
+                                "jobs.memory.test",
+                                "jobs.memory.browser",
+                            ]
+                            .iter()
+                            .position(|name| *name == k.trim())
+                            .unwrap_or(0);
+                            p.jobs.memory[i] = Some(n);
+                        }
+                        None => p.problems.push(line.chars().take(80).collect()),
+                    }
+                }
+                "jobs.target_budget" => match size(unquote(v)).filter(|n| *n >= 1 << 30) {
+                    Some(n) => p.jobs.target_budget = Some(n),
+                    None => p.problems.push(line.chars().take(80).collect()),
+                },
                 other => p.problems.push(other.chars().take(80).collect()),
             }
         }
@@ -938,6 +996,46 @@ pub fn policy_of(text: &str) -> Policy {
     p
 }
 
+/// The most slots of one job class a policy may give (a typo of a hundred is not a policy).
+const MAX_JOB_SLOTS: u32 = 64;
+/// The smallest memory cap a policy may give a job class.
+const MIN_JOB_MEMORY: u64 = 64 << 20;
+
+/// ADR-0197 (t-11275): the owner's job runner, from the `jobs` lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JobsPolicy {
+    /// `jobs = on`: this node runs its agents' jobs. Off by default (the maintainer's word, 2026-12-20).
+    pub on: bool,
+    /// `jobs.build`, `jobs.test`, `jobs.browser`, `jobs.bench`: how many of each run at once (0 switches the class off); `None`:
+    /// the machine's own default.
+    pub slots: [Option<u32>; 4],
+    /// `jobs.memory.build`, `.test`, `.browser`: each class's memory cap; `None`: the default (a share of the machine).
+    pub memory: [Option<u64>; 3],
+    /// `jobs.uncapped = on`: a machine that cannot cap a job's memory still runs jobs, uncapped (and says so on each).
+    pub uncapped: bool,
+    /// `jobs.target_budget`: the most the build and test target folders take together; `None`: 50 GiB.
+    pub target_budget: Option<u64>,
+}
+
+/// A size as a policy writes it: bytes, or a number with `K`, `M`, `G` or `T` (binary units; a trailing `B` or `iB` is taken too).
+/// `None` for anything else, zero, or more than a `u64` holds.
+fn size(v: &str) -> Option<u64> {
+    let v = v.trim();
+    let v = v
+        .strip_suffix("iB")
+        .or_else(|| v.strip_suffix('B'))
+        .unwrap_or(v);
+    let (digits, shift) = match v.chars().last()? {
+        'K' | 'k' => (&v[..v.len() - 1], 10),
+        'M' | 'm' => (&v[..v.len() - 1], 20),
+        'G' | 'g' => (&v[..v.len() - 1], 30),
+        'T' | 't' => (&v[..v.len() - 1], 40),
+        _ => (v, 0),
+    };
+    let n: u64 = digits.trim().parse().ok().filter(|n| *n > 0)?;
+    n.checked_mul(1u64 << shift)
+}
+
 /// `sandbox.read` / `sandbox.write`: absolute paths or `~/` below the home folder; a relative or `..` path is dropped, never guessed at.
 pub(super) fn paths(v: &str) -> Vec<PathBuf> {
     v.split(',')
@@ -945,6 +1043,71 @@ pub(super) fn paths(v: &str) -> Vec<PathBuf> {
         .filter(|s| !s.is_empty())
         .filter_map(crate::sandbox::expand)
         .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod jobs_policy_tests {
+    use super::*;
+
+    fn policy(text: &str) -> Policy {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-jobs-policy-{}-{}",
+            std::process::id(),
+            text.len()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("policy");
+        std::fs::write(&file, text).unwrap();
+        let p = read_policy(&file);
+        let _ = std::fs::remove_dir_all(&dir);
+        p
+    }
+
+    /// ADR-0197: jobs are off unless the owner says `jobs = on`; a word it does not know keeps them off and is a line not understood.
+    #[test]
+    fn jobs_are_off_unless_the_owner_turns_them_on() {
+        assert!(!policy("").jobs.on);
+        assert!(policy("jobs = on\n").jobs.on);
+        let p = policy("jobs = yes\n");
+        assert!(!p.jobs.on && !p.problems.is_empty());
+        assert!(
+            !read_policy(std::path::Path::new("/nonexistent/agora-policy"))
+                .jobs
+                .on
+        );
+    }
+
+    /// Slots, caps and the budget are taken when they are what they say; zero, empty, an overflow, a unit typo or a size too small
+    /// keep the default and are a line not understood.
+    #[test]
+    fn job_numbers_are_taken_only_when_they_make_sense() {
+        let p = policy("jobs.build = 3\njobs.bench = 0\njobs.memory.test = 12G\njobs.memory.browser = 1536M\njobs.target_budget = 80G\njobs.uncapped = on\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.jobs.slots, [Some(3), None, None, Some(0)]);
+        assert_eq!(p.jobs.memory, [None, Some(12 << 30), Some(1536 << 20)]);
+        assert_eq!(p.jobs.target_budget, Some(80 << 30));
+        assert!(p.jobs.uncapped);
+        for bad in [
+            "jobs.build = 65",
+            "jobs.build = -1",
+            "jobs.test = ",
+            "jobs.memory.build = 0",
+            "jobs.memory.build = ",
+            "jobs.memory.build = 99999999999T",
+            "jobs.memory.build = 6Q",
+            "jobs.memory.build = 1M",
+            "jobs.target_budget = 100M",
+            "jobs.uncapped = yes",
+        ] {
+            let p = policy(&format!("{bad}\n"));
+            assert_eq!(p.problems.len(), 1, "{bad}");
+            assert_eq!(p.jobs, JobsPolicy::default(), "{bad}");
+        }
+        assert_eq!(size("6GiB"), Some(6 << 30));
+        assert_eq!(size("6GB"), Some(6 << 30));
+        assert_eq!(size("1024"), Some(1024));
+    }
 }
 
 #[cfg(test)]

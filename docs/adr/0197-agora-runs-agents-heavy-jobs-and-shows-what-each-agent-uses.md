@@ -468,3 +468,21 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   a clean environment) records no recipe yet, so its jobs are refused (follow-ups). So a job never gets more than its agent did (tested
   against what a launched agent really got). A confined agent is granted read of its own `<data>/jobs/<agent>/` only, made by the node as
   its attachments' folder is, once the node runs jobs.
+- **Section 5 step 3, the runner, slice (b3c ii): the owner's switch and the wiring** (t-11275). The node's policy gains `jobs = on | off`
+  (off by default: the maintainer's word), `jobs.build|test|browser|bench` (slots; 0 switches a class off), `jobs.memory.build|test|browser`
+  (caps, never more than the machine), `jobs.uncapped` and `jobs.target_budget` (50 GiB by default); a value not understood keeps the
+  default and is a line not understood. The file is read at the node's start only, and only the owner writes it. With `jobs = on`, a probe
+  off the start path (at most 10 s, on a thread of its own) asks whether a job gets the memory cap it asks for (a short program in a job
+  scope capped at 64 MiB, its cap read back; its scope named for this node, so the sweep of a gone node's never takes it); until it answers,
+  and when it says no unless `jobs.uncapped = on`, jobs stay off and the node's log says why. Then the runner is turned on with the policy's
+  slots and caps over the machine's own defaults, the supervisor's view of each agent (its checkout, its confinement as a flow check takes
+  it, its launch's recipe) and its run in the ledger, the reading the supervision tick writes (none, or one older than two minutes, holds
+  reserving jobs), and the chat's redaction. The tick gives it an admission pass, ends the jobs of an agent whose run ended or changed, and
+  once an hour starts the sweep of the logs and the target folders. A cap is shown only where it is in force (an unconfined job's scope, or
+  a whole tree where the platform caps one), running and ended. Target folders are `<data>/jobs/target/<key>` (the node's name, `0700`, a
+  confined job may write its own only), marked in use under the runner's lock before a job starts, and swept down to the budget least lately
+  used first by renaming aside under the same lock, then removing. The runner turns on only after that check, so a connection to the hub
+  waits for the node's answer (at most the check's limit and 2 s) before it dials, asleep on its runtime, and its capabilities then offer
+  `job.v1` when the node runs jobs; no answer in time is taken as off, once. The sweeps of the logs and the target folders run on a thread
+  of their own, one at a time, never on the supervision tick, and skip the walk when no job started since a walk that found the folders
+  under their budget.

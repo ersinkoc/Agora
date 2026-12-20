@@ -34,8 +34,8 @@ pub(crate) use workers::deliver_held;
 
 use policy::*;
 pub use policy::{
-    policy_of, policy_sandbox_entries, read_policy, FlowPolicy, Policy, ResumePolicy, SignedUnread,
-    UpdateAuto, POLICY_FILE,
+    policy_of, policy_sandbox_entries, read_policy, FlowPolicy, JobsPolicy, Policy, ResumePolicy,
+    SignedUnread, UpdateAuto, POLICY_FILE,
 };
 
 /// ADR-0169 decision 6 (t-6003 S3b-3c): this machine's `flow` policy as its file says now. `None` (no data folder): `off`.

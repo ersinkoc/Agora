@@ -43,8 +43,9 @@ pub struct AgentPlace {
 pub struct Config {
     /// The node's data folder (`jobs/<agent>/<id>.log` go below it).
     pub data: PathBuf,
-    /// Where build and test target folders go (`<root>/<key>`).
-    pub target_root: PathBuf,
+    /// The most the build and test target folders (`<data>/jobs/target/<key>`) may take together; the least lately used go first
+    /// beyond it, never one a job uses.
+    pub target_budget: u64,
     pub slots: Slots,
     /// Each class's memory cap; `None`: no cap.
     pub caps: Caps,
@@ -135,7 +136,8 @@ struct Entry {
 struct PlaceParts {
     checkout: PathBuf,
     sandbox: Option<agora_platform::Sandbox>,
-    target_dir: PathBuf,
+    /// The target folder's name under `<data>/jobs/target`, made by the node ([`target_key`]), never taken from a request.
+    target_key: String,
 }
 
 struct State {
@@ -148,6 +150,8 @@ struct State {
     generation: u64,
     /// Running jobs stopped because their agent went: they end as [`Ended::AgentGone`], not as cancelled.
     gone: BTreeSet<JobId>,
+    /// How many running jobs use each target folder: never swept while it is used, marked before its job starts.
+    targets: BTreeMap<String, usize>,
 }
 
 /// The runner's shared part, behind [`super::Runner`].
@@ -168,6 +172,12 @@ pub struct Inner {
     written: Mutex<u64>,
     /// When the logs were last swept.
     swept: Mutex<std::time::Instant>,
+    /// Whether a sweep of the logs and the target folders runs now (one at a time, on a thread of its own, never the tick's).
+    sweeping: AtomicBool,
+    /// Whether a job started since the target folders were last measured, and what they took then: with neither a start nor a total
+    /// over the budget, nothing can be over it, and no folder is walked.
+    started_since_sweep: AtomicBool,
+    last_targets_total: Mutex<u64>,
 }
 
 /// What the dispatching thread does next.
@@ -215,6 +225,7 @@ impl Inner {
                 untold: BTreeSet::new(),
                 generation: 0,
                 gone: BTreeSet::new(),
+                targets: BTreeMap::new(),
             };
             for v in &recovered {
                 state.jobs.insert(
@@ -231,7 +242,7 @@ impl Inner {
                         place: PlaceParts {
                             checkout: PathBuf::new(),
                             sandbox: None,
-                            target_dir: PathBuf::new(),
+                            target_key: String::new(),
                         },
                         stop: Arc::new(AtomicBool::new(true)),
                     },
@@ -249,6 +260,9 @@ impl Inner {
                 recovered_told: AtomicBool::new(false),
                 written: Mutex::new(0),
                 swept: Mutex::new(std::time::Instant::now()),
+                sweeping: AtomicBool::new(false),
+                started_since_sweep: AtomicBool::new(true),
+                last_targets_total: Mutex::new(u64::MAX),
             }
         });
         // The kept file now holds only what is recovered, until the first handler is told it.
@@ -260,9 +274,11 @@ impl Inner {
                 if sweep {
                     agora_platform::end_orphan_job_scopes();
                 }
-                // Through the runner, which leaves the logs of jobs running by then alone.
+                // Through the runner, which leaves the logs of jobs running by then alone; the target folders too, and what a sweep
+                // a node's end cut short left aside.
                 if let Some(r) = runner.upgrade() {
                     r.sweep_logs();
+                    r.sweep_targets();
                 }
             });
         inner
@@ -338,6 +354,94 @@ impl Inner {
         }
     }
 
+    /// Every job whose agent no longer runs on the run it was submitted on (stopped, or started again as a new run) ends as gone: its
+    /// waiting jobs at once, its running ones through their runs. The agents are looked up without the runner's lock.
+    fn retain_agents(self: &Arc<Self>) {
+        let live: Vec<(AgentId, Option<[u8; 16]>)> = {
+            let st = self.lock();
+            let mut seen: Vec<(AgentId, Option<[u8; 16]>)> = Vec::new();
+            for e in st.jobs.values().filter(|e| e.view.ended.is_none()) {
+                if !seen
+                    .iter()
+                    .any(|(a, r)| a == &e.view.agent && r == &e.view.first_run)
+                {
+                    seen.push((e.view.agent.clone(), e.view.first_run));
+                }
+            }
+            seen
+        };
+        for (agent, run) in live {
+            if self.current_run(&agent) != run {
+                self.forget_agent(&agent);
+            }
+        }
+    }
+
+    /// Sweeps the build and test target folders down to the budget, the least lately used first, never one a job uses: each is
+    /// checked and renamed aside under the runner's lock (a job's start marks its folder under the same lock first), then removed
+    /// outside it. Only 16-hex names are looked at; a link is removed as a link.
+    fn sweep_targets(&self) {
+        self.sweep_targets_within(self.cfg.target_budget);
+    }
+
+    fn sweep_targets_within(&self, budget: u64) {
+        let root = self.cfg.data.join("jobs").join("target");
+        // Nothing can be over the budget when no job started since the last walk and that walk found it under: no walk.
+        let last = *self
+            .last_targets_total
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !self.started_since_sweep.swap(false, Ordering::SeqCst) && last <= budget {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            return;
+        };
+        let mut dirs: Vec<(std::time::SystemTime, u64, String)> = Vec::new();
+        for e in entries.filter_map(Result::ok).take(4096) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // A folder set aside by a sweep a node's end cut short: only sweeps set folders aside, and one runs at a time.
+            if name.starts_with(".gone-") {
+                let _ = std::fs::remove_dir_all(e.path());
+                continue;
+            }
+            let hex = name.len() == 16
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+            let Ok(m) = std::fs::symlink_metadata(e.path()) else {
+                continue;
+            };
+            if hex && m.is_dir() {
+                dirs.push((
+                    m.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    tree_size(&e.path()),
+                    name,
+                ));
+            }
+        }
+        let mut total: u64 = dirs.iter().map(|(_, n, _)| n).sum();
+        dirs.sort();
+        for (_, size, name) in dirs {
+            if total <= budget {
+                break;
+            }
+            let aside = root.join(format!(".gone-{name}"));
+            let moved = {
+                let st = self.lock();
+                !st.targets.contains_key(&name) && std::fs::rename(root.join(&name), &aside).is_ok()
+            };
+            if moved {
+                let _ = std::fs::remove_dir_all(&aside);
+                total = total.saturating_sub(size);
+            }
+        }
+        *self
+            .last_targets_total
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = total;
+    }
+
     /// Sweeps the logs (24 hours, 1 GiB in all), never a running job's.
     fn sweep_logs(&self) {
         let running: Vec<JobId> = {
@@ -386,11 +490,7 @@ impl Inner {
             env,
         };
         let parts = PlaceParts {
-            target_dir: self.cfg.target_root.join(target_key(
-                &first_run,
-                &place.checkout,
-                confined,
-            )),
+            target_key: target_key(&first_run, &place.checkout, confined),
             checkout: place.checkout,
             sandbox: place.sandbox,
         };
@@ -464,9 +564,32 @@ impl Inner {
             .unwrap_or_else(|e| e.into_inner())
             .elapsed()
             >= SWEEP_EVERY;
-        if due {
-            self.sweep_logs();
+        // The sweeps walk folders: never on the tick's own thread (it feeds the machine's readings and the admission passes), one at
+        // a time, the runner held weakly so a node's end is never kept waiting for it.
+        if due && !self.sweeping.swap(true, Ordering::SeqCst) {
+            *self.swept.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
+            let runner = Arc::downgrade(self);
+            let spawned = std::thread::Builder::new()
+                .name("agora-job-sweep".into())
+                .spawn(move || {
+                    if let Some(r) = runner.upgrade() {
+                        // Let go of the flag however the sweep ends, a panic included, or no sweep would ever run again.
+                        struct Done<'a>(&'a AtomicBool);
+                        impl Drop for Done<'_> {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::SeqCst);
+                            }
+                        }
+                        let _done = Done(&r.sweeping);
+                        r.sweep_logs();
+                        r.sweep_targets();
+                    }
+                });
+            if spawned.is_err() {
+                self.sweeping.store(false, Ordering::SeqCst);
+            }
         }
+        self.retain_agents();
         self.admit();
     }
 
@@ -485,17 +608,24 @@ impl Inner {
                 e.view.started_ms = Some(now);
                 e.view.position = 0;
                 e.view.waits_for = None;
-                e.view.memory_cap_bytes = self.cfg.caps.of(e.view.class);
+                // A cap shown is one in force: a scope's for a job that is not confined, or the platform's on a job's whole tree
+                // (Windows); a confined job elsewhere runs with none and says so, running and ended (the outcome says the same).
+                e.view.memory_cap_bytes = self
+                    .cfg
+                    .caps
+                    .of(e.view.class)
+                    .filter(|_| e.place.sandbox.is_none() || agora_platform::TREE_CAPS_MEMORY);
+                let key = e.place.target_key.clone();
                 let view = e.view.clone();
-                starts.push((
-                    id,
-                    Entry {
-                        view: view.clone(),
-                        job: e.job.clone(),
-                        place: e.place.clone(),
-                        stop: Arc::clone(&e.stop),
-                    },
-                ));
+                let entry = Entry {
+                    view: view.clone(),
+                    job: e.job.clone(),
+                    place: e.place.clone(),
+                    stop: Arc::clone(&e.stop),
+                };
+                // Marked in use before the job starts, under the lock the target sweep takes too.
+                *st.targets.entry(key).or_insert(0) += 1;
+                starts.push((id, entry));
                 self.told(&view);
             }
             // Each waiting job's place and reason, told when they change.
@@ -525,6 +655,7 @@ impl Inner {
         };
         // A job that runs is kept with its start, so one the node's end catches is told as having run.
         if !starts.is_empty() {
+            self.started_since_sweep.store(true, Ordering::SeqCst);
             self.persist();
         }
         for (id, entry) in starts {
@@ -551,10 +682,21 @@ impl Inner {
             }
         };
         let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        // Its target folder, made by the node (0700, never through a link) and marked as lately used; a confined job may write it and
+        // nothing beside it.
+        let target_dir = run::target_folder(&self.cfg.data, &entry.place.target_key);
+        if let Err(e) = &target_dir {
+            // A confined build then has nowhere to write its target: its permission errors have this cause.
+            crate::log_line!("job target folder not made: {:?}", e.kind());
+        }
+        let mut sandbox = entry.place.sandbox.clone();
+        if let (Some(sb), Ok(dir)) = (sandbox.as_mut(), target_dir.as_ref()) {
+            sb.write.push(dir.clone());
+        }
         let place = Place {
             checkout: &entry.place.checkout,
-            sandbox: entry.place.sandbox.as_ref(),
-            target_dir: Some(entry.place.target_dir.clone()),
+            sandbox: sandbox.as_ref(),
+            target_dir: target_dir.ok(),
             memory_cap: entry.view.memory_cap_bytes,
             scope_name: format!(
                 "agora-job-{}-{hex}-{}",
@@ -585,8 +727,19 @@ impl Inner {
         let now = (self.sources.now_ms)();
         {
             let mut st = self.lock();
-            st.queue.finished(id);
+            let started = st.queue.finished(id).is_some();
             st.gone.remove(id);
+            if started {
+                let key = st.jobs.get(id).map(|e| e.place.target_key.clone());
+                if let Some(n) = key.as_ref().and_then(|k| st.targets.get_mut(k)) {
+                    *n = n.saturating_sub(1);
+                }
+                if key.as_ref().is_some_and(|k| st.targets.get(k) == Some(&0)) {
+                    if let Some(k) = key {
+                        st.targets.remove(&k);
+                    }
+                }
+            }
             let Some(e) = st.jobs.get_mut(id) else {
                 return;
             };
@@ -812,6 +965,28 @@ fn keep_ended(st: &mut State, id: JobId) {
     }
 }
 
+/// The bytes the files below `dir` take, never following a link.
+fn tree_size(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.filter_map(Result::ok) {
+            let Ok(m) = std::fs::symlink_metadata(e.path()) else {
+                continue;
+            };
+            if m.is_dir() {
+                stack.push(e.path());
+            } else {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
+}
+
 /// A build's or a test's target folder name: one per agent run, worktree and confinement (a confined agent never shares a target an
 /// unconfined one runs code from), 16 hex characters.
 fn target_key(first_run: &[u8; 16], checkout: &std::path::Path, confined: bool) -> String {
@@ -967,9 +1142,15 @@ mod tests {
         told: Arc<Mutex<Vec<JobView>>>,
         release: Arc<AtomicBool>,
         refuse_spawn: Arc<AtomicBool>,
+        /// Agents launched confined from now on.
+        confined: Arc<AtomicBool>,
     }
 
     fn rig(slots: Slots, real: bool) -> Rig {
+        rig_capped(slots, real, Caps::default())
+    }
+
+    fn rig_capped(slots: Slots, real: bool, caps: Caps) -> Rig {
         let dir = Dir::new("rig");
         let runs: Runs = Arc::new(Mutex::new(BTreeMap::new()));
         runs.lock().unwrap().insert("agent-1".into(), [1; 16]);
@@ -985,12 +1166,16 @@ mod tests {
             threads(f)
         });
         let (known, checkout) = (Arc::clone(&runs), dir.0.join("checkout"));
+        let confined = Arc::new(AtomicBool::new(false));
+        let confining = Arc::clone(&confined);
         let sources = Sources {
             agent: Box::new(move |a: &AgentId| {
                 let run = known.lock().unwrap().get(a.as_str()).copied()?;
                 Some(AgentPlace {
                     checkout: checkout.clone(),
-                    sandbox: None,
+                    sandbox: confining
+                        .load(Ordering::SeqCst)
+                        .then(agora_platform::Sandbox::default),
                     scrubbed: Vec::new(),
                     env: vec![
                         ("PATH".into(), "/usr/bin:/bin".into()),
@@ -1012,9 +1197,9 @@ mod tests {
         let runner = Inner::start(
             Config {
                 data: dir.0.join("data"),
-                target_root: dir.0.join("targets"),
+                target_budget: u64::MAX,
                 slots,
-                caps: Caps::default(),
+                caps,
                 node_pid: std::process::id(),
                 sweep_orphans: false,
             },
@@ -1030,6 +1215,7 @@ mod tests {
             told,
             release,
             refuse_spawn,
+            confined,
         }
     }
 
@@ -1347,7 +1533,7 @@ mod tests {
             let inner = Inner::start(
                 Config {
                     data: dir.0.join("data"),
-                    target_root: dir.0.join("t"),
+                    target_budget: u64::MAX,
                     slots: slots(1, 1),
                     caps: Caps::default(),
                     node_pid: 1,
@@ -1441,7 +1627,7 @@ mod tests {
         let inner = Inner::start(
             Config {
                 data: d.0.join("data"),
-                target_root: d.0.join("t"),
+                target_budget: u64::MAX,
                 slots: slots(1, 1),
                 caps: Caps::default(),
                 node_pid: 1,
@@ -1499,7 +1685,7 @@ mod tests {
         let inner = Inner::start(
             Config {
                 data: dir.0.join("data"),
-                target_root: dir.0.join("t"),
+                target_budget: u64::MAX,
                 slots: slots(1, 1),
                 caps: Caps::default(),
                 node_pid: 1,
@@ -1591,6 +1777,235 @@ mod tests {
         assert!(third_seen.lock().unwrap().is_empty());
         assert!(third.status(&a(1), None).is_empty());
         release.store(true, Ordering::SeqCst);
+    }
+
+    /// A cap is shown only where it is in force: an unconfined job (its scope) shows its class's cap while it runs; a confined one
+    /// (no scope, where the platform caps no tree) shows none, running and ended; a machine that cannot cap shows none on any job.
+    #[test]
+    fn a_cap_shown_is_one_in_force() {
+        let caps = Caps {
+            test: Some(1 << 30),
+            ..Caps::default()
+        };
+        let r = rig_capped(slots(2, 2), false, caps);
+        let open = r.runner.submit(&a(1), req("block")).unwrap();
+        r.confined.store(true, Ordering::SeqCst);
+        let shut = r.runner.submit(&a(2), req("block")).unwrap();
+        let running = |id| {
+            r.runner
+                .status(&a(1), Some(id))
+                .into_iter()
+                .chain(r.runner.status(&a(2), Some(id)))
+                .next()
+                .unwrap()
+        };
+        assert_eq!(running(open.job_id).memory_cap_bytes, Some(1 << 30));
+        let confined_running = running(shut.job_id).memory_cap_bytes;
+        assert_eq!(
+            confined_running,
+            (agora_platform::TREE_CAPS_MEMORY).then_some(1 << 30)
+        );
+        let told: Vec<JobView> = r
+            .told
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|v| v.id == shut.job_id)
+            .cloned()
+            .collect();
+        assert!(
+            told.iter().all(|v| v.memory_cap_bytes == confined_running),
+            "{told:?}"
+        );
+        r.release.store(true, Ordering::SeqCst);
+        ended(&r, &a(1), open.job_id);
+        ended(&r, &a(2), shut.job_id);
+        // A machine that cannot cap (`jobs.uncapped = on`): no class has a cap, so no job shows one.
+        let none = rig(slots(1, 1), false);
+        let j = none.runner.submit(&a(1), req("block")).unwrap();
+        assert_eq!(
+            none.runner.status(&a(1), Some(j.job_id))[0].memory_cap_bytes,
+            None
+        );
+        none.release.store(true, Ordering::SeqCst);
+    }
+
+    /// An agent started again as a new run, or stopped, has its jobs end as gone at the next tick.
+    #[test]
+    fn a_new_run_of_an_agent_ends_its_old_runs_jobs_at_the_tick() {
+        let r = rig(slots(1, 1), false);
+        let running = r.runner.submit(&a(1), req("block")).unwrap();
+        let waiting = r.runner.submit(&a(1), req("ok")).unwrap();
+        r.runs.lock().unwrap().insert("agent-1".into(), [8; 16]);
+        r.runner.tick();
+        let gone = |id| {
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let v = r
+                    .told
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find(|v| v.id == id)
+                    .cloned();
+                if let Some(v) = v.filter(|v| v.ended.is_some()) {
+                    return v.ended;
+                }
+                assert!(std::time::Instant::now() < until, "never ended");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert_eq!(gone(waiting.job_id), Some(Ended::AgentGone));
+        assert_eq!(gone(running.job_id), Some(Ended::AgentGone));
+    }
+
+    /// The target folders are swept down to the budget, least lately used first, never one a job uses; a name the node did not make is
+    /// never touched, and what a link points at stays.
+    #[cfg(unix)]
+    #[test]
+    fn target_folders_are_swept_by_budget_never_one_in_use() {
+        let r = rig(slots(1, 1), false);
+        let held = r.runner.submit(&a(1), req("block")).unwrap();
+        let key = r
+            .runner
+            .lock()
+            .jobs
+            .get(&held.job_id)
+            .unwrap()
+            .place
+            .target_key
+            .clone();
+        let root = r.runner.cfg.data.join("jobs").join("target");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !root.join(&key).exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::write(root.join(&key).join("big"), vec![0u8; 4096]).unwrap();
+        let old = root.join("0123456789abcdef");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("big"), vec![0u8; 4096]).unwrap();
+        let f = std::fs::File::open(&old).unwrap();
+        f.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000)),
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("not-a-key")).unwrap();
+        let outside = r.runner.cfg.data.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("fedcba9876543210")).unwrap();
+        r.runner.sweep_targets_within(0);
+        assert!(!old.exists(), "the least lately used goes");
+        assert!(
+            root.join(&key).exists(),
+            "a job's folder stays while it runs"
+        );
+        assert!(root.join("not-a-key").exists());
+        assert!(outside.exists());
+        r.release.store(true, Ordering::SeqCst);
+        ended(&r, &a(1), held.job_id);
+    }
+
+    /// A request never names its target folder: the node makes the name from the agent's run, checkout and confinement, and a
+    /// variable that tries to name one is the job's own `CARGO_TARGET_DIR`, which the agent could set in its terminal anyway.
+    #[test]
+    fn the_target_folder_name_is_the_nodes_own() {
+        let r = rig(slots(1, 1), false);
+        let mut q = req("ok");
+        q.cwd = Some("sub".into());
+        let j = r.runner.submit(&a(1), q).unwrap();
+        let key = r
+            .runner
+            .lock()
+            .jobs
+            .get(&j.job_id)
+            .unwrap()
+            .place
+            .target_key
+            .clone();
+        let checkout = r.runner.cfg.data.parent().unwrap().join("checkout");
+        assert_eq!(key, target_key(&[1; 16], &checkout, false));
+    }
+
+    /// A runner left off says so at once to whoever waits for its decision; one never decided is waited for only up to the limit.
+    #[test]
+    fn a_runner_left_off_is_known_off_at_once() {
+        let off = super::super::Runner::new();
+        assert!(!off.decided(), "not known until the node says");
+        off.decide_off();
+        assert!(off.decided() && !off.enabled());
+        let late = super::super::Runner::new();
+        late.stop_waiting();
+        assert!(
+            late.decided() && !late.enabled(),
+            "no answer in time: taken as off"
+        );
+    }
+
+    /// Handlers added while the runner is off are told once it is turned on.
+    #[test]
+    fn a_handler_added_while_off_is_told_once_on() {
+        let d = Dir::new("later");
+        let outer = Arc::new(super::super::Runner::new());
+        // A connection made before the runner is turned on waits for that and offers jobs (ADR-0197 M1, agent-249).
+        let asked = Arc::clone(&outer);
+        let early = std::thread::spawn(move || {
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while !asked.decided() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            asked.enabled()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        outer.on_change(Box::new(move |v| sink.lock().unwrap().push(v.state())));
+        assert!(!outer.enabled());
+        let (spawn, _) = Sources::threads();
+        let checkout = d.0.join("checkout");
+        outer.turn_on(
+            Config {
+                data: d.0.join("data"),
+                target_budget: u64::MAX,
+                slots: slots(1, 1),
+                caps: Caps::default(),
+                node_pid: 1,
+                sweep_orphans: false,
+            },
+            Sources {
+                agent: Box::new(move |_| {
+                    Some(AgentPlace {
+                        checkout: checkout.clone(),
+                        sandbox: None,
+                        scrubbed: Vec::new(),
+                        env: Vec::new(),
+                        first_run: Some([1; 16]),
+                    })
+                }),
+                machine: Box::new(|| Machine::Unmeasured),
+                redact: Arc::new(|s: &str| s.to_owned()),
+                now_ms: Box::new(|| 1),
+                spawn,
+                run: fake_run(Arc::new(AtomicBool::new(false))),
+            },
+        );
+        assert!(outer.enabled());
+        assert!(
+            early.join().unwrap(),
+            "a connection made before the runner turned on offers jobs"
+        );
+        let j = outer.submit(&a(1), req("ok")).unwrap();
+        outer
+            .wait(&a(1), j.job_id, Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        use agora_protocol::v1::JobState as S;
+        assert_eq!(*seen.lock().unwrap(), [S::Running, S::Done]);
     }
 
     /// End to end with the real run: the agent's environment and the job's own variables, its folder, its log and its redacted tail.

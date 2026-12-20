@@ -1313,6 +1313,22 @@ async fn run_once_noting(
     // ADR-0086 step 2: the link's own address first, then the addresses of the hub record this node keeps; the first that answers
     // with the pinned CA's certificate for its name is used. A node without a record dials as before.
     let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
+    // ADR-0197 (agent-249's M1, agent-258): the job runner turns on only after its machine check, at most its probe's limit after the
+    // node's start (a node with jobs off has said so before its first dial: no wait). A `turn_on` later than the wait is offered from
+    // the next connection. Before dialling, and never with a hub waiting for this node's first message, wait for that answer, asleep on the
+    // runtime (never blocking it), so a connection made early still offers `job.v1` when this node runs jobs. Waited once: no answer
+    // in time is taken as off, and every later dial goes at once.
+    if let Some(mesh) = link.mesh.as_ref() {
+        // A node asked to stop ends the wait too: its exit is never held for the answer.
+        let answered = || stop.load(Ordering::Acquire) || mesh.jobs_decided();
+        if !jobs_decided_within(answered, JOBS_DECISION_LIMIT).await {
+            mesh.jobs_stop_waiting();
+        }
+    }
+    // A node stopping by now makes no connection (its caller checks `stop` before anything it would report).
+    if stop.load(Ordering::Acquire) {
+        return Err(LinkError::Closed);
+    }
     // t-4638: when every address is on this machine (a node beside its hub: the link's `localhost` and the record's host name), they
     // are dialled together and the first to answer is used. One after the other, each refused address cost a `LOOPBACK_ATTEMPT` of
     // every redial on Windows. Another machine's addresses keep the order, one at a time.
@@ -1331,6 +1347,25 @@ async fn run_once_noting(
         },
     )
     .await
+}
+
+/// How long a dial waits for the node to know whether it runs jobs: the machine check's limit, and a little for its thread to start.
+const JOBS_DECISION_LIMIT: Duration =
+    Duration::from_secs(crate::jobs::probe::PROBE_LIMIT.as_secs() + 2);
+
+/// Whether `decided` came true within `limit`, asked every 50 ms, asleep on the runtime in between (never blocking it); one already
+/// true answers at once.
+async fn jobs_decided_within(decided: impl Fn() -> bool, limit: Duration) -> bool {
+    let until = tokio::time::Instant::now() + limit;
+    loop {
+        if decided() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// One round of dials over `urls`, in their order. With `together`, they are first dialled at once (`race`) and the first that
@@ -1860,6 +1895,8 @@ where
     };
     let mut posts = Posts::default();
     let mut capabilities = CAPABILITIES.to_vec();
+    // The node knows by now whether it runs jobs (`run_once_noting` waits for it before dialling); this one answer both offers `job.v1`
+    // and decides whether the jobs are said again below.
     let jobs_enabled = mesh.as_ref().is_some_and(|m| m.jobs_enabled());
     if jobs_enabled {
         capabilities.push(agora_protocol::handshake::JOB_V1);
@@ -4856,6 +4893,77 @@ pub fn enroll(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0197 (agent-249's M1, agent-258): a dial waits for the node's answer on jobs before its first message, so its capabilities
+    /// say `job.v1` when the runner turns on late; a node already decided (on or off) dials at once; one whose answer never comes waits
+    /// the limit once, then is taken as off and no later dial waits.
+    #[test]
+    fn a_dial_waits_once_for_the_nodes_answer_on_jobs() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // A late answer: the node decides 300 ms after the dial began, and the dial goes on then (the capabilities are read after
+        // it; that a runner turned on late answers `enabled` is `a_handler_added_while_off_is_told_once_on`).
+        let runner = Arc::new(crate::jobs::Runner::new());
+        let late = Arc::clone(&runner);
+        let asks = AtomicUsize::new(0);
+        let at = std::time::Instant::now();
+        let turned = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            late.decide_off();
+        });
+        let got = rt.block_on(jobs_decided_within(
+            || {
+                asks.fetch_add(1, Ordering::SeqCst);
+                runner.decided()
+            },
+            Duration::from_secs(10),
+        ));
+        turned.join().unwrap();
+        assert!(got, "decided before the limit");
+        assert!(
+            at.elapsed() >= Duration::from_millis(300) && at.elapsed() < Duration::from_secs(5)
+        );
+        assert!(asks.load(Ordering::SeqCst) > 1, "asked again while waiting");
+        // Decided already: no wait at all.
+        let at = std::time::Instant::now();
+        assert!(rt.block_on(jobs_decided_within(
+            || runner.decided(),
+            Duration::from_secs(10)
+        )));
+        assert!(at.elapsed() < Duration::from_millis(100));
+        // Never decided: the limit, then `stop_waiting` takes it as off and the next dial goes at once.
+        let never = crate::jobs::Runner::new();
+        let at = std::time::Instant::now();
+        assert!(!rt.block_on(jobs_decided_within(
+            || never.decided(),
+            Duration::from_millis(300)
+        )));
+        assert!(at.elapsed() >= Duration::from_millis(300));
+        never.stop_waiting();
+        let at = std::time::Instant::now();
+        assert!(rt.block_on(jobs_decided_within(
+            || never.decided(),
+            Duration::from_secs(10)
+        )));
+        assert!(
+            at.elapsed() < Duration::from_millis(100),
+            "no repeat wait after a decision"
+        );
+        assert!(!never.enabled(), "taken as off");
+        // A node asked to stop while it waits: the wait ends at once (its caller asks `stop` beside the answer).
+        let stop = AtomicBool::new(true);
+        let undecided = crate::jobs::Runner::new();
+        let at = std::time::Instant::now();
+        let answered = || stop.load(Ordering::Acquire) || undecided.decided();
+        assert!(rt.block_on(jobs_decided_within(answered, Duration::from_secs(10))));
+        assert!(
+            at.elapsed() < Duration::from_millis(100),
+            "no wait on a node's exit"
+        );
+    }
 
     /// ADR-0169 (t-6003 S3b-3c): `flow.v1` only while the mesh writes teams; `flow.give.v1` and `flow.check.v1` as the machine's
     /// `flow` policy allows, also on a node that writes no board (its agents take a shared project's gives and checks, S3d).

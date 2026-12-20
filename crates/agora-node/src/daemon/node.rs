@@ -190,6 +190,10 @@ impl Node {
         sup.set_runner_root(cfg.data_dir.join(crate::runner_folders::ROOT_NAME));
         sup.set_hooks_root(cfg.data_dir.join("hooks"));
         sup.attachments_data = Some(cfg.data_dir.clone());
+        // ADR-0197 (t-11275): with the owner's `jobs = on`, a confined agent may read its own jobs' logs.
+        if policy.jobs.on {
+            sup.jobs_data = Some(cfg.data_dir.clone());
+        }
         // ADR-0050 Amendment D (t-10581 S3): before any agent starts, the hooks files' grants of runs an ended node left (Windows).
         let hooks_root = std::path::absolute(cfg.data_dir.join("hooks"))
             .unwrap_or_else(|_| cfg.data_dir.join("hooks"));
@@ -659,9 +663,96 @@ impl Node {
         // ADR-0089, ADR-0104 C1: the chat history of structured agents on this node's disk; the agents taken up from the holder get
         // theirs back before anything they wrote meanwhile is read (that happens in the supervision tick, which starts below).
         let chat = Arc::new(crate::chat::ChatBoard::saving(transcripts));
-        // ADR-0197. The runner is local even when no hub is connected.
+        // ADR-0197. The runner is local even when no hub is connected. It stays off unless the owner's policy says `jobs = on` (off by
+        // default: the maintainer's word, 2026-12-20), and then until the machine is known to cap a job's memory (or the owner said
+        // `jobs.uncapped = on`): that probe runs on a thread of its own, so the node never waits on it to start.
         let runner = Arc::new(crate::jobs::Runner::new());
-        mesh.set_jobs(runner, Arc::clone(&chat), &events);
+        mesh.set_jobs(Arc::clone(&runner), Arc::clone(&chat), &events);
+        let jobs_runner = Arc::clone(&runner);
+        // The policy as read once at the start (S2): the supervisor's grant above and the runner here agree.
+        let jobs_policy = policy.jobs.clone();
+        if !jobs_policy.on {
+            runner.decide_off();
+        }
+        if jobs_policy.on {
+            let (sup, chat, data) = (
+                Arc::clone(&supervisor),
+                Arc::clone(&chat),
+                cfg.data_dir.clone(),
+            );
+            let load = Arc::downgrade(&mesh);
+            let identities = LedgerIdentities {
+                node: NodeId::new(cfg.node_id.clone()),
+                ledger: Arc::clone(&ledger),
+            };
+            let _ = std::thread::Builder::new()
+                .name("agora-jobs-on".into())
+                .spawn(move || {
+                    let capped =
+                        crate::jobs::probe::answer(crate::jobs::probe::can_cap, crate::jobs::probe::PROBE_LIMIT);
+                    if !capped && !jobs_policy.uncapped {
+                        crate::log_line!("jobs: this machine cannot cap a job's memory; jobs stay off (jobs.uncapped = on runs them)");
+                        runner.decide_off();
+                        return;
+                    }
+                    let Ok(machine) = agora_platform::machine_stats() else {
+                        crate::log_line!("jobs: the machine's figures cannot be read; jobs stay off");
+                        runner.decide_off();
+                        return;
+                    };
+                    let config = crate::jobs::probe::config(&jobs_policy, &machine, capped, data);
+                    let (spawn, run) = crate::jobs::runner::Sources::threads();
+                    let sources = crate::jobs::runner::Sources {
+                        // The agent as it runs here now: its checkout, its confinement (refused where the level changed since its
+                        // launch, as a flow check's), its launch's recipe and its run in the ledger. The supervisor's lock is let go
+                        // before the ledger is asked.
+                        agent: Box::new(move |id: &AgentId| {
+                            let (checkout, sandbox, recipe) = {
+                                let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+                                let v = s.list().into_iter().find(|v| &v.id == id && v.running)?;
+                                let sandbox =
+                                    match s.flow_check_confinement(&v.id, &v.project, &v.kind, &v.worktree) {
+                                        crate::supervisor::CheckConfinement::Confined(profile, _) => Some(*profile),
+                                        crate::supervisor::CheckConfinement::Unconfined => None,
+                                        crate::supervisor::CheckConfinement::Refused => return None,
+                                    };
+                                (v.worktree, sandbox, s.job_env(&v.id)?)
+                            };
+                            let first_run = crate::mesh_server::AgentIdentities::identity(&identities, id)
+                                .filter(|i| &i.agent == id)
+                                .map(|i| *i.first_run.as_bytes());
+                            Some(crate::jobs::runner::AgentPlace {
+                                checkout,
+                                sandbox,
+                                env: recipe.compose(std::env::vars_os()),
+                                scrubbed: recipe.remove,
+                                first_run,
+                            })
+                        }),
+                        // The machine's last reading as the supervision tick wrote it: none, or one too old, holds reserving jobs.
+                        machine: Box::new(move || {
+                            let reading = load.upgrade().and_then(|m| {
+                                m.machine_load().lock().unwrap_or_else(|e| e.into_inner()).machine.clone()
+                            });
+                            match reading {
+                                Some(m) if m.cpus > 0 => crate::job_queue::Machine::Reading {
+                                    cpus: m.cpus,
+                                    cpu_busy_permille: m.cpu_busy_permille,
+                                    available_bytes: m.memory_available_bytes,
+                                    at_ms: m.at_ms,
+                                },
+                                _ => crate::job_queue::Machine::NoReading,
+                            }
+                        }),
+                        redact: Arc::new(move |s: &str| chat.redact_text(s)),
+                        now_ms: Box::new(now_ms),
+                        spawn,
+                        run,
+                    };
+                    runner.turn_on(config, sources);
+                    crate::log_line!("jobs: on");
+                });
+        }
         events.set_activity(Arc::new(crate::activity::Activity::new(Arc::clone(&chat))));
         for (id, _) in &taken_up {
             chat.seed_from_disk(id, now_ms());
@@ -2212,6 +2303,10 @@ impl Node {
                                     agents: resources.latest().cloned().collect(),
                                 };
                         }
+                        // ADR-0197: an admission pass with the reading just written, an agent's ended or new run noticed, the logs and
+                        // target folders swept once an hour; with no supervisor lock held here (the runner asks for it itself), and nothing
+                        // at all while jobs are off.
+                        jobs_runner.tick();
                         ev.flush_usage();
                         ev.flush_host_values();
                         std::thread::sleep(TICK);
