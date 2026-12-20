@@ -7,7 +7,9 @@ export const fields = ['name', 'number', 'role', 'kind', 'model', 'effort', 'con
   'title', 'mode', 'provider', 'window', 'cost', 'age', 'tool', 'path', 'step', 'reach', 'waiting', 'permissions',
   'confined', 'allowed', 'held', 'commits', 'os', 'online', 'build', 'running', 'interface', 'source', 'auto', 'items', 'missing', 'task', 'task-id', 'claims', 'reviews', 'leases',
   'exit', 'ended', 'memory', 'terminals', 'last-seen', 'files-age', 'commits-age',
-  'remaining', 'activity-age', 'host', 'wake-reason', 'models', 'modes', 'commands', 'settings'] as const;
+  'remaining', 'activity-age', 'host', 'wake-reason', 'models', 'modes', 'commands', 'settings',
+  // t-11669 step 4 (ADR-0197): what the agent itself uses on its machine; `memory` is the machine's service, so these are named apart.
+  'cpu', 'ram'] as const;
 export type Field = typeof fields[number];
 export const frames = ['plain', 'stripe', 'panel', 'ledger', 'ticket', 'aura', 'ring'] as const;
 export const logos = ['none', 'small', 'large', 'end'] as const;
@@ -65,6 +67,8 @@ export const presets: Record<string, Layout> = {
   headroom: { ...card('panel', 'small', ['name', 'model'], ['remaining'], ['window', 'context'], ['cost']), featured: 'remaining' },
   choices: { ...card('ledger', 'none', ['name', 'host'], ['mode', 'model'], ['models', 'modes'], ['commands', 'settings']), rail: 'kind' },
   pending: { ...card('ticket', 'end', ['number', 'name'], ['mail', 'waiting'], ['wake-reason'], ['reach']), fill: 'tinted' },
+  // t-11669 step 4: a plain card with what the agent uses on its own last line (docs/ux/agent-resources.md section 3).
+  footprint: card('plain', 'small', ['name', 'number'], ['state', 'time'], ['cpu', 'ram']),
   full: card('ticket', 'small', ['number', 'name', 'role'], ['model', 'effort', 'context'], ['project', 'branch', 'files']),
 };
 

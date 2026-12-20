@@ -2599,6 +2599,9 @@ machine-ram-label = Bellek %{ $percent } kullanımda
 agent-use-cpu-percent = %{ $percent }
 agent-use-cpu-under-one = <%1
 agent-use-figure = { $value } CPU · { $size }
+# t-11669 step 4: the figure on an agent's line in the Agents list, where the line is short (its title says what each is), and a card's CPU field.
+agent-use-figure-short = { $value } · { $size }
+agent-use-cpu = { $value } CPU
 agent-use-cpus = yaklaşık { $count } işlemci
 agent-use-table = Bu makinedeki ajanlar
 agent-use-col-agent = Ajan
@@ -6171,6 +6174,10 @@ cards-ended = Kapanıştan beri
 cards-memory = Yerel hizmetin bellek kullanımı
 cards-memory-used = Hizmet · { $size }
 cards-terminals = Açık terminaller
+# t-11669 step 4: what the agent itself uses (cards-memory is the machine's service).
+cards-cpu = Ajanın CPU kullanımı
+cards-ram = Ajanın bellek kullanımı
+cards-preset-footprint = Ajan kaynakları
 cards-last-seen = Makinenin son bildirimi
 cards-last-report = Son bildirim { $time }
 cards-files-age = Geciken en eski değişiklik

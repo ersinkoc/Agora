@@ -4,7 +4,7 @@
 // Absent is absent: no reading draws nothing. A reading older than STALE_MS stays, in italics, with its age in its title.
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { cpusWords, cpuWords, figureWords, memoryWords, staleResources, type AgentResourcesV } from '../net/agentResources';
+import { cpusWords, cpuWords, figureTitle, figureWords, memoryWords, staleResources, type AgentResourcesV } from '../net/agentResources';
 import { visible } from '../net/hidden';
 import { agoWords, duration } from '../net/time';
 import { Popover } from './kit/Popover';
@@ -31,8 +31,7 @@ export function AgentUseFigure({ name, resources: r, cpuCount, now: given, class
   const now = useClock(given, !!r);
   if (!r) return null;
   const stale = staleResources(r, now);
-  const read = r.atMs > 0 ? t('agent-use-read', { time: agoWords(r.atMs, now) }) : undefined;
-  const title = [t('agent-use-figure-title', { value: cpuWords(r.cpuPermille), size: memoryWords(r.memoryBytes) || '0 B' }), cpusWords(r.cpuPermille, cpuCount), stale ? read : undefined].filter(Boolean).join(' · ');
+  const title = figureTitle(r, cpuCount, now);
   return <>
     <button ref={button} type="button" className={`${className}${stale ? ' italic' : ''}`} title={title} aria-expanded={open} aria-haspopup="dialog"
       data-agent-use-figure="" data-stale={stale ? '' : undefined} onClick={() => setOpen((o) => !o)}>

@@ -4,6 +4,7 @@
 //   1. Within 60 s the Machines place draws "Agents on this machine" with a row for each agent, a CPU share and a memory figure in words.
 //   2. The table is sorted by CPU, the agent's name opens the agent, and the sort buttons say which column is sorted (aria-sort).
 //   3. Both themes pass axe on the table, and the row is still readable at a narrow width.
+//   4. The agent's pane head figure and its breakdown (step 3). 5. The Agents list's default card says what the agent uses (step 4).
 // Only agora-fake-agent and a shell are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> writes agent-use-e2e-{dark,light,narrow}.png.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -115,6 +116,34 @@ try {
     await page.setViewportSize({ width: 600, height: 800 });
     await page.waitForTimeout(400);
     check(!(await fig.isVisible()), 'under 640 px it leaves the bar');
+  }
+  // 5. Step 4: the Agents list's default card says what the agent uses on its second line ("12% · 1.2 GB", the whole words in its title),
+  // beside the model, and the line still fits.
+  // From the agent shown full size (part 4) back to the window's own frame, whose Agents place has the list.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => { window.location.hash = '#/'; });
+  await page.locator('nav.shell-bar').waitFor({ state: 'visible' });
+  await goPlace(page, 'Agents');
+  const line = page.locator(`[data-agent-row="laptop/${chat}"] [data-agent-use-line]`).first();
+  const listed = await line.waitFor({ state: 'visible', timeout: 60_000 }).then(() => true, () => false);
+  check(listed, "the agent's card in the Agents list says what it uses");
+  if (listed) {
+    const words = (await line.innerText()).trim();
+    check(/^(\d+%|<1%) · \d+(\.\d)? (B|KB|MB|GB)$/.test(words), `in short words ("${words}")`);
+    check(/processor time · .* of memory/.test((await line.getAttribute('title')) ?? ''), 'its title says what each figure is of');
+    const fit = await page.locator(`[data-agent-row="laptop/${chat}"] [data-agent-facts]`).first().evaluate((el) => {
+      const model = el.querySelector('[data-agent-model-line]')?.getBoundingClientRect();
+      return { over: el.scrollWidth - el.clientWidth, model: model ? Math.round(model.width) : 0 };
+    });
+    check(fit.over <= 0 && fit.model >= 24, `the line still fits, the model keeps room (${JSON.stringify(fit)})`);
+    if (shots) {
+      for (const theme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+        await page.screenshot({ path: join(shots, `agent-use-e2e-list-${theme}.png`) });
+      }
+      await page.emulateMedia({ colorScheme: null });
+    }
   }
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {

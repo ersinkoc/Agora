@@ -5,6 +5,7 @@ import type { AgentNumberLabel } from '../net/agentNumber';
 import type { AgentRoleV } from '../net/team';
 import { agoShort, agoWords, duration } from '../net/time';
 import { bytesLabel, kindWords, visible, type BoardModel, type MachineModel } from '../net/view';
+import { cpuWords, figureTitle, memoryWords, staleResources } from '../net/agentResources';
 import { plain } from './boardColumns';
 import type { Field, Layout } from './cardLayouts';
 
@@ -103,6 +104,9 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     }
     case 'ended': return a.closed && a.endedMs && !stale ? agoWords(a.endedMs, now) : undefined;
     case 'memory': return m?.memoryBytes ? t('cards-memory-used', { size: bytesLabel(m.memoryBytes) }) : undefined;
+    // t-11669 step 4: absent is absent (no reading, or an ended agent, draws nothing).
+    case 'cpu': return a.resources && !a.closed ? t('agent-use-cpu', { value: cpuWords(a.resources.cpuPermille) }) : undefined;
+    case 'ram': return a.resources && !a.closed ? memoryWords(a.resources.memoryBytes) || '0 B' : undefined;
     case 'terminals': return count(m?.terminalsOpen);
     case 'last-seen': return m?.lastSeenMs && !stale ? t('cards-last-report', { time: agoWords(m.lastSeenMs, now) }) : undefined;
     case 'files-age': return since(a.heldTooLong?.filesSinceMs);
@@ -175,7 +179,11 @@ export function CardFace({ layout, facts, preview }: { layout: Layout; facts: Fa
       : field === 'running' ? facts.machine?.agentsRunning : field === 'terminals' ? facts.machine?.terminalsOpen
       : field === 'held' ? a.heldTooLong?.files : field === 'commits' ? a.heldTooLong?.commits
       : field === 'claims' || field === 'reviews' || field === 'leases' ? facts.work?.[field] : undefined;
-    return <span key={field} data-featured={field === layout.featured || undefined} data-fact={field} title={field === 'number' ? facts.number?.full : label}>
+    // What the agent uses says what each figure is of, and a reading gone old is drawn in italics (agent-resources.md section 2).
+    const use = (field === 'cpu' || field === 'ram') && a.resources;
+    const old = use && staleResources(use, facts.now);
+    return <span key={field} data-featured={field === layout.featured || undefined} data-fact={field} data-stale={old ? '' : undefined} className={old ? 'italic' : undefined}
+      title={field === 'number' ? facts.number?.full : use ? figureTitle(use, facts.machine?.machine?.cpuCount ?? 0, facts.now) : label}>
       {icon && <Icon name={icon} className="size-3" />}<bdi className="truncate">{label}</bdi>
       {count !== undefined && <span aria-hidden className="card-count">{count}</span>}
     </span>;

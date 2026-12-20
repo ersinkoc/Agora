@@ -46,6 +46,7 @@ import { cardLineCount, cardViews, layoutOf, showsEnd, useCards } from './cardLa
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 import { onFontsLoaded } from '../design/fontsLoaded';
+import { figureShortWords, figureTitle, staleResources } from '../net/agentResources';
 
 const LARGE_FLEET = 120;
 
@@ -317,6 +318,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const { layout, titles } = viewOf(a);
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
+    const use = !a.closed ? a.resources : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
     {isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
@@ -367,6 +369,10 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
               {hasContextBar(a.session) && <span className="hidden flex-none items-center @[13rem]:inline-flex" data-agent-context>
                 <ContextBar session={a.session} compact />
               </span>}
+              {/* t-11669 step 4 (the maintainer asked to see it): what the agent uses, "12% · 1.2 GB", while its machine reads it; it gives way
+                  first where the line is narrow (the pane head and the machine's table still say it). Absent is absent. */}
+              {use && <span className={`hidden flex-none tabular-nums @[15rem]:inline ${staleResources(use, now) ? 'italic' : ''}`} data-agent-use-line=""
+                title={figureTitle(use, machine?.machine?.cpuCount ?? 0, now)}>{figureShortWords(use)}</span>}
             </>
           )}
         </span>

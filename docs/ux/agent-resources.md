@@ -40,8 +40,14 @@ The card design gets two new **fields**, `cpu` and `ram` (the agent's, named so 
  └──────────────────────────────┘        └──────────────────────────┘      └────────────────────────────────┘
 ```
 
-- **Default.** Off in every built-in design (nothing moves). A new design **Resources** (a plain card, the figure on its own last
-  line) ships in the picker, and a person can add the `cpu` and `ram` fields to any design in the card editor like any other field.
+- **Default.** Changed when built (step 4, the maintainer asked to see it, relayed by agent-224 on 2026-12-20): the **default card** (no
+  design chosen) says what the agent uses on its second line, after the model and the context bar, in short words, `12% · 1.2 GB`; its
+  title has the whole words ("12% of this machine's processor time · 1.2 GB of memory · about 1.2 CPUs", and when it was read once the
+  reading is old). It is the first thing on that line to give way: where the card's content is under 15rem it is left out (the pane head and the machine's
+  table still say it); an agent's request (Needs you) keeps the whole line. The card's height does not change, so nothing moves. The
+  built-in designs are unchanged. A new design, **Agent resources** (`footprint`: a plain card, the figure on its own last line), ships in
+  the picker, and a person can add the `cpu` (`12% CPU`) and `ram` (`1.2 GB`) fields to any design in the card editor like any other
+  field; their editor names, Agent CPU and Agent memory, keep them apart from the machine's service memory (`memory`).
 - **The sparkline** (the last 60 s of CPU, one point per reading) is the `rich` density's, fed from the per-card store of agent-cards.md
   (at most one update a second, never re-rendering the list); a test keeps 100 rich cards within the list budget.
 - **Phone (390):** the figure drops to the card's last line and the sparkline goes; a card with the figure is one line taller.
@@ -130,13 +136,17 @@ In a machine's tab, below `MachineGauges`:
    or a second press closes it back to the figure, Tab goes on past the figure). The sparkline waits for step 4's per-agent store. A
    reading is stale after `STALE_MS` (two minutes, step 1), not the 60 s said in section 2. reachable rows `agent.use-figure` and
    `agent.use-breakdown`; e2e `scripts/e2e-agent-use.mjs` part 4.
-4. The card fields `cpu` / `ram`, the **Resources** design and the `rich` sparkline (after agent-cards.md's density step, which this
-   shares; if that is not built yet, only the two fields and the design).
+4. The card fields `cpu` / `ram`, the **Agent resources** design and the default card's figure. Built: `CardFace.tsx` (`cpu`, `ram`,
+   drawn in italics with when they were read once the reading is old), `cardLayouts.ts` (`footprint`), `Explorer.tsx` (the default card's
+   second line, `data-agent-use-line`); words and title in `net/agentResources.ts` (`figureShortWords`, `figureTitle`, shared with the pane
+   head). reachable rows `agent.list-use` and `phone.agents.list-use`; e2e `scripts/e2e-agent-use.mjs` part 5; vitest
+   `components/agentUseCards.test.tsx`. The `rich` density's CPU sparkline is still to come (follow-ups).
 
 ## 10. Questions for the readers
 
 1. Is a **default-off** figure on the agent cards right (a person turns it on with a design), or should the pane head figure be the only
-   always-on one? (Recommended: yes, default-off on cards, always-on in the pane head and Machines.)
+   always-on one? (Recommended: yes, default-off on cards, always-on in the pane head and Machines.) **Answered otherwise by the
+   maintainer** (2026-12-20): the default card shows it too (section 3).
 2. The CPU share is of the whole machine (as the machine's own gauge). A "per-CPU" reading (100% = one CPU) is what `top` shows; the
    tooltip can give both. Recommended: whole machine, with "= 1.9 CPUs" in the tooltip.
 3. Should the "busy while idle" tone (section 7) be in this step, or left out until the figures are seen in use? (Recommended: left out of

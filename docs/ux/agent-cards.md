@@ -114,7 +114,9 @@ preview, Move to, Colour), the facts that decide whether to act, and one place i
 2. Density (`compact`, `rich` without CPU), the per-design setting, the per-card store for the sparkline and the benchmark for a list of 100.
 3. The panel as a component fed by `agentMenuItems` plus the facts; the More control, focus, one-at-a-time, reduced motion, e2e with keyboard only
    and an accessible-name check; the row's ⋯ and right-click menu stay (nothing is removed, t-11613). Phone sheet.
-4. CPU and memory facts when ADR-0197's `agent.resources.v1` is offered; `rich`'s sparkline reads the same.
+4. CPU and memory facts when ADR-0197's `agent.resources.v1` is offered; `rich`'s sparkline reads the same. Built: the `cpu` and `ram`
+   fields, the Agent resources design, and the default card's `12% · 1.2 GB` (t-11669 step 4, docs/ux/agent-resources.md section 3); the
+   sparkline is still to come.
 5. After the maintainer has seen steps 1 to 3 built: whether a theme may carry a card look (ADR-0113 amendment).
 
 Window budget (embedded 1,800,000 now): steps 1 and 2 are CSS and a few lines; step 3 lazy-loads the panel (its own chunk).

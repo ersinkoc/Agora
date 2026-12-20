@@ -12,6 +12,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   builds every `AgentResources` with `children: Vec::new()`. A shell agent running `sleep 300` reads `processes: 2` and no child, so
   the breakdown's "Running longest" (ADR-0197 section 1, `docs/ux/agent-resources.md` section 4) never shows in use; the window draws
   them when present (`agentUseFigure.test.tsx`). Fill them from the same reading (scope members or the table walk), at most 3, by age.
+- **The `rich` card density has no CPU sparkline** (agent-272, t-11669 step 4, 2026-12-20): the `cpu`/`ram` fields, the Agent
+  resources design and the default card's figure are built (`docs/ux/agent-resources.md` section 3), but `rich`'s strip still draws
+  activity only. Keep the last 60 s of `cpu_permille` per agent in the per-card store (`cardActivity.tsx`, one point per reading, no list
+  re-render) and draw it in the strip, with the 100-card benchmark.
 - **The kit's Popover is not in the kit gallery** (agent-272's N3 on t-11669 step 3, 2026-12-20): `components/kit/Popover.tsx`
   (the agent's breakdown behind its CPU/RAM figure) is exported from the kit but the gallery shows no state of it; add it open, in both
   themes, with a long title and a list, beside Menu.

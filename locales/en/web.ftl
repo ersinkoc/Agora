@@ -2707,6 +2707,9 @@ machine-ram-label = Memory { $percent }% used
 agent-use-cpu-percent = { $percent }%
 agent-use-cpu-under-one = <1%
 agent-use-figure = { $value } CPU · { $size }
+# t-11669 step 4: the figure on an agent's line in the Agents list, where the line is short (its title says what each is), and a card's CPU field.
+agent-use-figure-short = { $value } · { $size }
+agent-use-cpu = { $value } CPU
 agent-use-cpus = about { $count ->
     [one] { $count } CPU
    *[other] { $count } CPUs
@@ -6578,6 +6581,10 @@ cards-ended = Time since exit
 cards-memory = Local service memory
 cards-memory-used = Service · { $size }
 cards-terminals = Open terminals
+# t-11669 step 4: what the agent itself uses (cards-memory is the machine's service).
+cards-cpu = Agent CPU
+cards-ram = Agent memory
+cards-preset-footprint = Agent resources
 cards-last-seen = Last machine report
 cards-last-report = Seen { $time }
 cards-files-age = Oldest overdue change

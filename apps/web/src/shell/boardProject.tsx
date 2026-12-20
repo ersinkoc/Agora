@@ -44,7 +44,7 @@ export function BoardProjectPage({ board, page, machines, phone, onTasks }: { bo
 function FilterChip({ icon, label, value, every, items, onChange }: {
   icon: IconName; label: string; value: string; every?: string; items: readonly { id: string; name: string }[]; onChange: (id: string) => void;
 }) {
-  return <label className={`ide-chip inline-flex cursor-pointer items-center gap-1.5 pointer-coarse:min-h-11${value && every !== undefined ? ' font-semibold text-ink' : ''}`}>
+  return <label className={`ide-chip inline-flex cursor-pointer items-center gap-1.5 pointer-coarse:min-h-11 ${value && every !== undefined ? 'font-semibold text-ink' : ''}`}>
     <Icon name={icon} className="size-3.5 shrink-0 text-muted" />
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
       className="min-w-0 max-w-40 cursor-pointer appearance-none truncate border-0 bg-transparent p-0 text-start text-inherit outline-offset-2">

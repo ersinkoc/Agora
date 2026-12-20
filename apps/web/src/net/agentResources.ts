@@ -1,5 +1,6 @@
 import { t } from '../i18n';
 import { visible } from './hidden';
+import { agoWords } from './time';
 import { bytesLabel, num, type MachineFigures } from './view';
 
 // ADR-0197 section 1 (t-11669 step 1): what each running agent uses on its machine, as its node reported it (`AgentResources`, the hub's
@@ -71,6 +72,17 @@ export const memoryWords = (bytes: number) => bytesLabel(bytes);
 
 /** The one figure: "12% CPU · 1.2 GB". The same words in the Agents list, the pane head and the breakdown. */
 export const figureWords = (r: AgentResourcesV) => t('agent-use-figure', { value: cpuWords(r.cpuPermille), size: memoryWords(r.memoryBytes) || '0 B' });
+
+/** The figure where a line is short (an agent's line in the Agents list, t-11669 step 4): "12% · 1.2 GB"; its title says what each is. */
+export const figureShortWords = (r: AgentResourcesV) => t('agent-use-figure-short', { value: cpuWords(r.cpuPermille), size: memoryWords(r.memoryBytes) || '0 B' });
+
+/** The figure's title, the same wherever it is shown: what each figure is of, the share in CPUs when the machine's count is known, and, for
+ *  a reading older than STALE_MS, when it was read. */
+export function figureTitle(r: AgentResourcesV, cpuCount: number, now: number): string {
+  const stale = staleResources(r, now);
+  return [t('agent-use-figure-title', { value: cpuWords(r.cpuPermille), size: memoryWords(r.memoryBytes) || '0 B' }), cpusWords(r.cpuPermille, cpuCount),
+    stale && r.atMs > 0 ? t('agent-use-read', { time: agoWords(r.atMs, now) }) : undefined].filter(Boolean).join(' · ');
+}
 
 /** The share in CPUs, for a tooltip: 190 permille of 10 CPUs is "1.9 CPUs". Nothing when the machine's CPU count is unknown. */
 export function cpusWords(permille: number, cpuCount: number): string | undefined {

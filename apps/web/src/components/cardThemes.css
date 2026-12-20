@@ -209,6 +209,8 @@
 .card-fields > button[aria-pressed=true] { border-color: var(--accent); background: var(--tint-accent); }
 @media (pointer: coarse) { .card-slot { min-height: var(--tap); } }
 .card-line > [data-fact=task-id] { max-width: 40%; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+/* t-11669 step 4: what the agent uses keeps its figures whole and steady while they change. */
+.card-line > [data-fact=cpu], .card-line > [data-fact=ram] { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .card-preview-area { min-width: 0; background: var(--surface-raised); }
 @media (min-height: 42rem) and (min-width: 42rem) {
   .card-preview-area[data-live] { position: sticky; top: 0; z-index: 1; padding-block: var(--space-1); }

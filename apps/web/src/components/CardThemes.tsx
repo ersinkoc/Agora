@@ -38,6 +38,7 @@ function example(): Facts {
         currentMode: 'Auto', currentModel: '', contextTokens: 42000, contextWindow: 100000,
       },
       confinement: 'worktree', terminal: true, skipsPermissions: true,
+      resources: { cpuPermille: 120, memoryBytes: 1288490189, memoryPeakBytes: 1610612736, processes: 4, outliving: 0, children: [], atMs: 995000 },
     },
   };
 }
