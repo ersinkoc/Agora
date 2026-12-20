@@ -34,6 +34,7 @@ import { EmptyState } from './EmptyState';
 import type { PairingUi } from './Pairing';
 import { HeaderLinks } from './HeaderLinks';
 import { Icon, type IconName } from './Icon';
+import { BrandMark } from './kit/BrandMark';
 import { PublicReach } from './SignedIn';
 import { Inspector } from './Inspector';
 import { saveGroupBy } from '../net/fleetPrefs';
@@ -700,7 +701,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {detailsShown && <div className="shell-end__resize"><Resizer side="end" value={rightWidth} min={260} max={560} reset={320} onChange={setRightWidth} /></div>}
           {inspector}
         </div>}
-        start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="grid size-6 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</button>}
+        start={<button type="button" onClick={() => goPlace('home')} aria-label={t('home-title')} title={t('home-title')} className="flex-none rounded-xs"><BrandMark /></button>}
         search={<button type="button" onClick={onCommand} disabled={!onCommand} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-s border border-line bg-surface-0 px-3 text-start text-muted transition-colors duration-150 hover:border-accent hover:text-ink">
           <Icon name="search" className="size-3.5" /><span className="min-w-0 flex-1 truncate">{t('ide-command')}</span>{paletteKey && <kbd className="ide-kbd shell-search__kbd">{paletteKey}</kbd>}
         </button>}

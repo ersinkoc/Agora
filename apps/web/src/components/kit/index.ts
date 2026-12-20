@@ -1,5 +1,6 @@
 // The widget kit (visual-language.md §3): the components every screen reuses. The gallery shows each in every state, in both themes.
 export { AgentAvatar } from './AgentAvatar';
+export { BrandMark } from './BrandMark';
 export { Button, type ButtonVariant } from './Button';
 export { Callout, EmptyState, type CalloutTone } from './Callout';
 export { Card, KeyValue, ListRow, SettingRow } from './Card';

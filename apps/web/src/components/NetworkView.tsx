@@ -29,7 +29,7 @@ import { restartable } from '../net/nodeRestart';
 import { ForgetMachines } from './ForgetMachines';
 import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
-import { AgentAvatar, Button, Callout, ListRow, Pill, StatusPill } from './kit';
+import { AgentAvatar, BrandMark, Button, Callout, ListRow, Pill, StatusPill } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { PairWindowControl, type PairingUi } from './Pairing';
 import type { MachinePart } from '../shell/machineItem';
@@ -217,7 +217,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       {pairing?.cards.map((c) => <PairRequest key={c.id} inline wide now={clock} request={c} offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(c, a, r, tr)} />)}
 
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
-        <span aria-hidden className="hub-strip__mark">A</span>
+        <BrandMark size="l" />
         <div className="grid min-w-0"><h2 className="hub-strip__name">{t('network-hub')}</h2><code dir="ltr" className="truncate text-xs text-muted">{hubName}</code></div>
         <dl className="hub-strip__stats">
           <Stat value={<>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></>} label={t('machines-stat-online', { total: all.length })} />

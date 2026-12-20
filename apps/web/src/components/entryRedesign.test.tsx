@@ -280,7 +280,7 @@ describe('sign-in card', () => {
     render(<SignInPage onSubmit={() => {}} onPasskey={() => {}} />);
     expect($('main.signin > .signin__card')).toBeTruthy();
     expect($('h1').textContent).toBe('Sign in to your Agora');
-    expect($('.signin__mark').getAttribute('aria-hidden')).toBe('true');
+    expect($('.signin__card .kit-brandmark').getAttribute('aria-hidden')).toBe('true');
     expect($('form .kit-copy code').textContent).toBe('agora hub login');
     expect($$('input:not([type])')).toHaveLength(1); // the one text box (browser tests fill it by role)
     expect($('input.signin__code').getAttribute('autocomplete')).toBe('off');

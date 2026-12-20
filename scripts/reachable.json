@@ -153,6 +153,7 @@
     {"id": "phone.machine.address.updates", "steps": [{"hash": "#/machines/{machine}/updates"}], "expect": "[data-machine-part=\"updates\"][aria-current=\"page\"]"},
     {"id": "phone.machine.address.permissions", "steps": [{"hash": "#/machines/{machine}/permissions"}], "expect": "[data-machine-part=\"permissions\"][aria-current=\"page\"]"},
     {"id": "phone.machine.address.settings", "steps": [{"hash": "#/machines/{machine}/settings"}], "expect": "[data-machine-part=\"settings\"][aria-current=\"page\"]"},
-    {"id": "gallery.kit-popover", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-children]"}
+    {"id": "gallery.kit-popover", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit-popover] [data-agent-use-children]"},
+    {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"}
   ]
 }

@@ -963,7 +963,6 @@
      the card past the screen; at their usual length they keep their height. */
   .signin__card .kit-btn.signin__wide { white-space: normal; height: auto; min-height: 2rem; padding-block: 0.25rem; text-align: center; }
   .signin__head { @apply grid justify-items-center gap-3 text-center; }
-  .signin__mark { @apply grid size-10 place-items-center rounded-m bg-accent font-bold text-on-accent; font-size: var(--text-title); }
   .signin__title { @apply m-0 normal-case tracking-normal text-ink; font-size: var(--text-page); font-weight: 650; letter-spacing: -0.01em; }
   .signin__step { @apply m-0 text-muted; }
   .signin__form { @apply grid gap-3; }
@@ -1531,6 +1530,14 @@
   }
   .kit-filter > input:focus-visible { outline: none; }
   .kit-filter > input::placeholder { color: var(--text-muted); }
+  /* The mark (kit/BrandMark.tsx, ADR-0024 Amendment D decision 6): the wing-A on the brand gradient. Under a flat layout and High contrast
+     the brand is the accent with its own ink (themes/derived.ts), so the mark follows. */
+  .kit-brandmark { @apply grid flex-none place-items-center rounded-xs; background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand); }
+  .kit-brandmark svg { width: 62%; height: 62%; }
+  .kit-brandmark--s { @apply size-6; }
+  .kit-brandmark--m { @apply size-7; }
+  .kit-brandmark--l { @apply size-8; }
+  .kit-brandmark--xl { @apply size-10 rounded-s; }
   .kit-toggle { @apply relative inline-flex flex-none items-center rounded-full p-0.5 transition-colors duration-150; width: 2.25rem; height: 1.25rem; border: 1.5px solid var(--text-muted); background: transparent; }
   .kit-toggle::after { content: ''; @apply rounded-full; width: 0.75rem; height: 0.75rem; background: var(--text-muted); transition: translate var(--duration-2) var(--ease-spring), background-color var(--duration-1) var(--ease-standard); }
   .kit-toggle[aria-checked='true'] { border-color: var(--accent); background: var(--accent); }
@@ -1695,7 +1702,6 @@
   .hub-strip { @apply flex flex-wrap items-center gap-x-4 gap-y-3; padding: 0.75rem 1rem; }
   /* ADR-0086 Amendment E (t-3558 S3b): automatic take-over under the summary. */
   .auto-takeover { @apply flex flex-wrap items-start gap-x-3 gap-y-2; padding: 0.75rem 1rem; }
-  .hub-strip__mark { @apply grid size-8 flex-none place-items-center rounded-s bg-accent font-bold text-on-accent; }
   .hub-strip__name { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-body); }
   .hub-strip__stats { @apply m-0 ms-auto flex flex-wrap gap-y-2; }
   .hub-stat { @apply flex flex-col-reverse justify-end px-4; }

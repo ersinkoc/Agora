@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../../i18n';
 import { AgentAvatar, Button, Callout, Card, EmptyState, FilterField, KeyValue, ListRow, Pill, SegmentedControl, SettingRow, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip } from '.';
 import { KitGallery } from './KitGallery';
+import { BrandMark, MARK_PATHS } from './BrandMark';
+import { readFileSync } from 'node:fs';
+import iconSvg from '../../../public/icon.svg?raw';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -71,6 +74,22 @@ describe('widget kit', () => {
     expect(failed?.className).toContain('kit-tone-danger');
     expect(failed?.querySelector('.sr-only')?.textContent).toBe('Failed');
     expect(working?.className).toContain('kit-tone-working');
+  });
+
+  // ADR-0024 Amendment D decision 6: one drawing, no product word (ADR-0188), decoration only; the favicon draws the same strokes.
+  it('the mark is a drawing on the brand gradient with no word in it, and the favicon draws the same two strokes', () => {
+    render(<><BrandMark /><BrandMark size="xl" /></>);
+    const [s, xl] = Array.from(host.querySelectorAll<HTMLElement>('.kit-brandmark'));
+    expect(s?.getAttribute('aria-hidden')).toBe('true');
+    expect(s?.textContent).toBe('');
+    expect(s?.className).toBe('kit-brandmark kit-brandmark--s');
+    expect(xl?.className).toBe('kit-brandmark kit-brandmark--xl');
+    expect(Array.from(s!.querySelectorAll('path')).map((p) => p.getAttribute('d'))).toEqual([...MARK_PATHS]);
+    for (const d of MARK_PATHS) expect(iconSvg).toContain(`d="${d}"`);
+    // The icon's gradient is Dark's brand pair, written out (a file icon cannot read a token): a palette change moves it too.
+    const dark = readFileSync('src/design/tokens.css', 'utf8');
+    const brand = (name: string) => dark.match(new RegExp(`--${name}: (#[0-9a-f]{6});`))?.[1];
+    expect([brand('brand-from'), brand('brand-to')]).toEqual(Array.from(iconSvg.matchAll(/stop-color="(#[0-9a-f]{6})"/g), (m) => m[1]));
   });
 
   it('pills and tags are plain text; a tag is never a state colour', () => {

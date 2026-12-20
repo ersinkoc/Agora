@@ -3790,6 +3790,7 @@ agents-source-registry = Herkese açık ajan listesi
 
 # Bileşen galerisindeki bileşen takımı (visual-language.md §3). Yalnızca galeri için örnek metin.
 kit-title = Bileşen takımı
+kit-mark = İşaret
 kit-buttons = Düğmeler
 kit-states = Durumlar ve etiketler
 kit-avatars = Ajan simgeleri

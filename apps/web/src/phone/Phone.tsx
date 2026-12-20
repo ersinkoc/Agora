@@ -53,7 +53,7 @@ import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../
 import { ApprovalTrustNotice } from '../components/TrustHint';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
 import { editDiff } from '../net/editDiff';
-import { AgentAvatar, Button, Callout, DetailTabs, Pill, RoleBadge, StatusPill, Tag } from '../components/kit';
+import { AgentAvatar, BrandMark, Button, Callout, DetailTabs, Pill, RoleBadge, StatusPill, Tag } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
@@ -582,7 +582,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   return (
     <PhoneShell label={title}
       top={<>
-        {view === 'home' && <span aria-hidden className="grid size-7 flex-none place-items-center rounded-xs bg-accent text-xs font-bold text-on-accent">A</span>}
+        {view === 'home' && <BrandMark size="m" />}
         {/* S7a: More and Needs you are reached from Home, so they lead back to it. */}
         {view === 'more' && <a className="phone-iconbtn" href="#/" aria-label={t('phone-back-home')} title={t('phone-back-home')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></a>}
         <h1 className="phone-title">{title}</h1>

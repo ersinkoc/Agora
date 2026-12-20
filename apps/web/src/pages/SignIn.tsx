@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon';
 import { Button } from '../components/kit/Button';
 import { Callout } from '../components/kit/Callout';
 import { CopyChip } from '../components/kit/CopyChip';
+import { BrandMark } from '../components/kit/BrandMark';
 import { useId, useState } from 'react';
 import { t } from '../i18n';
 
@@ -30,7 +31,7 @@ export function SignInCard({ onSubmit, onPasskey, notice, passwordRequired = fal
   return (
     <section className="signin__card" aria-labelledby={`${id}-title`}>
       <header className="signin__head">
-        <span aria-hidden className="signin__mark">{Array.from(t('app-name'))[0]}</span>
+        <BrandMark size="xl" />
         <h1 id={`${id}-title`} className="signin__title">{t('signin-title')}</h1>
       </header>
       {locked && <Callout tone="info" icon="lock" title={t('signin-locked')} />}

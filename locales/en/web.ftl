@@ -3972,6 +3972,7 @@ agents-source-registry = The public agent list
 
 # The widget kit in the component gallery (visual-language.md §3). Sample text for the gallery only.
 kit-title = Widget kit
+kit-mark = The mark
 kit-buttons = Buttons
 kit-states = States and tags
 kit-avatars = Agent avatars
