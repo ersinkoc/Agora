@@ -1178,7 +1178,14 @@ same commit.
 | The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 776,000 (761,000 until 2026-12-19, 732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
 | A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
 | The 3D Office's chunk (`Office-*.js`), gzip: loaded when the Office opens | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
-| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,800,000 for now (1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,860,000 for now (1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+
+**Raised for a while again, for Nightfall (t-12096, 2026-12-20).** The whole app as embedded stood at 1,778,100 of 1,800,000 (98.8 %)
+on c8cc393a9, with Nightfall's screens still to land. A measured search found no cut of the size needed that changes nothing: no
+module ships twice, the CSS and the generated codecs hold little that is unused, the locales carry no comments, and the fonts are
+subset already; the generated codec's repetition that remains saves under 1.5 kB once deflated. The maintainer approved a temporary
+raise by 60,000 to 1,860,000 ("önerilerine evet", 2026-12-20, relayed by the project leader). It comes back down as old screens' parts
+are removed (ADR-0024 Amendment C's S5 and S6, and the screens Nightfall replaces): `docs/backlog/follow-ups.md` holds the row.
 
 **Raised for a while for the six places (2026-12-19).** The whole app as embedded stood at 1,762,080, over 1,760,000, with the list and
 detail kit (ADR-0024 Amendment C, S2), and each later step of that build adds a few kB before S5 and S6 take code away. The maintainer
