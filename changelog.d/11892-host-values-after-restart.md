@@ -1,1 +1,0 @@
-- A terminal agent that tells Agora its provider, model and effort keeps showing them after its machine's node restarts; before, they went blank.

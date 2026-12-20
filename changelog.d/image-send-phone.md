@@ -1,1 +1,0 @@
-- On a phone, while an agent's terminal is shown, its ⋯ menu has Send an image: the picked photo or screenshot goes to the agent's machine and its path is typed for the agent, as a pasted image's is (ADR-0199).

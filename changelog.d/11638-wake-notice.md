@@ -1,1 +1,0 @@
-- Agents that send direct messages now learn whether the receiving agent started a turn, is waiting, declined the wake or did not answer (ADR-0190).

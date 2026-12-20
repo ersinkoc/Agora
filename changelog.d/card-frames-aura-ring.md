@@ -1,1 +1,0 @@
-- Agent cards can have two new frames, a soft glow and a ring, and a fill, all in the agent's own colour. Pick them in Card designs. Agents coloured amber or rose keep the plain border, because those colours mean Needs you and a problem; their colour stays on the avatar.

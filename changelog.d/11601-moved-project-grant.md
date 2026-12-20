@@ -1,1 +1,0 @@
-- A typing grant signed under a repository's old name now shows on its new name after a move (ADR-0189): the "You can type" chip and Extend follow the move, as the machine already does.

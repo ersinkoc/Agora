@@ -1,1 +1,0 @@
-- An image pasted (Ctrl/Cmd+V) or dropped on an agent's terminal goes to the agent's machine, and its path there is typed at the cursor, so Claude Code, Codex and other terminal agents can read it, on this machine or another (ADR-0199).

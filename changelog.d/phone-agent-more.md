@@ -1,1 +1,0 @@
-- On the phone, each agent in the Agents list has a More button that opens the agent's actions (open, rename, choose a card design, give a task, close) as a sheet from the bottom of the screen.

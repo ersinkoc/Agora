@@ -1,1 +1,0 @@
-- `agora doctor` now shows when a terminal agent reports that a wake can start a turn (ADR-0190).

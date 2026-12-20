@@ -1,1 +1,0 @@
-- On the phone, an agent's More sheet also closes with a swipe down from its top or with the phone's Back, which then stays on the page.

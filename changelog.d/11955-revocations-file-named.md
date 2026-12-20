@@ -1,1 +1,0 @@
-- When a machine cannot read its device revocations file, an action your device signs there (or a hub record) now says which file to fix and how, instead of "signature not valid" or "revoked".

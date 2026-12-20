@@ -1,1 +1,0 @@
-- Images sent to an agent no longer carry their location, camera details, comments or hidden thumbnails; a photo still shows the right way up. A huge JPEG or WebP is refused before your browser tries to open it.

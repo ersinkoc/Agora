@@ -1,1 +1,0 @@
-- A machine's page lists what each of its agents uses (CPU, memory, processes, and what still runs after the agent), sorted by CPU or memory, with the agents' sum and what the rest of the machine uses.

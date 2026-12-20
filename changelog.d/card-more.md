@@ -1,1 +1,0 @@
-- Every agent card has a More button that turns the card to its back: its actions (open, open in a new pane, rename, copy the last reply, close) and a few facts (context, branch, changed files, tokens). Press Less or Escape to turn it back. The card's other menus stay as they are.

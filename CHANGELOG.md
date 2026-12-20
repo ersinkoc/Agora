@@ -6,6 +6,134 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.89
+
+### Before you update
+- Your Agora's store is still at version 29, as in every release since 0.3.78: going back to 0.3.78 or newer needs no backup, and going back to 0.3.77 or older still needs the backup taken before the 0.3.78 update (an older hub refuses a newer store).
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the new job runner stay off by default.
+
+### The window: places, panes and the sidebar
+- Machines is one place with tabs: All machines shows Update all and the other lines about every machine above Health, Plans and the Map, and a chosen machine shows Overview, Updates, Permissions and Settings right there, instead of a separate Manage page. Each machine and tab has its own address, so Back, a reload or a link opens it again.
+- Home is now where you answer what waits for you. Its list shows Needs you (the request that runs out first on top), Review (reports waiting for your decision), Unread messages (the rooms and conversations with new messages) and, last, Overview. Choose a request to read it whole and Allow or Deny it, or a report to read it and Accept it or Return it to Backlog. Overview shows your agents by state, and an agent that waits for you is no longer counted as working. The Needs you place is gone: its count is on Home's icon, and old links to it open Home. The right sidebar stays folded on Home.
+- Home's Needs you has an "All" button again that shows every request as a full card on one page, beside the one-at-a-time queue, and Home's right sidebar starts open again (your own choice to fold it is kept).
+- The right sidebar has Changes, Projects, Team chat and Usage beside Needs you and Clipboard again, on Alt+Shift+1 to 6 as before, while each of them keeps its own place too.
+- Overview, Needs you, Projects, Team chat, Usage, Map and the theme editor can be opened as panes again, in Agents beside your agents, from the pane menus, the + menu, Tools and the command palette, while each keeps its own place. A saved layout that holds one shows it again.
+- Project tabs now have their own addresses, so Back, Forward, reload and copied links return to the same tab.
+- Team chat now opens on All messages, or on your project's room, so you can always write; an unread talk between two agents stays a row with its count instead of being the first screen.
+- More ⋯ says when an agent you are not looking at wants to open an address, and its row takes you to that agent. The terminal
+  client says it in its footer, where Shift+O opens it on your computer.
+- Percentages read the same way everywhere in English, as "97%" with no space, and the agent card designs have an icon of their own, apart from the theme palette.
+- A language chosen in Settings now reaches what the window already shows: a conversation's messages, steps and plan, the agent tiles and the health ring no longer keep the old language's words until something else changes. On a phone, an agent's Terminal | Conversation row fits 390 px again: beside the tool buttons, the view not shown is its icon alone.
+- A project's Overview keeps each agent's whole name in its Agents card: the agent's state is a coloured word under the name, beside its machine ("Laptop · Needs you"), and its shape at the row's end.
+- In Turkish, an agent pane's head keeps the agent's name readable: its Restart and Stop, then its views, turn to icons earlier, since their Turkish words are longer.
+- A menu row shows an agent's or a machine's name written right to left in its own direction, without reordering the words around
+  it.
+- The floating "Needs you" card no longer opens over an agent's chat for the request already pinned above its composer; it opens as before once that chat is closed, hidden or scrolled away, and the request still counts on Home, in the tab title and on the badge.
+- The default terminal colours are easier to read: dim grey text on dark themes, and the greens, yellows, reds and cyans on light
+  themes, now stand out from the background as much as other text does.
+
+### The phone
+- On a phone the bottom bar is the window's places: Home, Agents, Projects, Team chat and Machines. Only Home carries a count,
+  how many need you, and Home lists every request (the first three, then "Show N more"). More is the ⋯ in every place's header and
+  keeps what it listed before; Settings is also Home's gear. Clipboard and Preview are also buttons on an agent's screen, and the
+  Clipboard's Back returns to that agent. The file browser and the empty clipboard no longer say "on the left" or "click".
+- On the phone a project has the window's tabs in one row: Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub and Project settings, none in a menu. A link to a project's tab opens that tab on the phone too.
+- On the phone a machine has the window's tabs: Overview, Updates, Permissions and Settings, in place of one long page, with its system and whether it is online over them. A link to a machine's tab opens that tab on the phone too.
+- On the phone, a project's Tasks shows its columns as chips, with the chosen one filled, so they no longer look like a second row
+  of the project's tabs.
+- On the phone, More lists an agent that asked to open an address, as the window's More does, and its ⋯ shows a dot while
+  something there is new.
+- On a narrow phone, a working agent's top bar says what it is doing instead of cutting both its machine and its activity to a letter.
+- On the phone, each agent in the Agents list has a More button that opens the agent's actions (open, rename, choose a card design, give a task, close) as a sheet from the bottom of the screen.
+- On the phone, an agent's More sheet also closes with a swipe down from its top or with the phone's Back, which then stays on the page.
+
+### The agent chat
+- An agent's chat takes less room to write in: the message box starts at one line and grows as you type, on a phone or in a narrow pane the agent's settings are one "Session settings" button holding the same menus, "Sent." goes after a few seconds, an ended agent no longer shows an empty box (a draft you had typed stays readable), and the "things need you" note no longer covers the Send button.
+- An agent's chat says things once: in a pane, the plan limits button is only the pane's own; on a phone, the bar above the conversation goes, its state shows in the top bar (with "85% context" when the context is nearly full), History is in the agent's ⋯ menu, and the usage dialog starts with the conversation's context, tokens and running time.
+- An agent's chat reads more plainly: your message's time and Copy sit in a quiet row under it, so a short message is a one-line bubble; a group of steps that still runs says so ("Running a command"); the working line says what runs now and for how long ("Running a command · 12 s"); and on a touch screen a reply's Copy shares its row with the reply's time.
+- An agent's chat keeps its plan in sight: while steps are left, one line above the box says "Plan · 1 of 2 done · fix the bug" and takes you to the plan. An empty conversation says "Tell {name} what to do" and offers up to three of the agent's own commands, which go in the box without sending anything.
+- A chat agent's unsent message and the images waiting with it stay when the window crosses the phone width, or when you open another agent and come back, as a terminal agent's words already did.
+- Conversation now finishes reading a long tool result when you open the view while the agent is still writing it.
+  Live updates and history use the same 16 MiB limit per line.
+
+### Images for agents
+- An image pasted (Ctrl/Cmd+V) or dropped on an agent's terminal goes to the agent's machine, and its path there is typed at the cursor, so Claude Code, Codex and other terminal agents can read it, on this machine or another.
+- A chat agent's message box takes images: add them with the image button, paste or drop them, and they are sent to the agent with your next message.
+- On a phone, while an agent's terminal is shown, its ⋯ menu has Send an image: the picked photo or screenshot goes to the agent's machine and its path is typed for the agent, as a pasted image's is.
+- On Windows and Linux, Alt+V in an agent's terminal sends an image on the clipboard to the agent, as pasting it does; with anything else on the clipboard, Alt+V reaches the program as before.
+- In the desktop app, drop a PNG, JPEG, GIF, or WebP of up to 8 MiB on an attachment-capable pane on another machine to send the image. Panes on this machine still paste file paths.
+- In the desktop app, images dropped on the chat of an agent on another machine now wait in its message box, ready to send with your message.
+- A chat message's images show in its bubble: the pictures in the window that sent them, and a tile with each image's type and size in any other window or after a reload.
+- Images sent to an agent no longer carry their location, camera details, comments or hidden thumbnails; a photo still shows the right way up. A huge JPEG or WebP is refused before your browser tries to open it.
+- A machine can now receive images for a running agent. Chat agents with image support receive the images directly, and other agents can read them from private files that disappear when the agent ends.
+- Only the window that sends an image receives its file path. If a machine lacks image support, the hub now rejects the message before its images can be lost.
+
+### What each agent uses
+- The Agents list now shows what each running agent uses, such as "12% · 1.2 GB", under its name (hover for the full figures). A new card design, Agent resources, puts these figures on their own line, and any design can add them as the Agent CPU and Agent memory fields.
+- An agent's pane says what it uses on its machine, "12% CPU · 1.2 GB", and pressing it shows the breakdown: processor, memory and the most so far, processes, what is left running after it and the programs running longest.
+- A machine's page lists what each of its agents uses (CPU, memory, processes, and what still runs after the agent), sorted by CPU or memory, with the agents' sum and what the rest of the machine uses.
+- A machine's page lists each agent once: an agent with a reading is a row of the use table (with its state), the others stay in the list below.
+- A rich agent card and the breakdown behind an agent's "12% CPU · 1.2 GB" show the last readings of its processor use as a small strip.
+- An agent's breakdown lists the programs it has run longest, up to three, each with how long it has run and its share of the processor.
+
+### Agent cards
+- Agent cards can have two new frames, a soft glow and a ring, and a fill, all in the agent's own colour. Pick them in Card designs. Agents coloured amber or rose keep the plain border, because those colours mean Needs you and a problem; their colour stays on the avatar.
+- Agent cards can show one line only, or a card with a strip of the last minute's activity. Pick the density in Card designs; the card you use today stays as it is.
+- Every agent card has a More button that turns the card to its back: its actions (open, open in a new pane, rename, copy the last reply, close) and a few facts (context, branch, changed files, tokens). Press Less or Escape to turn it back. The card's other menus stay as they are.
+- The back of an agent card has a Give a task menu: pick one of its project's open tasks and the usual Give dialog opens, ready to send it to that agent.
+
+### Tasks and flows
+- The Tasks board's columns keep a readable width and scroll sideways instead of squeezing, with a fade at the edge that has more. Each column can be widened by its edge or folded to a slim strip with its name and count, and the board remembers that. An empty column starts folded. In Review, each report has its own box, Select all takes the reports the filter shows, and the selected ones can be returned to Backlog together as well as accepted.
+- A project's Flow page lists every flow in force, each with what of its limits is used and its own Stop; choosing one shows its steps,
+  tasks and parts, and the board's flow line names each one. A card in a run names its own flow's step. Set up a flow adds the new one
+  beside the flows in force or replaces one of them, and says before signing when it could take the same tasks as one it runs beside.
+
+### Previews, links and browsers
+- Preview checks, when a page loads, whether it carries the selection tool. On a page that doesn't, "Select an element" stays quiet and leads to one short line you can dismiss, with the setup steps behind "How to enable". A reload clears it.
+- Preview's suggested apps drop the ones whose agent has ended, and a machine shows its newest five, with "N more" for the rest.
+- Preview's suggested apps go by themselves when the server an agent started stops listening, on a machine that says so.
+- In the desktop app, a previewed app's WebSockets now connect (a dev server's hot reload among them): the app's loopback mirror now
+  sends the preview's own origin, as a browser tab does. A preview a machine refuses because it does not trust the device now says
+  which machine and the command to run there.
+- Programs started by an agent can still offer links in your window when the agent keeps its reporting credentials
+  private. A failed offer leaves the address out of the error message.
+- Links offered by an agent to `[::]` or an IPv4-mapped local address such as `[::ffff:127.0.0.1]` now use Preview on
+  the agent’s machine. The window also recognizes these links from older nodes.
+- An agent's pane says when a real browser runs in its process tree on its machine, where nobody sees it, and has Close, which ends that browser and leaves the agent running.
+- An agent's browser started with `--remote-allow-origins=*` now has a View button next to Close, and its DevTools port gets a Preview card that says it controls that browser. A browser started with `--remote-debugging-port=0` is found by the port it listens on.
+
+### Agents: waking and stopping
+- An agent’s unread count now shows whether its last wake started a turn or was accepted and is still waiting.
+- Agents that send direct messages now learn whether the receiving agent started a turn, is waiting, declined the wake or did not answer.
+- `agora doctor` now shows when a terminal agent reports that a wake can start a turn.
+- A terminal agent that tells Agora its provider, model and effort keeps showing them after its machine's node restarts; before, they went blank.
+- A terminal you close stays closed. A plain shell ended with `exit`, or an agent you end yourself with `exit`, `/exit` or Ctrl-D, is
+  no longer started again when mail comes for it. A closed agent whose machine keeps it for mail now says so in its pane, with Remove
+  beside it.
+- Stopping an agent on Linux also ends the helpers it started that left its process group (a tool's background daemon): they get
+  two seconds, then they are ended with it.
+- On Linux, stopping a WrongStack terminal or ACP agent now leaves detached helpers available to other clients.
+  A helper used only by the stopped agent can also keep running.
+- Stopping an agent that runs through an adapter (a chat agent) on Linux now also ends the helpers it started that left its process
+  group, as stopping a terminal agent does, and such an agent runs in a memory scope of its own.
+- On Linux, an agent that runs through an adapter and whose own settings name another way to the user's service manager now starts
+  without a memory scope of its own, instead of failing at every start.
+- On Linux, starting an agent that runs through an adapter no longer fails when the user's service manager went away since the
+  node last checked it: the start is tried once more without its own memory scope.
+- On Linux, a terminal agent whose own settings name another way to the user's service manager now starts without a memory scope of
+  its own, instead of being restarted in one that cannot start.
+
+### Machines and trust
+- A machine's **Clean up workspaces** also lists the folders you chose for its agents and offers to clean their build output (`target`, `node_modules` and the folders the owner named) when you tick them; the folder and your files always stay.
+- `agora node untrust` says which trust file cannot be read, in your language, when it refuses to rewrite one; before, it showed the node's English sentence with the whole path.
+- When a machine cannot read its device revocations file, an action your device signs there (or a hub record) now says which file to fix and how, instead of "signature not valid" or "revoked".
+- When a machine cannot read one of its trust files, answering a request, saving a project's plan limits or starting a flow now says which machine and which file, and how to fix it, instead of "did not go through".
+- A name you gave an agent whose machine or agent id is long is no longer dropped when it is read back, and a long name on a request card no longer ends in half of a written-out hidden character.
+- A typing grant signed under a repository's old name now shows on its new name after a move: the "You can type" chip and Extend follow the move, as the machine already does.
+- A standby copy now stops promptly during shutdown or takeover even if the old hub accepts a connection and never replies.
+- The hub now keeps job status for machines with a job runner. The first start after this update replays the event log to rebuild the checkpoint and can take longer on a large log.
+
 ## 0.3.88
 
 ### Before you update

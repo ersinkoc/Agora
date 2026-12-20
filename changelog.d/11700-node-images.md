@@ -1,1 +1,0 @@
-- A machine can now receive images for a running agent. Chat agents with image support receive the images directly, and other agents can read them from private files that disappear when the agent ends (ADR-0199).

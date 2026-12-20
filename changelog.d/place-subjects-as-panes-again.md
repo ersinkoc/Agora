@@ -1,1 +1,0 @@
-- Overview, Needs you, Projects, Team chat, Usage, Map and the theme editor can be opened as panes again, in Agents beside your agents, from the pane menus, the + menu, Tools and the command palette, while each keeps its own place. A saved layout that holds one shows it again.

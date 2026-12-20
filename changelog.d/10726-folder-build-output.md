@@ -1,1 +1,0 @@
-- A machine's **Clean up workspaces** also lists the folders you chose for its agents and offers to clean their build output (`target`, `node_modules` and the folders the owner named) when you tick them; the folder and your files always stay.

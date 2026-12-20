@@ -1,1 +1,0 @@
-- Agent cards can show one line only, or a card with a strip of the last minute's activity. Pick the density in Card designs; the card you use today stays as it is.

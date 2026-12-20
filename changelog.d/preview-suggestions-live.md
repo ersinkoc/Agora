@@ -1,1 +1,0 @@
-- Preview's suggested apps drop the ones whose agent has ended, and a machine shows its newest five, with "N more" for the rest.

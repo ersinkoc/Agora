@@ -1,1 +1,0 @@
-- A standby copy now stops promptly during shutdown or takeover even if the old hub accepts a connection and never replies (t-11919).

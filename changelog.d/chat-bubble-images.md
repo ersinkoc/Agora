@@ -1,1 +1,0 @@
-- A chat message's images show in its bubble: the pictures in the window that sent them, and a tile with each image's type and size in any other window or after a reload.

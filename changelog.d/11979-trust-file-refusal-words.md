@@ -1,1 +1,0 @@
-- When a machine cannot read one of its trust files, answering a request, saving a project's plan limits or starting a flow now says which machine and which file, and how to fix it, instead of "did not go through" (t-11979).

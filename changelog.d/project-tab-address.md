@@ -1,1 +1,0 @@
-- Project tabs now have their own addresses, so Back, Forward, reload and copied links return to the same tab (ADR-0024 Amendment C).

@@ -1,1 +1,0 @@
-- The Agents list now shows what each running agent uses, such as "12% · 1.2 GB", under its name (hover for the full figures). A new card design, Agent resources, puts these figures on their own line, and any design can add them as the Agent CPU and Agent memory fields.

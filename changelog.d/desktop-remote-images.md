@@ -1,1 +1,0 @@
-- In the desktop app, drop a PNG, JPEG, GIF, or WebP of up to 8 MiB on an attachment-capable pane on another machine to send the image. Panes on this machine still paste file paths.

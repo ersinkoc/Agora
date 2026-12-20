@@ -1,1 +1,0 @@
-- An agent's pane says what it uses on its machine, "12% CPU · 1.2 GB", and pressing it shows the breakdown: processor, memory and the most so far, processes, what is left running after it and the programs running longest (t-11669).

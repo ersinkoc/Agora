@@ -1,1 +1,0 @@
-- Percentages read the same way everywhere in English, as "97%" with no space, and the agent card designs have an icon of their own, apart from the theme palette.

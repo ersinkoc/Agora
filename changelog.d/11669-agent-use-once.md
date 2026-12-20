@@ -1,1 +1,0 @@
-- A machine's page lists each agent once: an agent with a reading is a row of the use table (with its state), the others stay in the list below (t-11669 follow-up).

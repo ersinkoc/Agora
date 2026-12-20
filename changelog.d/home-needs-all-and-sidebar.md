@@ -1,1 +1,0 @@
-- Home's Needs you has an "All" button again that shows every request as a full card on one page, beside the one-at-a-time queue, and Home's right sidebar starts open again (your own choice to fold it is kept).
