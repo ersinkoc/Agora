@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { shownState } from './StateBadge';
 import { t } from '../i18n';
+import { useLanguage } from '../useLanguage';
 import { type AgentTileModel, endedWithError, shownExitCode } from '../model';
 import { lastLine, span, type GroupBy, type ProjectSpread } from '../net/fleet';
 import { ProjectChip } from './ProjectMark';
@@ -80,6 +81,7 @@ function TileRole({ id }: { id: string }) {
 }
 
 function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id: string) => void; context?: TileContext }) {
+  useLanguage();
   const failed = endedWithError(agent);
   // The same word as the pill, so the tile's name holds what it shows, and the finished mark's words while it has one.
   const stateWord = failed ? t('fleet-failed') : shownState(agent).word ?? t(`state-${agent.state}`);

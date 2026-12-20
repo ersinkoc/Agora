@@ -2,6 +2,7 @@ import { writeClipboardText } from '../net/clipboard';
 import { TaskRefText } from './TaskRef';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { getLanguage, t } from '../i18n';
+import { useLanguage } from '../useLanguage';
 import type { CallStatus, ChatImageLine, ChatImageType, ChatLine } from '../net/chat';
 import { sentImage } from '../net/sentImages';
 import { bytesLabel } from '../net/view';
@@ -113,6 +114,7 @@ const clock = (atMs: number): string => new Date(atMs).toLocaleTimeString(getLan
 // What the agent said, with the Markdown it writes drawn as such. It grows in place while it streams: the parsed blocks of text that did
 // not change keep their elements, so nothing above the end moves or flickers.
 const Reply = memo(function Reply({ text, atMs }: { text: string; atMs: number }) {
+  useLanguage();
   const parsed = useMemo(() => blocks(text), [text]);
   return (
     <div className="chat-agent group/msg relative isolate max-w-3xl" title={fullStamp(atMs)} data-role="agent">
@@ -177,6 +179,7 @@ export function WorkingLine({ lines }: { lines: readonly ChatLine[] }) {
 // ADR-0090: a prompt that waits behind the turn that runs says "Waiting", and one the node said it will not send says "Not sent"
 // (`state`), beside its time; either way the bubble is drawn quieter, as what it is.
 export const UserText = memo(function UserText({ line, state }: { line: ChatLine; state?: 'waiting' | 'not-sent' }) {
+  useLanguage();
   return (
     <div className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message>
       <div className={`max-w-full rounded-l rounded-ee-xs border border-personentry-line bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed opacity-80' : ''}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
@@ -370,6 +373,7 @@ const UNDER = 'ms-11 me-3 mb-1.5 overflow-hidden rounded-s';
 // With the node's data (ADR-0090) the row also has the call's status mark, how long it took, the files it touched and, folded, what it
 // printed; what a failed call printed is shown open under its row, on the red tint, whenever the call fails.
 const ToolStep = memo(function ToolStep({ line, diff, ended = false }: { line: ChatLine; diff?: ChatLine; ended?: boolean }) {
+  useLanguage();
   const v = useMemo(() => toolView(line.text), [line.text]);
   const d = useMemo(() => (diff ? parseHunks(diff.text) : undefined), [diff]);
   const action = actionOf(line, v.action);
@@ -459,6 +463,7 @@ type StepItem = { line: ChatLine; action: ToolAction; diff?: ChatLine; subject: 
 // input, its time and mark). A read that failed, runs or waits is never folded in (`foldReads`).
 const SHOWN_READS = 3;
 const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; ended: boolean }) {
+  useLanguage();
   const took = items.reduce<number | undefined>((n, i) => { const ms = callMs(i.line); return ms === undefined ? n : (n ?? 0) + ms; }, undefined);
   const done = items.every((i) => i.line.status === 'completed');
   const names = items.map((i) => i.subject).filter((n) => n);
@@ -492,6 +497,7 @@ const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; e
 const SHOWN_KINDS = 3;
 // `ended` (#908): the turn of this group is over, so a call in it that still says it runs is drawn stopped and nothing spins.
 export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended = false, flag, open = false, diffs }: { lines: ChatLine[]; running?: boolean; ended?: boolean; flag?: GroupFlag; open?: boolean; diffs?: ReadonlyMap<number, ChatLine> }) {
+  useLanguage();
   const sum = useMemo(() => stepsSummary(lines), [lines]);
   const items = useMemo(() => lines.map((l): StepItem => { const v = toolView(l.text); return { line: l, action: actionOf(l, v.action), diff: diffs?.get(l.id), subject: v.subject }; }), [lines, diffs]);
   const rows = useMemo(() => foldReads(items), [items]);
@@ -544,6 +550,7 @@ export const ToolSteps = memo(function ToolSteps({ lines, running = false, ended
 // A file the agent changed that no step claimed: a card with its name and how much changed, the lines numbered and coloured; a long
 // change starts folded.
 const DiffEntry = memo(function DiffEntry({ line }: { line: ChatLine }) {
+  useLanguage();
   const d = useMemo(() => parseHunks(line.text), [line.text]);
   const cut = line.path.replace(/\\/g, '/').lastIndexOf('/');
   const name = line.path.slice(cut + 1);
@@ -692,6 +699,7 @@ export function PlanCard({ steps, status, label }: { steps: readonly string[]; s
 // A plan: the node's steps with their status when it sends them (ADR-0090: a tick for done, a dot for the step in hand, a bar for how
 // far), the joined lines of an old node otherwise. The same entry is sent again each time a step changes, and replaces this one.
 const PlanEntry = memo(function PlanEntry({ line, latest }: { line: ChatLine; latest: boolean }) {
+  useLanguage();
   const list = planSteps(line);
   const steps = list.map((s) => s.text);
   const status = list.some((s) => s.status !== undefined) ? list.map((s) => s.status) : undefined;
@@ -711,6 +719,7 @@ const PlanEntry = memo(function PlanEntry({ line, latest }: { line: ChatLine; la
 const OUTCOME_ICON: Record<NonNullable<ChatLine['outcome']>, IconName> = { pending: 'lock', approved: 'check', denied: 'close', cancelled: 'step' };
 const OUTCOME_TONE: Record<NonNullable<ChatLine['outcome']>, string> = { pending: 'text-needs-you', approved: 'text-finished', denied: 'text-removed', cancelled: 'text-muted' };
 const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line: ChatLine; onShow?: () => void }) {
+  useLanguage();
   const outcome = line.outcome ?? 'pending';
   return (
     <div role="note" className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border px-3 py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'border-(--line-needs) bg-tint-needs' : 'border-line bg-surface-1'}`} data-permission={outcome} title={fullStamp(line.atMs)}>

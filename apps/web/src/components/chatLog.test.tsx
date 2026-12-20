@@ -132,3 +132,21 @@ describe('the working line (F11)', () => {
     expect(runningCall([tool(1, 'run', 'in_progress'), line(2, 'next', { queued: true })])?.id).toBe(1);
   });
 });
+
+// The 0.3.89 polish pass: a conversation's entries are memo components, so a language chosen in Settings never reached the ones already
+// drawn (a Turkish window kept "Copy message", "1 of 2 done", "03:21 PM"). Each one that shows words follows the language itself.
+describe('a drawn entry follows a language chosen later', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); setLanguage('en'); });
+
+  it('redraws a person\'s message and its copy button in the new language, with nothing else drawn again', () => {
+    act(() => root.render(<UserText line={line(1, 'go')} />));
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Copy message');
+    expect(host.textContent).toContain('You:');
+    act(() => setLanguage('tr'));
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Mesajı kopyala');
+    expect(host.textContent).toContain('Siz:');
+  });
+});

@@ -281,6 +281,12 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-tools--compact { flex-wrap: nowrap; align-items: stretch; }
 .phone-tools .pane-views > .pane-head__btn { min-inline-size: var(--tap); min-block-size: var(--tap); }
 .phone-tools__icon { min-width: var(--tap); justify-content: center; }
+/* With icon buttons beside it, the switch's other view is its icon alone (its word stays its name), so the row fits 390 px in every
+   language (the 0.3.89 polish pass: Terminal | Conversation and four tools were 415 px). */
+.phone-tools--compact:has(.phone-tools__icon) .pane-views > .pane-head__btn[aria-pressed='false'] { justify-content: center; }
+.phone-tools--compact:has(.phone-tools__icon) .pane-views > .pane-head__btn[aria-pressed='false'] > .pane-head__word {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .phone-fold { border-radius: var(--radius-m); outline: none; }
 /* A request folded to one line on an agent's screen: the needs tint and hairline, its kind's icon chip, the ask's title and a chevron. The
    whole line is the target; it opens the card in place. */

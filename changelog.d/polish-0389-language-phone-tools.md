@@ -1,0 +1,1 @@
+- A language chosen in Settings now reaches what the window already shows: a conversation's messages, steps and plan, the agent tiles and the health ring no longer keep the old language's words until something else changes. On a phone, an agent's Terminal | Conversation row fits 390 px again: beside the tool buttons, the view not shown is its icon alone.

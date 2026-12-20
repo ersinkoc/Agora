@@ -52,7 +52,8 @@ pinch zoom stays on.
    takes the machine's place in that line, t-11904); anything it asks, with Allow and Deny; then its terminal, or its conversation for a
    chat agent. A terminal agent whose machine reads its conversation file
    (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target, with changes and files beside it as
-   icon buttons a finger wide (the changes' count kept, their words in the label) so the row stays one row; it starts on its terminal, and
+   icon buttons a finger wide (the changes' count kept, their words in the label) so the row stays one row; with those beside it, the view
+   not shown is its icon alone, its word kept as its name, so the row fits 390 px in every language; it starts on its terminal, and
    on its conversation the top bar keeps the state (screens `docs/ux/screens/terminal-chat-phone-{dark,light}.png`).
    **Next · N** in the top bar opens the next thing that
    needs you. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file

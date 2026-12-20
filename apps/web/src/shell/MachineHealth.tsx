@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t } from '../i18n';
+import { useLanguage } from '../useLanguage';
 import { levelOf, machineHealth, nextCpuStreak, type CpuStreak, type HealthLevel, type HealthReason, type MachineHealth } from '../net/machineHealth';
 import { bytesLabel, type MachineModel } from '../net/view';
 import { glanceOf } from '../components/MachineGauges';
@@ -60,6 +61,7 @@ const C = 2 * Math.PI * R;
 export const HealthRing = memo(function HealthRing({ level, percent, summary, shown, onClick }: {
   level: HealthLevel; percent: number; summary: string; shown: boolean; onClick: () => void;
 }) {
+  useLanguage();
   const name = t('machine-health-title');
   return (
     <button type="button" className="shell-place shell-place--foot machine-health" data-health={level} aria-label={`${name}: ${summary}`}
