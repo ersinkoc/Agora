@@ -352,8 +352,8 @@ export function PolishGallery() {
       <div data-polish-chat="short" className="h-[20rem] max-w-2xl max-md:h-[24rem]">
         <PromptBox agent={chatAgent({ id: 'polish/needs', state: 'needs-you' })} source={asking} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={ask} onResolve={() => {}} pinned />} />
       </div>
-      <div data-polish-chat="plugin-draft" className="h-[24rem] max-w-2xl"><PluginDraftDemo /></div>
-      <div data-polish-chat="plugin-draft-risky" className="h-[24rem] max-w-2xl"><PluginDraftDemo risky /></div>
+      <div data-polish-chat="plugin-draft" className="h-[24rem] max-w-2xl max-md:h-[30rem]"><PluginDraftDemo /></div>
+      <div data-polish-chat="plugin-draft-risky" className="h-[24rem] max-w-2xl max-md:h-[30rem]"><PluginDraftDemo risky /></div>
       <div data-polish-chat="acts-freely" className="h-[24rem] max-w-2xl"><PromptBox agent={chatAgent({ id: 'polish/free', session: session('bypassPermissions') })} source={free} send={async () => true} choose={async () => true} /></div>
       <div data-polish-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line" aria-label={t('board-view-title', { name: board.project })}>
         <AgentMenuContext.Provider value={openAgent}><GiveContext.Provider value={give}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={board} /></BoardEditContext.Provider></GiveContext.Provider></AgentMenuContext.Provider>

@@ -93,6 +93,9 @@ async function gallery(ctx) {
   await page.goto(`${base}#/gallery`);
   await page.waitForSelector('[data-files-changed]');
   await page.evaluate(() => document.fonts.ready);
+  // macOS WebKit answers a hit on the right edge of a scrolled box (the last ~16 px) for its overlay scrollbar, so a control that
+  // ends 12 px inside the log reads 4 px too narrow (measured 2026-12-20). That is the pointer's scrollbar: a finger on iOS gets none.
+  if (engine === 'webkit') await page.addStyleTag({ content: '[role=log]{scrollbar-width:none}[role=log]::-webkit-scrollbar{display:none}' });
   return page;
 }
 // The touch screen. Chromium turns it on in the same page (CDP), and off and on again for `mouseLayout`. WebKit has no CDP: there a

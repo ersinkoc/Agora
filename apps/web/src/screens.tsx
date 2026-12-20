@@ -723,7 +723,7 @@ function GalleryStartGrants() {
       <StartGrantLines m={startGrantMachine} grants={[startGrantShown]} now={MACHINES_NOW} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => setOpen({ what: 'set', machine: startGrantMachine })}>{t('start-grant-menu-set')}</Button>
-        <Button size="sm" onClick={() => setOpen({ what: 'stop', machine: startGrantMachine, projectId: startGrantShown.projectId, running: 2 })}>
+        <Button size="sm" className="h-auto min-h-7 max-w-full py-1 text-start whitespace-normal" onClick={() => setOpen({ what: 'stop', machine: startGrantMachine, projectId: startGrantShown.projectId, running: 2 })}>
           {t('start-grant-menu-stop', { project: 'shop', count: 2 })}</Button>
       </div>
     </div>

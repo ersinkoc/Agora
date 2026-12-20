@@ -27,10 +27,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   runs the check "a plugin frame navigating itself to the hub's /api/session…" failed only because the plugin's `started` report did
   not reach the window within `report`'s 6 s; the frame was empty as in every other run, so no sandbox rule broke. The line now prints
   `started`. If it comes back, give that report a longer wait or find what delays the frame's first run.
-- **e2e-chat-touch is red on main** (agent-279, blackview Chromium, 2026-12-20; main d33e7810f: 201 ok, 27 FAIL; t-11614 slice 1 tree:
-  219 ok, 9 FAIL, the same kinds). The gallery's "Copy message" and "Copy reply" buttons are drawn 44×44, but their hit area is cut to as
-  little as 0×0 to 45×40, and "Plan limits" and "History" in the chat head cover them. The gallery page also scrolls sideways at 300 px with
-  a mouse. Slice 3 of `docs/ux/agent-chat.md` (F13, Copy on touch) is the place to fix the hit areas; the 300 px scroll needs its own look.
 - **The Needs you banner learns a composer's place only when the composer or the window resizes** (t-11614, agent-272's read,
   2026-12-20). `useComposerClear` (`apps/web/src/components/composerClear.ts`) measures on those two; a composer that moves without
   resizing (a split opening above it, the sidebar folding) keeps the old clearance until the next resize. Measure on layout changes too.
