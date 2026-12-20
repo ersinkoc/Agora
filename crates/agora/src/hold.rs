@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use agora_i18n::key;
 use agora_node::holder_link::{
     agent_id_fits, holder_proof, key_path, proof_asked, read_frame, read_frame_beside, socket_path,
-    write_frame, AgentInfo, AgentState, PipeData, Refusal, Reply, Request, StartPipeRequest,
-    StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION, LINK_VERSION_PASS,
-    LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME, MAX_HELD_AGENTS,
-    PROOF_KEY_LEN, WRITE_SLICE,
+    write_frame, AgentInfo, AgentState, KeptStart, PipeData, Refusal, Reply, Request,
+    StartPipeRequest, StartRequest, StepMode, TerminalInfo, VtPart, LINK_VERSION,
+    LINK_VERSION_PASS, LINK_VERSION_PIPES, LINK_VERSION_TERMINAL_AGENT, LINK_VERSION_VT, MAX_FRAME,
+    MAX_HELD_AGENTS, PROOF_KEY_LEN, WRITE_SLICE,
 };
 use agora_node::holder_note::info_path;
 pub(crate) use agora_node::holder_note::read_identity;
@@ -167,6 +167,22 @@ struct Starting {
     pipes: Vec<TerminalHandle>,
 }
 
+/// ADR-0160 Amendment D (t-11636 slice 3, Windows): a kept start the holder made (`StartKept`) and answered `SpawnedKept`, its agent
+/// still suspended in its kept job until the node's `Keep`. Like a [`Starting`] it is in no `List` or `Attach`, counts toward the
+/// holder's room and its id, and is ended (its job ended) by a `Stop`, a `Release`, the link closing or [`KEPT_START_TIMEOUT`]. Once
+/// kept it is an ordinary held agent, which a closed link leaves running: that is what the amendment is for.
+struct KeptStarting {
+    id: String,
+    start: agora_platform::SuspendedStart,
+    /// When `SpawnedKept` went out.
+    since: Instant,
+}
+
+/// Amendment C decision 3: how long a kept start waits for the node's `Keep` before the holder ends it with its job. The amendment says
+/// only "a short timeout"; the node's check is local and quick, so this is generous. A `Keep` is served on the holder's one thread, so
+/// a tick never ends a start whose `Keep` is being served.
+const KEPT_START_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// How long an ending agent gets to leave by itself before the holder reads its terminal for it.
 const ENDING_GRACE: Duration = Duration::from_millis(200);
 
@@ -269,6 +285,8 @@ pub(crate) struct Holder {
     agents: Vec<Agent>,
     /// ADR-0160 Amendment A: confined starts the node has not kept yet.
     starting: Vec<Starting>,
+    /// ADR-0160 Amendment D: kept starts (Windows) the node has not kept yet.
+    kept: Vec<KeptStarting>,
     /// ADR-0093: the structured agents.
     pipes: Vec<PipeAgent>,
     node: Option<Node>,
@@ -314,6 +332,7 @@ impl Holder {
             admit,
             agents: Vec::new(),
             starting: Vec::new(),
+            kept: Vec::new(),
             pipes: Vec::new(),
             node: None,
             departed: Vec::new(),
@@ -353,6 +372,8 @@ impl Holder {
         for mut s in std::mem::take(&mut self.starting) {
             agora_platform::end_started_step(&mut s.child);
         }
+        // Unkept starts never ran: ended with their jobs.
+        self.kept.clear();
         for a in &self.agents {
             let _ = a.term.signal(HeldSignal::Terminate);
         }
@@ -412,6 +433,8 @@ impl Holder {
         // Only an end that was collected forgets it: on an error it stays, so `Stop`, `Release` or the link closing still ends it.
         self.starting
             .retain_mut(|s| !matches!(s.child.try_wait(), Ok(Some(_))));
+        // A kept start the node did not keep in time is ended with its job (dropped).
+        self.kept.retain(|k| k.since.elapsed() < KEPT_START_TIMEOUT);
         for a in &mut self.pipes {
             if a.exit.is_none() {
                 a.exit = a.proc.try_wait().unwrap_or(None);
@@ -595,6 +618,10 @@ impl Holder {
                     self.keep(agent, beside);
                     return false;
                 }
+                Request::StartKept { start, token } if agora_platform::HOLDER_KEEPS_START => {
+                    self.start_kept(start, token);
+                    return false;
+                }
                 // Another system's start is never done here.
                 _ => self.refuse(Refusal::NotHere),
             }
@@ -731,6 +758,9 @@ impl Holder {
     /// beside the frame (exactly one, a pseudo-terminal master); a pipe agent's comes with none. Any other descriptor leaves it
     /// starting and is `BadRequest`.
     fn keep(&mut self, agent: String, beside: Vec<TerminalHandle>) {
+        if let Some(i) = self.kept.iter().position(|k| k.id == agent) {
+            return self.keep_kept(i, beside);
+        }
         let Some(i) = self.starting.iter().position(|s| s.id == agent) else {
             return self.refuse(Refusal::UnknownAgent);
         };
@@ -774,13 +804,19 @@ impl Holder {
         else {
             return self.refuse(Refusal::BadRequest);
         };
-        let mut proc = match agora_platform::keep_step_pipes(s.child, stdin, stdout, stderr) {
+        let proc = match agora_platform::keep_step_pipes(s.child, stdin, stdout, stderr) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("hold: keep {agent:?} refused (Failed): {e}");
                 return self.refuse(Refusal::Failed);
             }
         };
+        self.keep_pipe_agent(agent, proc);
+    }
+
+    /// A pipe agent the node kept: its output read from now on and its input written, then `Ok`; `Failed` (and the agent ended) when
+    /// either cannot start.
+    fn keep_pipe_agent(&mut self, agent: String, mut proc: HeldProcess) {
         let lines = PipeLines::default();
         let wired = proc.take_io().and_then(|(stdin, stdout)| {
             lines.spawn_reader(stdout).ok()?;
@@ -801,6 +837,112 @@ impl Holder {
         self.send(&Reply::Ok, None);
     }
 
+    /// ADR-0160 Amendment D (t-11636 slice 3, Windows): `StartKept`. In order: the token's kind (decision 6: a value that is not a
+    /// primary token of this process closes the link, and nothing it names is closed); then, with the token ours and closed once on
+    /// every way out, the id and argv (`BadRequest`), the id free (`AgentExists`), room (`Failed`), a login to pass (`BadRequest`: none
+    /// can come beside a frame here). Then the agent is created suspended in a new kept job, its process and job (and terminal) are
+    /// duplicated into the node with the least access, and `SpawnedKept` names them. A start that cannot be exported is `Failed`; a
+    /// `SpawnedKept` that cannot be written closes the node's copies, ends the start and drops the link.
+    fn start_kept(&mut self, start: KeptStart, token: u64) {
+        let token = match agora_platform::KeptToken::import(token) {
+            Ok(t) => t,
+            Err(_) => {
+                eprintln!(
+                    "hold: start-kept refused (Malformed): its token is not a primary token here"
+                );
+                self.detach();
+                return;
+            }
+        };
+        let (agent, argv, pass) = match &start {
+            KeptStart::Terminal { start, pass_env } => {
+                (start.agent.clone(), &start.argv, pass_env.is_some())
+            }
+            KeptStart::Pipes(s) => (s.agent.clone(), &s.argv, false),
+        };
+        if !agent_id_fits(&agent) || argv.is_empty() || pass {
+            return self.refuse(Refusal::BadRequest);
+        }
+        if self.taken(&agent) {
+            return self.refuse(Refusal::AgentExists);
+        }
+        if !self.has_room() {
+            self.log_full("start-kept", &agent);
+            return self.refuse(Refusal::Failed);
+        }
+        let started = match &start {
+            KeptStart::Terminal { start, .. } => {
+                agora_platform::SuspendedStart::terminal(&pty_config(start, None), token)
+            }
+            KeptStart::Pipes(s) => {
+                let cwd = s.cwd.as_ref().map(PathBuf::from);
+                agora_platform::SuspendedStart::pipes(&s.argv, cwd.as_deref(), &s.env, token)
+            }
+        };
+        let started = match started {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("hold: start-kept {agent:?} refused (Failed): {e}");
+                return self.refuse(Refusal::Failed);
+            }
+        };
+        let sent = match self.node.as_mut() {
+            Some(n) => send_spawned_kept(&mut n.stream, &n.watch, &agent, &started),
+            None => return,
+        };
+        match sent {
+            Err(e) => {
+                eprintln!("hold: start-kept {agent:?} refused (Failed): its handles could not reach the node: {e}");
+                drop(started);
+                self.refuse(Refusal::Failed);
+            }
+            // agent-249's point 2: the node's copies were closed (the export's drop), the start ends (its drop), and the link goes.
+            Ok(false) => {
+                drop(started);
+                self.detach();
+            }
+            Ok(true) => self.kept.push(KeptStarting {
+                id: agent,
+                start: started,
+                since: Instant::now(),
+            }),
+        }
+    }
+
+    /// `Keep` of a kept start: resume, then a held agent, then `Ok` (agent-249's point 3). Nothing comes beside a frame here; a resume
+    /// that fails (its thread was not suspended exactly once) ends the start and is `Failed`, and the agent is in no list.
+    fn keep_kept(&mut self, i: usize, beside: Vec<TerminalHandle>) {
+        if !beside.is_empty() {
+            return self.refuse(Refusal::BadRequest);
+        }
+        let k = self.kept.swap_remove(i);
+        let agent = k.id;
+        match k.start.resume() {
+            Ok(agora_platform::Resumed::Terminal(term)) => {
+                self.had_agents = true;
+                self.agents.push(Agent {
+                    id: agent,
+                    term,
+                    reader: None,
+                    held: HeldBuffer::default(),
+                    snapshot: None,
+                    exit: None,
+                    eof: false,
+                    ending: None,
+                });
+                self.send(&Reply::Ok, None);
+            }
+            Ok(agora_platform::Resumed::Process(proc)) => {
+                self.had_agents = true;
+                self.keep_pipe_agent(agent, proc);
+            }
+            Err(e) => {
+                eprintln!("hold: keep {agent:?} refused (Failed): {e}");
+                self.refuse(Refusal::Failed);
+            }
+        }
+    }
+
     /// The node's link is gone. If its process ended too, every terminal is read into its buffer, so no agent blocks on a full
     /// terminal (decision 4). If it runs, it still has its copies of the terminals: it is watched, and the reads start when it ends.
     fn detach(&mut self) {
@@ -811,6 +953,8 @@ impl Holder {
         for mut s in std::mem::take(&mut self.starting) {
             agora_platform::end_started_step(&mut s.child);
         }
+        // Amendment D: an unkept start ends with its job. A kept one is a held agent by now and runs on (agent-249's point 1).
+        self.kept.clear();
         if !node.watch.ended() {
             self.departed.push(node.watch);
         }
@@ -895,7 +1039,7 @@ impl Holder {
     /// Whether one more agent may be kept (#983): every agent it keeps, terminal or pipe, running or ended and not yet released, is an
     /// entry of the one `List` reply, which must fit a frame. A start past it is `Failed`, and the node runs that agent itself.
     fn has_room(&self) -> bool {
-        self.agents.len() + self.pipes.len() + self.starting.len() < self.capacity
+        self.agents.len() + self.pipes.len() + self.starting.len() + self.kept.len() < self.capacity
     }
 
     /// Whether `id` names an agent the holder keeps or is starting.
@@ -903,10 +1047,16 @@ impl Holder {
         self.agents.iter().any(|a| a.id == id)
             || self.pipes.iter().any(|p| p.id == id)
             || self.starting.iter().any(|s| s.id == id)
+            || self.kept.iter().any(|k| k.id == id)
     }
 
     /// Ends and forgets the starting agent `id`, if there is one (ADR-0160 Amendment A).
     fn end_starting(&mut self, id: &str) -> bool {
+        // Amendment D: an unkept start ends with its job when dropped.
+        if let Some(i) = self.kept.iter().position(|k| k.id == id) {
+            self.kept.swap_remove(i);
+            return true;
+        }
         let Some(i) = self.starting.iter().position(|s| s.id == id) else {
             return false;
         };
@@ -1107,22 +1257,7 @@ impl Holder {
             self.log_full("start", &s.agent);
             return self.refuse(Refusal::Failed);
         }
-        let config = PtyConfig {
-            argv: s.argv.clone(),
-            cwd: s.cwd.as_ref().map(PathBuf::from),
-            env: s.env.clone(),
-            cols: s.cols,
-            rows: s.rows,
-            limits: agora_platform::ProcessLimits {
-                cpu_seconds: s.cpu_seconds,
-                memory_bytes: s.memory_bytes,
-            },
-            sandbox: None,
-            identity: None,
-            env_remove: s.env_remove.clone(),
-            pass: pass.cloned(),
-            spawned: None,
-        };
+        let config = pty_config(s, pass);
         let started = if terminal_agent {
             HeldTerminal::start_agent(&config)
         } else {
@@ -1398,6 +1533,52 @@ impl Holder {
     }
 }
 
+/// Amendment D: duplicates a kept start's handles into the node `watch` and writes `SpawnedKept` naming them. `Err`: they could not be
+/// duplicated (nothing was sent). `Ok(false)`: the frame could not be written, and the node's copies are closed again (the export's
+/// drop). `Ok(true)`: sent, and the copies are the node's.
+fn send_spawned_kept(
+    stream: &mut LocalStream,
+    watch: &ProcessWatch,
+    agent: &str,
+    started: &agora_platform::SuspendedStart,
+) -> std::io::Result<bool> {
+    let export = started.export_to(watch)?;
+    let reply = Reply::SpawnedKept {
+        agent: agent.to_string(),
+        pid: started.pid(),
+        process: export.process(),
+        job: export.job(),
+        job_name: started.job_name().to_string(),
+        terminal: export.terminal(),
+    };
+    if write_frame(stream, &reply.encode(), None).is_err() {
+        return Ok(false);
+    }
+    export.delivered();
+    Ok(true)
+}
+
+/// The terminal a held start asks for: its argv, folder, environment, size and limits as the request gives them. Every terminal start of
+/// the holder builds it here, a kept start's too (agent-249's point 7).
+fn pty_config(s: &StartRequest, pass: Option<&PassedFd>) -> PtyConfig {
+    PtyConfig {
+        argv: s.argv.clone(),
+        cwd: s.cwd.as_ref().map(PathBuf::from),
+        env: s.env.clone(),
+        cols: s.cols,
+        rows: s.rows,
+        limits: agora_platform::ProcessLimits {
+            cpu_seconds: s.cpu_seconds,
+            memory_bytes: s.memory_bytes,
+        },
+        sandbox: None,
+        identity: None,
+        env_remove: s.env_remove.clone(),
+        pass: pass.cloned(),
+        spawned: None,
+    }
+}
+
 /// The operational log line (stderr, `run/hold.log` when the node started the holder; not shown to a person) of a start refused with
 /// `Failed` at `step` (what failed), with `e`. The refusal on the link is frozen (`code`, `holder_version`) and cannot carry the reason,
 /// so it is said here: the error's kind and number, and whether the program and the folder exist now (a program missing for a moment,
@@ -1457,7 +1638,7 @@ fn refuse(stream: &mut LocalStream, code: Refusal) {
 mod tests {
     use super::*;
     use agora_node::holder_link::LINK_VERSION_PROOF;
-    use agora_node::holder_link::{KeptStart, LINK_VERSION_CONFINED, LINK_VERSION_KEPT};
+    use agora_node::holder_link::{LINK_VERSION_CONFINED, LINK_VERSION_KEPT};
 
     fn agent_with_output() -> Agent {
         let config = PtyConfig {
@@ -1534,6 +1715,7 @@ mod tests {
             LINK_VERSION_TERMINAL_AGENT,
             LINK_VERSION_VT,
             LINK_VERSION_CONFINED,
+            LINK_VERSION_KEPT,
         ] {
             let home = std::env::temp_dir().join(format!("agora-hold-v{version}-{me}"));
             let _ = std::fs::remove_dir_all(&home);
@@ -1716,7 +1898,10 @@ mod tests {
     #[test]
     fn a_kept_start_is_refused_in_order_and_the_link_kept() {
         use agora_node::holder_link::version_spoken;
-        assert!(!version_spoken(LINK_VERSION_KEPT), "slice 3 speaks it");
+        assert!(
+            version_spoken(LINK_VERSION_KEPT),
+            "every holder speaks 8 from slice 3"
+        );
         let home = std::env::temp_dir().join(format!("agora-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
@@ -2422,6 +2607,370 @@ mod tests {
             "the ended node is let go and the running one stays watched"
         );
         assert!(!holder.departed[0].ended());
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+/// ADR-0160 Amendment D (t-11636 slice 3): the Windows holder's kept start, in one process (this test is the node; its token comes
+/// from `agora_platform::token_for_tests`, restricted as the node makes one). agent-249's points are named where they are tested.
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod kept_tests {
+    use super::*;
+    use agora_node::holder_link::LINK_VERSION_KEPT;
+
+    /// One test of this module at a time: the token test reads the handle table, where a value closed and reused by another test's
+    /// handle would read as still open (agent-249's N1).
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn home(tag: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("agora-kept-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    /// A node connects, of link version 8, attached.
+    fn connect(holder: &mut Holder, home: &Path) -> LocalStream {
+        let node = agora_platform::local_connect(&socket_path(home)).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let stream = loop {
+            match holder.listener.accept() {
+                Ok(s) => break s,
+                Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+                Err(e) => panic!("accept: {e}"),
+            }
+        };
+        let me = std::process::id();
+        holder.node = Some(Node {
+            stream,
+            version: LINK_VERSION_KEPT,
+            watch: ProcessWatch::open(me, agora_platform::process_start_time(me).unwrap()).unwrap(),
+            attached: true,
+        });
+        node
+    }
+
+    fn ask(holder: &mut Holder, node: &mut LocalStream, request: &Request) -> Reply {
+        write_frame(node, &request.encode(), None).unwrap();
+        assert_eq!(holder.serve_node(), Some(false));
+        let (payload, _) = read_frame(node, Duration::from_secs(10)).unwrap().unwrap();
+        Reply::decode(&payload).unwrap()
+    }
+
+    fn env() -> Vec<(String, String)> {
+        std::env::vars().collect()
+    }
+
+    fn on_pipes(id: &str, script: &str) -> Request {
+        Request::StartKept {
+            start: KeptStart::Pipes(StartPipeRequest {
+                agent: id.into(),
+                argv: vec!["cmd.exe".into(), "/d".into(), "/c".into(), script.into()],
+                cwd: None,
+                env: env(),
+            }),
+            token: agora_platform::token_for_tests().unwrap(),
+        }
+    }
+
+    fn on_terminal(id: &str, script: &str) -> Request {
+        Request::StartKept {
+            start: KeptStart::Terminal {
+                start: StartRequest {
+                    agent: id.into(),
+                    argv: vec!["cmd.exe".into(), "/d".into(), "/c".into(), script.into()],
+                    env: env(),
+                    cols: 80,
+                    rows: 24,
+                    ..StartRequest::default()
+                },
+                pass_env: None,
+            },
+            token: agora_platform::token_for_tests().unwrap(),
+        }
+    }
+
+    /// The pid a `SpawnedKept` names, checked to be one, with the reference it carries.
+    fn spawned(reply: Reply, id: &str) -> (u32, Vec<u8>) {
+        match reply {
+            Reply::SpawnedKept {
+                agent,
+                pid,
+                job_name,
+                terminal,
+                ..
+            } => {
+                assert_eq!(agent, id);
+                assert!(
+                    agora_node::holder_link::kept_job_name_fits(&job_name),
+                    "{job_name}"
+                );
+                (pid, terminal)
+            }
+            other => panic!("not SpawnedKept: {other:?}"),
+        }
+    }
+
+    /// Whether the process `pid` ends within `ms`.
+    fn ends(pid: u32, ms: u64) -> bool {
+        let Some(start) = agora_platform::process_start_time(pid) else {
+            return true;
+        };
+        ProcessWatch::open(pid, start).map_or(true, |w| w.wait(Duration::from_millis(ms)))
+    }
+
+    /// Points 1 and 8: a kept agent on pipes runs once kept, its output comes through the pipe frames, and a link that closes then
+    /// leaves it running and held.
+    #[test]
+    fn a_kept_agent_on_pipes_runs_and_outlives_its_link() {
+        let _one = one_at_a_time();
+        let home = home("pipes");
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = connect(&mut holder, &home);
+        let (pid, terminal) = spawned(
+            ask(
+                &mut holder,
+                &mut node,
+                &on_pipes("k1", "echo kept& ping -n 30 127.0.0.1 >nul"),
+            ),
+            "k1",
+        );
+        assert!(terminal.is_empty());
+        assert_eq!(
+            ask(&mut holder, &mut node, &Request::List),
+            Reply::Agents(Vec::new()),
+            "a start is in no list"
+        );
+        assert!(!ends(pid, 300), "suspended, not ended");
+        assert_eq!(
+            ask(
+                &mut holder,
+                &mut node,
+                &Request::Keep { agent: "k1".into() }
+            ),
+            Reply::Ok
+        );
+        let end = Instant::now() + Duration::from_secs(15);
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        while !String::from_utf8_lossy(&out.concat()).contains("kept") {
+            assert!(Instant::now() < end, "its output came");
+            if let Reply::PipeData(d) = ask(
+                &mut holder,
+                &mut node,
+                &Request::PipeRead { agent: "k1".into() },
+            ) {
+                out.extend(d.fresh);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        holder.detach();
+        assert!(!ends(pid, 500), "a kept agent outlives its node's link");
+        assert!(holder.pipes.iter().any(|p| p.id == "k1"));
+        let _ = holder.pipes[0].proc.signal(HeldSignal::Kill);
+        assert!(ends(pid, 10_000));
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// N5: a kept terminal agent on a real pseudo-console carries a reference, runs once kept, and its exit code is listed.
+    #[test]
+    fn a_kept_terminal_agent_runs_on_its_console_once_kept() {
+        let _one = one_at_a_time();
+        let home = home("term");
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = connect(&mut holder, &home);
+        let (_pid, terminal) = spawned(
+            ask(
+                &mut holder,
+                &mut node,
+                &on_terminal("t1", "echo hi& exit 3"),
+            ),
+            "t1",
+        );
+        assert_eq!(terminal.len(), 17, "a terminal reference");
+        // The node's copies of the terminal's two ends: imported once, so they are closed with it.
+        drop(agora_platform::TerminalHandle::import(&terminal).unwrap());
+        assert_eq!(
+            ask(
+                &mut holder,
+                &mut node,
+                &Request::Keep { agent: "t1".into() }
+            ),
+            Reply::Ok
+        );
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            holder.reap();
+            let a = &holder.agents[0];
+            if let AgentState::Exited { code, .. } = a.state() {
+                assert_eq!(code, Some(3));
+                break;
+            }
+            assert!(Instant::now() < end, "it ends");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Points 1, 4 and 9: an unkept start ends when its link closes, on `Stop`, and at the timeout; each time its id and its room are
+    /// free again.
+    #[test]
+    fn an_unkept_start_ends_on_link_close_stop_and_timeout_and_frees_its_id() {
+        let _one = one_at_a_time();
+        let home = home("unkept");
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = connect(&mut holder, &home);
+        let script = "ping -n 30 127.0.0.1 >nul";
+        let (pid, _) = spawned(ask(&mut holder, &mut node, &on_pipes("u1", script)), "u1");
+        holder.detach();
+        assert!(ends(pid, 10_000), "the link closed before Keep");
+        assert!(holder.kept.is_empty() && !holder.taken("u1"));
+        let mut node = connect(&mut holder, &home);
+        let (pid, _) = spawned(ask(&mut holder, &mut node, &on_pipes("u1", script)), "u1");
+        let stopped = ask(
+            &mut holder,
+            &mut node,
+            &Request::Stop {
+                agent: "u1".into(),
+                force: false,
+            },
+        );
+        assert_eq!(stopped, Reply::Ok);
+        assert!(ends(pid, 10_000), "stopped before Keep");
+        let (pid, _) = spawned(ask(&mut holder, &mut node, &on_pipes("u1", script)), "u1");
+        holder.kept[0].since = Instant::now() - KEPT_START_TIMEOUT - Duration::from_secs(1);
+        holder.reap();
+        assert!(ends(pid, 10_000), "the timeout passed");
+        assert!(holder.kept.is_empty() && holder.has_room());
+        // agent-249's Q3: a `Keep` that comes after the timeout is answered as for an id nobody knows.
+        assert_eq!(
+            ask(
+                &mut holder,
+                &mut node,
+                &Request::Keep { agent: "u1".into() }
+            ),
+            Reply::Refused {
+                code: Refusal::UnknownAgent,
+                holder_version: LINK_VERSION
+            }
+        );
+        let (pid, _) = spawned(ask(&mut holder, &mut node, &on_pipes("u1", script)), "u1");
+        assert_eq!(
+            ask(&mut holder, &mut node, &on_pipes("u1", script)),
+            Reply::Refused {
+                code: Refusal::AgentExists,
+                holder_version: LINK_VERSION
+            },
+            "a starting id is taken"
+        );
+        drop(holder);
+        assert!(
+            ends(pid, 10_000),
+            "a holder that goes ends what it did not keep"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Point 5 and Q4: the token is closed once on every way out of a start that took it (a start made, `AgentExists`, room), and a
+    /// value that is no token is never closed (it may be a handle the holder holds for something else).
+    #[test]
+    fn the_token_is_closed_on_every_path_that_took_it_and_never_otherwise() {
+        let _one = one_at_a_time();
+        use std::os::windows::io::AsRawHandle;
+        let home = home("tokens");
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = connect(&mut holder, &home);
+        let with = |id: &str, token: u64| {
+            let Request::StartKept { start, .. } = on_pipes(id, "ping -n 30 127.0.0.1 >nul") else {
+                unreachable!()
+            };
+            Request::StartKept { start, token }
+        };
+        let open = agora_platform::handle_is_open_for_tests;
+        let t = agora_platform::token_for_tests().unwrap();
+        let (pid, _) = spawned(ask(&mut holder, &mut node, &with("c1", t)), "c1");
+        assert!(!open(t), "closed once the process exists");
+        let t = agora_platform::token_for_tests().unwrap();
+        assert!(matches!(
+            ask(&mut holder, &mut node, &with("c1", t)),
+            Reply::Refused {
+                code: Refusal::AgentExists,
+                ..
+            }
+        ));
+        assert!(!open(t), "closed on AgentExists");
+        holder.capacity = holder.kept.len();
+        let t = agora_platform::token_for_tests().unwrap();
+        assert!(matches!(
+            ask(&mut holder, &mut node, &with("c2", t)),
+            Reply::Refused {
+                code: Refusal::Failed,
+                ..
+            }
+        ));
+        assert!(!open(t), "closed when there is no room");
+        holder.capacity = MAX_HELD_AGENTS;
+        let file = std::fs::File::create(home.join("not-a-token")).unwrap();
+        let v = file.as_raw_handle() as u64;
+        write_frame(&mut node, &with("c3", v).encode(), None).unwrap();
+        assert_eq!(holder.serve_node(), Some(false));
+        assert!(holder.node.is_none(), "the link closed");
+        assert!(open(v), "a value that is no token is never closed");
+        drop(file);
+        assert!(ends(pid, 10_000), "the closed link ended the unkept start");
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Decision 6: a token value that is not a primary token closes the link, and nothing starts.
+    #[test]
+    fn a_kept_start_with_no_token_closes_the_link() {
+        let _one = one_at_a_time();
+        let home = home("token");
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let mut node = connect(&mut holder, &home);
+        let Request::StartKept { start, .. } = on_pipes("b1", "exit 0") else {
+            unreachable!()
+        };
+        write_frame(
+            &mut node,
+            &Request::StartKept {
+                start,
+                token: 0x1234,
+            }
+            .encode(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(holder.serve_node(), Some(false));
+        assert!(holder.node.is_none() && holder.kept.is_empty());
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Point 2: a `SpawnedKept` that cannot be written ends the start (and closes the node's copies) and drops the link.
+    #[test]
+    fn a_kept_start_whose_answer_cannot_go_ends() {
+        let _one = one_at_a_time();
+        let home = home("lost");
+        let mut holder = Holder::open(&home, Box::new(|_| None)).unwrap();
+        let node = connect(&mut holder, &home);
+        drop(node);
+        let Request::StartKept { start, token } = on_pipes("l1", "ping -n 30 127.0.0.1 >nul")
+        else {
+            unreachable!()
+        };
+        holder.start_kept(start, token);
+        assert!(holder.node.is_none() && holder.kept.is_empty());
         drop(holder);
         let _ = std::fs::remove_dir_all(&home);
     }

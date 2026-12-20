@@ -43,8 +43,9 @@ pub const LINK_VERSION_VT: u16 = 6;
 pub const LINK_VERSION_CONFINED: u16 = 7;
 /// ADR-0160 Amendment D: version 7 plus the kept confined start on Windows: `StartKept` (21), answered `SpawnedKept` (78), then `Keep`.
 /// Every handle a frame names was put in the receiver's table by the sender (`docs/specs/holder-link.md`, "Kept confined start").
-/// Slice 2 of t-11636 adds the frames and their refusals only: no build speaks this version until the holder can do the start
-/// (slice 3), so [`version_spoken`] leaves it out and a holder answers `Hello(8)` `Refused(VersionMismatch)`.
+/// Spoken on every system from slice 3 of t-11636, when the Windows holder makes the start: a holder anywhere else answers
+/// `StartKept` [`Refusal::NotHere`]. (Slice 2 added the frames without speaking the version, so no holder that agreed 8 ever answered
+/// `NotHere` to a start whose token the node had already pushed into it.)
 pub const LINK_VERSION_KEPT: u16 = 8;
 
 /// The start of every kept job's name; 32 lowercase hex digits follow (`agora_platform`'s `new_kept_job`).
@@ -71,6 +72,7 @@ pub fn version_spoken(v: u16) -> bool {
         || v == LINK_VERSION_TERMINAL_AGENT
         || v == LINK_VERSION_VT
         || v == LINK_VERSION_CONFINED
+        || v == LINK_VERSION_KEPT
 }
 
 /// Whether a link of version `v` asks the holder's proof (ADR-0137): 3 and every later version.
@@ -1784,7 +1786,12 @@ impl Client {
     /// Connects and says hello with the newest version this build speaks; a holder that answers `VersionMismatch` with an older
     /// version of its own (one built before ADR-0093) is greeted again with that one.
     pub fn connect(socket: &Path) -> Result<Self, LinkError> {
-        // ADR-0160 Amendment A: version 7 first; a holder of 6 or older refuses it and is greeted down the same chain as before.
+        // ADR-0160 Amendment D: version 8 first; a holder of 7 or older refuses it and is greeted down the same chain as before.
+        match Self::connect_with_version(socket, LINK_VERSION_KEPT) {
+            Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_KEPT => {}
+            other => return other,
+        }
+        // ADR-0160 Amendment A: version 7 next; a holder of 6 or older refuses it and is greeted down the same chain as before.
         match Self::connect_with_version(socket, LINK_VERSION_CONFINED) {
             Err(LinkError::Refused(Refusal::VersionMismatch, v)) if v < LINK_VERSION_CONFINED => {}
             other => return other,
@@ -2527,6 +2534,7 @@ mod holder_identity_tests {
                     .map(|(p, _)| Request::decode(&p).unwrap())
             };
             for version in [
+                LINK_VERSION_KEPT,
                 LINK_VERSION_CONFINED,
                 LINK_VERSION_VT,
                 LINK_VERSION_TERMINAL_AGENT,
@@ -2711,10 +2719,10 @@ mod holder_identity_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hold.sock");
         let listener = agora_platform::local_listen(&path).unwrap();
-        // The node offers versions 7, 6, 5, 4 and 3, and stops there.
+        // The node offers versions 8, 7, 6, 5, 4 and 3, and stops there.
         let serve = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for _ in 0..5 {
+            for _ in 0..6 {
                 let mut s = listener.accept().unwrap();
                 let (payload, _) = read_frame(&mut s, Duration::from_secs(10))
                     .unwrap()
@@ -2751,6 +2759,7 @@ mod holder_identity_tests {
         assert_eq!(
             seen,
             [
+                LINK_VERSION_KEPT,
                 LINK_VERSION_CONFINED,
                 LINK_VERSION_VT,
                 LINK_VERSION_TERMINAL_AGENT,
@@ -2799,7 +2808,7 @@ mod confined_tests {
     #[test]
     fn version_7_is_spoken_and_its_frames_round_trip() {
         assert!(version_spoken(LINK_VERSION_CONFINED));
-        assert!(!version_spoken(LINK_VERSION_CONFINED + 1));
+        assert!(!version_spoken(LINK_VERSION_KEPT + 1));
         assert!(proof_asked(LINK_VERSION_CONFINED));
         for r in [
             step(StepMode::Terminal),

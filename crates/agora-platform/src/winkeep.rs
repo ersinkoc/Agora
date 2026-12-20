@@ -173,9 +173,11 @@ pub(crate) fn start_suspended(
             output,
             error,
         } => {
-            let mut list = vec![input];
-            for h in [output, error] {
-                if !list.contains(&h) {
+            // A stream that is none (no handle: the holder has no standard error) is not inherited; the child gets none there, as a
+            // child of the standard library's `Stdio::inherit` does.
+            let mut list = Vec::new();
+            for h in [input, output, error] {
+                if !h.is_null() && h != INVALID_HANDLE_VALUE && !list.contains(&h) {
                     list.push(h);
                 }
             }
@@ -281,7 +283,15 @@ pub(crate) fn start_suspended(
                 null(),
                 null(),
                 i32::from(!inherited.is_empty()),
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                EXTENDED_STARTUPINFO_PRESENT
+                    | CREATE_UNICODE_ENVIRONMENT
+                    | CREATE_SUSPENDED
+                    // A console program on pipes never opens a window, as the holder's other programs on pipes.
+                    | if matches!(stdio, KeptStdio::Pipes { .. }) {
+                        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
+                    } else {
+                        0
+                    },
                 environment.as_ptr().cast(),
                 cwd.map_or(null(), <[u16]>::as_ptr),
                 &si.StartupInfo,
@@ -664,6 +674,338 @@ fn threads(pid: u32) -> Result<Threads, KeptStartRefusal> {
     Ok(Threads::One)
 }
 
+/// t-11636 slice 3 (ADR-0160 Amendment D decision 6): a token the node put in this process's table for one kept start, checked to be a
+/// primary token before anything uses it. Owned from then on, and closed once, when dropped: after the process exists, or when the start
+/// fails or is refused. A value that fails the check is not owned, and nothing it names is closed (it may name a handle this process
+/// holds for something else).
+pub struct KeptToken(crate::winconfine::Token);
+
+impl std::fmt::Debug for KeptToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeptToken")
+    }
+}
+
+impl KeptToken {
+    /// The token `value` names in this process, if it is one and primary.
+    pub fn import(value: u64) -> io::Result<Self> {
+        use windows_sys::Win32::Security::{TokenPrimary, TokenType, TOKEN_TYPE};
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "token");
+        let v = usize::try_from(value).map_err(|_| invalid())?;
+        if v == 0 || v as HANDLE == INVALID_HANDLE_VALUE {
+            return Err(invalid());
+        }
+        let mut kind: TOKEN_TYPE = 0;
+        let mut got = 0u32;
+        // SAFETY: reads the type of the object `v` names, if it is a token this process may query; any other value fails the call.
+        let ok = unsafe {
+            GetTokenInformation(
+                v as HANDLE,
+                TokenType,
+                (&mut kind as *mut TOKEN_TYPE).cast(),
+                std::mem::size_of::<TOKEN_TYPE>() as u32,
+                &mut got,
+            )
+        } != 0;
+        if !ok || kind != TokenPrimary {
+            return Err(invalid());
+        }
+        Ok(Self(crate::winconfine::Token(v as HANDLE)))
+    }
+}
+
+/// t-11636 slice 3: a kept start the holder made (decision 1 of Amendment C), its agent created suspended in a new kept job, waiting
+/// for the node's check and `Keep`. Dropped before [`Self::resume`], it ends with its job (`TerminateJobObject`): an unkept start never
+/// runs, whatever handles to the job others still hold.
+pub struct SuspendedStart {
+    suspended: Option<Suspended>,
+    console: Option<crate::conpty::KeptConsole>,
+    /// Pipes: the holder's ends of the agent's input and output.
+    pipes: Option<(
+        std::os::windows::io::OwnedHandle,
+        std::os::windows::io::OwnedHandle,
+    )>,
+    job: Option<KeptJob>,
+    pid: u32,
+}
+
+/// What a kept start is once it runs.
+pub enum Resumed {
+    Terminal(crate::conpty::HeldTerminal),
+    Process(crate::winhold::HeldProcess),
+}
+
+impl SuspendedStart {
+    /// A terminal agent: `config`'s program on a new pseudo-console, its command line, environment and folder made as every held
+    /// terminal's (`conpty::command_line`, `held_environment`, `wide_cwd`), its job given the request's limits. `token` is closed once
+    /// the process exists, or the start failed.
+    pub fn terminal(config: &crate::PtyConfig, token: KeptToken) -> io::Result<Self> {
+        let mut command_line = crate::conpty::command_line(config)?;
+        let environment = crate::conpty::held_environment(config);
+        let cwd = crate::conpty::wide_cwd(config);
+        let job = new_kept_job()?;
+        set_limits(&job, &crate::conpty::terminal_limits(config))?;
+        let console = crate::conpty::KeptConsole::new(config)?;
+        let suspended = {
+            let _turn = crate::conpty::console_start();
+            start_suspended(
+                (token.0).0,
+                &job,
+                &mut command_line,
+                &environment,
+                cwd.as_deref(),
+                KeptStdio::Console(console.hpc()),
+            )?
+        };
+        drop(token);
+        let pid = suspended.pid;
+        Ok(Self {
+            suspended: Some(suspended),
+            console: Some(console),
+            pipes: None,
+            job: Some(job),
+            pid,
+        })
+    }
+
+    /// An agent on pipes: `argv` in `cwd` with exactly `env` (and a default `TERM`, as a terminal's), its standard error the holder's
+    /// own where it has one and nothing otherwise.
+    pub fn pipes(
+        argv: &[String],
+        cwd: Option<&std::path::Path>,
+        env: &[(String, String)],
+        token: KeptToken,
+    ) -> io::Result<Self> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        let mut config = crate::PtyConfig::new(argv.to_vec());
+        config.cwd = cwd.map(std::path::Path::to_path_buf);
+        config.env = env.to_vec();
+        if config.argv.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "argv is empty"));
+        }
+        let mut command_line = crate::conpty::command_line(&config)?;
+        let environment = crate::conpty::held_environment(&config);
+        let wide_cwd = crate::conpty::wide_cwd(&config);
+        let job = new_kept_job()?;
+        let (in_read, in_write) = pipe()?;
+        let (out_read, out_write) = pipe()?;
+        // The holder's own standard error, as `HeldProcess::start` gives its programs (`Stdio::inherit`): none when it has none.
+        // SAFETY: plain call.
+        let error = unsafe {
+            windows_sys::Win32::System::Console::GetStdHandle(
+                windows_sys::Win32::System::Console::STD_ERROR_HANDLE,
+            )
+        };
+        let suspended = start_suspended(
+            (token.0).0,
+            &job,
+            &mut command_line,
+            &environment,
+            wide_cwd.as_deref(),
+            KeptStdio::Pipes {
+                input: in_read.0,
+                output: out_write.0,
+                error,
+            },
+        )?;
+        drop(token);
+        // The child has its copies; the holder keeps only its own ends.
+        drop((in_read, out_write));
+        let pid = suspended.pid;
+        let own = |h: Handle| {
+            let raw = h.0;
+            std::mem::forget(h);
+            // SAFETY: a handle this process owns, given up by `h` just above, so it is closed once, by the owned handle.
+            unsafe { OwnedHandle::from_raw_handle(raw.cast()) }
+        };
+        Ok(Self {
+            suspended: Some(suspended),
+            console: None,
+            pipes: Some((own(in_write), own(out_read))),
+            job: Some(job),
+            pid,
+        })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The kept job's name, recorded for the node's readings and take-up (Amendment C decision 5).
+    pub fn job_name(&self) -> &str {
+        self.job.as_ref().map_or("", |j| j.name.as_str())
+    }
+
+    /// Amendment D decision 5: the process and the job duplicated into the node `peer`, with the least access its check needs (the
+    /// process: query and wait; the job: query), never the right to end either; and for a terminal, its two pipe ends as a reference.
+    /// Until [`ExportedKept::delivered`], dropping the export closes all of them in the node again.
+    pub fn export_to<'a>(&self, peer: &'a crate::ProcessWatch) -> io::Result<ExportedKept<'a>> {
+        use windows_sys::Win32::System::Threading::{
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        };
+        let (Some(s), Some(job)) = (self.suspended.as_ref(), self.job.as_ref()) else {
+            return Err(io::Error::other("not suspended"));
+        };
+        let theirs = peer.process();
+        let mut export = ExportedKept {
+            peer,
+            values: Vec::new(),
+            process: 0,
+            job: 0,
+            terminal: None,
+        };
+        export.process = theirs.duplicate_into_with(
+            s.process.0,
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+        )? as u64;
+        export.values.push(export.process as usize);
+        export.job = theirs.duplicate_into_with(job.handle.0, JOB_OBJECT_QUERY)? as u64;
+        export.values.push(export.job as usize);
+        if let Some(console) = self.console.as_ref() {
+            export.terminal = Some(console.terminal()?.export_to(peer)?);
+        }
+        Ok(export)
+    }
+
+    /// Lets the agent run (the node's `Keep`): its thread must have been suspended exactly once ([`Suspended::resume`]); on any failure
+    /// the start ends with its job. From here on it is an ordinary held agent, whose job ends with the holder.
+    pub fn resume(mut self) -> io::Result<Resumed> {
+        let suspended = self
+            .suspended
+            .take()
+            .ok_or_else(|| io::Error::other("not suspended"))?;
+        let job = self.job.take().ok_or_else(|| io::Error::other("no job"))?;
+        // A failed resume ends the process here (the drop of `suspended`), while `job` still holds the job.
+        let process = suspended.resume()?;
+        let job = job.handle;
+        if let Some(console) = self.console.take() {
+            return console
+                .into_held(process, job, self.pid)
+                .map(Resumed::Terminal);
+        }
+        let (stdin, stdout) = self
+            .pipes
+            .take()
+            .ok_or_else(|| io::Error::other("no pipes"))?;
+        Ok(Resumed::Process(crate::winhold::HeldProcess::from_kept(
+            process, self.pid, job, stdin, stdout,
+        )))
+    }
+}
+
+impl Drop for SuspendedStart {
+    fn drop(&mut self) {
+        // The process first (ended with its job, which `job` still holds), then the console and the pipes, then the job's handle.
+        drop(self.suspended.take());
+        drop(self.console.take());
+        drop(self.pipes.take());
+        drop(self.job.take());
+    }
+}
+
+/// Test-only, for the holder's tests (never called outside them): a primary token of this process only, restricted as the node makes
+/// one for a confined agent (a new agent SID, `Everyone` and `Users`, at Low), left in this process's table as a value for `StartKept`
+/// to name.
+#[doc(hidden)]
+pub fn token_for_tests() -> io::Result<u64> {
+    let agent = crate::winconfine::random_sid_string()?;
+    // SAFETY: the pseudo handle of this process.
+    let token = crate::winconfine::restricted_token_from(
+        unsafe { GetCurrentProcess() },
+        &crate::winconfine::Sid::from_string(&agent)?,
+        None,
+    )?;
+    let value = token.0 as u64;
+    std::mem::forget(token);
+    Ok(value)
+}
+
+/// Test-only, for the holder's tests (agent-249's Q4): whether `value` names an open handle in this process's table. Reads the table
+/// only. A value closed and then reused for a handle another thread opened meanwhile reads as open, so a check that a handle was
+/// closed belongs in a test whose module runs one test at a time and that opens nothing else in between.
+#[doc(hidden)]
+pub fn handle_is_open_for_tests(value: u64) -> bool {
+    let Ok(v) = usize::try_from(value) else {
+        return false;
+    };
+    let mut flags = 0u32;
+    // SAFETY: reads the handle table only; a value that is no handle fails.
+    unsafe { GetHandleInformation(v as HANDLE, &mut flags) != 0 }
+}
+
+/// A kept start's handles duplicated into the node for one frame ([`SuspendedStart::export_to`]).
+pub struct ExportedKept<'a> {
+    peer: &'a crate::ProcessWatch,
+    /// What to close in the node if the frame never goes; empty once delivered.
+    values: Vec<usize>,
+    process: u64,
+    job: u64,
+    terminal: Option<crate::conpty::ExportedTerminal<'a>>,
+}
+
+impl ExportedKept<'_> {
+    pub fn process(&self) -> u64 {
+        self.process
+    }
+
+    pub fn job(&self) -> u64 {
+        self.job
+    }
+
+    /// The terminal reference for the frame, or nothing (pipes).
+    pub fn terminal(&self) -> Vec<u8> {
+        self.terminal
+            .as_ref()
+            .map_or_else(Vec::new, |t| t.bytes().to_vec())
+    }
+
+    /// The frame went out: the node owns every duplicate now.
+    pub fn delivered(mut self) {
+        self.values.clear();
+        if let Some(t) = self.terminal.take() {
+            t.delivered();
+        }
+    }
+}
+
+impl Drop for ExportedKept<'_> {
+    fn drop(&mut self) {
+        for v in self.values.drain(..) {
+            let _ = self.peer.process().close_theirs(v);
+        }
+    }
+}
+
+/// `JOB_OBJECT_QUERY` (winnt.h).
+const JOB_OBJECT_QUERY: u32 = 0x0004;
+
+/// Sets `info` on the kept job `job` (a terminal's limits; kill-on-close and no breakaway stay, as decision 2 checks).
+fn set_limits(job: &KeptJob, info: &JOBOBJECT_EXTENDED_LIMIT_INFORMATION) -> io::Result<()> {
+    // SAFETY: `info` is the structure the class names, with its size.
+    if unsafe {
+        SetInformationJobObject(
+            job.handle.0,
+            JobObjectExtendedLimitInformation,
+            (info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
+/// A new anonymous pipe: its read end, then its write end, neither inheritable.
+fn pipe() -> io::Result<(Handle, Handle)> {
+    let (mut r, mut w) = (null_mut(), null_mut());
+    // SAFETY: out pointers; no security attributes, so neither end is inheritable.
+    if unsafe { windows_sys::Win32::System::Pipes::CreatePipe(&mut r, &mut w, null(), 0) } == 0 {
+        return Err(last_error());
+    }
+    Ok((Handle(r), Handle(w)))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -975,5 +1317,221 @@ mod tests {
         ));
         drop(tx);
         let _ = other.join();
+    }
+
+    // ----- t-11636 slice 3: the kept start the holder makes -----
+
+    /// The node's side in one process: this process watched as the node, and a token as the node makes it, put in "the holder's"
+    /// table (this process's) as a value.
+    fn me() -> crate::ProcessWatch {
+        let pid = std::process::id();
+        crate::ProcessWatch::open(pid, crate::process_start_time(pid).unwrap()).unwrap()
+    }
+
+    fn kept_token() -> (KeptToken, Vec<String>) {
+        let (token, plan) = token_and_plan();
+        let value = token.0 as u64;
+        // The value is the import's from now on.
+        std::mem::forget(token);
+        (KeptToken::import(value).unwrap(), plan)
+    }
+
+    fn handle_is_open(h: HANDLE) -> bool {
+        let mut flags = 0u32;
+        // SAFETY: reads the handle table only.
+        unsafe { GetHandleInformation(h, &mut flags) != 0 }
+    }
+
+    fn wait(h: HANDLE, ms: u32) -> bool {
+        // SAFETY: a handle with SYNCHRONIZE, or a value that fails the wait.
+        unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(h, ms) == 0 }
+    }
+
+    fn env() -> Vec<(String, String)> {
+        std::env::vars().collect()
+    }
+
+    /// Decision 6: only a primary token is taken. A pipe, an impersonation token and nonsense are refused, and the value is not
+    /// closed (it may be a handle this process holds for something else).
+    #[test]
+    fn only_a_primary_token_is_imported_and_a_refused_value_is_not_closed() {
+        use windows_sys::Win32::Security::{
+            DuplicateTokenEx, SecurityImpersonation, TokenImpersonation, TOKEN_ALL_ACCESS,
+        };
+        let (r, _w) = pipes();
+        assert!(KeptToken::import(r.0 as u64).is_err());
+        assert!(handle_is_open(r.0), "a refused value is never closed");
+        let (token, _) = token_and_plan();
+        let mut imp: HANDLE = null_mut();
+        // SAFETY: a live token and an out pointer.
+        assert_ne!(
+            unsafe {
+                DuplicateTokenEx(
+                    token.0,
+                    TOKEN_ALL_ACCESS,
+                    null(),
+                    SecurityImpersonation,
+                    TokenImpersonation,
+                    &mut imp,
+                )
+            },
+            0
+        );
+        let imp = crate::winconfine::Token(imp);
+        assert!(KeptToken::import(imp.0 as u64).is_err());
+        assert!(handle_is_open(imp.0));
+        for v in [0u64, u64::MAX, 0x1234_5678] {
+            assert!(KeptToken::import(v).is_err());
+        }
+        let value = token.0;
+        std::mem::forget(token);
+        let kept = KeptToken::import(value as u64).unwrap();
+        drop(kept);
+        assert!(
+            !handle_is_open(value),
+            "an imported token is closed once, when dropped"
+        );
+    }
+
+    /// Point 6: the node's copies can query and wait, never end the start; decision 2's check passes on exactly those copies. An
+    /// unkept start that is dropped ends (its process is seen to end through the node's copy).
+    #[test]
+    fn a_kept_start_is_exported_with_least_rights_and_an_unkept_one_ends() {
+        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+        let (token, plan) = kept_token();
+        let s = SuspendedStart::pipes(
+            &["cmd.exe".into(), "/d".into(), "/c".into(), "exit 4".into()],
+            None,
+            &env(),
+            token,
+        )
+        .unwrap();
+        assert!(kept_job_name_ok(s.job_name()));
+        let node = me();
+        let export = s.export_to(&node).unwrap();
+        assert!(export.terminal().is_empty());
+        let (process, job) = (export.process() as HANDLE, export.job() as HANDLE);
+        // SAFETY: the node's copies (this process's), duplicated with query and wait access only.
+        unsafe {
+            assert_eq!(TerminateProcess(process, 1), 0);
+            assert_eq!(GetLastError(), ERROR_ACCESS_DENIED);
+            assert_eq!(TerminateJobObject(job, 1), 0);
+            assert_eq!(GetLastError(), ERROR_ACCESS_DENIED);
+        }
+        check_kept_start(process, job, &plan).unwrap();
+        assert!(!wait(process, 300), "suspended until kept");
+        export.delivered();
+        drop(s);
+        assert!(wait(process, 10_000), "an unkept start ends when dropped");
+        // SAFETY: the node's own copies, closed once.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(process);
+            windows_sys::Win32::Foundation::CloseHandle(job);
+        }
+    }
+
+    fn kept_job_name_ok(name: &str) -> bool {
+        name.len() == 17 + 32
+            && name.starts_with("Local\\agora-keep-")
+            && name[17..]
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+
+    /// An export that is not delivered closes the node's copies again (agent-249's point 2, the platform half).
+    #[test]
+    fn an_undelivered_export_leaves_nothing_in_the_node() {
+        let (token, _) = kept_token();
+        let s = SuspendedStart::pipes(
+            &["cmd.exe".into(), "/d".into(), "/c".into(), "exit 0".into()],
+            None,
+            &env(),
+            token,
+        )
+        .unwrap();
+        let node = me();
+        let export = s.export_to(&node).unwrap();
+        let (process, job) = (export.process() as HANDLE, export.job() as HANDLE);
+        assert!(handle_is_open(process) && handle_is_open(job));
+        drop(export);
+        assert!(!handle_is_open(process) && !handle_is_open(job));
+    }
+
+    /// Point 8: a kept agent on pipes runs only once resumed, and its output comes through the holder's ends.
+    #[test]
+    fn a_kept_agent_on_pipes_runs_once_resumed() {
+        use std::io::Read;
+        let (token, _) = kept_token();
+        let s = SuspendedStart::pipes(
+            &[
+                "cmd.exe".into(),
+                "/d".into(),
+                "/c".into(),
+                "echo kept& exit 5".into(),
+            ],
+            None,
+            &env(),
+            token,
+        )
+        .unwrap();
+        let Resumed::Process(mut p) = s.resume().unwrap() else {
+            panic!("pipes resume as a process");
+        };
+        let (stdin, mut stdout) = p.take_io().unwrap();
+        drop(stdin);
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).unwrap();
+        assert!(out.contains("kept"), "{out:?}");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = p.try_wait().unwrap() {
+                break s;
+            }
+            assert!(std::time::Instant::now() < end, "it ends");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(status.code, Some(5));
+    }
+
+    /// N5 (agent-249): a kept terminal agent on a real pseudo-console: nothing is written before it is resumed, its output comes
+    /// through the console after, and its exit code is read.
+    #[test]
+    fn a_kept_terminal_agent_runs_on_its_console_once_resumed() {
+        let (token, _) = kept_token();
+        let mut config = crate::PtyConfig::new(vec![
+            "cmd.exe".into(),
+            "/d".into(),
+            "/c".into(),
+            "echo on-console& exit 3".into(),
+        ]);
+        config.env = env();
+        let s = SuspendedStart::terminal(&config, token).unwrap();
+        let node = me();
+        let export = s.export_to(&node).unwrap();
+        assert_eq!(export.terminal().len(), 17, "a terminal reference");
+        let process = export.process() as HANDLE;
+        export.delivered();
+        assert!(!wait(process, 300), "suspended until kept");
+        let Resumed::Terminal(mut t) = s.resume().unwrap() else {
+            panic!("a terminal resumes as a terminal");
+        };
+        let mut seen = crate::held::HeldBuffer::default();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let status = loop {
+            let ended = t.drain(&mut seen).unwrap();
+            if let Some(s) = t.try_wait().unwrap() {
+                if ended || std::time::Instant::now() > end {
+                    break s;
+                }
+            }
+            assert!(std::time::Instant::now() < end, "it ends");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let text = String::from_utf8_lossy(&seen.clone().into_vec()).into_owned();
+        assert!(text.contains("on-console"), "{text:?}");
+        assert_eq!(status.code, Some(3));
+        // SAFETY: the node's own copy, closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(process) };
     }
 }

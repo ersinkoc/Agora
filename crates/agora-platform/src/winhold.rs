@@ -107,6 +107,30 @@ impl OtherProcess {
         Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
     }
 
+    /// t-11636 slice 3 (ADR-0160 Amendment D): duplicates `handle` into the other process with only `access`, not inheritable. A
+    /// handle given less than its source's access cannot do more there (agent-249's point 6: the node's copies of a kept start's process
+    /// and job can query and wait, never end it). Returns the value the other process uses; it owns that handle from now on.
+    pub(crate) fn duplicate_into_with(&self, handle: HANDLE, access: u32) -> io::Result<usize> {
+        let mut theirs: HANDLE = null_mut();
+        // SAFETY: `handle` is live in this process; `self.handle` has PROCESS_DUP_HANDLE; valid out pointer; no DUPLICATE_SAME_ACCESS,
+        // so `access` is what the copy gets.
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                handle,
+                self.handle,
+                &mut theirs,
+                access,
+                0,
+                0,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(theirs as usize)
+    }
+
     /// Duplicates `handle` (of this process) into the other process, with the same access, not inheritable. Returns the value the
     /// other process uses; it owns that handle from now on.
     pub(crate) fn duplicate_into(&self, handle: HANDLE) -> io::Result<usize> {
@@ -176,10 +200,59 @@ impl Drop for OtherProcess {
 /// own (the holder's log).
 #[derive(Debug)]
 pub struct HeldProcess {
-    child: std::process::Child,
+    child: Leader,
     job: JobHandle,
     io: Option<(std::process::ChildStdin, std::process::ChildStdout)>,
     exit: Option<crate::ExitStatus>,
+}
+
+/// The process a [`HeldProcess`] runs: one the standard library started, or one created suspended in a kept job and resumed on the
+/// node's `Keep` (t-11636 slice 3), which the standard library cannot own.
+#[derive(Debug)]
+enum Leader {
+    Std(std::process::Child),
+    Kept {
+        process: crate::conpty::Handle,
+        pid: u32,
+    },
+}
+
+impl Leader {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            Self::Kept { pid, .. } => *pid,
+        }
+    }
+
+    /// Its exit code once it ended, without waiting.
+    fn try_wait(&mut self) -> io::Result<Option<Option<i32>>> {
+        match self {
+            Self::Std(c) => Ok(c.try_wait()?.map(|s| s.code())),
+            Self::Kept { process, .. } => Ok(kept_exit(process.0, 0)),
+        }
+    }
+
+    /// Waits for its end (a few seconds at most for a kept one, which its job's end has already ended) and gives its code.
+    fn wait(&mut self) -> Option<i32> {
+        match self {
+            Self::Std(c) => c.wait().ok().and_then(|s| s.code()),
+            Self::Kept { process, .. } => kept_exit(process.0, 5_000).flatten(),
+        }
+    }
+}
+
+/// The exit code of the process behind `process` once it ended within `ms`: `Some(code)`; `None` while it runs.
+fn kept_exit(process: HANDLE, ms: u32) -> Option<Option<i32>> {
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    // SAFETY: a live process handle with SYNCHRONIZE.
+    if unsafe { WaitForSingleObject(process, ms) } != WAIT_OBJECT_0 {
+        return None;
+    }
+    let mut code = 0u32;
+    // SAFETY: a live process handle and an out pointer.
+    let ok = unsafe { GetExitCodeProcess(process, &mut code) } != 0;
+    Some(ok.then_some(code as i32))
 }
 
 /// An owned job object handle.
@@ -300,11 +373,34 @@ impl HeldProcess {
             return Err(io::Error::other("pipes missing"));
         };
         Ok(Self {
-            child,
+            child: Leader::Std(child),
             job,
             io: Some(io),
             exit: None,
         })
+    }
+
+    /// t-11636 slice 3: the program a kept start created suspended in `job` and that now runs, with the holder's ends of its input and
+    /// output, as [`Self::start`]'s from here on.
+    pub(crate) fn from_kept(
+        process: crate::conpty::Handle,
+        pid: u32,
+        job: crate::conpty::Handle,
+        stdin: std::os::windows::io::OwnedHandle,
+        stdout: std::os::windows::io::OwnedHandle,
+    ) -> Self {
+        let raw = job.0;
+        // The job's one handle moves into the `JobHandle`, which closes it once.
+        std::mem::forget(job);
+        Self {
+            child: Leader::Kept { process, pid },
+            job: JobHandle(raw),
+            io: Some((
+                std::process::ChildStdin::from(stdin),
+                std::process::ChildStdout::from(stdout),
+            )),
+            exit: None,
+        }
     }
 
     /// The pipes, once: the agent's input and output.
@@ -342,13 +438,10 @@ impl HeldProcess {
     pub fn try_wait(&mut self) -> io::Result<Option<crate::ExitStatus>> {
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
         if self.exit.is_none() {
-            if let Some(s) = self.child.try_wait()? {
+            if let Some(code) = self.child.try_wait()? {
                 // SAFETY: a live job handle; its leader has ended, so only what it left behind is ended here.
                 unsafe { TerminateJobObject(self.job.0, 1) };
-                self.exit = Some(crate::ExitStatus {
-                    code: s.code(),
-                    signal: None,
-                });
+                self.exit = Some(crate::ExitStatus { code, signal: None });
             }
         }
         Ok(self.exit)
@@ -357,7 +450,7 @@ impl HeldProcess {
     /// Ends the agent's whole job and waits for its process, so nothing is left of it.
     pub fn kill_and_reap(&mut self) {
         let _ = self.signal(crate::held::HeldSignal::Kill);
-        let code = self.child.wait().ok().and_then(|s| s.code());
+        let code = self.child.wait();
         self.exit = Some(crate::ExitStatus { code, signal: None });
     }
 }

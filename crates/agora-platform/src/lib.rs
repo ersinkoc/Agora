@@ -29,6 +29,8 @@ mod hook_grant_record;
 mod listeners;
 #[cfg(not(unix))]
 mod nohold;
+#[cfg(not(windows))]
+mod nokeep;
 #[cfg(any(windows, test))]
 mod session_hook;
 #[cfg(unix)]
@@ -129,10 +131,18 @@ pub use nohold::{
     held_pty, ExportedTerminal, HeldProcess, HeldTerminal, ProcessWatch, TerminalHandle,
     TerminalReader,
 };
+#[cfg(not(windows))]
+pub use nokeep::{
+    handle_is_open_for_tests, token_for_tests, ExportedKept, KeptToken, Resumed, SuspendedStart,
+};
 #[cfg(unix)]
 pub use unixhold::{
     held_pty, ExportedTerminal, HeldProcess, HeldTerminal, ProcessWatch, TerminalHandle,
     TerminalReader,
+};
+#[cfg(windows)]
+pub use winkeep::{
+    handle_is_open_for_tests, token_for_tests, ExportedKept, KeptToken, Resumed, SuspendedStart,
 };
 
 /// ADR-0160 Amendment A (t-6584 step 2): whether the descriptors of a `StartStep` are what they must be before anything runs. In
@@ -4064,6 +4074,10 @@ pub const HOLDER_BUILT: bool = cfg!(any(unix, windows));
 /// as a reference to handles the holder duplicated into the node ([`TerminalHandle::export_to`], [`TerminalHandle::import`]). On Unix
 /// the master travels beside the frame (`SCM_RIGHTS`) and those tags are never sent.
 pub const TERMINAL_IN_BAND: bool = cfg!(windows);
+
+/// ADR-0160 Amendment D (t-11636 slice 3): whether this system's holder makes a kept confined start (`StartKept`): Windows. Where it is
+/// `false` the holder answers `StartKept` `NotHere`, and [`SuspendedStart`] refuses with `Unsupported`.
+pub const HOLDER_KEEPS_START: bool = cfg!(windows);
 
 /// ADR-0162 (b): whether a descriptor can travel to the holder beside a holder-link frame (`SCM_RIGHTS`), so a held start can pass a
 /// login on one ([`PassedFd::share`]). Unix: yes. Windows: no (t-4728), so a held start there keeps the login in the environment

@@ -58,7 +58,7 @@ impl Rig {
         rig
     }
 
-    /// An attached node of link version 7.
+    /// An attached node of link version 8.
     fn node(&self) -> Client {
         let end = Instant::now() + Duration::from_secs(10);
         let mut c = loop {
@@ -70,7 +70,7 @@ impl Rig {
                 Err(e) => panic!("connect: {e}"),
             }
         };
-        assert_eq!(c.version, agora_node::holder_link::LINK_VERSION_CONFINED);
+        assert_eq!(c.version, agora_node::holder_link::LINK_VERSION_KEPT);
         assert!(c.attach().unwrap().is_empty());
         c
     }

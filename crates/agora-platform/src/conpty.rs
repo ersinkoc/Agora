@@ -610,6 +610,103 @@ fn start_terminal(config: &PtyConfig, clear_env: bool) -> io::Result<(Arc<Inner>
     Ok((inner, out_read))
 }
 
+/// ADR-0160 Amendments C and D (t-11636 slice 3): a pseudo-console made for a kept terminal start, before its process runs. Dropped
+/// before [`Self::into_held`], it closes the console and both pipe ends.
+pub(crate) struct KeptConsole {
+    hpc: Option<HPCON>,
+    input: Handle,
+    output: Handle,
+}
+
+impl KeptConsole {
+    /// A new pseudo-console of `config`'s size on two new pipes, as every held terminal's.
+    pub(crate) fn new(config: &PtyConfig) -> io::Result<Self> {
+        let (in_read, in_write) = pipe()?;
+        let (out_read, out_write) = pipe()?;
+        let size = COORD {
+            X: i16::try_from(config.cols).unwrap_or(80),
+            Y: i16::try_from(config.rows).unwrap_or(24),
+        };
+        let mut hpc: HPCON = 0;
+        // SAFETY: valid pipe ends and out pointer.
+        let hr = unsafe { CreatePseudoConsole(size, in_read.0, out_write.0, 0, &mut hpc) };
+        if hr != 0 {
+            return Err(io::Error::from_raw_os_error(hr));
+        }
+        // The pseudo-console keeps its own references to these two ends.
+        drop(in_read);
+        drop(out_write);
+        Ok(Self {
+            hpc: Some(hpc),
+            input: in_write,
+            output: out_read,
+        })
+    }
+
+    pub(crate) fn hpc(&self) -> HPCON {
+        self.hpc.unwrap_or(0)
+    }
+
+    /// The two pipe ends as a [`TerminalHandle`], for the node's reference.
+    pub(crate) fn terminal(&self) -> io::Result<TerminalHandle> {
+        Ok(TerminalHandle {
+            input: duplicate_here(self.input.0)?,
+            output: duplicate_here(self.output.0)?,
+        })
+    }
+
+    /// The held terminal of the process `process` (`pid`) that now runs on this console, in `job`: as [`HeldTerminal::start`]'s from
+    /// here on. A failure to watch it ends the job explicitly (agent-249): the process runs by then, and the holder's is not the job's
+    /// last handle while the node still holds its copy, so closing it would leave the agent running, owned by nobody.
+    pub(crate) fn into_held(
+        mut self,
+        process: Handle,
+        job: Handle,
+        pid: u32,
+    ) -> io::Result<HeldTerminal> {
+        let hpc = self.hpc.take();
+        let (input, output) = (
+            std::mem::replace(&mut self.input, Handle(null_mut())),
+            std::mem::replace(&mut self.output, Handle(null_mut())),
+        );
+        let inner = Arc::new(Inner {
+            input: Mutex::new(input),
+            console: Mutex::new(hpc),
+            process,
+            job: Some(job),
+            pid,
+            output_gone: Arc::new(OutputGate::default()),
+            _hook_grant: None,
+            _confinement: None,
+        });
+        if let Err(e) = watch_exit(&inner, true) {
+            let _ = inner.kill();
+            return Err(e);
+        }
+        Ok(HeldTerminal {
+            inner,
+            output: Arc::new(output),
+            exit: None,
+        })
+    }
+}
+
+impl Drop for KeptConsole {
+    fn drop(&mut self) {
+        if let Some(hpc) = self.hpc.take() {
+            // SAFETY: made in `new` and closed once (taken out above).
+            unsafe { ClosePseudoConsole(hpc) };
+        }
+    }
+}
+
+/// Held for the creation of a process on a pseudo-console (t-5962): the console mode that lets Ctrl-C reach agents is set first.
+pub(crate) fn console_start() -> std::sync::MutexGuard<'static, ()> {
+    let flag = ctrl_c_flag();
+    let_ctrl_c_reach_agents();
+    flag
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test's pause between the process's creation and its job, so a test can show what the process does in that moment.
@@ -1206,11 +1303,8 @@ impl Drop for TerminalReader {
     }
 }
 
-fn start_process(
-    config: &PtyConfig,
-    hpc: HPCON,
-    clear_env: bool,
-) -> io::Result<(Handle, Handle, u32, Option<Confinement>)> {
+/// The command line of `config`'s program, as every terminal start makes it (a held agent's, and a kept one's: t-11636 slice 3).
+pub(crate) fn command_line(config: &PtyConfig) -> io::Result<Vec<u16>> {
     // A bare name installed as a `.cmd` shim (`npx`) becomes its full path; `CreateProcess` alone adds only `.exe`. A bare name found
     // as `<name>.exe` becomes its full path too: `CreateProcess` would search this process's `PATH`, not the child's (W3).
     let first = config.argv.first().map(|p| {
@@ -1220,7 +1314,7 @@ fn start_process(
             .to_str()
             .map_or_else(|| p.clone(), str::to_string)
     });
-    let mut cmdline = wide(&match first.as_deref() {
+    Ok(wide(&match first.as_deref() {
         Some(program) if is_batch(program) => {
             batch_command_line(&resolve_batch(program, &config.env)?, &config.argv[1..])?
         }
@@ -1230,7 +1324,30 @@ fn start_process(
             .collect::<Vec<_>>()
             .join(" "),
         None => String::new(),
-    });
+    }))
+}
+
+/// `config`'s working folder as the system takes it, not lossily: a folder name need not be valid Unicode.
+pub(crate) fn wide_cwd(config: &PtyConfig) -> Option<Vec<u16>> {
+    config.cwd.as_ref().map(|c| {
+        c.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    })
+}
+
+/// The environment block of a terminal start: exactly `config.env` (plus a default `TERM`) without `env_remove`, as every held start.
+pub(crate) fn held_environment(config: &PtyConfig) -> Vec<u16> {
+    environment(&config.env, &config.env_remove, true)
+}
+
+fn start_process(
+    config: &PtyConfig,
+    hpc: HPCON,
+    clear_env: bool,
+) -> io::Result<(Handle, Handle, u32, Option<Confinement>)> {
+    let mut cmdline = command_line(config)?;
     let confinement = config
         .sandbox
         .as_ref()
@@ -1244,13 +1361,7 @@ fn start_process(
         }
         None => environment(&config.env, &config.env_remove, clear_env),
     };
-    // Not lossily: a folder name need not be valid Unicode.
-    let cwd: Option<Vec<u16>> = config.cwd.as_ref().map(|c| {
-        c.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    });
+    let cwd = wide_cwd(config);
 
     let mut size = 0usize;
     // SAFETY: the documented size query: null list, one attribute.
@@ -1368,6 +1479,24 @@ fn make_job(config: &PtyConfig, process: HANDLE, pid: u32) -> Option<Handle> {
             Handle(job)
         }
     };
+    let info = terminal_limits(config);
+    // SAFETY: `info` is the structure the class names, with its size.
+    let set = unsafe {
+        SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    // SAFETY: live handles.
+    let assigned = unsafe { AssignProcessToJobObject(job.0, process) };
+    (set != 0 && assigned != 0).then_some(job)
+}
+
+/// A terminal's job limits: kill-on-close (no breakaway), and the request's memory and CPU limits where they are set. Every terminal
+/// job gets these, a kept one's too (t-11636 slice 3).
+pub(crate) fn terminal_limits(config: &PtyConfig) -> JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
     // SAFETY: an all-zero limit structure means "no limits".
     let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
     info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -1381,18 +1510,7 @@ fn make_job(config: &PtyConfig, process: HANDLE, pid: u32) -> Option<Handle> {
         info.BasicLimitInformation.PerProcessUserTimeLimit =
             i64::try_from(secs.saturating_mul(10_000_000)).unwrap_or(i64::MAX);
     }
-    // SAFETY: `info` is the structure the class names, with its size.
-    let set = unsafe {
-        SetInformationJobObject(
-            job.0,
-            JobObjectExtendedLimitInformation,
-            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-    };
-    // SAFETY: live handles.
-    let assigned = unsafe { AssignProcessToJobObject(job.0, process) };
-    (set != 0 && assigned != 0).then_some(job)
+    info
 }
 
 /// `JOB_OBJECT_QUERY` (winnt.h): what the node's open of a job asks, and all a job's name grants.

@@ -911,16 +911,16 @@ The one switch, `sandbox.hold`, covers adapters too: a confined adapter asks the
 ## Kept confined start (Windows, link version 8)
 
 A confined agent on Windows survives its node's restart when the holder starts it ([ADR-0160 Amendments C and D](../adr/0160-a-confined-agent-starts-without-forking-the-node.md),
-card t-11636). Version 8 adds the two frames for that. Slice 2 adds the frames, their encoding and the holder's refusals. No build
-speaks version 8 yet: a holder answers `Hello(8)` `Refused(VersionMismatch)`, and the node greets it with 7 as before. The holder's
-start is slice 3, and the node's use of it is slice 4.
+card t-11636). Version 8 adds the two frames for that. Slice 2 added the frames, their encoding and the holder's refusals, without
+speaking the version. Slice 3 is the Windows holder's start, and from it every build speaks version 8: a node greets with 8 first, and a
+holder anywhere but Windows answers `StartKept` `NotHere`. The node's use of it is slice 4; until then no node sends `StartKept`.
 
 ### Version negotiation
 Version 8 is version 7 plus the tags below. Nothing of 1 to 7 changes.
 - The node says `Hello(8)` with its `Challenge` (the proof is asked as for 3).
 - A holder of 1 to 7 answers `Refused(VersionMismatch, 1)`, and the node greets it again with 7, then down the chain as before.
 - `StartKept` on a link of less than 8 is `Refused(BadRequest)`, and before `Attach` it is `Refused(NotAttached)`, in that order.
-- A holder anywhere but Windows answers `StartKept` `NotHere` (nothing ran). Until slice 3, every holder does.
+- A holder anywhere but Windows answers `StartKept` `NotHere` (nothing ran).
 
 ### New frames
 
@@ -948,6 +948,51 @@ Version 8 is version 7 plus the tags below. Nothing of 1 to 7 changes.
 
 Golden fixtures, each a new file: `hello-v8`, `start-kept-terminal`, `start-kept-pipes`, `spawned-kept-terminal`,
 `spawned-kept-pipes`. No published fixture changes; `Spawned`'s stays as it is.
+
+### The holder's start (Windows, slice 3)
+The holder answers a `StartKept` in this order (`crates/agora/src/hold.rs`, `start_kept`):
+1. **The token's kind** (decision 6): the value must name a primary token in the holder's table (`agora_platform::KeptToken`).
+   Anything else closes the link, and nothing the value names is closed. From here the token is the holder's, closed once on every
+   way out: after the process exists, or on any refusal below.
+2. The id and argv (`BadRequest`), the id free (`AgentExists`), room (`Failed`). A `pass_env` is `BadRequest`: no descriptor can
+   come beside a frame on Windows.
+3. **The start** (`agora_platform::SuspendedStart`): a new kept job (`Local\agora-keep-` and 32 random hex digits, kill-on-close,
+   no breakaway, a terminal's limits), the agent created suspended in it under the token. A terminal agent gets a new pseudo-console
+   and the command line, environment and folder every held terminal gets (`conpty::command_line`, `held_environment`, `wide_cwd`).
+   An agent on pipes gets its input and output pipes, the holder's standard error (none when the holder has none, as a `StartPipe`
+   program's `Stdio::inherit`), and no window (`CREATE_NO_WINDOW`, as `StartPipe`'s).
+4. **`SpawnedKept`**: the process duplicated into the node with query and wait access only, the job with `JOB_OBJECT_QUERY` only
+   (neither can end the start), and for a terminal its two pipe ends as a reference. A start whose handles cannot be duplicated is
+   `Failed`. A frame that cannot be written closes the node's copies, ends the start and drops the link.
+
+Until `Keep` the agent is starting: in no `List`, counted toward the holder's room and its id. A `Stop` or `Release` (answered as for
+a step start), the link closing, the holder's end, or 30 s without `Keep` (`KEPT_START_TIMEOUT`; Amendment C says only "a short
+timeout", and the node's check is local and quick) ends it with its job (`TerminateJobObject`), whatever copies the node still holds.
+The holder serves one request at a time, so a `Keep` being served is never timed out.
+
+`Keep` resumes the agent (its thread must have been suspended exactly once), then it is an ordinary held agent (a terminal, or a pipe
+agent read and written through the pipe frames), then `Ok`. A resume that fails ends the start and is `Failed`. A kept agent outlives
+the link like every held agent. Until the node records the kept job's name (slice 5), the node reads a kept agent's use from its
+process tree, not from its job (ADR-0197's section 1 on Windows names jobs `agora-job-<pid>-<creation time>`, which a job made before
+its process cannot be).
+
+For slice 4 (the node): the node refuses a `SpawnedKept` whose `terminal` does not fit the mode it asked for, and closes its process
+and job copies right after decision 2's check (on a pass as on a refusal or a failed `Keep`). A node that kept the job's copy would
+keep a job whose holder died alive until the node let go (agent-249's S1 N4); slice 5 reads the job by its recorded name and needs
+no copy.
+
+### Tested (slice 3, Windows)
+- `agora-platform` (`winkeep`): only a primary token is imported, and a refused value is not closed; the node's copies cannot end
+  the start (`TerminateProcess`/`TerminateJobObject` on them fail with `ERROR_ACCESS_DENIED`), and decision 2's check passes on
+  exactly those copies; an export that is not delivered leaves nothing in the node; an unkept start ends when dropped; a kept agent
+  on pipes and one on a real pseudo-console run only once resumed, and their output and exit codes are read.
+- `crates/agora/src/hold.rs` (`kept_tests`): a kept agent on pipes runs once kept, its output comes through `PipeRead`, and it
+  outlives a closed link; a kept terminal agent carries a reference and its exit code is listed; an unkept start ends on a closed
+  link, on `Stop` and at the timeout, each time freeing its id; a starting id is taken; a token that is none closes the link; a
+  `SpawnedKept` that cannot be written ends the start; a `Keep` after the timeout is `UnknownAgent`; the token is closed after a start,
+  after `AgentExists` and after a refusal for room, and a value that is no token is never closed.
+- Red controls on WHITE: with the link close keeping unkept starts, with no timeout, and with the process copy duplicated at the same
+  access, the tests that cover each fail.
 
 ### Tested (slice 2)
 - `crates/agora-node/tests/holder_link_kept_format.rs`: each fixture both ways. Each request is also composed by hand from the

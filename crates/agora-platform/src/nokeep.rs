@@ -1,0 +1,89 @@
+//! t-11636 slice 3 (ADR-0160 Amendment D): the kept confined start is Windows's ([`crate::HOLDER_KEEPS_START`]). Elsewhere the same
+//! names exist and refuse with `Unsupported`, so the holder compiles on every system and answers `StartKept` `NotHere`.
+#![allow(dead_code)]
+
+use std::io;
+
+use crate::{HeldProcess, HeldTerminal, ProcessWatch, PtyConfig};
+
+fn unsupported() -> io::Error {
+    io::Error::from(io::ErrorKind::Unsupported)
+}
+
+/// A token the node put in this process's table (Windows only).
+#[derive(Debug)]
+pub struct KeptToken(());
+
+impl KeptToken {
+    pub fn import(_value: u64) -> io::Result<Self> {
+        Err(unsupported())
+    }
+}
+
+/// For the holder's tests only (Windows only).
+#[doc(hidden)]
+pub fn token_for_tests() -> io::Result<u64> {
+    Err(unsupported())
+}
+
+/// Test-only (Windows only).
+#[doc(hidden)]
+pub fn handle_is_open_for_tests(_value: u64) -> bool {
+    false
+}
+
+/// A kept start, created suspended (Windows only).
+pub struct SuspendedStart(());
+
+// Mirror the Windows drop contract so the holder can end a start before replying or detaching.
+impl Drop for SuspendedStart {
+    fn drop(&mut self) {}
+}
+
+/// What a kept start is once it runs.
+pub enum Resumed {
+    Terminal(HeldTerminal),
+    Process(HeldProcess),
+}
+
+impl SuspendedStart {
+    pub fn terminal(_config: &PtyConfig, _token: KeptToken) -> io::Result<Self> {
+        Err(unsupported())
+    }
+    pub fn pipes(
+        _argv: &[String],
+        _cwd: Option<&std::path::Path>,
+        _env: &[(String, String)],
+        _token: KeptToken,
+    ) -> io::Result<Self> {
+        Err(unsupported())
+    }
+    pub fn pid(&self) -> u32 {
+        0
+    }
+    pub fn job_name(&self) -> &str {
+        ""
+    }
+    pub fn export_to<'a>(&self, _peer: &'a ProcessWatch) -> io::Result<ExportedKept<'a>> {
+        Err(unsupported())
+    }
+    pub fn resume(self) -> io::Result<Resumed> {
+        Err(unsupported())
+    }
+}
+
+/// A kept start's handles in the node for one frame (Windows only).
+pub struct ExportedKept<'a>(std::marker::PhantomData<&'a ()>);
+
+impl ExportedKept<'_> {
+    pub fn process(&self) -> u64 {
+        0
+    }
+    pub fn job(&self) -> u64 {
+        0
+    }
+    pub fn terminal(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    pub fn delivered(self) {}
+}
