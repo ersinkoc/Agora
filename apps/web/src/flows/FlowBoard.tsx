@@ -6,6 +6,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { Button, ConfirmDialog, Pill, type Tone } from '../components/kit';
 import type { DialogFocusTarget, DialogReturnFocus } from '../components/kit/dialogFocus';
 import { t } from '../i18n';
+import { sharedRefusal } from '../net/errorText';
 import { resetShortText } from '../net/quota';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
@@ -84,7 +85,10 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
   const opener = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  // A refused stop: its refusal, said in the shared error words when they can (t-11993), else the general failure. A stop has no
+  // words key of its own: FlowStop rejects with the refusal itself only where flowRefusal has just its general key
+  // ('flow-setup-failed', flowRefused), so that key is passed as both key and general one, and a known key stays "not stopped".
+  const [failed, setFailed] = useState<{ refusal: unknown }>();
   const busyRef = useRef(false);
   const genRef = useRef(0);
   const canStop = !!(source.stop && source.owner(flow.key) && flow.state === 'enabled');
@@ -94,7 +98,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
     busyRef.current = false;
     setAsking(false);
     setBusy(false);
-    setFailed(false);
+    setFailed(undefined);
     return () => { genRef.current += 1; busyRef.current = false; };
   }, [flow.key, taskId, canStop]);
   if (!canStop || !source.stop) return null;
@@ -106,15 +110,15 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
     setAsking(false);
     setBusy(true);
     stop(flow.key, flow.sha, task?.id)
-      .catch(() => { if (genRef.current === gen) setFailed(true); })
+      .catch((refusal: unknown) => { if (genRef.current === gen) setFailed({ refusal }); })
       .finally(() => { if (genRef.current === gen) { busyRef.current = false; setBusy(false); } });
   };
   return <>
     <Button ref={opener} size={size} variant={task ? 'secondary' : wide ? 'danger-ghost' : 'secondary'} className={wide ? 'w-full justify-center' : undefined}
-      disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(false); setAsking(true); }}>
+      disabled={busy} data-flow-stop={task ? 'task' : 'flow'} onClick={() => { setFailed(undefined); setAsking(true); }}>
       <Icon name="stopCircle" className="size-3.5" />{t(task ? 'flow-stop-task' : wide ? 'flow-stop' : 'flow-stop-short')}
     </Button>
-    {failed && <span role="alert" className="text-caption text-danger">{t('flow-stop-failed')}</span>}
+    {failed && <span role="alert" className="text-caption text-danger">{sharedRefusal('flow-setup-failed', 'flow-setup-failed', failed.refusal) ?? t('flow-stop-failed')}</span>}
     <StopFlowDialog open={asking} flow={flow} task={task} returnFocus={() => opener.current} fallbackFocus={fallbackFocus} onCancel={() => setAsking(false)} onStop={confirm} />
   </>;
 }

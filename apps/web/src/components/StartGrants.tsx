@@ -7,7 +7,7 @@ import { sameProject } from '../terminal/typingGrant';
 import {
   DEFAULT_DAYS, DEFAULT_MAX_RUNNING, DEFAULT_QUOTA_PERCENT, DEFAULT_STARTS_PER_HOUR, MAX_DAYS, MAX_RUNNING_CAP, problemOf,
   STARTS_PER_HOUR_CAP, startGrantFailureKey, startGrantOffered, useStartGrantAccess, type InstalledKind, type StartGrantInForce,
-  type StartGrantRequest, type Who,
+  type StartGrantFailure, type StartGrantRequest, type Who,
 } from '../net/startGrant';
 import type { MachineModel } from '../net/view';
 import type { MenuItem } from '../layout/Menu';
@@ -25,9 +25,13 @@ export type StartGrantAsk =
   | { what: 'end' | 'stop'; machine: MachineModel; projectId: string; running: number };
 
 /** Why a change did not happen: the window's own words for the refusals a person can act on, the shared words for the rest. */
-export function failureText(code: string): string {
+export function failureText(failure: StartGrantFailure): string {
+  const { code, params } = typeof failure === 'string' ? { code: failure, params: undefined } : failure;
   const own = startGrantFailureKey(code);
-  return own ? t(own) : errorText(code) ?? t('start-grant-failed');
+  if (own) return t(own);
+  const shown: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params ?? {})) if (typeof v === 'string') shown[k] = visible(v);
+  return errorText(code, shown) ?? t('start-grant-failed');
 }
 
 /** The machine's permissions in force, read when the card shows (and again after a change); none where the window cannot ask. */
@@ -121,7 +125,7 @@ function Shell({ data, title, children, onClose, busy }: { data: string; title: 
 export function StartGrantConfirm({ ask, onClose, onDone }: { ask: Extract<StartGrantAsk, { what: 'end' | 'stop' }>; onClose: () => void; onDone: () => void }) {
   const access = useStartGrantAccess();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string>();
+  const [failed, setFailed] = useState<StartGrantFailure>();
   const busyRef = useRef(false);
   const genRef = useRef(0);
   const hasAccess = !!access;
@@ -190,7 +194,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   const [quota, setQuota] = useState(String(initial?.quotaPercent ?? DEFAULT_QUOTA_PERCENT));
   const [days, setDays] = useState(String(DEFAULT_DAYS));
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string>();
+  const [failed, setFailed] = useState<StartGrantFailure>();
   const live = useRef(true);
   const busyRef = useRef(false);
   const genRef = useRef(0);
@@ -306,7 +310,7 @@ type CoordinatorDraft = {
   kind: string;
   kinds?: InstalledKind[];
   existing?: boolean;
-  failure?: string;
+  failure?: StartGrantFailure;
   saved?: boolean;
 };
 

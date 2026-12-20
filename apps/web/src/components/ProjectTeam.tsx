@@ -17,7 +17,8 @@ import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, runsAgain, teamBoard, teamKey, teamRows, type TeamGrantV, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
-import { candidateOf, teamCandidates, teamIneligible, teamRefusal, teamRequest, type IneligibleCandidate, type TeamCandidate, type TeamChange } from '../net/teamActions';
+import { candidateOf, teamCandidates, teamIneligible, teamRefused, teamRequest, teamWords, type IneligibleCandidate, type TeamCandidate, type TeamChange, type TeamError } from '../net/teamActions';
+import { TeamRefusalNote } from './TeamRefusalNote';
 import { forgetRoleStart, roleStartRows, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { resetAtText } from '../net/quota';
 import { endGrant, LEADER_GIVE_CAPABILITY, permissionState, type GrantRequest, type PermissionState } from '../net/teamGrant';
@@ -137,7 +138,7 @@ function reasonText(reason: IneligibleCandidate['reason']): string {
 }
 
 function ChooseDialog({ leader, candidates, ineligible = [], current, busy, error, endsPermission, canStartHere, onStartHere, onPick, onClose }: {
-  leader: boolean; candidates: readonly TeamCandidate[]; ineligible?: readonly IneligibleCandidate[]; current?: string; busy: boolean; error?: string; endsPermission?: boolean;
+  leader: boolean; candidates: readonly TeamCandidate[]; ineligible?: readonly IneligibleCandidate[]; current?: string; busy: boolean; error?: TeamError; endsPermission?: boolean;
   canStartHere?: (agent: AgentTileModel) => boolean; onStartHere?: (agent: AgentTileModel) => void;
   onPick: (candidate: TeamCandidate, role: TeamRoleName) => void; onClose: () => void;
 }) {
@@ -194,7 +195,7 @@ function ChooseDialog({ leader, candidates, ineligible = [], current, busy, erro
             ? t('team-leader-confirm-change', { agent: visible(pick.agent.name), old: current })
             : t('team-leader-confirm', { agent: visible(pick.agent.name) })}</p>}
           {leader && pick && endsPermission && <p className="m-0 text-xs text-muted" data-team-confirm-permission="">{t('team-permission-ends-on-change')}</p>}
-          {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
+          {error && <TeamRefusalNote error={error} className="m-0 text-sm text-danger" />}
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
             <Button variant="primary" disabled={busy || !pick} onClick={() => { if (pick) onPick(pick, leader ? 'leader' : role); }}>
@@ -421,7 +422,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const startsOn = useStartsOn(board.projectId, grantMachines, grantsRefresh);
   const [ask, setAsk] = useState<'leader' | 'role'>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<TeamError>();
   const busyRef = useRef(false);
   const teamGen = useRef(0);
   const send = source?.send;
@@ -455,7 +456,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       if (teamGen.current === cur) setAsk(undefined);
       return teamGen.current === cur;
     } catch (e) {
-      if (teamGen.current === cur) setError(teamRefusal(e));
+      if (teamGen.current === cur) setError(teamRefused(e));
       return false;
     } finally {
       if (teamGen.current === cur) {
@@ -483,7 +484,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     try {
       await send({ node: target.writer?.id ?? '', body: { teamGrantSet: endGrant(team?.projectId ?? target.projectId, team?.version ?? '0') } });
     } catch (e) {
-      if (teamGen.current === cur) setError(teamRefusal(e));
+      if (teamGen.current === cur) setError(teamRefused(e));
     } finally {
       if (teamGen.current === cur) {
         busyRef.current = false;
@@ -507,7 +508,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       await send({ node: target.writer?.id ?? '', body: { teamGrantSet: set } });
       if (teamGen.current === cur) setAllowing(false);
     } catch (e) {
-      if (teamGen.current === cur) setError(teamRefusal(e));
+      if (teamGen.current === cur) setError(teamRefused(e));
     } finally {
       if (teamGen.current === cur) {
         busyRef.current = false;
@@ -544,7 +545,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     </Suspense></PartBoundary>}
     {team?.stale && <Callout icon="warn" title={t('team-stale-title')}>{t('team-stale-line')}</Callout>}
     {!target.writer && <TeamKeptNotices refusals={refusedByMachines(source?.refusals, target.projectId)} names={names} />}
-    {error && !ask && !allowing && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{t(error)}</Callout>}
+    {error && !ask && !allowing && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{teamWords(error)}</Callout>}
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-leader-${board.projectId}`}>
       <h3 id={`team-leader-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-leader-heading')}</h3>
       {leader ? <ul className="m-0 grid list-none gap-2 p-0"><Member row={leader} machines={names} act={act && ((c) => { void act(c); })} /></ul>

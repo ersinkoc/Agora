@@ -193,29 +193,38 @@ interface StartGrantProject {
   checkout?: boolean;
 }
 
-/** What the owner's window can do on a machine; each change resolves to `undefined` when the machine took it, else its refusal's code. */
+/** Why a change did not happen: a refusal's code, or the code with its parameters as the machine sent them (t-11993: a machine that
+ *  cannot read a trust file names itself and the file). */
+export type StartGrantFailure = string | { code: string; params?: Record<string, unknown> };
+
+/** What the owner's window can do on a machine; each change resolves to `undefined` when the machine took it, else its refusal
+ *  (`StartGrantFailure`). */
 export interface StartGrantAccess {
   /** The projects checked out on the machine (its folder there), as the window knows them now. */
   projects(nodeId: string): StartGrantProject[];
   list(nodeId: string): Promise<StartGrantInForce[]>;
   kinds(nodeId: string): Promise<InstalledKind[]>;
-  set(r: StartGrantRequest): Promise<string | undefined>;
-  end(nodeId: string, projectId: string): Promise<string | undefined>;
-  stopStarted(nodeId: string, projectId: string): Promise<string | undefined>;
+  set(r: StartGrantRequest): Promise<StartGrantFailure | undefined>;
+  end(nodeId: string, projectId: string): Promise<StartGrantFailure | undefined>;
+  stopStarted(nodeId: string, projectId: string): Promise<StartGrantFailure | undefined>;
 }
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
-const codeOf = (e: unknown): string => (e as { code?: string })?.code ?? 'hub.unreachable';
+const failureOf = (e: unknown): StartGrantFailure => {
+  const { code, params } = (e ?? {}) as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string') return 'hub.unreachable';
+  return typeof params === 'object' && params !== null ? { code, params: params as Record<string, unknown> } : code;
+};
 
 /** Sign with `device`, send to the machine: the one way the window changes a permission. */
 export function startGrantAccess(command: Command, device: Device,
   projects: (nodeId: string) => StartGrantProject[]): StartGrantAccess {
-  const run = async (nodeId: string, body: CommandBody): Promise<string | undefined> => {
+  const run = async (nodeId: string, body: CommandBody): Promise<StartGrantFailure | undefined> => {
     try {
       await command(nodeId, body);
       return undefined;
     } catch (e) {
-      return codeOf(e);
+      return failureOf(e);
     }
   };
   return {

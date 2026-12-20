@@ -12,7 +12,8 @@ import { RoleStart, roleStartChoices } from '../components/roleStart';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { teamKey, teamRows, type TeamRoleName } from '../net/team';
-import { teamRefusal, teamRequest } from '../net/teamActions';
+import { teamRefused, teamRequest, type TeamError } from '../net/teamActions';
+import { TeamRefusalNote } from '../components/TeamRefusalNote';
 import { forgetRoleStart, roleStartRows, useRoleStarts } from '../net/teamStart';
 import { flowKeyParts } from './flowSource';
 
@@ -24,7 +25,7 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
   const brief = draft?.role === role && draft.flowKey === flowKey ? draft.value : '';
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<TeamError>();
   const busyRef = useRef(false);
   const genRef = useRef(0);
   const { projectId, writer } = flowKeyParts(flowKey);
@@ -56,7 +57,7 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
         await send(teamRequest(target, team, { kind: 'role', role, identity: c.identity, run: c.run }));
         if (genRef.current === gen) forgetRoleStart(row.start.agentKey);
       } catch (e) {
-        if (genRef.current === gen) setError(teamRefusal(e));
+        if (genRef.current === gen) setError(teamRefused(e));
       } finally {
         if (genRef.current === gen) {
           busyRef.current = false;
@@ -71,7 +72,7 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
         : <Pill>{t(row.state === 'starting' ? 'team-start-starting' : 'team-start-waiting')}</Pill>}
       <button type="button" className="ide-iconbtn pointer-coarse:size-11" disabled={busy} aria-label={t('team-start-forget')} title={t('team-start-forget')}
         onClick={() => forgetRoleStart(row.start.agentKey)}><Icon name="close" /></button>
-      {error && <span role="alert" className="basis-full text-caption text-danger">{t(error)}</span>}
+      {error && <TeamRefusalNote error={error} className="m-0 basis-full text-caption text-danger" box="basis-full" />}
     </span>;
   }
   const choices = roleStartChoices(starter, target);

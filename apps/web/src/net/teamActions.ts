@@ -5,6 +5,8 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import type { CommandBody } from './live';
+import { t } from '../i18n';
+import { sharedRefusal } from './errorText';
 import { boardFullKey, refusalKey } from './refusal';
 import { runBytes, runHex, WIRE_ROLE, type TeamIdentity, type TeamRoleName, type TeamV } from './team';
 
@@ -135,3 +137,11 @@ export function teamRefusal(error: unknown): string {
   if (code === 'board.full') return boardFullKey(params);
   return (code && refusalKey(code)) || 'team-refused';
 }
+
+/** A refused team change as the window keeps it until it is drawn: a locale key, or a refusal beside its key, so a code the window has
+ *  no words of its own for is said in the shared error words with its parameters (t-11993, after t-11979). */
+export type TeamError = string | { key: string; refusal: unknown };
+export const teamRefused = (error: unknown): TeamError => ({ key: teamRefusal(error), refusal: error });
+/** The shared error words for it, when the window has only its general failure ("The change did not go through"). */
+export const teamShared = (e: TeamError): string | undefined => (typeof e === 'string' ? undefined : sharedRefusal(e.key, 'team-refused', e.refusal));
+export const teamWords = (e: TeamError): string => teamShared(e) ?? t(typeof e === 'string' ? e : e.key);

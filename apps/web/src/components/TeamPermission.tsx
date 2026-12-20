@@ -6,7 +6,9 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useId, useState } from 'react';
 import { t } from '../i18n';
 import { DEFAULT_GRANT_ACTIONS, DEFAULT_GRANT_HOURS, GRANT_ACTIONS, type GrantAction } from '../net/teamGrant';
+import type { TeamError } from '../net/teamActions';
 import { Icon } from './Icon';
+import { TeamRefusalNote } from './TeamRefusalNote';
 import { Button } from './kit';
 
 /** The actions the dialog offers. `move_on_quota` only where the board's writer acts on it (`moveOnQuota`), on a row of its own. */
@@ -18,7 +20,7 @@ export interface PermissionChoice { actions: GrantAction[]; hours: number; inclu
 
 /** The dialog that gives (or renews) the leader's permission. `initial` is the permission in force when renewing. */
 export function PermissionDialog({ leader, initial, moveOnQuota, busy, error, onConfirm, onClose }: {
-  leader: string; initial?: { actions: readonly string[]; includeSkipPermissions: boolean }; busy: boolean; error?: string;
+  leader: string; initial?: { actions: readonly string[]; includeSkipPermissions: boolean }; busy: boolean; error?: TeamError;
   /** ADR-0156 decision 10 (t-2156): the board's writer acts on `move_on_quota`, so the dialog offers it (never ticked by default). */
   moveOnQuota?: boolean;
   onConfirm: (choice: PermissionChoice) => void; onClose: () => void;
@@ -66,7 +68,7 @@ export function PermissionDialog({ leader, initial, moveOnQuota, busy, error, on
             <input type="checkbox" className="mt-1" checked={skip} disabled={busy} data-team-permission-skip="" onChange={() => setSkip((s) => !s)} />
             <span className="grid gap-0.5">{t('team-permission-skip')}<span className="text-xs text-muted">{t('team-permission-skip-line')}</span></span>
           </label>
-          {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
+          {error && <TeamRefusalNote error={error} className="m-0 text-sm text-danger" />}
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
             <Button variant="primary" disabled={busy || actions.length === 0} data-team-permission-confirm=""

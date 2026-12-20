@@ -14,9 +14,9 @@ and its label can be dropped. If the remaining words still need a missing value 
 shows a general failure message. **Details** reveals the original code. Adding a person or changing a role can instead
 record the role as the outcome, which the window names in the selected language.
 
-A refused answer to a request, change to a project's plan limits or flow start is said in the window's own words for the codes it
-knows. For any other code it uses this file's sentence, with the refusal's parameters, before its general failure message
-(`refusalWords`, t-11979); `device.trust_file_unreadable` so names the machine and the file.
+A refused answer to a request, change to a project's plan limits, flow start or stop, team change or start permission is said in the
+window's own words for the codes it knows. For any other code it uses this file's sentence, with the refusal's parameters, before its
+general failure message (`sharedRefusal`, t-11979 and t-11993); `device.trust_file_unreadable` so names the machine and the file.
 
 | Code | Params | Meaning |
 | --- | --- | --- |

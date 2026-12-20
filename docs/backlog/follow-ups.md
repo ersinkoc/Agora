@@ -13,13 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`stepOverStale` in `components/AgentSheet.tsx`), but so does Forward, which is sent back and never reaches the page again. Rare on a
   phone. Fix by stepping over only when the popstate came from a newer entry, e.g. a sequence number kept in the sheet's state.
 
-- **A team change, a start permission or a flow stop still says only "failed" for an unreadable trust file** (t-11979, 2026-12-20).
-  t-11979 says `device.trust_file_unreadable` {node_id, file} with the machine and the file for an answer to a request, a project's plan
-  limits and starting a flow (`refusalWords` in `net/errorText.ts`). Three surfaces still lose its parameters before their words:
-  `teamRefusal` (net/teamActions.ts) reaches ProjectTeam, PartRoleStart and LeaderMenu as a bare key their dialogs pass to `t()`;
-  `StartGrantAccess.set/end/stopStarted` (net/startGrant.ts) resolve to the code alone, so StartGrants' `failureText` calls `errorText`
-  without the parameters and falls back to its general sentence; FlowBoard's stop drops the refusal (`flow-stop-failed`). Keep the
-  refusal to render time there too, as the three above do.
 - **A detached WrongStack helper used by just one agent can keep running after stop** (t-11976, Linux). After
   `agora agent stop`, a populated `agora-agent-…` scope can remain indefinitely for `wrongstack` or `wrongstack-acp`.
   Both skip the final scope cleanup to preserve helpers serving other clients. Give shared helpers independent ownership

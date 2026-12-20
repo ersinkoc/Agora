@@ -7,7 +7,8 @@ import { visible } from '../net/hidden';
 import { foldProjectId } from '../terminal/typingGrant';
 import { permissionState } from '../net/teamGrant';
 import { TEAM_ROLES, rolesByAgent, type TeamRoleName, teamBoard, teamKey, teamRows } from '../net/team';
-import { teamCandidates, teamRefusal, teamRequest } from '../net/teamActions';
+import { teamCandidates, teamRefused, teamRequest, type TeamError } from '../net/teamActions';
+import { TeamRefusalNote } from './TeamRefusalNote';
 import { LeaderActionContext } from './CloseAgent';
 import { TeamContext, type TeamSource } from './ProjectTeam';
 import { Button } from './kit';
@@ -69,7 +70,7 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<TeamError>();
   const item = useMemo(() => (agent: AgentTileModel) => {
     const choice = choices.get(agent.id);
     if (!choice) return;
@@ -108,7 +109,7 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
       await source.send(choice.request(ask.role));
       if (genRef.current === gen) setAsk(undefined);
     } catch (e) {
-      if (genRef.current === gen) setError(teamRefusal(e));
+      if (genRef.current === gen) setError(teamRefused(e));
     } finally {
       if (genRef.current === gen) {
         busyRef.current = false;
@@ -127,7 +128,7 @@ export function LeaderMenu({ boards, children }: { boards: readonly BoardModel[]
             <p className="m-0 text-sm">{ask.role ? t('team-member-actions', { agent: visible(choice.name) }) : t(choice.label === 'team-remove-leader' ? 'team-confirm-remove-leader'
               : choice.old ? 'team-leader-confirm-change' : 'team-leader-confirm', { agent: visible(choice.name), old: visible(choice.old ?? '') })}</p>
             {ask.endsPermission && <p className="m-0 text-xs text-muted">{t('team-permission-ends-on-change')}</p>}
-            {error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
+            {error && <TeamRefusalNote error={error} className="m-0 text-danger" />}
             <div className="flex flex-wrap justify-end gap-2">
               <Button disabled={busy} onClick={() => setAsk(undefined)}>{t('team-cancel')}</Button>
               <Button variant="primary" disabled={busy} onClick={() => void confirm()}>{action}</Button>
