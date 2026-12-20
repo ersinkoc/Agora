@@ -131,7 +131,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
           ]} />
         </AgentMenuArea>
         {/* ADR-0197 window step 3 (t-11669): what the agent uses, "12% CPU · 1.2 GB", with its breakdown behind it; only with a reading. */}
-        {!a.closed && <AgentUseFigure name={visible(a.name)} resources={a.resources} now={now}
+        {!a.closed && <AgentUseFigure name={visible(a.name)} resources={a.resources} now={now} jobs={a.jobs && { ...a.jobs, machineId: a.machineId, machine: a.machine }}
           cpuCount={ctx.state.machines.find((m) => m.id === a.machineId)?.machine?.cpuCount ?? 0}
           className="info-cell info-cell--end flex flex-none cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />}
         <AgentQuotaButton agent={a} className="info-cell info-cell--end flex flex-none cursor-pointer items-center justify-center hover:text-ink" />

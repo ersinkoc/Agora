@@ -7,6 +7,7 @@ import type { Workspace, WorkspaceOutcome } from './net/workspaces';
 import type { AgentTileModel } from './model';
 import type { BoardModel, BoardTaskModel } from './net/view';
 import type { MachineModel, MessageModel } from './net/view';
+import type { JobV } from './net/jobs';
 import type { QuotaObs } from './net/quota';
 import { markMine, type TeamChatPostAccess } from './net/teamChatPost';
 import { HOLDER_CONFINED_CAPABILITY, NODE_RESTART_CAPABILITY } from './net/nodeRestart';
@@ -290,8 +291,20 @@ export const demoQuota: QuotaObs[] = [
 // to join waiting for the owner.
 export { GALLERY_NOW };
 const MB = 1024 * 1024;
+/** ADR-0197 (t-12005): blackview's jobs in the gallery: one running, two waiting, two ended (a pass and a failure). */
+const galleryJob = (n: number, over: Partial<JobV>): JobV => ({ id: n.toString(16).padStart(32, '0'), agentId: 'g1', jobClass: 'test', exclusive: false, state: 'waiting',
+  submittedMs: GALLERY_NOW - 9 * 60_000, startedMs: 0, endedMs: 0, memoryPeakBytes: 0, cpuMs: 0, note: '', ...over });
+export const galleryJobs: JobV[] = [
+  galleryJob(1, { agentId: 'g3', jobClass: 'build', state: 'running', startedMs: GALLERY_NOW - 4 * 60_000, note: 'cargo build --release -p agora' }),
+  galleryJob(2, { agentId: 'g1', position: 1, waitsFor: 'memory', note: 'cargo test -p agora-node' }),
+  galleryJob(3, { agentId: 'g2', jobClass: 'browser', position: 2, waitsFor: 'slot', note: 'node scripts/e2e-flow.mjs' }),
+  galleryJob(4, { agentId: 'g4', state: 'done', exit: 0, startedMs: GALLERY_NOW - 31 * 60_000, endedMs: GALLERY_NOW - 24 * 60_000, memoryPeakBytes: 1.9 * 1024 ** 3, cpuMs: 1_260_000, note: 'npm run test' }),
+  galleryJob(5, { agentId: 'g2', jobClass: 'build', state: 'done', exit: 101, startedMs: GALLERY_NOW - 50 * 60_000, endedMs: GALLERY_NOW - 47 * 60_000, memoryPeakBytes: 3.1 * 1024 ** 3, cpuMs: 410_000, note: 'cargo clippy -- -D warnings' }),
+];
+/** The tail the gallery's Output shows (nothing is read from a machine). */
+export const galleryJobTail = 'Compiling agora-node v0.3.35\nCompiling agora v0.3.35\nwarning: unused import: `std::fmt`\n  --> crates/agora/src/main.rs:4:5\nFinished `release` profile [optimized] target(s) in 3m 52s';
 export const galleryMachines: MachineModel[] = [
-  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: GALLERY_NOW - 4_000, memoryBytes: 17 * MB, build: '0.3.35', terminalsOpen: 6, capabilities: ['workspaces.v1'],
+  { id: 'blackview', name: 'blackview', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: GALLERY_NOW - 4_000, memoryBytes: 17 * MB, build: '0.3.35', terminalsOpen: 6, capabilities: ['workspaces.v1', 'job.v1'], jobs: galleryJobs,
     machine: { cpuCount: 16, cpuBusy: 372, memTotal: 32 * 1024 ** 3, memAvailable: 19 * 1024 ** 3, workspaces: 12 * 1024 ** 3, atMs: GALLERY_NOW - 20_000,
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 31 * 1024 ** 3, data: true, workspaces: true }] } },
   { id: 'mac', name: 'mac', os: 'macos', online: true, agentsRunning: 2, lastSeenMs: GALLERY_NOW - 9_000, memoryBytes: 5.6 * MB, build: '0.3.35', terminalsOpen: 2 },

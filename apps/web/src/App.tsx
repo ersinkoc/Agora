@@ -31,6 +31,8 @@ import { nextNeedingMe, type AgentTileModel, type ResumeAction } from './model';
 import { diffSource, type DiffSource } from './net/diff';
 import { usePairing } from './net/usePairing';
 import { mayChange, ownsMachines, type PersonRole } from './net/role';
+import { JobActionsContext, type JobActions } from './components/MachineJobs';
+import { jobIdBytes } from './net/jobs';
 import { PairRequest } from './components/PairRequest';
 import { CommandError, connectLive, type CommandBody, type Live, type LinkState } from './net/live';
 import { GrantDialog } from './components/GrantDialog';
@@ -1583,6 +1585,12 @@ export function App() {
   }, [api]);
   // The approvals that wait now (hub-wide keys), so a control that sent a switch knows when its card is gone.
   const waitingApprovals = useMemo<ReadonlySet<string>>(() => new Set(live ? [...live.approvals.keys()] : []), [live]);
+  // ADR-0197 (t-12005): a machine's jobs: reading a job's output (the hub lets the owner and a grant of the job's project), and the owner's
+  // cancel (not signed: it only narrows).
+  const jobActions = useMemo<JobActions>(() => (hub && api && link === 'live' ? {
+    tail: async (node, jobId) => { const r = (await api.command(node, { jobTailRead: { nodeId: node, jobId: jobIdBytes(jobId) } })).jobTail; return { tail: r?.tail ?? '', cut: !!r?.cut }; },
+    ...(ownsMachines(role) ? { cancel: async (node: string, jobId: string) => { await api.command(node, { jobCancel: { nodeId: node, jobId: jobIdBytes(jobId) } }); } } : {}),
+  } : {}), [hub, api, link, role]);
   const chatActions = useMemo<ChatActions>(() => (hub && api && changes ? { setConfig, cancelTurn, rich, approvals: waitingApprovals } : {}), [hub, api, changes, setConfig, cancelTurn, rich, waitingApprovals]);
 
   // ADR-0058: the user's own switch of a chat agent's mode or model, among what the agent offered.
@@ -2016,7 +2024,7 @@ export function App() {
     <ClipboardShare.Provider value={clipboardOwnerNow && clipboardEnrollment?.owner === clipboardOwnerNow ? offerClipboard : undefined}>
     <LastReplyContext.Provider value={lastReplyAccess}>
     <TranscriptContext.Provider value={transcriptOffer}>
-    <ChatActionsContext.Provider value={chatActions}>
+    <ChatActionsContext.Provider value={chatActions}><JobActionsContext.Provider value={jobActions}>
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
       await api.command('', { acknowledgeTaskHandoff: { deliveryId } });
     } : undefined}>
@@ -2187,7 +2195,7 @@ export function App() {
     </BoardReviewContext.Provider>
     </TaskAnchorAccess.Provider>
     </AcknowledgeHandoffContext.Provider>
-    </ChatActionsContext.Provider>
+    </JobActionsContext.Provider></ChatActionsContext.Provider>
     </TranscriptContext.Provider>
     </LastReplyContext.Provider>
     </ClipboardShare.Provider>

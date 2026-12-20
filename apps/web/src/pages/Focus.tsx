@@ -113,7 +113,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
         <span className="flex-1" />
         {/* ADR-0197 window step 3 (t-11669): what the agent uses, with its breakdown behind it; only with a reading. */}
-        {!agent.closed && <AgentUseFigure name={visible(agent.name)} resources={agent.resources} cpuCount={cpuCount}
+        {!agent.closed && <AgentUseFigure name={visible(agent.name)} resources={agent.resources} cpuCount={cpuCount} jobs={agent.jobs && { ...agent.jobs, machineId: agent.machineId, machine: agent.machine }}
           className="ide-chip cursor-pointer tabular-nums hover:text-ink pointer-coarse:min-h-11 max-[40rem]:hidden" />}
         {agent.tokens && agent.terminal !== false && !(asChat && chatSource) ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
         <PublicReach variant="bar" />

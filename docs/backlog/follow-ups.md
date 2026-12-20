@@ -576,6 +576,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   which reads as if the agent were not running. The fix: a recipe with a clean base (a short allow-list of the node's variables, PATH and
   HOME among them, plus the adapter's own `[adapter] env`) recorded where the adapter plan is made (its four sites), and an honest refusal
   until then.
+- **A running job's figures and the jobs' share of a machine** (ADR-0197 §3, t-12005). The window's Jobs say how long a running job has
+  run, but not its CPU and memory: `JobChanged` is sent only when a job's state changes, and the node fills `memory_peak_bytes` and `cpu_ms`
+  from the outcome alone (`jobs/runner.rs`), though it reads a running job's scope (`jobs/run.rs`). Nor is the jobs' share of the machine's
+  load shown (no figure says it), and since a job runs in its own scope under the node, an agent's figure leaves its jobs out while "the rest
+  of the machine" counts them (the breakdown's jobs line says so). Closing it needs a schema field (a running job's figures, at the agent
+  figures' pace), so the maintainer's OK.
 
 ## Windows (**win**)
 

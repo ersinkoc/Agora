@@ -497,3 +497,12 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   platform's confined start drops `DBUS_SESSION_BUS_ADDRESS`, which the launch recipe does not record; a confined agent's jobs go through
   the same confined start, so they do not get it either (the test checks the confined agent's job against the confined agent's own
   environment).
+- **Section 5 step 3, the runner, slice (e): the window's Jobs** (t-12005; design `docs/ux/machine-jobs.md`, agent-272's GO). Where a
+  machine's node offers `job.v1`, its row in the Machines place and its own page list its jobs below "Agents on this machine": running
+  (how long), waiting (its place in line and why it waits), and the last 20 ended, folded (how it ended, its run time, peak memory and
+  when), each with its output's tail on request (`JobTailRead`) and, in the owner's window, a Cancel that asks once more (`JobCancel`).
+  An agent's breakdown says its running and waiting jobs. The window keeps a machine's jobs by the hub's rules (`projection/jobs.rs`) and
+  drops them where the hub does (the machine's start, its forgetting, the agent's forgetting or a start in another project). **Two
+  departures from section 3, accepted by agent-224 for this slice**: a running job shows no CPU or memory (`JobChanged` carries its
+  figures only once it ended), and the jobs' share of the machine's load is not shown (no figure says it); an agent's figure leaves its
+  jobs out (they run in a scope of their own under the node), and its breakdown's jobs line says so. Follow-ups has the row.

@@ -22,7 +22,9 @@ try {
   // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen. And a chat agent whose kind
   // says `acp` (the fake ACP agent beside the agora the harness runs): its composer's Add images is reached on its screen (step 2b).
   const fake = join(dirname(process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora')), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
-  stack = await startStack({ groupBy: 'project', meshRelay: true, manifests: {
+  // ADR-0197 (t-12005): the owner turned jobs on (uncapped: the rows are about the window, not this machine's memory caps), so a
+  // machine's Jobs, a job's Output and an agent's jobs line can be reached.
+  stack = await startStack({ groupBy: 'project', meshRelay: true, nodePolicy: 'jobs = on\njobs.uncapped = on\n', manifests: {
     'pasting.toml': 'kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ["sh"]\n[paste]\nimage = "path"\n',
     'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n`,
   } });
@@ -38,6 +40,24 @@ try {
     const made = await client.tool('task_create', { title: 'Write the release notes' });
     if (made.error || made.rpcError) throw new Error('seed task: ' + JSON.stringify(made));
     client.close();
+    // One long job of the shell agent's. A connection's tools are fixed when it starts, and the node turns jobs on once its check
+    // answers, so a connection is made again until it lists job_submit.
+    let submitted;
+    for (let i = 0; i < 40 && !submitted; i++) {
+      const jobs = await meshRelay(stack.bin, stack.home, shellId, 'reachable-job');
+      if ((await jobs.tools()).some((t) => t.name === 'job_submit')) {
+        // One that has ended first (a job's Output is offered once it ended), then one that keeps running.
+        const quick = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo done'], class: 'bench', note: 'reachable seed, ended', timeout_s: 60 });
+        if (quick.error || quick.rpcError || !quick.job_id) throw new Error('seed job: ' + JSON.stringify(quick));
+        await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
+        // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
+        submitted = await jobs.tool('job_submit', { argv: ['sh', '-c', 'echo started; sleep 600'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
+        if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
+      }
+      jobs.close();
+      if (!submitted) await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!submitted) throw new Error('seed job: the node never offered job_submit');
   }
   run(['agent', 'start', 'pasting-agent', '--cwd', proj]);
   // Last, so the agents above keep their numbers (agent-1, agent-3).

@@ -40,6 +40,7 @@ import { AgentNamespacesNotice } from './AgentNamespaces';
 import { MachineFacts, MachineName, OsTile } from './machineFacts';
 import { MachineGauges } from './MachineGauges';
 import { MachineAgentUse, hasUseRow } from './MachineAgentUse';
+import { MachineJobs } from './MachineJobs';
 import { isolated } from './pairChoice';
 import { MachineKeptTeams } from './KeptTeam';
 import { projectNames } from '../net/chatRooms';
@@ -422,6 +423,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
         <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={keptNames} />
         <MachineGauges figures={m.machine} online={m.online} now={now} />
         {m.online && <MachineAgentUse agents={agents} figures={m.machine} now={now} href={(id) => `#/agent/${encodeURIComponent(id)}`} />}
+        <MachineJobs m={m} now={now} empty agent={(id) => { const a = agents.find((x) => x.id === `${m.id}/${id}` || x.id === id /* the gallery's demo agents */); return a && { name: visible(a.name), href: `#/agent/${encodeURIComponent(a.id)}` }; }} />
         {m.terminalsOpen ? <p className="m-0 text-xs text-muted">{t('network-terminals', { count: m.terminalsOpen })}</p> : null}
         {m.online && agents.some((a) => !hasUseRow(a)) && <MachineAgents agents={agents.filter((a) => !hasUseRow(a))} />}
       </MachineSection>}

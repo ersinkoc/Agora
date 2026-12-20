@@ -6,10 +6,15 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { cpusWords, cpuWords, figureTitle, figureWords, memoryWords, staleResources, type AgentResourcesV } from '../net/agentResources';
 import { visible } from '../net/hidden';
+import { machinePartHash } from '../net/paletteExtras';
 import { agoWords, duration } from '../net/time';
 import { CpuStrip } from './CpuStrip';
 import { Popover } from './kit/Popover';
 import { elapsedShort } from './sessionChoice';
+
+/** The machine's name in the jobs line's words, set apart as its own direction (`bdi`): the words are said around this mark. */
+const NAME_MARK = '\u2063';
+const aroundName = (words: string, name: string) => { const [pre = '', post = ''] = words.split(NAME_MARK); return <>{pre}<bdi>{name}</bdi>{post}</>; };
 
 /** A child's program name is cut here in the breakdown; its whole name is its title. */
 const NAME_SHOWN = 32;
@@ -26,7 +31,10 @@ function useClock(given: number | undefined, on: boolean): number {
   return given ?? own;
 }
 
-export function AgentUseFigure({ name, resources: r, cpuCount, now: given, className = '' }: { name: string; resources?: AgentResourcesV; cpuCount: number; now?: number; className?: string }) {
+/** ADR-0197 (t-12005): an agent's jobs running and waiting on its machine, and that machine, for the breakdown's jobs line. */
+export interface AgentJobs { running: number; waiting: number; machineId?: string; machine?: string }
+
+export function AgentUseFigure({ name, resources: r, cpuCount, now: given, className = '', jobs }: { name: string; resources?: AgentResourcesV; cpuCount: number; now?: number; className?: string; jobs?: AgentJobs }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const now = useClock(given, !!r);
@@ -40,12 +48,14 @@ export function AgentUseFigure({ name, resources: r, cpuCount, now: given, class
     </button>
     {open && <Popover anchor={button} label={t('agent-use-breakdown-title', { name })} data-agent-use-breakdown=""
       onClose={(refocus) => { setOpen(false); if (refocus) button.current?.focus(); }}>
-      <AgentUseBreakdown name={name} resources={r} cpuCount={cpuCount} now={now} />
+      <AgentUseBreakdown name={name} resources={r} cpuCount={cpuCount} now={now} jobs={jobs} onLeave={() => setOpen(false)} />
     </Popover>}
   </>;
 }
 
-export function AgentUseBreakdown({ name, resources: r, cpuCount, now }: { name: string; resources: AgentResourcesV; cpuCount: number; now: number }) {
+export function AgentUseBreakdown({ name, resources: r, cpuCount, now, jobs, onLeave }: { name: string; resources: AgentResourcesV; cpuCount: number; now: number; jobs?: AgentJobs;
+  /** The jobs line's link was followed: the popover closes before the window moves. */
+  onLeave?: () => void }) {
   const cpus = cpusWords(r.cpuPermille, cpuCount);
   const label = 'text-xs text-muted';
   const value = 'min-w-0 text-[0.8125rem] tabular-nums';
@@ -61,6 +71,15 @@ export function AgentUseBreakdown({ name, resources: r, cpuCount, now }: { name:
       {r.outliving > 0 && <>
         <dt className={label} title={t('agent-use-col-left-title')}>{t('agent-use-col-left')}</dt>
         <dd className={`${value} m-0`}>{r.outliving}</dd>
+      </>}
+      {/* ADR-0197 (t-12005): its jobs run apart from it, so the figures above leave them out, and the line says so. */}
+      {jobs && jobs.running + jobs.waiting > 0 && <>
+        <dt className={label}>{t('machine-jobs-title')}</dt>
+        <dd className={`${value} m-0`} data-agent-use-jobs="">
+          <span title={t('agent-use-jobs-apart-title')}>{t('agent-use-jobs-apart', { list: [jobs.running ? t('machine-jobs-count-running', { count: jobs.running }) : '', jobs.waiting ? t('machine-jobs-count-waiting', { count: jobs.waiting }) : ''].filter(Boolean).join(' · ') })}</span>
+          {jobs.machineId && <a className="block w-fit text-xs" data-agent-use-jobs-machine="" href={machinePartHash(jobs.machineId, 'overview')} onClick={onLeave}>
+            {aroundName(t('agent-use-jobs-machine', { machine: NAME_MARK }), visible(jobs.machine || jobs.machineId))}</a>}
+        </dd>
       </>}
     </dl>
     <CpuStrip history={r.history} />

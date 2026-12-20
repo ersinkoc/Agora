@@ -461,8 +461,9 @@ describe('a machine that updates itself, on its card', () => {
 describe('a machine page lists each agent once (t-11669 follow-up)', () => {
   beforeEach(() => setLanguage('en'));
   const reading = { cpuPermille: 120, memoryBytes: 2 ** 30, memoryPeakBytes: 2 ** 30, processes: 3, outliving: 0, children: [], atMs: NOW };
+  // Without the gallery's jobs (t-12005): a job's row links its agent too, and this is about the lists of agents.
   const overview = (agents: typeof galleryMachineAgents) =>
-    renderToStaticMarkup(<NetworkView now={NOW} machines={galleryMachines} agents={agents} hubName="localhost:7444" focus="blackview" part="overview" />);
+    renderToStaticMarkup(<NetworkView now={NOW} machines={galleryMachines.map((m) => ({ ...m, jobs: undefined }))} agents={agents} hubName="localhost:7444" focus="blackview" part="overview" />);
 
   it('draws an agent that has a reading in the use table only, with its state and badge, and the rest in the list', () => {
     const [g1, g2] = galleryMachineAgents.filter((a) => a.machineId === 'blackview' || a.machine === 'blackview');

@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
 import { MachineAgentUse } from '../components/MachineAgentUse';
+import { MachineJobs } from '../components/MachineJobs';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineKeptTeams } from '../components/KeptTeam';
 import { projectNames } from '../net/chatRooms';
@@ -61,6 +62,7 @@ function MachineRow({ m, agents, now, open, current, names, owner, hub }: { m: M
         <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={names} />
         <MachineGauges figures={m.machine} online={m.online} now={now} />
         {m.online && <MachineAgentUse agents={agents} figures={m.machine} now={now} open={open} />}
+        <MachineJobs m={m} now={now} agent={(id) => { const a = agents.find((x) => x.id === `${m.id}/${id}`); return a && { name: visible(a.name), open: () => open(a.id) }; }} />
       </div>
       <div className="shell-machine__open">
         <div className="shell-machine__col">

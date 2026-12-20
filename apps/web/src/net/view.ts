@@ -38,6 +38,7 @@ import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type ResumePermissionReason, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
 import { resourcesOf, withHistory, type AgentResourcesV } from './agentResources';
+import { JOB_CAPABILITY, jobOf, withJob, type JobV } from './jobs';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { activityOf, shownActivity, type ActivityV } from './activity';
 import { leaderOfLine } from './taskTransfer';
@@ -54,7 +55,7 @@ import { certEnded, certEnding } from './certLapse';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
-type Num = number | bigint | { toString(): string } | null | undefined;
+export type Num = number | bigint | { toString(): string } | null | undefined;
 
 // Keep these negotiated opt-ins even on a machine that advertises many features. The hub publishes at most 48 words (protocol.md,
 // ADR-0132; 32 before t-6584 step 8), sorted, so the window keeps as many: with 16 a machine offering every published word lost
@@ -65,8 +66,8 @@ function nodeCapabilities(names: readonly string[]): string[] {
   // ADR-0170 (t-6280): whether it keeps agents' start grants ("Let agents start agents…" on its card), ADR-0166 (t-5518): whether it
   // runs agents' own updaters ("Update agents on this machine"), and ADR-0019 Amendment D (t-6297): whether it takes a restart from the
   // window ("Restart Agora on this machine"), and ADR-0160 Amendment A (t-6584 step 8): whether it keeps its confined agents through
-  // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192).
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'mesh.broadcast.v1', 'team_chat.post.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+  // that restart. Keep mesh.broadcast.v1 and team_chat.post.v1 for the Everyone audience (ADR-0192), and job.v1 for a machine's Jobs (ADR-0197).
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, 'files.folder_create.v1', 'git.clone.v1', 'agent.start_grant.v1', 'agent.self_update.v1', 'node.restart.v1', 'node.holder.confined.v1', 'node.holder.confined_terminals.v1', 'mesh.broadcast.v1', 'team_chat.post.v1', JOB_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
@@ -115,10 +116,40 @@ export interface NodeV { hostname: string; displayName?: string; os: string; onl
   // each new link until it says it again there, as the hub does; undefined: not known.
   typing?: MachineTyping;
   // t-6183 (M7.3): when its newest certificate ends, from the hub's own rows (the snapshot only; no event says it); undefined: not known.
-  certEndsMs?: number }
+  certEndsMs?: number;
+  // ADR-0197 (t-12005): the jobs it runs for its agents, kept by the hub's rules (net/jobs.ts); its start clears them, as the runner says
+  // its queue again after it; undefined: none known.
+  jobs?: JobV[] }
 
 /** ADR-0157 Amendment A: a machine's missing project folders as the window keeps them (the hub's caps: the first 64, an empty one or
  * one over 4,096 characters left out); `undefined` for none. */
+/** ADR-0197 (t-12005): a machine's jobs from the snapshot (net/jobs.ts), each kept as a change is; undefined for none. */
+function jobsOf(list: readonly Parameters<typeof jobOf>[0][] | null | undefined): JobV[] | undefined {
+  let jobs: JobV[] | undefined;
+  for (const w of list ?? []) { const j = jobOf(w); if (j) jobs = withJob(jobs, j); }
+  return jobs?.length ? jobs : undefined;
+}
+
+/** ADR-0197 (t-12005): how many jobs an agent (its hub-wide key) has running and waiting on its machine; undefined for none. */
+function agentJobs(v: View, key: string, nodeId: string): { running: number; waiting: number } | undefined {
+  const jobs = v.nodes.get(nodeId)?.jobs;
+  if (!jobs || !key.startsWith(`${nodeId}/`)) return undefined;
+  const agent = key.slice(nodeId.length + 1);
+  let running = 0, waiting = 0;
+  for (const j of jobs) if (j.agentId === agent) { if (j.state === 'running') running++; else if (j.state === 'waiting') waiting++; }
+  return running + waiting > 0 ? { running, waiting } : undefined;
+}
+
+/** ADR-0197 (t-12005): the jobs of an agent (its hub-wide key, `node/agent`) leave its machine's list, as the hub drops them. */
+function dropJobs(v: View, key: string): void {
+  const at = key.indexOf('/');
+  const n = at > 0 ? v.nodes.get(key.slice(0, at)) : undefined;
+  if (!n?.jobs) return;
+  const agent = key.slice(at + 1);
+  const kept = n.jobs.filter((j) => j.agentId !== agent);
+  if (kept.length !== n.jobs.length) n.jobs = kept.length ? kept : undefined;
+}
+
 export function missingOf(folders: readonly string[] | null | undefined): string[] | undefined {
   const kept = (folders ?? []).slice(0, 64).filter((f) => f.length > 0 && f.length <= 4096);
   return kept.length > 0 ? kept : undefined;
@@ -615,6 +646,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(agentNamespacesOf(n.agentNamespaces, n.agentNamespacesFix) ? { agentNamespaces: agentNamespacesOf(n.agentNamespaces, n.agentNamespacesFix) } : {}),
       ...(machineTypingOf(n.typing) ? { typing: machineTypingOf(n.typing) } : {}),
       ...(num(n.certEndsAtMs) > 0 ? { certEndsMs: num(n.certEndsAtMs) } : {}),
+      ...(jobsOf(n.jobs) ? { jobs: jobsOf(n.jobs) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -1019,7 +1051,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       if (producer !== 'hub') break;
       const id = e.nodeForgotten.nodeId ?? '';
       const n = v.nodes.get(id);
-      if (n) { n.forgotten = true; delete n.displayName; }
+      if (n) { n.forgotten = true; delete n.displayName; delete n.jobs; }
       v.resolved?.delete(id); // #1150: its decisions are not remembered for it, as in the hub's view
       for (const [k, x] of v.early ?? []) if (x.producer === id) v.early?.delete(k); // nor the reports it made before its agents' starts
       for (const [key, a] of [...v.agents]) {
@@ -1116,6 +1148,9 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     }
     case 'agentStarted': {
       const b = e.agentStarted;
+      // ADR-0197 (t-12005): an id started again in another project takes none of its jobs there, as the hub drops them.
+      const before = v.agents.get(q(b.agentId));
+      if (before?.launchProjectId !== undefined && before.launchProjectId !== (b.projectId ?? '')) dropJobs(v, q(b.agentId));
       if (b.worktreeId) v.agentWorkspaces.delete(q(b.agentId));
       // A new run of an id: whether it has a terminal is told again by the `terminalOpened` that follows (or not at all).
       v.withTerminal.delete(q(b.agentId));
@@ -1184,6 +1219,14 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     case 'agentResources': {
       const a = v.agents.get(q(e.agentResources.agentId));
       if (a && a.running && a.nodeId === producer) a.resources = withHistory(resourcesOf(e.agentResources), a.resources);
+      break;
+    }
+    // ADR-0197 (t-12005): a job of an agent the window knows on the machine that runs it, by the hub's rules.
+    case 'jobChanged': {
+      const job = jobOf(e.jobChanged);
+      const a = job && v.agents.get(q(job.agentId));
+      const n = v.nodes.get(producer);
+      if (job && a && a.nodeId === producer && n && !n.forgotten) n.jobs = withJob(n.jobs, job);
       break;
     }
     case 'agentUnreadChanged': {
@@ -1345,6 +1388,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
     // ADR-0053: the hub stopped listing a closed agent (its id is already the hub-wide key).
     case 'agentForgotten': {
       const id = e.agentForgotten.agentId ?? '';
+      dropJobs(v, id);
       v.agents.delete(id);
       v.early?.delete(id);
       v.agentWorkspaces.delete(id);
@@ -1720,6 +1764,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       endedMs: a.running ? undefined : a.sinceMs || undefined,
       session: a.session,
       ...(a.resources ? { resources: a.resources } : {}),
+      ...(a.running && agentJobs(v, id, a.nodeId) ? { jobs: agentJobs(v, id, a.nodeId) } : {}),
       parentId: a.parentId,
       ...(a.restartable && !a.running && !a.interrupted ? { restartable: a.restartable } : {}),
       interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
@@ -1882,7 +1927,7 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; /** ADR-0070: the generation of its latest link up, when known (a restart's new link is newer). */ linkGen?: number; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; rootStep?: RootStep; agentNamespaces?: AgentNamespaces; typing?: MachineTyping;
+export interface MachineModel { id: string; name: string; /** ADR-0070: the generation of its latest link up, when known (a restart's new link is newer). */ linkGen?: number; /** ADR-0073 Amendment A: its host name, when the owner's name for it differs, and that name. */ hostname?: string; displayName?: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing; missingProjects?: string[]; rootStep?: RootStep; agentNamespaces?: AgentNamespaces; typing?: MachineTyping; /** ADR-0197 (t-12005): the jobs it runs for its agents; none when it reports none. */ jobs?: readonly JobV[];
   /** ADR-0174: the shared projects whose team this machine refuses, keeping a newer one (the owner's full window only). */
   keptTeams?: TeamRefusalV[];
   /** t-6183 (M7.3): when its certificate ended, set only while it needs to join again (`net/certLapse.ts`): offline since before that
@@ -1910,7 +1955,7 @@ function keptTeamsOf(v: View, id: string): { keptTeams?: TeamRefusalV[] } {
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.agentNamespaces ? { agentNamespaces: n.agentNamespaces } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs), ...certEndingOf(n, v.snapshotAtMs) }))
+    .map(([id, n]) => ({ id, name: visible(n.displayName || n.hostname || id), ...(n.displayName ? { displayName: visible(n.displayName) } : {}), ...(n.displayName && n.hostname && n.hostname !== n.displayName ? { hostname: visible(n.hostname) } : {}), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}), ...(n.missingProjects ? { missingProjects: n.missingProjects } : {}), ...(n.rootStep && n.rootStep.build !== n.build ? { rootStep: { build: visible(n.rootStep.build), command: n.rootStep.command } } : {}), ...(n.agentNamespaces ? { agentNamespaces: n.agentNamespaces } : {}), ...(n.typing ? { typing: n.typing } : {}), ...(n.jobs ? { jobs: n.jobs } : {}), ...(n.linkGen ? { linkGen: n.linkGen } : {}), ...keptTeamsOf(v, id), ...certEndedOf(n, v.snapshotAtMs), ...certEndingOf(n, v.snapshotAtMs) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

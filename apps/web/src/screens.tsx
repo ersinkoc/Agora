@@ -56,6 +56,10 @@ import type { ApprovalModel, MachineModel, MessageModel } from './net/view';
 import { ScreenPasswordSettings } from './components/Locks';
 import type { IdleMinutes } from './net/idle';
 import { GALLERY_NOW as MACHINES_NOW, loadedDemo, useDemo } from './demoData';
+import { JobActionsContext, MachineJobs, type JobActions } from './components/MachineJobs';
+
+/** ADR-0197 (t-12005): the gallery's job actions: its own tail, and a cancel that sends nothing. */
+const GALLERY_JOB_ACTIONS: JobActions = { tail: async () => ({ tail: loadedDemo().galleryJobTail, cut: true }), cancel: async () => {} };
 import { forgetSkipCapable, markSkipCapable } from './net/skipApproval';
 import { SessionBar } from './components/SessionBar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -471,11 +475,19 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       {/* My machines (redesign PR 9): a request to join, the strip, cards online and offline, Add a machine, the old ones. Forget opens
           the danger dialog; nothing is sent from the gallery. */}
       <div data-machines className="max-w-5xl">
+        {/* ADR-0197 (t-12005): blackview's Jobs, with Output (the gallery's own tail) and the owner's Cancel (nothing is sent). */}
+        <JobActionsContext.Provider value={GALLERY_JOB_ACTIONS}>
         <NetworkView now={MACHINES_NOW} machines={loadedDemo().galleryMachines} agents={loadedDemo().galleryMachineAgents} hubName="localhost:7444" pairing={loadedDemo().galleryPairing}
           heldGrants={async (m) => (m === loadedDemo().galleryMachines[0]?.id ? [{ id: 'ap-7', kind: 'codex', folder: '/home/dev/code/login-fix', remaining: 4, machine: m, max: 6, from: 'agent-3 on Mac' }] : [])} revokeHeld={async () => {}}
           onForget={async (ids) => new Map(ids.map((id) => [id, undefined]))} onStart={() => {}} onNewTerminal={() => {}}
           workspaces={{ list: async () => loadedDemo().galleryWorkspaces, clean: async (_n, paths, buildOnly) => paths.map((path) => ({ path, action: buildOnly ? 'build-output-removed' : 'removed', state: '', reason: '', removed: buildOnly ? ['target'] : [], freedBytes: loadedDemo().galleryWorkspaces.find((w) => w.path === path)?.[buildOnly ? 'buildOutputBytes' : 'sizeBytes'] ?? loadedDemo().galleryFolderOutcomes.find((o) => o.path === path)?.freedBytes ?? 0 })),
             folders: () => loadedDemo().galleryFolderOutcomes.map((o) => o.path), preview: async (_n, path) => loadedDemo().galleryFolderOutcomes.filter((o) => o.path === path) }} />
+        {/* A machine's page draws its Jobs; the list above opens none, so blackview's are shown here as its page has them. */}
+        <div data-gallery-jobs="" className="kit-card mt-3 grid max-w-3xl">
+          <MachineJobs m={loadedDemo().galleryMachines[0]!} now={MACHINES_NOW} empty
+            agent={(id) => { const a = loadedDemo().galleryMachineAgents.find((x) => x.id === id); return a && { name: a.name, href: '#/gallery' }; }} />
+        </div>
+        </JobActionsContext.Provider>
       </div>
       {/* ADR-0086 Amendment E (t-3558 S3b): automatic take-over off and on; Set up… and Turn off… open their dialogs (nothing is sent). */}
       <GalleryAutoTakeover />

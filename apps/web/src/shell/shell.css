@@ -331,6 +331,39 @@
   .agent-use td::before { content: attr(data-label) " "; color: var(--text-muted); }
   .agent-use td { padding: 0; }
 }
+/* ADR-0197 (t-12005): a machine's jobs, below its agents' table. Each job is the kit's row with its actions at the end; narrow, the actions
+   and the Cancel question take a line of their own. */
+.machine-jobs { display: grid; gap: var(--space-1); min-width: 0; container-type: inline-size; }
+.machine-jobs__head { display: flex; align-items: baseline; gap: var(--space-2); }
+.machine-jobs h4 { margin: 0; font-size: var(--text-12); font-weight: 600; color: var(--text-muted); }
+.machine-jobs__list { margin: 0; padding: 0; list-style: none; display: grid; }
+.machine-jobs__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; border-top: 1px solid var(--border); }
+.machine-jobs__list > .machine-jobs__row:first-child { border-top: 0; }
+.machine-jobs__row > .kit-row { flex: 1 1 18rem; width: auto; padding-inline: 0; font-variant-numeric: tabular-nums; }
+.machine-jobs__row > .kit-row:hover { background: transparent; }
+.machine-jobs__agent { color: inherit; text-decoration: none; border: 0; background: transparent; padding: 0; font: inherit; cursor: pointer; }
+a.machine-jobs__agent:hover, button.machine-jobs__agent:hover { text-decoration: underline; }
+span.machine-jobs__agent { cursor: default; }
+.machine-jobs__note { font-family: var(--font-mono); }
+.machine-jobs__state { white-space: nowrap; }
+.machine-jobs__actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-inline-start: auto; padding-inline-start: var(--space-1); color: var(--text); font-size: var(--text-body); }
+/* The Cancel question: the composer's queue Drop shape (border-danger/60 on surface-2), in place of the row's actions. */
+.machine-jobs__confirm { margin-inline-start: auto; }
+.machine-jobs__refused { flex-basis: 100%; margin: 0; font-size: var(--text-12); }
+/* The group head of the ended jobs: the size and weight of "Jobs" above it, its words aligned with the rows' marks (agent-272's N1). */
+.machine-jobs__fold { width: 100%; border: 0; background: transparent; font-family: inherit; font-size: var(--text-12); font-weight: 600; color: var(--text-muted); cursor: pointer; text-align: start; padding: var(--space-2) 0 var(--space-1); }
+.machine-jobs__fold:hover .kit-group__label { color: var(--text); }
+.machine-jobs__output { width: min(36rem, calc(100vw - 2 * var(--space-3))); }
+/* The tail keeps a few empty lines under its newest text, so it is never flush with the bottom edge (agent-272's N5). */
+.machine-jobs__tail { margin: 0; max-height: min(calc(20 * 1.5em), 45dvh); overflow: auto; padding: var(--space-2) var(--space-2) 6em; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); font-family: var(--font-mono); font-size: var(--text-12); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+@container (max-width: 30rem) {
+  .machine-jobs__confirm { flex-basis: 100%; margin-inline-start: 0; }
+  /* The state words go under the job, indented past its mark (0.75rem and the row's 0.5rem gap), so its name keeps the width. */
+  .machine-jobs__row > .kit-row { flex-wrap: wrap; row-gap: 0; }
+  .machine-jobs__row .kit-row__meta { flex-basis: 100%; flex-shrink: 1; min-width: 0; padding-inline-start: 1.25rem; align-items: flex-end; }
+  .machine-jobs__state { white-space: normal; }
+}
+@media (pointer: coarse) { .machine-jobs__fold { min-height: 44px; } }
 
 /* The header's breadcrumb and the status line (live facts only, each one a way to its place). */
 .shell-crumb { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-width: 0; font-weight: 600; color: var(--text); }

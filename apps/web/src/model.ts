@@ -68,6 +68,7 @@ export interface AgentTileModel {
   endedMs?: number;
   session?: SessionModel; // ADR-0058, for agents whose adapter reported it
   resources?: import('./net/agentResources').AgentResourcesV; // ADR-0197: what it uses on its machine, while it runs and its node measures
+  jobs?: { running: number; waiting: number }; // ADR-0197 (t-12005): its jobs running and waiting on its machine, while it runs; none: no such job
   parentId?: string; // ADR-0057: the agent that started this one (hub-wide key)
   skipsPermissions?: boolean; // ADR-0059: started with an option that lets it act without asking (the "does not ask" badge)
   resumePermissionReason?: ResumePermissionReason;

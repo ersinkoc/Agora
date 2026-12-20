@@ -39,11 +39,14 @@ export function Popover({ anchor, label, onClose, align = 'end', className = '',
     place();
     panel.current?.focus();
   }, [place]);
-  // It follows its control when the window is resized or something scrolls.
+  // It follows its control when the window is resized or something scrolls, and is placed again when what it holds grows or shrinks
+  // (a panel that reads its content after opening, such as a job's output, would otherwise keep the place of its first, short state).
   useEffect(() => {
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+    const grows = typeof ResizeObserver === 'undefined' || !panel.current ? undefined : new ResizeObserver(() => place());
+    if (grows && panel.current) grows.observe(panel.current);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); grows?.disconnect(); };
   }, [place]);
   const back = () => anchor.current?.focus();
   return createPortal(
