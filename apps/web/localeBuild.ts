@@ -3,3 +3,30 @@
 export function runtimeLocale(source: string): string {
   return source.replace(/^#[^\r\n]*/gm, (line, offset: number) => offset === 0 ? line : '');
 }
+
+// Both languages have the same message ids. Put them in the English module once,
+// and line up each translation's values with them at build time.
+export function localeModule(source: string, english?: { path: string; source: string }): string {
+  const entries = (text: string) => {
+    const parts = runtimeLocale(text).replace(/\r\n/g, '\n').split(/^(-?[a-zA-Z][\w-]*) *= */m);
+    const values = new Map<string, string>();
+    for (let i = 1; i < parts.length; i += 2) {
+      const id = parts[i]!;
+      if (values.has(id)) throw new Error(`Duplicate message ${id}`);
+      values.set(id, parts[i + 1]!.replace(/\n+$/, ''));
+    }
+    return values;
+  };
+  const values = entries(source);
+  const keys = [...(english ? entries(english.source) : values).keys()];
+  if (keys.length !== values.size || keys.some(k => !values.has(k))) {
+    return `export default ${JSON.stringify(runtimeLocale(source))};`;
+  }
+  const header = source.startsWith('#') ? source.split(/\r?\n/, 1)[0]! + '\n' : '';
+  const ids = english
+    ? `import { ids } from ${JSON.stringify(english.path)};`
+    : `export const ids = ${JSON.stringify(keys.join(' '))}.split(' ');`;
+  const texts = keys.map(k => values.get(k)!);
+  return `${ids}
+    export default ${JSON.stringify(header)} + ${JSON.stringify(texts)}.map((v,i) => ids[i] + ' = ' + v).join('\\n');`;
+}

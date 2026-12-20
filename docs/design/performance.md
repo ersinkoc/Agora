@@ -1226,13 +1226,48 @@ on demand. The window's own figure fell 12.6 kB, but the bundler moved the modul
 keyboard code, about 17 kB by source map) into the sign-in entry, which grew 9.2 kB, so a window opened with a session fell only
 3.4 kB and the whole app grew 12 kB. A part split off the window must not share much with it.
 
+### Shared locale ids and unused decoders (t-11867, 2026-12-20)
+
+The 61 production files on 0e6fe03ef had no byte-identical copies or source maps. The demo and
+gallery use the fixtures, and the two Inter files cover different character sets. The table shows
+the largest six files by embedded size and totals for all files, including lazy chunks. Sizes are
+bytes. Gzip uses level 9. The embedded budget counts the smaller of raw and level-9 raw deflate per file.
+
+| File | Raw before | Gzip before | Embedded before | Raw after | Gzip after | Embedded after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| windowMain | 1,432,084 | 406,556 | 406,538 | 1,432,085 | 406,566 | 406,548 |
+| Office | 775,397 | 204,243 | 204,225 | 775,397 | 204,246 | 204,228 |
+| index | 649,934 | 187,444 | 187,426 | 649,712 | 185,961 | 185,943 |
+| TerminalView | 547,763 | 144,606 | 144,588 | 547,763 | 144,608 | 144,590 |
+| teamActions | 1,181,910 | 109,088 | 109,070 | 956,694 | 97,694 | 97,676 |
+| web | 364,227 | 98,451 | 98,433 | 251,163 | 67,379 | 67,361 |
+| Total | 6,709,919 | 1,796,785 | 1,795,652 | 6,365,835 | 1,751,069 | 1,749,936 |
+
+The build saves 45,716 embedded bytes. Window gzip fell from 767,296 to 754,137 and entry gzip from
+187,444 to 185,961. The build shares 5,489 web and 254 error message ids across languages. English
+holds the ids in source order. Each translation stores its values in that order and reconstructs the
+Fluent text when loaded. Duplicate ids fail the build. A translation with missing or extra keys keeps
+its full text for per-key fallback, so the size saving for that file disappears until the key sets match.
+
+The build now follows generated decoder calls from incoming message types separately from the encoder
+walk below. This keeps all nested types and oneof alternatives. Use direct `Name.decode` and `Name.encode`
+references in app code so the scan sees them. When adding an incoming root, include it in the independent
+schema walk in `apps/web/pruneEncode.test.ts`.
+
+Of 565 decoders, 333 remain byte-identical before bundling. A 231,586-byte Snapshot with 3,000 synthetic
+agents took 1.964 to 1.855 ms per decode (median) and 2.552 to 2.517 ms (p90) on blackview, Node 24.24.
+Two copies of the old build measured 1.864 and 2.001 ms median, so the difference is within run-to-run
+variation. Each of the four versions ran in 32 fresh processes in alternating forward and reverse order
+on one CPU, with 50 warmup decodes and the median of seven batches of ten per process. A browser test
+overlapped the tail. The first 24 processes per version measured 1.898 to 1.851 ms median.
+
 ### The window encodes only what it sends (t-7222, 2026-12-15)
 
 `pbjs` writes an `encode` for every message, and tree shaking cannot drop one: each is assigned onto its class. The window sends
 five message types (`CommandRequest`, `Subscribe`, `RelayCredit`, `Ping`, `TaskChanged`) and sizes held events with `Event`, so
 `apps/web/pruneEncode.ts` (a build-only Vite plugin on `src/gen/agora.js`) keeps the `encode` of those and of the messages they
 carry (340 of 534 classes) and drops the other 194. It reads the app's own code for `Name.encode(` calls and fails the build when one
-names a class it dropped, or when it finds none, so a new message the window sends is never lost silently. Decode is untouched, and the
+names a class it dropped, or when it finds none, so a new message the window sends is never lost silently. At that step decode was untouched. The
 scripts and tests that import `src/gen/agora.js` directly still have every `encode`.
 
 Measured on 157c11783, a clean export each: the whole app as embedded 1,571,583 to 1,553,822 (−17,761), the window gzip 721,978 to

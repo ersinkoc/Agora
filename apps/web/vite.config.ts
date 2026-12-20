@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { runtimeLocale } from './localeBuild';
-import { pruneEncode } from './pruneEncode';
+import { localeModule } from './localeBuild';
+import { pruneCodecs } from './pruneEncode';
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
 const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))?.[1] ?? '0.0.0';
@@ -26,22 +26,27 @@ const longWithoutWasm = {
 
 export default defineConfig({
   plugins: [longWithoutWasm, react(), tailwindcss(), {
-    name: 'prune-unsent-encode',
+    name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',
     transform(code, id) {
       if (!/[\\/]src[\\/]gen[\\/]agora\.js$/.test(id)) return null;
-      return { code: pruneEncode(code, fileURLToPath(new URL('./src', import.meta.url))), map: null };
+      return { code: pruneCodecs(code, fileURLToPath(new URL('./src', import.meta.url))), map: null };
     },
   }, {
     name: 'runtime-locales',
     apply: 'build',
     enforce: 'pre',
     load(id) {
-      if (!/\/locales\/[^/]+\/web\.ftl\?raw$/.test(id)) return null;
+      const match = /\/locales\/([^/]+)\/(web|errors)\.ftl\?raw$/.exec(id);
+      if (!match) return null;
       const path = id.slice(0, -4);
       this.addWatchFile(path);
-      return `export default ${JSON.stringify(runtimeLocale(readFileSync(path, 'utf8')))};`;
+      const source = readFileSync(path, 'utf8');
+      if (match[1] === 'en') return localeModule(source);
+      const en = path.replace(/\/locales\/[^/]+\//, '/locales/en/');
+      this.addWatchFile(en);
+      return localeModule(source, { path: en + '?raw', source: readFileSync(en, 'utf8') });
     },
   }],
   define: { __AGORA_VERSION__: JSON.stringify(version) },

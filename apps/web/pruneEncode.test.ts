@@ -1,43 +1,97 @@
 import { describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pruneEncode } from './pruneEncode';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import protobuf from 'protobufjs';
+import { pruneCodecs, pruneMethod } from './pruneEncode';
 
-const cls = (name: string, calls: string[] = []) => `            ${name}.encode = function (message, writer, _depth) {\n` +
-  calls.map((c) => `                $root.agora.v1.${c}.encode(message.x, writer.uint32(10).fork()).ldelim();\n`).join('') +
-  `                return writer;\n            };\n`;
-// The function finder wants a real generated file's size: enough classes that a wrong pattern is noticed.
-const filler = Array.from({ length: 120 }, (_, i) => cls(`Filler${i}`)).join('');
-const app = (text: string) => {
-  const dir = mkdtempSync(join(tmpdir(), 'prune-'));
-  mkdirSync(join(dir, 'net'));
-  writeFileSync(join(dir, 'net', 'live.ts'), text);
-  return dir;
-};
+describe.each(['encode', 'decode'] as const)('pruning %s', (method) => {
+  const params = method === 'encode' ? 'message, writer, _depth' : 'reader, length, _end, _depth, _target';
+  const cls = (name: string, calls: string[] = []) => `    ${name}.${method} = function (${params}) {\n` +
+    calls.map(c => `        $root.agora.v1.${c}.${method}();\n`).join('') + '    };\n';
+  const filler = Array.from({ length: 120 }, (_, i) => cls(`Filler${i}`)).join('');
+  const code = `A\n${cls('Outer', ['Inner'])}${cls('Inner', ['Outer'])}${cls('Unused')}${filler}Z\n`;
+  const prune = (app: string) => pruneMethod(code, app, method);
 
-describe('pruneEncode', () => {
-  const code = `A\n${cls('Sent', ['Inner'])}${cls('Inner')}${cls('Unsent')}${filler}Z\n`;
-  it('keeps what the app encodes and what that carries, and drops the rest', () => {
-    const out = pruneEncode(code, app('const p = agora.v1.Sent.encode({}).finish();'));
-    expect(out).toContain('Sent.encode');
-    expect(out).toContain('Inner.encode');
-    expect(out).not.toContain('Unsent.encode');
-    expect(out).not.toContain('Filler7.encode');
-    expect(out.startsWith('A\n')).toBe(true);
-    expect(out.trimEnd().endsWith('Z')).toBe(true);
+  it('keeps roots and nested calls, including cycles, and ignores text codecs', () => {
+    const out = prune(`agora.v1.Outer.${method}({}); enc.encode("x"); new TextDecoder().decode(bytes);`);
+    expect(out).toBe(`A\n${cls('Outer', ['Inner'])}${cls('Inner', ['Outer'])}Z\n`);
+    expect(prune(`const run = Outer.${method};`)).toBe(out);
   });
-  it('is not fooled by TextEncoder calls', () => {
-    const out = pruneEncode(code, app('const a = enc.encode("x"); const b = agora.v1.Sent.encode({}); new TextEncoder().encode("y");'));
-    expect(out).not.toContain('Unsent.encode');
+
+  it('fails if the app and generator stop matching', () => {
+    expect(() => prune(`agora.v1.Gone.${method}({});`)).toThrow(/Gone/);
+    expect(() => prune('const a = 1;')).toThrow(/no message/);
+    expect(() => pruneMethod('nothing here', 'unused', method)).toThrow(/no .* functions/);
   });
-  it('fails when the app calls encode on a class the code does not have', () => {
-    expect(() => pruneEncode(code, app('agora.v1.Gone.encode({});'))).toThrow(/Gone/);
-  });
-  it('fails when the app calls no message encode (a pattern that stopped matching)', () => {
-    expect(() => pruneEncode(code, app('const a = 1;'))).toThrow(/no message encode/);
-  });
-  it('fails when the generated code has no encode functions to read', () => {
-    expect(() => pruneEncode('nothing here', app('agora.v1.Sent.encode({});'))).toThrow(/no encode functions/);
-  });
+});
+
+const receiveRoots = ['Welcome', 'Snapshot', 'PositionedEvent', 'CommandResponse', 'ChatSnapshot', 'ChatEntry',
+    'Pong', 'PairRequested', 'PairDecided', 'AgentSelfUpdateOutput', 'RepoCloneProgress', 'AgentActivity'];
+
+// A computed receiver or an alias would hide the actual message class from the build scan.
+// Check all decode references, including ones the scan itself would miss.
+it('names each incoming decoder directly and covers it in the schema walk', () => {
+  const found = new Set<string>();
+  for (const file of readdirSync('src', { recursive: true, encoding: 'utf8' })) {
+    if (!/\.tsx?$/.test(file) || /\.(test|d)\.tsx?$/.test(file)) continue;
+    const source = readFileSync(join('src', file), 'utf8');
+    for (const match of source.matchAll(/\.\s*decode\b/g)) {
+      const prefix = source.slice(0, match.index);
+      if (/\bnew TextDecoder\([^()]*\)\s*$/.test(prefix)) continue;
+      const name = /\b(\w+)\s*$/.exec(prefix)?.[1];
+      if (name && new RegExp(`\\b${name}\\s*=\\s*new TextDecoder\\(`).test(source)) continue;
+      expect(name, file).toBeDefined();
+      found.add(name!);
+    }
+  }
+  expect(found).toEqual(new Set(receiveRoots));
+});
+
+// Walk the schema independently of the generated JS scan. Include every oneof arm,
+// even those that the UI does not currently display.
+function receivedTypes() {
+  const root = new protobuf.Root();
+  root.resolvePath = (_, file) => resolve('../../schema', file);
+  const files = readdirSync('../../schema/agora/v1')
+    .filter(n => n.endsWith('.proto') && n !== 'adapter.proto' && n !== 'replica.proto');
+  root.loadSync(files.map(n => 'agora/v1/' + n)).resolveAll();
+  const types = new Set<protobuf.Type>();
+  for (const name of receiveRoots) {
+    types.add(root.lookupType('agora.v1.' + name));
+  }
+  for (const type of types) {
+    for (const field of type.fieldsArray) {
+      if (field.resolvedType instanceof protobuf.Type) types.add(field.resolvedType);
+    }
+  }
+  return types;
+}
+
+it('decodes every incoming type and skips an unknown field in the production module', async () => {
+  const source = readFileSync('src/gen/agora.js', 'utf8');
+  const code = pruneCodecs(source, 'src');
+  const dir = mkdtempSync(join(tmpdir(), 'web-codecs-'));
+  try {
+    const file = join(dir, 'pruned.mjs');
+    const runtime = createRequire(import.meta.url).resolve('protobufjs/minimal.js');
+    writeFileSync(file, code.replace('"protobufjs/minimal.js"', JSON.stringify(pathToFileURL(runtime).href)));
+    const { agora } = await import(/* @vite-ignore */ pathToFileURL(file).href);
+    expect(agora.v1.CommandRequest.encode).toBeTypeOf('function');
+    expect(agora.v1.CommandRequest.decode).toBeUndefined();
+    for (const type of receivedTypes()) {
+      const field = type.fieldsArray[0];
+      const value = !field ? {} : field.resolvedType instanceof protobuf.Type ? {} :
+        field.type === 'bytes' ? Uint8Array.of(42) : field.type === 'string' ? 'fixture' : 1;
+      const fixture = field ? { [field.name]: field.map ? { key: value } : field.repeated ? [value] : value } : {};
+      const bytes = type.encode(fixture).finish();
+      const extended = protobuf.Writer.create().raw(bytes).uint32(50000 << 3).uint32(1).finish();
+      const decoded = agora.v1[type.name].decode(extended);
+      expect([...type.encode(decoded).finish()], type.name).toEqual([...bytes]);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
