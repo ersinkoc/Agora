@@ -12,6 +12,8 @@ use agora_protocol::v1;
 
 pub use crate::job_queue::{Class, JobId, WaitsFor};
 
+pub mod run;
+
 /// At most this many jobs wait on one node in all, whatever the number of agents (`job.limit`, as an agent's own limit).
 pub const MAX_WAITING_NODE: usize = 64;
 /// How many ended jobs a node keeps to show (with the waiting and running ones, in [`Runner::snapshot`]).

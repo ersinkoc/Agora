@@ -399,3 +399,20 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   `enabled` is false and every submit is refused as off, so no node offers `job.v1` yet. Bounds: at most 64 jobs wait on a node in all
   (`job.limit`, beside an agent's own 4), the last 20 ended jobs are kept to show, and the waiting jobs and those that ran when the node
   ended come back after a restart, the latter as ended.
+- **Section 5 step 3, the runner, slice (b2): running one job** (t-11275; `agora_node::jobs::run`). A job runs as a flow check does (no
+  shell, a folder of the agent's checkout that never leads out of it, its confinement or none where it cannot be put on it, its input
+  closed, ended with its node), at the lowest priority, in a memory-capped scope of its own where the system offers one and the agent is not
+  confined. The cap is read back once the job is in its scope; a cap not in force within 5 s ends the job (`memory_cap`) rather than run it
+  uncapped, and a job with no scope (macOS, Windows, a confined agent) says it has no cap. A timeout or a cancel ends the tree and then what
+  is left in the scope after 2 s, helpers that left its process group included; a confined job's leftovers are only what its tree held. A
+  job that ended by itself has what is left in its scope ended after half a second (a helper that left its process group: a job's tree ends
+  with it), and the job says how many were. A job is told as ended at its memory cap when the memory controller counted a process it ended
+  there (`memory.events`, a child's included: a build whose compiler was ended and which then exits with its own error), or when one that
+  failed near its cap is so in systemd's record; every end reads and clears that record, a job that failed far under its cap with no wait.
+  Its output reaches the node through a bounded queue, taken a bounded share at a time, so a job that writes as fast as it can waits on its
+  own pipe and is still ended on time. Its figures (peak memory, CPU time) are read from its scope every second, so the last reading
+  survives the scope. A build or a test gets `CARGO_TARGET_DIR` of its worktree unless its variables name one. A job may set what its agent
+  could set in its own terminal, `PATH` included for an agent that is not confined, never `AGORA_*`, `LD_*`, `DYLD_*`, `BASH_ENV` or `ENV`,
+  and for a confined agent never `PATH` or what its confinement takes away. Its output goes to `<data>/jobs/<agent>/<id>.log` (folders
+  `0700` made by the node, the file new and `0600`, never through a link, as attachments): the first 32 MiB as they come, then a line saying
+  the output was cut, then its last 64 KiB. Its tail is the last 4 KiB of those, the node's secret values replaced before the cut.

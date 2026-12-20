@@ -1,0 +1,1000 @@
+//! ADR-0197 section 2 (slice b2, t-11275): running one job, the agent's own command, to its end. The runner (the next slice) decides
+//! when; this runs it, as a flow check runs (`crate::flow_checks`), with what section 2 sets on every job:
+//!
+//! - The `argv` alone, no shell, in a folder of the agent's checkout that never leads out of it, through a link either.
+//! - The environment the caller gives (the agent's own, rebuilt from its launch), with the runner's `CARGO_TARGET_DIR` for a build or a
+//!   test unless the agent names one; no input.
+//! - The agent's own confinement when it is confined, refused where it cannot be put on the job.
+//! - The lowest CPU and I/O priority (`PipedStart::background`), and, where the system offers scopes and the agent is not confined, a
+//!   scope of its own capped in memory; the cap is read back once the job is in its scope, and a job whose cap is not in force is ended
+//!   rather than run uncapped.
+//! - A time limit, past which the whole tree and what is left in its scope are ended; the same on a cancel.
+//! - All output is read: the first [`LOG_HEAD`] bytes go to the log as they come, then a line saying output was cut, then the last
+//!   [`KEPT_OUTPUT`] bytes once it ends. The tail the agent and the window see is the end of those, with the node's secret values
+//!   replaced before it is cut.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use super::{Class, Ended};
+
+/// How much of a job's output its log holds from the start.
+pub const LOG_HEAD: u64 = 32 << 20;
+/// How much of its end is kept to finish the log and to read the tail from.
+pub const KEPT_OUTPUT: usize = 64 * 1024;
+/// What a job's helpers that left its process group get to end by themselves after a timeout or a cancel, before its scope is ended.
+pub const SCOPE_GRACE: Duration = Duration::from_secs(2);
+/// How long the system is asked whether a job a signal ended went over its memory cap.
+const MEMORY_SETTLE: Duration = Duration::from_secs(2);
+/// How long a job's program may take to be in its scope before its cap is taken as not in force.
+const SCOPE_FOUND_WITHIN: Duration = Duration::from_secs(5);
+/// How often a running job's scope is read for its figures.
+const FIGURES_EVERY: Duration = Duration::from_secs(1);
+/// What a job's helpers that left its process group get after it ended by itself, before what is left in its scope is ended.
+const LEFT_GRACE: Duration = Duration::from_millis(500);
+/// How many chunks of output wait between the readers and the job's loop; a job that writes faster waits on its own pipe.
+const CHUNKS_WAITING: usize = 16;
+/// How many chunks one turn of the job's loop takes before it looks at a cancel, the time limit and the scope again.
+const CHUNKS_PER_TURN: usize = 64;
+
+/// One job to run, its request already checked (sizes, the variables it may set).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    pub argv: Vec<String>,
+    /// Relative to the checkout; never leaves it.
+    pub dir: String,
+    pub class: Class,
+    pub timeout: Duration,
+    /// The agent's own variables, then the ones it gave the job (those win).
+    pub env: Vec<(String, String)>,
+}
+
+/// Where and how a job runs.
+pub struct Place<'a> {
+    pub checkout: &'a Path,
+    /// The agent's confinement, when it runs confined.
+    pub sandbox: Option<&'a agora_platform::Sandbox>,
+    /// A build's or a test's own target folder (one per worktree), set unless the job's variables name one.
+    pub target_dir: Option<PathBuf>,
+    /// The memory cap of its scope; `None`: no cap.
+    pub memory_cap: Option<u64>,
+    /// The scope's name (`agora-job-<agent>-<job>-<node pid>`), made into its unit by the platform.
+    pub scope_name: String,
+}
+
+/// How a job ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub ended: Ended,
+    pub duration: Duration,
+    /// Where its scope could be read.
+    pub memory_peak_bytes: Option<u64>,
+    pub cpu_ms: Option<u64>,
+    /// The cap it ran under, read back from its scope; `None`: no cap.
+    pub memory_cap_bytes: Option<u64>,
+    /// How many processes were still in its scope when it ended (helpers that left its process group) and were ended with it.
+    pub left_ended: u32,
+    /// Whether its I/O priority was lowered, where that can be read.
+    pub io_lowered: Option<bool>,
+    /// The end of its output, redacted, without control characters but newlines and tabs: at most 4 KiB. Untrusted.
+    pub tail: String,
+}
+
+/// Why a variable is not one a job may be given; `None` when it may. A job is its agent's own command, so it may set what the agent
+/// could set in its own terminal, `PATH` included for an agent that is not confined; never a name the node owns (`AGORA_*`), one that
+/// changes how programs load or start (`LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`), and for a confined agent, never `PATH` or a name its
+/// confinement takes away (`scrubbed`).
+pub fn env_refused(name: &str, confined: bool, scrubbed: &[String]) -> bool {
+    let malformed = name.is_empty() || name.contains('=') || name.contains('\0');
+    let owned = name.starts_with("AGORA_");
+    let loader =
+        name.starts_with("LD_") || name.starts_with("DYLD_") || matches!(name, "BASH_ENV" | "ENV");
+    let narrowed = confined
+        && (name == "PATH"
+            || scrubbed.iter().any(|s| match s.strip_suffix('*') {
+                Some(prefix) => name.starts_with(prefix),
+                None => s == name,
+            }));
+    malformed || owned || loader || narrowed
+}
+
+/// The variables a job starts with: the job's own (`job.env`, the agent's then the job's), and a build's or a test's target folder
+/// unless they name one.
+fn environment(job: &Job, place: &Place) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        job.env.iter().map(|(k, v)| (k.into(), v.into())).collect();
+    let builds = matches!(job.class, Class::Build | Class::Test);
+    if let Some(dir) = place.target_dir.as_ref().filter(|_| builds) {
+        if !job.env.iter().any(|(k, _)| k == "CARGO_TARGET_DIR") {
+            env.push(("CARGO_TARGET_DIR".into(), dir.into()));
+        }
+    }
+    env
+}
+
+/// The log a job writes: its first [`LOG_HEAD`] bytes as they come, then one line saying the middle was cut, then its kept end.
+struct Log {
+    file: std::fs::File,
+    written: u64,
+    cut: bool,
+}
+
+impl Log {
+    fn push(&mut self, chunk: &[u8]) {
+        if self.cut {
+            return;
+        }
+        let room = LOG_HEAD.saturating_sub(self.written);
+        let take = chunk.len().min(usize::try_from(room).unwrap_or(usize::MAX));
+        // A log that cannot be written loses its text, never the job.
+        let _ = self.file.write_all(&chunk[..take]);
+        self.written += take as u64;
+        if take < chunk.len() {
+            self.cut = true;
+        }
+    }
+
+    fn finish(&mut self, kept: &[u8]) {
+        if self.cut {
+            let _ = self
+                .file
+                .write_all(b"\n[agora: output cut here; its last 64 KiB follow]\n");
+            let _ = self.file.write_all(kept);
+        }
+        let _ = self.file.flush();
+    }
+}
+
+/// The last `cap` bytes of a stream, kept as it comes.
+struct Kept {
+    buf: Vec<u8>,
+    cap: usize,
+}
+
+impl Kept {
+    fn push(&mut self, chunk: &[u8]) {
+        self.buf.extend_from_slice(chunk);
+        if self.buf.len() > 2 * self.cap {
+            let cut = self.buf.len() - self.cap;
+            self.buf.drain(..cut);
+        }
+    }
+
+    fn last(&self) -> &[u8] {
+        &self.buf[self.buf.len().saturating_sub(self.cap)..]
+    }
+}
+
+/// Takes at most `max` chunks of output that wait in `rx` into the log and the kept end; how many it took. The rest wait for the next
+/// turn, so the job's loop looks at a cancel, the time limit and the scope however fast the job writes.
+fn drain(rx: &mpsc::Receiver<Vec<u8>>, log: &mut Log, kept: &mut Kept, max: usize) -> usize {
+    let mut n = 0;
+    for chunk in rx.try_iter().take(max) {
+        log.push(&chunk);
+        kept.push(&chunk);
+        n += 1;
+    }
+    n
+}
+
+/// The job's scope while it runs: found once its program is in it, its cap checked, its figures read.
+struct Scope {
+    unit: String,
+    found: Option<agora_platform::AgentScope>,
+    peak: u64,
+    cpu_usec: u64,
+    /// The memory controller's count of processes it ended at the cap (`memory.events` `oom_kill`), a child's included.
+    oom_kills: u64,
+    read_at: Option<Instant>,
+}
+
+impl Scope {
+    /// Looks for the scope (until it is found) and reads its figures at most every [`FIGURES_EVERY`]; `Err` when the cap asked for is
+    /// not the one in force.
+    fn tick(&mut self, pid: u32, cap: Option<u64>) -> Result<(), ()> {
+        if self.read_at.is_some_and(|t| t.elapsed() < FIGURES_EVERY) {
+            return Ok(());
+        }
+        if self.found.is_none() {
+            self.found = agora_platform::job_scope_named(pid, &self.unit);
+            if let (Some(scope), Some(cap)) = (&self.found, cap) {
+                let max = std::fs::read_to_string(scope.dir.join("memory.max")).ok();
+                if max.as_deref().map(str::trim) != Some(cap.to_string().as_str()) {
+                    return Err(());
+                }
+            }
+        }
+        if let Some(usage) = self.found.as_ref().and_then(agora_platform::scope_usage) {
+            self.peak = self
+                .peak
+                .max(usage.memory_peak_bytes)
+                .max(usage.memory_bytes);
+            self.cpu_usec = self.cpu_usec.max(usage.cpu_usec);
+            self.read_at = Some(Instant::now());
+        }
+        if let Some(events) = self
+            .found
+            .as_ref()
+            .and_then(|s| std::fs::read_to_string(s.dir.join("memory.events")).ok())
+        {
+            let kills = events
+                .lines()
+                .find_map(|l| l.strip_prefix("oom_kill "))
+                .and_then(|n| n.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            self.oom_kills = self.oom_kills.max(kills);
+        }
+        Ok(())
+    }
+}
+
+/// Runs `job` at `place` to its end, its time limit, or `stop`; its output goes to `log` as said above, and `redact` replaces the node's
+/// known secret values in its tail. Blocks: the caller runs it on a thread of its own, never on an async executor.
+pub fn run(
+    job: &Job,
+    place: &Place,
+    log: std::fs::File,
+    redact: &dyn Fn(&str) -> String,
+    stop: &AtomicBool,
+) -> Outcome {
+    let started = Instant::now();
+    let done = |ended: Ended, tail: String| Outcome {
+        ended,
+        duration: started.elapsed(),
+        memory_peak_bytes: None,
+        cpu_ms: None,
+        memory_cap_bytes: None,
+        left_ended: 0,
+        io_lowered: None,
+        tail,
+    };
+    let dir = match crate::flow_checks::folder(place.checkout, &job.dir) {
+        Ok(d) => d,
+        Err(_) => return done(Ended::Refused("checkout"), String::new()),
+    };
+    if job.argv.is_empty() {
+        return done(Ended::Refused("start"), String::new());
+    }
+    // A scope where the system offers one and the agent is not confined (its confinement would keep the scope's helper from the user
+    // manager), as an agent's own.
+    let (argv, unit) = if place.sandbox.is_none() {
+        agora_platform::in_job_scope(job.argv.clone(), &place.scope_name, place.memory_cap)
+    } else {
+        (job.argv.clone(), None)
+    };
+    let Some((program, args)) = argv.split_first() else {
+        return done(Ended::Refused("start"), String::new());
+    };
+    let mut env = environment(job, place);
+    // What reaches the user's service manager, for the scope's helper (the job's environment need not hold it).
+    if unit.is_some() {
+        for (k, v) in agora_platform::own_scope_env() {
+            if !env
+                .iter()
+                .any(|(n, _)| n.as_os_str() == std::ffi::OsStr::new(&k))
+            {
+                env.push((k.into(), v.into()));
+            }
+        }
+    }
+    let piped = agora_platform::PipedStart {
+        program: program.into(),
+        args: args.iter().map(Into::into).collect(),
+        env,
+        cwd: Some(dir),
+        sandbox: place.sandbox.cloned(),
+        pass: None,
+        pipe_stderr: true,
+        // A job ends with its node, however the node ends (section 2: restarts).
+        end_with_parent: true,
+        background: true,
+    };
+    let (mut child, tree) = match agora_platform::start_piped_tree(&piped) {
+        Ok(started) => started,
+        Err(e) if piped.sandbox.is_some() && e.kind() == std::io::ErrorKind::Unsupported => {
+            return done(Ended::Refused("confinement"), String::new())
+        }
+        Err(_) => return done(Ended::Refused("start"), String::new()),
+    };
+    let pid = child.id();
+    let io_lowered = agora_platform::io_priority_idle(pid);
+    drop(child.stdin.take());
+    // Bounded: a job that writes faster than its output is taken waits on its own pipe, and the node's memory stays bounded.
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(CHUNKS_WAITING);
+    let streams: [Option<Box<dyn Read + Send>>; 2] = [
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+    ];
+    for mut stream in streams.into_iter().flatten() {
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("agora-job-out".into())
+            .spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = stream.read(&mut chunk) {
+                    if n == 0 || tx.send(chunk[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            });
+    }
+    drop(tx);
+    let mut log = Log {
+        file: log,
+        written: 0,
+        cut: false,
+    };
+    let mut kept = Kept {
+        buf: Vec::new(),
+        cap: KEPT_OUTPUT,
+    };
+    let mut scope = Scope {
+        unit: unit.clone().unwrap_or_default(),
+        found: None,
+        peak: 0,
+        cpu_usec: 0,
+        oom_kills: 0,
+        read_at: None,
+    };
+    let limit = job.timeout;
+    // Ends the tree and then what is left in the scope (helpers that left the job's group), as a stop ends an agent's.
+    let mut left_ended = 0usize;
+    let mut end_all = |child: &mut std::process::Child, scope: &Scope| {
+        agora_platform::kill_tree(child, &tree);
+        if let Some(s) = &scope.found {
+            left_ended += agora_platform::end_agent_scope(s, SCOPE_GRACE);
+        }
+    };
+    let ended = loop {
+        // A bounded share of output each turn, so a cancel, the time limit and the scope are looked at however fast the job writes.
+        drain(&rx, &mut log, &mut kept, CHUNKS_PER_TURN);
+        if unit.is_some() {
+            let looking = scope.found.is_none();
+            if scope.tick(pid, place.memory_cap).is_err() {
+                end_all(&mut child, &scope);
+                break Ended::Refused("memory_cap");
+            }
+            if looking && scope.found.is_none() && started.elapsed() > SCOPE_FOUND_WITHIN {
+                // The cap is not known to be in force: never run on uncapped.
+                end_all(&mut child, &scope);
+                break Ended::Refused("memory_cap");
+            }
+        }
+        if stop.load(Ordering::SeqCst) {
+            end_all(&mut child, &scope);
+            break Ended::Cancelled;
+        }
+        match agora_platform::try_wait_tree(&mut child, &tree) {
+            Ok(Some(status)) => {
+                let code = status
+                    .code()
+                    .or_else(|| agora_platform::exit_signal(&status).map(|s| -s))
+                    .unwrap_or(-1);
+                break Ended::Exit(code);
+            }
+            Ok(None) if started.elapsed() >= limit => {
+                end_all(&mut child, &scope);
+                break Ended::Timeout {
+                    limit_s: limit.as_secs(),
+                };
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => {
+                end_all(&mut child, &scope);
+                break Ended::Refused("start");
+            }
+        }
+    };
+    // What the readers still hold comes for a moment, never waiting on a pipe something the job started may keep open.
+    let until = Instant::now() + Duration::from_millis(500);
+    while let Ok(chunk) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        log.push(&chunk);
+        kept.push(&chunk);
+    }
+    log.finish(kept.last());
+    // The last figures before the scope goes; then what is left in it after a job that ended by itself (helpers that left its group:
+    // a job's tree ends with it), after a moment of its own.
+    scope.read_at = None;
+    let _ = scope.tick(pid, None);
+    if let (Ended::Exit(_), Some(s)) = (&ended, &scope.found) {
+        left_ended += agora_platform::end_agent_scope(s, LEFT_GRACE);
+    }
+    // Its record read and cleared on every end. Whether it ended at its cap: the controller counted a process it ended there (a child,
+    // such as a compiler under a build that then exits with an error of its own), or a job that failed near its cap is asked of the
+    // system for a moment; any other end only clears the record, with no wait.
+    let near_cap = place
+        .memory_cap
+        .is_some_and(|cap| scope.peak.saturating_mul(10) >= cap.saturating_mul(9));
+    let ended = match (&unit, ended) {
+        (Some(u), Ended::Exit(code)) if code != 0 => {
+            let settle = if scope.oom_kills > 0 || near_cap {
+                MEMORY_SETTLE
+            } else {
+                Duration::ZERO
+            };
+            if agora_platform::job_scope_ended_by_memory(u, settle) || scope.oom_kills > 0 {
+                Ended::MemoryCap
+            } else {
+                Ended::Exit(code)
+            }
+        }
+        (Some(u), other) => {
+            agora_platform::job_scope_ended_by_memory(u, Duration::ZERO);
+            other
+        }
+        (None, other) => other,
+    };
+    let found = scope.found.is_some();
+    Outcome {
+        ended,
+        duration: started.elapsed(),
+        memory_peak_bytes: found.then_some(scope.peak),
+        cpu_ms: found.then_some(scope.cpu_usec / 1000),
+        memory_cap_bytes: place.memory_cap.filter(|_| found),
+        left_ended: u32::try_from(left_ended).unwrap_or(u32::MAX),
+        io_lowered,
+        tail: crate::flow_checks::tail(kept.last(), redact),
+    }
+}
+
+/// Opens a new log for job `id` of `agent` in the node's data folder `data`: `jobs/<agent>/<id>.log`, the folders the node's own,
+/// `0700`, and the file created new, `0600`; never through a link (as an agent's attachments, ADR-0199). The agent's folder is the
+/// one a confined agent is later granted to read, never another agent's.
+pub fn open_log(
+    data: &Path,
+    agent: &str,
+    id: &super::JobId,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let agent_ok = agent
+        .strip_prefix("agent-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if !agent_ok {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let jobs = private_folder(&agora_platform::ConfinedDir::open_root(data)?, "jobs")?;
+    let folder = private_folder(&jobs, agent)?;
+    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    let name = format!("{hex}.log");
+    let file = folder.create_new(std::ffi::OsStr::new(&name), 0o600)?;
+    Ok((folder.real_path()?.join(name), file))
+}
+
+/// `name` below `parent`, made by the node and kept to its owner (an existing folder is restricted only when others could read it).
+fn private_folder(
+    parent: &agora_platform::ConfinedDir,
+    name: &str,
+) -> std::io::Result<agora_platform::ConfinedDir> {
+    let before = parent.entry(name.as_ref())?;
+    let dir = parent.subdir(name.as_ref(), true)?;
+    if before.is_none_or(|e| e.mode & 0o077 != 0) {
+        dir.restrict_to_owner()?;
+    }
+    Ok(dir)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn checkout() -> (tempfile_dir::Dir, PathBuf) {
+        let d = tempfile_dir::Dir::new();
+        let p = d.path().canonicalize().unwrap();
+        (d, p)
+    }
+
+    /// A scratch folder removed when dropped (no dependency for it).
+    mod tempfile_dir {
+        pub struct Dir(std::path::PathBuf);
+        impl Dir {
+            pub fn new() -> Self {
+                static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let p = std::env::temp_dir().join(format!(
+                    "agora-job-test-{}-{}",
+                    std::process::id(),
+                    N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                ));
+                let _ = std::fs::remove_dir_all(&p);
+                std::fs::create_dir_all(&p).unwrap();
+                Self(p)
+            }
+            pub fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+        }
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    fn job(script: &str) -> Job {
+        Job {
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+            dir: ".".into(),
+            class: Class::Test,
+            timeout: Duration::from_secs(30),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        }
+    }
+
+    fn place<'a>(checkout: &'a Path, tag: &str) -> Place<'a> {
+        Place {
+            checkout,
+            sandbox: None,
+            target_dir: Some(checkout.join("target-of-worktree")),
+            memory_cap: None,
+            scope_name: format!("agora-job-test-{tag}-{}", std::process::id()),
+        }
+    }
+
+    fn no_secrets(s: &str) -> String {
+        s.to_owned()
+    }
+
+    fn log_in(dir: &Path) -> (PathBuf, std::fs::File) {
+        log_n(dir, 0xab)
+    }
+
+    fn log_n(dir: &Path, n: u8) -> (PathBuf, std::fs::File) {
+        let data = dir.join("data");
+        let _ = std::fs::create_dir(&data);
+        open_log(&data, "agent-1", &[n; 16]).unwrap()
+    }
+
+    /// A job runs its words in its folder with the variables it is given and the worktree's target folder, at the lowest priority; its
+    /// output is its log and its tail.
+    #[test]
+    fn a_job_runs_its_words_with_its_target_folder_at_the_lowest_priority() {
+        let (_d, root) = checkout();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let mut j = job(
+            r#"pwd; echo "target=$CARGO_TARGET_DIR mark=$MARK"; read -r s < /proc/$$/stat 2>/dev/null && set -- $s && echo "nice=${19}"; exit 3"#,
+        );
+        j.dir = "sub".into();
+        j.env.push(("MARK".into(), "x y".into()));
+        let (path, file) = log_in(&root);
+        let out = run(
+            &j,
+            &place(&root, "words"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Exit(3));
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            log.contains(&format!("{}\n", root.join("sub").display())),
+            "{log}"
+        );
+        assert!(
+            log.contains(&format!(
+                "target={} mark=x y",
+                root.join("target-of-worktree").display()
+            )),
+            "{log}"
+        );
+        if cfg!(target_os = "linux") {
+            assert!(log.contains("nice=19"), "{log}");
+        }
+        assert_eq!(out.tail, log);
+        // A target folder the job names wins.
+        j.env.push(("CARGO_TARGET_DIR".into(), "/elsewhere".into()));
+        let (path, file) = log_n(&root, 0xac);
+        run(
+            &j,
+            &place(&root, "words2"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert!(std::fs::read_to_string(path)
+            .unwrap()
+            .contains("target=/elsewhere "));
+    }
+
+    /// A folder outside the checkout, or through a link out of it, is refused before anything runs.
+    #[test]
+    fn a_folder_out_of_the_checkout_is_refused() {
+        let (_d, root) = checkout();
+        let (_o, outside) = checkout();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+        for dir in ["..", "/tmp", "out", "missing"] {
+            let mut j = job("echo ran");
+            j.dir = dir.into();
+            let (path, file) = log_n(&root, dir.len() as u8);
+            let out = run(
+                &j,
+                &place(&root, "out"),
+                file,
+                &no_secrets,
+                &AtomicBool::new(false),
+            );
+            assert_eq!(out.ended, Ended::Refused("checkout"), "{dir}");
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "");
+        }
+    }
+
+    /// Whether this machine gives jobs scopes, once its check has answered (it runs off the first caller's thread).
+    fn scopes_here() -> bool {
+        agora_platform::prepare_own_scopes();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if agora_platform::in_job_scope(vec!["/bin/sh".into()], "agora-job-probe", None)
+                .1
+                .is_some()
+            {
+                return true;
+            }
+            if std::time::Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The processes whose command line holds `mark`.
+    fn left_with(mark: &str) -> String {
+        let out = std::process::Command::new("pgrep")
+            .args(["-f", mark])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// Past its time limit a job is ended with what it started, helpers that left its group included where it has a scope; a cancel
+    /// does the same.
+    #[test]
+    fn a_job_past_its_limit_or_cancelled_leaves_nothing() {
+        let scoped = scopes_here();
+        let (_d, root) = checkout();
+        // Two helpers in sessions of their own, then a long wait; each part marks its own.
+        let script = |mark: &str| {
+            format!("setsid -f sh -c 'sleep 60; : {mark}'; setsid -f sh -c 'sleep 60; : {mark}'; sleep 60")
+        };
+        let limit_mark = format!("agora-job-helper-limit-{}", std::process::id());
+        let mut j = job(&script(&limit_mark));
+        j.timeout = Duration::from_secs(1);
+        let (_p, file) = log_in(&root);
+        let out = run(
+            &j,
+            &place(&root, "limit"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Timeout { limit_s: 1 });
+        let cancel_mark = format!("agora-job-helper-cancel-{}", std::process::id());
+        let stop = AtomicBool::new(false);
+        let (_p, file) = log_n(&root, 0xad);
+        let j = job(&script(&cancel_mark));
+        let cancelled = std::thread::scope(|s| {
+            let h = s.spawn(|| run(&j, &place(&root, "cancel"), file, &no_secrets, &stop));
+            std::thread::sleep(Duration::from_millis(700));
+            stop.store(true, Ordering::SeqCst);
+            h.join().unwrap()
+        });
+        assert_eq!(cancelled.ended, Ended::Cancelled);
+        if scoped {
+            // In a scope: the helpers ended with it, by either end.
+            assert!(out.memory_peak_bytes.is_some() && cancelled.memory_peak_bytes.is_some());
+            assert_eq!(left_with(&limit_mark), "", "after the time limit");
+            assert_eq!(left_with(&cancel_mark), "", "after the cancel");
+        }
+    }
+
+    /// This process's resident memory, in KiB.
+    fn rss_kib() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find_map(|l| l.strip_prefix("VmRSS:"))
+                    .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+            })
+            .unwrap_or(0)
+    }
+
+    /// A job that writes as fast as it can is still ended at its time limit and by a cancel, at once, and what waits of its output
+    /// stays bounded. End to end only: on a fast machine it passes with an unbounded drain too (the loop keeps up), so the bound itself
+    /// is pinned by `one_turn_takes_a_bounded_share_and_the_queue_never_grows` below.
+    #[test]
+    fn a_flooding_job_is_still_ended_on_time() {
+        let (_d, root) = checkout();
+        let before = rss_kib();
+        let mut j = job("yes 0123456789012345678901234567890123456789");
+        j.timeout = Duration::from_secs(1);
+        let (_p, file) = log_in(&root);
+        let out = run(
+            &j,
+            &place(&root, "flood"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Timeout { limit_s: 1 });
+        assert!(out.duration < Duration::from_secs(4), "{:?}", out.duration);
+        let stop = AtomicBool::new(false);
+        let j = job("yes 0123456789012345678901234567890123456789");
+        let (_p, file) = log_n(&root, 0xae);
+        let at = Instant::now();
+        let out = std::thread::scope(|s| {
+            let h = s.spawn(|| run(&j, &place(&root, "flood2"), file, &no_secrets, &stop));
+            std::thread::sleep(Duration::from_millis(300));
+            stop.store(true, Ordering::SeqCst);
+            h.join().unwrap()
+        });
+        assert_eq!(out.ended, Ended::Cancelled);
+        assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
+        let grew = rss_kib().saturating_sub(before);
+        assert!(grew < 64 * 1024, "grew {grew} KiB");
+    }
+
+    /// A job one of whose children the cap ended is told as ended at its memory cap, even when the job itself then exits with a code
+    /// of its own (a build whose compiler was ended); a job that fails far under its cap is its exit, at once.
+    #[test]
+    fn a_child_ended_at_the_cap_is_told_and_a_plain_failure_is_not() {
+        if !scopes_here() {
+            return;
+        }
+        let (_d, root) = checkout();
+        let mut p = place(&root, "child");
+        p.memory_cap = Some(32 << 20);
+        p.scope_name = format!("agora-job-test-child-{}-{}", std::process::id(), line!());
+        let (_l, file) = log_in(&root);
+        let out = run(
+            &job("sleep 0.5; sh -c 'x=$(head -c 200000000 /dev/zero | tr \"\\0\" a)'; exit 1"),
+            &p,
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::MemoryCap);
+        let mut p = place(&root, "plain");
+        p.memory_cap = Some(64 << 20);
+        p.scope_name = format!("agora-job-test-plain-{}-{}", std::process::id(), line!());
+        let (_l, file) = log_n(&root, 0xaf);
+        let out = run(
+            &job("sleep 0.3; exit 1"),
+            &p,
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Exit(1));
+        // No wait for the system's record, and none for a scope left empty: its own 0.3 s and the start's moment only.
+        assert!(
+            out.duration < Duration::from_millis(900),
+            "{:?}",
+            out.duration
+        );
+    }
+
+    /// A job that ended by itself leaves nothing in its scope: a helper that left its process group is ended with it, and counted.
+    #[test]
+    fn a_job_that_ends_by_itself_leaves_no_helper() {
+        if !scopes_here() {
+            return;
+        }
+        let (_d, root) = checkout();
+        let mark = format!("agora-job-helper-done-{}", std::process::id());
+        let (_l, file) = log_in(&root);
+        let out = run(
+            &job(&format!(
+                "setsid -f sh -c 'sleep 60; : {mark}'; sleep 0.5; exit 0"
+            )),
+            &place(&root, "done"),
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::Exit(0));
+        assert!(out.left_ended >= 1, "{out:?}");
+        assert_eq!(left_with(&mark), "");
+    }
+
+    /// One turn of the job's loop takes exactly its share of the output that waits, and leaves the rest; a full queue refuses more
+    /// rather than grow (the job then waits on its own pipe).
+    #[test]
+    fn one_turn_takes_a_bounded_share_and_the_queue_never_grows() {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        for _ in 0..1000 {
+            tx.send(vec![b'x'; 10]).unwrap();
+        }
+        let mut log = Log {
+            file: tempfile_file("drain"),
+            written: 0,
+            cut: false,
+        };
+        let mut kept = Kept {
+            buf: Vec::new(),
+            cap: KEPT_OUTPUT,
+        };
+        assert_eq!(drain(&rx, &mut log, &mut kept, CHUNKS_PER_TURN), 64);
+        assert_eq!(rx.try_iter().count(), 1000 - 64);
+        assert_eq!(kept.last().len(), 640);
+        let _ = std::fs::remove_file(log_path("drain"));
+        let (tx, _rx) = mpsc::sync_channel::<Vec<u8>>(CHUNKS_WAITING);
+        for _ in 0..CHUNKS_WAITING {
+            tx.try_send(Vec::new()).unwrap();
+        }
+        assert!(matches!(
+            tx.try_send(Vec::new()),
+            Err(mpsc::TrySendError::Full(_))
+        ));
+    }
+
+    /// A secret is replaced before the tail is cut, also one that straddles the cut; the tail is at most 4 KiB.
+    #[test]
+    fn a_secret_across_the_tails_edge_is_never_half_shown() {
+        let (_d, root) = checkout();
+        // 5000 bytes, then the secret, then 4090 bytes: the 4 KiB tail starts inside the secret.
+        let script = "head -c 5000 /dev/zero | tr '\\0' a; printf 'TOPSECRETVALUE'; head -c 4090 /dev/zero | tr '\\0' b";
+        let (_p, file) = log_in(&root);
+        let redact = |s: &str| s.replace("TOPSECRETVALUE", "[redacted]");
+        let out = run(
+            &job(script),
+            &place(&root, "secret"),
+            file,
+            &redact,
+            &AtomicBool::new(false),
+        );
+        assert!(out.tail.len() <= 4096, "{}", out.tail.len());
+        assert!(
+            !out.tail.contains("SECRET") && !out.tail.contains("VALUE"),
+            "{}",
+            &out.tail[..40]
+        );
+    }
+
+    /// Output past the log's head is cut in the middle: the first part, one line saying so, then the kept end.
+    #[test]
+    fn a_long_output_keeps_its_head_and_its_end() {
+        let mut log = Log {
+            file: tempfile_file("long"),
+            written: 0,
+            cut: false,
+        };
+        let head = vec![b'h'; usize::try_from(LOG_HEAD).unwrap() - 2];
+        log.push(&head);
+        log.push(b"xyz");
+        log.push(b"more");
+        assert!(log.cut);
+        log.finish(b"END");
+        let text = std::fs::read(log_path("long")).unwrap();
+        assert_eq!(
+            text.len(),
+            head.len() + 2 + b"\n[agora: output cut here; its last 64 KiB follow]\n".len() + 3
+        );
+        assert!(text.ends_with(b"follow]\nEND"));
+        assert_eq!(&text[head.len()..head.len() + 2], b"xy");
+        let _ = std::fs::remove_file(log_path("long"));
+    }
+
+    fn log_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("agora-job-log-test-{tag}-{}", std::process::id()))
+    }
+
+    fn tempfile_file(tag: &str) -> std::fs::File {
+        let _ = std::fs::remove_file(log_path(tag));
+        std::fs::File::create(log_path(tag)).unwrap()
+    }
+
+    /// What a job may be given: the agent's own authority, never what the node owns or what changes how programs load; a confined
+    /// agent's job never gets `PATH` or what its confinement takes away.
+    #[test]
+    fn a_job_gets_no_variable_the_node_owns_or_that_changes_loading() {
+        let scrub = vec!["SSH_AUTH_SOCK".to_string(), "DBUS_*".to_string()];
+        for name in [
+            "CARGO_TARGET_DIR",
+            "RUSTFLAGS",
+            "PATH",
+            "SSH_AUTH_SOCK",
+            "DBUS_SESSION_BUS_ADDRESS",
+        ] {
+            assert!(!env_refused(name, false, &scrub), "{name}");
+        }
+        for name in [
+            "AGORA_AGENT_ID",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "DYLD_INSERT_LIBRARIES",
+            "BASH_ENV",
+            "ENV",
+            "",
+            "A=B",
+            "A\0",
+        ] {
+            assert!(env_refused(name, false, &scrub), "{name:?}");
+        }
+        for name in ["PATH", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"] {
+            assert!(env_refused(name, true, &scrub), "{name}");
+        }
+        assert!(!env_refused("RUSTFLAGS", true, &scrub));
+    }
+
+    /// A log is a new file in the agent's own folder of the node's data: never another name, never written through a link, never one
+    /// that is there already.
+    #[test]
+    fn a_log_is_a_new_file_in_the_agents_own_folder() {
+        let (_d, root) = checkout();
+        let data = root.join("data");
+        std::fs::create_dir(&data).unwrap();
+        let (path, _f) = open_log(&data, "agent-1", &[1; 16]).unwrap();
+        assert_eq!(
+            path,
+            data.join("jobs")
+                .join("agent-1")
+                .join("01".repeat(16) + ".log")
+        );
+        assert!(
+            open_log(&data, "agent-1", &[1; 16]).is_err(),
+            "never one there already"
+        );
+        for bad in [
+            "",
+            ".",
+            "..",
+            "agent-",
+            "agent-x",
+            "agent-1/../2",
+            "../agent-1",
+        ] {
+            assert!(open_log(&data, bad, &[2; 16]).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(&data.join("jobs").join("agent-1")), 0o700);
+            assert_eq!(mode(&data.join("jobs")), 0o700);
+            std::fs::create_dir(root.join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink(root.join("elsewhere"), data.join("jobs").join("agent-2"))
+                .unwrap();
+            assert!(
+                open_log(&data, "agent-2", &[3; 16]).is_err(),
+                "never through a link"
+            );
+            assert_eq!(
+                std::fs::read_dir(root.join("elsewhere")).unwrap().count(),
+                0
+            );
+        }
+    }
+
+    /// Where the system offers scopes: a job gets its cap, read back, and one that goes over it is told as ended at its memory cap,
+    /// with its figures.
+    #[test]
+    fn a_job_over_its_cap_ends_at_its_memory_cap() {
+        if !scopes_here() {
+            return;
+        }
+        let (_d, root) = checkout();
+        let mut p = place(&root, "cap");
+        p.memory_cap = Some(32 << 20);
+        p.scope_name = format!("agora-job-test-cap-{}-{}", std::process::id(), line!());
+        let (_l, file) = log_in(&root);
+        let out = run(
+            &job("sleep 0.5; x=$(head -c 200000000 /dev/zero | tr '\\0' a); echo ${#x}"),
+            &p,
+            file,
+            &no_secrets,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(out.ended, Ended::MemoryCap);
+        assert_eq!(out.memory_cap_bytes, Some(32 << 20));
+        assert!(out.memory_peak_bytes.unwrap() > 0);
+    }
+}
