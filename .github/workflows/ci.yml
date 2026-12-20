@@ -341,8 +341,11 @@ jobs:
       - name: A machine's Clean up workspaces cleans a chosen folder's build output, never the folder or its files (ADR-0064 Amendment B, t-10726)
         run: node scripts/e2e-workspace-folders.mjs
         timeout-minutes: 10
-      - name: The owner accepts several reports in Review together, one of them made stale on the way (t-10701)
+      - name: The owner accepts several reports in Review together, one of them made stale on the way, and returns one (t-10701, t-11729)
         run: node scripts/e2e-review-accept-several.mjs
+        timeout-minutes: 10
+      - name: The Tasks board's columns fit, scroll sideways, fold and widen (t-4304, t-11729)
+        run: node scripts/e2e-board-fit.mjs
         timeout-minutes: 10
       - name: The owner moves and adds cards on a machine's own board from the window (ADR-0163, t-6186)
         run: node scripts/e2e-machine-board-edit.mjs

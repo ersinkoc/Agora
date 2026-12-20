@@ -16,7 +16,8 @@ export interface ReviewChoice {
   revision: Revision;
 }
 
-/** `blocked` (ADR-0195): the task builds on one not accepted yet; tried again once the others of the batch are. */
+/** `blocked` (ADR-0195): the task builds on one not accepted yet; tried again once the others of the batch are. `accepted` is the decision
+ *  taken, whichever it was: for a batch Return (t-11729) it means returned. */
 export type AcceptOutcome = 'accepted' | 'stale' | 'gone' | 'grant' | 'refused' | 'blocked' | 'failed';
 
 export const reportRevisionOf = (review: TaskReviewModel): Revision => review.reportRevision ?? review.revision;

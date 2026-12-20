@@ -38,6 +38,8 @@ import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi } from '../n
 import { BoardEditContext, BoardTaskDialog, openableHolder, taskIsStale, type TaskIntent } from './BoardTaskDetails';
 import { BoardRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
+import { FoldedLane, LaneEdge, LaneFold, laneStyle } from './BoardLaneFrame';
+import { LANE_REM, isFolded, useLanePrefs } from './boardColumnPrefs';
 import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
 import type { MenuItem } from '../layout/Menu';
 import { AgentMenuContext } from './agentMenu';
@@ -65,8 +67,8 @@ function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; p
     }} />);
 }
 
-// ADR-0163: tabs when the board cannot fit two columns, their gap and the row's padding.
-// The pixel minimum keeps compact themes readable. The 15rem flex basis still grows with large text.
+// ADR-0163: tabs when the board cannot fit one column and the row's padding (t-11729: two, before; a board between one and two columns
+// wide now scrolls sideways, as a wider one does). The pixel minimum keeps compact themes readable; the rem width grows with large text.
 function useBoardTabs(): [boolean, (el: HTMLDivElement | null) => void] {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState(false);
@@ -76,8 +78,8 @@ function useBoardTabs(): [boolean, (el: HTMLDivElement | null) => void] {
     const measure = (width: number) => {
       const rem = parseFloat(style.fontSize) || 16;
       const minimum = parseFloat(style.getPropertyValue('--board-column-min')) || 0;
-      const pair = 2 * Math.max(minimum, 15 * rem) + (0.75 + 1.5) * rem;
-      setTabs(width > 0 && width < pair);
+      const one = Math.max(minimum, LANE_REM * rem) + 1.5 * rem;
+      setTabs(width > 0 && width < one);
     };
     const watch = new ResizeObserver(entries => { for (const entry of entries) measure(entry.contentRect.width); });
     watch.observe(el);
@@ -119,14 +121,14 @@ function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<st
       <Icon name="terminal" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{t('board-owner-elsewhere')}</span>
     </span>}
-    {task.machine && <span title={visible(task.machine.name)} className="kit-tag max-w-36 gap-1">
+    {task.machine && <span title={visible(task.machine.name)} className="kit-tag max-w-48 gap-1">
       <MachineDot id={task.machine.id} colours={colours} />
       <span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span>
     </span>}
-    {branch && <span title={visible(branch)} className="kit-tag max-w-32 gap-1 font-mono">
+    {branch && <span title={visible(branch)} className="kit-tag max-w-48 gap-1 font-mono">
       <Icon name="branch" className="size-3 shrink-0" /><span dir="auto" className="min-w-0 truncate">{plain(branch, 32)}</span>
     </span>}
-    {folder && <span title={visible(folder)} className="kit-tag max-w-32 gap-1">
+    {folder && <span title={visible(folder)} className="kit-tag max-w-48 gap-1">
       <Icon name="folder" className="size-3 shrink-0" /><span dir="auto" className="min-w-0 truncate">{plain(folder.split(/[\\/]+/).filter(Boolean).at(-1) ?? folder, 32)}</span>
     </span>}
   </div>;
@@ -244,20 +246,18 @@ function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, 
     <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected || choose?.on ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined} data-review-chosen={choose ? choose.on : undefined}
       {...mergeHandlers(contextMenu(t('board-menu', { title }), menuItems), { onClick: (event: ReactMouseEvent<HTMLLIElement>) => {
         if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) {
-          if (choose) choose.toggle(event.shiftKey); else onSelect();
+          onSelect();
         }
       } })}>
       <div className="flex min-w-0 items-start gap-2">
-        {choose ? <>
-          <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
-            onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />
-          <span className="min-w-0 flex-1 text-strong font-semibold wrap-anywhere" dir="auto" title={title}>{plain(title, TITLE_MAX)}</span>
-        </>
-        : <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
+        {/* t-11729: a report the person may decide on has its box beside the title; the card still opens, moves and drags as any card. */}
+        {choose && <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
+          onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />}
+        <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere"
           dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
             onSelect();
             if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
-          }}>{plain(title, TITLE_MAX)}</button>}
+          }}>{plain(title, TITLE_MAX)}</button>
         {/* t-10886: the task's number, as agents and messages name it; a click copies it. t-10943: beside Details when the card has it,
             so it never takes width from the title; here only on a board without Details. */}
         {number && !onDetails && <TaskNumber id={number} className="mt-px" />}
@@ -326,12 +326,15 @@ function AddToTodo({ onAdd, row }: { onAdd: (trigger: HTMLElement) => void; /** 
     onClick={event => onAdd(event.currentTarget)}><Icon name="plus" /></button>;
 }
 
-function LaneHead({ lane, id, colours, onAdd, action }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void; /** t-10701: the Review column's Choose several. */ action?: ReactNode }) {
-  const look = lane.by === 'column' ? COLUMN_LOOK[lane.column]
-    : lane.by === 'machine' ? { tone: 'plain', icon: 'monitor' } as const
-    : lane.agent ? { tone: 'working', icon: 'terminal' } as const : { tone: 'plain', icon: 'stack' } as const;
-  const name = lane.by === 'column' ? t(`board-col-${lane.column}`)
-    : lane.by === 'machine' ? lane.machine.name || t('board-lane-no-machine') : lane.agent || t('board-lane-nobody');
+const laneLook = (lane: Lane): { tone: Tone; icon: IconName } => lane.by === 'column' ? COLUMN_LOOK[lane.column]
+  : lane.by === 'machine' ? { tone: 'plain', icon: 'monitor' }
+  : lane.agent ? { tone: 'working', icon: 'terminal' } : { tone: 'plain', icon: 'stack' };
+const laneName = (lane: Lane): string => lane.by === 'column' ? t(`board-col-${lane.column}`)
+  : lane.by === 'machine' ? lane.machine.name || t('board-lane-no-machine') : lane.agent || t('board-lane-nobody');
+
+function LaneHead({ lane, id, colours, onAdd, action, onFold }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void; /** t-10701: the Review column's Choose several. */ action?: ReactNode; /** t-11729: folds the lane to a strip. */ onFold?: () => void }) {
+  const look = laneLook(lane);
+  const name = laneName(lane);
   return (
     <h3 id={id} className={`m-0 flex flex-none items-center gap-2 border-b border-line px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
       <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
@@ -339,6 +342,7 @@ function LaneHead({ lane, id, colours, onAdd, action }: { lane: Lane; id: string
       <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
       {onAdd && <AddToTodo onAdd={onAdd} />}
       {action}
+      {onFold && <LaneFold name={visible(name)} onFold={onFold} />}
     </h3>
   );
 }
@@ -477,6 +481,29 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const root = useRef<HTMLDivElement>(null);
   const [needsTabs, measured] = useBoardTabs();
+  // t-11729: each lane's width and fold, as the person left them on this board.
+  const [lanePrefs, setLanePref] = useLanePrefs(`${board.writer?.id ?? 'hub'}:${board.projectId}`);
+  const [rowEl, setRowEl] = useState<HTMLDivElement | null>(null);
+  const laneRow = useRef<HTMLDivElement | null>(null);
+  laneRow.current = rowEl;
+  const [rowEdges, setRowEdges] = useState({ start: false, end: false });
+  const measureRow = useCallback(() => {
+    const el = laneRow.current;
+    if (!el) return;
+    // In a right-to-left page scrollLeft runs from 0 down to minus the overflow.
+    const from = Math.abs(el.scrollLeft);
+    const more = el.scrollWidth - el.clientWidth;
+    const start = from > 1;
+    const end = from < more - 1;
+    setRowEdges((was) => (was.start === start && was.end === end ? was : { start, end }));
+  }, []);
+  useLayoutEffect(measureRow);
+  useEffect(() => {
+    if (!rowEl || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measureRow);
+    watch.observe(rowEl);
+    return () => watch.disconnect();
+  }, [rowEl, measureRow]);
   const frame = useCallback((el: HTMLDivElement | null) => { root.current = el; measured(el); }, [measured]);
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
@@ -674,6 +701,10 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
   const tabbed = columns > 1 && (narrow || needsTabs);
+  // t-11729: a column starts folded only while the whole board has nothing in it (not because a filter hides its cards), and To do, whose
+  // head adds a task, never does; a phone-narrow window keeps its own layout, without folds or widths.
+  const framed = !narrow;
+  const used = new Set(tasks.map(task => columnOf(task, todo)));
   const tabLane = tabbed ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
@@ -683,7 +714,7 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
         if (columns === 0 || !(event.target instanceof Element)) return;
         const card = event.target.closest<HTMLElement>('[data-task-id]');
         const task = card && tasks.find(item => item.id === card.dataset.taskId);
-        if (card && task && !batch.chooseFor(task.id)) { setMoveStatus(''); drag.start(event, task, card, plain(visible(task.title), TITLE_MAX)); }
+        if (card && task && !event.target.closest('[data-review-choose]')) { setMoveStatus(''); drag.start(event, task, card, plain(visible(task.title), TITLE_MAX)); }
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
       <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
@@ -693,20 +724,37 @@ export function BoardColumns({ board, onNavigate, queryKey, onOpenFlow }: { boar
       {matching === 0 ? <div data-board-none="" className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
           action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
-      </div> : <div data-board-lanes="" className={tabLane
+      </div> : <div data-board-lanes="" ref={tabLane ? undefined : setRowEl} onScroll={tabLane ? undefined : measureRow}
+        data-fade-start={!tabLane && rowEdges.start ? '' : undefined} data-fade-end={!tabLane && rowEdges.end ? '' : undefined} className={tabLane
         // t-5499: the lanes fill the board and never scroll it; each lane's cards scroll by themselves. ADR-0163: columns, like agents' or
         // machines' lanes, are one row as tall as the board that scrolls sideways when they do not fit; a tab shows one column.
         ? 'grid min-h-0 flex-1 auto-rows-[minmax(0,1fr)] grid-cols-1 gap-3 overflow-hidden bg-surface-0 p-3'
         : 'board-lane-row flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain bg-surface-0 p-3'}>
         {(tabLane ? [tabLane] : lanes).map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
-          return (
-            <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
+          const pref = lanePrefs[lane.id];
+          const dropping = drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : '';
+          // t-11729: a folded lane (the person's fold, or an empty column nobody unfolded) is a strip with its name and count; it still
+          // takes a dropped card (its `data-column`). A phone's tab is never folded.
+          if (!tabLane && framed && isFolded(pref, lane.by === 'column' && lane.column !== 'todo' && !used.has(lane.column))) {
+            const look = laneLook(lane);
+            return <section key={lane.id} aria-label={visible(laneName(lane))} data-lane-frame="" data-folded=""
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-line p-2 ${tabLane ? '' : columns > 0 ? 'flex-[1_0_15rem]' : 'flex-[1_0_16rem]'} ${drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : ''}`}>
+              style={laneStyle(true, undefined)} className={`flex min-h-0 flex-col rounded-m border border-line ${dropping}`}>
+              <FoldedLane name={visible(laneName(lane))} count={lane.total} icon={look.icon} tone={look.tone} onUnfold={() => setLanePref(lane.id, { ...pref, fold: false })} />
+            </section>;
+          }
+          return (
+            <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
+              onKeyDown={lane === reviewLane ? batch.onKeyDown : undefined}
+              data-column={lane.by === 'column' ? lane.column : undefined} data-lane-frame={tabLane || !framed ? undefined : ''}
+              data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
+              style={tabLane || !framed ? undefined : laneStyle(false, pref?.width)}
+              className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'relative min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-line p-2 ${!tabLane && !framed ? 'flex-[1_0_16rem]' : ''} ${dropping}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined}
-                action={lane === reviewLane ? batch.head : undefined} />}
+                action={lane === reviewLane ? batch.head : undefined} onFold={framed ? () => setLanePref(lane.id, { ...pref, fold: true }) : undefined} />}
+              {!tabLane && framed && <LaneEdge name={visible(laneName(lane))} width={pref?.width} onWidth={(width) => setLanePref(lane.id, { ...pref, width })} />}
               {tabLane && lane === reviewLane && batch.head && <div className="flex justify-end">{batch.head}</div>}
               {/* A phone's tabs draw no head: the To do tab's panel has the add at its top. */}
               {tabLane && lane.by === 'column' && lane.column === 'todo' && addTodo && <AddToTodo onAdd={addTodo} row />}

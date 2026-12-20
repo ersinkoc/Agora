@@ -110,16 +110,16 @@ try {
   }
   check(!!await until(async () => (await Promise.all(ids.map(task))).every((x) => x?.status === 'review')), 'the three tasks wait in Review');
 
-  // ---- Choose all three, then Accept 3.
+  // ---- t-11729: Select all in the Review column's head selects the three, then Accept 3.
   await page.locator('[data-project-tab="tasks"]').click();
   const review = page.locator('[data-column="review"]');
-  const choose = page.locator('[data-review-batch="choose"]');
-  await choose.waitFor({ timeout: 30000 });
+  const all = review.locator('h3 [data-review-batch="all"]');
+  await all.waitFor({ timeout: 30000 });
   await until(async () => (await review.locator('li[data-task-id]').count()) === 3);
-  await choose.click();
-  await page.locator('[data-review-batch="all"]').click();
+  check((await review.locator('[data-review-choose]').count()) === 3, 'each report in Review has its box');
+  await all.click();
   const bar = page.locator('[data-review-batch-bar]');
-  check(/3 chosen/.test(flat(await bar.innerText())), `Choose all chooses the three reports (${flat(await bar.innerText())})`);
+  check(/3 selected/.test(flat(await bar.innerText())) && await all.isChecked(), `Select all selects the three reports (${flat(await bar.innerText())})`);
   await shoot('chosen', page.locator('[data-board-frame]'));
   await checkA11y(page, { include: '[data-board-frame]', label: "a project's tasks with three reports chosen", themes: ['dark', 'light'] });
   await page.locator('[data-review-batch="accept"]').click();
@@ -153,7 +153,7 @@ try {
   await result.waitFor({ timeout: 30000 });
   const text = flat(await result.innerText());
   check(/2 of 3 accepted/.test(text), `the result says 2 of 3 accepted (${text})`);
-  check(/A newer report came in after you chose it/.test(text) && (await result.locator(`[data-review-batch-row="${ids[1]}"]`).count()) === 1,
+  check(/A newer report came in after you selected it/.test(text) && (await result.locator(`[data-review-batch-row="${ids[1]}"]`).count()) === 1,
     'the middle task is named with its reason');
   await shoot('result', result);
   await checkA11y(page, { include: '[data-review-batch-dialog="result"]', label: 'Accept several: the result', themes: ['dark', 'light'] });
@@ -167,11 +167,31 @@ try {
   await result.locator('[data-review-batch="close"]').click();
   await result.waitFor({ state: 'detached' });
   // The dialog gives the focus back a moment after it is gone (its close runs after the unmount).
-  await page.waitForFunction(() => document.activeElement?.getAttribute('data-review-batch') === 'cancel', null, { timeout: 3000 }).catch(() => {});
-  check(await page.evaluate(() => document.activeElement?.getAttribute('data-review-batch') === 'cancel'), 'after Close the focus is back on the column\'s Cancel');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-review-batch') === 'all', null, { timeout: 3000 }).catch(() => {});
+  check(await page.evaluate(() => document.activeElement?.getAttribute('data-review-batch') === 'all'), 'after Close the focus is back on the column\'s Select all');
   const left = review.locator('li[data-task-id]').filter({ hasText: titles[1] }).first();
-  check(await left.getAttribute('data-review-chosen') === 'true', 'after Close the middle task stays chosen');
-  check(/1 chosen/.test(flat(await bar.innerText())), `the bar says 1 chosen (${flat(await bar.innerText())})`);
+  check(await left.getAttribute('data-review-chosen') === 'true', 'after Close the middle task stays selected');
+  check(/1 selected/.test(flat(await bar.innerText())), `the bar says 1 selected (${flat(await bar.innerText())})`);
+
+  // ---- t-11729: the kept selection holds the report seen before, so a decision would skip it: Clear, select it again at the report it
+  // shows now, and Return 1 sends it back to Backlog through the same confirm.
+  await bar.locator('[data-review-batch="clear"]').click();
+  check((await bar.count()) === 0, 'Clear leaves nothing selected and the bar goes');
+  await left.locator('[data-review-choose]').click();
+  check(/1 selected/.test(flat(await bar.innerText())), `its box selects the middle task again (${flat(await bar.innerText())})`);
+  await bar.locator('[data-review-batch="return"]').click();
+  const back = page.locator('[data-review-batch-dialog="confirm"]');
+  await back.waitFor();
+  check(/Return 1 task to Backlog\?/.test(await back.innerText()), 'Return 1 asks first');
+  await checkA11y(page, { include: '[data-review-batch-dialog="confirm"]', label: 'Return several: the confirm', themes: ['dark', 'light'] });
+  await back.locator('[data-review-batch="go"]').click();
+  const returned = page.locator('[data-review-batch-dialog="result"]');
+  await returned.waitFor({ timeout: 30000 });
+  check(/All of them are back in Backlog/.test(flat(await returned.innerText())), `the result says it is back in Backlog (${flat(await returned.innerText())})`);
+  check(!!await until(async () => (await task(ids[1]))?.status === 'open'), 'the middle task is open again, in Backlog');
+  await returned.locator('[data-review-batch="close"]').click();
+  await returned.waitFor({ state: 'detached' });
+  check((await bar.count()) === 0, 'with nothing left selected the bar is gone');
   const errors = stack.errors ?? [];
   check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(' | ')})`);
 } catch (e) {

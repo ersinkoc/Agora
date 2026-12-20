@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // t-4304 (UI round 3, R3-11, mac/agent-67's finding on t-4270): the Board chose its four columns from the window's width (xl:grid-cols-4),
 // so at 1280 px with the right sidebar open each column was 134 px and a card's Working chip ran past its card, the Backlog count cut.
-// The columns follow the board's own width: since ADR-0163 one row of columns, each at least 15rem (a holder is named whole, t-4499),
+// The columns follow the board's own width: since ADR-0163 one row of columns, each 20rem (t-11729; a holder is named whole, t-4499),
 // that scrolls sideways when they do not fit. jsdom does not lay out, so this reads the rules; scripts/e2e-board-fit.mjs measures.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -34,9 +34,9 @@ afterEach(() => {
 const classes = (el: Element | null | undefined) => (el?.getAttribute('class') ?? '').split(/\s+/);
 
 describe('the Board\'s columns fit the board, not the window (R3-11)', () => {
-  // ADR-0163: one row of columns, each at least 15rem and sharing the rest, that scrolls sideways when they do not all fit; nothing is
+  // ADR-0163: one row of columns, each 20rem and sharing the rest, that scrolls sideways when they do not all fit; nothing is
   // chosen from the window's width.
-  it('lays every column in one row of at least 15rem that scrolls sideways', () => {
+  it('lays every column in one row of 20rem that scrolls sideways', () => {
     act(() => root.render(<BoardColumns board={board(true)} />));
     const lanes = host.querySelector('[data-board-lanes]');
     expect(lanes?.querySelectorAll('section')).toHaveLength(5);
@@ -45,9 +45,12 @@ describe('the Board\'s columns fit the board, not the window (R3-11)', () => {
     expect(c).toEqual(expect.arrayContaining(['flex', 'overflow-x-auto', 'overflow-y-hidden']));
     expect(c.filter((x) => /^(sm|md|lg|xl|2xl):/.test(x))).toEqual([]);
     expect(c).toContain('board-lane-row');
-    for (const lane of lanes?.querySelectorAll('section') ?? []) {
-      expect(classes(lane)).toEqual(expect.arrayContaining(['min-w-[var(--board-column-min)]', 'flex-[1_0_15rem]']));
+    // t-11729: each column is 20rem and may grow to share the rest; the empty Blocked column is a slim strip, folded.
+    for (const lane of lanes?.querySelectorAll<HTMLElement>('section:not([data-folded])') ?? []) {
+      expect(classes(lane)).toContain('min-w-[var(--board-column-min)]');
+      expect(lane.style.flex).toBe('1 0 20rem');
     }
+    expect([...lanes?.querySelectorAll('section[data-folded]') ?? []].map((lane) => lane.getAttribute('data-column'))).toEqual(['blocked']);
   });
 
   it('does so without Review too: Backlog, Doing, Blocked and Done', () => {

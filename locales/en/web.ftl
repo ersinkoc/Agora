@@ -4154,12 +4154,16 @@ board-review-accept-first = Accept { $id } first
 board-review-accept-first-any = Accept the task it builds on first
 board-review-read-failed = Could not load this report. Try again.
 board-review-decision-failed = Could not save this decision. Check the task and try again.
-board-batch-choose = Choose several
-board-batch-cancel = Cancel
-board-batch-bar = Accept several
-board-batch-choose-card = Choose { $title }
-board-batch-chosen = { $count } chosen
-board-batch-all = Choose all { $count }
+# t-11729: each report in Review has its box, and the column's head selects every report the filter shows.
+board-batch-bar = Selected in Review
+board-batch-choose-card = Select { $title }
+board-batch-chosen = { $count } selected
+board-batch-all-short = Select all
+board-batch-all =
+    { $count ->
+        [one] Select the 1 report shown in Review
+       *[other] Select all { $count } reports shown in Review
+    }
 board-batch-clear = Clear
 board-batch-show = Show
 board-batch-accept =
@@ -4172,15 +4176,15 @@ board-batch-confirm-title =
         [one] Accept 1 task?
        *[other] Accept { $count } tasks?
     }
-board-batch-confirm-body = Each report is accepted as it was when you chose it. A report that changed since then is skipped, not accepted.
+board-batch-confirm-body = Each report is accepted as it was when you selected it. A report that changed since then is skipped, not accepted.
 board-batch-note-done =
     { $count ->
         [one] This task moves to Done.
        *[other] These { $count } tasks move to Done.
     }
 board-batch-note-waits = Tasks that build on them can be accepted after them.
-board-batch-note-quiet = Agents get no prompt. Return stays one task at a time.
-board-batch-keep = Keep choosing
+board-batch-note-quiet = Agents get no prompt.
+board-batch-keep = Keep selecting
 board-batch-go =
     { $count ->
         [one] Accept 1 task
@@ -4195,18 +4199,51 @@ board-batch-row-next = Waiting
 board-batch-result-title = { $done } of { $total } accepted
 board-batch-result-body =
     { $count ->
-        [one] 1 was not accepted and stays chosen.
-       *[other] { $count } were not accepted and stay chosen.
+        [one] 1 was not accepted and stays selected.
+       *[other] { $count } were not accepted and stay selected.
     }
 board-batch-result-all = All of them are in Done.
-board-batch-why-stale = A newer report came in after you chose it. Read it first.
+board-batch-why-stale = A newer report came in after you selected it. Read it first.
 board-batch-why-gone = It is no longer in Review.
-board-batch-why-grant = Its machine asks you to allow this first. Answer it, then accept again.
+board-batch-why-grant = Its machine asks you to allow this first. Answer it, then try again.
 board-batch-why-refused = You cannot decide on this board.
 board-batch-why-blocked = It builds on a task that is not accepted yet.
 board-batch-why-failed = It could not be saved. Try again.
 board-batch-why-unsent = Not sent: you stopped before it.
 board-batch-close = Close
+# t-11729: the selected reports returned together, each to Backlog, as a card's own Return to Backlog does.
+board-batch-return =
+    { $count ->
+        [one] Return 1…
+       *[other] Return { $count }…
+    }
+board-batch-return-confirm-title =
+    { $count ->
+        [one] Return 1 task to Backlog?
+       *[other] Return { $count } tasks to Backlog?
+    }
+board-batch-return-confirm-body = Each report is returned as it was when you selected it. A report that changed since then is skipped, not returned.
+board-batch-return-note-done =
+    { $count ->
+        [one] This task goes back to Backlog.
+       *[other] These { $count } tasks go back to Backlog.
+    }
+board-batch-return-go =
+    { $count ->
+        [one] Return 1 task
+       *[other] Return { $count } tasks
+    }
+board-batch-return-running = Returning… { $done } of { $total }
+board-batch-return-running-body = You can close this; the rest go on. Stop keeps what is already returned.
+board-batch-return-row-done = Returned
+board-batch-return-row-not = Not returned
+board-batch-return-result-title = { $done } of { $total } returned
+board-batch-return-result-body =
+    { $count ->
+        [one] 1 was not returned and stays selected.
+       *[other] { $count } were not returned and stay selected.
+    }
+board-batch-return-result-all = All of them are back in Backlog.
 
 # Live 3D office
 office-view = 3D
@@ -4660,6 +4697,14 @@ board-group-column = Column
 board-group-agent = Agent
 board-group-machine = Machine
 board-lane-no-machine = No machine yet
+# t-11729: a column's width and its fold, remembered on this device.
+board-lane-width = Width of { $name }
+board-lane-width-hint = Drag to widen or narrow. Double-click for the usual width.
+board-lane-fold = Fold { $name }
+board-lane-unfold = { $count ->
+    [one] Show { $name }, 1 task
+   *[other] Show { $name }, { $count } tasks
+}
 ready-more-kinds = More agents ({ $count })
 give-helper-first-message = Helper has started. It gets its first message as soon as it is ready; then you can give it the task.
 give-helper-needs-you = Helper needs you first, for example to sign in or to answer a question on its machine. Its first message and the next step follow once it is ready.

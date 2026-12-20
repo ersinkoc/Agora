@@ -3977,12 +3977,12 @@ board-review-accept-first = Önce { $id } görevini kabul edin
 board-review-accept-first-any = Önce dayandığı görevi kabul edin
 board-review-read-failed = Rapor yüklenemedi. Tekrar deneyin.
 board-review-decision-failed = Karar kaydedilemedi. Görevi kontrol edip tekrar deneyin.
-board-batch-choose = Birkaçını seç
-board-batch-cancel = Vazgeç
-board-batch-bar = Birkaçını kabul et
+# t-11729: İnceleme'deki her raporun kutusu var; sütunun başı, filtrenin gösterdiği tüm raporları seçer.
+board-batch-bar = İnceleme'de seçilenler
 board-batch-choose-card = { $title } görevini seç
-board-batch-chosen = { $count } seçildi
-board-batch-all = { $count } tanesinin hepsini seç
+board-batch-chosen = { $count } seçili
+board-batch-all-short = Hepsini seç
+board-batch-all = İnceleme'de görünen { $count } raporun hepsini seç
 board-batch-clear = Temizle
 board-batch-show = Göster
 board-batch-accept = { $count } görevi kabul et…
@@ -3990,7 +3990,7 @@ board-batch-confirm-title = { $count } görev kabul edilsin mi?
 board-batch-confirm-body = Her rapor, seçtiğiniz andaki haliyle kabul edilir. O zamandan beri değişen bir rapor kabul edilmez, atlanır.
 board-batch-note-done = Bu { $count } görev Bitti'ye geçer.
 board-batch-note-waits = Bunlara dayanan görevler de ardından kabul edilebilir.
-board-batch-note-quiet = Ajanlara istem gitmez. Geri gönderme yine tek tek yapılır.
+board-batch-note-quiet = Ajanlara istem gitmez.
 board-batch-keep = Seçmeye devam et
 board-batch-go = { $count } görevi kabul et
 board-batch-running = Kabul ediliyor… { $done } / { $total }
@@ -4004,12 +4004,25 @@ board-batch-result-body = { $count } tanesi kabul edilmedi ve seçili kaldı.
 board-batch-result-all = Hepsi Bitti'de.
 board-batch-why-stale = Siz seçtikten sonra daha yeni bir rapor geldi. Önce onu okuyun.
 board-batch-why-gone = Artık İnceleme'de değil.
-board-batch-why-grant = Makinesi önce buna izin vermenizi istiyor. Yanıtlayın, sonra yeniden kabul edin.
+board-batch-why-grant = Makinesi önce buna izin vermenizi istiyor. Yanıtlayın, sonra yeniden deneyin.
 board-batch-why-refused = Bu panoda karar veremezsiniz.
 board-batch-why-blocked = Henüz kabul edilmemiş bir göreve dayanıyor.
 board-batch-why-failed = Kaydedilemedi. Tekrar deneyin.
 board-batch-why-unsent = Gönderilmedi: siz önce durdurdunuz.
 board-batch-close = Kapat
+# t-11729: seçilen raporlar birlikte geri gönderilir, her biri Bekleyenlere; kartın kendi "Bekleyenlere geri gönder" düğmesi gibi.
+board-batch-return = { $count } görevi geri gönder…
+board-batch-return-confirm-title = { $count } görev Bekleyenlere geri gönderilsin mi?
+board-batch-return-confirm-body = Her rapor, seçtiğiniz andaki haliyle geri gönderilir. O zamandan beri değişen bir rapor geri gönderilmez, atlanır.
+board-batch-return-note-done = Bu { $count } görev Bekleyenlere döner.
+board-batch-return-go = { $count } görevi geri gönder
+board-batch-return-running = Geri gönderiliyor… { $done } / { $total }
+board-batch-return-running-body = Bunu kapatabilirsiniz; kalanlar sürer. Durdur, geri gönderilmiş olanları korur.
+board-batch-return-row-done = Geri gönderildi
+board-batch-return-row-not = Geri gönderilmedi
+board-batch-return-result-title = { $total } görevin { $done } tanesi geri gönderildi
+board-batch-return-result-body = { $count } tanesi geri gönderilmedi ve seçili kaldı.
+board-batch-return-result-all = Hepsi Bekleyenlere döndü.
 
 # Canlı 3B ofis
 office-view = 3B
@@ -4437,6 +4450,14 @@ board-group-column = Sütun
 board-group-agent = Ajan
 board-group-machine = Makine
 board-lane-no-machine = Henüz makine yok
+# t-11729: bir sütunun genişliği ve katlanması, bu cihazda hatırlanır.
+board-lane-width = { $name } genişliği
+board-lane-width-hint = Genişletmek ya da daraltmak için sürükleyin. Olağan genişlik için çift tıklayın.
+board-lane-fold = { $name } sütununu katla
+board-lane-unfold = { $count ->
+    [one] { $name } sütununu göster, 1 görev
+   *[other] { $name } sütununu göster, { $count } görev
+}
 ready-more-kinds = Diğer ajanlar ({ $count })
 give-helper-first-message = Yardımcı başladı. Hazır olur olmaz ilk mesajını alır; sonra görevi ona verebilirsiniz.
 give-helper-needs-you = Yardımcı önce size ihtiyaç duyuyor; örneğin oturum açmak ya da makinesindeki bir soruyu yanıtlamak için. Hazır olduğunda ilk mesajı ve sonraki adım gelir.

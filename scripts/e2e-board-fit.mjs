@@ -3,8 +3,11 @@
 // The columns now follow the board's own width. The window's own demo page (#/demo) is drawn on the Board place at 1000, 1280, 1440 and
 // 1920 px, the right sidebar open and closed, dark and light. Checks:
 //   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
-//   2. No two columns overlap, and they are one row, each at least 280px or 15rem wide, whichever is larger (ADR-0163: six columns scroll sideways; before, four
-//      columns from 54rem, t-4499).
+//   2. No two columns overlap, and they are one row, each at least 280px or 20rem wide, whichever is larger (ADR-0163: six columns scroll sideways; before, four
+//      columns from 54rem, t-4499; t-11729: 20rem, not 15rem, and an empty column is a strip, folded, that is not measured as one).
+//   4. t-11729: the row fades its end only while more columns lie past it, and a folded column's strip shows its name and count.
+//   5. t-11729, reachable: a column folds from its head to a strip and the board keeps it folded after a reload, the strip unfolds it, and
+//      its edge widens it from the keyboard (End), back to the usual width (Enter). The reachable list's stack has no tasks, so this runs here.
 //   3. A holder chip names its agent whole (t-4477: at 1440 px beside the sidebar it showed the avatar and the state alone; t-4499:
 //      then "claude · …" and "claude-c…", two holders that could not be told apart).
 //
@@ -29,12 +32,18 @@ const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chro
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 if (shots) mkdirSync(shots, { recursive: true });
 
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
+// No file watcher: the pages are only read, and a busy machine's inotify limit would stop the server serving them (t-11729).
+const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1', watch: null } });
 await server.listen();
 const { port } = server.httpServer.address();
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
+// The Projects place opens a project on its Overview: the columns are its Tasks tab.
+const toTasks = async (page) => {
+  await page.locator('main [data-project-view="columns"]').first().click({ timeout: 30000 });
+  await page.locator('main [data-board-lanes] section').first().waitFor({ timeout: 30000 });
+};
 
 // Rectangles in CSS pixels; "inside" allows half a pixel for rounding. Screen-reader-only parts (1 px or less) are skipped.
 const MEASURE = () => {
@@ -48,13 +57,20 @@ const MEASURE = () => {
   const sections = [...lanes.querySelectorAll(':scope > section')].filter(shown);
   out.columns = new Set(sections.map((s) => Math.round(r(s).left))).size;
   out.rows = new Set(sections.map((s) => Math.round(r(s).top))).size;
-  out.narrowest = Math.round(Math.min(...sections.map((s) => r(s).width)));
+  const open = sections.filter((s) => !s.hasAttribute('data-folded'));
+  out.narrowest = Math.round(Math.min(...open.map((s) => r(s).width)));
+  out.fade = { end: lanes.hasAttribute('data-fade-end'), more: lanes.scrollWidth - lanes.clientWidth - Math.abs(lanes.scrollLeft) > 1 };
+  out.strips = sections.filter((s) => s.hasAttribute('data-folded')).map((s) => {
+    const strip = s.querySelector('[data-lane-unfold]');
+    const label = strip?.getAttribute('title') ?? '';
+    return { label, fits: !!strip && inside(r(strip), r(s)) && /\d/.test(strip.textContent ?? '') };
+  });
   out.rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   for (let i = 0; i < sections.length; i++) for (let j = i + 1; j < sections.length; j++) {
     const a = r(sections[i]), b = r(sections[j]);
     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) out.problems.push(`columns ${i} and ${j} overlap`);
   }
-  for (const section of sections) {
+  for (const section of open) {
     const column = name(section.querySelector('h3') ?? section);
     for (const e of section.querySelectorAll('h3 *, li.kit-card')) {
       if (!shown(e)) continue;
@@ -93,7 +109,7 @@ try {
           localStorage.setItem('agora.attention.mode', 'off');
         });
         await page.reload();
-        await page.locator('main [data-board-lanes] section').first().waitFor({ timeout: 30000 });
+        await toTasks(page);
         const toggle = page.locator('[data-sidebar-switch]');
         if ((await toggle.getAttribute('aria-pressed')) !== String(sidebar)) await toggle.click();
         await page.waitForFunction((want) => document.querySelector('[data-sidebar-switch]')?.getAttribute('aria-pressed') === String(want), sidebar);
@@ -105,12 +121,48 @@ try {
         console.log(`${where}: board ${m.board} px, ${m.columns} columns, ${m.cards} cards, ${m.parts} parts, ${m.problems.length} problems`);
         if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
         if (m.rows !== 1) fail(`${where}: the columns are ${m.rows} rows, not one`);
-        if (m.columns > 1 && m.narrowest < Math.max(280, 15 * m.rem) - 0.5) fail(`${where}: a column is ${m.narrowest} px, under the column minimum`);
+        if (m.columns > 1 && m.narrowest < Math.max(280, 20 * m.rem) - 0.5) fail(`${where}: a column is ${m.narrowest} px, under the column minimum`);
+        if (m.fade.end !== m.fade.more) fail(`${where}: the row's end fade is ${m.fade.end ? 'on' : 'off'} while ${m.fade.more ? 'more' : 'nothing more'} lies past it`);
+        for (const strip of m.strips) if (!strip.fits) fail(`${where}: the folded column "${strip.label}" does not show its name and count inside its strip`);
         for (const p of m.problems) fail(`${where}: ${p}`);
         if (shots && (width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `board-fit-${width}-${sidebar ? 'open' : 'closed'}-${scheme}.png`) });
         await ctx.close();
       }
     }
+  }
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    await page.goto(`http://127.0.0.1:${port}/#/demo`);
+    await page.evaluate(() => {
+      localStorage.setItem('agora.shell', 'on');
+      localStorage.setItem('agora.shell.place', 'board');
+      localStorage.removeItem('agora.shell.item');
+      localStorage.setItem('agora.attention.mode', 'off');
+    });
+    await page.reload();
+    await toTasks(page);
+    const backlog = page.locator('main [data-board-lanes] > section[data-column="backlog"]');
+    await backlog.locator('[data-lane-fold]').click();
+    const strip = backlog.locator('[data-lane-unfold]');
+    await strip.waitFor({ timeout: 3000 }).catch(() => {});
+    if (!(await strip.count())) fail('reach: Fold does not fold Backlog to its strip');
+    await page.reload();
+    await toTasks(page);
+    if (!(await backlog.getAttribute('data-folded') !== null)) fail('reach: a folded Backlog is not kept after a reload');
+    await strip.click().catch(() => fail('reach: the folded Backlog has no strip to unfold it'));
+    if ((await backlog.getAttribute('data-folded')) !== null) fail('reach: the strip does not unfold Backlog');
+    const edge = backlog.locator('[data-lane-edge]');
+    await edge.focus();
+    await page.keyboard.press('End');
+    const wide = await backlog.evaluate((e) => e.getBoundingClientRect().width);
+    const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    if (Math.abs(wide - 40 * rem) > 1) fail(`reach: End on Backlog's edge makes it ${Math.round(wide)} px, not 40rem`);
+    await page.keyboard.press('Enter');
+    const usual = await backlog.evaluate((e) => e.style.flex);
+    if (usual !== '1 0 20rem') fail(`reach: Enter on Backlog's edge leaves it at "${usual}", not the usual width`);
+    console.log('reach: fold, keep, unfold and widen a column');
+    await ctx.close();
   }
 } finally {
   await browser.close();

@@ -237,6 +237,30 @@
   /* Only the row scrolls sideways. Keep each column's vertical scrollbar native. */
   .board-lane-row { scrollbar-color: var(--text-muted) var(--surface-1); }
   .board-lane-row > section { scrollbar-color: auto; }
+  /* t-11729: columns keep a readable width and the row scrolls sideways, snapping to a column's start, with a fade at the edge that has
+     more (a mask, so it follows any theme; mirrored in a right-to-left page). */
+  .board-lane-row { scroll-snap-type: x proximity; scroll-padding-inline: var(--space-3); }
+  .board-lane-row > section { scroll-snap-align: start; }
+  .board-lane-row[data-fade-end] { mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+  .board-lane-row[data-fade-start] { mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
+  .board-lane-row[data-fade-start][data-fade-end] { mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); }
+  [dir='rtl'] .board-lane-row[data-fade-end] { mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
+  [dir='rtl'] .board-lane-row[data-fade-start] { mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+  /* A lane's edge: a thin handle in the gap after it, a line on hover or focus; drag it or use the arrow keys (BoardLaneFrame.tsx). */
+  .board-lane-edge { position: absolute; inset-block: 0; inset-inline-end: -0.5rem; z-index: 1; width: 0.5rem; cursor: col-resize; touch-action: none; }
+  /* The last lane's edge sits inside it, so the handle never makes the row scroll by itself. */
+  .board-lane-row > section:last-child > .board-lane-edge { inset-inline-end: 0; }
+  .board-lane-edge::after { content: ''; position: absolute; inset-block: var(--space-1); inset-inline-start: calc(50% - 1px); width: 2px; border-radius: 1px; background: transparent; }
+  .board-lane-edge:hover::after { background: var(--text-muted); }
+  .board-lane-edge:focus-visible { outline: none; }
+  .board-lane-edge:focus-visible::after, .board-lane-edge:active::after { background: var(--accent); }
+  /* A folded lane: a slim strip, the whole of it a button, with its mark, its count and its name written downwards. */
+  .board-lane-strip { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--space-2); min-height: 0; width: 100%; padding: var(--space-2) 0; border: 0; border-radius: var(--radius-m); background: var(--surface-1); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  .board-lane-strip:hover { background: var(--surface-2); }
+  .board-lane-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .board-lane-strip__count { order: -1; font-size: var(--text-12); color: var(--text-muted); }
+  .board-lane-strip > .kit-chip { order: -2; }
+  .board-lane-strip__name { writing-mode: vertical-rl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 0; }
   /* t-4141 (docs/ux/phone.md): on a phone-narrow window the Board's columns are tabs with their counts, one column at a time; the
      chosen tab has the accent underline, as the Agents list's tabs; the row scrolls sideways rather than wrap at 320 px. */
   .board-lane-tabs { display: flex; flex: none; column-gap: var(--space-4); overflow-x: auto; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface-0); font-size: var(--text-12); scrollbar-width: none; }
@@ -981,7 +1005,7 @@
 /* A touch screen (a phone, a tablet at any width): everything a finger presses has a hit area of at least --tap, buttons, tabs, rows,
    icon buttons, chips that act and the menu tiles. They grow on touch only; with a mouse they keep their dense size. */
 @media (pointer: coarse) {
-  /* t-10701: the Review card's box takes a finger (the card around it toggles too). */
+  /* t-10701: the Review card's box takes a finger (t-11729: the box alone toggles; the card opens). */
   .review-choose { width: 1.375rem; height: 1.375rem; }
   /* An iPhone zooms the page into a field whose text is under 16px and leaves it zoomed. The size is set here, not a limit on zooming in
      the viewport tag, which would take pinching from those who need it. */
@@ -1723,6 +1747,10 @@
   .review-batch-bar { @apply flex flex-none flex-wrap items-center gap-2 border-t border-line bg-surface-1 px-3 py-2 text-sm; }
   .review-batch-bar > [data-review-batch='accept'] { margin-inline-start: auto; }
   .review-choose { @apply mt-0.5 size-4 shrink-0 cursor-pointer; accent-color: var(--accent); }
+  /* t-11729: the Review column's head box selects every report shown; its word beside it, in the head's own small type. */
+  .review-batch-all { @apply inline-flex flex-none cursor-pointer items-center gap-1.5 rounded-xs px-1 text-caption font-medium text-muted; }
+  .review-batch-all:hover { color: var(--text); }
+  .review-batch-all > .review-choose { margin-top: 0; }
   .review-batch.kit-dialog { width: min(36rem, calc(100vw - 2rem)); }
   .review-batch__progress { @apply col-span-2 mt-2 h-1.5 w-full appearance-none overflow-hidden rounded-full bg-surface-0; }
   .review-batch__progress::-webkit-progress-bar { background: var(--surface-0); }

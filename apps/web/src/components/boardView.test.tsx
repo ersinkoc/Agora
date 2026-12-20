@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
@@ -106,14 +106,22 @@ describe('the board look', () => {
     for (const [col, tone] of [['backlog', 'plain'], ['doing', 'working'], ['done', 'finished']]) {
       expect(html).toMatch(new RegExp(`data-column="${col}"[^>]*><h3 id="[^"]+" class="[^"]*kit-tone-${tone}`));
     }
-    expect(html).toMatch(/<span class="kit-tag">1<\/span><\/h3>/);
+    // t-11729: the count, then the column's fold at the end of its head.
+    expect(html).toMatch(/<span class="kit-tag">1<\/span><button type="button" class="ide-iconbtn[^"]*" data-lane-fold="" aria-label="Fold Backlog"/);
     expect(html.match(/class="kit-card kit-card--dense/g)).toHaveLength(3);
     expect(html).toContain('kit-pill kit-tone-working'); // the owner's state as the kit pill
     expect(html).not.toMatch(/needs-you|tint-needs/); // nothing on the board is amber unless an agent needs you
   });
-  it('says a column is empty in a quiet dashed frame', () => {
-    const html = renderToStaticMarkup(<BoardColumns board={board([task('1', 'open')])} />);
-    expect(html).toMatch(/border-dashed[^>]*>Nothing in progress\.</);
+  it('says a column is empty in a quiet dashed frame once the person unfolds it; until then it is a strip with its name and count', () => {
+    // t-11729: a column the whole board has nothing in starts folded.
+    const folded = renderToStaticMarkup(<BoardColumns board={board([task('1', 'open')])} />);
+    expect(folded).toMatch(/data-column="doing"[^>]*><button type="button" class="board-lane-strip[^"]*" data-lane-unfold="" aria-expanded="false" title="Show Doing, 0 tasks"/);
+    const kept = JSON.stringify({ order: ['hub:p'], boards: { 'hub:p': { 'col:doing': { fold: false } } } });
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'agora.board.lanes.v1' ? kept : null, setItem: () => {} });
+    try {
+      const html = renderToStaticMarkup(<BoardColumns board={board([task('1', 'open')])} />);
+      expect(html).toMatch(/border-dashed[^>]*>Nothing in progress\.</);
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 beforeEach(() => setLanguage('en'));

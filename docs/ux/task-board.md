@@ -15,9 +15,15 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   (`board.finish.v1`, t-6360, t-6432), Move to and a drop offer Mark done there too, and Send to review where the board has Review,
   each asked in the card's details; Archive stays the hub board's. Where that machine reads its cards for the window (`task.read.local.v1`, t-6381), a card there opens its details, read
   from that machine and read-only, for the owner and for a member with the project on it. The columns follow the board's own width, not the window's (t-4304): they are one row,
-  each at least 280 px wide (15rem if larger) and sharing the rest. The row has a themed horizontal scrollbar when the columns
-  do not fit. Where two columns and the 2.25rem for their gap and padding do not fit, they are tabs with their counts, one column at a time,
-  as on a phone (t-5499). So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with
+  each 20rem wide (at least 280 px), growing to 28rem to share a wide board. The row has a themed horizontal scrollbar when the columns
+  do not fit, snaps to a column's start, and fades the edge that has more (t-11729: before, the columns squeezed to 280 px and a cut-off
+  column gave no sign). Where one column and the 1.5rem of the row's padding do not fit, they are tabs with their counts, one column at a time,
+  as on a phone (t-5499; before t-11729, below two columns, which made 1280 px beside the sidebar one column at a time). The person widens or
+  narrows a column by its edge (a drag, or the arrow keys on the focused edge: Home and End for 280 px and 40rem, Enter or a double-click for
+  the usual width) and folds it from the chevron in its head; a folded column is a 2.75rem strip with its mark, count and name written
+  downwards, which unfolds it on a press and still takes a dropped card. A column the whole board has nothing in starts folded (never To do,
+  whose head adds a task, and never because the filter hides its cards). Both are kept on this device for each board (`agora.board.lanes.v1`,
+  the last 40 boards); a phone-narrow window has neither. So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with
   the sidebar open and closed; its check 3 fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
   the tooltip, instead of the pill (t-4477). The Board never scrolls as a page (t-5499): its title, filter and column heads stay, and each column scrolls its own cards
   (lanes by agent or machine are one row as tall as the board, which scrolls sideways when they do not fit). A column shows 50 cards at a
@@ -203,16 +209,21 @@ parent's accepted subtasks, and under the columns the files the project's agents
 accepted tasks are posted, whether whoever gave a task hears it was accepted, whether idle agents take marked tasks and from which
 machines and kinds, with why either is paused), each change saved and read back from the hub as the web card does.
 
-**Accept several** (t-10701). With two or more reports waiting, the Review column's head has **Choose several** for the person who
-decides there. Each Review card then has a box, and a click on the card or its box chooses it (Shift chooses the run from the last one
-in the column's order). A bar under the columns says how many are chosen, with **Choose all** (the reports waiting at that moment; later
-ones are never added), **Clear** and **Accept N…**; the column's head has **Cancel**. Accept lists the chosen reports, each readable in
+**Accept several** (t-10701, t-11729). For the person who decides there, each report waiting in Review has a box beside its title, and
+the Review column's head has **Select all**, a box that is checked, mixed or empty. A click on a report's box selects it (Shift selects the run
+from the last one in the column's order, Space toggles the focused box); the card itself still opens, moves and drags as any card. Select
+all, or Ctrl+A (Cmd+A) inside the column, selects every report the column shows: with a filter, only those it shows, and a selected report
+the filter then hides is no longer selected, so a decision never takes a report the person cannot see. Reports that come later are never
+added. Once one is selected, a bar under the columns says how many, with **Accept N…**, **Return N…** and **Clear**. (Before t-11729 the
+head's **Choose several** turned the boxes on, a click on the card chose it, **Choose all** took every waiting report whatever the filter,
+and Return was one card at a time.) Accept lists the selected reports, each readable in
 place, and says what follows (they move to Done, tasks that build on them can be accepted after them, agents get no prompt) before
-**Accept N tasks**. The window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had
+**Accept N tasks**. **Return N…** asks the same way (they go back to Backlog, agents get no prompt) and sends a card's own Return to
+Backlog for each. The window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had
 when it was chosen:
 a report that changed since then is not accepted unread (it is skipped, or its board refuses it as stale). The dialog counts the run,
 and **Stop** keeps what is already accepted; closing it leaves the run going, with its count in the bar. The result says how many were
-accepted and why each other one was not, and those stay chosen. Return stays one card at a time. The terminal
+accepted and why each other one was not, and those stay selected; Return's run and result read the same, with returned for accepted. The terminal
 client does the same from its board (t-10875): Space on a Review card chooses it at the report it shows (the keys line offers it with two
 or more waiting, to the owner of a board that is not frozen), `*` chooses every card shown or none, `A` asks the same question (`r` reads
 the chosen reports one by one, `y` sends), the run shows each card's state and `s` stops it between cards, and the result says why each
