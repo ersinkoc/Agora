@@ -3666,7 +3666,11 @@ state = "idle"
             .map(|(k, _)| k)
             .collect();
         assert_eq!(job, held);
-        assert!(job.contains("KIND_VAR") && job.contains("PATH"), "{job:?}");
+        // Windows spells it `Path`: the name is compared as the system compares it.
+        assert!(
+            job.contains("KIND_VAR") && job.iter().any(|n| n.eq_ignore_ascii_case("PATH")),
+            "{job:?}"
+        );
         // A run told without a launch (as one taken up after a node restart) has none; a launch's own run keeps its.
         sup.notify_run(&id, "", Some([9; 16]));
         assert!(
