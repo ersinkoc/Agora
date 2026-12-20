@@ -416,3 +416,17 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   and for a confined agent never `PATH` or what its confinement takes away. Its output goes to `<data>/jobs/<agent>/<id>.log` (folders
   `0700` made by the node, the file new and `0600`, never through a link, as attachments): the first 32 MiB as they come, then a line saying
   the output was cut, then its last 64 KiB. Its tail is the last 4 KiB of those, the node's secret values replaced before the cut.
+- **Section 5 step 3, the runner, slice (b3a): the runner in memory** (t-11275; `agora_node::jobs::runner`). `Runner::start` runs jobs;
+  `Runner::new` stays the runner that is off, and no node starts one yet (b3c wires it, off by default until the maintainer says). `submit`
+  is the one boundary every caller passes: the published limits from the tool's own constants (`agora_mesh::mcp::jobs`), the variables a job
+  may be given, a live agent on a run of the ledger (a job is its agent's only on that run: status, wait, cancel and the snapshot give
+  nothing to a name used again), its folder checked at once; at most 64 jobs wait on a node. One admission pass decides under the lock and
+  starts outside it; a start that gets no thread ends at once and frees its slot. Each job runs on a thread of its own; a cancel ends a
+  waiting job at once and a running one through its run; an agent that stops has its jobs end as gone. Every change is told, in the order it
+  happened, to every handler on a thread of its own, outside every lock, and changes made before the first handler wait for it. A handler
+  that panics is passed over, never silencing the next handler or the next change. The last 20 ended jobs are kept, as their views only (an
+  ended job keeps neither its command line nor its variables); a stopped agent's jobs leave the snapshot with its run, so the window does
+  not keep a stopped agent's last build. A variable's name is a letter or `_` then letters, digits and `_`, as the tool takes it. A build or
+  a test gets a target folder of its agent's run, worktree and confinement (a confined agent never shares a target an unconfined one runs
+  code from). Each class's memory cap defaults to 80 % of the machine's memory over the build and test slots, never under the class's start
+  reserve.

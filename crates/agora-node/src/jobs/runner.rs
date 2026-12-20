@@ -1,0 +1,1314 @@
+//! ADR-0197 section 5 step 3, slice b3a (t-11275): the runner behind [`super::Runner`], in memory. It takes jobs in through the one
+//! boundary every caller passes ([`Inner::submit`]: the published limits, the variables a job may be given, a live agent with its
+//! run), decides with [`crate::job_queue`] when each starts, runs it on a thread of its own with [`super::run::run`], and tells each
+//! change, in the order it happened, to every handler on a dispatching thread of its own, outside every lock.
+//!
+//! Nothing here touches the agent's source of truth (the supervisor) or the machine's reading directly: both come through [`Sources`],
+//! called without the runner's lock, and so do the thread start and the run itself (seams the tests fill in).
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use agora_core::AgentId;
+use agora_mesh::mcp::jobs as limits;
+
+use super::run::{self, Job, Outcome, Place};
+use super::{
+    By, CancelRefused, Class, Ended, JobId, JobRequest, JobView, OnChange, SubmitRefused,
+    Submitted, Unknown, DEFAULT_TIMEOUT_S, ENDED_KEPT, MAX_NOTE, MAX_WAITING_NODE,
+};
+use crate::job_queue::{self, Found, Machine, Queue, Slots};
+
+/// An agent as the runner needs it, from the supervisor: `None` when it does not run on this node.
+#[derive(Debug, Clone)]
+pub struct AgentPlace {
+    /// Its checkout (worktree), the root a job's folder is taken in.
+    pub checkout: PathBuf,
+    /// Its confinement, when it runs confined.
+    pub sandbox: Option<agora_platform::Sandbox>,
+    /// The names its confinement takes away (exact, or a prefix ending in `*`).
+    pub scrubbed: Vec<String>,
+    /// Its own environment, as its launch made it, without the node's control, account and login variables.
+    pub env: Vec<(String, String)>,
+    /// Its run in the ledger; a job is its agent's only while this is the same.
+    pub first_run: Option<[u8; 16]>,
+}
+
+/// What the runner is set up with.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// The node's data folder (`jobs/<agent>/<id>.log` go below it).
+    pub data: PathBuf,
+    /// Where build and test target folders go (`<root>/<key>`).
+    pub target_root: PathBuf,
+    pub slots: Slots,
+    /// Each class's memory cap; `None`: no cap.
+    pub caps: Caps,
+    /// This node's process id, in each job's scope name.
+    pub node_pid: u32,
+}
+
+/// The memory cap of each class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Caps {
+    pub build: Option<u64>,
+    pub test: Option<u64>,
+    pub browser: Option<u64>,
+    pub bench: Option<u64>,
+}
+
+impl Caps {
+    /// The defaults: a share of the machine's memory for each build and test slot (80 % of it over those slots), never under the
+    /// class's start reserve; a browser the same rule with its own reserve; a bench none (it runs alone).
+    pub fn defaults(total_bytes: u64, slots: Slots) -> Self {
+        let share = total_bytes / 10 * 8 / u64::from((slots.build + slots.test).max(1));
+        let cap = |class: Class| Some(share.max(class.reserve_bytes()));
+        Self {
+            build: cap(Class::Build),
+            test: cap(Class::Test),
+            browser: cap(Class::Browser),
+            bench: None,
+        }
+    }
+
+    fn of(self, class: Class) -> Option<u64> {
+        match class {
+            Class::Build => self.build,
+            Class::Test => self.test,
+            Class::Browser => self.browser,
+            Class::Bench => self.bench,
+        }
+    }
+}
+
+/// Runs a job (the seam the tests fill in; [`run::run`] otherwise).
+pub type RunFn = Arc<
+    dyn Fn(&Job, &Place, std::fs::File, &dyn Fn(&str) -> String, &AtomicBool) -> Outcome
+        + Send
+        + Sync,
+>;
+/// Starts a thread (the seam that lets a test refuse one).
+pub type SpawnFn = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()> + Send + Sync>;
+
+/// Looks an agent up (the supervisor).
+pub type AgentFn = Box<dyn Fn(&AgentId) -> Option<AgentPlace> + Send + Sync>;
+
+/// What the runner asks of the rest of the node, never under its own lock.
+pub struct Sources {
+    pub agent: AgentFn,
+    pub machine: Box<dyn Fn() -> Machine + Send + Sync>,
+    pub redact: Arc<dyn Fn(&str) -> String + Send + Sync>,
+    pub now_ms: Box<dyn Fn() -> u64 + Send + Sync>,
+    pub spawn: SpawnFn,
+    pub run: RunFn,
+}
+
+impl Sources {
+    /// The real thread start and run.
+    pub fn threads() -> (SpawnFn, RunFn) {
+        let spawn: SpawnFn = Box::new(|f| {
+            std::thread::Builder::new()
+                .name("agora-job".into())
+                .spawn(f)
+                .map(|_| ())
+        });
+        (spawn, Arc::new(run::run))
+    }
+}
+
+/// One job the runner knows.
+struct Entry {
+    view: JobView,
+    job: Job,
+    place: PlaceParts,
+    stop: Arc<AtomicBool>,
+}
+
+/// What [`Place`] is made of for this job.
+#[derive(Clone)]
+struct PlaceParts {
+    checkout: PathBuf,
+    sandbox: Option<agora_platform::Sandbox>,
+    target_dir: PathBuf,
+}
+
+struct State {
+    queue: Queue,
+    jobs: BTreeMap<JobId, Entry>,
+    ended: VecDeque<JobId>,
+    /// Running jobs stopped because their agent went: they end as [`Ended::AgentGone`], not as cancelled.
+    gone: BTreeSet<JobId>,
+}
+
+/// The runner's shared part, behind [`super::Runner`].
+pub struct Inner {
+    cfg: Config,
+    sources: Sources,
+    state: Mutex<State>,
+    /// Woken on every end, for [`Inner::wait`].
+    ended: Condvar,
+    /// Each change, in the order it happened, to the dispatching thread.
+    tell: Mutex<mpsc::Sender<JobView>>,
+    handlers: Arc<Handlers>,
+}
+
+/// The handlers each change is told to; the dispatching thread waits for the first before it tells anything.
+#[derive(Default)]
+struct Handlers {
+    list: Mutex<Vec<Arc<OnChange>>>,
+    added: Condvar,
+}
+
+impl Inner {
+    pub fn start(cfg: Config, sources: Sources) -> Arc<Self> {
+        let (tx, rx) = mpsc::channel::<JobView>();
+        let handlers = Arc::new(Handlers::default());
+        let dispatch = Arc::clone(&handlers);
+        // A start that fails leaves the changes untold, never the runner stuck: nothing waits on the channel's other end.
+        let _ = std::thread::Builder::new()
+            .name("agora-job-tell".into())
+            .spawn(move || {
+                for view in rx {
+                    let list = {
+                        let mut list = dispatch.list.lock().unwrap_or_else(|e| e.into_inner());
+                        while list.is_empty() {
+                            list = dispatch.added.wait(list).unwrap_or_else(|e| e.into_inner());
+                        }
+                        list.clone()
+                    };
+                    // A handler is other code: one that panics is told no more of this change, and the next handler and the next
+                    // change are told as ever (a panic here would end this thread and silence every change for the node's life).
+                    for (n, f) in list.iter().enumerate() {
+                        let told =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&view)));
+                        if told.is_err() {
+                            crate::log_line!("job change handler {n} panicked");
+                        }
+                    }
+                }
+            });
+        Arc::new(Self {
+            state: Mutex::new(State {
+                queue: Queue::new(cfg.slots),
+                jobs: BTreeMap::new(),
+                ended: VecDeque::new(),
+                gone: BTreeSet::new(),
+            }),
+            cfg,
+            sources,
+            ended: Condvar::new(),
+            tell: Mutex::new(tx),
+            handlers,
+        })
+    }
+
+    /// Adds a handler every later change is told to.
+    pub fn on_change(&self, f: OnChange) {
+        let mut list = self.handlers.list.lock().unwrap_or_else(|e| e.into_inner());
+        list.push(Arc::new(f));
+        self.handlers.added.notify_all();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Queues one change to be told; called with the state lock held, so changes are told in the order they happened.
+    fn told(&self, view: &JobView) {
+        let _ = self
+            .tell
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(view.clone());
+    }
+
+    pub fn submit(
+        self: &Arc<Self>,
+        agent: &AgentId,
+        req: JobRequest,
+    ) -> Result<Submitted, SubmitRefused> {
+        check(&req)?;
+        let place = (self.sources.agent)(agent).ok_or(SubmitRefused::AgentNotRunning)?;
+        let first_run = place.first_run.ok_or(SubmitRefused::AgentNotRunning)?;
+        let confined = place.sandbox.is_some();
+        if let Some((name, _)) = req
+            .env
+            .iter()
+            .find(|(k, _)| run::env_refused(k, confined, &place.scrubbed))
+        {
+            return Err(SubmitRefused::EnvRefused(name.clone()));
+        }
+        let dir = req.cwd.clone().unwrap_or_else(|| ".".into());
+        crate::flow_checks::folder(&place.checkout, &dir).map_err(|_| SubmitRefused::Checkout)?;
+        let mut env = place.env.clone();
+        for (k, v) in &req.env {
+            env.retain(|(n, _)| n != k);
+            env.push((k.clone(), v.clone()));
+        }
+        let mut id = [0u8; 16];
+        getrandom::getrandom(&mut id).map_err(|_| SubmitRefused::Invalid("job_id"))?;
+        let now = (self.sources.now_ms)();
+        let job = Job {
+            argv: req.argv,
+            dir,
+            class: req.class,
+            timeout: Duration::from_secs(u64::from(req.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S))),
+            env,
+        };
+        let parts = PlaceParts {
+            target_dir: self.cfg.target_root.join(target_key(
+                &first_run,
+                &place.checkout,
+                confined,
+            )),
+            checkout: place.checkout,
+            sandbox: place.sandbox,
+        };
+        {
+            let mut st = self.lock();
+            let waiting = st
+                .jobs
+                .values()
+                .filter(|e| e.view.started_ms.is_none() && e.view.ended.is_none())
+                .count();
+            if waiting >= MAX_WAITING_NODE {
+                return Err(SubmitRefused::Limit(MAX_WAITING_NODE));
+            }
+            st.queue
+                .submit(id, agent.as_str(), req.class, req.exclusive, now)
+                .map_err(|r| match r {
+                    job_queue::Refused::Limit(n) => SubmitRefused::Limit(n),
+                    job_queue::Refused::Disabled(c) => SubmitRefused::Disabled(c),
+                    job_queue::Refused::Duplicate => SubmitRefused::Invalid("job_id"),
+                })?;
+            let view = JobView {
+                id,
+                agent: agent.clone(),
+                first_run: Some(first_run),
+                class: req.class,
+                exclusive: req.exclusive || req.class == Class::Bench,
+                position: 0,
+                waits_for: None,
+                submitted_ms: now,
+                started_ms: None,
+                ended_ms: None,
+                ended: None,
+                memory_peak_bytes: None,
+                cpu_ms: None,
+                memory_cap_bytes: None,
+                io_lowered: None,
+                note: req.note,
+                tail: None,
+                log: None,
+            };
+            st.jobs.insert(
+                id,
+                Entry {
+                    view,
+                    job,
+                    place: parts,
+                    stop: Arc::new(AtomicBool::new(false)),
+                },
+            );
+        }
+        self.admit();
+        let st = self.lock();
+        let view = &st
+            .jobs
+            .get(&id)
+            .ok_or(SubmitRefused::Invalid("job_id"))?
+            .view;
+        Ok(Submitted {
+            job_id: id,
+            position: view.position,
+            waits_for: view.waits_for,
+        })
+    }
+
+    /// One admission pass: decides under the lock, starts outside it. A start that cannot get its thread ends at once, its slot freed.
+    pub fn admit(self: &Arc<Self>) {
+        let machine = (self.sources.machine)();
+        let now = (self.sources.now_ms)();
+        let starts: Vec<(JobId, Entry)> = {
+            let mut st = self.lock();
+            let ids = st.queue.admit(machine, now);
+            let mut starts = Vec::new();
+            for id in ids {
+                let Some(e) = st.jobs.get_mut(&id) else {
+                    continue;
+                };
+                e.view.started_ms = Some(now);
+                e.view.position = 0;
+                e.view.waits_for = None;
+                e.view.memory_cap_bytes = self.cfg.caps.of(e.view.class);
+                let view = e.view.clone();
+                starts.push((
+                    id,
+                    Entry {
+                        view: view.clone(),
+                        job: e.job.clone(),
+                        place: e.place.clone(),
+                        stop: Arc::clone(&e.stop),
+                    },
+                ));
+                self.told(&view);
+            }
+            // Each waiting job's place and reason, told when they change.
+            let waiting: Vec<JobId> = st
+                .jobs
+                .iter()
+                .filter(|(_, e)| e.view.started_ms.is_none() && e.view.ended.is_none())
+                .map(|(id, _)| *id)
+                .collect();
+            for id in waiting {
+                let position = st
+                    .queue
+                    .position(&id)
+                    .and_then(|p| u32::try_from(p).ok())
+                    .unwrap_or(0);
+                let waits_for = st.queue.waits_for(&id);
+                if let Some(e) = st.jobs.get_mut(&id) {
+                    if (e.view.position, e.view.waits_for) != (position, waits_for) {
+                        e.view.position = position;
+                        e.view.waits_for = waits_for;
+                        let view = e.view.clone();
+                        self.told(&view);
+                    }
+                }
+            }
+            starts
+        };
+        for (id, entry) in starts {
+            let me = Arc::clone(self);
+            let started = (self.sources.spawn)(Box::new(move || me.run_one(id, entry)));
+            // A start that gets no thread ends here, and its end runs an admission pass of its own: a thread start that keeps failing
+            // ends every waiting job in one cascade, at most as deep as the jobs that wait (64).
+            if started.is_err() {
+                self.end(&id, finished(Ended::Refused("start")));
+            }
+        }
+    }
+
+    /// A job's thread: its log, its run, its end.
+    fn run_one(self: Arc<Self>, id: JobId, entry: Entry) {
+        let opened = run::open_log(&self.cfg.data, entry.view.agent.as_str(), &id);
+        let (log, file) = match opened {
+            Ok(opened) => opened,
+            Err(_) => {
+                self.end(&id, finished(Ended::Refused("start")));
+                return;
+            }
+        };
+        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        let place = Place {
+            checkout: &entry.place.checkout,
+            sandbox: entry.place.sandbox.as_ref(),
+            target_dir: Some(entry.place.target_dir.clone()),
+            memory_cap: entry.view.memory_cap_bytes,
+            scope_name: format!(
+                "agora-job-{}-{hex}-{}",
+                entry.view.agent.as_str(),
+                self.cfg.node_pid
+            ),
+        };
+        let redact = Arc::clone(&self.sources.redact);
+        let mut outcome =
+            (self.sources.run)(&entry.job, &place, file, &|s: &str| redact(s), &entry.stop);
+        // A stop set by `forget_agent` is the agent's going, not a cancel.
+        if outcome.ended == Ended::Cancelled && self.gone(&id) {
+            outcome.ended = Ended::AgentGone;
+        }
+        self.end_with(&id, outcome, Some(log));
+    }
+
+    fn gone(&self, id: &JobId) -> bool {
+        self.lock().gone.contains(id)
+    }
+
+    fn end(self: &Arc<Self>, id: &JobId, outcome: Outcome) {
+        self.end_with(id, outcome, None);
+    }
+
+    /// A job's end: out of the queue, its view finished and kept among the last ended, told, and an admission pass for what waits.
+    fn end_with(self: &Arc<Self>, id: &JobId, outcome: Outcome, log: Option<PathBuf>) {
+        let now = (self.sources.now_ms)();
+        {
+            let mut st = self.lock();
+            st.queue.finished(id);
+            st.gone.remove(id);
+            let Some(e) = st.jobs.get_mut(id) else {
+                return;
+            };
+            e.view.ended = Some(outcome.ended);
+            e.view.ended_ms = Some(now);
+            e.view.memory_peak_bytes = outcome.memory_peak_bytes;
+            e.view.cpu_ms = outcome.cpu_ms;
+            e.view.memory_cap_bytes = outcome.memory_cap_bytes;
+            e.view.io_lowered = outcome.io_lowered;
+            e.view.tail = Some(outcome.tail);
+            e.view.log = log;
+            e.view.position = 0;
+            e.view.waits_for = None;
+            // An ended job keeps its view only: never its command line or its variables (values a caller passed among them).
+            e.job.argv = Vec::new();
+            e.job.env = Vec::new();
+            let view = e.view.clone();
+            self.told(&view);
+            keep_ended(&mut st, *id);
+        }
+        self.ended.notify_all();
+        self.admit();
+    }
+
+    pub fn status(&self, agent: &AgentId, job: Option<JobId>) -> Vec<JobView> {
+        let run = self.current_run(agent);
+        self.lock()
+            .jobs
+            .values()
+            .filter(|e| mine(&e.view, agent, run) && job.is_none_or(|j| e.view.id == j))
+            .map(|e| e.view.clone())
+            .collect()
+    }
+
+    pub fn wait(
+        &self,
+        agent: &AgentId,
+        job: JobId,
+        timeout: Duration,
+    ) -> Result<Option<JobView>, Unknown> {
+        let run = self.current_run(agent);
+        let until = std::time::Instant::now() + timeout;
+        let mut st = self.lock();
+        loop {
+            let e = st
+                .jobs
+                .get(&job)
+                .filter(|e| mine(&e.view, agent, run))
+                .ok_or(Unknown)?;
+            if e.view.ended.is_some() {
+                return Ok(Some(e.view.clone()));
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            st = self
+                .ended
+                .wait_timeout(st, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    pub fn cancel(self: &Arc<Self>, by: By, job: JobId) -> Result<(), CancelRefused> {
+        let run = match &by {
+            By::Agent(a) => Some(self.current_run(a)),
+            By::Owner => None,
+        };
+        let waiting_ended = {
+            let mut st = self.lock();
+            let e = st.jobs.get(&job).ok_or(CancelRefused::Unknown)?;
+            if e.view.ended.is_some() {
+                return Err(CancelRefused::Unknown);
+            }
+            if let (By::Agent(a), Some(run)) = (&by, run) {
+                if !mine(&e.view, a, run) {
+                    return Err(CancelRefused::NotYours);
+                }
+            }
+            match st.queue.cancel(&job) {
+                Found::Waiting => true,
+                Found::Running(_) => {
+                    if let Some(e) = st.jobs.get(&job) {
+                        e.stop.store(true, Ordering::SeqCst);
+                    }
+                    false
+                }
+                Found::Unknown => return Err(CancelRefused::Unknown),
+            }
+        };
+        if waiting_ended {
+            self.end(&job, finished(Ended::Cancelled));
+        }
+        Ok(())
+    }
+
+    /// An agent that stopped: its waiting jobs end as gone at once, its running ones are stopped and end as gone with their threads.
+    pub fn forget_agent(self: &Arc<Self>, agent: &AgentId) {
+        let waiting = {
+            let mut st = self.lock();
+            let (waiting, running) = st.queue.forget_agent(agent.as_str());
+            for id in running {
+                if let Some(e) = st.jobs.get(&id) {
+                    e.stop.store(true, Ordering::SeqCst);
+                }
+                st.gone.insert(id);
+            }
+            waiting
+        };
+        for id in waiting {
+            self.end(&id, finished(Ended::AgentGone));
+        }
+    }
+
+    pub fn tail(&self, job: JobId) -> Option<(String, bool)> {
+        let st = self.lock();
+        let e = st.jobs.get(&job)?;
+        let tail = e.view.tail.clone()?;
+        let cut = tail.len() >= 4096;
+        Some((tail, cut))
+    }
+
+    /// Every waiting and running job and the last ended ones, of agents still on their run.
+    pub fn snapshot(&self) -> Vec<agora_protocol::v1::JobChanged> {
+        let views: Vec<JobView> = self.lock().jobs.values().map(|e| e.view.clone()).collect();
+        views
+            .iter()
+            .filter(|v| {
+                let run = self.current_run(&v.agent);
+                v.first_run.is_some() && v.first_run == run
+            })
+            .map(agora_protocol::v1::JobChanged::from)
+            .collect()
+    }
+
+    fn current_run(&self, agent: &AgentId) -> Option<[u8; 16]> {
+        (self.sources.agent)(agent).and_then(|p| p.first_run)
+    }
+}
+
+/// A job's view is its agent's while that agent is on the run the job was submitted on; never without a run.
+fn mine(view: &JobView, agent: &AgentId, run: Option<[u8; 16]>) -> bool {
+    &view.agent == agent && view.first_run.is_some() && view.first_run == run
+}
+
+/// An outcome for a job that ended without running.
+fn finished(ended: Ended) -> Outcome {
+    Outcome {
+        ended,
+        duration: Duration::ZERO,
+        memory_peak_bytes: None,
+        cpu_ms: None,
+        memory_cap_bytes: None,
+        left_ended: 0,
+        io_lowered: None,
+        tail: String::new(),
+    }
+}
+
+/// Keeps `id` among the last [`ENDED_KEPT`] ended jobs, forgetting the oldest beyond them.
+fn keep_ended(st: &mut State, id: JobId) {
+    st.ended.push_back(id);
+    while st.ended.len() > ENDED_KEPT {
+        if let Some(old) = st.ended.pop_front() {
+            st.jobs.remove(&old);
+        }
+    }
+}
+
+/// A build's or a test's target folder name: one per agent run, worktree and confinement (a confined agent never shares a target an
+/// unconfined one runs code from), 16 hex characters.
+fn target_key(first_run: &[u8; 16], checkout: &std::path::Path, confined: bool) -> String {
+    let real =
+        agora_platform::canonicalize_plain(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let mut d = ring::digest::Context::new(&ring::digest::SHA256);
+    d.update(b"agora-job-target-v1\0");
+    d.update(first_run);
+    d.update(real.as_os_str().as_encoded_bytes());
+    d.update(&[u8::from(confined)]);
+    d.finish().as_ref()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A variable's name as the tool takes it: a letter or `_`, then letters, digits and `_` (never a space, a line end, `;`, `-`).
+fn env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit()))
+}
+
+/// The published limits (`job_submit`, docs/specs/mesh-tools.md), checked again here, the boundary every caller passes.
+fn check(req: &JobRequest) -> Result<(), SubmitRefused> {
+    let bad = SubmitRefused::Invalid;
+    if req.argv.is_empty()
+        || req.argv.len() > limits::MAX_ARGV
+        || req
+            .argv
+            .iter()
+            .any(|a| a.len() > limits::MAX_ARG || a.contains('\0'))
+        || req.argv[0].is_empty()
+    {
+        return Err(bad("argv"));
+    }
+    if req
+        .cwd
+        .as_ref()
+        .is_some_and(|c| c.len() > limits::MAX_CWD || c.contains('\0'))
+    {
+        return Err(bad("cwd"));
+    }
+    if req.env.len() > limits::MAX_FIELDS
+        || req.env.iter().any(|(k, v)| {
+            !env_name(k)
+                || k.len() > limits::MAX_KEY
+                || v.len() > limits::MAX_VALUE
+                || v.contains('\0')
+        })
+    {
+        return Err(bad("env"));
+    }
+    let bytes: usize = req.argv.iter().map(String::len).sum::<usize>()
+        + req
+            .env
+            .iter()
+            .map(|(k, v)| k.len() + v.len())
+            .sum::<usize>();
+    if bytes > limits::MAX_BYTES {
+        return Err(bad("argv"));
+    }
+    if req
+        .timeout_s
+        .is_some_and(|t| t == 0 || t > limits::TIMEOUT_MAX_S)
+    {
+        return Err(bad("timeout_s"));
+    }
+    if req.note.len() > MAX_NOTE || agora_core::text::visible(&req.note) != req.note {
+        return Err(bad("note"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// A scratch folder removed when dropped.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(tag: &str) -> Self {
+            static N: AtomicU64 = AtomicU64::new(0);
+            let p = std::env::temp_dir().join(format!(
+                "agora-runner-{tag}-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(p.join("checkout/sub")).unwrap();
+            std::fs::create_dir_all(p.join("data")).unwrap();
+            Self(p.canonicalize().unwrap())
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The agents the fake supervisor knows: id → its run (no entry: not running).
+    type Runs = Arc<Mutex<BTreeMap<String, [u8; 16]>>>;
+
+    /// A fake run steered by the job's first word: `ok` ends at once with 0, `fail` with 3, `block` until its stop flag is set (then
+    /// cancelled) or `release` is set (then 0).
+    fn fake_run(release: Arc<AtomicBool>) -> RunFn {
+        Arc::new(
+            move |job: &Job,
+                  _place: &Place,
+                  _log: std::fs::File,
+                  _redact: &dyn Fn(&str) -> String,
+                  stop: &AtomicBool| {
+                let ended = match job.argv[0].as_str() {
+                    "ok" => Ended::Exit(0),
+                    "fail" => Ended::Exit(3),
+                    "env" => Ended::Exit(0),
+                    _ => loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break Ended::Cancelled;
+                        }
+                        if release.load(Ordering::SeqCst) {
+                            break Ended::Exit(0);
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    },
+                };
+                Outcome {
+                    ended,
+                    duration: Duration::ZERO,
+                    memory_peak_bytes: None,
+                    cpu_ms: None,
+                    memory_cap_bytes: None,
+                    left_ended: 0,
+                    io_lowered: None,
+                    tail: if job.argv[0] == "env" {
+                        job.env.iter().map(|(k, v)| format!("{k}={v}\n")).collect()
+                    } else {
+                        format!("tail of {}", job.argv[0])
+                    },
+                }
+            },
+        )
+    }
+
+    struct Rig {
+        _dir: Dir,
+        runner: Arc<Inner>,
+        runs: Runs,
+        told: Arc<Mutex<Vec<JobView>>>,
+        release: Arc<AtomicBool>,
+        refuse_spawn: Arc<AtomicBool>,
+    }
+
+    fn rig(slots: Slots, real: bool) -> Rig {
+        let dir = Dir::new("rig");
+        let runs: Runs = Arc::new(Mutex::new(BTreeMap::new()));
+        runs.lock().unwrap().insert("agent-1".into(), [1; 16]);
+        runs.lock().unwrap().insert("agent-2".into(), [2; 16]);
+        let release = Arc::new(AtomicBool::new(false));
+        let refuse_spawn = Arc::new(AtomicBool::new(false));
+        let (threads, real_run) = Sources::threads();
+        let refuse = Arc::clone(&refuse_spawn);
+        let spawn: SpawnFn = Box::new(move |f| {
+            if refuse.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("no thread"));
+            }
+            threads(f)
+        });
+        let (known, checkout) = (Arc::clone(&runs), dir.0.join("checkout"));
+        let sources = Sources {
+            agent: Box::new(move |a: &AgentId| {
+                let run = known.lock().unwrap().get(a.as_str()).copied()?;
+                Some(AgentPlace {
+                    checkout: checkout.clone(),
+                    sandbox: None,
+                    scrubbed: Vec::new(),
+                    env: vec![
+                        ("PATH".into(), "/usr/bin:/bin".into()),
+                        ("FROM_AGENT".into(), "1".into()),
+                    ],
+                    first_run: Some(run),
+                })
+            }),
+            machine: Box::new(|| Machine::Unmeasured),
+            redact: Arc::new(|s: &str| s.replace("SECRET", "[redacted]")),
+            now_ms: Box::new(|| 1_000),
+            spawn,
+            run: if real {
+                real_run
+            } else {
+                fake_run(Arc::clone(&release))
+            },
+        };
+        let runner = Inner::start(
+            Config {
+                data: dir.0.join("data"),
+                target_root: dir.0.join("targets"),
+                slots,
+                caps: Caps::default(),
+                node_pid: std::process::id(),
+            },
+            sources,
+        );
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&told);
+        runner.on_change(Box::new(move |v| sink.lock().unwrap().push(v.clone())));
+        Rig {
+            _dir: dir,
+            runner,
+            runs,
+            told,
+            release,
+            refuse_spawn,
+        }
+    }
+
+    fn slots(build: u32, test: u32) -> Slots {
+        Slots {
+            build,
+            test,
+            browser: 1,
+            bench: 1,
+        }
+    }
+
+    fn req(word: &str) -> JobRequest {
+        JobRequest {
+            argv: vec![word.into()],
+            cwd: None,
+            class: Class::Test,
+            exclusive: false,
+            timeout_s: None,
+            env: Vec::new(),
+            note: String::new(),
+        }
+    }
+
+    fn a(n: u8) -> AgentId {
+        AgentId::new(format!("agent-{n}"))
+    }
+
+    fn ended(r: &Rig, agent: &AgentId, id: JobId) -> JobView {
+        r.runner
+            .wait(agent, id, Duration::from_secs(10))
+            .unwrap()
+            .expect("ended")
+    }
+
+    /// What was told of one job, as the schema's states, in order.
+    fn states_of(r: &Rig, id: JobId) -> Vec<agora_protocol::v1::JobState> {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let states: Vec<_> = r
+                .told
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|v| v.id == id)
+                .map(JobView::state)
+                .collect();
+            let done = states.last().is_some_and(|s| {
+                *s != agora_protocol::v1::JobState::Waiting
+                    && *s != agora_protocol::v1::JobState::Running
+            });
+            if done || std::time::Instant::now() > until {
+                return states;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Every published limit is checked here too, whoever calls; one field over gives `Invalid` with its name.
+    #[test]
+    fn submit_checks_the_published_limits() {
+        let r = rig(slots(1, 1), false);
+        let over = |f: &dyn Fn(&mut JobRequest), field: &'static str| {
+            let mut q = req("ok");
+            f(&mut q);
+            assert_eq!(
+                r.runner.submit(&a(1), q),
+                Err(SubmitRefused::Invalid(field)),
+                "{field}"
+            );
+        };
+        over(&|q| q.argv.clear(), "argv");
+        over(&|q| q.argv = vec!["x".into(); limits::MAX_ARGV + 1], "argv");
+        over(&|q| q.argv = vec!["x".repeat(limits::MAX_ARG + 1)], "argv");
+        over(&|q| q.argv = vec!["a\0b".into()], "argv");
+        over(&|q| q.cwd = Some("x".repeat(limits::MAX_CWD + 1)), "cwd");
+        over(
+            &|q| {
+                q.env = (0..=limits::MAX_FIELDS)
+                    .map(|i| (format!("V{i}"), String::new()))
+                    .collect()
+            },
+            "env",
+        );
+        over(
+            &|q| q.env = vec![("K".repeat(limits::MAX_KEY + 1), String::new())],
+            "env",
+        );
+        over(
+            &|q| q.env = vec![("K".into(), "v".repeat(limits::MAX_VALUE + 1))],
+            "env",
+        );
+        over(&|q| q.argv = vec!["x".repeat(limits::MAX_ARG); 5], "argv");
+        for name in ["A B", "A\nB", "1A", "A-B", "A;B", ""] {
+            over(&|q| q.env = vec![(name.into(), "v".into())], "env");
+        }
+        over(&|q| q.timeout_s = Some(0), "timeout_s");
+        over(
+            &|q| q.timeout_s = Some(limits::TIMEOUT_MAX_S + 1),
+            "timeout_s",
+        );
+        over(&|q| q.note = "x".repeat(MAX_NOTE + 1), "note");
+        over(&|q| q.note = "a\u{7}b".into(), "note");
+        // At the limits it is taken.
+        let mut q = req("ok");
+        q.argv = vec!["x".repeat(limits::MAX_ARG); 3];
+        q.timeout_s = Some(limits::TIMEOUT_MAX_S);
+        q.note = "ü".repeat(100);
+        assert!(r.runner.submit(&a(1), q).is_ok());
+    }
+
+    /// A variable the node owns or that changes loading, an agent not running (or with no run), and a folder out of its checkout are
+    /// refused before anything waits.
+    #[test]
+    fn submit_refuses_what_the_agent_may_not_ask() {
+        let r = rig(slots(1, 1), false);
+        let mut q = req("ok");
+        q.env = vec![("LD_PRELOAD".into(), "x".into())];
+        assert_eq!(
+            r.runner.submit(&a(1), q),
+            Err(SubmitRefused::EnvRefused("LD_PRELOAD".into()))
+        );
+        assert_eq!(
+            r.runner.submit(&a(9), req("ok")),
+            Err(SubmitRefused::AgentNotRunning)
+        );
+        for cwd in ["..", "/tmp", "missing"] {
+            let mut q = req("ok");
+            q.cwd = Some(cwd.into());
+            assert_eq!(
+                r.runner.submit(&a(1), q),
+                Err(SubmitRefused::Checkout),
+                "{cwd}"
+            );
+        }
+        let mut q = req("ok");
+        q.cwd = Some("sub".into());
+        assert!(r.runner.submit(&a(1), q).is_ok());
+    }
+
+    /// A job is told waiting (when it waits), running and done, in that order; one beyond the class's slots waits for the slot and
+    /// starts when the first ends.
+    #[test]
+    fn a_job_beyond_its_slots_waits_and_starts_when_one_ends() {
+        let r = rig(slots(1, 1), false);
+        let first = r.runner.submit(&a(1), req("block")).unwrap();
+        assert_eq!((first.position, first.waits_for), (0, None));
+        let second = r.runner.submit(&a(2), req("ok")).unwrap();
+        assert_eq!(
+            (second.position, second.waits_for),
+            (1, Some(job_queue::WaitsFor::Slot))
+        );
+        r.release.store(true, Ordering::SeqCst);
+        assert_eq!(ended(&r, &a(1), first.job_id).ended, Some(Ended::Exit(0)));
+        let done = ended(&r, &a(2), second.job_id);
+        assert_eq!(done.ended, Some(Ended::Exit(0)));
+        assert_eq!(done.tail.as_deref(), Some("tail of ok"));
+        use agora_protocol::v1::JobState as S;
+        assert_eq!(states_of(&r, first.job_id), [S::Running, S::Done]);
+        assert_eq!(
+            states_of(&r, second.job_id),
+            [S::Waiting, S::Running, S::Done]
+        );
+    }
+
+    /// A start that gets no thread ends at once as not started, and frees its slot for the next.
+    #[test]
+    fn a_start_with_no_thread_ends_and_frees_its_slot() {
+        let r = rig(slots(1, 1), false);
+        r.refuse_spawn.store(true, Ordering::SeqCst);
+        let lost = r.runner.submit(&a(1), req("ok")).unwrap();
+        assert_eq!(
+            ended(&r, &a(1), lost.job_id).ended,
+            Some(Ended::Refused("start"))
+        );
+        r.refuse_spawn.store(false, Ordering::SeqCst);
+        let next = r.runner.submit(&a(1), req("ok")).unwrap();
+        assert_eq!((next.position, next.waits_for), (0, None));
+        assert_eq!(ended(&r, &a(1), next.job_id).ended, Some(Ended::Exit(0)));
+    }
+
+    /// A waiting job is cancelled at once, a running one when its run ends it; another agent's job is not theirs to cancel, the owner's
+    /// cancel reaches any; an ended job is unknown.
+    #[test]
+    fn cancels_reach_waiting_and_running_jobs_of_their_own() {
+        let r = rig(slots(1, 1), false);
+        let running = r.runner.submit(&a(1), req("block")).unwrap();
+        let waiting = r.runner.submit(&a(1), req("ok")).unwrap();
+        assert_eq!(
+            r.runner.cancel(By::Agent(a(2)), waiting.job_id),
+            Err(CancelRefused::NotYours)
+        );
+        r.runner.cancel(By::Agent(a(1)), waiting.job_id).unwrap();
+        assert_eq!(
+            ended(&r, &a(1), waiting.job_id).ended,
+            Some(Ended::Cancelled)
+        );
+        r.runner.cancel(By::Owner, running.job_id).unwrap();
+        assert_eq!(
+            ended(&r, &a(1), running.job_id).ended,
+            Some(Ended::Cancelled)
+        );
+        assert_eq!(
+            r.runner.cancel(By::Owner, running.job_id),
+            Err(CancelRefused::Unknown)
+        );
+    }
+
+    /// An agent that stops: its waiting and running jobs end as gone, never as cancelled.
+    #[test]
+    fn a_gone_agents_jobs_end_as_gone() {
+        let r = rig(slots(1, 1), false);
+        let running = r.runner.submit(&a(1), req("block")).unwrap();
+        let waiting = r.runner.submit(&a(1), req("ok")).unwrap();
+        r.runner.forget_agent(&a(1));
+        assert_eq!(
+            ended(&r, &a(1), waiting.job_id).ended,
+            Some(Ended::AgentGone)
+        );
+        assert_eq!(
+            ended(&r, &a(1), running.job_id).ended,
+            Some(Ended::AgentGone)
+        );
+    }
+
+    /// A job is its agent's only on the run it was submitted on: after the agent's run changes (a name used again), its status, wait,
+    /// cancel and the snapshot no longer give it.
+    #[test]
+    fn a_new_run_of_the_same_name_never_gets_an_old_job() {
+        let r = rig(slots(1, 1), false);
+        let job = r.runner.submit(&a(1), req("ok")).unwrap();
+        ended(&r, &a(1), job.job_id);
+        assert_eq!(r.runner.status(&a(1), None).len(), 1);
+        assert_eq!(r.runner.snapshot().len(), 1);
+        r.runs.lock().unwrap().insert("agent-1".into(), [7; 16]);
+        assert!(r.runner.status(&a(1), None).is_empty());
+        assert_eq!(
+            r.runner.wait(&a(1), job.job_id, Duration::ZERO),
+            Err(Unknown)
+        );
+        assert!(r.runner.snapshot().is_empty());
+        // Another agent never sees it either.
+        assert!(r.runner.status(&a(2), Some(job.job_id)).is_empty());
+    }
+
+    /// The last 20 ended jobs are kept, the oldest forgotten; at most 64 wait on the node in all.
+    #[test]
+    fn ended_jobs_and_waiting_jobs_are_bounded() {
+        let r = rig(slots(1, 1), false);
+        let mut ids = Vec::new();
+        for _ in 0..(ENDED_KEPT + 3) {
+            let j = r.runner.submit(&a(1), req("ok")).unwrap();
+            ended(&r, &a(1), j.job_id);
+            ids.push(j.job_id);
+        }
+        let kept = r.runner.status(&a(1), None);
+        assert_eq!(kept.len(), ENDED_KEPT);
+        assert!(kept.iter().all(|v| !ids[..3].contains(&v.id)));
+        // 64 waiting across agents (each agent keeps its own 4), then the node's limit.
+        let blocker = r.runner.submit(&a(1), req("block")).unwrap();
+        let mut n = 0;
+        for agent in 10..30u8 {
+            r.runs
+                .lock()
+                .unwrap()
+                .insert(format!("agent-{agent}"), [agent; 16]);
+            for _ in 0..4 {
+                match r.runner.submit(&a(agent), req("ok")) {
+                    Ok(_) => n += 1,
+                    Err(e) => {
+                        assert_eq!(e, SubmitRefused::Limit(MAX_WAITING_NODE));
+                        assert_eq!(n, MAX_WAITING_NODE);
+                        r.runner.cancel(By::Owner, blocker.job_id).unwrap();
+                        return;
+                    }
+                }
+            }
+        }
+        panic!("never refused at {n}");
+    }
+
+    /// Nothing is told before the first handler; then every change, in order, to every handler.
+    #[test]
+    fn changes_wait_for_a_handler_and_reach_each_in_order() {
+        let r = rig(slots(1, 1), false);
+        let late = Arc::new(Mutex::new(Vec::<JobView>::new()));
+        let job = r.runner.submit(&a(1), req("ok")).unwrap();
+        ended(&r, &a(1), job.job_id);
+        // Its changes told to the first handler before the second is added.
+        states_of(&r, job.job_id);
+        let sink = Arc::clone(&late);
+        r.runner
+            .on_change(Box::new(move |v| sink.lock().unwrap().push(v.clone())));
+        let second = r.runner.submit(&a(1), req("ok")).unwrap();
+        ended(&r, &a(1), second.job_id);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while late.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        use agora_protocol::v1::JobState as S;
+        let late: Vec<_> = late
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|v| (v.id, v.state()))
+            .collect();
+        assert_eq!(
+            late,
+            [(second.job_id, S::Running), (second.job_id, S::Done)]
+        );
+        // A runner whose first handler comes late tells it everything before, in order.
+        let quiet = {
+            let dir = Dir::new("quiet");
+            let (spawn, _) = Sources::threads();
+            let inner = Inner::start(
+                Config {
+                    data: dir.0.join("data"),
+                    target_root: dir.0.join("t"),
+                    slots: slots(1, 1),
+                    caps: Caps::default(),
+                    node_pid: 1,
+                },
+                Sources {
+                    agent: Box::new(move |_| {
+                        Some(AgentPlace {
+                            checkout: dir.0.join("checkout"),
+                            sandbox: None,
+                            scrubbed: Vec::new(),
+                            env: Vec::new(),
+                            first_run: Some([1; 16]),
+                        })
+                    }),
+                    machine: Box::new(|| Machine::Unmeasured),
+                    redact: Arc::new(|s: &str| s.to_owned()),
+                    now_ms: Box::new(|| 1),
+                    spawn,
+                    run: fake_run(Arc::new(AtomicBool::new(false))),
+                },
+            );
+            let j = inner.submit(&a(1), req("ok")).unwrap();
+            inner
+                .wait(&a(1), j.job_id, Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let sink = Arc::clone(&seen);
+            inner.on_change(Box::new(move |v| sink.lock().unwrap().push(v.state())));
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while seen.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let seen = seen.lock().unwrap().clone();
+            seen
+        };
+        assert_eq!(quiet, [S::Running, S::Done]);
+    }
+
+    /// A job gets its agent's variables, and one it gives itself replaces the agent's of the same name, once.
+    #[test]
+    fn a_jobs_variables_are_its_agents_with_its_own_on_top() {
+        let r = rig(slots(1, 1), false);
+        let mut q = req("env");
+        q.env = vec![
+            ("FROM_AGENT".into(), "mine".into()),
+            ("ONLY_MINE".into(), "x".into()),
+        ];
+        let j = r.runner.submit(&a(1), q).unwrap();
+        let tail = ended(&r, &a(1), j.job_id).tail.unwrap();
+        let lines: Vec<&str> = tail.lines().collect();
+        assert!(lines.contains(&"PATH=/usr/bin:/bin"), "{tail}");
+        assert!(lines.contains(&"ONLY_MINE=x"), "{tail}");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.starts_with("FROM_AGENT="))
+                .collect::<Vec<_>>(),
+            [&"FROM_AGENT=mine"],
+            "{tail}"
+        );
+    }
+
+    /// A target folder's name is 16 hex characters, the same for the same run, worktree and confinement, and another for any other.
+    #[test]
+    fn a_target_folder_is_one_per_run_worktree_and_confinement() {
+        let d = Dir::new("key");
+        let (one, two) = (d.0.join("checkout"), d.0.join("data"));
+        let k = target_key(&[1; 16], &one, false);
+        assert_eq!(k.len(), 16);
+        assert!(k
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        assert_eq!(k, target_key(&[1; 16], &one, false));
+        for other in [
+            target_key(&[2; 16], &one, false),
+            target_key(&[1; 16], &two, false),
+            target_key(&[1; 16], &one, true),
+        ] {
+            assert_ne!(k, other);
+        }
+    }
+
+    /// A handler that panics is passed over: the next handler is told the same change, and both are told the next one.
+    #[test]
+    fn a_panicking_handler_silences_nothing() {
+        let d = Dir::new("panic");
+        let (spawn, _) = Sources::threads();
+        let checkout = d.0.join("checkout");
+        let inner = Inner::start(
+            Config {
+                data: d.0.join("data"),
+                target_root: d.0.join("t"),
+                slots: slots(1, 1),
+                caps: Caps::default(),
+                node_pid: 1,
+            },
+            Sources {
+                agent: Box::new(move |_| {
+                    Some(AgentPlace {
+                        checkout: checkout.clone(),
+                        sandbox: None,
+                        scrubbed: Vec::new(),
+                        env: Vec::new(),
+                        first_run: Some([1; 16]),
+                    })
+                }),
+                machine: Box::new(|| Machine::Unmeasured),
+                redact: Arc::new(|s: &str| s.to_owned()),
+                now_ms: Box::new(|| 1),
+                spawn,
+                run: fake_run(Arc::new(AtomicBool::new(false))),
+            },
+        );
+        let (first, second) = (Arc::new(Mutex::new(0usize)), Arc::new(Mutex::new(0usize)));
+        let f = Arc::clone(&first);
+        inner.on_change(Box::new(move |_| {
+            let n = {
+                let mut n = f.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            assert!(n != 1, "the first change makes this handler panic");
+        }));
+        let g = Arc::clone(&second);
+        inner.on_change(Box::new(move |_| *g.lock().unwrap() += 1));
+        let j = inner.submit(&a(1), req("ok")).unwrap();
+        inner
+            .wait(&a(1), j.job_id, Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while *second.lock().unwrap() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((*first.lock().unwrap(), *second.lock().unwrap()), (2, 2));
+    }
+
+    /// End to end with the real run: the agent's environment and the job's own variables, its folder, its log and its redacted tail.
+    #[cfg(unix)]
+    #[test]
+    fn a_real_job_runs_in_its_folder_with_its_agents_variables() {
+        let r = rig(slots(1, 1), true);
+        let mut q = req("/bin/sh");
+        q.argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "pwd; echo \"agent=$FROM_AGENT mine=$MINE target=${CARGO_TARGET_DIR:+set}\"; echo SECRET; exit 4".into(),
+        ];
+        q.cwd = Some("sub".into());
+        q.env = vec![("MINE".into(), "x y".into())];
+        let job = r.runner.submit(&a(1), q).unwrap();
+        let v = ended(&r, &a(1), job.job_id);
+        assert_eq!(v.ended, Some(Ended::Exit(4)));
+        let tail = v.tail.clone().unwrap();
+        assert!(tail.contains("/checkout/sub\n"), "{tail}");
+        assert!(tail.contains("agent=1 mine=x y target=set"), "{tail}");
+        assert!(
+            tail.contains("[redacted]") && !tail.contains("SECRET"),
+            "{tail}"
+        );
+        let log = std::fs::read_to_string(v.log.unwrap()).unwrap();
+        assert!(
+            log.contains("SECRET"),
+            "the log is the agent's own, whole: {log}"
+        );
+    }
+}

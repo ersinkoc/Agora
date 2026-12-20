@@ -1,10 +1,11 @@
 //! ADR-0197 section 2 and section 5 step 3: the job runner's interface, as the mesh tools (`job_submit`, `job_status`, `job_wait`,
 //! `job_cancel`), the node's events (`JobChanged`, the `job_done` notice) and the owner's commands (`JobCancel`, `JobTailRead`) use it.
-//! The queue that decides is [`crate::job_queue`]; running a job and the runner behind this interface are the next slices. Until then
-//! [`Runner`] is off: [`Runner::enabled`] is false and every submit is refused [`SubmitRefused::Off`], so the node offers no `job.v1`.
+//! The queue that decides is [`crate::job_queue`], one job runs with [`run::run`], and [`runner`] is the runner behind this interface.
+//! [`Runner::new`] is a runner that is off ([`Runner::enabled`] false, every submit refused [`SubmitRefused::Off`], so the node offers
+//! no `job.v1`); [`Runner::start`] is one that runs jobs.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::Arc;
 use std::time::Duration;
 
 use agora_core::AgentId;
@@ -13,18 +14,17 @@ use agora_protocol::v1;
 pub use crate::job_queue::{Class, JobId, WaitsFor};
 
 pub mod run;
+pub mod runner;
 
 /// At most this many jobs wait on one node in all, whatever the number of agents (`job.limit`, as an agent's own limit).
 pub const MAX_WAITING_NODE: usize = 64;
 /// How many ended jobs a node keeps to show (with the waiting and running ones, in [`Runner::snapshot`]).
 pub const ENDED_KEPT: usize = 20;
-/// A job's time limit when its agent gives none, and the longest one it may give.
+/// A job's time limit when its agent gives none.
 pub const DEFAULT_TIMEOUT_S: u32 = 3600;
-pub const MAX_TIMEOUT_S: u32 = 7200;
-/// A job's command line: at least one word (the program), at most this many.
-pub const MAX_ARGV: usize = 64;
-/// The longest note an agent gives a job (bytes); the schema's `JobChanged.note`.
-pub const MAX_NOTE: usize = 200;
+/// The published limits (`job_submit`, docs/specs/mesh-tools.md), from the one place the tool's parser takes them: the longest time
+/// limit, the most words in a command line, the longest note.
+pub use agora_mesh::mcp::jobs::{MAX_ARGV, MAX_NOTE, TIMEOUT_MAX_S as MAX_TIMEOUT_S};
 
 /// What an agent asks to run (`job_submit`'s arguments, already read from the tool's JSON).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,73 +192,100 @@ impl From<&JobView> for v1::JobChanged {
     }
 }
 
-/// What is told of each change: called after the runner's locks are let go, on the runner's own thread.
+/// What is told of each change: called after the runner's locks are let go, on the runner's own thread, in the order the changes
+/// happened.
 pub type OnChange = Box<dyn Fn(&JobView) + Send + Sync>;
 
-/// One node's job runner. Off until the slice that runs jobs: everything below answers as a runner with no jobs.
+/// One node's job runner: off ([`Runner::new`]) or running jobs ([`Runner::start`]).
 #[derive(Default)]
 pub struct Runner {
-    // Kept for the slice that runs jobs, which tells each change through it.
-    #[allow(dead_code)]
-    on_change: Mutex<Option<OnChange>>,
+    inner: Option<Arc<runner::Inner>>,
 }
 
 impl Runner {
+    /// A runner that is off.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// A runner that runs jobs.
+    pub fn start(cfg: runner::Config, sources: runner::Sources) -> Self {
+        Self {
+            inner: Some(runner::Inner::start(cfg, sources)),
+        }
+    }
+
     /// Whether this node runs jobs (and so offers `job.v1`).
     pub fn enabled(&self) -> bool {
-        false
+        self.inner.is_some()
     }
 
-    /// Takes `req` into the queue for `agent`.
+    /// Takes `req` into the queue for `agent`: the published limits, the variables it may set and its folder checked here, whoever calls.
     pub fn submit(&self, agent: &AgentId, req: JobRequest) -> Result<Submitted, SubmitRefused> {
-        let _ = (agent, req);
-        Err(SubmitRefused::Off)
+        match &self.inner {
+            Some(r) => r.submit(agent, req),
+            None => Err(SubmitRefused::Off),
+        }
     }
 
-    /// `agent`'s jobs, or the one asked for; never another agent's.
+    /// `agent`'s jobs on its current run, or the one asked for; never another agent's or an earlier run's.
     pub fn status(&self, agent: &AgentId, job: Option<JobId>) -> Vec<JobView> {
-        let _ = (agent, job);
-        Vec::new()
+        self.inner
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.status(agent, job))
     }
 
-    /// Blocks the caller's thread until `agent`'s job `job` has ended (its view) or `timeout` passes (`None`).
+    /// Until `agent`'s job `job` has ended (its view) or `timeout` passes (`None`). `Duration::ZERO` never blocks (the mesh's poll); a
+    /// longer one blocks the calling thread, so never call it on an async executor.
     pub fn wait(
         &self,
         agent: &AgentId,
         job: JobId,
         timeout: Duration,
     ) -> Result<Option<JobView>, Unknown> {
-        let _ = (agent, job, timeout);
-        Err(Unknown)
+        match &self.inner {
+            Some(r) => r.wait(agent, job, timeout),
+            None => Err(Unknown),
+        }
     }
 
     /// Ends a waiting or running job.
     pub fn cancel(&self, by: By, job: JobId) -> Result<(), CancelRefused> {
-        let _ = (by, job);
-        Err(CancelRefused::Unknown)
+        match &self.inner {
+            Some(r) => r.cancel(by, job),
+            None => Err(CancelRefused::Unknown),
+        }
     }
 
-    /// The job's output tail (at most 4 KiB, redacted) and whether more came before it (`JobTailRead`).
+    /// The job's output tail (at most 4 KiB, redacted) and whether more came before it (`JobTailRead`); once it ended.
     pub fn tail(&self, job: JobId) -> Option<(String, bool)> {
-        let _ = job;
-        None
+        self.inner.as_ref().and_then(|r| r.tail(job))
     }
 
-    /// Every waiting and running job and the last [`ENDED_KEPT`] ended ones (`NodeSnapshot.jobs`).
+    /// Every waiting and running job and the last [`ENDED_KEPT`] ended ones (`NodeSnapshot.jobs`), of agents on their current run.
     pub fn snapshot(&self) -> Vec<v1::JobChanged> {
-        Vec::new()
+        self.inner.as_ref().map_or_else(Vec::new, |r| r.snapshot())
     }
 
-    /// Sets what is told of each change (replacing any earlier one).
+    /// Adds a handler every later change is told to, in order. Changes made before the first handler wait for it.
     pub fn on_change(&self, f: OnChange) {
-        *self
-            .on_change
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(f);
+        if let Some(r) = &self.inner {
+            r.on_change(f);
+        }
+    }
+
+    /// One admission pass (the node's supervision tick, with its fresh machine reading).
+    pub fn tick(&self) {
+        if let Some(r) = &self.inner {
+            r.admit();
+        }
+    }
+
+    /// An agent that stopped: its waiting jobs end, its running ones are ended.
+    pub fn forget_agent(&self, agent: &AgentId) {
+        if let Some(r) = &self.inner {
+            r.forget_agent(agent);
+        }
     }
 }
 
