@@ -4616,6 +4616,15 @@ pub fn kill_process_if_same(id: &ProcessIdentity) -> io::Result<bool> {
     {
         procinfo::kill_if_same(id)
     }
+    // macOS (t-12071): a process that leads no group of its own is ended through its audit token, taken before the identity check.
+    #[cfg(target_os = "macos")]
+    if let Ok(pid) = i32::try_from(id.pid) {
+        let group = i32::try_from(id.group).unwrap_or(0);
+        if let Some(done) = procinfo::kill_process_if_same(pid, group, || process_still_running(id))
+        {
+            return done;
+        }
+    }
     #[cfg(not(windows))]
     if !process_still_running(id) {
         return Ok(false);
@@ -8569,5 +8578,80 @@ mod tree_memory_tests {
             ),
             "{err:?}"
         );
+    }
+}
+
+/// t-12071: `kill_process_if_same` on scratch processes only (macOS: the path that signals by audit token).
+#[cfg(all(test, target_os = "macos"))]
+#[allow(clippy::unwrap_used)]
+mod kill_if_same_tests {
+    use super::*;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    /// Kills and reaps the scratch process however the test ends.
+    struct Scratch(std::process::Child);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn scratch(own_group: bool) -> Scratch {
+        // A shell with a child of its own: for a group leader the child is a member the whole group's end must reach.
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "sleep 60 & echo $! ; wait"]);
+        command.stdout(std::process::Stdio::piped());
+        if own_group {
+            command.process_group(0);
+        }
+        Scratch(command.spawn().unwrap())
+    }
+
+    /// The member the shell started, read from its first line.
+    fn member_of(scratch: &mut Scratch) -> libc::pid_t {
+        use std::io::BufRead;
+        let out = scratch.0.stdout.take().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(out).read_line(&mut line).unwrap();
+        line.trim().parse().unwrap()
+    }
+
+    fn alive(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only tests that the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[test]
+    fn another_identity_is_left_alone_and_the_recorded_one_ends() {
+        for own_group in [false, true] {
+            let mut scratch = scratch(own_group);
+            let member = member_of(&mut scratch);
+            let child = &mut scratch.0;
+            let mut id = process_identity(child.id()).unwrap();
+            let real = id.clone();
+            id.started += 1; // a reused pid has another start time
+            assert!(!kill_process_if_same(&id).unwrap(), "group {own_group}");
+            assert!(child.try_wait().unwrap().is_none(), "group {own_group}");
+            assert!(kill_process_if_same(&real).unwrap(), "group {own_group}");
+            assert_eq!(
+                child.wait().unwrap().signal(),
+                Some(libc::SIGKILL),
+                "group {own_group}"
+            );
+            // A leader's whole group ends with it; for a process in another's group only the process itself ends.
+            let began = std::time::Instant::now();
+            while alive(member) != !own_group {
+                assert!(
+                    began.elapsed() < std::time::Duration::from_secs(5),
+                    "group {own_group}: the member's state is wrong"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // SAFETY: the test's own leftover.
+            unsafe { libc::kill(member, libc::SIGKILL) };
+            // Ended and collected: nothing is left to end.
+            assert!(!kill_process_if_same(&real).unwrap(), "group {own_group}");
+        }
     }
 }

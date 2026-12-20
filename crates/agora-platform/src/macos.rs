@@ -3565,6 +3565,16 @@ fn process_audit_token(pid: libc::pid_t) -> Option<AuditToken> {
     }
 }
 
+/// `proc_signal_with_audittoken`, resolved at runtime so an older system without the symbol can still load the binary.
+fn signal_with_audit_token() -> Option<SignalWithAuditToken> {
+    // SAFETY: the non-null symbol's type matches the libproc declaration.
+    unsafe {
+        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr());
+        (!symbol.is_null())
+            .then(|| std::mem::transmute::<*mut libc::c_void, SignalWithAuditToken>(symbol))
+    }
+}
+
 /// The operating system's side of [`kill_session_members`], so a test can stand in a process whose PID was reused.
 struct MemberOps {
     session_of: fn(libc::pid_t) -> libc::pid_t,
@@ -3629,13 +3639,7 @@ fn refused_line(answers: &[libc::c_int]) -> Option<String> {
 /// With audit-token signaling, the kernel checks the process identity again when delivering the signal.
 /// If the OS cannot signal by audit token, check start times on either side of the session lookup.
 pub(crate) fn kill_session_members(sid: libc::pid_t) {
-    // SAFETY: the non-null symbol's type matches the libproc declaration. Resolve it at runtime so an
-    // older system without the symbol can still load the binary.
-    let signal_by_token: Option<SignalWithAuditToken> = unsafe {
-        let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr());
-        (!symbol.is_null())
-            .then(|| std::mem::transmute::<*mut libc::c_void, SignalWithAuditToken>(symbol))
-    };
+    let signal_by_token = signal_with_audit_token();
     let ops = MemberOps {
         // SAFETY (all four): plain system calls on integers.
         session_of: |pid| unsafe { libc::getsid(pid) },
@@ -3672,6 +3676,60 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
     if let Some(line) = refused_line(&refused) {
         eprintln!("{line}");
     }
+}
+
+/// The system side of [`kill_if_same_by_token`], so a test can stand in a process whose PID was reused.
+struct SingleOps<'a> {
+    token_of: &'a dyn Fn(libc::pid_t) -> Option<AuditToken>,
+    by_token: Option<SignalWithAuditToken>,
+}
+
+/// t-12071: ends one process (never a group: a group cannot carry a token) by audit token, after `same` says it is
+/// the recorded one. The token is captured first, so the identity check is about the process the token names or
+/// about a later one that no longer matches; the signal then goes through the token, and the kernel refuses
+/// (`ESRCH`) a PID given to another process after the capture. `None` where no token can be held (the call is
+/// missing, or the process cannot be named): the caller keeps its check and its signal by number.
+fn kill_single(
+    pid: libc::pid_t,
+    same: impl FnOnce() -> bool,
+    ops: &SingleOps<'_>,
+) -> Option<io::Result<bool>> {
+    let signal = ops.by_token?;
+    let mut token = (ops.token_of)(pid)?;
+    if !same() {
+        return Some(Ok(false));
+    }
+    // SAFETY: the buffer holds the token returned by the kernel; a PID that now names another process cannot match it.
+    let answer = unsafe { signal(&mut token, libc::SIGKILL) };
+    Some(match answer {
+        0 => Ok(true),
+        libc::ESRCH => Ok(false),
+        errno => Err(io::Error::from_raw_os_error(errno)),
+    })
+}
+
+/// t-12071, `kill_process_if_same` on macOS: a process that leads no group of its own (and is not in this process's group) is
+/// ended through its audit token, captured before `still_running` checks the identity. `None` for a group leader, which is ended
+/// by `killpg` after the identity check (a group cannot carry a token; a PID is not given out again while a group by that number
+/// lives), and where no token can be held: the caller keeps its check and its signal by number.
+pub(crate) fn kill_process_if_same(
+    pid: libc::pid_t,
+    group: libc::pid_t,
+    still_running: impl FnOnce() -> bool,
+) -> Option<io::Result<bool>> {
+    // SAFETY: getpgrp has no preconditions.
+    let own = unsafe { libc::getpgrp() };
+    if group == pid && group > 1 && group != own {
+        return None;
+    }
+    kill_single(
+        pid,
+        still_running,
+        &SingleOps {
+            token_of: &process_audit_token,
+            by_token: signal_with_audit_token(),
+        },
+    )
 }
 
 /// What `<sys/proc_info.h>` says of a socket descriptor (`struct socket_fdinfo`, 792 bytes: a 24-byte `proc_fileinfo`, then a 768-byte
@@ -4126,12 +4184,7 @@ mod member_tests {
     /// refused and the process is untouched; the unchanged token ends it.
     #[test]
     fn the_kernel_refuses_a_token_of_another_generation() {
-        // SAFETY: the symbol's type matches the libproc declaration.
-        let call: Option<SignalWithAuditToken> = unsafe {
-            let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr());
-            (!symbol.is_null())
-                .then(|| std::mem::transmute::<*mut libc::c_void, SignalWithAuditToken>(symbol))
-        };
+        let call = signal_with_audit_token();
         let Some(call) = call else {
             eprintln!("skipped: this system has no proc_signal_with_audittoken");
             return;
@@ -4159,6 +4212,105 @@ mod member_tests {
         // SAFETY: as above.
         assert_eq!(unsafe { call(&mut same, libc::SIGKILL) }, 0);
         let status = child.wait().unwrap();
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGKILL)
+        );
+    }
+
+    thread_local! {
+        static ORDER: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    }
+    unsafe extern "C" fn ordered(_: *mut AuditToken, _: libc::c_int) -> libc::c_int {
+        ORDER.with(|o| o.borrow_mut().push("signal"));
+        TOKEN_ANSWER.with(Cell::get)
+    }
+
+    fn single(same: bool, answer: libc::c_int) -> (Option<String>, Vec<&'static str>) {
+        ORDER.with(|o| o.borrow_mut().clear());
+        TOKEN_ANSWER.with(|a| a.set(answer));
+        let token_of = |_: libc::pid_t| {
+            ORDER.with(|o| o.borrow_mut().push("token"));
+            Some([0; 8])
+        };
+        let r = kill_single(
+            4242,
+            || {
+                ORDER.with(|o| o.borrow_mut().push("check"));
+                same
+            },
+            &SingleOps {
+                token_of: &token_of,
+                by_token: Some(ordered as SignalWithAuditToken),
+            },
+        );
+        (
+            r.map(|r| format!("{r:?}")),
+            ORDER.with(|o| o.borrow().clone()),
+        )
+    }
+
+    /// t-12071: the token is held before the identity is checked, and a process that is not the recorded one is not signalled.
+    #[test]
+    fn the_token_is_captured_before_the_identity_is_checked() {
+        assert_eq!(
+            single(true, 0),
+            (Some("Ok(true)".into()), vec!["token", "check", "signal"])
+        );
+        assert_eq!(
+            single(false, 0),
+            (Some("Ok(false)".into()), vec!["token", "check"])
+        );
+    }
+
+    #[test]
+    fn a_process_that_is_gone_is_not_an_error_and_a_refusal_is() {
+        assert_eq!(single(true, libc::ESRCH).0.as_deref(), Some("Ok(false)"));
+        let refused = single(true, libc::EPERM).0.unwrap();
+        assert!(refused.starts_with("Err("), "{refused}");
+    }
+
+    #[test]
+    fn no_token_means_the_caller_keeps_its_own_signal() {
+        let none = |_: libc::pid_t| None;
+        let r = kill_single(
+            4242,
+            || panic!("the identity is the caller's when no token is held"),
+            &SingleOps {
+                token_of: &none,
+                by_token: Some(ordered as SignalWithAuditToken),
+            },
+        );
+        assert!(r.is_none());
+        let r = kill_single(
+            4242,
+            || true,
+            &SingleOps {
+                token_of: &|_| Some([0; 8]),
+                by_token: None,
+            },
+        );
+        assert!(r.is_none());
+    }
+
+    /// The real kernel on a scratch process: another recorded identity leaves it alone, the recorded one ends it.
+    #[test]
+    fn a_scratch_process_ends_only_as_the_recorded_one() {
+        let mut scratch = Scratch(
+            std::process::Command::new("/bin/sleep")
+                .arg("60")
+                .spawn()
+                .unwrap(),
+        );
+        let pid = scratch.0.id() as libc::pid_t;
+        let Some(r) = kill_process_if_same(pid, 0, || false) else {
+            eprintln!("skipped: this system has no proc_signal_with_audittoken");
+            return;
+        };
+        assert!(!r.unwrap(), "not the recorded one");
+        assert!(scratch.0.try_wait().unwrap().is_none(), "untouched");
+        assert!(kill_process_if_same(pid, 0, || true).unwrap().unwrap());
+        let status = scratch.0.wait().unwrap();
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),
             Some(libc::SIGKILL)
