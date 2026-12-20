@@ -1,0 +1,1 @@
+- On the phone a project has the window's tabs in one row: Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub and Project settings, none in a menu. A link to a project's tab opens that tab on the phone too.

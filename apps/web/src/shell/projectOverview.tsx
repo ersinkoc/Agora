@@ -32,7 +32,7 @@ export function projectNeeds(state: Pick<PanelState, 'fleet' | 'approvals'>, pro
 export const reviewOf = (board: Pick<BoardModel, 'tasks'>) => board.tasks.filter((x) => x.status === 'review').length;
 
 export function ProjectOverview({ board, state, onNeeds, onOpen }: {
-  board: BoardModel; state: PanelState; onNeeds: () => void; onOpen: (page: BoardPage) => void;
+  board: BoardModel; state: Pick<PanelState, 'fleet' | 'approvals' | 'changed' | 'now'>; onNeeds: () => void; onOpen: (page: BoardPage) => void;
 }) {
   const own = useMemo(() => agentsOfProject(state.fleet, board.projectId), [state.fleet, board.projectId]);
   const needs = projectNeeds(state, board.projectId);

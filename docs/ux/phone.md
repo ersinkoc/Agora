@@ -87,10 +87,15 @@ pinch zoom stays on.
      `screens/phone-frame-board-{dark,light}.png`). It shows a project's
      tasks as the window's Board draws them (t-4361).
      - The project is a choice: the last one chosen on this device, else the first.
+     - Under its name are the window's project tabs (ADR-0024 Amendment C, S7b): Overview, Tasks, Flow, Team, Workspaces, Changes,
+       GitHub and Project settings last, each where the project has it. They are one row that scrolls sideways with a fade at the edge
+       that has more; no tab is in a menu, each takes a finger, and the current one is scrolled into view. The screen opens on
+       Tasks (the window opens on Overview: on a phone a project is opened to act on it). Changes lists this project's folders only.
+     - Each tab is the window's address (`#/projects/<id>/<tab>`, `#/projects/<id>` for Overview), so a link from the window opens
+       the same tab on the phone, and Back steps through the tabs chosen. `#/projects` is this place, as `#/board` is.
      - The columns are tabs with their counts, and Add task is there where the board can be written.
      - When a project has multiple boards, the machine name identifies each local board.
-     - When the selected project offers **Team** in the window, **Team** in the board header opens that same page with the same
-       permissions. The button with the project name takes you back to its tasks (t-9589).
+     - **Team** opens the window's Team page with the same permissions, and **Tasks** takes you back to the columns (t-9589).
    - **Team chat** (`#/messages`). Its list of folders is the
      place itself; a folder or a message goes back to it.
    - **Machines** (`#/machines`), the window's Machines page with the bar under it in place of Back.

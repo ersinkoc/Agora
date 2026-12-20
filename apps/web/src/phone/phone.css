@@ -125,9 +125,8 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-board__head > .phone-section__title, .phone-board__head > .phone-board__pick { flex: 1; min-width: 0; }
 .phone-board__pick select { width: 100%; }
 .phone-board > .phone-board__page { flex: 1; min-height: 0; overflow-y: auto; }
-.phone-board .project-views { position: static; margin: 0; padding: 0; background: none; }
-/* A finger's size (44 px), as the board's column tabs below them. */
-.phone-board .project-views__btn { height: 2.75rem; }
+/* S7b (t-11055): the project's tab row (DetailTabs) takes a finger (44 px), as the board's column tabs below it. */
+.phone-board .kit-tabs__tab { min-height: var(--tap); }
 .phone-preview { display: flex; flex: 1; min-height: 0; }
 /* The 3D Office fills the screen under its title bar; it lays itself out as in a narrow pane (stage over its list). */
 .phone-office { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }

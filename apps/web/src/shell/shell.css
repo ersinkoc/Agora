@@ -264,19 +264,6 @@
 .shell-main .pane-head__btn[aria-pressed='true'] { background: var(--surface-raised); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
 .shell-main .pane-views[data-sliding] .pane-head__btn[aria-pressed='true'] { background: transparent; box-shadow: none; }
 .pane-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-xs); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
-/* t-10507: a project's views under its title (shell/projectViews.tsx): the agent pane's segmented views, a size larger, staying in sight while
-   a page under them scrolls. What does not fit goes into More; the measure row is out of sight. */
-.project-views { position: sticky; top: calc(-1 * var(--space-4)); z-index: 2; display: flex; min-width: 0; margin: 0 0 var(--space-1); padding-block: var(--space-2); background: var(--surface-1); }
-.project-views__track { position: relative; display: inline-flex; flex: none; max-width: 100%; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--surface-0); border: var(--line-width, 1px) solid var(--border); }
-.project-views__more { display: inline-flex; }
-.project-views__btn { position: relative; display: inline-flex; flex: none; align-items: center; gap: calc(var(--space-1) * 1.5); height: 1.875rem; padding: 0 var(--space-3); border-radius: calc(var(--radius-m) - 2px);
-  font-size: var(--text-13); color: var(--text-muted); white-space: nowrap; transition: color 150ms, background-color 150ms; }
-.project-views__btn:hover { color: var(--text); background: var(--surface-2); }
-.project-views__btn[aria-pressed='true'], .project-views__btn--on { color: var(--text); font-weight: 600; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
-.project-views__track[data-sliding] .project-views__btn[aria-pressed='true'], .project-views__track[data-sliding] .project-views__btn--on { background: transparent; box-shadow: none; }
-.project-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: calc(var(--radius-m) - 2px); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
-.project-views__measure .project-views__btn { font-weight: 600; }
-.project-views__measure { position: absolute; visibility: hidden; pointer-events: none; display: flex; gap: 2px; inset-inline-start: 0; top: 0; }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab { border-inline-end-color: transparent; }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab[aria-selected='true'] { border-start-start-radius: var(--radius-s); border-start-end-radius: var(--radius-s); }
 @container pane-body (max-height: 30rem) {

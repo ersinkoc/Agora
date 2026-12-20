@@ -2,6 +2,7 @@
 import { type AgentTileModel, machineKey, sortFleet } from '../model';
 import { attentionList, decidableInline } from '../net/fleet';
 import type { ApprovalModel, MachineModel } from '../net/view';
+import { boardPageOf, projectPageSegment, type BoardPage } from '../shell/projectPage';
 
 // A phone: a narrow window, or a short one on a touch screen (a phone held sideways). A tablet and every desktop window keep the
 // full window.
@@ -9,7 +10,7 @@ export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).
-export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string } | { kind: 'page' };
+export type PhoneScreen = { kind: 'home' } | { kind: 'needs' } | { kind: 'agents' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'preview' } | { kind: 'office' } | { kind: 'more' } | { kind: 'details'; tab: PhoneDetailsTab; item?: string; message?: string; project?: string; page?: BoardPage } | { kind: 'page' };
 
 // The side panel's deep subjects (the board, Team chat, Changes, Clipboard, Usage) as screens of their own: a phone has no side panel (visual pass
 // 2026-11; Changes from t-4421, More's second row).
@@ -34,6 +35,12 @@ function decode(s: string): string | undefined {
   try { return decodeURIComponent(s); } catch { return undefined; }
 }
 
+/** S7b (t-11055): a project's tab on the phone, written as the window writes it (`addressOfPlace`), so a link works in both. */
+export function phoneProjectHash(projectId: string, page: BoardPage): string {
+  const segment = projectPageSegment(page === 'columns' ? 'tasks' : page);
+  return `#/projects/${encodeURIComponent(projectId)}${segment ? `/${segment}` : ''}`;
+}
+
 export function phoneScreen(hash: string): PhoneScreen {
   if (hash === '' || hash === '#' || hash === '#/') return { kind: 'home' };
   if (hash.startsWith('#/agent/')) { const id = decode(hash.slice('#/agent/'.length)); return id ? { kind: 'agent', id } : { kind: 'home' }; }
@@ -41,6 +48,15 @@ export function phoneScreen(hash: string): PhoneScreen {
   if (hash.startsWith('#/approvals/')) { const id = decode(hash.slice('#/approvals/'.length)); return id ? { kind: 'approval', id } : { kind: 'home' }; }
   if (/^#\/(settings|device|catalog)(?:\/|$)/.test(hash) || hash === '#/theme') return { kind: 'page' };
   if (hash === '#/board/flow') return { kind: 'details', tab: 'board', item: 'flow' };
+  // S7b (t-11055): the window's project address (`#/projects/<id>[/<tab>]`, t-11500) opens that project and tab on the phone too; a bare
+  // `#/projects` is the Projects place, as `#/board` is. A project with no tab named is its Overview, as in the window.
+  if (hash === '#/projects' || hash.startsWith('#/projects/')) {
+    const [rawId, rawTab, ...rest] = hash.slice('#/projects/'.length).split('/');
+    const project = hash === '#/projects' || rest.length > 0 ? undefined : decode(rawId ?? '');
+    if (!project) return { kind: 'details', tab: 'board' };
+    const page = rawTab === undefined || rawTab === '' ? 'overview' : boardPageOf(decode(rawTab));
+    return page ? { kind: 'details', tab: 'board', project, page } : { kind: 'details', tab: 'board', project };
+  }
   if (hash === PHONE_PREVIEW) return { kind: 'preview' };
   if (hash === PHONE_NEEDS) return { kind: 'needs' };
   if (hash === PHONE_AGENTS) return { kind: 'agents' };

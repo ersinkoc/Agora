@@ -227,6 +227,39 @@ try {
       await ctx.close();
     }
   }
+  // S7b (t-11055): a project's tabs are the window's one row. Opened by the window's address, the tab it names is current and in
+  // sight; every tab takes a finger; Overview and Changes are phone layouts that never scroll sideways, at 390 and 320, in Turkish
+  // (the longest words) and both themes.
+  for (const [w, h] of [[390, 844], [320, 640]]) {
+    for (const scheme of ['light', 'dark']) {
+      const tag = `${w}×${h} tr ${scheme}`;
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+      ctx.on('weberror', (event) => check(false, `${tag}: uncaught page error: ${event.error()}`));
+      await ctx.addInitScript((origin) => { if (location.origin !== origin) return; localStorage.setItem('ui.language', 'tr'); localStorage.setItem('agora.attention.mode', 'off'); }, new URL(base).origin);
+      for (const [view, hash] of [['overview', '#/projects/demo-login'], ['changes', '#/projects/demo-login/changes'], ['columns', '#/board']]) {
+        const page = await open(ctx, hash);
+        await page.locator(`[data-phone-board] [data-project-view="${view}"][aria-current="page"]`).waitFor({ timeout: 10000 }).catch(() => {});
+        const m = await page.evaluate(() => {
+          const row = document.querySelector('[data-phone-board] nav.kit-tabs');
+          const box = row?.getBoundingClientRect();
+          const tabs = [...(row?.querySelectorAll('[data-project-view]') ?? [])].map((a) => { const r = a.getBoundingClientRect(); return { id: a.getAttribute('data-project-view'), w: r.width, h: r.height, l: r.left, r: r.right, on: a.getAttribute('aria-current') === 'page' }; });
+          const pageEl = document.querySelector('[data-phone-board] .phone-board__page');
+          return { tabs, left: box?.left ?? 0, right: box?.right ?? 0, fade: !!row?.hasAttribute('data-fade-end') || !!row?.hasAttribute('data-fade-start'),
+            scrolls: row ? row.scrollWidth > row.clientWidth + 1 : false, pageWide: document.documentElement.scrollWidth > innerWidth + 0.5,
+            bodyWide: pageEl ? pageEl.scrollWidth > pageEl.clientWidth + 1 : false, menu: !!document.querySelector('[data-phone-board] [aria-haspopup]') };
+        });
+        const on = m.tabs.find((x) => x.on);
+        const small = m.tabs.filter((x) => x.w < 43.5 || x.h < 43.5).map((x) => `${x.id} ${Math.round(x.w)}×${Math.round(x.h)}`);
+        check(on?.id === view && on.l >= m.left - 0.5 && on.r <= m.right + 0.5, `${tag} ${hash}: ${view} is the current tab and in sight`);
+        check(small.length === 0 && m.tabs.length >= 4 && !m.menu, `${tag} ${hash}: ${m.tabs.length} tabs, each a finger, none in a menu${small.length ? ` (small: ${small.join(', ')})` : ''}`);
+        check(!m.scrolls || m.fade, `${tag} ${hash}: a row that scrolls shows its fade`);
+        check(!m.pageWide && !m.bodyWide, `${tag} ${hash}: nothing scrolls sideways`);
+        if (shots) await page.screenshot({ path: join(shots, `phone-project-${view}-${w}-tr-${scheme}.png`) });
+        await page.close();
+      }
+      await ctx.close();
+    }
+  }
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     ctx.on('weberror', (event) => check(false, `390×844: uncaught page error: ${event.error()}`));

@@ -51,11 +51,11 @@ import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../
 import { ApprovalTrustNotice } from '../components/TrustHint';
 import { EditCounts, EditDiffView } from '../components/EditDiffView';
 import { editDiff } from '../net/editDiff';
-import { AgentAvatar, Button, Callout, Pill, RoleBadge, StatusPill, Tag } from '../components/kit';
+import { AgentAvatar, Button, Callout, DetailTabs, Pill, RoleBadge, StatusPill, Tag } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/useAnswerGuard';
-import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
+import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_OFFICE, PHONE_QUERY, agentHash, byMachine, phoneProjectHash, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
 import type { OfficeState } from '../office/Office';
 import type { PanelSources } from '../layout/panels';
 import { AgentQuotaButton } from '../components/Quota';
@@ -78,8 +78,11 @@ import { typingPlaces } from '../terminal/typingChoice';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
-import { BoardProjectPage, type ProjectSection } from '../shell/boardProject';
-import { ProjectViews, useProjectViews } from '../shell/projectViews';
+import { BoardProjectPage } from '../shell/boardProject';
+import { projectTabWord, useProjectTabs } from '../shell/projectViews';
+import { ProjectOverview } from '../shell/projectOverview';
+import { changesForProject } from '../shell/places';
+import type { BoardPage } from '../shell/projectPage';
 import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
@@ -747,12 +750,17 @@ function PhoneMail({ agent }: { agent: AgentTileModel }) {
 const DETAILS_LABEL: Record<PhoneDetailsTab, string> = { board: 'board-title', messages: 'ide-tab-messages', changes: 'ide-tab-changes', clipboard: 'clipboard-tab', usage: 'ide-tab-usage' };
 
 // One of them on a phone: a screen with Back, as the theme editor. It draws what the side panel draws for that subject.
-export function PhoneDetails({ tab, item, message, agents, machines, boards, messages, heldMessages, onOpen, onBack, onChat, onCommand, conversationAvailable, bottom }: {
+export function PhoneDetails({ tab, item, message, project, page, approvals = [], agents, machines, boards, messages, heldMessages, onOpen, onBack, onChat, onCommand, conversationAvailable, bottom }: {
   tab: PhoneDetailsTab;
   // t-6063: Team chat's folder (`#/messages/<folder>`), or none for its folders; `onChat` opens one; `heldMessages`: the longer history
   // the window's mailbox reads.
   item?: string;
   message?: string;
+  // S7b (t-11055): the project and its tab the address names (`#/projects/<id>[/<tab>]`); none on `#/board`, which opens Tasks.
+  project?: string;
+  page?: BoardPage;
+  // For a project's Overview: what waits for the person there.
+  approvals?: readonly ApprovalModel[];
   heldMessages?: readonly MessageModel[];
   onChat?: (item: string, message?: string) => void;
   // t-4269, S7a: Projects and Team chat's folders are places of the bottom bar, so their screens keep it (PhoneBar); the others do not.
@@ -800,7 +808,7 @@ export function PhoneDetails({ tab, item, message, agents, machines, boards, mes
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'messages' && onChat ? <PhoneChat item={item} {...(message !== undefined ? { message } : {})} fleet={agents} messages={chatMessages} onFolder={onChat} onBack={onBack} onOpen={onOpen} />
-        : tab === 'board' && boards.length > 0 ? <PhoneBoard key={item} boards={boards} machines={machines ?? []} openFlow={item === 'flow'} />
+        : tab === 'board' && boards.length > 0 ? <PhoneBoard key={item} boards={boards} machines={machines ?? []} agents={agents} approvals={approvals} project={project} asked={page} onOpen={onOpen} openFlow={item === 'flow'} />
         : tab === 'usage' ? <div className="phone-details"><PhoneUsage fleet={agents} machines={machines ?? []} /></div>
         : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={tab === 'changes' ? changedFolders(agents) : []} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>
@@ -815,29 +823,48 @@ const PHONE_BOARD_KEY = 'agora.shell.board.last';
 function phoneBoardId(board: BoardModel) {
   return board.writer ? boardKey(board) : board.projectId;
 }
-function PhoneBoard({ boards, machines, openFlow }: { openFlow: boolean; boards: readonly BoardModel[]; machines: readonly MachineModel[] }) {
+// S7b (t-11055, ADR-0024 Amendment C): a project on the phone has the window's tabs (`useProjectTabs`: Overview, Tasks, Flow, Team,
+// Workspaces, Changes, GitHub, Settings last) as the window's row (DetailTabs), which scrolls sideways and folds nothing into a menu. It
+// opens on Tasks from the bar (on a phone a project is opened to act; the window opens on Overview); an address names its tab
+// (`#/projects/<id>/<tab>`, as the window writes it), and a tab chosen here writes that address, so Back and a link work as in the window.
+function PhoneBoard({ boards, machines, agents, approvals, project, asked, onOpen, openFlow }: {
+  openFlow: boolean; boards: readonly BoardModel[]; machines: readonly MachineModel[]; agents: readonly AgentTileModel[];
+  approvals: readonly ApprovalModel[]; project?: string; asked?: BoardPage; onOpen: (id: string) => void;
+}) {
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
-  const board = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? (chosen ? boards.find(b => sameProject(b.projectId, chosen)) : undefined) ?? boards[0];
-  const choose = (next: BoardModel | undefined) => {
-    if (!next) return;
+  const picked = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? (chosen ? boards.find(b => sameProject(b.projectId, chosen)) : undefined);
+  // The project the address names wins over the last one chosen; a board of it that was chosen (one machine's of several) stays chosen.
+  const named = project === undefined ? undefined : picked && sameProject(picked.projectId, project) ? picked : boards.find(b => sameProject(b.projectId, project));
+  const board = named ?? picked ?? boards[0];
+  const remember = (next: BoardModel) => {
     setChosen(phoneBoardId(next));
     try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
   };
-  const [detail, setDetail] = useState<{ project: string; page: ProjectSection } | undefined>(() =>
-    openFlow && board ? { project: phoneBoardId(board), page: 'flow' } : undefined);
-  const views = useProjectViews(board ?? PHONE_NO_BOARD);
+  const [detail, setDetail] = useState<{ project: string; page: BoardPage } | undefined>(() =>
+    board && (asked || openFlow) ? { project: phoneBoardId(board), page: asked ?? 'flow' } : undefined);
+  // The address moved (Back, a link, the bar's Projects again): show what it names, Tasks for the bare place.
+  useEffect(() => {
+    if (board) setDetail(asked || openFlow ? { project: phoneBoardId(board), page: asked ?? 'flow' } : undefined);
+  }, [project, asked]); // eslint-disable-line react-hooks/exhaustive-deps -- follows the address, not every new board list
+  const tabs = useProjectTabs(board ?? PHONE_NO_BOARD);
   const selected = board && phoneBoardId(board);
   // The first role replaces the empty copy with a machine board for this team alone.
   // Follow that transition once, then bind the open page to the actual writer.
   const firstWriter = detail?.page === 'team' && board?.teamOnly && board.writer && sameProject(detail.project, board.projectId)
     && !boards.some(b => b !== board && sameProject(b.projectId, board.projectId));
-  const page = detail && (detail.project === selected || firstWriter) && views.includes(detail.page) ? detail.page : undefined;
+  const page: BoardPage = detail && (detail.project === selected || firstWriter) && tabs.includes(detail.page) ? detail.page : 'columns';
   useEffect(() => {
-    if (detail && !page) setDetail(undefined);
-    else if (page && selected && detail?.project !== selected) setDetail({ project: selected, page });
+    if (detail && page === 'columns' && detail.page !== 'columns') setDetail(undefined);
+    else if (detail && selected && detail.project !== selected) setDetail({ project: selected, page });
   }, [detail, page, selected]);
+  const changed = useMemo(() => (board ? changesForProject(changedFolders(agents), board.projectId) : []), [agents, board]);
   if (!board) return null;
-  // t-10507: the project's views under its name, as in the window; a page replaces the columns under them, and Tasks brings them back.
+  const open = (next: BoardPage) => setDetail(next === 'columns' ? undefined : { project: phoneBoardId(board), page: next });
+  const choose = (next: BoardModel | undefined) => {
+    if (!next) return;
+    remember(next);
+    window.location.hash = phoneProjectHash(next.projectId, page);
+  };
   return <div className="phone-board" data-phone-board>
     <div className="phone-board__head">
       {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
@@ -849,12 +876,16 @@ function PhoneBoard({ boards, machines, openFlow }: { openFlow: boolean; boards:
       </label>}
       {boards.length === 1 && <h2 className="phone-section__title"><span className="truncate">{visible(board.project)}</span></h2>}
     </div>
-    <ProjectViews board={board} view={page ?? 'columns'} onPick={(v) => setDetail(v === 'columns' ? undefined : { project: phoneBoardId(board), page: v })} />
-    {page ? <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
-      data-phone-page={page}>
-      <BoardProjectPage board={board} page={page} machines={machines} phone />
-    </div>
-      : <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => setDetail({ project: phoneBoardId(board), page: 'flow' })} />}
+    <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), ...(id === 'changes' ? { count: changed.length } : {}) }))}
+      current={page} label={t('projects-tabs')} onSelect={open} attrs={(id) => ({ 'data-project-view': id })} />
+    {page === 'columns' ? <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} onOpenFlow={() => open('flow')} />
+      : <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
+        data-phone-page={page}>
+        {page === 'overview' ? <ProjectOverview board={board} state={{ fleet: agents, approvals, changed: changedFolders(agents), now: Date.now() }}
+          onNeeds={() => { window.location.hash = '#/'; }} onOpen={(next) => { window.location.hash = phoneProjectHash(board.projectId, next); }} />
+          : page === 'changes' ? <Details tab="changes" fleet={agents} machines={machines} attention={[]} approvals={[]} changed={changed} boards={[board]} messages={[]} onOpen={onOpen} />
+          : <BoardProjectPage board={board} page={page} machines={machines} phone />}
+      </div>}
   </div>;
 }
 const PHONE_NO_BOARD: BoardModel = { projectId: '', project: '', folders: [], tasks: [], leases: [] };

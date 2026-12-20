@@ -2018,6 +2018,8 @@ export function App() {
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : hub ? [] : demo?.demoMachines ?? []} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
           {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
           {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
+          {...(screenNow.kind === 'details' && screenNow.project !== undefined ? { project: screenNow.project } : {})}
+          {...(screenNow.kind === 'details' && screenNow.page !== undefined ? { page: screenNow.page } : {})} approvals={approvalsNow}
           heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
           // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
           bottom={phoneDetails === 'board' || (phoneDetails === 'messages' && screenNow.kind === 'details' && screenNow.item === undefined) ? <PhoneBar current={phoneDetails === 'board' ? 'projects' : 'chat'} needs={phoneNeeds} /> : undefined} />

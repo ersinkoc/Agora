@@ -95,6 +95,21 @@
     {"id": "phone.more.start", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] button[data-more-row]:has-text(\"Start an agent\")"},
     {"id": "phone.more.lock", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] button[data-more-row]:has-text(\"Lock\")"},
     {"id": "phone.settings.gear", "steps": [{"hash": "#/"}, {"click": "[data-phone-settings]"}], "expect": ".page-frame main"},
-    {"id": "phone.device", "steps": [{"hash": "#/device"}], "expect": ".page-frame main"}
+    {"id": "phone.device", "steps": [{"hash": "#/device"}], "expect": ".page-frame main"},
+    {"id": "phone.project.overview", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"overview\"]"}], "expect": "[data-phone-board] [data-project-view=\"overview\"][aria-current=\"page\"]"},
+    {"id": "phone.project.tasks", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"columns\"]"}], "expect": "[data-phone-board] [data-project-view=\"columns\"][aria-current=\"page\"]"},
+    {"id": "phone.project.flow", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"flow\"]"}], "expect": "[data-phone-board] [data-project-view=\"flow\"][aria-current=\"page\"]"},
+    {"id": "phone.project.team", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"team\"]"}], "expect": "[data-phone-board] [data-project-view=\"team\"][aria-current=\"page\"]"},
+    {"id": "phone.project.workspaces", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"workspaces\"]"}], "expect": "[data-phone-board] [data-project-view=\"workspaces\"][aria-current=\"page\"]"},
+    {"id": "phone.project.changes", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"changes\"]"}], "expect": "[data-phone-board] [data-project-view=\"changes\"][aria-current=\"page\"]"},
+    {"id": "phone.project.settings", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=\"settings\"]"}], "expect": "[data-phone-board] [data-project-view=\"settings\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.overview", "steps": [{"hash": "#/projects/{project}"}], "expect": "[data-phone-board] [data-project-view=\"overview\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.tasks", "steps": [{"hash": "#/projects/{project}/tasks"}], "expect": "[data-phone-board] [data-project-view=\"columns\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.flow", "steps": [{"hash": "#/projects/{project}/flow"}], "expect": "[data-phone-board] [data-project-view=\"flow\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.team", "steps": [{"hash": "#/projects/{project}/team"}], "expect": "[data-phone-board] [data-project-view=\"team\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.workspaces", "steps": [{"hash": "#/projects/{project}/workspaces"}], "expect": "[data-phone-board] [data-project-view=\"workspaces\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.changes", "steps": [{"hash": "#/projects/{project}/changes"}], "expect": "[data-phone-board] [data-project-view=\"changes\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.settings", "steps": [{"hash": "#/projects/{project}/settings"}], "expect": "[data-phone-board] [data-project-view=\"settings\"][aria-current=\"page\"]"},
+    {"id": "phone.project.address.place", "steps": [{"hash": "#/projects"}], "expect": "a[data-phone-tab=\"projects\"][aria-current=\"page\"]"}
   ]
 }

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
-import { approvalRedirect, backOf, byMachine, chatHash, dockOf, needsYou, phoneScreen } from './nav';
+import { approvalRedirect, backOf, byMachine, chatHash, dockOf, needsYou, phoneProjectHash, phoneScreen } from './nav';
 
 const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
   ({ id, name: id, accent: '', machine: id.split('/')[0] ?? '', machineId: id.split('/')[0], workspace: 'w', state: 'working', preview: '', ...over });
@@ -133,5 +133,25 @@ describe('one ordering for what needs you', () => {
       expect(plain({ action: `Edit${ch}a` }), JSON.stringify(ch)).toBe('review');
       expect(plain({ detail: `b${ch}c` }), JSON.stringify(ch)).toBe('review');
     }
+  });
+});
+
+// S7b (t-11055): the window's project address opens that project and tab on the phone too, and the phone writes the same address.
+describe("the phone's project addresses", () => {
+  it('reads #/projects[/<id>[/<tab>]] as the window writes it', () => {
+    expect(phoneScreen('#/projects')).toEqual({ kind: 'details', tab: 'board' });
+    expect(phoneScreen('#/projects/demo-login')).toEqual({ kind: 'details', tab: 'board', project: 'demo-login', page: 'overview' });
+    expect(phoneScreen('#/projects/demo-login/tasks')).toEqual({ kind: 'details', tab: 'board', project: 'demo-login', page: 'columns' });
+    expect(phoneScreen('#/projects/a%2Fb/changes')).toEqual({ kind: 'details', tab: 'board', project: 'a/b', page: 'changes' });
+    expect(phoneScreen('#/projects/demo-login/nonsense')).toEqual({ kind: 'details', tab: 'board', project: 'demo-login' });
+    expect(phoneScreen('#/projects/demo-login/tasks/extra')).toEqual({ kind: 'details', tab: 'board' });
+  });
+
+  it('writes the address it reads back', () => {
+    for (const page of ['overview', 'columns', 'flow', 'team', 'workspaces', 'changes', 'github', 'settings'] as const) {
+      expect(phoneScreen(phoneProjectHash('a/b', page))).toEqual({ kind: 'details', tab: 'board', project: 'a/b', page });
+    }
+    expect(phoneProjectHash('p', 'columns')).toBe('#/projects/p/tasks');
+    expect(phoneProjectHash('p', 'overview')).toBe('#/projects/p');
   });
 });

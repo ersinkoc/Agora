@@ -16,7 +16,7 @@ import { ProjectGitHubContext } from '../components/ProjectGitHub';
 import { BoardReviewSwitchContext } from '../components/BoardReviewSwitch';
 import { teamKey, type TeamV } from '../net/team';
 import { ALL_BOARDS, PLACES } from './places';
-import { projectViewsOf, viewsThatFit } from './projectViews';
+import { projectViewsOf } from './projectViews';
 import type { PlaceProps } from './place';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -175,13 +175,5 @@ describe('which views a project has, and how many fit', () => {
     expect(projectViewsOf({}, all)).toEqual(['columns', 'team', 'flow', 'workspaces', 'github', 'settings']);
     expect(projectViewsOf({ writer: { id: 'n', name: 'laptop' } }, all)).toEqual(['columns', 'team', 'flow', 'workspaces']);
     expect(projectViewsOf({}, { team: false, flow: false, github: false, settings: false })).toEqual(['columns', 'workspaces']);
-  });
-
-  it('keeps every view that fits beside More, and Tasks always', () => {
-    expect(viewsThatFit([80, 50, 50, 120], 60, 1000, true)).toBe(4);
-    expect(viewsThatFit([80, 50, 50, 120], 60, 310, false)).toBe(4);
-    // 80+50+50 and More (each with its 2 px gap) is 248.
-    expect(viewsThatFit([80, 50, 50, 120], 60, 250, false)).toBe(3);
-    expect(viewsThatFit([80, 50, 50, 120], 60, 10, true)).toBe(1);
   });
 });

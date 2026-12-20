@@ -231,13 +231,41 @@ describe("the phone's Board", () => {
     expect(host.querySelector('button[aria-label="Back to the list"]')).toBeNull();
   });
 
-  it('opens the selected Team from the views under the name, goes back from Tasks and drops it when the team is no longer available (t-10507)', () => {
+  // S7b (t-11055): a project's tabs are the window's row, in its order, each a link to the window's address; nothing is in a menu.
+  it("shows the window's tabs as one row of links, opens on Tasks, and names each tab's address as the window does", () => {
+    localStorage.clear(); // the project chosen in an earlier test
+    act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
+      bottom={<span data-bar />} />));
+    const tabs = [...host.querySelectorAll<HTMLAnchorElement>('[data-phone-board] nav.kit-tabs [data-project-view]')];
+    expect(tabs.map((a) => a.getAttribute('data-project-view'))).toEqual(['overview', 'columns', 'workspaces', 'changes']);
+    expect(tabs.map((a) => a.getAttribute('href'))).toEqual(['#/projects/demo-login', '#/projects/demo-login/tasks', '#/projects/demo-login/workspaces', '#/projects/demo-login/changes']);
+    expect(host.querySelector('[data-project-view][aria-current="page"]')?.getAttribute('data-project-view')).toBe('columns');
+    expect(host.querySelector('[data-phone-board] [role="menu"], [data-phone-board] [aria-haspopup]')).toBeNull();
+  });
+
+  it('opens the tab its address names: Overview with what waits, Changes with this project\'s folders only', () => {
+    const draw = (page: 'overview' | 'changes') => act(() => root.render(<PhoneDetails tab="board" project="demo-login" page={page} agents={[
+      agent('a', { projectId: 'demo-login', state: 'needs-you', filesChanged: 3, branch: 'fix' }),
+      agent('b', { projectId: 'demo-api-tests', filesChanged: 5, branch: 'api' }),
+    ]} approvals={[]} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />));
+    draw('overview');
+    expect(host.querySelector('[data-project-view][aria-current="page"]')?.getAttribute('data-project-view')).toBe('overview');
+    expect(host.querySelector('[data-phone-page="overview"] [data-project-overview]')).not.toBeNull();
+    draw('changes');
+    expect(host.querySelector('[data-project-view][aria-current="page"]')?.getAttribute('data-project-view')).toBe('changes');
+    expect(host.querySelector('[data-project-view="changes"] .kit-tabs__count')?.textContent).toBe('1');
+    const shown = host.querySelector('[data-phone-page="changes"]')?.textContent ?? '';
+    expect(shown).toContain('3');
+    expect(shown).not.toContain('5 files');
+  });
+
+  it('opens the selected Team from the tabs under the name, goes back from Tasks and drops it when the team is no longer available (t-10507, S7b)', () => {
     const drawBoard = (speaks: boolean, boards = demoBoards) => act(() => root.render(
       <TeamContext.Provider value={{ speaks: () => speaks, agents: fleet, online: new Set<string>() }}>
         <PhoneDetails tab="board" agents={fleet} machines={machines} boards={boards} messages={[]} onOpen={() => undefined} onBack={() => undefined} />
       </TeamContext.Provider>,
     ));
-    const open = () => host.querySelector<HTMLButtonElement>('[data-phone-board] [data-project-views] [data-project-view="team"]');
+    const open = () => host.querySelector<HTMLAnchorElement>('[data-phone-board] nav.kit-tabs [data-project-view="team"]');
     const page = () => host.querySelector('[data-project-team]');
     drawBoard(false);
     expect(open()).toBeNull();
@@ -250,11 +278,11 @@ describe("the phone's Board", () => {
     act(() => open()!.click());
     expect(page()?.getAttribute('data-project-team')).toBe('demo-api-tests');
     expect(host.textContent).not.toContain('Project specialists');
-    expect(open()?.getAttribute('aria-pressed')).toBe('true');
-    const back = host.querySelector<HTMLButtonElement>('[data-phone-board] [data-project-view="columns"]')!;
+    expect(open()?.getAttribute('aria-current')).toBe('page');
+    const back = host.querySelector<HTMLAnchorElement>('[data-phone-board] [data-project-view="columns"]')!;
     act(() => back.click());
     expect(page()).toBeNull();
-    expect(back.getAttribute('aria-pressed')).toBe('true');
+    expect(back.getAttribute('aria-current')).toBe('page');
     expect(host.textContent).toContain('Run the API suite against the new schema');
     act(() => open()!.click());
     drawBoard(false);

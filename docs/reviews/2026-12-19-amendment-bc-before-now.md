@@ -45,6 +45,7 @@ counts from any place in the window with the mouse. Read from the commits on mai
 |---|---|---|
 | C S7a, the phone's bottom bar (agent-62) | Needs you and More as bar tabs | Reworked so nothing gets harder: Home keeps the count and lists every request at its top (1 tap); More is ⋯ in every bar place's header (1 tap) and keeps Clipboard, Preview and Start. Lands only after the leader's OK |
 | C S3's next step (agent-272) | The Usage and Map icons in the icon bar | Cancelled |
+| C S7b, a project's tabs on the phone (agent-62) | The project's More menu (GitHub, Project settings) | Each is a tab in the project's one row; nothing is removed (table below). Approved and landed |
 
 ### S7a on the phone, before → now (agent-62, t-11055)
 
@@ -65,6 +66,23 @@ than Home. Every row is the same or easier; the reachability e2e checks each one
 | P9 | Start an agent | More → row | Still there, and also the + in Agents' header | 2 → 2 |
 | P10 | Clipboard, Preview | More → row | Still there, and also buttons on an agent's screen | 2 → 2 (1 there) |
 | P11 | Changes, Usage, Map, Lock | More → row | Unchanged | 2 → 2 |
+
+### S7b on the phone, before → now (agent-62, t-11055)
+
+Read and approved by the maintainer, 2026-12-20 ("evet, S7b girsin", relayed by agent-224). A project on the phone gets the window's tab row (DetailTabs over `useProjectTabs`):
+Overview, Tasks, Flow, Team, Workspaces, Changes, GitHub, Project settings last, in one row that scrolls sideways with a fade at the
+edge that has more. No tab is in a menu. Taps are counted from the bar's Projects. Every row is the same or easier; the reachability
+e2e checks each tab by a tap and by its address (`phone.project.*` in `scripts/reachable.json`).
+
+| # | What | Before | Now | Taps |
+|---|---|---|---|---|
+| R1 | Tasks | The first view under the project's name; the screen opens on it | Unchanged: opens on Tasks (the window opens on Overview) | 0 → 0 |
+| R2 | Team, Flow, Workspaces | In the strip while they fit; at 320 the last ones went into the strip's More | A tab in the row (a swipe brings the far ones in sight) | 1–2 → 1 |
+| R3 | GitHub, Project settings | The strip's More → row | A tab in the row, Project settings last. The menu's words (`projects-tab-more` "More", `projects-tab-more-on` "More: {name}") go with it | 2 → 1 |
+| R4 | Overview | Not on the phone | The row's first tab | new (1) |
+| R5 | One project's changes | More → Changes, every project's together | A tab in the project, with its count; More → Changes keeps every project's | 2 → 1 (2 still there) |
+| R6 | A project's address (`#/projects/<id>[/<tab>]`, the window's links) | Opened Home on the phone | Opens that project and tab; `#/projects` is the Projects place | new |
+| R7 | Back | Left the project's screen | Steps back through the tabs chosen, as in the window (each tab is an address) | Same screen reached, one step per tab |
 
 ## 4. Questions for the maintainer, answered
 

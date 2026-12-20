@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A project's Tasks on the phone stacks two underlined rows** (S7b, t-11055, agent-272's read N2, 2026-12-20; polish, no block). The project's tab
+  row and, right under it, the board's column chips (Backlog 2, Doing 2…) are both underlined tab rows, so they read alike. The column chips
+  could take the kit's filled chip so the two rows read differently.
 - **The dark theme's bright black is 4.06:1 on the terminal's background** (t-11609's axe run, 2026-12-20). `look.ts`'s dark ANSI
   palette gives bright black `#71717a` on `#0b0b10`, under WCAG AA's 4.5:1 for 12 px text; axe flags it in the theme editor's terminal
   sample (`themes/TerminalSample.tsx`), and a terminal draws it the same way (comments, dim prompts). e2e-place-panes leaves the sample
