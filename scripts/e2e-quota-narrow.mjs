@@ -28,7 +28,6 @@ const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
 const ok = (msg) => console.log(`ok   ${msg}`);
 const USAGE = { en: 'Usage', tr: 'Kullanım' };
-const MORE = { en: 'More', tr: 'Diğer' };
 
 try {
   for (const [width, height] of [[195, 422], [390, 844], [1440, 900]]) {
@@ -41,13 +40,14 @@ try {
         }, lang);
         const page = await ctx.newPage();
         await page.goto(`http://127.0.0.1:${port}/#/demo`);
-        // The wide window has Usage on its icon bar; the phone has it under More.
+        // The wide window has Usage on its icon bar; the phone has it under More, the ⋯ link in its top bar (ADR-0024 Amendment C S7a).
         const bar = page.locator(`.shell-bar .shell-place[title="${USAGE[lang]}"]`);
-        await page.locator('.shell-bar .shell-place').or(page.getByText(new RegExp(`^${MORE[lang]}$`))).first().waitFor({ timeout: 20000 });
+        const more = page.locator('[data-phone-more-link]');
+        await page.locator('.shell-bar .shell-place').or(more).first().waitFor({ timeout: 20000 });
         if (await bar.count()) await bar.first().click();
         else {
-          await page.getByText(new RegExp(`^${MORE[lang]}$`)).first().click();
-          await page.getByText(new RegExp(`^${USAGE[lang]}$`)).first().click();
+          await more.first().click();
+          await page.locator('[data-phone-more]').getByText(new RegExp(`^${USAGE[lang]}$`)).first().click();
         }
         await page.locator('li[data-level]').first().waitFor({ timeout: 20000 });
         const rows = await page.evaluate(() => [...document.querySelectorAll('li[data-level]')].flatMap((li) => {
