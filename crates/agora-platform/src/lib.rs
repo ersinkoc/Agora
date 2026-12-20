@@ -133,8 +133,8 @@ pub use nohold::{
 };
 #[cfg(not(windows))]
 pub use nokeep::{
-    handle_is_open_for_tests, token_for_tests, ExportedKept, HolderToken, KeptCopies, KeptToken,
-    PushedToken, Resumed, SuspendedStart,
+    handle_is_open_for_tests, token_for_tests, ExportedKept, HolderToken, KeptConfinement,
+    KeptCopies, KeptToken, PushedToken, Resumed, SuspendedStart,
 };
 #[cfg(unix)]
 pub use unixhold::{
@@ -143,8 +143,8 @@ pub use unixhold::{
 };
 #[cfg(windows)]
 pub use winkeep::{
-    handle_is_open_for_tests, token_for_tests, ExportedKept, HolderToken, KeptCopies, KeptToken,
-    PushedToken, Resumed, SuspendedStart,
+    handle_is_open_for_tests, token_for_tests, ExportedKept, HolderToken, KeptConfinement,
+    KeptCopies, KeptToken, PushedToken, Resumed, SuspendedStart,
 };
 
 /// ADR-0160 Amendment A (t-6584 step 2): whether the descriptors of a `StartStep` are what they must be before anything runs. In

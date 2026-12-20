@@ -2351,6 +2351,17 @@ impl Drop for LedgerLock {
 }
 
 /// Whether another ledger whose node still runs lists exactly `line` (a shared folder's label or self-grant is still in use).
+/// t-11636 slice 4b: the pid of the process that wrote `path`, when it is the file a ledger's owner change is written to
+/// (`<ledger>.acl.tmp-<pid>[-<seq>]`, [`Confinement::set_owner`]) and not a ledger. Its ledger still lists everything it does, so no
+/// reader of the folder counts it as one.
+fn owner_change_writer(path: &Path) -> Option<u32> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(crate::split_temporary)
+        .filter(|(base, _)| base.ends_with(".acl"))
+        .map(|(_, pid)| pid)
+}
+
 fn line_in_use_elsewhere(line: &str, own: &Path) -> bool {
     // The other ledgers sit next to this one.
     let Some(Ok(dir)) = own.parent().map(std::fs::read_dir) else {
@@ -2358,7 +2369,8 @@ fn line_in_use_elsewhere(line: &str, own: &Path) -> bool {
     };
     for e in dir.flatten() {
         let path = e.path();
-        if path == own {
+        // Not a ledger: one left by a node that ended before its rename would otherwise keep a stale ledger's labels on for good.
+        if path == own || owner_change_writer(&path).is_some() {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -2821,6 +2833,9 @@ pub(crate) struct Confinement {
     kept_programs: Vec<PathBuf>,
     /// The program readers SID in the token's restricting list, when this run reads a kept program tree (ADR-0050 Amendment F).
     readers_text: Option<String>,
+    /// t-11636 slice 4b: the grants belong to a kept agent the holder runs ([`Self::keep`]): dropping this takes nothing back, and the
+    /// ledger stays, owned by the holder (`#owner`), for the recovery at the holder's end or the node's own take-back.
+    kept: bool,
 }
 
 impl Confinement {
@@ -2830,7 +2845,11 @@ impl Confinement {
         Self::in_ledger_dir(sandbox, &ledger_dir(), identity)
     }
 
-    fn in_ledger_dir(sandbox: &Sandbox, dir: &Path, identity: Option<&str>) -> io::Result<Self> {
+    pub(crate) fn in_ledger_dir(
+        sandbox: &Sandbox,
+        dir: &Path,
+        identity: Option<&str>,
+    ) -> io::Result<Self> {
         let sid_text = match identity {
             Some(s) => s.to_string(),
             None => random_sid_string()?,
@@ -3038,6 +3057,7 @@ impl Confinement {
             git_config: None,
             kept_programs: Vec::new(),
             readers_text: None,
+            kept: false,
         };
         // Every path is recorded in `confinement` *before* it is changed: on failure `confinement` is dropped, which undoes whatever was
         // added so far, including a change that went half through.
@@ -3184,8 +3204,8 @@ impl Confinement {
 
     /// ADR-0160 Amendment C, decision 1: the agent's token made again from `process`'s primary token (the holder's, which assigns
     /// it: a restricted copy of another process's token cannot be assigned by that process, T1), with the same restricting list.
-    /// `process` needs `PROCESS_QUERY_LIMITED_INFORMATION`. Dormant until the holder start is built.
-    #[allow(dead_code)]
+    /// `process` needs `PROCESS_QUERY_LIMITED_INFORMATION`. Called by [`crate::winkeep::KeptConfinement::new`] on the holder's pinned
+    /// handle.
     pub(crate) fn token_from(&mut self, process: HANDLE) -> io::Result<()> {
         let readers = self
             .readers_text
@@ -3196,8 +3216,43 @@ impl Confinement {
         Ok(())
     }
 
+    /// The agent's SID as text.
+    pub(crate) fn sid_text(&self) -> &str {
+        &self.sid_text
+    }
+
+    /// t-11636 slice 4b (Amendment C decision 4): rewrites this run's ledger's `#owner` line under the ledger lock: to `owner` (the
+    /// holder's pid and creation time, the link's pinned pair) before `Keep`, or back to this process with `None` when the kept start
+    /// failed after it. The rest of the ledger is unchanged. All or nothing (agent-249's read of part A): the new text is written to an
+    /// owner-only file beside the ledger and renamed over it (`write_private_durable`), so a node killed or a full disk leaves the old
+    /// ledger whole, never a torn one that recovery could not read. Every other reader of the ledger folder holds the same lock, so none
+    /// sees the file beside it.
+    pub(crate) fn set_owner(&self, owner: Option<(u32, u64)>) -> io::Result<()> {
+        let _lock = LedgerLock::acquire();
+        let text = std::fs::read_to_string(&self.ledger)?;
+        let (first, rest) = text.split_once('\n').ok_or(io::ErrorKind::InvalidData)?;
+        if !first.starts_with("#owner\t") {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let line = match owner {
+            Some((pid, started)) => format!("#owner\t{pid}\t{started}\n"),
+            None => owner_line(),
+        };
+        crate::write_private_durable(&self.ledger, format!("{line}{rest}").as_bytes())
+    }
+
+    /// t-11636 slice 4b: the grants now belong to the kept agent (`Keep` succeeded): dropping this takes nothing back. Undone by
+    /// [`Self::release`], once the node has proven the agent's job over.
+    pub(crate) fn keep(&mut self) {
+        self.kept = true;
+    }
+
+    /// t-11636 slice 4b: the kept agent's job is over; dropping this takes the grants back as for the node's own start.
+    pub(crate) fn release(&mut self) {
+        self.kept = false;
+    }
+
     /// The token's restricting SIDs as text, in the order [`restricted_token`] lists them: what decision 2's check expects.
-    #[allow(dead_code)]
     pub(crate) fn restricting_sids(&self) -> Vec<String> {
         let mut sids = vec![self.sid_text.clone()];
         sids.extend(self.readers_text.clone());
@@ -3208,6 +3263,10 @@ impl Confinement {
 
 impl Drop for Confinement {
     fn drop(&mut self) {
+        // t-11636 slice 4b: a kept agent's grants outlive this value; its ledger names the holder, whose end recovery waits for.
+        if self.kept {
+            return;
+        }
         let mut all_removed = true;
         let _lock = LedgerLock::acquire();
         // The window station and desktop entries (t-817 (b)), unless a relaunch of the same agent (same SID) still uses them.
@@ -4223,6 +4282,16 @@ fn recover_in(ledgers: &Path) {
         let path = entry.path();
         // One stale ledger at a time under the lock, so a starting agent never counts on a label this is removing.
         let _lock = LedgerLock::acquire();
+        // t-11636 slice 4b: the file a ledger's owner change was being written to (`Confinement::set_owner`, renamed over the ledger
+        // when whole) is never read as a ledger: the ledger itself still lists everything. Left by a node that ended before the rename,
+        // it is removed; one whose writer still runs (or whose pid now names another process) is left alone.
+        if let Some(writer) = owner_change_writer(&path) {
+            if crate::process_start_time(writer).is_none() {
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        // A ledger renamed away or removed since the folder was listed: nothing to do for it, and the others go on.
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -6015,6 +6084,290 @@ mod tests {
         assert!(may_change_dacl(&root));
         assert_eq!(icacls(&[&root.to_string_lossy()]), before);
         remove(&root);
+    }
+
+    // ----- t-11636 slice 4b part A: an agent's confinement made for a kept start (`winkeep::KeptConfinement`) -----
+
+    /// This process, pinned as the holder is: its watch and its start time.
+    fn this_holder() -> (crate::ProcessWatch, u64) {
+        let start = crate::process_start_time(std::process::id()).unwrap();
+        (
+            crate::ProcessWatch::open(std::process::id(), start).unwrap(),
+            start,
+        )
+    }
+
+    fn ledger_files(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map_or(0, |d| d.count())
+    }
+
+    /// Part A: the grants and the ledger are the node's own start's, the token is made from the holder's (its restricting list is what
+    /// decision 2 expects), a holder whose start time does not match is refused before anything is made, and dropped before `keep` it
+    /// takes everything back, leaving as many ledgers as before (the fallback's count, agent-249's plan point A2).
+    #[test]
+    fn a_kept_confinement_is_the_node_s_own_with_the_holder_s_token_and_drops_clean() {
+        let root = scratch("kept-a");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let sandbox = Sandbox::new(vec![], vec![work.clone()]);
+        let (holder, start) = this_holder();
+        let before = ledger_files(&ledgers);
+        assert_eq!(
+            crate::winkeep::KeptConfinement::in_ledger_dir(
+                &sandbox,
+                &ledgers,
+                None,
+                &holder,
+                start + 1
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::NotFound,
+            "a holder whose start time is not the pinned one"
+        );
+        assert_eq!(ledger_files(&ledgers), before, "nothing was made for it");
+        let kept = crate::winkeep::KeptConfinement::in_ledger_dir(
+            &sandbox, &ledgers, None, &holder, start,
+        )
+        .unwrap();
+        let sid = Sid::from_string(kept.sid()).unwrap();
+        assert!(has_explicit_ace_for(&work, sid.0));
+        assert_eq!(ledger_files(&ledgers), before + 1);
+        let planned = kept.token().planned().to_vec();
+        assert_eq!(planned[0], kept.sid());
+        assert!(planned.contains(&EVERYONE.to_string()) && planned.contains(&USERS.to_string()));
+        drop(kept);
+        assert!(!has_explicit_ace_for(&work, sid.0), "taken back");
+        assert_eq!(ledger_files(&ledgers), before, "its ledger is gone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Part A: `set_owner` makes the holder the ledger's owner, so another node's recovery keeps the grants while the holder runs and
+    /// takes them back once it ended; `keep` makes a drop take nothing back; `set_owner(None)` puts this process back.
+    #[test]
+    fn a_kept_confinement_owned_by_its_holder_outlives_the_node_until_the_holder_ends() {
+        let root = scratch("kept-owner");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let sandbox = Sandbox::new(vec![], vec![work.clone()]);
+        let (me, start) = this_holder();
+        let mut kept =
+            crate::winkeep::KeptConfinement::in_ledger_dir(&sandbox, &ledgers, None, &me, start)
+                .unwrap();
+        let sid = Sid::from_string(kept.sid()).unwrap();
+        let ledger = std::fs::read_dir(&ledgers)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut holder = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let holder_start = crate::process_start_time(holder.id()).unwrap();
+        kept.set_owner(Some((holder.id(), holder_start))).unwrap();
+        let first = |path: &Path| {
+            std::fs::read_to_string(path)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            first(&ledger),
+            format!("#owner\t{}\t{holder_start}", holder.id())
+        );
+        kept.set_owner(None).unwrap();
+        assert_eq!(first(&ledger), owner_line().trim_end());
+        kept.set_owner(Some((holder.id(), holder_start))).unwrap();
+        kept.keep();
+        drop(kept);
+        assert!(
+            has_explicit_ace_for(&work, sid.0),
+            "a kept agent's grants stay"
+        );
+        assert!(ledger.exists());
+        recover_in(&ledgers);
+        assert!(
+            has_explicit_ace_for(&work, sid.0),
+            "kept while the holder runs"
+        );
+        let _ = holder.kill();
+        holder.wait().unwrap();
+        recover_in(&ledgers);
+        assert!(
+            !has_explicit_ace_for(&work, sid.0),
+            "taken back once the holder ended"
+        );
+        assert!(!ledger.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Part A (agent-249's must): `set_owner` replaces the ledger all or nothing. A replace that fails (the ledger read-only, so the
+    /// rename over it is refused) leaves the old ledger byte-identical and nothing beside it; one that succeeds leaves an owner-only file
+    /// (no entry inherited from the folder).
+    #[test]
+    fn a_kept_confinement_s_owner_change_never_tears_its_ledger() {
+        let root = scratch("kept-torn");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let sandbox = Sandbox::new(vec![], vec![work.clone()]);
+        let (me, start) = this_holder();
+        let kept =
+            crate::winkeep::KeptConfinement::in_ledger_dir(&sandbox, &ledgers, None, &me, start)
+                .unwrap();
+        let ledger = std::fs::read_dir(&ledgers)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let before = std::fs::read(&ledger).unwrap();
+        let mut permissions = std::fs::metadata(&ledger).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&ledger, permissions.clone()).unwrap();
+        assert!(kept.set_owner(Some((4, 1))).is_err());
+        assert_eq!(
+            std::fs::read(&ledger).unwrap(),
+            before,
+            "the old ledger, whole"
+        );
+        assert_eq!(ledger_files(&ledgers), 1, "nothing left beside it");
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&ledger, permissions).unwrap();
+        kept.set_owner(Some((4, 1))).unwrap();
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let before = String::from_utf8(before).unwrap();
+        assert_eq!(
+            text.split_once('\n').unwrap().1,
+            before.split_once('\n').unwrap().1
+        );
+        assert!(text.starts_with("#owner\t4\t1\n"));
+        let acl = icacls(&[&ledger.to_string_lossy()]);
+        assert!(!acl.contains("(I)"), "owner-only, nothing inherited: {acl}");
+        assert_eq!(ledger_files(&ledgers), 1);
+        drop(kept);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Part A (agent-249's read of the must): the file an owner change was written to, left in the ledger folder by a node that ended
+    /// before the rename, is never read as a ledger: recovery removes it when its writer is gone and leaves it while its writer runs, and
+    /// a stale ledger beside it is still recovered, its label included (the file beside it is no ledger still using it).
+    #[test]
+    fn recovery_never_reads_an_owner_change_left_half_way_as_a_ledger() {
+        let root = scratch("kept-tmp");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let sandbox = Sandbox::new(vec![], vec![work.clone()]);
+        let c = Confinement::in_ledger_dir(&sandbox, &ledgers, None).unwrap();
+        let sid = Sid::from_string(&c.sid_text).unwrap();
+        let ledger = c.ledger.clone();
+        // A crash of the node: nothing is taken back, and its owner is gone.
+        std::mem::forget(c);
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let rest = text.split_once('\n').unwrap().1;
+        std::fs::write(&ledger, format!("{ENDED_OWNER}\n{rest}")).unwrap();
+        // Beside it: a whole owner change by a writer that ended, and a half one by this process (still running).
+        let gone = {
+            let mut child = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "exit"])
+                .spawn()
+                .unwrap();
+            child.wait().unwrap();
+            child.id()
+        };
+        let name = ledger.file_name().unwrap().to_string_lossy().to_string();
+        let stale = ledgers.join(format!("{name}.tmp-{gone}-0"));
+        std::fs::write(&stale, format!("{ENDED_OWNER}\n{rest}")).unwrap();
+        let live = ledgers.join(format!("{name}.tmp-{}-7", std::process::id()));
+        // Whole, and its owner (this process) is alive: it lists the stale ledger's label too.
+        std::fs::write(&live, format!("{}{rest}", owner_line())).unwrap();
+        assert!(has_explicit_label(&work));
+        recover_in(&ledgers);
+        assert!(
+            !has_explicit_ace_for(&work, sid.0),
+            "the stale ledger was still recovered"
+        );
+        assert!(
+            !has_explicit_label(&work),
+            "its label too: the file beside it is not a ledger that still uses it"
+        );
+        assert!(!ledger.exists());
+        assert!(!stale.exists(), "a dead writer's file is removed");
+        assert!(live.exists(), "a running writer's file is left alone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Part A: `end` takes the grants back only once the kept job is proven over by its name; while a process is in it, nothing is.
+    #[test]
+    fn a_kept_confinement_ends_only_when_its_job_is_over() {
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+        let root = scratch("kept-end");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let sandbox = Sandbox::new(vec![], vec![work.clone()]);
+        let (me, start) = this_holder();
+        let mut kept =
+            crate::winkeep::KeptConfinement::in_ledger_dir(&sandbox, &ledgers, None, &me, start)
+                .unwrap();
+        let sid = Sid::from_string(kept.sid()).unwrap();
+        kept.keep();
+        let job = crate::winkeep::new_kept_job().unwrap();
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit"])
+            .creation_flags(CREATE_SUSPENDED)
+            .spawn()
+            .unwrap();
+        // SAFETY: the new job and the suspended process both have live handles.
+        assert_ne!(
+            unsafe { AssignProcessToJobObject(job.handle.0, child.as_raw_handle()) },
+            0
+        );
+        assert_eq!(
+            kept.end(&job.name).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(
+            has_explicit_ace_for(&work, sid.0),
+            "kept while its job has a process"
+        );
+        let _ = child.kill();
+        child.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match kept.end(&job.name) {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert!(
+            has_explicit_ace_for(&work, sid.0),
+            "released, taken back when dropped"
+        );
+        drop(kept);
+        assert!(
+            !has_explicit_ace_for(&work, sid.0),
+            "taken back once its job is over"
+        );
+        assert_eq!(ledger_files(&ledgers), 0);
+        drop(job);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

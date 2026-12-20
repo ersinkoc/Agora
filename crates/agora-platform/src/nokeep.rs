@@ -139,3 +139,36 @@ impl KeptCopies {
         (0, 0)
     }
 }
+
+/// An agent's confinement made for a kept start (Windows only).
+#[derive(Debug)]
+pub struct KeptConfinement(());
+
+// Mirror the Windows drop contract: until `keep`, dropping it takes the grants back.
+impl Drop for KeptConfinement {
+    fn drop(&mut self) {}
+}
+
+impl KeptConfinement {
+    pub fn new(
+        _sandbox: &crate::Sandbox,
+        _identity: Option<&str>,
+        _holder: &ProcessWatch,
+        _holder_start: u64,
+    ) -> io::Result<Self> {
+        Err(unsupported())
+    }
+    pub fn token(&self) -> &HolderToken {
+        &HolderToken(())
+    }
+    pub fn sid(&self) -> &str {
+        ""
+    }
+    pub fn set_owner(&self, _owner: Option<(u32, u64)>) -> io::Result<()> {
+        Err(unsupported())
+    }
+    pub fn keep(&mut self) {}
+    pub fn end(&mut self, _job_name: &str) -> io::Result<()> {
+        Err(unsupported())
+    }
+}

@@ -1029,6 +1029,139 @@ impl HolderToken {
     }
 }
 
+/// t-11636 slice 4b (Amendment C decisions 1 and 4): an agent's confinement made for a kept start. The grants, the ledger and the window
+/// station entry are made exactly as for the node's own start (`Confinement::new`); only the token is made again, from the holder's
+/// primary token, opened through the handle the link pinned by the holder's start time (read again through that handle first, so a
+/// holder that ended and whose pid came back is never used). Until [`Self::keep`], dropping this takes everything back, as a failed
+/// start of the node's own does; after it, the grants are the kept agent's until [`Self::end`].
+pub struct KeptConfinement {
+    confinement: crate::winconfine::Confinement,
+    token: HolderToken,
+}
+
+impl std::fmt::Debug for KeptConfinement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeptConfinement")
+    }
+}
+
+impl KeptConfinement {
+    /// `sandbox` and `identity` as for the node's own confined start; `holder` and `holder_start` the link's pinned holder.
+    pub fn new(
+        sandbox: &crate::Sandbox,
+        identity: Option<&str>,
+        holder: &crate::ProcessWatch,
+        holder_start: u64,
+    ) -> io::Result<Self> {
+        pinned(holder, holder_start)?;
+        Self::made(
+            crate::winconfine::Confinement::new(sandbox, identity)?,
+            holder,
+            holder_start,
+        )
+    }
+
+    /// [`Self::new`] with the ledger kept in `dir` (tests: a scratch folder in place of the user's).
+    #[cfg(test)]
+    pub(crate) fn in_ledger_dir(
+        sandbox: &crate::Sandbox,
+        dir: &std::path::Path,
+        identity: Option<&str>,
+        holder: &crate::ProcessWatch,
+        holder_start: u64,
+    ) -> io::Result<Self> {
+        pinned(holder, holder_start)?;
+        Self::made(
+            crate::winconfine::Confinement::in_ledger_dir(sandbox, dir, identity)?,
+            holder,
+            holder_start,
+        )
+    }
+
+    fn made(
+        mut confinement: crate::winconfine::Confinement,
+        holder: &crate::ProcessWatch,
+        holder_start: u64,
+    ) -> io::Result<Self> {
+        // Again right before its token is opened. Not a fix for a race (the watch's handle keeps the pid from being reused): a holder
+        // that ended while the grants were made is not given a token.
+        pinned(holder, holder_start)?;
+        confinement.token_from(holder.process().handle())?;
+        let token = HolderToken {
+            token: duplicate_token(confinement.token())?,
+            planned: confinement.restricting_sids(),
+        };
+        Ok(Self { confinement, token })
+    }
+
+    /// The token to push into the holder ([`HolderToken::push`]) and the restricting SIDs decision 2 expects.
+    pub fn token(&self) -> &HolderToken {
+        &self.token
+    }
+
+    /// The agent's SID as text (the hook settings grant's and the ledger's).
+    pub fn sid(&self) -> &str {
+        self.confinement.sid_text()
+    }
+
+    /// Before `Keep`: the ledger names the holder (`owner`, the link's pinned pid and creation time) as its owner, so no node's recovery
+    /// takes the grants back while the holder runs. `None` puts this process back, when the kept start failed after it.
+    pub fn set_owner(&self, owner: Option<(u32, u64)>) -> io::Result<()> {
+        self.confinement.set_owner(owner)
+    }
+
+    /// After `Keep` succeeded: the grants are the kept agent's, and dropping this takes nothing back.
+    pub fn keep(&mut self) {
+        self.confinement.keep();
+    }
+
+    /// The kept agent ended while this node runs: once its job (by its recorded name) is proven over, the grants are released, and
+    /// dropping this then takes them back and removes the ledger, as at the end of the node's own start. `WouldBlock` while a process is
+    /// left in the job; any other error when it cannot be told (the grants stay, for the recovery at the holder's end).
+    pub fn end(&mut self, job_name: &str) -> io::Result<()> {
+        match crate::winconfine::kept_job_state(job_name) {
+            crate::winconfine::KeptJobState::Ended => {
+                self.confinement.release();
+                Ok(())
+            }
+            crate::winconfine::KeptJobState::Running => Err(io::ErrorKind::WouldBlock.into()),
+            crate::winconfine::KeptJobState::Unknown(kind) => Err(io::Error::new(kind, "kept job")),
+        }
+    }
+}
+
+/// `NotFound` unless `holder` (the link's pinned holder) still runs and started at `holder_start`, read through its own handle: a holder
+/// that ended, and whose pid came back for another process, is never used.
+fn pinned(holder: &crate::ProcessWatch, holder_start: u64) -> io::Result<()> {
+    let theirs = holder.process();
+    if theirs.start_time()? != holder_start || theirs.ended(std::time::Duration::ZERO) {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    Ok(())
+}
+
+/// A copy of `token` with the same access, owned by the caller.
+fn duplicate_token(token: HANDLE) -> io::Result<crate::winconfine::Token> {
+    use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS};
+    let mut copy: HANDLE = null_mut();
+    // SAFETY: a live token of this process duplicated within it; `copy` receives the new handle.
+    if unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            token,
+            GetCurrentProcess(),
+            &mut copy,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    Ok(crate::winconfine::Token(copy))
+}
+
 /// The access a pushed token copy has: assign as a primary token, duplicate (`CreateProcessAsUserW` makes its own copy) and query.
 const TOKEN_PUSHED: u32 = windows_sys::Win32::Security::TOKEN_ASSIGN_PRIMARY
     | windows_sys::Win32::Security::TOKEN_DUPLICATE
