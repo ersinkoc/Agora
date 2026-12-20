@@ -36,7 +36,18 @@ export function useComposerClear(ref: RefObject<HTMLElement | null>, on = true):
     measure();
     const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     ro?.observe(el);
+    // A composer can move without resizing (a split opening above it, the sidebar folding): what stands beside it or above it, at every
+    // level up to the page, changes size then. Watch those boxes too, and look again when one comes or goes.
+    const watch = () => {
+      if (!ro) return;
+      for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
+        for (const sibling of node.parentElement?.children ?? []) ro.observe(sibling);
+      }
+    };
+    watch();
+    const mo = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(() => { watch(); measure(); });
+    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) mo?.observe(node, { childList: true });
     window.addEventListener('resize', measure);
-    return () => { ro?.disconnect(); window.removeEventListener('resize', measure); clears.delete(key); apply(); };
+    return () => { ro?.disconnect(); mo?.disconnect(); window.removeEventListener('resize', measure); clears.delete(key); apply(); };
   }, [ref, on]);
 }

@@ -197,4 +197,26 @@ describe('the banner keeps clear of a composer in its corner (F5)', () => {
     expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('');
     rect.mockRestore();
   });
+  it('learns of a composer that moves without resizing, when what stands beside it or above it resizes (a split opening, the sidebar folding)', () => {
+    const watched = new Set<Element>();
+    const callbacks: Array<() => void> = [];
+    class Watch { constructor(cb: () => void) { callbacks.push(cb); } observe(el: Element) { watched.add(el); } unobserve() {} disconnect() { watched.clear(); } }
+    vi.stubGlobal('ResizeObserver', Watch);
+    let top = 500;
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top, bottom: top + 60, right: 1000, left: 300, width: 700, height: 60, x: 300, y: top, toJSON: () => ({}) } as DOMRect));
+    Object.assign(window, { innerWidth: 1024, innerHeight: 768 });
+    const above = document.createElement('div');
+    host.before(above);
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('');
+    // A pane above the composer closes and the composer drops to the bottom: its own box keeps its size, and so does its parent; only the box above it changes.
+    top = 700;
+    expect(watched.has(above)).toBe(true);
+    for (const cb of callbacks) cb();
+    expect(document.documentElement.style.getPropertyValue('--composer-clear')).toBe('76px');
+    act(() => root.render(<div />));
+    above.remove();
+    rect.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });
