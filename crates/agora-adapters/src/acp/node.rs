@@ -2,6 +2,65 @@
 
 use super::*;
 
+// ADR-0199. Recheck the file at delivery, including after a wait in the prompt queue.
+// Do not forward a partial message when any of its images is missing or changed.
+pub(super) fn checked_images(value: &Value) -> Option<Vec<crate::host::PromptImage>> {
+    let images = value.as_array()?;
+    if images.len() > 6 {
+        return None;
+    }
+    let mut budget = 32 * 1024 * 1024u64;
+    let mut checked = Vec::new();
+    for raw in images {
+        let image: crate::host::PromptImage = serde_json::from_value(raw.clone()).ok()?;
+        if image.size > 8 * 1024 * 1024
+            || !matches!(
+                image.mime.as_str(),
+                "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+            )
+        {
+            return None;
+        }
+        budget = budget.checked_sub(image.size)?;
+        checked.push(image);
+    }
+    Some(checked)
+}
+
+fn image_blocks(value: &Value) -> Option<Vec<Value>> {
+    use agora_platform::{ConfinedDir, EntryKind};
+    use std::io::Read;
+    let mut blocks = Vec::new();
+    for image in checked_images(value)? {
+        let folder = image.path.parent()?;
+        // The confined bridge can open only its own folder, not its parent.
+        let dir = ConfinedDir::open_root(folder).ok()?;
+        if dir.real_path().ok()? != folder {
+            return None;
+        }
+        let name = image.path.file_name()?;
+        let entry = dir.entry(name).ok()??;
+        if entry.kind != EntryKind::File || entry.links != 1 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        dir.open_read(name)
+            .ok()?
+            .take(image.size + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 != image.size
+            || ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref() != image.digest
+        {
+            return None;
+        }
+        let mut block = json!({"type":"image","mimeType":image.mime});
+        block["data"] = Value::String(agora_protocol::sshsig::base64_encode(&bytes));
+        blocks.push(block);
+    }
+    Some(blocks)
+}
+
 impl<W: Write> Bridge<W> {
     /// A request or notification from the node.
     pub(super) fn handle_node(&mut self, msg: &Value) -> io::Result<ControlFlow<Option<Value>>> {
@@ -95,6 +154,44 @@ impl<W: Write> Bridge<W> {
                     }
                     return Ok(ControlFlow::Continue(()));
                 };
+                let refuse = |me: &mut Self, code: i64, reason: &str| {
+                    if let Some(id) = &id {
+                        me.send_node(&json!({
+                            "jsonrpc":"2.0", "id":id,
+                            "error":{"code":code,"message":reason,"data":{"code":reason}}
+                        }))?;
+                    }
+                    Ok::<_, io::Error>(ControlFlow::Continue(()))
+                };
+                let mut prompt = vec![json!({"type":"text","text":text})];
+                let image = params.get("images").is_some();
+                if let Some(images) = params.get("images") {
+                    // File reads and encoding run here on the dispatcher. Refuse before doing that
+                    // bounded work when the writer already has a line waiting.
+                    if !self.agent.ready_for_image() {
+                        return refuse(self, -32603, "adapter.busy");
+                    }
+                    let Some(blocks) = self.image_prompts.then(|| image_blocks(images)).flatten()
+                    else {
+                        return refuse(self, -32602, "adapter.image_unavailable");
+                    };
+                    prompt.extend(blocks);
+                }
+                let mut request = json!({"sessionId":sid});
+                request["prompt"] = Value::Array(prompt);
+                // A failed enqueue never counts as delivery. A broken pipe also reports the
+                // agent exit separately through the normal exit path.
+                if !self.try_ask_agent(
+                    "session/prompt",
+                    request,
+                    Waiting::Prompt {
+                        cancelling: false,
+                        superseded: false,
+                    },
+                    image,
+                ) {
+                    return refuse(self, -32603, "adapter.busy");
+                }
                 done(self)?;
                 self.said = false;
                 self.turn_mark = self.stderr.lock().unwrap_or_else(|e| e.into_inner()).total;
@@ -115,14 +212,6 @@ impl<W: Write> Bridge<W> {
                         *superseded = true;
                     }
                 }
-                self.ask_agent(
-                    "session/prompt",
-                    json!({"sessionId": sid, "prompt": [{"type": "text", "text": text}]}),
-                    Waiting::Prompt {
-                        cancelling: false,
-                        superseded: false,
-                    },
-                );
             }
             // t-606: sign the agent in with an agent method it listed, before `session/start`. A terminal method is the node's to run,
             // never `authenticate` (ACP); an id the agent did not list is refused too.

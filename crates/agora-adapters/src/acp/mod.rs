@@ -55,7 +55,9 @@ const INPUT_QUEUE: usize = 8;
 const AGENT_WRITE_QUEUE: usize = 64;
 /// The most bytes waiting in the writer queue (ADR-0022). Commands are small, but a prompt line can be up to `MAX_LINE`, so the
 /// queue also stops at this many bytes; one line over the budget is still accepted when the queue is empty. Worst case memory of
-/// the writer: this budget (or one `MAX_LINE` line if larger) queued, plus the line being written, which is at most `MAX_LINE`.
+/// the writer: this budget and one image line queued, plus the line being written. Only ADR-0199 expands a node
+/// prompt beyond MAX_LINE, by ~43 MiB of base64 plus six headers per image prompt. The writer
+/// can hold two such lines (one in flight), in addition to the ordinary 8 MiB queue.
 const AGENT_WRITE_BYTES: usize = 8 * 1024 * 1024;
 /// How long agent text chunks are joined into one chat item.
 const JOIN: Duration = Duration::from_millis(150);
@@ -217,6 +219,13 @@ fn write_line<W: Write>(w: &mut W, v: &Value) -> io::Result<()> {
 
 /// The agent's stdin as the bridge writes it: a line is written, then flushed (queued, for the writer thread).
 trait AgentInput: Write {
+    fn ready_for_image(&self) -> bool {
+        true
+    }
+    fn flush_image(&mut self) -> io::Result<()> {
+        self.flush()
+    }
+
     /// ADR-0101 (Codex review of PR #1007): queues what was written since the last flush, as `flush` does, and has its outcome reported
     /// as [`Ev::Written`]`(token, ok)` once it was written to the agent and flushed (or could not be). `Ok(false)`: this input writes
     /// before it returns (a buffer in tests), so success means the line was given to the agent and nothing is reported.
@@ -227,13 +236,13 @@ trait AgentInput: Write {
 
 impl AgentInput for io::Sink {}
 
-/// A queued line and its report token (0: not reported).
-type Queued = (Box<[u8]>, u64);
+/// A queued line, its report token (0: not reported) and its charge against the ordinary queue.
+type Queued = (Box<[u8]>, u64, usize);
 
 struct AgentWriter {
     line: Vec<u8>,
     pending: SyncSender<Queued>,
-    /// Bytes queued and not yet taken by the writer thread.
+    /// Ordinary byte charges plus one for a queued image prompt.
     queued: Arc<AtomicUsize>,
     /// Set by the writer thread once a write failed: nothing more is queued, and every line still queued is reported failed.
     broken: Arc<AtomicBool>,
@@ -250,8 +259,8 @@ impl AgentWriter {
         std::thread::spawn(move || {
             // Runs until the bridge lets the writer go. After a failed write nothing more is written; the lines still queued are only
             // reported (so no answer waits for an outcome that never comes).
-            while let Ok((line, token)) = lines.recv() {
-                taken.fetch_sub(line.len(), Ordering::SeqCst);
+            while let Ok((line, token, charge)) = lines.recv() {
+                taken.fetch_sub(charge, Ordering::SeqCst);
                 let ok = !failed.load(Ordering::SeqCst)
                     && stdin.write_all(&line).and_then(|()| stdin.flush()).is_ok();
                 if !ok {
@@ -271,19 +280,21 @@ impl AgentWriter {
         }
     }
 
-    fn queue(&mut self, token: u64) -> io::Result<()> {
+    fn queue(&mut self, token: u64, image: bool) -> io::Result<()> {
         let line = std::mem::take(&mut self.line).into_boxed_slice();
         if self.broken.load(Ordering::SeqCst) {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
-        let len = line.len();
+        // ADR-0199: one bounded image line may enter only an empty queue. Charge one byte as
+        // its occupied slot, leaving the ordinary budget available for cancel and approval replies.
+        let len = if image { 1 } else { line.len() };
         // Only this thread adds, so the check cannot race another add; the writer thread only subtracts.
         let held = self.queued.load(Ordering::SeqCst);
-        if held > 0 && held.saturating_add(len) > AGENT_WRITE_BYTES {
+        if held > 0 && (image || held.saturating_add(len) > AGENT_WRITE_BYTES) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         self.queued.fetch_add(len, Ordering::SeqCst);
-        self.pending.try_send((line, token)).map_err(|error| {
+        self.pending.try_send((line, token, len)).map_err(|error| {
             self.queued.fetch_sub(len, Ordering::SeqCst);
             match error {
                 TrySendError::Full(_) => io::ErrorKind::WouldBlock,
@@ -301,13 +312,20 @@ impl Write for AgentWriter {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.queue(0)
+        self.queue(0, false)
     }
 }
 
 impl AgentInput for AgentWriter {
+    fn ready_for_image(&self) -> bool {
+        self.queued.load(Ordering::SeqCst) == 0
+    }
+    fn flush_image(&mut self) -> io::Result<()> {
+        self.queue(0, true)
+    }
+
     fn flush_reported(&mut self, token: u64) -> io::Result<bool> {
-        self.queue(token).map(|()| true)
+        self.queue(token, false).map(|()| true)
     }
 }
 
@@ -706,6 +724,7 @@ struct Bridge<W: Write> {
     /// The agent takes stdio MCP servers in `session/new` and `session/load`. ACP requires every agent to, so this is true unless
     /// the agent's `initialize` says `mcpCapabilities.stdio: false`.
     mcp_stdio: bool,
+    image_prompts: bool,
     /// ADR-0092 decision 4 (t-591): the sign-in methods the agent's `initialize` listed (`authMethods`), said to the node when the agent
     /// answers its new session with `auth_required` ([`Self::sign_in_required`]).
     sign_in: Vec<SignIn>,
@@ -944,10 +963,31 @@ impl<W: Write> Bridge<W> {
     }
 
     fn ask_agent(&mut self, method: &str, params: Value, waiting: Waiting) {
+        self.try_ask_agent(method, params, waiting, false);
+    }
+
+    fn try_ask_agent(
+        &mut self,
+        method: &str,
+        params: Value,
+        waiting: Waiting,
+        image: bool,
+    ) -> bool {
         self.next += 1;
-        self.waiting.insert(self.next, waiting);
-        let line = json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
-        self.send_agent(&line);
+        let mut line = json!({"jsonrpc": "2.0", "id": self.next, "method": method});
+        line["params"] = params;
+        let sent = if image {
+            !self.agent_writer_full
+                && writeln!(self.agent, "{line}")
+                    .and_then(|()| self.agent.flush_image())
+                    .is_ok()
+        } else {
+            self.send_agent(&line)
+        };
+        if sent {
+            self.waiting.insert(self.next, waiting);
+        }
+        sent
     }
 
     fn tell_agent(&mut self, method: &str, params: Value) {
@@ -1383,6 +1423,9 @@ impl<W: Write> Bridge<W> {
             "set_mode",
             "set_model",
         ];
+        if self.image_prompts {
+            c.push("prompt_images");
+        }
         if self.rich.on {
             c.extend([
                 "thought",
@@ -1470,6 +1513,7 @@ where
         initialized: false,
         can_load: false,
         mcp_stdio: true,
+        image_prompts: false,
         sign_in: Vec::new(),
         sign_in_node: false,
         agent_argv: agent.to_vec(),

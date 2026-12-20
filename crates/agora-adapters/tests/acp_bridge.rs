@@ -2125,3 +2125,37 @@ fn a_node_without_rich_chat_sees_no_config_options() {
     );
     assert_eq!(refused["error"]["data"]["code"], "adapter.option_refused");
 }
+
+#[test]
+fn acp_image_child() {
+    if !edge_child_requested("acp_image_child") {
+        return;
+    }
+    std::env::set_var("AGORA_FAKE_ACP_IMAGE", "1");
+    println!();
+    let _ = agora_fake_agent::acp::run(std::io::stdin().lock(), &mut std::io::stdout().lock());
+}
+
+#[test]
+fn image_prompt_crosses_the_bridge_as_an_acp_block() {
+    let mut n = Node::start_with("acp_image_child");
+    let init = n.call("initialize", json!({"protocolGeneration":1}));
+    assert!(init["result"]["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("prompt_images")));
+    n.call("session/start", json!({"projectRoot":".","worktree":"."}));
+    let dir = std::env::temp_dir().join(format!("fake-acp-image-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let dir = agora_platform::ConfinedDir::open_root(&dir)
+        .unwrap()
+        .real_path()
+        .unwrap();
+    let path = dir.join("image.gif");
+    std::fs::write(&path, b"GIF89a").unwrap();
+    let result=n.call("session/prompt",json!({"sessionId":"acp-s1","text":"image-check","source":"INPUT_SOURCE_USER",
+        "images":[{"path":path,"mime":"image/gif","size":6,"digest":ring::digest::digest(&ring::digest::SHA256,b"GIF89a").as_ref()}]}));
+    assert!(result.get("result").is_some());
+    n.wait(|m| m["method"] == "chat/append" && m["params"]["text"]["text"] == "image-ok");
+    std::fs::remove_dir_all(dir).unwrap();
+}

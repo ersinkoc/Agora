@@ -474,6 +474,10 @@ impl<W: Write> Bridge<W> {
                                 .pointer("/result/agentCapabilities/loadSession")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false);
+                            self.image_prompts = msg
+                                .pointer("/result/agentCapabilities/promptCapabilities/image")
+                                .and_then(Value::as_bool)
+                                == Some(true);
                             self.mcp_stdio = msg
                                 .pointer("/result/agentCapabilities/mcpCapabilities/stdio")
                                 .and_then(Value::as_bool)

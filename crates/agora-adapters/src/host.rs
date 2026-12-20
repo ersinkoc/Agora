@@ -627,7 +627,37 @@ pub struct Caller {
     next_id: Arc<AtomicU64>,
 }
 
+/// ADR-0199. Only a node-generated path and bounded metadata cross the adapter pipe.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PromptImage {
+    pub path: std::path::PathBuf,
+    pub size: u64,
+    pub mime: String,
+    pub digest: [u8; 32],
+}
+
 impl Caller {
+    pub fn prompt_images(
+        &self,
+        session: &str,
+        text: &str,
+        images: &[PromptImage],
+        timeout: Duration,
+    ) -> Result<(), HostError> {
+        self.call(
+            "session/prompt",
+            json!({"sessionId":session,"text":text,"images":images,"source":"INPUT_SOURCE_USER"}),
+            timeout,
+        )
+        .map(drop)
+        .map_err(|e| match &e {
+            HostError::Rpc {
+                data: Some(data), ..
+            } if data["code"] == "adapter.busy" => HostError::Busy,
+            _ => e,
+        })
+    }
+
     /// A request and its answer. Fails with `Exited` if the adapter dies first.
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HostError> {
         self.call_inner(method, params, timeout, None)

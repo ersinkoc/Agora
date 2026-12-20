@@ -265,8 +265,22 @@ user and never reported as `blocked`, so the node cannot read it as the start of
 Node → bridge → agent: `session/start` → `session/new` (or `session/load` when the agent said it can and a resume id is known),
 with the node's `mcpServers` (the agent's mesh server) as ACP stdio servers `{name, command, args, env: []}` (at most 16; an entry
 without a name or command, or with an argument that is not a string, is dropped). ACP requires every agent to take stdio servers, so
-they are always sent unless the agent's `initialize` says `agentCapabilities.mcpCapabilities.stdio: false`;
-`session/prompt` → `session/prompt` with one text block. `session/cancel` sends the ACP `session/cancel` notification. The bridge
+they are always sent unless the agent's `initialize` says `agentCapabilities.mcpCapabilities.stdio: false`.
+
+Under ADR-0199 the bridge advertises `prompt_images` to the node only when ACP initialization reports
+`agentCapabilities.promptCapabilities.image = true`. For this capability the node may add `images` to a user
+`session/prompt`. Each entry carries a node-generated local path, size in bytes, detected MIME type (`mime`) and a
+32-byte SHA-256 digest (`digest` as a byte array). The bridge checks all files again before accepting the prompt.
+It sends the text block followed by one ACP image block per file, with `mimeType` and base64 `data`. Only the
+agent-facing line grows with the image bytes, bounded by six images of at most 8 MiB each and 32 MiB in total.
+Without the capability the node sends the paths as text. Ordinary prompts and an empty image list have one text block.
+The dispatcher reads and encodes the files before acknowledging delivery to the writer queue. Allow roughly three
+times the image bytes for the read buffer, encoded blocks and serialized line. A pending line delays an image prompt
+(`adapter.busy`, retry after the queue drains). A queued image leaves room for cancellations and permission answers.
+The bridge also answers `adapter.busy` when an ordinary prompt cannot enter the writer queue.
+A missing or changed file refuses the entire prompt with `adapter.image_unavailable`.
+
+`session/cancel` sends the ACP `session/cancel` notification. The bridge
 replies `cancelled` to pending ACP permission requests and to requests that arrive before the cancelled turn completes. A pending
 permission request the bridge drops for any other reason (the turn's last prompt was answered, the session changed) is answered
 `cancelled` too, so the agent never waits for an answer that cannot come.

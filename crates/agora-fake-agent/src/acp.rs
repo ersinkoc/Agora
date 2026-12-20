@@ -1,6 +1,7 @@
 //! A fake ACP agent (L2): speaks the Agent Client Protocol over stdio so the bridge can be tested end to end without a real agent.
 //!
 //! Prompts (the text of `session/prompt`):
+//! - `image-check`: with AGORA_FAKE_ACP_IMAGE, advertise image input and confirm the test GIF reached the agent.
 //! - `ask`: sends `session/request_permission`, waits for the client's answer, says `allowed` or `denied`, and finishes the turn.
 //! - `ask-kinds K1,K2,...` (ADR-0101): asks with one option per kind (id = the kind as written, so `allow_always2` is a second
 //!   `allow_always`; name `Name of K`), says `selected:<optionId>` or `cancelled`, and finishes.
@@ -324,6 +325,9 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
                 let mut caps = json!({"loadSession": load_session});
+                if std::env::var_os("AGORA_FAKE_ACP_IMAGE").is_some() {
+                    caps["promptCapabilities"] = json!({"image":true});
+                }
                 if std::env::var_os("AGORA_FAKE_ACP_NO_STDIO_MCP").is_some() {
                     caps["mcpCapabilities"] = json!({"stdio": false});
                 }
@@ -526,6 +530,16 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     .to_string();
                 let mut stop = "end_turn";
                 match text.as_str() {
+                    "image-check" if std::env::var_os("AGORA_FAKE_ACP_IMAGE").is_some() => {
+                        let ok = params["prompt"][1]
+                            == json!({"type":"image","mimeType":"image/gif","data":"R0lGODlh"});
+                        let result = if ok { "image-ok" } else { "image-missing" };
+                        update(
+                            out,
+                            &session,
+                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":result}}),
+                        )?;
+                    }
                     "crash" => std::process::exit(3),
                     "crash-loud" => {
                         eprintln!(

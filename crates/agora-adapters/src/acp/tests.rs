@@ -17,6 +17,7 @@ fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
         initialized: true,
         can_load: false,
         mcp_stdio: true,
+        image_prompts: false,
         sign_in: Vec::new(),
         sign_in_node: false,
         agent_argv: Vec::new(),
@@ -1040,7 +1041,7 @@ fn a_decision_the_bridge_cannot_deliver_is_refused() -> Result<(), Box<dyn std::
         b.out.clear();
         let (pending, rx) = std::sync::mpsc::sync_channel(1);
         let queued = if full {
-            pending.try_send((Box::from(&b"pending\n"[..]), 0))?;
+            pending.try_send((Box::from(&b"pending\n"[..]), 0, 8))?;
             Some(rx)
         } else {
             drop(rx);
@@ -1988,4 +1989,121 @@ mod sign_in_command {
         let agent = &sign_in_methods(Some(&json!([{"id": "a", "name": "A"}])))[0];
         assert!(!agent.terminal && agent.args.is_none());
     }
+}
+
+#[test]
+fn image_prompts_require_advertised_support_and_intact_files() -> std::io::Result<()> {
+    use serde_json::json;
+    let (mut bridge, sent) = bridge_with_agent()?;
+    let dir = std::env::temp_dir().join(format!("fake-image-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let dir = agora_platform::ConfinedDir::open_root(&dir)?.real_path()?;
+    let path = dir.join("image.gif");
+    std::fs::write(&path, b"GIF89a")?;
+    let request = json!({"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{
+        "text":"look","images":[{"path":path,"mime":"image/gif","size":6,
+             "digest":ring::digest::digest(&ring::digest::SHA256,b"GIF89a").as_ref()}]}});
+    let _ = bridge.handle_node(&request)?;
+    assert!(sent.take().is_empty());
+    bridge.waiting.insert(
+        23,
+        super::Waiting::Initialize {
+            node_id: serde_json::Value::Null,
+        },
+    );
+    bridge.handle_agent(
+        &json!({"id":23,"result":{"agentCapabilities":{"promptCapabilities":{"image":true}}}}),
+    )?;
+    assert!(bridge.capabilities().contains(&"prompt_images"));
+    let _ = bridge.handle_node(&request)?;
+    let messages = sent.take();
+    assert_eq!(
+        messages[0]["params"]["prompt"],
+        json!([{"type":"text","text":"look"},{"type":"image","mimeType":"image/gif","data":"R0lGODlh"}])
+    );
+    let mut check = |other: &std::path::Path| -> std::io::Result<()> {
+        let mut bad = request.clone();
+        bad["params"]["images"][0]["path"] = json!(other);
+        let _ = bridge.handle_node(&bad)?;
+        assert!(sent.take().is_empty());
+        Ok(())
+    };
+    let hard = dir.join("hard.gif");
+    std::fs::hard_link(&path, &hard)?;
+    check(&path)?;
+    check(&hard)?;
+    std::fs::remove_file(hard)?;
+    check(&dir.join("missing.gif"))?;
+    std::fs::create_dir(dir.join("directory.gif"))?;
+    check(&dir.join("directory.gif"))?;
+    std::fs::write(&path, b"GIF89a!")?;
+    check(&path)?;
+    std::fs::write(&path, b"GIF89a")?;
+    let link = dir.join("linked.gif");
+    if agora_platform::symlink_file(&path, &link).is_ok() {
+        check(&link)?;
+    }
+    let alias = dir.join("alias");
+    if agora_platform::link_dir(&dir, &alias).is_ok() {
+        check(&alias.join("image.gif"))?;
+    }
+    std::fs::write(&path, b"GIF87a")?;
+    let _ = bridge.handle_node(&request)?;
+    assert!(sent.take().is_empty());
+    std::fs::remove_dir_all(dir)
+}
+
+#[test]
+fn a_slow_agent_can_retry_an_image_after_the_writer_drains() -> std::io::Result<()> {
+    use serde_json::json;
+    use std::sync::atomic::Ordering;
+    let mut b = bridge_in_session()?;
+    b.image_prompts = true;
+    let (pending, rx) = sync_channel(4);
+    let queued = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    b.agent = Box::new(super::AgentWriter {
+        line: Vec::new(),
+        pending,
+        queued: queued.clone(),
+        broken: Default::default(),
+    });
+    assert!(b.send_agent(&json!({"method":"session/cancel"})));
+    let dir = std::env::temp_dir().join(format!("slow-acp-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let dir = agora_platform::ConfinedDir::open_root(&dir)?.real_path()?;
+    let path = dir.join("image.gif");
+    let mut bytes = vec![0; 7 * 1024 * 1024];
+    bytes[..6].copy_from_slice(b"GIF89a");
+    std::fs::write(&path, &bytes)?;
+    let req = json!({"id":85,"method":"session/prompt","params":{"text":"look","images":[{"path":path,"size":bytes.len(),"mime":"image/gif","digest":ring::digest::digest(&ring::digest::SHA256,&bytes).as_ref()}]}});
+    let _ = b.handle_node(&req)?;
+    assert!(!b.agent_writer_full);
+    assert!(String::from_utf8_lossy(&b.out).contains("adapter.busy"));
+    assert!(b.waiting.is_empty());
+    assert!(rx.try_recv().is_ok());
+    queued.store(0, Ordering::SeqCst);
+    let _ = b.handle_node(&req)?;
+    assert!(b.send_agent(&json!({"method":"session/cancel"})));
+    assert!(rx
+        .try_recv()
+        .is_ok_and(|msg| msg.0.len() > super::AGENT_WRITE_BYTES));
+    assert!(!b.agent_writer_full);
+    std::fs::remove_dir_all(dir)
+}
+
+#[test]
+fn image_metadata_bounds_are_checked_before_opening_files() {
+    use super::node::checked_images;
+    use serde_json::json;
+    let mib = 1024 * 1024;
+    let mut image = json!({"mime":"image/png","size":8*mib,"digest":vec![0;32],"path":"test.png"});
+    assert!(checked_images(&json!([])).is_some_and(|v| v.is_empty()));
+    assert!(checked_images(&json!(vec![&image; 4])).is_some_and(|v| v.len() == 4));
+    assert!(checked_images(&json!(vec![&image; 5])).is_none());
+    image["size"] = json!(8 * mib + 1);
+    assert!(checked_images(&json!([image])).is_none());
+    image["size"] = json!(6);
+    assert!(checked_images(&json!(vec![&image; 7])).is_none());
+    image["mime"] = json!("image/svg+xml");
+    assert!(checked_images(&json!([image])).is_none());
 }
