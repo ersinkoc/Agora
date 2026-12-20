@@ -117,6 +117,11 @@ pinch zoom stays on.
    - **3D Office**.
    - **Settings** (`#/device`).
    - **Start an agent**, **Preview** (with "New suggestion" while it has one) and **Lock**, where this window offers them.
+   - An agent not on screen that asked to open an address (ADR-0196 (C), t-11886), as the window's More ⋯ lists it, in a list of
+     its own under "Asked to open an address" after the places, with Lock still last: the agent's name with the host under it,
+     newest first, three and then a row counting the rest that opens Agents. A row brings the agent,
+     whose line has Open; More never opens an address. The ⋯ has the window's dot and name ("More, an agent wants to open an
+     address", "More, a new preview suggestion", "More, 2 new") until More is seen; the phone counts what its own More listed.
 
    Search is not there a second time. Changes, Clipboard, Usage and the 3D Office go **Back to More**. Team chat and Machines left More
    for the bar. Some rows also have a second place, closer to where they're used:

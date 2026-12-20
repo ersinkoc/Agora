@@ -1775,6 +1775,7 @@ open-url-notice-failed = Adres açılamadı. Ajandan adresi yeniden açmasını 
 open-url-notice-dismiss = { $address } adresini açma önerisini kapat
 open-url-more-row = { $agent }, { $address } adresini açmak istiyor
 open-url-more-rest = { $count } ajan daha bir adres açmak istiyor
+open-url-more-heading = Adres açmak isteyenler
 open-url-notice-dismiss-all = { $count } adres açma önerisini kapat
 browser-notice-open = { $machine } makinesinde { $count ->
     [one] bir tarayıcı

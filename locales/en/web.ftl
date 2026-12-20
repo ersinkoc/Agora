@@ -1874,6 +1874,7 @@ open-url-more-rest = { $count ->
     [one] 1 more agent wants to open an address
    *[other] { $count } more agents want to open an address
 }
+open-url-more-heading = Asked to open an address
 open-url-notice-dismiss-all = Dismiss { $count } offers to open an address
 preview-others = Opened elsewhere
 preview-other-device = opened on another device

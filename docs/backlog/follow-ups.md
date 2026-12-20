@@ -53,9 +53,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A tool asked for from outside the window stays unseen outside Agents** (t-11453, 2026-12-19). The palette's `tool.*` (and the
   tool requests of other parts) open a pane through `requestTool`, but Console's `runTools` does not go to the Agents place, so from
   Settings or Machines the pane opens where it is not drawn. Panel requests now go there (t-11453); tools should do the same.
-- **The phone's More does not say an open offer waits** (t-11453, agent-272's read, 2026-12-19). The window's More ⋯ lists an agent
-  not on screen that asked to open an address (ADR-0196, `components/Console.tsx`); the phone's `PhoneMore` (`phone/Phone.tsx`) has
-  only the Preview row's hint. Add the same rows and the dot's "new" once S7a's phone bar lands.
 - **A Team chat row's key can move when the oldest of a burst leaves** (8e33613a6, agent-249's read, 2026-12-19). A message carries no
   id in the window, so `messageKeys` keys it by time, sender and recipient (`msgKey`), and a later one with the same key `~2`, `~3`,
   counted from the oldest held. When the oldest of a burst in one millisecond leaves the held messages, its twins' keys move down one,

@@ -158,7 +158,9 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   font-weight: 600;
   letter-spacing: normal;
 }
+/* position: the ⋯ link's dot (t-11886) sits on its corner, as on the window's icon buttons. */
 .phone-iconbtn {
+  position: relative;
   display: inline-grid;
   place-items: center;
   flex: none;

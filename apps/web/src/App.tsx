@@ -142,6 +142,8 @@ import { catalogAskFor, setCatalogSource } from './themes/catalog';
 import { promptLaunch, sharedSourceFor, type PromptSelection } from './net/share';
 import { useKnownKinds } from './app/useKnownKinds';
 import { usePreviews } from './app/usePreviews';
+import { publishMoreNews } from './phone/moreNews';
+import type { OpenUrlOffer } from './net/openUrl';
 import { BOUND_PREVIEW_FEEDBACK } from './net/previewFeedback';
 import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
@@ -255,6 +257,9 @@ const demoSessionsOf = async (kind: string) => {
 // Its folders: docs has changed its project identity (a second choice under the folder), Downloads and notes are not Git folders.
 const demoInspect = async (path: string) => ({ path, projectId: 'demo', gitRoot: /\/(Downloads|notes)$/.test(path) ? '' : path, branch: 'main', portable: false,
   ...(path.endsWith('/docs') ? { previousProjectId: 'demo-before' } : {}) });
+
+// No offers: one array, so the phone's store sees no change while there are none (t-11886).
+const NO_OFFERS: readonly OpenUrlOffer[] = [];
 
 export function App() {
   const language = useSyncExternalStore(subscribeLanguage, getLanguage);
@@ -1106,6 +1111,10 @@ export function App() {
   const previewContext = JSON.stringify([consoleProject?.id, hash === PHONE_PREVIEW ? previewFrom.current.hash : inPlace ? '#/' : hash || '#/']);
   const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes, link === 'live' && hubCapabilities.includes(BOUND_PREVIEW_FEEDBACK), previewContext);
   const previews = livePreviews ?? (hub || !demo ? undefined : { state: demo.demoPreviewState, actions: demo.demoPreviewActions, machines: demo.demoMachines });
+  // t-11886: the phone's More and its ⋯ link say what the window's More ⋯ says (phone/moreNews.ts).
+  const offersNow = previews?.state.offers;
+  const previewUnseenNow = !!previews?.state.unseen;
+  useEffect(() => { publishMoreNews(offersNow ?? NO_OFFERS, previewUnseenNow); }, [offersNow, previewUnseenNow]);
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same
   // on all their devices; read again whenever the window comes back into view (another device may have changed them).

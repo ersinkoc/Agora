@@ -192,6 +192,36 @@ try {
   await page.waitForFunction(() => /^#\/agents/.test(window.location.hash));
   console.log('ok   with four agents asking, More lists three and a row counting the fourth, which opens Agents');
 
+  // The phone (t-11886): its More says what the window's says. The phone counts what its own More listed, so its ⋯ has the dot; More
+  // lists three agents and a row counting the fourth; seeing More puts the dot out while the rows stay; a row brings the agent.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${stack.origin}/#/`);
+  await page.locator('.phone').first().waitFor();
+  const phoneMore = page.locator('[data-phone-more-link]').first();
+  await page.locator('[data-phone-more-link] [data-open-new]').first().waitFor();
+  assert.match(await phoneMore.getAttribute('aria-label'), /^More, (an agent wants to open an address|2 new)$/);
+  await shoot('phone-more-dot');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await shoot('phone-more-dot-320');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await phoneMore.click();
+  const phoneRows = page.locator('[data-phone-more-offers] [data-more-offer]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-phone-more-offers] [data-more-offer]').length === 3);
+  await page.locator('[data-phone-more-offers] [data-more-offers-rest]').filter({ hasText: '1 more agent wants to open an address' }).waitFor();
+  assert.match(await phoneRows.first().getAttribute('aria-label'), /^shell · \S+ wants to open auth\.example\.com$/);
+  await shoot('phone-more');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await shoot('phone-more-320');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${stack.origin}/#/`);
+  await phoneMore.waitFor();
+  assert.equal(await page.locator('[data-phone-more-link] [data-open-new]').count(), 0, 'More was seen: the dot is out');
+  await phoneMore.click();
+  await phoneRows.first().click();
+  await page.waitForFunction(() => /^#\/agent\//.test(window.location.hash));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log('ok   on a phone, More has the dot, lists three agents and counts the fourth, and a row brings the agent');
+
   // The hub never kept the address's query: not in its log, not in its files.
   assert.deepEqual(holding(stack.hubDir, SECRET).concat(holding(logDir, SECRET)), [], 'the hub keeps no address');
   assert.deepEqual(errors, []);
