@@ -69,6 +69,10 @@ a grant; `agora service install` offers it on such a machine; the per-OS unit is
   serving hub until a takeover imports it;
 - keeps nothing secret of the hub, and shows in `agora status` as "standby: N s behind" or "standby: not connected (since …)".
 
+A stop request interrupts a pending connection as well as an active replication stream. If the old hub accepts
+a connection but never replies, stopping the standby for shutdown or takeover need not wait for the connection
+attempt to time out (t-11919).
+
 **When the owner withdraws the grant** (the same card, or `agora hub standby withdraw MACHINE`; an owner-signed
 `StandbyGrantWithdrawn`), the hub ends the standby's connection with it and refuses the next one (`hub.standby_not_allowed`). A standby
 given the **signed withdrawal** (on its connection, or in the record of grants it fetches when refused) checks the signature against

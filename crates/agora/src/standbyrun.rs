@@ -1921,7 +1921,13 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path, hub_d
             }
         };
         write_state(dir, "connecting", &link.url);
-        let mut conn = match agora_node::uplink_client::open_conn(&link, "standby").await {
+        // A silent peer can keep the handshake pending past the supervisor's stop deadline.
+        // Honor the same stop request while connecting as while following the stream.
+        let opened = tokio::select! {
+            result = agora_node::uplink_client::open_conn(&link, "standby") => result,
+            () = stopped() => return,
+        };
+        let mut conn = match opened {
             Ok(c) => c,
             Err(e) => {
                 write_state(dir, "down", &format!("{e:?}"));

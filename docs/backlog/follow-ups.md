@@ -722,10 +722,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   retry, 1 of 888 tests failed in one round. That round's output was not kept, so the test and the cause are unknown; it may not have
   been the 3 s `Missing`. Five later rounds under the same load showed 0 of 888. If one fails again, keep the panic before calling
   it the deadline.
-- On blackview during t-10597 (2026-12-18, private build of d4f498400 with the hub and terminal changes, two test threads),
-  `agora` `tests/hub_takeover_standby.rs:697` (`a_standby_copy_takes_over_only_when_it_should`) failed once. The standby was
-  still running 10 seconds after the stop request. All four tests in the target passed serially on ce6103678 with the terminal
-  changes. Reproduce the delay before changing any timeout.
 - Seven tests failed once each in agent-42's first workspace-test pass on gmktec (`e4ce46439`, load 47 to 72 from runaway `ssh-add`) and
   passed alone. Checked on WHITE (agent-134, 2026-12-16), tests only, the test and busy threads pinned to one of 32 cores, 5 runs each:
   - `agora-adapters` `host::tests::a_flood_past_the_start_cap_fails_the_start` (`host.rs:2852`, `took 11 s` against 10 s): reproduced (48

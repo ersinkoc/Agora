@@ -1452,3 +1452,27 @@ fn a_standby_started_again_in_the_outage_does_not_take_over() {
     m.as_it_was(&out);
     assert!(!rig.won_file().exists());
 }
+
+/// Stop must interrupt a reconnect even when the old address accepts TCP but never answers.
+#[test]
+fn a_standby_stops_while_reconnecting_to_a_silent_hub() {
+    let rig = AutoRig::new("silent");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", rig.port)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut silent = None;
+    wait(
+        "the standby reconnecting",
+        Duration::from_secs(15),
+        || match listener.accept() {
+            Ok((socket, _)) => {
+                silent = Some(socket);
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(e) => panic!("accept: {e}"),
+        },
+    );
+    let (ok, out) = rig.m.agora(&["down"]);
+    drop(silent);
+    assert!(ok && !rig.m.standby_running(), "{out}");
+}
