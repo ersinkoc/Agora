@@ -1,0 +1,1 @@
+- In Turkish, an agent pane's head keeps the agent's name readable: its Restart and Stop, then its views, turn to icons earlier, since their Turkish words are longer.

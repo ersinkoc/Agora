@@ -1,0 +1,1 @@
+- A project's Overview keeps each agent's whole name in its Agents card: the agent's state is a coloured word under the name, beside its machine ("Laptop · Needs you"), and its shape at the row's end.

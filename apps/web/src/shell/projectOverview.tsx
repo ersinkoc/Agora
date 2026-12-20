@@ -4,7 +4,8 @@
 import { useMemo } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
-import { AgentAvatar, Card, KeyValue, ListRow, StatTile, StatusPill } from '../components/kit';
+import { AgentAvatar, Card, KeyValue, ListRow, StatTile, stateTone } from '../components/kit';
+import { Mark } from '../components/StateBadge';
 import { agentKindOf } from '../net/fleet';
 import { shortCount } from '../components/sessionChoice';
 import { needsAttention } from '../model';
@@ -50,8 +51,11 @@ export function ProjectOverview({ board, state, onNeeds, onOpen }: {
       <Card label={t('shell-place-agents')}>
         <h3 className="m-0 mb-2 text-sm font-semibold">{t('shell-place-agents')}</h3>
         {own.length === 0 ? <p className="m-0 text-sm text-muted">{t('project-overview-agents-empty')}</p>
+          // The 0.3.89 polish pass (the maintainer's yes, 2026-12-20): the state's word sits in the sub line, coloured, and its shape at the
+          // end, so a half-width card keeps the agent's whole name ("claude · amber", not "claude · …") in every language.
           : <div className="shell-list">{own.slice(0, 6).map((a) => <ListRow key={a.id} leading={<AgentAvatar accent={a.accent} kind={agentKindOf(a)} size="s" />}
-            label={visible(a.name)} sub={a.machine} meta={<StatusPill state={a.state} />} />)}</div>}
+            label={visible(a.name)} sub={<>{a.machine && <>{a.machine} · </>}<span className={`kit-word kit-tone-${stateTone(a.state)}`} data-project-agent-state="">{t(`state-${a.state}`)}</span></>}
+            meta={<span aria-hidden className={`kit-mark kit-tone-${stateTone(a.state)}`}><Mark state={a.state} /></span>} />)}</div>}
       </Card>
       <Card label={t('projects-tab-tasks')}>
         <h3 className="m-0 mb-2 text-sm font-semibold">{t('projects-tab-tasks')}</h3>

@@ -1164,6 +1164,16 @@
   .pane-head__word { max-width: 0; overflow: hidden; }
   .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
 }
+/* Turkish words for the views and actions are about 90 px longer (Değişiklikler, Yeniden başlat), so the same steps come about 6rem
+   earlier: at 46rem the name was cut to "sh…" while every word stayed (the 0.3.89 polish pass). */
+@container pane-head (max-width: 50rem) {
+  :lang(tr) [data-pane-restart] .pane-head__word, :lang(tr) [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
+  :lang(tr) [data-pane-restart], :lang(tr) [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
+}
+@container pane-head (max-width: 46rem) {
+  :lang(tr) .pane-head__word { max-width: 0; overflow: hidden; }
+  :lang(tr) .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
+}
 @container pane-head (max-width: 28rem) {
   .pane-head__machine { display: none; }
   .pane-head__machine + .pane-head__folder::before { content: none; }
@@ -1374,6 +1384,8 @@
   .kit-pill--bare { background: none; padding-inline: 0; }
   .kit-pill .state__mark { @apply size-2.5; }
   .kit-mark { @apply inline-flex flex-none items-center; color: var(--kit-fg); }
+  /* A state's word in its kit colour inside a line of text (a project's Agents card: "Laptop · Needs you"). */
+  .kit-word { color: var(--kit-fg); }
   .kit-mark .state__mark { @apply size-3; }
   /* Finished, not seen yet (main-window.md): the Finished green's tint and hairline as a small disc with the check, never amber and never a bar. */
   .unseen-mark { @apply inline-grid size-4 flex-none place-items-center rounded-full; background: var(--tint-finished); box-shadow: inset 0 0 0 1px var(--line-finished); color: var(--state-finished); }

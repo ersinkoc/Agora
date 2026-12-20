@@ -2,7 +2,8 @@
 // ADR-0024 Amendment C, S4: what a project's Overview and its list row count, read from the window's state.
 import { describe, expect, it } from 'vitest';
 import { demoAgents, demoApprovals, demoBoards } from '../fixtures';
-import { agentsOfProject, projectNeeds, reviewOf } from './projectOverview';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { agentsOfProject, ProjectOverview, projectNeeds, reviewOf } from './projectOverview';
 
 describe('what a project\'s Overview counts', () => {
   it('takes the agents whose folder is in the project, and the closed ones only when asked', () => {
@@ -26,5 +27,23 @@ describe('what a project\'s Overview counts', () => {
     const board = demoBoards.find((b) => b.projectId === 'demo-login');
     expect(board && reviewOf(board)).toBe(board?.tasks.filter((x) => x.status === 'review').length);
     expect(reviewOf({ tasks: [] })).toBe(0);
+  });
+});
+
+// The 0.3.89 polish pass (the maintainer's yes, 2026-12-20): an agent's state is a coloured word in its row's sub line and a shape at
+// its end, never a pill beside its name, so a half-width card keeps the whole name.
+describe('the Agents card of a project', () => {
+  it('says each agent\'s machine and state under its name, the state in its colour, and draws only its shape at the end', () => {
+    const board = demoBoards.find((b) => b.projectId === 'demo-login');
+    if (!board) throw new Error('the demo has the login-fix board');
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(<ProjectOverview board={board} state={{ fleet: demoAgents, approvals: demoApprovals, changed: [], now: Date.now() }} onNeeds={() => {}} onOpen={() => {}} />);
+    const card = host.querySelector('[aria-label="Agents"]');
+    if (!card) throw new Error('the Agents card');
+    const amber = [...card.querySelectorAll('.kit-row')].find((r) => r.querySelector('.kit-row__label')?.textContent === 'claude · amber');
+    expect(amber?.querySelector('.kit-row__sub')?.textContent).toBe('Laptop · Needs you');
+    expect(amber?.querySelector('[data-project-agent-state]')?.className).toContain('kit-tone-needs');
+    expect(amber?.querySelector('.kit-row__meta .kit-mark')?.getAttribute('aria-hidden')).toBe('true');
+    expect(card.querySelector('.kit-pill')).toBeNull();
   });
 });

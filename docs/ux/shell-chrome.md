@@ -230,7 +230,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   the pane's edges, and the card says the name on one line (`scripts/e2e-pane-composer.mjs` keeps two lines of a chat's log in six
   small panes). Someone who may not close the
   agent gets the views only. To leave room for the name, Restart and Stop use icons below 44rem and the view buttons use icons below
-  40rem. Their labels remain available to assistive technology and in tooltips. The views’ frame keeps its contents inside (t-4585).
+  40rem; in Turkish, whose words are longer, below 50rem and 46rem. Their labels remain available to assistive technology and in tooltips. The views’ frame keeps its contents inside (t-4585).
   In the window's main area (the Agents place; ADR-0024 Amendment B, S5) the head is not framed: it is the pane's own top, on the
   pane's surface, with the agent's name a step larger (16 px); the info row under it is a line of facts with no frame round it; the
   chosen view is a raised thumb that slides to the view picked; a project-first head's tint is the pane's top band. The tab in front
