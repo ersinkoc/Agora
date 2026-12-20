@@ -39,19 +39,21 @@ const tabbable = () => [...host.querySelectorAll<HTMLElement>('button, input, a[
 const actions = (id: string) => host.querySelector<HTMLElement>(`[data-agent-row="${id}"]`)?.parentElement?.querySelector<HTMLElement>('[data-agent-actions]');
 
 describe("an agent row's actions from the keyboard", () => {
-  it('Tab reaches the row, then its Rename, then its ⋯, then the next row', () => {
+  it('Tab reaches the row, then its Rename, then its ⋯, then its More, then the next row', () => {
     render();
     const order = tabbable();
     const at = (el: Element | null | undefined) => order.indexOf(el as HTMLElement);
     const row1 = host.querySelector('[data-agent-row="laptop/a1"]');
     const rename1 = host.querySelector('[data-agent-rename="laptop/a1"]');
     const more1 = actions('laptop/a1')?.querySelector('button[aria-haspopup="menu"]');
+    const more = host.querySelector('[data-agent-more="laptop/a1"]'); // t-11470: More joins the chip after ⋯; nothing before it moved
     const row2 = host.querySelector('[data-agent-row="laptop/a2"]');
     expect(more1?.getAttribute('aria-label')).toBe('Actions for claude · amber');
     expect([at(row1), at(rename1), at(more1), at(row2)].every(i => i >= 0)).toBe(true);
     expect(at(rename1)).toBe(at(row1) + 1);
     expect(at(more1)).toBe(at(rename1) + 1);
-    expect(at(row2)).toBe(at(more1) + 1);
+    expect(at(more)).toBe(at(more1) + 1);
+    expect(at(row2)).toBe(at(more) + 1);
   });
 
   it('shows them while the row has keyboard focus and while the ⋯ menu is open', () => {
@@ -69,5 +71,16 @@ describe("an agent row's actions from the keyboard", () => {
     const doc = readFileSync(join(__dirname, '../../../../docs/ux/main-window.md'), 'utf8');
     expect(doc).toContain('the pencil beside its row in the agent list (shown on hover or keyboard focus');
     expect(doc).toContain('in the **⋯** menu of its row in the agent list (shown on hover or keyboard focus');
+  });
+
+  it('Rename on the back leaves the name field with focus, not More', async () => {
+    render();
+    act(() => host.querySelector<HTMLButtonElement>('[data-agent-more="laptop/a1"]')?.click());
+    const rename = [...host.querySelectorAll<HTMLButtonElement>('[data-agent-back] [data-back-action]')].find(b => b.textContent === 'Rename');
+    expect(rename).toBeTruthy();
+    act(() => rename?.click());
+    await act(async () => { await new Promise(r => requestAnimationFrame(() => r(undefined))); });
+    expect(document.activeElement?.closest('[data-agent-naming]')).toBeTruthy();
+    expect(host.querySelector('[data-agent-back]')).toBeNull();
   });
 });

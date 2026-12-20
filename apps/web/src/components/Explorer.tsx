@@ -1,7 +1,8 @@
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useAgentMenu } from './agentMenu';
+import { useAgentMenu, useAgentPanel } from './agentMenu';
+import { AgentBack } from './AgentBack';
 import { mergeHandlers } from '../layout/ContextMenu';
 import { t } from '../i18n';
 import { NoAskBadge } from './NoAskBadge';
@@ -173,6 +174,18 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   }, [fleet, naming]);
   const startNaming = (id: string, place: CardPlace) => { namingDone.current = false; setNaming({ id, place }); };
   const agentMenu = useAgentMenu('row');
+  const agentPanel = useAgentPanel('row');
+  // The card turned to its back (More): one at a time, by id and place as naming is, and closed when its agent goes.
+  const [more, setMore] = useState<{ id: string; place: CardPlace } | undefined>();
+  useEffect(() => {
+    if (more !== undefined && !fleet.some((a) => !a.closed && a.id === more.id)) setMore(undefined);
+  }, [fleet, more]);
+  const isMore = (id: string, place: CardPlace) => more?.id === id && more.place === place;
+  const lessOf = (a: AgentTileModel, place: CardPlace, focus: boolean) => {
+    setMore(undefined);
+    if (focus) requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-agent-more]')]
+      .find((el) => el.dataset.agentMore === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
+  };
   const isNaming = (id: string, place: CardPlace) => naming?.id === id && naming.place === place;
   const endNaming = (a: AgentTileModel, place: CardPlace, value: string | undefined) => {
     if (namingDone.current) return; // Enter or Escape already ended it; the blur that follows does nothing
@@ -285,7 +298,10 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
-    {isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
+    {isMore(a.id, place) ? <AgentBack agent={a} id={`agent-back-${place}-${a.id}`} items={agentPanel(a, () => startNaming(a.id, place))}
+      {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
+      onLess={() => lessOf(a, place, true)} onGone={() => lessOf(a, place, false)} onDone={() => lessOf(a, place, false)} />
+    : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <input type="text" autoFocus defaultValue={a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
         aria-label={t('agent-rename-field', { name: visible(a.autoName ?? a.name) })} title={t('agent-rename-hint')}
@@ -342,9 +358,11 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
-    {!isNaming(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+    {!isNaming(a.id, place) && !isMore(a.id, place) && <span data-agent-actions className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />
+      <button type="button" className="ide-iconbtn size-6" data-agent-more={a.id} aria-expanded="false" aria-controls={`agent-back-${place}-${a.id}`} onClick={() => setMore({ id: a.id, place })}
+        aria-label={t('agent-more-for', { name: visible(a.name) })} title={t('agent-more')}><Icon name="chevronDown" className="size-3.5" /></button>
     </span>}
     </div>
     {session?.notice && <p role="status" className="m-0 px-2 text-xs text-muted">{session.notice}</p>}

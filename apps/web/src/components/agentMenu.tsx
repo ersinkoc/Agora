@@ -38,6 +38,9 @@ export interface AgentMenuFacts {
   /** t-5511: the menu names its agent above its first row (its state dot and name), where the click that opened it may have been near
    *  another agent's (the 3D Office's scene and floor tags). */
   named?: boolean;
+  /** The card's back (t-11470): the same actions as a panel. It leaves out Show on board and Show machine (a click away in the list's group
+   *  head and the title bar) and takes no heading. */
+  panel?: boolean;
 }
 
 /** What ended the agent offers to do again: resume it, start it again, or stop its old process first (as its row's button). */
@@ -56,8 +59,8 @@ export function agentMenuItems(a: AgentTileModel, f: AgentMenuFacts): MenuItem[]
     f.leader,
     restart && { label: t(RESTART_LABEL[restart]), divider: !f.lastReply, run: () => actions.restart?.(a, restart) },
     f.canClose && !a.closed && { label: t('close-agent'), icon: 'close', danger: true, hint: t('agent-menu-asks-first'), run: () => closeAsk.ask(a.id, f.where) },
-    actions.showBoard && { label: t('agent-menu-show-board'), divider: true, run: () => actions.showBoard?.() },
-    actions.showMachine && !!a.machineId && { label: t('agent-menu-show-machine', { machine: visible(a.machine) }), run: () => actions.showMachine?.(a) },
+    !f.panel && actions.showBoard && { label: t('agent-menu-show-board'), divider: true, run: () => actions.showBoard?.() },
+    !f.panel && actions.showMachine && !!a.machineId && { label: t('agent-menu-show-machine', { machine: visible(a.machine) }), run: () => actions.showMachine?.(a) },
   ];
   const out = items.filter((x): x is MenuItem => !!x);
   // A divider never opens the list.
@@ -74,6 +77,16 @@ export function useAgentMenu(where: CloseAsk['where'], named = false) {
   const lastReply = useContext(LastReplyContext);
   return (a: AgentTileModel, rename?: () => void) => contextMenu(t('agent-actions', { name: visible(a.name) }),
     () => agentMenuItems(a, { actions, leader: leader?.(a), canClose, lastReply: !!lastReply?.offered(a), where, named, ...(rename ? { rename } : {}) }));
+}
+
+/** The items of an agent's menu as a list, for the card's back: `itemsFor(agent, rename?)`. */
+export function useAgentPanel(where: CloseAsk['where']) {
+  const leader = useContext(LeaderActionContext);
+  const actions = useContext(AgentMenuContext);
+  const canClose = !!useContext(CloseAgentContext);
+  const lastReply = useContext(LastReplyContext);
+  return (a: AgentTileModel, rename?: () => void) =>
+    agentMenuItems(a, { actions, leader: leader?.(a), canClose, lastReply: !!lastReply?.offered(a), where, panel: true, ...(rename ? { rename } : {}) });
 }
 
 /** Opens an agent's menu at a viewport point, for a part of the window that draws no element of its own for each agent: the 3D Office's

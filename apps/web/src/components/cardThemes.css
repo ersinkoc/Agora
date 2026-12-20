@@ -333,3 +333,15 @@
 .card-activity rect[data-busy] { fill: var(--text); }
 .card-activity line[data-track] { stroke: var(--border); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 @media (forced-colors: active) { .card-activity svg, .card-activity rect[data-busy] { fill: CanvasText; } }
+
+/* The back of a card (AgentBack.tsx): one card turns, no other card gets a 3D transform. Under reduced motion or the Motion setting the
+   duration token is 0 and it is at once. */
+.ide-card-back { display: grid; flex: 1; min-width: 0; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); animation: card-turn var(--duration-2) var(--ease-out); }
+.ide-card-back-head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-13); }
+.ide-card-back-facts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--text-muted); font-size: var(--text-12); }
+.ide-card-back-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
+.ide-card-back-actions > .ide-chip, .ide-card-back-danger > .ide-chip { display: flex; justify-content: flex-start; gap: var(--space-1); min-width: 0; min-height: 1.75rem; }
+.ide-card-back-danger { display: grid; }
+@container (max-width: 15rem) { .ide-card-back-actions { grid-template-columns: minmax(0, 1fr); } }
+@keyframes card-turn { from { opacity: 0; transform: perspective(40rem) rotateY(-90deg); } to { opacity: 1; transform: none; } }
+.ide-card-back-request { margin: 0; color: var(--state-needs-you); font-size: var(--text-12); overflow-wrap: anywhere; }
