@@ -36,22 +36,21 @@ fn output(cmd: &mut Command) -> std::process::Output {
     }
 }
 
-/// t-6564: a program a forked child still holds open for writing (another test thread's start, between its fork and its exec) starts
-/// once the child lets it go. The child here is held there on purpose; a plain `Command::output` fails with "text file busy" on Linux.
+/// Writes a copy of the program under test at `program` and has a child, forked by another thread while the file was still open for
+/// writing, hold that descriptor: it execs (and so lets it go) `ms` milliseconds after it was forked. Returns once it is forked and the
+/// file is closed here, with the thread that waits for it. Until it execs, a plain start of `program` fails with "text file busy" on
+/// Linux (t-6564).
 #[cfg(unix)]
-#[test]
-fn a_program_a_forked_child_still_holds_for_writing_starts_once_it_is_let_go() {
+fn copy_held_by_a_forked_child(
+    program: &Path,
+    ms: u64,
+) -> std::thread::JoinHandle<std::process::ExitStatus> {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
-    let dir = std::env::temp_dir().join(format!("agora-update-busy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let program = dir.join("agora-under-test");
-    let mut file = std::fs::File::create(&program).unwrap();
+    let mut file = std::fs::File::create(program).unwrap();
     file.write_all(&std::fs::read(AGORA).unwrap()).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A child forked by another thread while the file is open: it holds the descriptor until it execs, 800 ms later. It says so once
-    // it is forked (`spawn` itself returns only after the exec).
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // It says so once it is forked (`spawn` itself returns only after the exec).
     let (mut forked, said) = std::io::pipe().unwrap();
     let holder = std::thread::spawn(move || {
         use std::os::fd::{AsRawFd, FromRawFd};
@@ -63,7 +62,7 @@ fn a_program_a_forked_child_still_holds_for_writing_starts_once_it_is_let_go() {
             held.pre_exec(move || {
                 let mut said = std::mem::ManuallyDrop::new(std::fs::File::from_raw_fd(fd));
                 said.write_all(b"f")?;
-                std::thread::sleep(std::time::Duration::from_millis(800));
+                std::thread::sleep(std::time::Duration::from_millis(ms));
                 Ok(())
             });
         }
@@ -74,6 +73,19 @@ fn a_program_a_forked_child_still_holds_for_writing_starts_once_it_is_let_go() {
     let mut byte = [0u8; 1];
     forked.read_exact(&mut byte).unwrap();
     drop(file);
+    holder
+}
+
+/// t-6564: a program a forked child still holds open for writing (another test thread's start, between its fork and its exec) starts
+/// once the child lets it go. The child here is held there on purpose; a plain `Command::output` fails with "text file busy" on Linux.
+#[cfg(unix)]
+#[test]
+fn a_program_a_forked_child_still_holds_for_writing_starts_once_it_is_let_go() {
+    let dir = std::env::temp_dir().join(format!("agora-update-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("agora-under-test");
+    let holder = copy_held_by_a_forked_child(&program, 800);
     let out = output(Command::new(&program).arg("--version"));
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("Agora "));
@@ -1659,41 +1671,86 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
 /// so under umask 000 nobody else can put a link into it in between. Seen in the program's own `mkdir`, through strace where it runs.
 #[test]
 fn the_staging_folder_is_made_private_by_the_call_that_makes_it() {
-    if triple_and_ext().is_none() || Command::new("curl").arg("--version").output().is_err() {
+    let Some(dir) = staging_trace_dir("umask") else {
         return;
+    };
+    let program = dir.join("agora-under-test");
+    std::fs::copy(AGORA, &program).unwrap();
+    assert_staging_folder_made_private(&dir, &program);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// t-11887: the check above holds when the copy it runs is still held for writing by a child another test thread forked. strace then
+/// cannot start it ("text file busy") and ends with an error of its own, before the program made anything; the check waits for it to
+/// start, as [`output`] does for a direct start, instead of reading an empty trace (it failed so in full runs of this file).
+#[cfg(unix)]
+#[test]
+fn the_staging_folder_check_waits_for_a_copy_a_forked_child_still_holds() {
+    let Some(dir) = staging_trace_dir("umask-busy") else {
+        return;
+    };
+    let program = dir.join("agora-under-test");
+    let holder = copy_held_by_a_forked_child(&program, 800);
+    assert_staging_folder_made_private(&dir, &program);
+    assert!(holder.join().unwrap().success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A fresh folder for a strace run of `agora update`, or `None` where that proves nothing (no release for this platform, no curl, or
+/// strace cannot trace: not installed, not Linux, ptrace refused), which it says.
+fn staging_trace_dir(name: &str) -> Option<PathBuf> {
+    if triple_and_ext().is_none() || Command::new("curl").arg("--version").output().is_err() {
+        return None;
     }
-    // Where strace cannot trace (not installed, not Linux, ptrace refused) this proves nothing, and says so.
     if !Command::new("strace")
         .args(["-o", "/dev/null", "true"])
         .output()
         .is_ok_and(|o| o.status.success())
     {
         eprintln!("skipped: strace unavailable");
-        return;
+        return None;
     }
-    let dir = std::env::temp_dir().join(format!("agora-update-umask-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("agora-update-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    Some(dir)
+}
+
+/// Runs `program update` under umask 000 through strace, against a server that publishes nothing (so the update fails after making
+/// its folder), and checks every `mkdir` of its staging folder asks for 0700.
+fn assert_staging_folder_made_private(dir: &Path, program: &Path) {
     let port = serve(HashMap::new(), "9.9.9");
-    let program = dir.join("agora-under-test");
-    std::fs::copy(AGORA, &program).unwrap();
     let home = dir.join("home");
     let tmp = dir.join("tmp");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&tmp).unwrap();
     let trace = dir.join("trace");
-    let out = Command::new("sh")
-        .args(["-c", "umask 000; exec \"$@\"", "sh", "strace", "-f", "-o"])
-        .arg(&trace)
-        .args(["-e", "trace=mkdir,mkdirat"])
-        .arg(&program)
-        .args(["update", "--version", "9.9.9", "--release-url"])
-        .arg(format!("http://127.0.0.1:{port}/releases/download"))
-        .env("AGORA_HOME", &home)
-        .env("TMPDIR", &tmp)
-        .env("LC_ALL", "en_US.UTF-8")
-        .output()
-        .unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let out = loop {
+        let out = Command::new("sh")
+            .args(["-c", "umask 000; exec \"$@\"", "sh", "strace", "-f", "-o"])
+            .arg(&trace)
+            .args(["-e", "trace=mkdir,mkdirat"])
+            .arg(program)
+            .args(["update", "--version", "9.9.9", "--release-url"])
+            .arg(format!("http://127.0.0.1:{port}/releases/download"))
+            .env("AGORA_HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .unwrap();
+        // strace's own words when it could not start the program: its exec failed, the program never ran.
+        let busy = String::from_utf8_lossy(&out.stderr).contains("strace: exec: Text file busy");
+        if !busy || std::time::Instant::now() >= end {
+            break out;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("strace: exec:"),
+        "the program did not start: {stderr}"
+    );
     // Nothing is published here, so the update fails after making its folder.
     assert!(!out.status.success());
     let made: Vec<String> = std::fs::read_to_string(&trace)
@@ -1706,7 +1763,6 @@ fn the_staging_folder_is_made_private_by_the_call_that_makes_it() {
         !made.is_empty() && made.iter().all(|l| l.contains(", 0700)")),
         "{made:?}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// ADR-0019 Amendment C, C0 (t-5509): `agora update` on the machine that runs the hub (its data folder is there, where `machine.toml`
