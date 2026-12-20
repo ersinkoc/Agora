@@ -33,9 +33,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A desktop-app drop of images on a chat of another machine is not taken** (t-11708 step 2b, 2026-12-20). The composer takes a
   browser drop and a paste; inside the desktop app a drop on a chat of this machine still puts paths in the box, and one on a chat of
   another machine gets today's note. Wire the composer's `takeImages` to `registerDropPane` as the terminal pane does (t-11721).
-- **A chat agent's unsent words and images are dropped when the window crosses the phone width** (t-11708 step 2b's e2e, 2026-12-20).
-  The conversation is drawn again at that width, and a chat agent's composer keeps nothing over it (a terminal agent's composer keeps
-  its words in `terminalDrafts`). Keep both, per agent, for the connection's life, as `terminalDrafts` does.
 - **Should the hub limit command bytes per window over time?** (decision, ADR-0199, t-11788, 2026-12-20). A frame carries up to
   1 MiB. The hub limits outstanding commands to 256 per window and queued commands to 1,024 per node. These counts do not bound
   the byte rate of uploads. The node checks each image chunk against 512 KiB after relay. Decide on a byte budget that keeps

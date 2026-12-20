@@ -15,11 +15,12 @@ import { PromptBox } from './PromptBox';
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); empty = { connect(on) { on([], true); return { close() {} }; } }; });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'mac/agent-1', name: 'a', accent: '#fff', machine: 'Mac', machineId: 'mac', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
-const empty: ChatSource = { connect(on) { on([], true); return { close() {} }; } };
+// A fresh conversation for each test: one source is one window connection, which keeps an agent's unsent draft (t-11898).
+let empty: ChatSource;
 const call = (local: string | null, paths = ['/Users/p/My File.txt']) => ({ paths, left_out: 0, x: 1, y: 1, width: 100, local, windows: false });
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
 

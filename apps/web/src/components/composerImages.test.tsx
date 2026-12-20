@@ -15,11 +15,12 @@ import type { PromptResult } from './chatActions';
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); source = { connect(on) { on([], true); return { close() {} }; } }; });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n1/agent-4', name: 'gemini · teal', accent: '#fff', machine: 'laptop', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
-const source: ChatSource = { connect(on) { on([], true); return { close() {} }; } };
+// A fresh conversation for each test: one source is one window connection, which keeps an agent's unsent draft (t-11898).
+let source: ChatSource;
 const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0]);
 const gif = (name: string) => new File([GIF], name, { type: 'image/gif' });
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
@@ -209,3 +210,68 @@ describe("a chat composer's images", () => {
     expect(thumbs()).toBe(0);
   });
 });
+
+// t-11898: the window crossing the phone width draws the conversation again (the composer unmounts and mounts), and so does opening
+// another agent and coming back. A chat agent's unsent words and waiting images stay, per agent, for the window's connection, as a
+// terminal agent's words always did; nothing in flight and nothing of another agent's.
+describe("a chat composer's draft across a new draw", () => {
+  const again = () => { act(() => root.unmount()); root = createRoot(host); };
+  // The window crossing the phone width: one commit takes the desktop layout's composer away and draws the phone's (React draws the new
+  // one before the old one's cleanup runs).
+  const swap = (target: ComposerImages, layout: 'desk' | 'phone') => act(() => root.render(
+    <ComposerImagesContext.Provider value={() => target}>
+      {layout === 'desk' ? <div key="desk"><PromptBox agent={agent()} source={source} send={vi.fn()} /></div> : <section key="phone"><PromptBox agent={agent()} source={source} send={vi.fn()} /></section>}
+    </ComposerImagesContext.Provider>));
+
+  it('keeps the words and the images when the window crosses the phone width, and adds after them', async () => {
+    const { target } = machine();
+    swap(target, 'desk');
+    await pick(gif('a.gif'));
+    type('what is in it?');
+    swap(target, 'phone');
+    await settle();
+    expect(box().value).toBe('what is in it?');
+    expect(thumbs()).toBe(1);
+    await pick(gif('b.gif'));
+    // Two thumbnails, with their own keys: removing the second leaves the first.
+    expect(thumbs()).toBe(2);
+    act(() => { (host.querySelectorAll<HTMLButtonElement>('[data-composer-image-remove]')[1] as HTMLButtonElement).click(); });
+    expect(thumbs()).toBe(1);
+    expect(host.querySelector('[data-composer-image]')?.getAttribute('title') ?? host.querySelector('[data-composer-image]')?.textContent).toContain('a.gif');
+  });
+
+  it("keeps images alone too, gives another agent nothing, and a new connection starts empty", async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    await pick(gif('a.gif'));
+    again();
+    show(target, vi.fn(), agent({ id: 'n1/agent-5' }));
+    await settle();
+    expect(thumbs()).toBe(0);
+    expect(box().value).toBe('');
+    again();
+    show(target, vi.fn());
+    await settle();
+    expect(thumbs()).toBe(1);
+    again();
+    source = { connect(on) { on([], true); return { close() {} }; } };
+    show(target, vi.fn());
+    await settle();
+    expect(thumbs()).toBe(0);
+  });
+
+  it('keeps nothing once the message went', async () => {
+    const { target } = machine();
+    show(target, vi.fn(async () => ({ ok: true })));
+    await pick(gif('a.gif'));
+    type('look');
+    await submit();
+    expect(thumbs()).toBe(0);
+    again();
+    show(target, vi.fn());
+    await settle();
+    expect(box().value).toBe('');
+    expect(thumbs()).toBe(0);
+  });
+});
+

@@ -302,7 +302,8 @@ While switching, a relay keeps this viewer's size in effect without rendering or
 When the machine publishes `chat.transcript.v1` and the kind has a `[transcript]`, the chat view has a composer which types into the terminal
 under the same grants; the terminal's requests stay where they were, and the header leaves the state to the chat bar (on a phone, with no chat bar, the top bar keeps it). Switching
 restarts and resizes nothing. Returning to Conversation on the same connection restores an unsent personal draft.
-Prepared plugin messages and submissions already in flight are excluded.
+Prepared plugin messages and submissions already in flight are excluded. A chat agent's composer keeps its unsent words and waiting images
+the same way, per agent, when it is drawn again: the window crossing the phone width, or another agent opened and this one again (t-11898).
 
 **History** opens a snapshot of the loaded questions and replies. Search and the timeline move through these messages
 while live updates continue behind the dialog. Load earlier pages before opening History to include them. The header shows

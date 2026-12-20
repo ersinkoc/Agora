@@ -146,6 +146,10 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
     time, as a text message sent again does today.
 - **The conversation:** the sent message is the node's own entry, its text only. Showing its images in the bubble, and "2 images" in
   another window, needs the node's entry to name them; that is in `docs/backlog/follow-ups.md`.
+- **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
+  the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
+  Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at
+  most 8 MiB) per agent this way, and only as long as the connection: a reload or a new connection starts empty.
 - **Keyboard:** each remove button is in the tab order before the text box, and Backspace at the very start of the box removes the last
   image, as chips do.
 

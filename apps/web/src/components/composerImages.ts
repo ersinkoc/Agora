@@ -5,7 +5,7 @@
 // (`agentPrompt.attachmentIds`). The bytes stay until the message went: a message that was refused keeps its images, and sending again uses
 // the ids already uploaded (the node takes an id back when the message did not reach the agent), or uploads once more when the node no
 // longer knows them (`attach.unknown`: the agent restarted). A message is never sent without the images it was meant to carry.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { AttachRefusal, AttachTarget, ImageType } from '../net/attachImage';
 import type { PromptResult } from './chatActions';
 
@@ -76,11 +76,26 @@ export function useComposerImages(agentKey: string) {
   now.current = images;
   const seq = useRef(0);
   const gen = useRef(0);
-  useEffect(() => {
+  // Another agent in the same composer: its images are not this one's. A layout effect, so it runs before the composer's own layout
+  // effect that puts back what this agent held (t-11898), declared after this hook.
+  const shown = useRef(agentKey);
+  useLayoutEffect(() => {
+    if (shown.current === agentKey) return;
+    shown.current = agentKey;
     gen.current++;
+    now.current = [];
     setImages([]);
     setNote(undefined);
   }, [agentKey]);
+
+  /** t-11898: puts back the images this agent's composer held when it was last drawn in this connection. Keys go on from theirs, so one
+   *  added after them never takes a key already shown. */
+  const restore = useCallback((list: readonly ComposerImage[]) => {
+    gen.current++;
+    now.current = list;
+    seq.current = Math.max(seq.current, ...list.map((i) => i.key));
+    setImages(list);
+  }, []);
 
   /** Checks and adds images, up to [`COMPOSER_MAX_IMAGES`] in all; a file refused says why and the others are still added. */
   const add = useCallback(async (files: readonly Blob[]) => {
@@ -159,5 +174,5 @@ export function useComposerImages(agentKey: string) {
     return { note: 'other' };
   }, []);
 
-  return { images, note, add, remove, ship, clearNote: useCallback(() => setNote(undefined), []) };
+  return { images, note, add, remove, ship, restore, clearNote: useCallback(() => setNote(undefined), []) };
 }

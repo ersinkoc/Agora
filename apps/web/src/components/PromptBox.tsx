@@ -34,7 +34,7 @@ import { useLinkHint } from './LinkHint';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 import { isolated } from './pairChoice';
 import { ComposerImagesContext } from '../terminal/paneImages';
-import { COMPOSER_MAX_IMAGES, composerNoteKey, useComposerImages } from './composerImages';
+import { COMPOSER_MAX_IMAGES, composerNoteKey, useComposerImages, type ComposerImage } from './composerImages';
 import { ComposerImageRow } from './ComposerImageRow';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
@@ -78,9 +78,10 @@ const ROUND = 'grid size-8 flex-none place-items-center rounded-full transition-
  *  live as long as the window's connection (App.tsx `chats`), so this holds nothing past them. */
 const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }>();
 
-// Switching back to the terminal unmounts the composer. Only keep a person's unsent draft
-// in this connection, never a prepared plugin message or a submission in flight.
-const terminalDrafts = new WeakMap<ChatSource, { agent: string; text: string }>();
+// Switching back to the terminal, opening another agent or the window crossing the phone width (t-11898: the conversation is drawn
+// again there) unmounts the composer. Only keep a person's unsent draft, its words and its waiting images, in this connection, never a
+// prepared plugin message or a submission in flight.
+const composerDrafts = new WeakMap<ChatSource, { agent: string; text: string; images: readonly ComposerImage[] }>();
 
 export function PromptBox({ agent, send, source, choose, approvals, onReview, stale, machineAway = false, usage = true, bar = true }: { agent: AgentTileModel; send?: PromptSend; source?: ChatSource; choose?: (agentKey: string, kind: OptionKind, id: string) => Promise<ActionResult>; approvals?: ReactNode; onReview?: () => void;
   /** t-5483: the window's link is not live, so the agent's state is as last known: its pill says no "· N min". */
@@ -198,7 +199,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // pasted and dropped images wait as thumbnails and go with the next message. A viewer's window and a closed agent get none.
   const imagesFor = useContext(ComposerImagesContext);
   const imageTarget = send && !agent.closed ? imagesFor?.(agent) : undefined;
+  const draftSource = !agent.closed && send ? source : undefined;
   const images = useComposerImages(agent.id);
+  const restoreImages = images.restore;
+  const imagesNow = useRef(images.images);
+  imagesNow.current = images.images;
   const imagePick = useRef<HTMLInputElement>(null);
   const [imagesSending, setImagesSending] = useState(0);
   // A stop's own count (audit F274): a prompt sent while a stop is on its way does not strand the stop's answer.
@@ -238,21 +243,24 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   }, [agent.id]);
   const pluginNow = useRef(fromPlugin);
   pluginNow.current = fromPlugin;
-  const terminalSource = agent.terminal !== false && !agent.closed && send ? source : undefined;
   useLayoutEffect(() => {
-    if (!terminalSource) return;
-    const saved = terminalDrafts.get(terminalSource);
-    if (saved?.agent === agent.id) terminalDrafts.delete(terminalSource);
-    if (saved?.agent === agent.id && !textNow.current) {
+    if (!draftSource) return;
+    const saved = composerDrafts.get(draftSource);
+    if (saved?.agent === agent.id) composerDrafts.delete(draftSource);
+    if (saved?.agent === agent.id && saved.text && !textNow.current) {
       textNow.current = saved.text;
       setText(saved.text);
     }
+    // Here, not in the first draw's state: the window swaps a layout in one commit, drawing the new composer before the old one's
+    // cleanup below has kept its draft.
+    if (saved?.agent === agent.id && saved.images.length > 0 && imagesNow.current.length === 0) restoreImages(saved.images);
     return () => {
-      if (!busyRef.current && textNow.current && !pluginNow.current) {
-        terminalDrafts.set(terminalSource, { agent: agent.id, text: textNow.current });
+      const text = pluginNow.current ? '' : textNow.current;
+      if (!busyRef.current && (text || imagesNow.current.length > 0)) {
+        composerDrafts.set(draftSource, { agent: agent.id, text, images: imagesNow.current });
       }
     };
-  }, [terminalSource, agent.id]);
+  }, [draftSource, agent.id, restoreImages]);
   const reloadKey = `prompt:${agent.id}`;
   useEffect(() => {
     if (!send || agent.closed) return;

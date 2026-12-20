@@ -1,0 +1,1 @@
+- A chat agent's unsent message and the images waiting with it stay when the window crosses the phone width, or when you open another agent and come back, as a terminal agent's words already did (t-11898).
