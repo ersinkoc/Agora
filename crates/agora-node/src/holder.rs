@@ -236,6 +236,8 @@ impl HolderSession {
 
     fn lose_keep_reply(&self, kept: Result<(), LinkError>) -> Result<(), LinkError> {
         if kept.is_ok() && test_lose_keep_reply() {
+            #[cfg(debug_assertions)]
+            crate::log_line!("AGORA_TEST_LOSE_KEEP_REPLY: dropped");
             // What a link that fails after the holder kept the agent looks like: the session breaks and its link is closed.
             self.broken.store(true, Ordering::Release);
             let _ = self.client().shutdown();

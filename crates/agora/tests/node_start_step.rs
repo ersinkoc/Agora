@@ -649,6 +649,45 @@ fn a_held_confined_agent_is_the_holders_child_confined_as_before_and_outlives_it
     assert!(running(pid), "the first agent ended");
 }
 
+/// A cold holder that misses the node's start deadline makes the node run the agent itself. That
+/// is a valid fallback, but there would be no Keep reply to lose. Here the node adopts a running
+/// holder. The outlives_its_node test above covers cold start and hold_node's without_a_holder
+/// test covers fallback. The holder publishes its pid only after it starts listening.
+fn ready_holder(home: &Path, dir: &Path) -> NodeProc {
+    let log = home.join("fixture-holder.log");
+    let child = Command::new(node_program())
+        .stderr(std::fs::File::create(&log).unwrap())
+        .args(["hold", "--home"])
+        .arg(home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start the holder");
+    let mut holder = NodeProc(child, dir.to_owned());
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = holder.0.try_wait().unwrap();
+        assert!(
+            status.is_none() && Instant::now() < end,
+            "holder did not become ready ({status:?}): {}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        if holder_running(home) == Some(holder.0.id()) {
+            return holder;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A failure before Keep (for example a bad manifest) must not pass as a lost reply.
+fn assert_keep_reply_lost(home: &Path) {
+    let log = std::fs::read_to_string(home.join("logs/node.log")).unwrap();
+    assert!(
+        log.contains("AGORA_TEST_LOSE_KEEP_REPLY: dropped"),
+        "the node did not drop a successful Keep reply:\n{log}"
+    );
+}
+
 /// agent-246's read of t-6584 step 4: a `Keep` the holder made whose answer the node never got (the link failed after it). The node
 /// fails the start and ends what the holder kept, through a new session that ends what it does not track: no agent is left running
 /// that the node does not know, and the holder ends with it. The loss is a debug build's seam (`AGORA_TEST_LOSE_KEEP_REPLY`).
@@ -661,12 +700,14 @@ fn a_held_confined_agent_whose_keep_answer_was_lost_is_ended_not_left_untracked(
         return;
     }
     let (dir, home, repo, _) = held_probe_home("lost-keep");
+    let _holder = ready_holder(&home, &dir);
     let _service = Service::start_with(&home, &dir, &[("AGORA_TEST_LOSE_KEEP_REPLY", "1")]);
     let (code, said) = cli(&home, &["agent", "start", "probe", "--project", "demo"]);
     assert_ne!(
         code, 0,
         "a start whose Keep answer was lost succeeded: {said}"
     );
+    assert_keep_reply_lost(&home);
     // The holder kept the agent before its answer was lost; the node then ends it. It may be ended before its shell wrote its first
     // line (a slower start, as in its own namespaces on CI): what counts is that nothing the holder started for it is left.
     let end = Instant::now() + Duration::from_secs(20);
@@ -1290,6 +1331,7 @@ fn a_held_confined_adapter_whose_keep_answer_was_lost_is_ended_not_left_untracke
         return;
     }
     let (dir, home, repo) = held_adapter_home("lost-keep", &[]);
+    let _holder = ready_holder(&home, &dir);
     let _service = Service::start_with(&home, &dir, &[("AGORA_TEST_LOSE_KEEP_REPLY", "1")]);
     let (code, said) = cli(&home, &["agent", "start", "fake", "--project", "demo"]);
     let pid = adapter_pid(&repo);
@@ -1302,6 +1344,7 @@ fn a_held_confined_adapter_whose_keep_answer_was_lost_is_ended_not_left_untracke
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    assert_keep_reply_lost(&home);
     let (_, listed) = cli(&home, &["agent", "list"]);
     assert!(!listed.contains("running"), "{listed}");
 }
